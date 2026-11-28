@@ -199,7 +199,9 @@ Public service sections preserve server section order, plugin order, titles and 
 Repeated section IDs merge using the first title and latest non-null slug. Sections contain
 at most nine distinct rows. Without the Public capability, the local fallback builds
 Featured from native featured IDs and categories from plugin metadata. It creates no
-popularity or recency sections and uses no remote category slugs.
+popularity or recency sections and uses no remote category slugs. Sections without plugins are
+not shown; with none left, Public says there are no plugins to browse and, for the local
+fallback, offers to add a marketplace.
 
 Category pages retain server metadata and opaque cursors. The first page places local
 category supplements after the first fourteen service rows, then deduplicates by stable

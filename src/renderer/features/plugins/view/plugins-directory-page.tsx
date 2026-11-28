@@ -9,7 +9,9 @@ import { startTransition, useOptimistic, useState, type ReactNode } from "react"
 import { ActivitySpinnerIcon, FolderIcon, PluginsIcon } from "@/components/shared/icons";
 import { ChevronRightMdIcon, PlusIcon20 } from "@/components/shared/icons/customize-action-icons";
 import { BrowseTabs } from "@/components/ui/browse-tabs";
+import { NodexButton } from "@/components/ui/button";
 import { PageSearchInput } from "@/components/ui/page-search-input";
+import { PageEmptyState } from "@/components/ui/section-header";
 import { SearchablePageLayout } from "@/components/ui/searchable-page-layout";
 import { toast } from "@/components/ui/toast";
 import type { MarketplaceAddParams } from "@nodex/codex-app-server-protocol/v2/MarketplaceAddParams";
@@ -275,7 +277,11 @@ export function PluginsDirectoryPage({
               (tab === "personal" ? (
                 <PersonalDirectory context={context} navigation={navigation} />
               ) : (
-                <PublicDirectory context={context} navigation={navigation} />
+                <PublicDirectory
+                  context={context}
+                  navigation={navigation}
+                  onAddMarketplace={() => setAddMarketplaceOpen(true)}
+                />
               ))}
           </PluginBrowseContext>
         </div>
@@ -302,8 +308,12 @@ function SearchFetchingIndicator({
   return <ActivitySpinnerIcon className="icon-xs text-(--color-text-secondary)" />;
 }
 
-/** Refresh, Manage, and the Add menu. */
-function PublicDirectory({ context, navigation }: DirectoryProps) {
+/** The Public tab: the plugin directory, or the plugins of every marketplace without one. */
+function PublicDirectory({
+  context,
+  navigation,
+  onAddMarketplace,
+}: DirectoryProps & { readonly onAddMarketplace: () => void }) {
   const intl = useIntl();
   const sections = usePublicPluginSections(context);
   if (sections.isPending) {
@@ -330,7 +340,36 @@ function PublicDirectory({ context, navigation }: DirectoryProps) {
       />
     );
   }
-  const { source, sections: publicSections } = sections.data;
+  const { source } = sections.data;
+  const publicSections = sections.data.sections.filter((section) => section.plugins.length > 0);
+  if (publicSections.length === 0) {
+    return (
+      <PageEmptyState
+        title={intl.formatMessage({
+          id: "plugins.pluginsDirectoryPage.publicEmpty",
+          defaultMessage: "No plugins to browse",
+        })}
+        description={
+          source === "local"
+            ? intl.formatMessage({
+                id: "plugins.pluginsDirectoryPage.publicEmptyLocal",
+                defaultMessage: "Plugins from your marketplaces appear here.",
+              })
+            : undefined
+        }
+        actions={
+          source === "local" ? (
+            <NodexButton size="xs" variant="secondary" onClick={onAddMarketplace}>
+              {intl.formatMessage({
+                id: "plugins.pluginsDirectoryPage.addMarketplace",
+                defaultMessage: "Add a marketplace",
+              })}
+            </NodexButton>
+          ) : undefined
+        }
+      />
+    );
+  }
   return (
     <>
       {publicSections.map((section) => {
