@@ -14,6 +14,10 @@ import { PluginDetailPage } from "./plugin-detail-page";
 import { PluginsDirectoryPage } from "./plugins-directory-page";
 import { SkillRoutePage } from "./skill-route-page";
 import { SkillsPage } from "./skills-page";
+import { InstructionFilePage } from "@/features/instructions/view/instruction-file-page";
+import { InstructionPage } from "@/features/instructions/view/instruction-page";
+import { InstructionsPage } from "@/features/instructions/view/instructions-page";
+import { InstructionsPreviewPage } from "@/features/instructions/view/instructions-preview-page";
 
 /** Customize manages the local host's plugins for the Project it was opened over. */
 const customizeContext = (projectId: string | null): PluginContext => ({
@@ -30,7 +34,7 @@ export interface PluginsRouteProps {
   readonly navigation: CustomizeNavigation;
 }
 
-/** Customize's main surface: the plugin directory, a plugin's details, or Skills. */
+/** Customize's main surface: Instructions, the plugin directory, a plugin's details, or Skills. */
 export function PluginsRoute({ path, navigation }: PluginsRouteProps) {
   const intl = useIntl();
   const state = resolvePluginsRouteState(path);
@@ -82,6 +86,29 @@ export function PluginsRoute({ path, navigation }: PluginsRouteProps) {
     );
   }
   const context = customizeContext(navigation.projectId);
+  if (state.page === "instructions")
+    return <InstructionsPage context={context} navigation={navigation} />;
+  if (state.page === "instruction")
+    return (
+      <InstructionPage
+        key={state.instructionId}
+        instructionId={state.instructionId}
+        navigation={navigation}
+      />
+    );
+  if (state.page === "instruction-file")
+    return (
+      <InstructionFilePage
+        key={state.fileId}
+        context={context}
+        fileId={state.fileId}
+        navigation={navigation}
+      />
+    );
+  if (state.page === "instructions-preview")
+    return (
+      <InstructionsPreviewPage context={context} agentId={state.agentId} navigation={navigation} />
+    );
   // Grids switch to two columns from the page's width, not the content column's.
   return (
     <div className="@container/skills-grid flex h-full w-full min-w-0 flex-1 flex-col">

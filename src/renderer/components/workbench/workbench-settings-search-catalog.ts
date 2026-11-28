@@ -1548,22 +1548,10 @@ export const settingsMessages = defineMessages({
     id: "settings.agentInstructions.yourInstructions",
     defaultMessage: "Your instructions",
   },
-  chatsOpenResultsBesideTheChat: {
-    id: "settings.agentInstructions.openResultsBesideTheChat",
-    defaultMessage: "Open results beside the chat",
-  },
-  chatsOpenResultsBesideTheChatDescription: {
-    id: "settings.agentInstructions.openResultsBesideTheChatDescription",
+  chatsYourInstructionsDescription: {
+    id: "settings.agentInstructions.yourInstructionsDescription",
     defaultMessage:
-      "When an Agent makes or changes a file or Page, it can open it next to the chat.",
-  },
-  chatsWhatAgentsReceive: {
-    id: "settings.agentInstructions.whatAgentsReceive",
-    defaultMessage: "What Agents receive",
-  },
-  chatsWhatAgentsReceiveDescription: {
-    id: "settings.agentInstructions.whatAgentsReceiveDescription",
-    defaultMessage: "Nodex’s guidance and your instructions, as Agents read them every turn",
+      "What your Agents are told on every turn, who they hand work to, and the files each of them reads. Kept in Customize.",
   },
   remoteTitle: { id: "settings.remote.title", defaultMessage: "Remote" },
   remoteSubtitle: {
@@ -2251,21 +2239,24 @@ export const SETTINGS_SEARCH_PANELS = {
         anchor: "instructions",
         title: settingsMessages.chatsInstructions,
         entries: [
-          entry(settingsMessages.chatsYourInstructions, undefined, [
-            "custom instructions",
-            "preferences",
-            "system prompt",
-            "standing instructions",
-          ]),
           entry(
-            settingsMessages.chatsOpenResultsBesideTheChat,
-            settingsMessages.chatsOpenResultsBesideTheChatDescription,
-            ["artifact", "When helpful", "Ask first", "Never", "side panel"],
-          ),
-          entry(
-            settingsMessages.chatsWhatAgentsReceive,
-            settingsMessages.chatsWhatAgentsReceiveDescription,
-            ["Nodex guidance", "system prompt", "Codex desktop app"],
+            settingsMessages.chatsYourInstructions,
+            settingsMessages.chatsYourInstructionsDescription,
+            [
+              "custom instructions",
+              "preferences",
+              "system prompt",
+              "standing instructions",
+              "hand off",
+              "delegation",
+              "review",
+              "Open results beside the chat",
+              "artifact",
+              "Nodex guidance",
+              "CLAUDE.md",
+              "AGENTS.md",
+              "GEMINI.md",
+            ],
           ),
         ],
       },

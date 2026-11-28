@@ -178,6 +178,8 @@ export interface InboxRouteProps {
   readonly onShowPagesInChat: (input: ShowPagesInChatInput) => Promise<void>;
   readonly onOpenDatabase: (databaseId: string) => void;
   readonly onOpenSettings: () => void;
+  /** Opens Customize → Instructions, where this desktop's Agents are customized. */
+  readonly onOpenInstructions?: () => void;
   readonly onOpenGitHubSettings: () => void;
   readonly onOpenAgents: () => void;
   /** Whether this Inbox is the visible surface; only then does its first load hold startup. */
@@ -196,6 +198,7 @@ function InboxHeader({
   onOpenDatabase,
   onOpenNotes,
   onOpenSettings,
+  onOpenInstructions,
 }: {
   readonly view: InboxView;
   readonly inboxCount: number;
@@ -211,6 +214,7 @@ function InboxHeader({
   /** Opens where this Inbox's saved notes live, beside the Board its todos go to. */
   readonly onOpenNotes: () => void;
   readonly onOpenSettings: () => void;
+  readonly onOpenInstructions?: () => void;
 }) {
   const intl = useIntl();
   const headerRef = useRef<HTMLElement>(null);
@@ -347,7 +351,11 @@ function InboxHeader({
           ) : null}
         </NodexDropdownMenu>
         {!isRemoteSpace() ? (
-          <InboxAgentsPopover agents={agents} onOpenSettings={onOpenSettings} />
+          <InboxAgentsPopover
+            agents={agents}
+            onOpenSettings={onOpenSettings}
+            onOpenInstructions={onOpenInstructions}
+          />
         ) : null}
       </div>
     </header>
@@ -480,6 +488,7 @@ export function InboxRoute({
   onShowPagesInChat,
   onOpenDatabase,
   onOpenSettings,
+  onOpenInstructions,
   onOpenGitHubSettings,
   onOpenAgents,
   visible = true,
@@ -919,6 +928,7 @@ export function InboxRoute({
       onOpenDatabase={onOpenDatabase}
       onOpenAgents={onOpenAgents}
       onOpenSettings={onOpenSettings}
+      onOpenInstructions={onOpenInstructions}
     />
   );
 

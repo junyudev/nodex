@@ -380,6 +380,17 @@ export function DelegationMapIcon(props: CanonicalIconProps) {
   return <CanonicalGlyph {...props} paths={DELEGATION_MAP_PATHS} />;
 }
 
+// A prompt's caret before three lines of guidance: what Agents are told on every turn.
+const INSTRUCTIONS_PATHS = lineGlyphPaths(
+  "M3.75 7.25 6.5 10l-2.75 2.75",
+  "M9.25 5.5h7M9.25 10h7M9.25 14.5h4.5",
+);
+
+/** Standing instructions for Agents: a prompt's caret before lines of guidance. */
+export function InstructionsIcon(props: CanonicalIconProps) {
+  return <CanonicalGlyph {...props} paths={INSTRUCTIONS_PATHS} />;
+}
+
 /** Every chat's work seen from above: leads and the subagents their work went to. */
 export function AerialViewIcon(props: CanonicalIconProps) {
   return <CanonicalGlyph {...props} paths={AERIAL_VIEW_PATHS} />;

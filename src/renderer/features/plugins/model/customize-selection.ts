@@ -5,12 +5,21 @@ import { resolvePluginsRouteState } from "../plugins-routes";
 export type CustomizeSelection =
   | { readonly kind: "none" }
   | { readonly kind: "plugins" }
+  | { readonly kind: "instructions"; readonly instructionId: string | null }
   | { readonly kind: "skills" }
   | { readonly kind: "plugin"; readonly pluginId: string };
 
 export function resolveCustomizeSelection(path: string | null): CustomizeSelection {
   if (path === null) return { kind: "none" };
   const state = resolvePluginsRouteState(path);
+  if (state.page === "instruction")
+    return { kind: "instructions", instructionId: state.instructionId };
+  if (
+    state.page === "instructions" ||
+    state.page === "instruction-file" ||
+    state.page === "instructions-preview"
+  )
+    return { kind: "instructions", instructionId: null };
   if (state.page === "skills" || state.page === "skill") return { kind: "skills" };
   if (state.page === "plugin") return { kind: "plugin", pluginId: state.target.pluginId };
   return { kind: "plugins" };

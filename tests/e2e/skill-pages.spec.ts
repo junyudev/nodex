@@ -47,7 +47,7 @@ test("opens and edits skills in their Project folders", async ({}, testInfo) => 
       const projectRoot = path.join(profile.projectsDirectory, "release-engineering");
       const skillPath = path.join(projectRoot, RELEASE_SKILL_PATH);
       await page.getByRole("button", { name: `Open ${SKILLS_PAGES_PROJECT}`, exact: true }).click();
-      await navigation.getByRole("button", { name: "Plugins", exact: true }).click();
+      await navigation.getByRole("button", { name: "Customize", exact: true }).click();
       await openSkillsList();
       await expect(page.getByText(/\.agents\/skills$/u).first()).toBeVisible();
       await expect(page.getByText(/\.claude\/skills$/u).first()).toBeVisible();

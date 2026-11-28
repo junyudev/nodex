@@ -130,8 +130,8 @@ export function WorkbenchAppRail({
     {
       id: "plugins",
       label: intl.formatMessage({
-        id: "workbench.workbenchAppRail.plugins",
-        defaultMessage: "Plugins",
+        id: "workbench.workbenchAppRail.customize",
+        defaultMessage: "Customize",
       }),
       peekArea: "plugins",
       group: "places",

@@ -40,6 +40,10 @@ test("adds a plugin from a folder, limits it to a Project and updates it", async
 
       await page
         .getByRole("navigation", { name: "App navigation" })
+        .getByRole("button", { name: "Customize", exact: true })
+        .click();
+      await page
+        .getByRole("navigation", { name: "Customize" })
         .getByRole("button", { name: "Plugins", exact: true })
         .click();
       await page.getByRole("button", { name: "Add", exact: true }).click();

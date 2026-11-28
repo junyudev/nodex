@@ -14,11 +14,9 @@ import {
   NodexSettingsSection as SectionBlock,
 } from "../ui/settings";
 import { AgentCapacitySettingControl } from "./agent-capacity-setting-control";
-import {
-  ArtifactOpeningSettingRow,
-  EffectiveInstructionsRow,
-  StandingInstructionsRow,
-} from "./agent-instructions-settings-control";
+import { InstructionsIcon } from "@/components/shared/icons";
+import { SettingsNavigationRow } from "@/features/plugins/view/settings-navigation-row";
+import { buildInstructionsPath } from "@/features/plugins/plugins-routes";
 import { DefaultPermissionsSettingControl } from "./default-permissions-setting-control";
 import {
   ComposerEnterBehaviorControl,
@@ -31,8 +29,8 @@ import type { SettingsSectionPageProps } from "./workbench-settings-page-registr
 import { WritingModelSettingRow } from "./writing-model-setting-row";
 
 /**
- * Settings › Chats: what chats may do without asking, the instructions every chat follows, and
- * how a chat shows its work and sends messages. A team Space window keeps only the last part;
+ * Settings › Chats: what chats may do without asking, the way to the instructions every chat
+ * follows, and how a chat shows its work and sends messages. A team Space window keeps only the last part;
  * permissions, instructions and the Agents behind predictions and writing are this desktop's own.
  */
 export function ChatsSettingsPage({
@@ -40,6 +38,7 @@ export function ChatsSettingsPage({
   isMacPlatform,
   onComposerEnterBehaviorChange,
   onThreadQueueFollowUpsEnabledChange,
+  onOpenCustomize,
   threadQueueFollowUpsEnabled,
 }: SettingsSectionPageProps) {
   const intl = useIntl();
@@ -79,9 +78,12 @@ export function ChatsSettingsPage({
           id="instructions"
           title={intl.formatMessage(settingsMessages.chatsInstructions)}
         >
-          <StandingInstructionsRow />
-          <ArtifactOpeningSettingRow />
-          <EffectiveInstructionsRow />
+          <SettingsNavigationRow
+            icon={<InstructionsIcon className="icon-sm text-token-text-secondary" />}
+            label={intl.formatMessage(settingsMessages.chatsYourInstructions)}
+            description={intl.formatMessage(settingsMessages.chatsYourInstructionsDescription)}
+            onOpen={() => onOpenCustomize?.(buildInstructionsPath())}
+          />
         </SectionBlock>
       ) : null}
       <SectionBlock id="in-a-chat" title={intl.formatMessage(settingsMessages.chatsInAChat)}>

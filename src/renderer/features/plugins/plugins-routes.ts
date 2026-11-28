@@ -2,6 +2,9 @@ import type { PluginRouteTarget } from "../../../shared/codex-plugin-management"
 
 export const PLUGINS_ROOT_PATH = "/plugins";
 export const SKILLS_ROOT_PATH = "/skills";
+export const INSTRUCTIONS_ROOT_PATH = "/instructions";
+const INSTRUCTION_FILES_PATH = `${INSTRUCTIONS_ROOT_PATH}/files`;
+const INSTRUCTIONS_PREVIEW_PATH = `${INSTRUCTIONS_ROOT_PATH}/preview`;
 
 /** The plugin directory's tabs. `openai` is the public directory. */
 export type PluginDirectoryTab = "openai" | "personal";
@@ -25,6 +28,11 @@ export type PluginsRouteState =
       /** The directory view the plugin was opened from, which its breadcrumb returns to. */
       readonly browse: PluginDirectoryBrowse;
     }
+  | { readonly page: "instructions" }
+  | { readonly page: "instruction"; readonly instructionId: string }
+  | { readonly page: "instruction-file"; readonly fileId: string }
+  /** What one Agent receives, or the first Agent that can run when none is named. */
+  | { readonly page: "instructions-preview"; readonly agentId: string | null }
   | { readonly page: "skills" }
   | {
       readonly page: "skill";
@@ -134,6 +142,40 @@ export function resolvePluginSettingsTarget(path: string): PluginRouteTarget | n
   return readTarget(pathname, searchParams, `${PLUGINS_SETTINGS_PATH}/plugins/`);
 }
 
+export function buildInstructionsPath(): string {
+  return INSTRUCTIONS_ROOT_PATH;
+}
+
+export function buildInstructionPath(instructionId: string): string {
+  return `${INSTRUCTIONS_ROOT_PATH}/${encodeURIComponent(instructionId)}`;
+}
+
+export function buildInstructionFilePath(fileId: string): string {
+  return `${INSTRUCTION_FILES_PATH}/${encodeURIComponent(fileId)}`;
+}
+
+export function buildInstructionsPreviewPath(agentId: string | null = null): string {
+  const searchParams = new URLSearchParams();
+  if (agentId) searchParams.set("agent", agentId);
+  return withQuery(INSTRUCTIONS_PREVIEW_PATH, searchParams);
+}
+
+function resolveInstructionsRoute(
+  pathname: string,
+  searchParams: URLSearchParams,
+): PluginsRouteState | null {
+  if (pathname === INSTRUCTIONS_ROOT_PATH) return { page: "instructions" };
+  if (pathname === INSTRUCTIONS_PREVIEW_PATH)
+    return { page: "instructions-preview", agentId: normalize(searchParams.get("agent")) };
+  if (pathname.startsWith(`${INSTRUCTION_FILES_PATH}/`)) {
+    const fileId = normalize(safeDecode(pathname.slice(INSTRUCTION_FILES_PATH.length + 1)));
+    return fileId ? { page: "instruction-file", fileId } : { page: "instructions" };
+  }
+  if (!pathname.startsWith(`${INSTRUCTIONS_ROOT_PATH}/`)) return null;
+  const instructionId = normalize(safeDecode(pathname.slice(INSTRUCTIONS_ROOT_PATH.length + 1)));
+  return instructionId ? { page: "instruction", instructionId } : { page: "instructions" };
+}
+
 export function buildSkillsPath(): string {
   return SKILLS_ROOT_PATH;
 }
@@ -152,6 +194,8 @@ export function buildSkillPath(
 export function resolvePluginsRouteState(path: string): PluginsRouteState {
   const { pathname, searchParams } = splitPath(path);
 
+  const instructions = resolveInstructionsRoute(pathname, searchParams);
+  if (instructions) return instructions;
   if (pathname === SKILLS_ROOT_PATH) return { page: "skills" };
   if (pathname.startsWith(`${SKILLS_ROOT_PATH}/`)) {
     const skillId = normalize(safeDecode(pathname.slice(SKILLS_ROOT_PATH.length + 1)));
