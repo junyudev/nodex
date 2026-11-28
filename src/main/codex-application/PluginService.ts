@@ -104,7 +104,7 @@ export class PluginService extends Context.Service<
   PluginService,
   {
     readonly access: Effect.Effect<PluginServiceAccess, PluginManagementError>;
-    readonly home: Effect.Effect<typeof Home.Type, PluginManagementError>;
+    readonly publicHome: Effect.Effect<typeof Home.Type | null, PluginManagementError>;
     readonly category: (input: {
       slug: string;
       search?: string;
@@ -224,100 +224,127 @@ export const live = Layer.effect(
       )
         return yield* pluginError("account_changed", "The authenticated account changed.");
     });
-    const decode = <A>(
-      path: string,
-      schema: Schema.Decoder<A>,
-    ): Effect.Effect<A, PluginManagementError> =>
-      Effect.gen(function* () {
-        const { response, identity } = yield* request(path);
-        const json = yield* Effect.tryPromise({
-          try: () => response.json() as Promise<unknown>,
-          catch: () => pluginError("service_unavailable", "Invalid plugin service response."),
-        });
-        const value = yield* Schema.decodeUnknownEffect(schema)(json).pipe(
-          Effect.mapError(() =>
-            pluginError("service_unavailable", "Invalid plugin service response."),
+    const decodeResponse = <A>(response: Response, schema: Schema.Decoder<A>) =>
+      Effect.tryPromise({
+        try: () => response.json() as Promise<unknown>,
+        catch: () => pluginError("service_unavailable", "Invalid plugin service response."),
+      }).pipe(
+        Effect.flatMap((json) =>
+          Schema.decodeUnknownEffect(schema)(json).pipe(
+            Effect.mapError(() =>
+              pluginError("service_unavailable", "Invalid plugin service response."),
+            ),
           ),
-        );
-        yield* ensureIdentity(identity);
-        return value;
-      });
-    const home = decode("ps/plugins/home", Home);
-    const probe = (path: string) =>
-      request(path).pipe(
-        Effect.flatMap(({ response, identity }) =>
-          Effect.tryPromise({
-            try: () => response.body?.cancel() ?? Promise.resolve(),
-            catch: () => pluginError("service_unavailable", "Unable to check plugin access."),
-          }).pipe(Effect.andThen(ensureIdentity(identity))),
-        ),
-        Effect.as(true),
-        Effect.catchIf(
-          (error) => error.code === "policy_denied" || error.code === "unsupported",
-          () => Effect.succeed(false),
         ),
       );
-    return PluginService.of({
-      access: Effect.gen(function* () {
-        const auth = yield* desktop
-          .authStatus(true, false)
-          .pipe(
-            Effect.mapError(() => pluginError("auth_required", "Authentication is unavailable.")),
-          );
-        if (auth.authMethod !== "chatgpt") {
-          yield* Ref.set(cachedAccess, null);
-          return {
-            publicHome: false,
-            category: false,
-            personal: false,
-            shared: false,
-            remoteToggle: false,
-            workspace: false,
-            workspaceCreated: false,
-          };
-        }
-        const identity = auth.authToken ? decodeChatGptBackendIdentity(auth.authToken) : null;
-        if (!identity)
-          return yield* pluginError("auth_required", "ChatGPT authentication is unavailable.");
-        const expected = yield* PluginServiceAccount;
-        if (
-          expected &&
-          (expected.accountId !== identity.accountId || expected.userId !== identity.userId)
-        )
-          return yield* pluginError("account_changed", "The authenticated account changed.");
-        const key = `${identity.accountId}:${identity.userId}`;
-        const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
-        const cached = yield* Ref.get(cachedAccess);
-        if (cached?.key === key && now - cached.at < 60_000) return cached.value;
-        const account = yield* gateway
-          .requestLocal("account/read", { refreshToken: false })
-          .pipe(
-            Effect.mapError(() => pluginError("auth_required", "Authentication is unavailable.")),
-          );
-        const plan = account.account?.type === "chatgpt" ? account.account.planType : null;
-        const workspace =
-          plan !== null &&
-          /^(?:team|business|self_serve_business|ent26|enterprise|edu)/u.test(plan);
-        const [publicHome, personal, shared, workspaceCreated] = yield* Effect.all([
-          probe("ps/plugins/home"),
-          probe("ps/plugins/list?scope=USER&limit=9"),
-          workspace ? probe("ps/plugins/workspace/shared?limit=9") : Effect.succeed(false),
-          workspace ? probe("ps/plugins/workspace/created?limit=9") : Effect.succeed(false),
-        ]);
-        const value = {
-          publicHome,
-          category: publicHome,
-          personal,
-          shared,
-          remoteToggle: publicHome || personal,
-          workspace,
-          workspaceCreated,
+    const decode = <A>(path: string, schema: Schema.Decoder<A>) =>
+      request(path).pipe(
+        Effect.flatMap(({ response, identity }) =>
+          decodeResponse(response, schema).pipe(Effect.tap(() => ensureIdentity(identity))),
+        ),
+      );
+    const homePath = "ps/plugins/home";
+    const discard = (response: Response) =>
+      Effect.tryPromise({
+        try: () => response.body?.cancel() ?? Promise.resolve(),
+        catch: () => pluginError("service_unavailable", "Unable to check plugin access."),
+      }).pipe(Effect.as(true as const));
+    const probe = <A>(
+      path: string,
+      read: (response: Response) => Effect.Effect<A, PluginManagementError>,
+    ) =>
+      request(path).pipe(
+        Effect.flatMap(({ response, identity }) =>
+          read(response).pipe(Effect.tap(() => ensureIdentity(identity))),
+        ),
+        Effect.catchIf(
+          (error) => error.code === "policy_denied" || error.code === "unsupported",
+          () => Effect.succeed(null),
+        ),
+      );
+    const readAccess = Effect.fn("PluginService.readAccess")(function* (includeHome: boolean) {
+      const auth = yield* desktop
+        .authStatus(true, false)
+        .pipe(
+          Effect.mapError(() => pluginError("auth_required", "Authentication is unavailable.")),
+        );
+      if (auth.authMethod !== "chatgpt") {
+        yield* Ref.set(cachedAccess, null);
+        const value: PluginServiceAccess = {
+          publicHome: false,
+          category: false,
+          personal: false,
+          shared: false,
+          remoteToggle: false,
+          workspace: false,
+          workspaceCreated: false,
         };
-        yield* ensureIdentity(identity);
-        yield* Ref.set(cachedAccess, { key, at: now, value });
-        return value;
-      }),
-      home,
+        return { value, home: null };
+      }
+      const identity = auth.authToken ? decodeChatGptBackendIdentity(auth.authToken) : null;
+      if (!identity)
+        return yield* pluginError("auth_required", "ChatGPT authentication is unavailable.");
+      const expected = yield* PluginServiceAccount;
+      if (
+        expected &&
+        (expected.accountId !== identity.accountId || expected.userId !== identity.userId)
+      )
+        return yield* pluginError("account_changed", "The authenticated account changed.");
+      const key = `${identity.accountId}:${identity.userId}`;
+      const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
+      const cached = yield* Ref.get(cachedAccess);
+      if (cached?.key === key && now - cached.at < 60_000) {
+        const home =
+          includeHome && cached.value.publicHome
+            ? yield* decode(homePath, Home).pipe(
+                Effect.provideService(PluginServiceAccount, identity),
+                Effect.result,
+              )
+            : null;
+        return { value: cached.value, home };
+      }
+      const account = yield* gateway
+        .requestLocal("account/read", { refreshToken: false })
+        .pipe(
+          Effect.mapError(() => pluginError("auth_required", "Authentication is unavailable.")),
+        );
+      const plan = account.account?.type === "chatgpt" ? account.account.planType : null;
+      const workspace =
+        plan !== null && /^(?:team|business|self_serve_business|ent26|enterprise|edu)/u.test(plan);
+      const [homeResult, personalResult, sharedResult, workspaceCreatedResult] = yield* Effect.all(
+        [
+          includeHome
+            ? probe(homePath, (response) => Effect.result(decodeResponse(response, Home)))
+            : probe(homePath, discard),
+          probe("ps/plugins/list?scope=USER&limit=9", discard),
+          workspace ? probe("ps/plugins/workspace/shared?limit=9", discard) : Effect.succeed(null),
+          workspace ? probe("ps/plugins/workspace/created?limit=9", discard) : Effect.succeed(null),
+        ],
+        { concurrency: "unbounded", mode: "result" },
+      ).pipe(Effect.provideService(PluginServiceAccount, identity));
+      const home = yield* Effect.fromResult(homeResult);
+      const publicHome = home !== null;
+      const personal = (yield* Effect.fromResult(personalResult)) !== null;
+      const shared = (yield* Effect.fromResult(sharedResult)) !== null;
+      const workspaceCreated = (yield* Effect.fromResult(workspaceCreatedResult)) !== null;
+      const value = {
+        publicHome,
+        category: publicHome,
+        personal,
+        shared,
+        remoteToggle: publicHome || personal,
+        workspace,
+        workspaceCreated,
+      };
+      yield* ensureIdentity(identity);
+      yield* Ref.set(cachedAccess, { key, at: now, value });
+      return { value, home: home === true ? null : home };
+    });
+    return PluginService.of({
+      access: readAccess(false).pipe(Effect.map(({ value }) => value)),
+      publicHome: readAccess(true).pipe(
+        Effect.flatMap(({ home }) => (home ? Effect.fromResult(home) : Effect.succeed(null))),
+      ),
       category: (input) => {
         const query = new URLSearchParams({ scope: "GLOBAL", limit: "50" });
         if (input.search?.trim()) query.set("q", input.search.trim());

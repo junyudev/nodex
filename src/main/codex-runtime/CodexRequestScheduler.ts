@@ -10,6 +10,7 @@ import * as Semaphore from "effect/Semaphore";
 import {
   admitCodexCoalescedWaiter,
   admitCodexScheduledRequest,
+  changesCodexPluginInventory,
   codexRequestBackgroundLane,
   codexRequestCoalescingKey,
   codexRequestQueueExpiryMs,
@@ -68,6 +69,7 @@ export interface CodexRequestScheduleOptions extends CodexRequestSchedulingOptio
   readonly conversationId?: string | null;
   readonly widgetId?: string | null;
   readonly coalesce?: boolean;
+  readonly pluginInventoryAccountEpoch?: number;
   readonly queuedBytes?: number;
   /** Mutations can time out after the server accepted them, so retry is not automatically safe. */
   readonly outcomeOnTimeout?: "not-applied" | "unknown";
@@ -198,6 +200,7 @@ interface GenerationState {
   readonly retained: Map<string, PhysicalRequest>;
   readonly coalesced: Map<string, PhysicalRequest>;
   readonly detachedPluginRequestIds: Set<string>;
+  pluginInventoryRevision: number;
   selection: CodexRequestSelectionState;
   retired: boolean;
 }
@@ -212,6 +215,10 @@ export class CodexRequestScheduler extends Context.Service<
     readonly schedule: <A>(
       input: CodexRequestScheduleInput<A>,
     ) => Effect.Effect<A, CodexRuntimeError>;
+    readonly withPluginInventoryMutation: <A, E, R>(
+      hostId: string,
+      operation: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E, R>;
     readonly retireGeneration: (hostId: string, generation: number) => Effect.Effect<void>;
     readonly promoteQueuedCatalogPage: (hostId: string) => Effect.Effect<boolean>;
     readonly snapshot: Effect.Effect<CodexRequestSchedulerSnapshot>;
@@ -640,6 +647,7 @@ export const live: Layer.Layer<CodexRequestScheduler> = Layer.effect(
           retained: new Map(),
           coalesced: new Map(),
           detachedPluginRequestIds: new Set(),
+          pluginInventoryRevision: 0,
           selection: emptyCodexRequestSelectionState(),
           retired: false,
         };
@@ -825,6 +833,11 @@ export const live: Layer.Layer<CodexRequestScheduler> = Layer.effect(
         )
           return;
         state.inFlight.delete(requestId);
+        if (
+          request.coalescingKey !== null &&
+          state.coalesced.get(request.coalescingKey) === request
+        )
+          state.coalesced.delete(request.coalescingKey);
         removeInFlightMetrics(request);
         yield* pumpLocked(state);
         // Resume responses can still bind a native Thread. Inventory reads have no side effects.
@@ -985,7 +998,26 @@ export const live: Layer.Layer<CodexRequestScheduler> = Layer.effect(
         }),
       );
 
-    const schedule = <A>(
+    const withPluginInventoryMutation = <A, E, R>(
+      hostId: string,
+      operation: Effect.Effect<A, E, R>,
+    ) => {
+      // Fence both sides so post-mutation reads also skip snapshots taken while a write ran.
+      const advance = mutationLock.withPermit(
+        Effect.sync(() => {
+          for (const state of generations.values()) {
+            if (state.hostId === hostId) state.pluginInventoryRevision++;
+          }
+        }),
+      );
+      return Effect.acquireUseRelease(
+        advance,
+        () => operation,
+        () => advance,
+      );
+    };
+
+    const scheduleRequest = <A>(
       input: CodexRequestScheduleInput<A>,
     ): Effect.Effect<A, CodexRuntimeError> =>
       Effect.uninterruptibleMask((restore) =>
@@ -1056,9 +1088,18 @@ export const live: Layer.Layer<CodexRequestScheduler> = Layer.effect(
                 ) {
                   return yield* pressureError(descriptor, "Too many detached plugin list requests");
                 }
-                const coalescingKey = codexRequestCoalescingKey(descriptor, {
+                const key = codexRequestCoalescingKey(descriptor, {
                   coalesce: input.options?.coalesce,
                 });
+                const coalescingKey =
+                  key !== null && input.method === "plugin/installed"
+                    ? JSON.stringify([
+                        key,
+                        state.pluginInventoryRevision,
+                        input.options?.pluginInventoryAccountEpoch,
+                        input.options?.responseTimeoutOwner ?? "main",
+                      ])
+                    : key;
                 const shared =
                   coalescingKey === null ? undefined : state.coalesced.get(coalescingKey);
                 if (shared !== undefined) {
@@ -1250,7 +1291,11 @@ export const live: Layer.Layer<CodexRequestScheduler> = Layer.effect(
 
     return CodexRequestScheduler.of({
       openGeneration,
-      schedule,
+      schedule: (input) =>
+        changesCodexPluginInventory(input.method)
+          ? withPluginInventoryMutation(input.hostId.trim(), scheduleRequest(input))
+          : scheduleRequest(input),
+      withPluginInventoryMutation,
       retireGeneration,
       promoteQueuedCatalogPage,
       snapshot,

@@ -58,6 +58,7 @@ import {
 } from "../codex-application/ExecutionHostRuntime";
 import { ManagedWorktreeRuntime } from "../codex-application/ManagedWorktreeRuntime";
 import { CodexGateway } from "../codex-runtime/CodexGateway";
+import { CodexRequestScheduler } from "../codex-runtime/CodexRequestScheduler";
 import {
   BrowserPresentationRuntime,
   live as browserPresentationRuntimeLive,
@@ -405,6 +406,7 @@ export const live: Layer.Layer<
   | BrowserUseRuntimeError
   | ExecutionHostRuntimeError,
   | CodexGateway
+  | CodexRequestScheduler
   | PluginNativeOperations
   | DatabaseNotifierRuntime
   | ProjectWorkspace

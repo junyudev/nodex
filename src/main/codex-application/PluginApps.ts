@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import type { AppInfo } from "@nodex/codex-app-server-protocol/v2/AppInfo";
 import type { ConnectorMetadata } from "@nodex/codex-app-server-protocol/v2/ConnectorMetadata";
@@ -170,6 +171,24 @@ export const makePluginApps = Effect.gen(function* () {
     context: ResolvedPluginContext,
     input: PluginQueries["apps"]["input"],
   ): Effect.fn.Return<PluginAppsView, import("./PluginManagementError").PluginManagementError> {
+    const configRead = yield* gateway
+      .requestOnHost(
+        context.hostId,
+        "config/read",
+        {
+          includeLayers: true,
+          cwd: context.cwds[0] ?? null,
+        },
+        { expectedHostId: context.hostId, expectedGeneration: context.hostGeneration },
+      )
+      .pipe(
+        Effect.map(
+          (value) =>
+            value as unknown as import("@nodex/codex-app-server-protocol/v2/ConfigReadResponse").ConfigReadResponse,
+        ),
+        Effect.orElseSucceed(() => null),
+        Effect.forkChild({ startImmediately: true }),
+      );
     const result = yield* native(context, input).pipe(
       Effect.catchIf(
         (error) => error.code === "unsupported",
@@ -233,23 +252,7 @@ export const makePluginApps = Effect.gen(function* () {
             ),
           )
         : { links: [], connectors: [], error: null };
-    const config = yield* gateway
-      .requestOnHost(
-        context.hostId,
-        "config/read",
-        {
-          includeLayers: true,
-          cwd: context.cwds[0] ?? null,
-        },
-        { expectedHostId: context.hostId, expectedGeneration: context.hostGeneration },
-      )
-      .pipe(
-        Effect.map(
-          (value) =>
-            value as unknown as import("@nodex/codex-app-server-protocol/v2/ConfigReadResponse").ConfigReadResponse,
-        ),
-        Effect.orElseSucceed(() => null),
-      );
+    const config = yield* Fiber.join(configRead);
     const apps = ids.map((id): PluginAppRow => {
       const metadata =
         result.metadata.find((app) => normalizeConnectorId(app.id) === normalizeConnectorId(id)) ??
