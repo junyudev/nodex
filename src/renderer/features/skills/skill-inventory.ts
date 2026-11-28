@@ -15,6 +15,13 @@ const documentKey = (context: SkillInventoryContext, skillId: SkillId | null) =>
 const inventoryKey = (context: SkillInventoryContext) =>
   [...contextKey(context), "locations"] as const;
 
+async function refreshInventory(client: QueryClient, context: SkillInventoryContext) {
+  const result = await skillInventoryAdapter.list({ ...context, forceRefresh: true });
+  const queryKey = inventoryKey(context);
+  await client.cancelQueries({ queryKey });
+  client.setQueryData(queryKey, result);
+}
+
 function useSkillWatch(context: SkillInventoryContext, skillId?: SkillId, enabled = true) {
   const { hostId, projectId } = context;
   const client = useQueryClient();
@@ -22,6 +29,7 @@ function useSkillWatch(context: SkillInventoryContext, skillId?: SkillId, enable
     if (!enabled) return;
     let generation = 0;
     let subscriptionId: string | undefined;
+    let earlyChanges: Set<string> | undefined;
     const input = { hostId, projectId };
     const reconcile = () => {
       void client.invalidateQueries({
@@ -30,6 +38,7 @@ function useSkillWatch(context: SkillInventoryContext, skillId?: SkillId, enable
     };
     const unsubscribe = subscribeSkillChanges((event) => {
       if (event.subscriptionId === subscriptionId) reconcile();
+      else earlyChanges?.add(event.subscriptionId);
     });
     const stop = (id: string) => {
       void skillInventoryAdapter.watchStop({ subscriptionId: id }).catch(() => {});
@@ -39,6 +48,7 @@ function useSkillWatch(context: SkillInventoryContext, skillId?: SkillId, enable
       const current = generation;
       if (subscriptionId) stop(subscriptionId);
       subscriptionId = undefined;
+      earlyChanges = new Set();
       void skillInventoryAdapter
         .watchStart({ ...input, ...(skillId ? { skillId } : {}) })
         .then((result) => {
@@ -48,12 +58,16 @@ function useSkillWatch(context: SkillInventoryContext, skillId?: SkillId, enable
             return;
           }
           subscriptionId = result.value.subscriptionId;
-          reconcile();
+          if (skillId || earlyChanges?.has(subscriptionId)) reconcile();
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          if (current === generation) earlyChanges = undefined;
+        });
     };
     const unsubscribeScope = subscribeSkillScopeChanges(projectId, () => {
-      reconcile();
+      if (skillId) reconcile();
+      else void refreshInventory(client, input).catch(() => {});
       start();
     });
     start();
@@ -71,7 +85,10 @@ export function useSkillInventory(context: SkillInventoryContext, enabled = true
   return useQuery({
     queryKey: inventoryKey(context),
     enabled,
-    queryFn: () => skillInventoryAdapter.list({ ...context, forceRefresh: true }),
+    queryFn: () => skillInventoryAdapter.list(context),
+    // One small reply per Project that Customize opens on: the window keeps it, so revisits
+    // paint at once while they revalidate.
+    gcTime: Infinity,
     refetchOnWindowFocus: true,
   });
 }
@@ -81,6 +98,7 @@ export function useSkillDocument(context: SkillInventoryContext, skillId: SkillI
   return useQuery({
     queryKey: documentKey(context, skillId),
     queryFn: () => skillInventoryAdapter.readDocument({ ...context, skillId }),
+    gcTime: 60 * 60 * 1000,
     refetchOnWindowFocus: true,
   });
 }
@@ -94,7 +112,7 @@ function skillCommands(client: QueryClient, context: SkillInventoryContext) {
     }
   };
   return {
-    refresh: () => client.invalidateQueries({ queryKey: inventoryKey(context) }),
+    refresh: () => refreshInventory(client, context),
     async writeDocument(input: Omit<SkillInput<"writeDocument">, keyof SkillInventoryContext>) {
       const result = await skillInventoryAdapter.writeDocument({ ...context, ...input });
       if (result.status === "ok") {

@@ -30,7 +30,7 @@ const bindingFor = ({ path: target, recursive }: WatchTarget) =>
 
 /** Rebind after a root appears or is replaced. Reconcile only after the new watches are ready. */
 export function observeSkillRoots(
-  readRoots: Effect.Effect<readonly WatchTarget[], SkillFileError>,
+  readRoots: (forceRefresh: boolean) => Effect.Effect<readonly WatchTarget[], SkillFileError>,
   changes: Stream.Stream<unknown>,
   host: FileWatchHost,
   refreshComposers: Effect.Effect<void>,
@@ -43,9 +43,11 @@ export function observeSkillRoots(
         Effect.forkScoped({ startImmediately: true }),
       );
       let started = false;
+      let forceRefresh = false;
       while (true) {
-        const roots = yield* started ? readRoots.pipe(Effect.orElseSucceed(() => [])) : readRoots;
-        const change = yield* Effect.scoped(
+        const read = readRoots(forceRefresh);
+        const roots = yield* started ? read.pipe(Effect.orElseSucceed(() => [])) : read;
+        const observed = yield* Effect.scoped(
           Effect.gen(function* () {
             const plans = new Map<
               string,
@@ -114,14 +116,18 @@ export function observeSkillRoots(
             started = true;
             const next = Queue.take(wake);
             const event = yield* degraded
-              ? Effect.raceFirst(next, Effect.sleep("15 seconds").pipe(Effect.as("files" as const)))
+              ? Effect.raceFirst(next, Effect.sleep("15 seconds").pipe(Effect.as("retry" as const)))
               : next;
             yield* Effect.sleep("75 millis");
             const pending = yield* Queue.clear(wake);
-            return event === "files" || pending.includes("files");
+            return {
+              forceRefresh: event !== "retry" || pending.length > 0,
+              refreshComposers: event !== "native" || pending.includes("files"),
+            };
           }),
         );
-        if (change) yield* refreshComposers;
+        forceRefresh = observed.forceRefresh;
+        if (observed.refreshComposers) yield* refreshComposers;
       }
     }),
   );

@@ -1,6 +1,10 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import * as Hash from "effect/Hash";
 import * as PubSub from "effect/PubSub";
+import * as RcMap from "effect/RcMap";
+import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import path from "node:path";
@@ -68,6 +72,26 @@ interface SkillInventoryPorts {
     projectId: string | null,
     effect: Effect.Effect<A, E>,
   ) => Effect.Effect<A, E>;
+}
+
+class InventoryRead implements Equal.Equal {
+  private readonly key: string;
+
+  constructor(
+    readonly input: SkillInput<"list">,
+    readonly scope: SkillInventoryScope,
+    revision: number,
+  ) {
+    this.key = JSON.stringify([input.hostId, input.projectId, scope.binding, revision]);
+  }
+
+  [Equal.symbol](that: Equal.Equal): boolean {
+    return that instanceof InventoryRead && this.key === that.key;
+  }
+
+  [Hash.symbol](): number {
+    return Hash.string(this.key);
+  }
 }
 
 interface RootReader {
@@ -205,6 +229,7 @@ export const makeSkillInventory = (ports: SkillInventoryPorts) =>
     // One lane covers all aliases and both ends of a move, including concurrent windows.
     const mutations = ports.fileLane ?? (yield* Semaphore.make(1));
     const settingsMutations = yield* Semaphore.make(1);
+    const inventoryRevision = yield* Ref.make(0);
     const changes = yield* PubSub.sliding<string>(32);
     const composerChanges = yield* PubSub.sliding<string>(1);
     yield* Effect.addFinalizer(() => PubSub.shutdown(changes));
@@ -214,10 +239,14 @@ export const makeSkillInventory = (ports: SkillInventoryPorts) =>
       Effect.asVoid,
     );
 
-    const inventory = Effect.fn("SkillInventory.inventory")(function* (input: SkillInput<"list">) {
-      if (input.hostId !== ports.hostId)
-        return yield* Effect.fail(error("unavailable", "Skills are available on the local host."));
-      const scope = yield* ports.resolve(input);
+    const resolveScope = (input: SkillInventoryContext) =>
+      input.hostId === ports.hostId
+        ? ports.resolve(input)
+        : Effect.fail(error("unavailable", "Skills are available on the local host."));
+    const buildInventory = Effect.fn("SkillInventory.inventory")(function* (
+      input: SkillInput<"list">,
+      scope: SkillInventoryScope,
+    ) {
       const locations = new Map<string, Location>();
       const candidates = new Map<string, Candidate>();
       const health = new Map<string, SkillInventorySnapshot["sources"][number]>();
@@ -512,6 +541,23 @@ export const makeSkillInventory = (ports: SkillInventoryPorts) =>
       };
     });
 
+    const inventory = (input: SkillInput<"list">) =>
+      resolveScope(input).pipe(Effect.flatMap((scope) => buildInventory(input, scope)));
+    const inventoryReads = yield* RcMap.make({
+      lookup: ({ input, scope }: InventoryRead) => buildInventory(input, scope),
+      // List and watch attach through separate IPC calls and can arrive across completion.
+      idleTimeToLive: "1 second",
+    });
+    const readInventory = Effect.fnUntraced(function* (input: SkillInput<"list">) {
+      const scope = yield* resolveScope(input);
+      const revision = yield* input.forceRefresh
+        ? Ref.updateAndGet(inventoryRevision, (value) => value + 1)
+        : Ref.get(inventoryRevision);
+      return yield* Effect.scoped(
+        RcMap.get(inventoryReads, new InventoryRead(input, scope, revision)),
+      );
+    });
+
     const target = (
       current: Effect.Success<ReturnType<typeof inventory>>,
       id: string,
@@ -558,7 +604,10 @@ export const makeSkillInventory = (ports: SkillInventoryPorts) =>
       const serialized = lane.withPermits(1)(Effect.uninterruptible(operation));
       return (ports.runInProject?.(input.projectId, serialized) ?? serialized).pipe(
         Effect.ensuring(
-          PubSub.publish(changes, input.hostId).pipe(Effect.andThen(refreshComposers)),
+          Ref.update(inventoryRevision, (value) => value + 1).pipe(
+            Effect.andThen(PubSub.publish(changes, input.hostId)),
+            Effect.andThen(refreshComposers),
+          ),
         ),
         Effect.catch((cause) => Effect.succeed(files.skillFailure(cause))),
       );
@@ -589,7 +638,7 @@ export const makeSkillInventory = (ports: SkillInventoryPorts) =>
     return {
       composerChanges: Stream.fromPubSub(composerChanges),
       list: (input: SkillInput<"list">) =>
-        asResult(inventory(input).pipe(Effect.map(({ snapshot }) => snapshot))),
+        asResult(readInventory(input).pipe(Effect.map(({ snapshot }) => snapshot))),
       readDocument: (input: SkillInput<"readDocument">) =>
         asResult(
           Effect.gen(function* () {
@@ -761,25 +810,26 @@ export const makeSkillInventory = (ports: SkillInventoryPorts) =>
         ),
       watch: (input: SkillInput<"watchStart">) =>
         observeSkillRoots(
-          inventory(input).pipe(
-            Effect.map(({ locations, targets }) => {
-              const watched = new Map<string, boolean>();
-              for (const location of locations.values()) {
-                watched.set(location.directory, true);
-                for (const { reader, cwd, claudeHome } of location.readers) {
-                  if (reader.agent !== "claude") continue;
-                  if (claudeHome) watched.set(path.join(claudeHome, "settings.json"), false);
-                  if (cwd) {
-                    watched.set(path.join(cwd, ".claude", "settings.json"), false);
-                    watched.set(path.join(cwd, ".claude", "settings.local.json"), false);
+          (forceRefresh) =>
+            readInventory({ ...input, forceRefresh }).pipe(
+              Effect.map(({ locations, targets }) => {
+                const watched = new Map<string, boolean>();
+                for (const location of locations.values()) {
+                  watched.set(location.directory, true);
+                  for (const { reader, cwd, claudeHome } of location.readers) {
+                    if (reader.agent !== "claude") continue;
+                    if (claudeHome) watched.set(path.join(claudeHome, "settings.json"), false);
+                    if (cwd) {
+                      watched.set(path.join(cwd, ".claude", "settings.json"), false);
+                      watched.set(path.join(cwd, ".claude", "settings.local.json"), false);
+                    }
                   }
                 }
-              }
-              const open = input.skillId ? targets.get(input.skillId) : undefined;
-              if (open) watched.set(open.row.directory, true);
-              return [...watched].map(([path, recursive]) => ({ path, recursive }));
-            }),
-          ),
+                const open = input.skillId ? targets.get(input.skillId) : undefined;
+                if (open) watched.set(open.row.directory, true);
+                return [...watched].map(([path, recursive]) => ({ path, recursive }));
+              }),
+            ),
           Stream.merge(
             ports.changes,
             Stream.fromPubSub(changes).pipe(Stream.filter((hostId) => hostId === input.hostId)),

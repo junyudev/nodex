@@ -460,9 +460,10 @@ from the plugin's native detail.
 ## Settings observation updates
 
 The local skill inventory watches registered locations and open skill directories. A missing
-location is observed through its existing ancestors. After the watch is ready, the inventory
-and open documents reconcile with disk. Skill mutations invalidate both Agents' composer
-observations. Native Codex skill changes also invalidate recommendations, previews and
+location is observed through its existing ancestors. Opening Skills uses the current native
+inventory and shares its initial discovery with watch setup. Explicit refresh and observed
+changes rescan the inventory. Open documents reconcile with disk once their watches are ready.
+Skill mutations invalidate both Agents' composer observations. Native Codex skill changes also invalidate recommendations, previews and
 affected plugin detail. App changes invalidate app-dependent plugin projections and MCP catalogs.
 MCP changes invalidate MCP/app status and detail without refetching unrelated skill or
 marketplace catalogs. Account and host changes remove old scoped and composer observations;

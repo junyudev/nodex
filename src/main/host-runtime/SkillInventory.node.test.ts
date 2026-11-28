@@ -51,7 +51,11 @@ describe("SkillInventory", () => {
   });
   afterEach(async () => fs.rm(temp, { recursive: true, force: true }));
 
-  const fixture = (native: SkillsListResponse = { data: [] }, watchHost?: FileWatchHost) =>
+  const fixture = (
+    native: SkillsListResponse = { data: [] },
+    watchHost?: FileWatchHost,
+    onCodexList?: (forceRefresh: boolean) => void,
+  ) =>
     makeSkillInventory({
       hostId: "local",
       home,
@@ -106,7 +110,11 @@ describe("SkillInventory", () => {
             },
           ],
         }),
-      codexList: () => Effect.succeed(native),
+      codexList: ({ forceRefresh }) =>
+        Effect.sync(() => {
+          onCodexList?.(forceRefresh ?? false);
+          return native;
+        }),
       codexSetEnabled: () => Effect.void,
       trashDirectory: (directory) =>
         Effect.tryPromise({
@@ -458,7 +466,9 @@ describe("SkillInventory", () => {
         listeners.set(key, listener);
         return Object.assign(new EventEmitter(), { close: () => listeners.delete(key) });
       });
-      const skills = yield* fixture(undefined, watchHost);
+      const scans: boolean[] = [];
+      const skills = yield* fixture(undefined, watchHost, (force) => scans.push(force));
+      value(yield* skills.list(project));
       const ready = yield* Deferred.make<void>();
       const events = yield* skills.watch(project).pipe(
         Stream.tap((event) =>
@@ -469,6 +479,7 @@ describe("SkillInventory", () => {
         Effect.forkScoped(),
       );
       yield* Deferred.await(ready);
+      expect(scans).toEqual([false]);
       const notifyParent = listeners.get(JSON.stringify([cwd, false]));
       if (!notifyParent)
         throw new Error("Expected a watch on the missing root's existing ancestor.");
@@ -478,10 +489,12 @@ describe("SkillInventory", () => {
       notifyParent("rename", ".agents");
       expect(yield* Fiber.join(events)).toEqual(["ready", "changed"]);
       expect(refreshed).toBe(1);
+      expect(scans).toEqual([false, true]);
       const location = value(yield* skills.list(project)).locations.find(
         (row) => row.directory === skillRoot,
       );
       expect(location).toMatchObject({ exists: true, skills: [{ name: "original" }] });
+      expect(scans).toEqual([false, true]);
     }),
   );
 });
