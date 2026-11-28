@@ -17,6 +17,7 @@ import { live as nativeLive } from "./PluginNativeOperations";
 import { PluginService } from "./PluginService";
 import { ChatGptDesktop } from "./ChatGptDesktop";
 import { CodexGateway } from "../codex-runtime/CodexGateway";
+import { live as schedulerLive } from "../codex-runtime/CodexRequestScheduler";
 import { CodexAppServerCapabilities } from "../codex-runtime/CodexAppServerCapabilities";
 import { CodexExecutionHostAuthState } from "../codex-runtime/CodexExecutionHostAuthState";
 import { ProjectWorkspace } from "../project-application/ProjectWorkspace";
@@ -408,12 +409,13 @@ const make = (
         workspace: false,
         workspaceCreated: false,
       }),
-      home: unavailable(),
+      publicHome: Effect.succeed(null),
       category: unavailable,
       page: unavailable,
       setEnabled: unavailable,
     });
   const services = Layer.mergeAll(
+    schedulerLive,
     Layer.succeed(StandaloneSkills, {
       recommendedContents: (id: string) =>
         id === "sample"
@@ -789,7 +791,7 @@ it.effect("keeps independent created-feed cursors and skips an exhausted user fe
       workspace: true,
       workspaceCreated: true,
     }),
-    home: unavailable(),
+    publicHome: unavailable(),
     category: unavailable,
     page: (input) =>
       Effect.sync(() => {
@@ -1061,7 +1063,7 @@ it.effect(
         workspace: false,
         workspaceCreated: false,
       }),
-      home: Effect.succeed({
+      publicHome: Effect.succeed({
         sections: [
           {
             id: "public",

@@ -62,13 +62,39 @@ const BACKGROUND_METADATA_METHODS = new Set<string>([
 ]);
 
 const COALESCIBLE_METHODS = new Set<string>([
-  ...Array.from(BACKGROUND_METADATA_METHODS).filter((method) => method !== "plugin/installed"),
+  ...BACKGROUND_METADATA_METHODS,
   "config/read",
   "thread/list",
   "thread/loaded/list",
   "thread/read",
   "thread/turns/list",
 ]);
+
+const PLUGIN_INVENTORY_MUTATIONS = new Set([
+  "account/login/start",
+  "account/logout",
+  "account/sessions/add",
+  "account/sessions/logout",
+  "account/sessions/switch",
+  "accountSession/switch",
+  "config/batchWrite",
+  "config/value/write",
+  "experimentalFeature/enablement/set",
+  "externalAgentConfig/import",
+  "marketplace/add",
+  "marketplace/remove",
+  "marketplace/upgrade",
+  "plugin/install",
+  "plugin/reconcile",
+  "plugin/share/checkout",
+  "plugin/share/delete",
+  "plugin/share/save",
+  "plugin/share/updateTargets",
+  "plugin/uninstall",
+]);
+
+export const changesCodexPluginInventory = (method: string): boolean =>
+  PLUGIN_INVENTORY_MUTATIONS.has(method);
 
 const THREAD_BACKGROUND_SOURCES = new Set<CodexRequestSchedulingSource>([
   "collab_hydration",

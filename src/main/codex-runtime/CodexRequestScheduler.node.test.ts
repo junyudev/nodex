@@ -916,6 +916,54 @@ describe("CodexRequestScheduler", () => {
       ),
   );
 
+  it.effect("shares installed inventory only between writes in the same scope", () =>
+    withOpenScheduler((scheduler) =>
+      Effect.gen(function* () {
+        const before = yield* Deferred.make<string>();
+        const during = yield* Deferred.make<string>();
+        const write = yield* Deferred.make<void>();
+        const entered = yield* Deferred.make<void>();
+        const read = (dispatch: Effect.Effect<string>, cwds: string[] = ["/project"]) =>
+          scheduler.schedule({
+            hostId: "local",
+            generation: 1,
+            method: "plugin/installed",
+            params: { cwds },
+            dispatch,
+          });
+
+        const original = yield* read(Deferred.await(before)).pipe(
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        const follower = yield* read(Effect.succeed("duplicate")).pipe(
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        assert.strictEqual(yield* read(Effect.succeed("other"), ["/other"]), "other");
+
+        const mutation = yield* request(
+          scheduler,
+          "plugin/install",
+          Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(write))),
+        ).pipe(Effect.forkScoped());
+        yield* Deferred.await(entered);
+        const overlapping = yield* read(Deferred.await(during)).pipe(
+          Effect.forkScoped({ startImmediately: true }),
+        );
+
+        yield* Deferred.succeed(write, undefined);
+        yield* Fiber.join(mutation);
+        assert.strictEqual(yield* read(Effect.succeed("after")), "after");
+
+        yield* Deferred.succeed(before, "before");
+        yield* Deferred.succeed(during, "during");
+        assert.strictEqual(yield* Fiber.join(original), "before");
+        assert.strictEqual(yield* Fiber.join(follower), "before");
+        assert.strictEqual(yield* Fiber.join(overlapping), "during");
+        assert.strictEqual(yield* read(Effect.succeed("latest")), "latest");
+      }),
+    ),
+  );
+
   it.effect("cancels a timed-out plugin inventory read and releases its scheduler slot", () =>
     withOpenScheduler((scheduler) =>
       Effect.gen(function* () {
@@ -940,6 +988,12 @@ describe("CodexRequestScheduler", () => {
         assert.strictEqual(error.operation, "scheduler.execution");
         assert.strictEqual((yield* scheduler.snapshot).current.inFlight, 0);
         yield* Deferred.await(interrupted);
+        assert.strictEqual(
+          yield* request(scheduler, "plugin/installed", Effect.succeed("retry"), {
+            timeoutMs: 30_000,
+          }),
+          "retry",
+        );
       }),
     ),
   );

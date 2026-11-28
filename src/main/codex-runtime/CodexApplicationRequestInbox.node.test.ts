@@ -816,9 +816,6 @@ describe("CodexRequestSchedulerPolicy", () => {
 
     test("does not coalesce item pages or mutations and skips unsafe keys", () => {
       expect(
-        codexRequestCoalescingKey(scheduledRequest("plugins", { method: "plugin/installed" })),
-      ).toBeNull();
-      expect(
         codexRequestCoalescingKey(scheduledRequest("items", { method: "thread/items/list" })),
       ).toBeNull();
       expect(

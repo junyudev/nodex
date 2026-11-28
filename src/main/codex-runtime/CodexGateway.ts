@@ -80,6 +80,9 @@ export interface CodexGatewayRequestOptions extends Omit<
   readonly wireTrace?: CodexRequestTraceContext | null;
 }
 
+type NativeScheduleOptions = CodexGatewayRequestOptions &
+  Pick<CodexRequestScheduleOptions, "coalesce">;
+
 export const codexGatewayGenerationFence = (input: {
   readonly hostId: string;
   readonly generation: number;
@@ -247,8 +250,9 @@ export const live = (
         expiresAtMs: scheduling?.expiresAtMs,
         conversationId: scheduling?.conversationId,
         widgetId: scheduling?.widgetId,
-        // Main requests own independent response and cancellation lifetimes.
-        coalesce: false,
+        // Main requests own independent response and cancellation lifetimes. Installed
+        // inventory reads share one request, which plugin mutations fence in the scheduler.
+        coalesce: method === "plugin/installed",
         queuedBytes: scheduling?.queuedBytes,
         onResponseMetrics: scheduling?.onResponseMetrics,
         timeoutMs:
@@ -319,7 +323,7 @@ export const live = (
         params: unknown,
         caller: CodexRendererRequestCaller &
           Partial<Pick<CodexRendererNativeRequestOrigin, "destinationId" | "abandonment">>,
-        scheduling: CodexGatewayRequestOptions | undefined,
+        scheduling: NativeScheduleOptions | undefined,
         responseTimeoutOwner: "main" | "caller",
         dispatchNative: (
           session: CodexAppServerSessionService,
@@ -467,7 +471,9 @@ export const live = (
               conversationId: scheduling?.conversationId,
               timeoutMs: caller.timeoutMs,
               expiresAtMs: caller.expiresAtMs,
-              coalesce: responseTimeoutOwner === "caller",
+              coalesce:
+                scheduling?.coalesce ??
+                (method !== "plugin/installed" && responseTimeoutOwner === "caller"),
               rendererCaller: caller.destinationId
                 ? { destinationId: caller.destinationId, abandonment: caller.abandonment }
                 : undefined,

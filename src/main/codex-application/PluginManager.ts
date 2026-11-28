@@ -80,6 +80,7 @@ import {
 } from "../../shared/codex-plugin-management-model";
 import { isCodexAppServerVersionAtLeast } from "../../shared/codex-app-server-version";
 import { CodexGateway } from "../codex-runtime/CodexGateway";
+import { CodexRequestScheduler } from "../codex-runtime/CodexRequestScheduler";
 import { CodexAppServerCapabilities } from "../codex-runtime/CodexAppServerCapabilities";
 import { CodexExecutionHostAuthState } from "../codex-runtime/CodexExecutionHostAuthState";
 import { ProjectWorkspace } from "../project-application/ProjectWorkspace";
@@ -141,6 +142,7 @@ export const live = (options: {
     PluginManager,
     Effect.gen(function* () {
       const gateway = yield* CodexGateway;
+      const scheduler = yield* CodexRequestScheduler;
       const versions = yield* CodexAppServerCapabilities;
       const auth = yield* CodexExecutionHostAuthState;
       const workspace = yield* ProjectWorkspace;
@@ -318,6 +320,9 @@ export const live = (options: {
             .requestOnHost("local", method, params, {
               expectedHostId: "local",
               expectedGeneration: context.hostGeneration,
+              ...(method === "plugin/installed"
+                ? { pluginInventoryAccountEpoch: context.accountEpoch }
+                : {}),
             })
             .pipe(Effect.mapError((error) => nativeFailure(error, failedAction))),
         );
@@ -1098,10 +1103,10 @@ export const live = (options: {
           return yield* pluginHooks(context, detail.summary.id);
         }),
         list: Effect.fn("PluginManager.list")(function* (context, input) {
-          const [response, active] = yield* Effect.all([
-            directory(context, input.forceRefetch),
-            installed(context),
-          ]);
+          const [response, active] = yield* Effect.all(
+            [directory(context, input.forceRefetch), installed(context)],
+            { concurrency: 2 },
+          );
           return {
             context,
             response: {
@@ -1141,11 +1146,13 @@ export const live = (options: {
             })[0]!,
             yield* localSources,
           );
-          const scopeById = yield* scopes;
-          const installedPackage = yield* readInstalledPlugin(options.codexHome, row.summary);
+          const [scopeById, installedPackage] = yield* Effect.all(
+            [scopes, readInstalledPlugin(options.codexHome, row.summary)],
+            { concurrency: 2 },
+          );
           const ui = row.summary.interface;
-          const appView = detail.apps.length
-            ? yield* withOperationLease(
+          const appObservation = detail.apps.length
+            ? withOperationLease(
                 apps.list(context, {
                   ...context,
                   appIds: detail.apps.map((app) => app.id),
@@ -1157,20 +1164,12 @@ export const live = (options: {
                   connectionError: pluginFailure(error),
                 })),
               )
-            : null;
-          const appConnectionStates = Object.fromEntries(
-            detail.apps.map((app) => [
-              app.id,
-              appView?.apps.find(
-                (row) => normalizeConnectorId(row.id) === normalizeConnectorId(app.id),
-              )?.connectionState ?? "unknown",
-            ]),
-          );
+            : Effect.succeed(null);
           const remoteId =
             detail.summary.remotePluginId ?? detail.summary.shareContext?.remotePluginId;
-          const worksWith =
+          const dependencyObservation =
             remoteId && (yield* PluginServiceAccount) !== null
-              ? yield* accountMetadata.dependencies(remoteId).pipe(
+              ? accountMetadata.dependencies(remoteId).pipe(
                   Effect.map((dependencies) => ({
                     dependencies: dependencies ?? [],
                     available: dependencies !== null,
@@ -1182,26 +1181,10 @@ export const live = (options: {
                     error: pluginFailure(error),
                   })),
                 )
-              : { dependencies: [], available: false, error: null };
-          const providerInventory =
-            worksWith.available && worksWith.dependencies.length
-              ? yield* installed(context).pipe(Effect.orElseSucceed(() => null))
-              : null;
-          const dependencies = worksWith.dependencies.map((provider) => ({
-            ...provider,
-            installed:
-              providerInventory && !providerInventory.marketplaceLoadErrors.length
-                ? rows(providerInventory).some(
-                    (row) =>
-                      row.summary.installed &&
-                      (row.stableIdentity === provider.pluginId ||
-                        row.nativeId === provider.pluginId),
-                  )
-                : null,
-          }));
-          const skillInventory =
+              : Effect.succeed({ dependencies: [], available: false, error: null });
+          const skillObservation =
             row.summary.installed && detail.skills.length
-              ? yield* request(context, "skills/list", {
+              ? request(context, "skills/list", {
                   cwds: [...context.cwds],
                   forceReload: false,
                 }).pipe(
@@ -1221,9 +1204,9 @@ export const live = (options: {
                   }),
                   Effect.orElseSucceed((error) => ({ skills: [], error: pluginFailure(error) })),
                 )
-              : { skills: [], error: null };
-          const hookInventory = row.summary.installed
-            ? yield* pluginHooks(context, row.nativeId).pipe(
+              : Effect.succeed({ skills: [], error: null });
+          const hookObservation = row.summary.installed
+            ? pluginHooks(context, row.nativeId).pipe(
                 Effect.map((value) => ({ ...value, error: null })),
                 Effect.orElseSucceed((error) => ({
                   available: false,
@@ -1232,10 +1215,10 @@ export const live = (options: {
                   error: pluginFailure(error),
                 })),
               )
-            : { available: false, hooks: [], needsReviewCount: 0, error: null };
-          const mcpInventory =
+            : Effect.succeed({ available: false, hooks: [], needsReviewCount: 0, error: null });
+          const mcpObservation =
             row.summary.installed && detail.mcpServers.length
-              ? yield* Effect.all([configRead(context), mcpStatuses(context)]).pipe(
+              ? Effect.all([configRead(context), mcpStatuses(context)], { concurrency: 2 }).pipe(
                   Effect.map(([config, statuses]) => ({ config, statuses, error: null })),
                   Effect.orElseSucceed((error) => ({
                     config: null,
@@ -1243,7 +1226,50 @@ export const live = (options: {
                     error: pluginFailure(error),
                   })),
                 )
-              : { config: null, statuses: [], error: null };
+              : Effect.succeed({ config: null, statuses: [], error: null });
+          const [
+            appView,
+            { worksWith, providerInventory },
+            skillInventory,
+            hookInventory,
+            mcpInventory,
+          ] = yield* Effect.all(
+            [
+              appObservation,
+              Effect.gen(function* () {
+                const worksWith = yield* dependencyObservation;
+                const providerInventory =
+                  worksWith.available && worksWith.dependencies.length
+                    ? yield* installed(context).pipe(Effect.orElseSucceed(() => null))
+                    : null;
+                return { worksWith, providerInventory };
+              }),
+              skillObservation,
+              hookObservation,
+              mcpObservation,
+            ],
+            { concurrency: 4 },
+          );
+          const appConnectionStates = Object.fromEntries(
+            detail.apps.map((app) => [
+              app.id,
+              appView?.apps.find(
+                (row) => normalizeConnectorId(row.id) === normalizeConnectorId(app.id),
+              )?.connectionState ?? "unknown",
+            ]),
+          );
+          const dependencies = worksWith.dependencies.map((provider) => ({
+            ...provider,
+            installed:
+              providerInventory && !providerInventory.marketplaceLoadErrors.length
+                ? rows(providerInventory).some(
+                    (row) =>
+                      row.summary.installed &&
+                      (row.stableIdentity === provider.pluginId ||
+                        row.nativeId === provider.pluginId),
+                  )
+                : null,
+          }));
           return {
             appConnectionStates,
             appConnectionError: appView?.connectionError ?? null,
@@ -1458,14 +1484,20 @@ export const live = (options: {
             Effect.map((response) => response as unknown as PluginQueries["hooks"]["output"]),
           ),
         "public-home": Effect.fn("PluginManager.publicHome")(function* (context) {
-          const capabilities = yield* access(context);
-          const inventory = yield* requireInventory(context);
-          if (capabilities.publicHome) {
-            const home = yield* service.home;
+          const source = Effect.gen(function* () {
+            const home = yield* service.publicHome;
+            yield* assertCurrent(context);
+            if (home) return { kind: "service" as const, home };
+            return { kind: "local" as const, response: yield* directory(context) };
+          });
+          const [catalog, inventory] = yield* Effect.all([source, requireInventory(context)], {
+            concurrency: 2,
+          });
+          if (catalog.kind === "service") {
             return {
               source: "service",
               sections: mergePluginSections(
-                home.sections.map((section) => ({
+                catalog.home.sections.map((section) => ({
                   id: section.id,
                   title: section.title,
                   urlSlug: section.url_slug ?? null,
@@ -1474,12 +1506,11 @@ export const live = (options: {
               ),
             };
           }
-          const response = yield* directory(context);
           return {
             source: "local",
             sections: buildLocalPluginSections(
-              mergeInstalledRows(rows(response), inventory),
-              response.featuredPluginIds,
+              mergeInstalledRows(rows(catalog.response), inventory),
+              catalog.response.featuredPluginIds,
             ),
           };
         }),
@@ -2403,34 +2434,37 @@ export const live = (options: {
           }
           return value;
         }),
-        command: <K extends keyof PluginCommands>(name: K, input: PluginCommands[K]["input"]) =>
-          lane
+        command: <K extends keyof PluginCommands>(name: K, input: PluginCommands[K]["input"]) => {
+          const operation = Effect.gen(function* () {
+            const lease = yield* auth.backendLease(input.hostId);
+            const context = yield* resolve(input);
+            if (lease.aborted)
+              return yield* pluginError("account_changed", "The authenticated account changed.");
+            const expected = yield* captureAccount;
+            const value = yield* commandHandlers[name](context, input).pipe(
+              Effect.provideService(PluginServiceAccount, expected),
+              Effect.provideService(PluginOperationLease, lease),
+              Effect.tapError((error) =>
+                error.code === "mutation_outcome_unknown"
+                  ? emit("plugins").pipe(Effect.andThen(installed(context)), Effect.ignore)
+                  : Effect.void,
+              ),
+            );
+            if (lease.aborted)
+              return yield* pluginError("account_changed", "The authenticated account changed.");
+            return value;
+          });
+          const changesInventory =
+            input.hostId === "local" &&
+            name !== "folder-pick" &&
+            name !== "folder-prepare" &&
+            name !== "folder-discard";
+          // A command can change disk or account state without a native plugin write.
+          return lane
             .withPermits(1)(
-              Effect.gen(function* () {
-                const lease = yield* auth.backendLease(input.hostId);
-                const context = yield* resolve(input);
-                if (lease.aborted)
-                  return yield* pluginError(
-                    "account_changed",
-                    "The authenticated account changed.",
-                  );
-                const expected = yield* captureAccount;
-                const value = yield* commandHandlers[name](context, input).pipe(
-                  Effect.provideService(PluginServiceAccount, expected),
-                  Effect.provideService(PluginOperationLease, lease),
-                  Effect.tapError((error) =>
-                    error.code === "mutation_outcome_unknown"
-                      ? emit("plugins").pipe(Effect.andThen(installed(context)), Effect.ignore)
-                      : Effect.void,
-                  ),
-                );
-                if (lease.aborted)
-                  return yield* pluginError(
-                    "account_changed",
-                    "The authenticated account changed.",
-                  );
-                return value;
-              }),
+              changesInventory
+                ? scheduler.withPluginInventoryMutation(input.hostId, operation)
+                : operation,
             )
             .pipe(
               Effect.catch((error) =>
@@ -2456,7 +2490,8 @@ export const live = (options: {
                         : failed(error)) as PluginCommands[K]["output"],
                 ),
               ),
-            ),
+            );
+        },
       });
     }),
   );

@@ -570,6 +570,8 @@ describe("PluginApps", () => {
 
 describe("PluginService", () => {
   const live = livePluginService;
+  const homes = (calls: ReadonlyArray<{ path: string }>) =>
+    calls.filter(({ path }) => path === "ps/plugins/home");
   const token = (account: string) =>
     `x.${Buffer.from(JSON.stringify({ exp: 9999999999, "https://api.openai.com/auth": { chatgpt_account_id: account, user_id: "u" } })).toString("base64url")}.x`;
   const make = (
@@ -667,7 +669,8 @@ describe("PluginService", () => {
       return withService(h, (service) =>
         Effect.gen(function* () {
           assert.strictEqual((yield* service.access).publicHome, false);
-          const result = yield* service.home.pipe(Effect.result);
+          assert.strictEqual(yield* service.publicHome, null);
+          const result = yield* service.page({ feed: "user", limit: 9 }).pipe(Effect.result);
           assert.strictEqual(result._tag, "Failure");
           if (result._tag === "Failure") assert.strictEqual(result.failure.code, "policy_denied");
         }),
@@ -680,12 +683,14 @@ describe("PluginService", () => {
     return Effect.gen(function* () {
       yield* withService(malformed, (service) =>
         Effect.gen(function* () {
-          assert.strictEqual((yield* service.home.pipe(Effect.result))._tag, "Failure");
+          assert.strictEqual((yield* service.publicHome.pipe(Effect.result))._tag, "Failure");
+          assert.strictEqual((yield* service.access).publicHome, true);
+          assert.strictEqual(homes(malformed.calls).length, 1);
         }),
       );
       yield* withService(changed, (service) =>
         Effect.gen(function* () {
-          const result = yield* service.home.pipe(Effect.result);
+          const result = yield* service.publicHome.pipe(Effect.result);
           assert.strictEqual(result._tag, "Failure");
           if (result._tag === "Failure") assert.strictEqual(result.failure.code, "account_changed");
         }),
@@ -726,12 +731,16 @@ describe("PluginService", () => {
       const h = make({ workspace: true });
       return withService(h, (service) =>
         Effect.gen(function* () {
+          const home = yield* service.publicHome;
+          assert.strictEqual(home?.sections[0]?.plugins[0]?.id, "plugin");
+          assert.strictEqual(homes(h.calls).length, 1);
+          const count = h.calls.length;
           const first = yield* service.access;
           assert.strictEqual(first.workspace, true);
           assert.strictEqual(first.shared, true);
-          const count = h.calls.length;
-          yield* service.access;
           assert.strictEqual(h.calls.length, count);
+          yield* service.publicHome;
+          assert.strictEqual(h.calls.length, count + 1);
           assert.strictEqual(
             h.calls.some((call) => call.path.includes("/workspace/shared")),
             true,
@@ -745,7 +754,7 @@ describe("PluginService", () => {
     const h = make();
     return withService(h, (service) =>
       Effect.gen(function* () {
-        const result = yield* service.home.pipe(
+        const result = yield* service.publicHome.pipe(
           Effect.provideService(PluginServiceAccount, { accountId: "different", userId: "u" }),
           Effect.result,
         );
