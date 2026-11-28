@@ -12,7 +12,6 @@ import { commandPluginManagement } from "./plugin-management-adapter";
 vi.mock("./plugin-management-adapter", () => ({
   commandPluginManagement: vi.fn(),
   subscribePluginManagement: vi.fn(() => () => {}),
-  subscribePluginProjectChanges: vi.fn(() => () => {}),
 }));
 const context = { hostId: "local", projectId: null } as const;
 const scope = { ...context, accountEpoch: 1, hostGeneration: 1, bindingRevision: null, cwds: [] };
@@ -149,8 +148,8 @@ describe("plugin mutation cache settlement", () => {
   });
   it("publishes removal progress before the caller knows its operation ID", () => {
     const queryClient = client();
-    queryClient.setQueryData(pluginManagementKeys.context(context), scope);
     const progress = {
+      context: scope,
       marketplaceName: "custom",
       operationId: "removal-1",
       pluginIds: ["a", "b"],
@@ -217,36 +216,43 @@ it("keeps fresh unrelated observations when an operation with no optimistic patc
   await runPluginMutation(queryClient, context, "mcp-login", { name: "server" });
   expect(queryClient.getQueryData(apps)).toEqual({ version: 2 });
 });
-it("fences MCP OAuth completion by account and host generation", () => {
+it("delivers an MCP OAuth completion to every Project open on its host", () => {
   const queryClient = client();
-  queryClient.setQueryData(pluginManagementKeys.context(context), scope);
-  const key = pluginManagementKeys.resource(scope, "mcp-oauth-completion");
+  const other = { ...context, projectId: "other" };
+  const remote = { ...context, hostId: "remote" };
+  for (const scope of [context, other, remote])
+    queryClient.setQueryData(pluginManagementKeys.resource(scope, "mcp-servers"), []);
   const completion = { name: "server", threadId: null, success: true };
   applyPluginManagementEvent(queryClient, {
     hostId: "local",
-    hostGeneration: 1,
     accountEpoch: 1,
     kind: "mcp",
     mcpOauthCompletion: completion,
   });
-  expect(queryClient.getQueryData(key)).toEqual(completion);
-  for (const stale of [
-    { hostGeneration: 0, accountEpoch: 1 },
-    { hostGeneration: 1, accountEpoch: 0 },
-  ])
-    applyPluginManagementEvent(queryClient, {
-      ...stale,
-      hostId: "local",
-      kind: "mcp",
-      mcpOauthCompletion: { ...completion, success: false },
-    });
-  expect(queryClient.getQueryData(key)).toEqual(completion);
+  for (const scope of [context, other])
+    expect(
+      queryClient.getQueryData(pluginManagementKeys.resource(scope, "mcp-oauth-completion")),
+    ).toEqual(completion);
+  expect(
+    queryClient.getQueryData(pluginManagementKeys.resource(remote, "mcp-oauth-completion")),
+  ).toBeUndefined();
+});
+it("revalidates held replies in place after a replacement session and discards another account's", () => {
+  const queryClient = client();
+  const installed = pluginManagementKeys.resource(context, "installed");
+  const composer = queryKeys.codexComposerSkills.list([], "local");
+  for (const key of [installed, composer]) queryClient.setQueryData(key, { rows: [] });
+  applyPluginManagementEvent(queryClient, { hostId: "local", accountEpoch: 1, kind: "connection" });
+  for (const key of [installed, composer]) {
+    expect(queryClient.getQueryData(key)).toEqual({ rows: [] });
+    expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
+  }
+  applyPluginManagementEvent(queryClient, { hostId: "local", accountEpoch: 2, kind: "account" });
+  for (const key of [installed, composer]) expect(queryClient.getQueryData(key)).toBeUndefined();
 });
 it("keeps marketplace progress in its originating Project and remembers successful recommended installs", async () => {
   const queryClient = client();
-  queryClient.setQueryData(pluginManagementKeys.context(context), scope);
   const other = { ...scope, projectId: "other" };
-  queryClient.setQueryData(pluginManagementKeys.context(other), other);
   applyPluginManagementEvent(queryClient, {
     hostId: "local",
     accountEpoch: 1,

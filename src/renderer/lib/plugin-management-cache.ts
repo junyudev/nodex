@@ -1,4 +1,3 @@
-import { spaceQueryKey } from "./renderer-space";
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import type {
   PluginContext,
@@ -10,13 +9,9 @@ import type {
   SkillEnabledSelector,
 } from "../../shared/codex-plugin-management";
 import { pluginActionState } from "../../shared/codex-plugin-management-model";
-import { pluginManagementKeys } from "./plugin-management-query-keys";
+import { pluginManagementKeys, pluginQueryParts } from "./plugin-management-query-keys";
 import { queryKeys } from "./query-keys";
-import {
-  commandPluginManagement,
-  subscribePluginManagement,
-  subscribePluginProjectChanges,
-} from "./plugin-management-adapter";
+import { commandPluginManagement, subscribePluginManagement } from "./plugin-management-adapter";
 
 export type PluginPatch = {
   readonly installed?: boolean;
@@ -108,6 +103,8 @@ const resourcesForChange = (kind: PluginManagementChanged["kind"]): readonly str
   if (kind === "mcp") return ["mcp-servers", "apps", "app-tools", "read"];
   return null;
 };
+const isHostComposerQuery = (hostId: string) => (query: { queryKey: QueryKey }) =>
+  query.queryKey[4] === hostId;
 export async function invalidatePluginManagement(
   client: QueryClient,
   hostId: string,
@@ -121,10 +118,13 @@ export async function invalidatePluginManagement(
   await Promise.all([
     client.invalidateQueries({
       queryKey: pluginManagementKeys.all(hostId),
-      predicate: (query) => resources === null || resources.includes(String(query.queryKey[9])),
+      predicate: (query) => {
+        const parts = pluginQueryParts(query.queryKey);
+        return parts !== null && (resources === null || resources.includes(parts.resource));
+      },
     }),
     ...composer.map((queryKey) =>
-      client.invalidateQueries({ queryKey, predicate: (query) => query.queryKey[4] === hostId }),
+      client.invalidateQueries({ queryKey, predicate: isHostComposerQuery(hostId) }),
     ),
     ...(kind === "skills" || kind === "hooks"
       ? []
@@ -147,105 +147,62 @@ const changeForCommand = (name: keyof PluginCommands): PluginManagementChanged["
 const accountRevisions = new WeakMap<QueryClient, Map<string, number>>();
 const accountRevision = (client: QueryClient, hostId: string) =>
   accountRevisions.get(client)?.get(hostId) ?? 0;
+/** Every Project the cache holds plugin replies for on a host. */
+function cachedScopes(client: QueryClient, hostId: string): readonly PluginContext[] {
+  const scopes = new Map<string | null, PluginContext>();
+  for (const query of client
+    .getQueryCache()
+    .findAll({ queryKey: pluginManagementKeys.all(hostId) })) {
+    const parts = pluginQueryParts(query.queryKey);
+    if (parts) scopes.set(parts.projectId, { hostId, projectId: parts.projectId });
+  }
+  return [...scopes.values()];
+}
+/** Replies of another account are discarded; what is on screen loads again for the new one. */
+function discardAccountReplies(client: QueryClient, hostId: string): void {
+  const revisions = accountRevisions.get(client) ?? new Map<string, number>();
+  revisions.set(hostId, accountRevision(client, hostId) + 1);
+  accountRevisions.set(client, revisions);
+  void client.resetQueries({ queryKey: pluginManagementKeys.all(hostId) });
+  for (const queryKey of [
+    queryKeys.codexComposerPlugins.all(),
+    queryKeys.codexComposerSkills.all(),
+  ])
+    void client.resetQueries({ queryKey, predicate: isHostComposerQuery(hostId) });
+  void client.resetQueries({ queryKey: queryKeys.mcp.apps() });
+  void client.resetQueries({ queryKey: queryKeys.mcp.statuses() });
+}
 export function applyPluginManagementEvent(
   client: QueryClient,
   event: PluginManagementChanged,
 ): void {
-  if (event.progress || event.mcpOauthCompletion) {
-    for (const [key] of client.getQueriesData({
-      queryKey: spaceQueryKey(["plugin-management-context", event.hostId]),
-    })) {
-      const capabilities =
-        client.getQueryData<import("../../shared/codex-plugin-management").ResolvedPluginContext>(
-          key,
-        );
-      const progressContext = event.progress?.context;
-      if (
-        capabilities &&
-        capabilities.accountEpoch === event.accountEpoch &&
-        (event.hostGeneration === undefined ||
-          capabilities.hostGeneration === event.hostGeneration) &&
-        (!progressContext ||
-          JSON.stringify(pluginManagementKeys.scope(progressContext)) ===
-            JSON.stringify(pluginManagementKeys.scope(capabilities)))
-      ) {
-        if (event.mcpOauthCompletion)
-          client.setQueryData(
-            pluginManagementKeys.resource(capabilities, "mcp-oauth-completion"),
-            event.mcpOauthCompletion,
-          );
-        if (!event.progress) continue;
+  if (event.kind === "account") return discardAccountReplies(client, event.hostId);
+  // Main publishes only progress and completions that belong to the current account and session.
+  const { progress, mcpOauthCompletion } = event;
+  if (progress) {
+    const scopes = progress.context ? [progress.context] : cachedScopes(client, event.hostId);
+    for (const scope of scopes)
+      for (const operationId of [null, progress.operationId])
         client.setQueryData(
-          pluginManagementKeys.resource(capabilities, "marketplace-progress", null),
-          event.progress,
+          pluginManagementKeys.resource(scope, "marketplace-progress", operationId),
+          progress,
         );
-        client.setQueryData(
-          pluginManagementKeys.resource(
-            capabilities,
-            "marketplace-progress",
-            event.progress.operationId,
-          ),
-          event.progress,
-        );
-      }
-    }
   }
-  if (event.kind === "account" || event.kind === "connection") {
-    const revisions = accountRevisions.get(client) ?? new Map<string, number>();
-    revisions.set(event.hostId, accountRevision(client, event.hostId) + 1);
-    accountRevisions.set(client, revisions);
-    void client.cancelQueries({ queryKey: pluginManagementKeys.all(event.hostId) });
-    client.removeQueries({ queryKey: pluginManagementKeys.all(event.hostId) });
-    for (const queryKey of [
-      queryKeys.codexComposerPlugins.all(),
-      queryKeys.codexComposerSkills.all(),
-    ]) {
-      void client.cancelQueries({
-        queryKey,
-        predicate: (query) => query.queryKey[4] === event.hostId,
-      });
-      client.removeQueries({ queryKey, predicate: (query) => query.queryKey[4] === event.hostId });
-    }
-    client.removeQueries({ queryKey: queryKeys.mcp.apps() });
-    client.removeQueries({ queryKey: queryKeys.mcp.statuses() });
-    void client.resetQueries({
-      queryKey: spaceQueryKey(["plugin-management-context", event.hostId]),
-    });
-    void client.resetQueries({
-      queryKey: spaceQueryKey(["plugin-management-capabilities", event.hostId]),
-    });
-  }
+  if (mcpOauthCompletion)
+    for (const scope of cachedScopes(client, event.hostId))
+      client.setQueryData(
+        pluginManagementKeys.resource(scope, "mcp-oauth-completion"),
+        mcpOauthCompletion,
+      );
   void invalidatePluginManagement(client, event.hostId, event.kind);
 }
 const subscriptions = new WeakMap<QueryClient, { count: number; release: () => void }>();
 export function acquirePluginManagementSubscription(client: QueryClient): () => void {
   let subscription = subscriptions.get(client);
   if (!subscription) {
-    const releaseInventory = subscribePluginManagement((event) =>
-      applyPluginManagementEvent(client, event),
-    );
-    const releaseProjects = subscribePluginProjectChanges((event) => {
-      if (!["sources", "lifecycle", "delete"].includes(event.changeType)) return;
-      const matches = (query: { queryKey: QueryKey }) =>
-        event.projectId === undefined || query.queryKey[6] === event.projectId;
-      void client.cancelQueries({
-        queryKey: spaceQueryKey(["plugin-management"]),
-        predicate: matches,
-      });
-      client.removeQueries({ queryKey: spaceQueryKey(["plugin-management"]), predicate: matches });
-      for (const prefix of ["plugin-management-context", "plugin-management-capabilities"])
-        void client.resetQueries({
-          queryKey: spaceQueryKey([prefix]),
-          predicate: (query) =>
-            event.projectId === undefined || query.queryKey[4] === event.projectId,
-        });
-    });
     subscription = {
       count: 0,
-      release: () => {
-        releaseInventory();
-        releaseProjects();
-      },
+      release: subscribePluginManagement((event) => applyPluginManagementEvent(client, event)),
     };
     subscriptions.set(client, subscription);
   }
@@ -302,13 +259,14 @@ export async function runPluginMutation<K extends PluginMutationName>(
   await client.cancelQueries({ queryKey });
   if (name === "mcp-login")
     for (const [key] of client.getQueriesData({ queryKey })) {
-      if (key[9] === "mcp-oauth-completion") client.setQueryData(key, null);
+      if (pluginQueryParts(key)?.resource === "mcp-oauth-completion")
+        client.setQueryData(key, null);
     }
   const snapshots = client.getQueriesData({ queryKey });
   const touched: typeof snapshots = [];
   if (name === "skill-enabled")
     for (const snapshot of snapshots) {
-      if (!["skills", "read"].includes(String(snapshot[0][9]))) continue;
+      if (!["skills", "read"].includes(pluginQueryParts(snapshot[0])?.resource ?? "")) continue;
       touched.push(snapshot);
       client.setQueryData(snapshot[0], (current: unknown) =>
         patchSkillData(current, input as unknown as SkillEnabledSelector),
@@ -364,14 +322,10 @@ export async function runPluginMutation<K extends PluginMutationName>(
       }
       if (name === "skill-install" && "id" in input && typeof input.id === "string") {
         const installedId = input.id;
-        const scope = client.getQueryData<
-          import("../../shared/codex-plugin-management").ResolvedPluginContext
-        >(pluginManagementKeys.context(context));
-        if (scope)
-          client.setQueryData<readonly string[]>(
-            pluginManagementKeys.resource(scope, "recommended-installs"),
-            (previous) => [...new Set([...(previous ?? []), installedId])],
-          );
+        client.setQueryData<readonly string[]>(
+          pluginManagementKeys.resource(context, "recommended-installs"),
+          (previous) => [...new Set([...(previous ?? []), installedId])],
+        );
       }
       if (target) {
         const patch =
@@ -393,7 +347,7 @@ export async function runPluginMutation<K extends PluginMutationName>(
             .find(Boolean);
           if (candidate)
             for (const [key] of snapshots) {
-              if (key[9] !== "installed") continue;
+              if (pluginQueryParts(key)?.resource !== "installed") continue;
               client.setQueryData(key, (current: unknown) => {
                 if (
                   !record(current) ||

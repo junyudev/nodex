@@ -6,12 +6,24 @@ import { PageEmptyState } from "@/components/ui/section-header";
 import { useIntl } from "@/lib/i18n";
 import { useAgentRuntimeProviders } from "@/lib/use-agent-runtime-providers";
 import type { CustomizeNavigation } from "../customize-navigation";
+import type { QueryClient } from "@tanstack/react-query";
+import { prefetchPluginsDirectory, type PluginContext } from "../plugin-management";
 import { resolvePluginsRouteState } from "../plugins-routes";
 import { PluginAppsOnboarding } from "./plugin-apps-onboarding";
 import { PluginDetailPage } from "./plugin-detail-page";
 import { PluginsDirectoryPage } from "./plugins-directory-page";
 import { SkillRoutePage } from "./skill-route-page";
 import { SkillsPage } from "./skills-page";
+
+/** Customize manages the local host's plugins for the Project it was opened over. */
+const customizeContext = (projectId: string | null): PluginContext => ({
+  hostId: "local",
+  projectId,
+});
+
+export function prefetchPluginsRoute(client: QueryClient, projectId: string | null): void {
+  prefetchPluginsDirectory(client, customizeContext(projectId));
+}
 
 export interface PluginsRouteProps {
   readonly path: string;
@@ -69,7 +81,7 @@ export function PluginsRoute({ path, navigation }: PluginsRouteProps) {
       />
     );
   }
-  const context = { hostId: "local", projectId: navigation.projectId };
+  const context = customizeContext(navigation.projectId);
   // Grids switch to two columns from the page's width, not the content column's.
   return (
     <div className="@container/skills-grid flex h-full w-full min-w-0 flex-1 flex-col">

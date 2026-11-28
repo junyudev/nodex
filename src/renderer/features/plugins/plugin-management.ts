@@ -4,6 +4,8 @@ import {
   useQuery,
   useInfiniteQuery,
   useQueryClient,
+  skipToken,
+  type QueryClient,
   type InfiniteData,
   type UseInfiniteQueryResult,
   type UseQueryResult,
@@ -20,7 +22,6 @@ import type {
   PluginMutationResult,
   MarketplaceRemovalProgress,
   MarketplaceRemovalPreview,
-  PluginManagementCapabilities,
   PublicPluginSections,
   PersonalPlugins,
   PluginDetailView,
@@ -33,14 +34,10 @@ import {
   selectSkills,
   selectSkillsBrowse,
 } from "./model/selectors";
-import {
-  acquirePluginManagementSubscription,
-  runPluginMutation,
-} from "../../lib/plugin-management-cache";
+import { runPluginMutation } from "../../lib/plugin-management-cache";
 import {
   personalPluginPageOptions,
-  pluginCapabilitiesOptions,
-  pluginContextOptions,
+  otherProjectReply,
   pluginPageOptions,
   pluginQueryOptions,
 } from "../../lib/plugin-management-query-options";
@@ -108,28 +105,25 @@ export interface PluginManagement {
   readonly preparePluginHelper: Command<"prepare-helper">;
   readonly refresh: () => Promise<PluginCommands["refresh"]["output"]>;
 }
-export function usePluginCapabilities(
-  context: PluginContext,
-): UseQueryResult<PluginManagementCapabilities> {
-  const client = useQueryClient();
-  useEffect(() => acquirePluginManagementSubscription(client), [client]);
-  return useQuery(pluginCapabilitiesOptions(context, useScope(context)));
-}
-function useScope(context: PluginContext) {
-  const client = useQueryClient();
-  useEffect(() => acquirePluginManagementSubscription(client), [client]);
-  return useQuery(pluginContextOptions(context)).data;
+/** Warms the Public directory and the Installed sidebar, which Plugins paints first. */
+export function prefetchPluginsDirectory(client: QueryClient, context: PluginContext): void {
+  void client.prefetchQuery(pluginQueryOptions(context, "public-home", {}));
+  void client.prefetchQuery(pluginQueryOptions(context, "installed", {}));
 }
 export function usePublicPluginSections(
   context: PluginContext,
 ): UseQueryResult<PublicPluginSections> {
-  return useQuery(pluginQueryOptions(useScope(context), context, "public-home", {}));
+  const client = useQueryClient();
+  return useQuery({
+    ...pluginQueryOptions(context, "public-home", {}),
+    placeholderData: () => otherProjectReply(client, context, "public-home", {}),
+  });
 }
 export function usePluginCategory(
   context: PluginContext,
   input: { slug: string; search?: string },
 ): PluginInfiniteQuery {
-  const query = useInfiniteQuery(pluginPageOptions(useScope(context), context, "category", input));
+  const query = useInfiniteQuery(pluginPageOptions(context, "category", input));
   return {
     ...infiniteState(query),
     rows: dedupePluginRows(query.data?.pages.flatMap((page) => page.rows) ?? []),
@@ -137,13 +131,17 @@ export function usePluginCategory(
   };
 }
 export function usePersonalPlugins(context: PluginContext): UseQueryResult<PersonalPlugins> {
-  return useQuery(pluginQueryOptions(useScope(context), context, "personal", {}));
+  const client = useQueryClient();
+  return useQuery({
+    ...pluginQueryOptions(context, "personal", {}),
+    placeholderData: () => otherProjectReply(client, context, "personal", {}),
+  });
 }
 function usePersonalPage(
   context: PluginContext,
   feed: "created" | "shared",
 ): PersonalInfiniteQuery {
-  const query = useInfiniteQuery(personalPluginPageOptions(useScope(context), context, feed));
+  const query = useInfiniteQuery(personalPluginPageOptions(context, feed));
   return {
     ...infiniteState(query),
     rows: dedupePluginRows(query.data?.pages.flatMap((page) => page.rows) ?? []),
@@ -159,8 +157,10 @@ export function useInstalledPlugins(
   context: PluginContext,
   input: { search?: string } = {},
 ): PluginRowsQuery {
+  const client = useQueryClient();
   return useQuery({
-    ...pluginQueryOptions(useScope(context), context, "installed", {}),
+    ...pluginQueryOptions(context, "installed", {}),
+    placeholderData: () => otherProjectReply(client, context, "installed", {}),
     select: (inventory) => selectInstalledPlugins(inventory.rows, input.search),
   });
 }
@@ -175,7 +175,7 @@ export function usePluginSearch(
     return () => clearTimeout(timer);
   }, [term]);
   const query = useInfiniteQuery(
-    pluginPageOptions(useScope(context), context, "search", {
+    pluginPageOptions(context, "search", {
       term: debounced,
       scope: options.scope ?? "global",
     }),
@@ -192,7 +192,7 @@ export function usePluginDetail(
   options: { readonly refreshAppConnectionsOnFocus?: boolean } = {},
 ): UseQueryResult<PluginDetailView> {
   return useQuery({
-    ...pluginQueryOptions(useScope(context), context, "read", {
+    ...pluginQueryOptions(context, "read", {
       ...selector,
       forceRefreshApps: options.refreshAppConnectionsOnFocus ?? false,
     }),
@@ -201,7 +201,7 @@ export function usePluginDetail(
 }
 export function useSkills(context: PluginContext): UseQueryResult<SkillsView> {
   return useQuery({
-    ...pluginQueryOptions(useScope(context), context, "skills", {}),
+    ...pluginQueryOptions(context, "skills", {}),
     select: selectSkills,
   });
 }
@@ -209,7 +209,7 @@ export function useSkillContents(
   context: PluginContext,
   selector: SkillContentsSelector,
 ): UseQueryResult<import("../../../shared/codex-plugin-settings").SkillContentsResult> {
-  return useQuery(pluginQueryOptions(useScope(context), context, "skill-contents", selector));
+  return useQuery(pluginQueryOptions(context, "skill-contents", selector));
 }
 export function useMarketplaceRemovalPreview(
   context: PluginContext,
@@ -217,7 +217,7 @@ export function useMarketplaceRemovalPreview(
   marketplacePath?: string | null,
 ): UseQueryResult<MarketplaceRemovalPreview> {
   return useQuery(
-    pluginQueryOptions(useScope(context), context, "marketplace-removal-preview", {
+    pluginQueryOptions(context, "marketplace-removal-preview", {
       marketplaceName,
       ...(marketplacePath === undefined ? {} : { marketplacePath }),
     }),
@@ -227,25 +227,22 @@ export function useMarketplaceRemovalProgress(
   context: PluginContext,
   operationId: string | null = null,
 ): UseQueryResult<MarketplaceRemovalProgress | null> {
-  const scope = useScope(context);
-  return useQuery({
-    queryKey: scope
-      ? pluginManagementKeys.resource(scope, "marketplace-progress", operationId)
-      : ["plugin-management-progress-pending", context.hostId, operationId],
-    queryFn: (): MarketplaceRemovalProgress | null => null,
-    initialData: null,
-    enabled: false,
-  });
+  return usePluginObservation<MarketplaceRemovalProgress | null>(
+    context,
+    "marketplace-progress",
+    operationId,
+    null,
+  );
 }
 export function useMarketplaces(context: PluginContext) {
-  return useQuery(pluginQueryOptions(useScope(context), context, "marketplaces", {}));
+  return useQuery(pluginQueryOptions(context, "marketplaces", {}));
 }
 export function usePluginApps(
   context: PluginContext,
   input: { appIds?: readonly string[]; forceRefresh?: boolean; refreshOnFocus?: boolean } = {},
 ) {
   return useQuery({
-    ...pluginQueryOptions(useScope(context), context, "apps", {
+    ...pluginQueryOptions(context, "apps", {
       appIds: input.appIds,
       forceRefresh: input.forceRefresh || input.refreshOnFocus,
     }),
@@ -253,7 +250,7 @@ export function usePluginApps(
   });
 }
 export function usePluginMcpServers(context: PluginContext) {
-  return useQuery(pluginQueryOptions(useScope(context), context, "mcp-servers", {}));
+  return useQuery(pluginQueryOptions(context, "mcp-servers", {}));
 }
 export function useMcpAppDataCapabilities(context: PluginContext) {
   return useQuery(mcpAppDataCapabilitiesOptions(context));
@@ -262,40 +259,37 @@ export function usePluginAppTools(
   context: PluginContext,
   appId: string,
 ): UseQueryResult<import("../../../shared/codex-plugin-settings").PluginAppToolsView> {
-  const scope = useScope(context);
   return useQuery({
-    ...pluginQueryOptions(scope, context, "app-tools", { appId }),
-    enabled: scope !== undefined && appId.length > 0,
+    ...pluginQueryOptions(context, "app-tools", { appId }),
+    enabled: appId.length > 0,
   });
 }
 export function useRecommendedSkills(context: PluginContext, input: { refresh?: boolean } = {}) {
-  return useQuery(pluginQueryOptions(useScope(context), context, "recommended-skills", input));
+  return useQuery(pluginQueryOptions(context, "recommended-skills", input));
 }
 export function usePluginCreationCapabilities(context: PluginContext) {
-  return useQuery(pluginQueryOptions(useScope(context), context, "creation-capabilities", {}));
+  return useQuery(pluginQueryOptions(context, "creation-capabilities", {}));
 }
 export function useMcpOauthCompletion(context: PluginContext) {
-  const scope = useScope(context);
-  return useQuery({
-    queryKey: scope
-      ? pluginManagementKeys.resource(scope, "mcp-oauth-completion")
-      : ["plugin-mcp-oauth-pending", context.hostId, context.projectId],
-    queryFn: ():
-      | import("@nodex/codex-app-server-protocol/v2/McpServerOauthLoginCompletedNotification").McpServerOauthLoginCompletedNotification
-      | null => null,
-    initialData: null,
-    enabled: false,
-  });
+  return usePluginObservation<
+    | import("@nodex/codex-app-server-protocol/v2/McpServerOauthLoginCompletedNotification").McpServerOauthLoginCompletedNotification
+    | null
+  >(context, "mcp-oauth-completion", null, null);
 }
 export function useRecommendedSkillInstallIds(context: PluginContext) {
-  const scope = useScope(context);
+  return usePluginObservation<readonly string[]>(context, "recommended-installs", null, []);
+}
+/** State that change events and mutations write into the cache; it is never fetched. */
+function usePluginObservation<T>(
+  context: PluginContext,
+  resource: string,
+  args: unknown,
+  initialData: T,
+): UseQueryResult<T> {
   return useQuery({
-    queryKey: scope
-      ? pluginManagementKeys.resource(scope, "recommended-installs")
-      : ["plugin-recommended-installs-pending", context.hostId, context.projectId],
-    queryFn: (): readonly string[] => [],
-    initialData: [] as readonly string[],
-    enabled: false,
+    queryKey: pluginManagementKeys.resource(context, resource, args),
+    queryFn: skipToken,
+    initialData,
   });
 }
 export function useSkillsPageData(context: PluginContext, search = "") {
@@ -315,7 +309,6 @@ export function useSkillsPageData(context: PluginContext, search = "") {
 }
 export function usePluginManagement(context: PluginContext): PluginManagement {
   const client = useQueryClient();
-  useScope(context);
   return {
     pickFolder: () => commandPluginManagement("folder-pick", context),
     discardFolder: (input) => commandPluginManagement("folder-discard", { ...context, ...input }),

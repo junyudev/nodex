@@ -11,9 +11,14 @@ const PendingWorktreeRoute = lazy(async () => ({
 const AutomationsRoute = lazy(async () => ({
   default: (await import("@/features/automations/automations-route")).AutomationsRoute,
 }));
-const PluginsRoute = lazy(async () => ({
-  default: (await import("@/features/plugins/view/plugins-route")).PluginsRoute,
-}));
+const loadPluginsRoute = () => import("@/features/plugins/view/plugins-route");
+const PluginsRoute = lazy(async () => ({ default: (await loadPluginsRoute()).PluginsRoute }));
+/** Loads Plugins and what it paints first while the pointer is on its way to the rail entry. */
+export function prefetchPluginsRoute(
+  ...input: Parameters<Awaited<ReturnType<typeof loadPluginsRoute>>["prefetchPluginsRoute"]>
+): void {
+  void loadPluginsRoute().then((route) => route.prefetchPluginsRoute(...input));
+}
 
 const InsightsRoute = lazy(async () => ({
   default: (await import("@/features/insights/insights-route")).InsightsRoute,

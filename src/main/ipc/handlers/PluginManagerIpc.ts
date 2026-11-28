@@ -68,8 +68,6 @@ export const pluginQuerySchemas = {
   "recommended-skills": Schema.Struct({ ...context, refresh: Schema.optionalKey(Schema.Boolean) }),
   "creation-capabilities": ContextInput,
   "plugin-hooks": selector,
-  context: ContextInput,
-  capabilities: ContextInput,
   list: Schema.Struct({ ...context, forceRefetch: Schema.optionalKey(Schema.Boolean) }),
   installed: ContextInput,
   read: Schema.Union([
