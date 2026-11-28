@@ -887,6 +887,20 @@ const supervisor = Layer.effectContext(
             Effect.map((snapshot) => snapshot.agentRuntime.instructions),
             Effect.orDie,
           ),
+          instructionProviders: (instanceIds) =>
+            connection.request("providers.read", { instanceIds }).pipe(
+              Effect.flatMap((providers) =>
+                providerCatalog.project(providers).pipe(
+                  // Settings also shows model inventory for accounts without a live instance.
+                  Effect.map((projected) =>
+                    projected.filter(({ instanceId }) =>
+                      providers.some((provider) => provider.instanceId === instanceId),
+                    ),
+                  ),
+                ),
+              ),
+              Effect.orElseSucceed(() => []),
+            ),
         }).pipe(
           Effect.tap(() =>
             userInputAutoResolution

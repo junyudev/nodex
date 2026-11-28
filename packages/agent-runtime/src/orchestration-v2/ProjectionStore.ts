@@ -422,6 +422,7 @@ export interface ProjectionHostToolAuthorityContext {
     | "interactionMode"
     | "lineage"
     | "forkedFrom"
+    | "sideChat"
     | "archivedAt"
     | "deletedAt"
   >;
@@ -2348,6 +2349,7 @@ const decodeHostAuthorityThread = Schema.decodeUnknownEffect(
       interactionMode: fields.interactionMode,
       lineage: fields.lineage,
       forkedFrom: fields.forkedFrom,
+      sideChat: fields.sideChat,
       archivedAt: fields.archivedAt,
       deletedAt: fields.deletedAt,
     })),
@@ -6904,7 +6906,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         .withTransaction(
           Effect.gen(function* () {
             const threadRows = yield* sql<PayloadRow>`
-          SELECT json_object('id', thread_id,
+          SELECT json_set(json_object('id', thread_id,
             'projectId', json_extract(payload_json, '$.projectId'),
             'activeProviderThreadId', json_extract(payload_json, '$.activeProviderThreadId'),
             'runtimeMode', json_extract(payload_json, '$.runtimeMode'),
@@ -6912,7 +6914,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             'lineage', json_extract(payload_json, '$.lineage'),
             'forkedFrom', json_extract(payload_json, '$.forkedFrom'),
             'archivedAt', json_extract(payload_json, '$.archivedAt'),
-            'deletedAt', json_extract(payload_json, '$.deletedAt')) AS payload_json
+            'deletedAt', json_extract(payload_json, '$.deletedAt')),
+            CASE WHEN json_type(payload_json, '$.sideChat') = 'object' THEN '$.sideChat' END,
+            json_extract(payload_json, '$.sideChat'))
+            AS payload_json
           FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId} LIMIT 1
         `;
             if (threadRows[0] === undefined)

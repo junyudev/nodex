@@ -15,6 +15,7 @@ import { ORCHESTRATION_INSTRUCTIONS } from "./Instructions.ts";
 import type {
   AgentHostToolIdentity,
   AgentHostRequest,
+  AgentHostThreadPrewarm,
   AgentRuntimeConfiguration,
   AgentRuntimeNotification,
 } from "./Interface.ts";
@@ -395,7 +396,7 @@ export const make = Effect.fn("AgentRuntime.makeHostBridge")(function* (
     readonly providerInstanceId: string;
     readonly nativeDriver: string;
     readonly cwd: string | null;
-    readonly prewarmRootThreadId?: string;
+    readonly prewarm?: AgentHostThreadPrewarm;
   }) {
     if (configuration.host === undefined) return {};
     const output = yield* exchange({
@@ -409,9 +410,7 @@ export const make = Effect.fn("AgentRuntime.makeHostBridge")(function* (
         nativeDriver: input.nativeDriver,
       },
       cwd: input.cwd,
-      ...(input.prewarmRootThreadId === undefined
-        ? {}
-        : { prewarmRootThreadId: input.prewarmRootThreadId }),
+      ...(input.prewarm === undefined ? {} : { prewarm: input.prewarm }),
     }).pipe(
       // Desktop tools may install on first use; a host that cannot answer leaves them out.
       Effect.timeoutOrElse({

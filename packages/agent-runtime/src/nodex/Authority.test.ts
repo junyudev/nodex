@@ -11,6 +11,7 @@ import {
   MessageId,
   RunAttemptId,
   NodeId,
+  type OrchestrationV2AppThread,
   type OrchestrationV2ThreadShell,
 } from "@nodex/runtime-contracts";
 import * as DateTime from "effect/DateTime";
@@ -38,6 +39,7 @@ it.effect(
       const providerInstanceId = ProviderInstanceId.make("codex");
       const driver = ProviderDriverKind.make("codex");
       const lineage = { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId };
+      const sideChat = yield* Ref.make<OrchestrationV2AppThread["sideChat"]>(undefined);
       const shell = yield* Ref.make<OrchestrationV2ThreadShell>({
         id: threadId,
         projectId: ProjectId.make("project:authority"),
@@ -80,8 +82,9 @@ it.effect(
             Effect.gen(function* () {
               expect(target).toBe(threadId);
               const metadata = yield* Ref.get(shell);
+              const side = yield* Ref.get(sideChat);
               return {
-                thread: { ...metadata, deletedAt: null },
+                thread: { ...metadata, deletedAt: null, ...(side ? { sideChat: side } : {}) },
                 runs:
                   selectedRun !== runId
                     ? []
@@ -171,11 +174,18 @@ it.effect(
           branch: "feature",
           worktreePath: "/managed-worktree/packages/frontend",
           nativeGeneration: 9,
+          directsWork: true,
           status: "starting",
           admittedAtMs: DateTime.toEpochMillis(now),
         });
         yield* Ref.update(shell, (current) => ({ ...current, worktreePath: null }));
         expect((yield* read({ threadId, runId }))?.cwd).toBe("/managed-worktree");
+        yield* Ref.set(sideChat, {
+          sourceThreadId: ThreadId.make("thread:source"),
+          sourceRunId: null,
+          nativeFork: false,
+        });
+        expect((yield* read({ threadId, runId }))?.directsWork).toBe(false);
         expect(yield* read({ threadId, runId: RunId.make("run:stale") })).toBeNull();
       }).pipe(Effect.provide(layers));
     }),

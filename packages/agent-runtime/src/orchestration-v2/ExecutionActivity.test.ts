@@ -677,11 +677,16 @@ it.effect("counts root secret cards only while their owning Run is live", () =>
 
 it.effect("rolls hidden side-chat attention to its source when its own Thread waits", () =>
   Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
     const { thread, run, request, secret } = yield* fixture;
     const root = yield* thread("root:source");
-    const side = yield* thread("side:source", undefined, {
-      sideChat: { sourceThreadId: root, sourceRunId: null, nativeFork: false },
-    });
+    const sideChat = { sourceThreadId: root, sourceRunId: null, nativeFork: false };
+    const side = yield* thread("side:source", undefined, { sideChat });
+    assert.deepEqual(
+      (yield* store.getHostToolAuthorityContext(side, null)).thread.sideChat,
+      sideChat,
+    );
+    assert.isUndefined((yield* store.getHostToolAuthorityContext(root, null)).thread.sideChat);
     yield* run(root, "running");
     yield* run(side, "running");
     yield* request(side, "request:side", "pending");

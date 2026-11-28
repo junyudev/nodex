@@ -225,7 +225,8 @@ export class ExecutionHost extends Context.Reference<{
     readonly providerInstanceId: ProviderInstanceId;
     readonly nativeDriver: import("@nodex/runtime-contracts").ProviderDriverKind;
     readonly cwd: string | null;
-    readonly prewarmRootThreadId?: ThreadId;
+    /** The thread a prewarmed native session will serve, which decides what it launches with. */
+    readonly prewarm?: { readonly rootThreadId: ThreadId; readonly directsWork: boolean };
   }) => Effect.Effect<HostThreadPreparation, ExecutionHostError>;
   /**
    * Only a Codex Session fails when its plugins cannot be resolved, because its thread needs

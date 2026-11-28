@@ -3,7 +3,7 @@ import { DesktopTools } from "../desktopTools/DesktopTools.ts";
 import type { McpProviderSessionConfig } from "@nodex/provider-core/server/mcpSession";
 import { RuntimeModelPolicy } from "../nodex/ModelPolicy.ts";
 import { SIDE_CHAT_DEVELOPER_INSTRUCTIONS } from "../nodex/SideChat.ts";
-import { subagentInstructions } from "../nodex/Instructions.ts";
+import { subagentInstructions, threadDirectsWork } from "../nodex/Instructions.ts";
 import * as BoundedQueue from "@nodex/runtime-shared/BoundedQueue";
 import * as ExecutionHost from "@nodex/provider-core/server/ExecutionHost";
 import { AgentScope } from "@nodex/runtime-shared/AgentScope";
@@ -3007,7 +3007,10 @@ export const layerWithOptions = (
                 providerInstanceId: input.modelSelection.instanceId,
                 nativeDriver: input.providerThread.driver,
                 cwd: input.runtimePolicy.cwd,
-                prewarmRootThreadId: input.appThread.lineage.rootThreadId,
+                prewarm: {
+                  rootThreadId: input.appThread.lineage.rootThreadId,
+                  directsWork: threadDirectsWork(input.appThread),
+                },
               }) ?? Effect.succeed(undefined)
             );
             const launch = prepared?.launch;

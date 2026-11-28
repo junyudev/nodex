@@ -228,7 +228,10 @@ const hostRequestSchema = z.discriminatedUnion("operation", [
     type: z.literal("host.request"),
     id: z.string().min(1),
     operation: z.literal("thread.prepare"),
-    prewarmRootThreadId: z.string().min(1).optional(),
+    prewarm: z
+      .object({ rootThreadId: z.string().min(1), directsWork: z.boolean() })
+      .strict()
+      .optional(),
     identity: hostIdentitySchema.extend({
       threadId: z.string().min(1),
       providerInstanceId: z.string().min(1),
