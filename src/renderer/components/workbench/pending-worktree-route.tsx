@@ -33,6 +33,7 @@ import {
   type PendingWorktreeRouteTransport,
 } from "@/lib/pending-worktree-runtime";
 import { cn } from "@/lib/utils";
+import { useWorkbenchWindowOwner } from "@/lib/use-workbench-window-state";
 import {
   sessionFirstSubmissionOwner,
   type SessionFirstSubmission,
@@ -368,6 +369,10 @@ function PendingWorktreeRouteStatusSurface({
   );
 }
 
+interface PendingWorktreeNavigationContext {
+  readonly isSourceCurrent: () => boolean;
+}
+
 export interface PendingWorktreeRouteProps {
   clientThreadId: string;
   expectedHostId?: string;
@@ -378,9 +383,15 @@ export interface PendingWorktreeRouteProps {
   externalHeader?: boolean;
   transport?: PendingWorktreeRouteTransport;
   onClose: () => void;
-  onOpenThread: (threadId: string) => Promise<boolean | void>;
+  onOpenThread: (
+    threadId: string,
+    context: PendingWorktreeNavigationContext,
+  ) => Promise<boolean | void>;
   onOpenPendingWorktree?: (clientThreadId: string) => void;
-  onCancelToSource?: (entry: CodexPendingWorktreeEntry) => void | Promise<void>;
+  onCancelToSource?: (
+    entry: CodexPendingWorktreeEntry,
+    context: PendingWorktreeNavigationContext,
+  ) => void | Promise<void>;
   onEditEnvironment?: (entry: CodexPendingWorktreeEntry) => void;
 }
 
@@ -396,6 +407,7 @@ export function PendingWorktreeRoute({
   onCancelToSource,
   onEditEnvironment,
 }: PendingWorktreeRouteProps) {
+  const { holdPlace } = useWorkbenchWindowOwner();
   const [snapshot, setSnapshot] = useState<PendingWorktreeRouteSnapshot>(INITIAL_SNAPSHOT);
   const [busyAction, setBusyAction] = useState<PendingWorktreeRouteAction | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -508,9 +520,8 @@ export function PendingWorktreeRoute({
   }, [clientThreadId, firstSubmission, snapshot.entry]);
 
   const openResolvedThread = useCallback(
-    (threadId: string) => {
+    (threadId: string, isSourceCurrent = holdPlace()) => {
       if (openingThreadIdRef.current === threadId) return;
-      openingThreadIdRef.current = threadId;
       const entry = snapshot.entry;
       composerDraftIntents.resolvePendingWorktree(
         clientThreadId,
@@ -521,8 +532,11 @@ export function PendingWorktreeRoute({
         threadId,
       );
 
-      void onOpenThread(threadId)
+      if (!isSourceCurrent()) return;
+      openingThreadIdRef.current = threadId;
+      void onOpenThread(threadId, { isSourceCurrent })
         .then((opened) => {
+          if (!isSourceCurrent()) return;
           if (opened === false) {
             throw new Error(
               getIntl().formatMessage({
@@ -538,7 +552,7 @@ export function PendingWorktreeRoute({
           setActionError(errorMessage(error));
         });
     },
-    [clientThreadId, expectedHostId, onClose, onOpenThread, snapshot.entry],
+    [clientThreadId, expectedHostId, holdPlace, onClose, onOpenThread, snapshot.entry],
   );
 
   useEffect(() => {
@@ -551,6 +565,7 @@ export function PendingWorktreeRoute({
     const pendingWorktreeId = entry?.id;
     const hostId = entry?.hostId;
     if (!entry || !pendingWorktreeId || !hostId || busyAction !== null) return;
+    const isSourceCurrent = holdPlace();
     setActionError(null);
     if (action === "work-locally") setWorkLocallyHidden(true);
     setBusyAction(action);
@@ -562,13 +577,13 @@ export function PendingWorktreeRoute({
           const chat = { kind: "pending-worktree", clientThreadId } as const;
           const intent = composerDraftIntents.read(chat);
           if (intent) composerDraftIntents.acknowledge(chat, intent);
-          await onCancelToSource?.(entry);
-          onClose();
+          await onCancelToSource?.(entry, { isSourceCurrent });
+          if (isSourceCurrent()) onClose();
           return;
         }
         if (action === "work-locally") {
           const result = await transport.workLocally(hostId, pendingWorktreeId);
-          openResolvedThread(result.threadId);
+          openResolvedThread(result.threadId, isSourceCurrent);
           return;
         }
         if (action === "auto-fix") {
@@ -581,7 +596,7 @@ export function PendingWorktreeRoute({
               }),
             );
           }
-          onOpenPendingWorktree?.(result.clientThreadId);
+          if (isSourceCurrent()) onOpenPendingWorktree?.(result.clientThreadId);
           return;
         }
         if (action === "continue") {

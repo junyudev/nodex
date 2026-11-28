@@ -1,5 +1,6 @@
 import { composerDraftIntents, requestComposerFocus } from "@/lib/composer-draft-intents";
-import { describe, expect, test } from "vite-plus/test";
+import { useWorkbenchWindowOwner } from "@/lib/use-workbench-window-state";
+import { describe, expect, test, vi } from "vite-plus/test";
 import { act, fireEvent, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { NodexTooltipProvider } from "@/components/ui/tooltip";
@@ -11,7 +12,11 @@ import type {
 import { renderWithMaitai } from "../../test/thread-maitai";
 import { settleAsyncRender } from "../../test/dom";
 import { TestQueryProvider } from "../../test/query";
-import { PendingWorktreeRoute, type PendingWorktreeRouteTransport } from "./pending-worktree-route";
+import {
+  PendingWorktreeRoute,
+  type PendingWorktreeRouteProps,
+  type PendingWorktreeRouteTransport,
+} from "./pending-worktree-route";
 
 const CLIENT_THREAD_ID = "client-new-thread:11111111-1111-4111-8111-111111111111";
 
@@ -426,6 +431,60 @@ describe("PendingWorktreeRoute", () => {
     expect(Boolean(await view.findByRole("button", { name: "Retry" }))).toBe(true);
     expect(view.queryByRole("button", { name: "Continue anyway" })).toBe(null);
     expect(view.queryByRole("button", { name: "Cancel" })).toBe(null);
+  });
+
+  test("yields a resolved chat when the window moves away and back during opening", async () => {
+    const transport = new TestPendingWorktreeTransport(null, {
+      state: "succeeded",
+      clientThreadId: CLIENT_THREAD_ID,
+      threadId: "thread-real",
+    });
+    const finish = deferred<void>();
+    const onClose = vi.fn();
+    const opened: string[] = [];
+    const onOpenThread = vi.fn<PendingWorktreeRouteProps["onOpenThread"]>(
+      async (threadId, { isSourceCurrent }) => {
+        await finish.promise;
+        if (!isSourceCurrent()) return false;
+        opened.push(threadId);
+        return true;
+      },
+    );
+
+    function Route() {
+      const owner = useWorkbenchWindowOwner();
+      return (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              const source = owner.read().windowState.location;
+              owner.selectProject("another-project");
+              owner.navigate(source);
+            }}
+          >
+            Move and return
+          </button>
+          <PendingWorktreeRoute
+            clientThreadId={CLIENT_THREAD_ID}
+            transport={transport}
+            onClose={onClose}
+            onOpenThread={onOpenThread}
+          />
+        </>
+      );
+    }
+
+    const view = render(<Route />);
+    await waitFor(() => expect(onOpenThread).toHaveBeenCalledOnce());
+    await act(async () => {
+      fireEvent.click(view.getByRole("button", { name: "Move and return" }));
+      finish.resolve();
+    });
+
+    expect(opened).toEqual([]);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(view.queryByRole("alert")).toBeNull();
   });
 
   test("keeps a resolved route recoverable when opening the real thread fails", async () => {

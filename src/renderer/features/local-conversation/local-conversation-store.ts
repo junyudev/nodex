@@ -10468,6 +10468,7 @@ export function useCodexAppServerControl(
     hydrateSelectedSubagent,
     refreshSelectedSubagentAuthority,
     captureSubmissionPresentation,
+    holdPlace: workbenchOwner.holdPlace,
     startSideChat,
     discardSideChat,
     setThreadName,

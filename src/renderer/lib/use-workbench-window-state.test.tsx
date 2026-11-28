@@ -89,6 +89,36 @@ describe("Workbench synchronous Window owner", () => {
     view.unmount();
   });
 
+  test("a held place lapses once the window shows another place, even after the reader returns", async () => {
+    const view = renderHook(() => useWorkbenchWindowState(), { wrapper: wrapper() });
+    const owner = view.result.current.owner;
+    await act(async () => {
+      owner.selectSession({ id: "draft", projectId: null });
+    });
+    const held = owner.holdPlace();
+    await act(async () => {
+      // Rebuilding the same place, panel focus and background Scene updates are not a move.
+      owner.selectSession({ id: "draft", projectId: null });
+      owner.setFocusedPanelGroup({ ownerKey: "session:draft", panelId: "right", leafId: "leaf" });
+      owner.setScene(
+        { kind: "project", projectId: "background" },
+        materializeInitialWorkbenchScene({ kind: "project", projectId: "background" }),
+      );
+    });
+    expect(held()).toBe(true);
+    await act(async () => {
+      owner.selectSession({ id: "other", projectId: null });
+      owner.navigateBack();
+    });
+    expect(owner.read().windowState.location).toMatchObject({
+      kind: "session",
+      sessionId: "draft",
+    });
+    expect(held()).toBe(false);
+    expect(owner.holdPlace()()).toBe(true);
+    view.unmount();
+  });
+
   test("records only explicit foreground Session navigation, never restoration or background updates", async () => {
     const view = renderHook(() => useWorkbenchWindowState(), { wrapper: wrapper() });
     const owner = view.result.current.owner;

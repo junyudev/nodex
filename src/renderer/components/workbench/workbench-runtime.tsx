@@ -2209,6 +2209,7 @@ export function WorkbenchRuntime({
 
   const createStableWorktree = useCallback(
     async (project: Project, projectName: string) => {
+      const isSourceCurrent = workbenchWindow.owner.holdPlace();
       const sourceWorkspaceRoot = project.primaryWorkspaceRoot?.trim();
       if (!sourceWorkspaceRoot) {
         throw new Error(
@@ -2225,9 +2226,9 @@ export function WorkbenchRuntime({
           label: projectName,
         }),
       );
-      openStableWorktreeStatus(result.pendingWorktreeId);
+      if (isSourceCurrent()) openStableWorktreeStatus(result.pendingWorktreeId);
     },
-    [openStableWorktreeStatus],
+    [openStableWorktreeStatus, workbenchWindow.owner],
   );
 
   const openHooksSettings = useCallback(
@@ -4932,18 +4933,25 @@ export function WorkbenchRuntime({
     }
   };
   const handOffCancelledPendingWorktree = useCallback(
-    async (entry: CodexPendingWorktreeEntry) => {
+    async (
+      entry: CodexPendingWorktreeEntry,
+      { isSourceCurrent }: { isSourceCurrent: () => boolean },
+    ) => {
       const targetProjectId = resolveCancelledPendingWorktreeProjectId(
         entry,
         new Set(projects.map((project) => project.id)),
       );
-      const session = await ensureDefaultDraftSessionForProject(targetProjectId);
-      setSettingsPath(null);
-      setAutomationsPath(null);
-      composerDraftIntents.set(
-        { kind: "session", sessionId: session.id },
-        buildCancelledPendingWorktreeComposerIntent(entry, Date.now()),
-      );
+      await ensureDefaultDraftSessionForProject(targetProjectId, {
+        isSourceCurrent,
+        onSelected: (session) => {
+          setSettingsPath(null);
+          setAutomationsPath(null);
+          composerDraftIntents.set(
+            { kind: "session", sessionId: session.id },
+            buildCancelledPendingWorktreeComposerIntent(entry, Date.now()),
+          );
+        },
+      });
     },
     [ensureDefaultDraftSessionForProject, projects, setAutomationsPath, setSettingsPath],
   );
@@ -5022,14 +5030,15 @@ export function WorkbenchRuntime({
             : undefined,
         externalHeader: true,
         onClose: closePendingWorktreeRoute,
-        onOpenThread: async (threadId) => {
-          if (!pendingWorktreeClientThreadId) return;
+        onOpenThread: async (threadId, { isSourceCurrent }) => {
+          if (!pendingWorktreeClientThreadId) return false;
           return await openResolvedPendingThreadSession(
             pendingWorktreeClientThreadId,
             threadId,
             workbenchWindow.location.kind === "pending-worktree"
               ? workbenchWindow.location.expectedHostId
               : undefined,
+            isSourceCurrent,
           );
         },
         onOpenPendingWorktree: setPendingWorktreeClientThreadId,

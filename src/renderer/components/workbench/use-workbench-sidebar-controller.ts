@@ -137,7 +137,8 @@ interface WorkbenchSidebarControllerInput {
   readonly pendingWorktreeClientThreadId: string | null;
   readonly catalog: WorkbenchSessionCatalog;
   readonly sidebarCollections: WorkbenchSessionCollections;
-  readonly window: WorkbenchSessionCatalogWindowPort & Pick<WorkbenchWindowOwner, "landOnScene">;
+  readonly window: WorkbenchSessionCatalogWindowPort &
+    Pick<WorkbenchWindowOwner, "holdPlace" | "landOnScene">;
   readonly panelController: WorkbenchPanelController;
   readonly codexControl: ReturnType<typeof useCodexAppServerControl>;
   readonly sidebarState: SidebarState;
@@ -519,6 +520,8 @@ export function useWorkbenchSidebarController({
     [selectSession, workbenchWindow],
   );
 
+  const { holdPlace } = workbenchWindow;
+
   const selectSidebarThread = useCallback(
     async (item: CodexSidebarThreadItem) => {
       if (item.disabled) return;
@@ -538,6 +541,7 @@ export function useWorkbenchSidebarController({
         return;
       }
 
+      const isSourceCurrent = holdPlace();
       try {
         const ensured = await catalog.ensureThreadSession(item.threadId);
         if (!ensured) {
@@ -552,7 +556,7 @@ export function useWorkbenchSidebarController({
           );
           return;
         }
-        selectSessionAndFocus(ensured, focus);
+        if (isSourceCurrent()) selectSessionAndFocus(ensured, focus);
       } catch {
         toast.danger(
           getIntl().formatMessage({
@@ -564,6 +568,7 @@ export function useWorkbenchSidebarController({
     },
     [
       catalog,
+      holdPlace,
       knownSessions,
       selectSessionAndFocus,
       setAutomationsPath,
@@ -1156,6 +1161,7 @@ export function useWorkbenchSidebarController({
       const execution = resolveSessionExecution(session);
       const availability = resolveSessionForkAvailability(execution);
       if (!availability.available) throw new Error(availability.reason);
+      const isSourceCurrent = holdPlace();
       const sourceThreadId = input.sourceThreadId ?? availability.source.threadId;
       let localEnvironmentConfigPath: string | null = null;
       // A hosted chat's worktree is set up on its Space host, never from this computer's settings.
@@ -1180,6 +1186,7 @@ export function useWorkbenchSidebarController({
         browserViewScopeId,
         ...(input.target === "newWorktree" ? { localEnvironmentConfigPath } : {}),
       });
+      if (!isSourceCurrent()) return;
       if ("pendingWorktreeId" in result) {
         setPendingWorktreeClientThreadId(result.clientThreadId);
         return;
@@ -1191,6 +1198,7 @@ export function useWorkbenchSidebarController({
       browserViewScopeId,
       catalog,
       closePendingWorktreeRoute,
+      holdPlace,
       readSessionLocation,
       resolveForkLocalEnvironmentConfigPath,
       selectSession,

@@ -5,6 +5,7 @@ import type { ContentRoutingContext } from "../../../shared/content-routing-cont
 import { prepareAgentMessage } from "../../../shared/agent-prompt";
 import { createUuidV7 } from "../../../shared/uuid-v7";
 import { sessionFirstSubmissionOwner } from "@/features/conversation-launch/session-first-submission-owner";
+import type { EnsureDefaultDraftOptions } from "@/features/local-conversation/thread-stage-types";
 import { agentRuntimePromptImages } from "@/lib/agent-runtime-prompt";
 import { agentRuntimeRuntime } from "@/lib/agent-runtime-runtime";
 import { readPastedTextAttachment } from "@/lib/api";
@@ -27,7 +28,7 @@ export interface PageChatSendPortInput {
   readonly pageId: string;
   readonly onEnsureDefaultDraftSessionForProject: (
     projectId: string | null,
-    options?: { select?: boolean },
+    options?: EnsureDefaultDraftOptions,
   ) => Promise<WorkbenchSessionRenderProjection>;
   readonly onRefreshSessions: (projectId: string | null) => Promise<unknown>;
   readonly onResolveChatSessionForThread: (threadId: string) => Promise<{

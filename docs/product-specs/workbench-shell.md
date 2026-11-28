@@ -7,6 +7,18 @@ The Workbench has five rail destinations, including Insights: Home for chats, Pr
 Permission modes and approval lifecycle are specified in [Agent Permissions and Approvals](./agent-permissions-behavior.md).
 Thread Summary content and row actions are specified in [Thread Summary Panel Behavior](./thread-summary-panel-behavior.md). Automations, Inbox, and Settings route behavior is specified in [Automations Behavior](./automations-behavior.md), [Inbox Behavior](./inbox-behavior.md), and [Settings Route Behavior](./settings-route-behavior.md).
 
+### What opens once it is ready
+
+Some things a person asks for open only after work that takes a moment: a fork,
+a worktree being prepared, a chat that must be attached or created first, or a
+first message that starts its chat in another Project. Each holds the place
+where the person asked and opens only while the window still shows that place.
+Once the window has shown another place, even if the person came back, the
+arrival does not move them; the result waits in the sidebar. Failures still
+report themselves, and a failure toast leads back to where it can be dealt
+with. A first message never moves the window once its chat starts; see
+[First-send transition](new-chat-home-behavior.md#first-send-transition).
+
 ### Where the keyboard lands
 
 Opening a chat from the sidebar, chat shortcuts, Search, a notification, a

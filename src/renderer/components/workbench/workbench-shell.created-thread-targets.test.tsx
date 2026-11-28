@@ -2,8 +2,10 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { agentRuntimeRuntime } from "@/lib/agent-runtime-runtime";
 import { composerDraftIntents } from "@/lib/composer-draft-intents";
+import { createMaitaiStore } from "@/lib/maitai";
 import { useWorkbenchSessionCommands } from "@/lib/use-workbench-session-commands";
 import type { WorkbenchSessionPresentation } from "@/lib/workbench-session-presentation";
+import { TestMaitaiRoot } from "@/test/app-maitai";
 import { installWindowApi } from "@/test/browser-globals";
 import { TestQueryProvider } from "@/test/query";
 import { deferred } from "./agent-instance-settings.test-fixtures";
@@ -43,11 +45,16 @@ function renderCommands(catalog: CatalogPorts) {
     setSettingsPath: () => {},
     setAutomationsPath: () => {},
   };
+  const store = createMaitaiStore();
   // These commands use the Catalog, selection, draft view, and route state ports.
   const { result } = renderHook(
     () => useWorkbenchSessionCommands(input as unknown as CommandInput),
     {
-      wrapper: TestQueryProvider,
+      wrapper: ({ children }) => (
+        <TestMaitaiRoot store={store}>
+          <TestQueryProvider>{children}</TestQueryProvider>
+        </TestMaitaiRoot>
+      ),
     },
   );
   return { commands: result.current, selectedSession: () => selectedSession };

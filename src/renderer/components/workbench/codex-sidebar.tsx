@@ -1,4 +1,6 @@
 import { presentSessionTitle } from "@/lib/session-title-presentation";
+import { useSessionFirstSubmission } from "@/features/conversation-launch/use-session-first-submission";
+import type { FirstSubmissionPhase } from "@/features/conversation-launch/session-first-submission-owner";
 import { getIntl, useIntl, type IntlShape } from "@/lib/i18n";
 import { localProjectSourceRoots } from "../../../shared/project-sources";
 import { isHostedChat } from "@/lib/hosted-chat";
@@ -95,8 +97,10 @@ import { ReadbackText } from "@/features/readback/readback-text";
 import { useChatReplyPreview } from "@/lib/chat-reply-previews";
 import { resolveSidebarChatPreview } from "@/lib/sidebar-chat-lifecycle";
 import {
+  firstMessageAwaitsRun,
   projectSidebarThreadRowLiveView,
   type SidebarThreadRowLiveView,
+  type SidebarThreadRowRuntimeFacts,
 } from "@/lib/sidebar-thread-row-live-view";
 import {
   activeRunReadback,
@@ -2369,22 +2373,50 @@ export function CodexSidebarThreadRow(props: CodexSidebarThreadRowProps) {
   return props.runtime ? (
     <RuntimeCodexSidebarThreadRow {...props} runtime={props.runtime} />
   ) : (
+    <UnboundCodexSidebarThreadRow {...props} />
+  );
+}
+
+/**
+ * A chat whose first message is still starting already reads as at work, so someone who moves on
+ * right after sending can find it; Core names it by that message when it is sent. Once the chat is
+ * bound, its Runtime row takes over.
+ */
+function UnboundCodexSidebarThreadRow(props: CodexSidebarThreadRowProps) {
+  const starting = useFirstMessagePhase(props.item) !== null;
+  return (
     <CodexSidebarThreadRowView
       {...props}
-      live={projectSidebarThreadRowLiveView(props.item, null)}
+      live={projectSidebarThreadRowLiveView(props.item, starting ? STARTING_CHAT_FACTS : null)}
     />
   );
 }
 
-/** A Runtime row subscribes only to its own Session's activity and cached location. */
+/** Where the chat's first message, sent from this window, is in starting; null once it failed. */
+function useFirstMessagePhase(item: CodexSidebarThreadItem): FirstSubmissionPhase | null {
+  const submission = useSessionFirstSubmission({
+    projectId: item.projectId,
+    sessionId: item.sessionId ?? null,
+    threadId: null,
+  });
+  return submission && submission.phase !== "failed" ? submission.phase : null;
+}
+
+const STARTING_CHAT_FACTS: SidebarThreadRowRuntimeFacts = { indicator: "running", location: null };
+
+/**
+ * A Runtime row subscribes only to its own Session's activity and cached location. A first message
+ * keeps reading as at work until its Run begins, so the row does not flicker as it binds.
+ */
 function RuntimeCodexSidebarThreadRow(
   props: CodexSidebarThreadRowProps & {
     runtime: NonNullable<CodexSidebarThreadRowProps["runtime"]>;
   },
 ) {
   const state = useRuntimeSessionLiveState(props.runtime, props.activityStore);
+  const starting = firstMessageAwaitsRun(useFirstMessagePhase(props.item), state.activity);
   const live = projectSidebarThreadRowLiveView(props.item, {
-    indicator: runtimeSessionLiveIndicator(state.activity),
+    indicator: starting ? "running" : runtimeSessionLiveIndicator(state.activity),
     location: state.location,
     readback: activeRunReadback(state.activity),
     approvalPrompt: state.activity?.approvalPrompt ?? null,

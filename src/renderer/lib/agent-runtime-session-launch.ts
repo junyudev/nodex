@@ -1,9 +1,10 @@
-import { NEW_CHAT_TITLE } from "../../shared/session-title";
+import { firstMessageChatTitle } from "../../shared/session-title";
 import type { AgentRuntimeLaunchResult, AgentRuntimeLaunch } from "../../shared/agent-runtime-api";
 import type { CodexPromptInput } from "../../shared/types";
 import type { AgentBackendBinding } from "../../shared/agent-backend";
 import { createUuidV7 } from "../../shared/uuid-v7";
 import { readPastedTextAttachment } from "./api";
+import { workspaceSessionCommands } from "./workspace-catalog-commands";
 import { agentRuntimeRuntime, type AgentRuntimeRendererTransport } from "./agent-runtime-runtime";
 import { agentRuntimePromptImages, prepareAgentRuntimeMessage } from "./agent-runtime-prompt";
 import {
@@ -11,6 +12,15 @@ import {
   requireAgentRuntimeModelSelection,
   type AgentRuntimeNewChatDefaults,
 } from "./agent-runtime-model-selection";
+
+/**
+ * The draft that took a first message is named by it and stops being the next New chat at once,
+ * while its Agent is still being prepared. Launch admission does the same, so a claim that fails
+ * changes nothing.
+ */
+export function claimFirstMessageDraft(sessionId: string, title: string): void {
+  void workspaceSessionCommands.claimDraft(sessionId, title).catch(() => undefined);
+}
 
 /** Programmatic launches use the same Session operation as the shared composer. */
 export async function launchAgentRuntimeSession(
@@ -37,6 +47,8 @@ export async function launchAgentRuntimeSession(
   },
   transport: AgentRuntimeRendererTransport = agentRuntimeRuntime,
 ): Promise<AgentRuntimeLaunchResult> {
+  const title = input.title?.trim() || firstMessageChatTitle(input.prompt);
+  claimFirstMessageDraft(input.sessionId, title);
   const providers = await transport.catalog();
   const { provider, model, selection } = requireAgentRuntimeModelSelection(
     providers,
@@ -65,7 +77,7 @@ export async function launchAgentRuntimeSession(
     projectId: input.projectId,
     launchId: identity.launchId,
     acceptedAt: identity.acceptedAt,
-    title: input.title?.trim() || input.prompt.slice(0, 120) || NEW_CHAT_TITLE,
+    title,
     initialPageIds: input.initialPageIds,
     workPage: input.workPage,
     presentationTicket: input.presentationTicket,
