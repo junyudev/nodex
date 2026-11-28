@@ -136,8 +136,10 @@ it.live("account retirement cancels active and queued work without dispatching t
           until: (value) => value.phase !== "running",
           schedule: Schedule.spaced("20 millis"),
         }),
-        Effect.timeout(ASYNC_WAIT_TIMEOUT_MS),
-        Effect.catchTag("TimeoutError", () => Effect.fail(new Error("Connection timed out"))),
+        Effect.timeoutOrElse({
+          duration: ASYNC_WAIT_TIMEOUT_MS,
+          orElse: () => Effect.fail(new Error("Connection timed out")),
+        }),
       );
       expect(connected.phase).toBe("succeeded");
       yield* call("command.dispatch", {
@@ -189,28 +191,29 @@ it.live("account retirement cancels active and queued work without dispatching t
               value !== null && ["cancelled", "interrupted", "failed"].includes(value.status),
             schedule: Schedule.spaced("20 millis"),
           }),
-          Effect.timeout(ASYNC_WAIT_TIMEOUT_MS),
-          Effect.catchTag("TimeoutError", () =>
-            call("thread.snapshot", { threadId: "thread" }).pipe(
-              Effect.flatMap((snapshot) =>
-                Effect.fail(
-                  new Error(
-                    JSON.stringify({
-                      messageId,
-                      runs: snapshot.projection.runs.map((run) => ({
-                        status: run.status,
-                        id: run.id,
-                      })),
-                      sessions: snapshot.projection.providerSessions.map((session) => ({
-                        status: session.status,
-                        lastError: session.lastError,
-                      })),
-                    }),
+          Effect.timeoutOrElse({
+            duration: ASYNC_WAIT_TIMEOUT_MS,
+            orElse: () =>
+              call("thread.snapshot", { threadId: "thread" }).pipe(
+                Effect.flatMap((snapshot) =>
+                  Effect.fail(
+                    new Error(
+                      JSON.stringify({
+                        messageId,
+                        runs: snapshot.projection.runs.map((run) => ({
+                          status: run.status,
+                          id: run.id,
+                        })),
+                        sessions: snapshot.projection.providerSessions.map((session) => ({
+                          status: session.status,
+                          lastError: session.lastError,
+                        })),
+                      }),
+                    ),
                   ),
                 ),
               ),
-            ),
-          ),
+          }),
         );
         expect(outcome?.status).not.toBe("completed");
       }
