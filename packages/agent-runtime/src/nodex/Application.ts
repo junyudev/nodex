@@ -1,3 +1,4 @@
+import * as MessageDeliveryTiming from "../orchestration-v2/MessageDeliveryTiming.ts";
 import * as ExecutionPause from "../orchestration-v2/ExecutionPauseState.ts";
 import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
@@ -27,16 +28,16 @@ export const layer = (
     Layer.provide(identity),
     Layer.provide(NodeServices.layer),
   );
-  const turnAnalytics = ProviderEventIngestor.layerAnalytics.pipe(
-    Layer.provide(
-      AnalyticsService.layerFromHost((name, properties) =>
-        notify({ type: "product-analytics", name, properties }),
-      ),
-    ),
+  const analytics = AnalyticsService.layerFromHost((name, properties) =>
+    notify({ type: "product-analytics", name, properties }),
   );
+  const executionAnalytics = Layer.merge(
+    ProviderEventIngestor.layerAnalytics,
+    MessageDeliveryTiming.layer,
+  ).pipe(Layer.provide(analytics));
   const host = Host.layer(configuration).pipe(
     Layer.provide(Bridge.layerExecutionHost.pipe(Layer.provide(bridge))),
-    Layer.provide(turnAnalytics),
+    Layer.provide(executionAnalytics),
   );
   const startup = Layer.effectDiscard(
     RunAdmission.configure(configuration.automaticWorkAtOnce ?? 4).pipe(

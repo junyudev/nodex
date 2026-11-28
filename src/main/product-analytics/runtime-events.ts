@@ -20,6 +20,22 @@ const candidateFromRuntime = (name: string, properties: Readonly<Record<string, 
       ? { name: "thread_started", properties: thread }
       : { name: "thread_branched", properties: { ...thread, kind: properties.kind } };
   }
+  if (name === "provider.message.accepted")
+    return {
+      name: "message_delivery_accepted",
+      properties: defined({
+        provider: analyticsProviderName(asString(properties.driver)),
+        queued: properties.queued,
+        admission_to_claim_ms: properties.admissionToClaimMs,
+        claim_to_provider_ms: properties.claimToProviderMs,
+        provider_acceptance_ms: properties.providerAcceptanceMs,
+        admission_to_accepted_ms: properties.admissionToAcceptedMs,
+        baseline_ms: properties.baselineMs,
+        prepare_ms: properties.prepareMs,
+        session_ms: properties.sessionMs,
+        native_start: properties.nativeStart,
+      }),
+    };
   if (name === "provider.turn.completed")
     return {
       name: "turn_completed",

@@ -6,6 +6,8 @@ import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as LogLevel from "effect/LogLevel";
+import * as References from "effect/References";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Application from "./Application.ts";
 import { RuntimeHomeLeaseError } from "../platform/node/RuntimeHomeLease.ts";
@@ -107,9 +109,15 @@ export async function runAgentRuntimeProcess(): Promise<void> {
     };
     const notify = (notification: AgentRuntimeNotification) =>
       Effect.tryPromise(() => write(notification)).pipe(Effect.orDie);
+    const configuredLevel = process.env.NODEX_LOG_LEVEL?.trim().toLowerCase();
+    const minimumLogLevel =
+      configuredLevel === "silent"
+        ? "None"
+        : (LogLevel.values.find((level) => level.toLowerCase() === configuredLevel) ?? "Info");
     const runtime = ManagedRuntime.make(
       Application.layer(configuration, notify).pipe(
         Layer.provideMerge(Logger.layer([Logger.withConsoleError(Logger.formatLogFmt)])),
+        Layer.provideMerge(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
       ),
     );
     let ready = false;

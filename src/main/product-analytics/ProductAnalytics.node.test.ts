@@ -672,6 +672,50 @@ describe("Agent Runtime facts become catalog events", () => {
     });
   });
 
+  test("maps a Runtime message receipt to closed anonymous delivery timing", () => {
+    const receipt = {
+      driver: "claudeAgent",
+      queued: true,
+      admissionToClaimMs: 2_300,
+      claimToProviderMs: 120,
+      providerAcceptanceMs: 100,
+      admissionToAcceptedMs: 2_520,
+      baselineMs: 40,
+      prepareMs: 65,
+      sessionMs: 72,
+      nativeStart: "prewarmed",
+      threadId: "private-thread",
+      text: "private words",
+    };
+    expect(productEventFromRuntime("provider.message.accepted", receipt)).toEqual({
+      name: "message_delivery_accepted",
+      properties: {
+        provider: "claude",
+        queued: true,
+        admission_to_claim_ms: 2_300,
+        claim_to_provider_ms: 120,
+        provider_acceptance_ms: 100,
+        admission_to_accepted_ms: 2_520,
+        baseline_ms: 40,
+        prepare_ms: 65,
+        session_ms: 72,
+        native_start: "prewarmed",
+      },
+    });
+    expect(
+      productEventFromRuntime("provider.message.accepted", {
+        ...receipt,
+        nativeStart: undefined,
+      })?.properties,
+    ).not.toHaveProperty("native_start");
+    expect(
+      productEventFromRuntime("provider.message.accepted", {
+        ...receipt,
+        nativeStart: "/private",
+      }),
+    ).toBeNull();
+  });
+
   test("anything outside the catalog disappears", () => {
     expect(productEventFromRuntime("chatgpt.auth.started", { flow: "direct" })).toBeNull();
     expect(

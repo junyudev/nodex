@@ -113,8 +113,6 @@ export const CheckpointServiceV2Error = Schema.Union([
 ]);
 export type CheckpointServiceV2Error = typeof CheckpointServiceV2Error.Type;
 
-export const isBaselineCaptureError = Schema.is(CheckpointBaselineCaptureError);
-
 const isCheckpointRestoreError = Schema.is(CheckpointRestoreError);
 
 export interface CheckpointServiceV2Shape {

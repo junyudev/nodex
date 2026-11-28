@@ -289,6 +289,15 @@ export const make = Effect.fn("AgentRuntime.makeHostBridge")(function* (
     return { ...result, identity };
   });
 
+  const confirmTurn = (turn: ExecutionHost.HostTurnIdentity) =>
+    configuration.host === undefined
+      ? Effect.void
+      : exchange({
+          type: "host.request",
+          operation: "turn.confirm",
+          identity: { ...turn, runtimeId, runtimeGeneration },
+        }).pipe(Effect.asVoid);
+
   const desktopSkillRoots = (
     providerInstanceId: string,
     nativeDriver: string,
@@ -628,6 +637,7 @@ export const make = Effect.fn("AgentRuntime.makeHostBridge")(function* (
             }).pipe(Effect.asVoid),
         }),
     prepareTurn,
+    confirmTurn,
     registerNativeSession,
     prepareThread,
     ...(configuration.host?.sessionPlugins ? { openPlugins } : {}),
@@ -761,6 +771,7 @@ export const layerExecutionHost = Layer.effect(
         ? { threadCreationOwner: "host" as const, admitMessage: bridge.admitMessage }
         : {}),
       prepareTurn: bridge.prepareTurn,
+      confirmTurn: bridge.confirmTurn,
       captureNativeToolCall: bridge.captureNativeToolCall,
       releaseNativeToolCall: bridge.releaseNativeToolCall,
       registerNativeSession: bridge.registerNativeSession,

@@ -156,6 +156,7 @@ export type AgentThreadAuthority = AgentHostTurnIdentity & {
   /** When the Run was requested; Host operation identities derived from it survive restarts. */
   readonly admittedAtMs: number;
   readonly userMessageId: string;
+  readonly runMessageRequiresAdmission?: boolean | null;
   readonly rootThreadId: string;
   readonly status: OrchestrationV2Run["status"];
   readonly archived: boolean;
@@ -724,7 +725,11 @@ export interface AgentRuntimeOperations
     readonly output: AgentNativeSessionAuthority | null;
   };
   readonly "thread.authority": {
-    readonly input: { readonly threadId: string; readonly runId: string };
+    readonly input: {
+      readonly threadId: string;
+      readonly runId: string;
+      readonly includeRunAdmission?: true;
+    };
     readonly output: AgentThreadAuthority | null;
   };
   readonly "command.dispatch": {
@@ -1169,6 +1174,12 @@ export type AgentHostRequest =
       readonly type: "host.request";
       readonly id: string;
       readonly operation: "turn.prepare";
+      readonly identity: AgentHostTurnIdentity;
+    }
+  | {
+      readonly type: "host.request";
+      readonly id: string;
+      readonly operation: "turn.confirm";
       readonly identity: AgentHostTurnIdentity;
     }
   | {

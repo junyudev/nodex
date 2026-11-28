@@ -1,3 +1,5 @@
+import { timedDeliveryPhase, type DeliveryAttempt } from "./MessageDeliveryTiming.ts";
+import type { ManagedProviderSession } from "./ProviderSessionManager.ts";
 import { RuntimeModelPolicy } from "../nodex/ModelPolicy.ts";
 import { nodexCreditFailure, nodexProviderEvent } from "../nodex/NodexModelPolicy.ts";
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
@@ -726,6 +728,8 @@ export type RunExecutionServiceV2Error = typeof RunExecutionServiceV2Error.Type;
  */
 export interface RunExecutionServiceV2StartRootRunInput {
   readonly observeOnly?: true;
+  readonly baseline?: Fiber.Fiber<void, CheckpointService.CheckpointServiceV2Error>;
+  readonly timeline?: DeliveryAttempt;
   readonly continuation?: ProviderAdapter.ProviderAdapterV2TurnInput["continuation"];
   readonly recoveryControls?: {
     readonly read: () => Effect.Effect<RunRecoveryContext, ProjectionStoreV2Error>;
@@ -736,7 +740,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly commandId: CommandId;
   readonly appThread: OrchestrationV2AppThread;
   readonly providerSessionId: ProviderSessionId;
-  readonly session: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+  readonly session: ManagedProviderSession;
   readonly run: OrchestrationV2Run;
   readonly rootNode: OrchestrationV2ExecutionNode;
   readonly checkpointScope: OrchestrationV2CheckpointScope;
@@ -1153,22 +1157,6 @@ export const layer: Layer.Layer<
                     .responseStreamingMode,
               ),
             );
-            if (!input.observeOnly)
-              yield* checkpointService
-                .captureBaseline({
-                  scope: input.checkpointScope,
-                  ordinalWithinScope: Math.max(0, input.run.ordinal - 1),
-                })
-                .pipe(
-                  Effect.catchCause((cause) =>
-                    Cause.hasInterruptsOnly(cause)
-                      ? Effect.failCause(cause)
-                      : Effect.logWarning(
-                          "orchestration V2 checkpoint baseline capture failed; starting provider without a baseline",
-                          { runId: input.run.id },
-                        ),
-                  ),
-                );
             if (
               input.shouldStartProviderTurn !== undefined &&
               !(yield* input.shouldStartProviderTurn())
@@ -2076,6 +2064,7 @@ export const layer: Layer.Layer<
             input.shouldStartProviderTurn === undefined
               ? Exit.succeed(true)
               : yield* Effect.exit(input.shouldStartProviderTurn());
+          let guardFailed = Exit.isFailure(shouldStart);
           if (Exit.isSuccess(shouldStart) && !shouldStart.value) {
             yield* Fiber.interrupt(providerEventFiber);
             return;
@@ -2087,21 +2076,21 @@ export const layer: Layer.Layer<
           yield* McpSessionRegistry.touchActiveMcpThread(input.run.threadId);
           // A context read that fails costs the agent the apps' notes for
           // this turn, not the turn itself.
-          const appContext = (yield* mcpAppModelContext
-            .forThread(input.run.threadId)
-            .pipe(
-              Effect.catch((cause) =>
-                Effect.logWarning("Failed to read MCP app model context.", { cause }).pipe(
-                  Effect.as([]),
-                ),
+          const readAppContext = mcpAppModelContext.forThread(input.run.threadId).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Failed to read MCP app model context.", { cause }).pipe(
+                Effect.as([]),
               ),
-            )).map((entry) => ({
-            // The item id alone is unique and needs no escaping; server and
-            // tool names are free text that would break the tag Codex wraps
-            // the context in.
-            key: `mcp_app_${entry.itemId.replace(/[^\w.-]/g, "_")}`,
-            text: entry.text,
-          }));
+            ),
+            Effect.map((entries) =>
+              entries.map((entry) => ({
+                // The item id alone is unique and needs no escaping. Server and tool names are
+                // free text that would break the tag Codex wraps the context in.
+                key: `mcp_app_${entry.itemId.replace(/[^\w.-]/g, "_")}`,
+                text: entry.text,
+              })),
+            ),
+          );
           const { instanceId } = input.modelSelection;
           const modelPolicyOrigin = input.run.modelPolicyOrigin ?? "automatic";
           const turnInput = {
@@ -2135,21 +2124,82 @@ export const layer: Layer.Layer<
             assertModelAdmission: (model: string) =>
               modelPolicy.assert({ instanceId, model }, modelPolicyOrigin),
             runtimePolicy: input.runtimePolicy,
-            ...(appContext.length === 0 ? {} : { appContext }),
           };
           const compact = isNativeCompactCommand(input.message);
-          const startTurn = compact
-            ? (input.session.compactThread?.(turnInput) ??
-              Effect.fail(
-                new ProviderAdapter.ProviderAdapterTurnStartError({
-                  driver: input.session.driver,
-                  threadId: input.run.threadId,
-                  providerThreadId: input.providerThread.id,
-                  runId: input.run.id,
-                  cause: "This provider does not support context compaction.",
-                }),
-              ))
-            : input.session.startTurn(turnInput);
+          const preflight = Effect.scoped(
+            Effect.gen(function* () {
+              const baseline =
+                input.baseline ??
+                (yield* checkpointService
+                  .captureBaseline({
+                    scope: input.checkpointScope,
+                    ordinalWithinScope: Math.max(0, input.run.ordinal - 1),
+                  })
+                  .pipe(Effect.forkScoped({ startImmediately: true })));
+              // The baseline is settled before the Agent can change files. A baseline Git cannot
+              // take costs this Turn its checkpoint, never the person's message, and an adopted
+              // native Turn is already running either way.
+              const baselineReady = Fiber.join(baseline).pipe(
+                Effect.catchCause((cause) =>
+                  Cause.hasInterruptsOnly(cause)
+                    ? Effect.failCause(cause)
+                    : Effect.logWarning(
+                        "orchestration V2 checkpoint baseline capture failed; starting provider without a baseline",
+                        { runId: input.run.id },
+                      ),
+                ),
+              );
+              if (compact || input.session.prepareTurn === undefined) {
+                yield* baselineReady;
+                return;
+              }
+              // Host preparation needs the published native identity.
+              const baselinePending = baseline.pollUnsafe() === undefined;
+              const host = yield* timedDeliveryPhase(
+                input.timeline,
+                "prepare",
+                input.session.prepareTurn(turnInput),
+              ).pipe(Effect.forkScoped({ startImmediately: true }));
+              yield* baselineReady;
+              const prepared = yield* Fiber.join(host);
+              // Main may have read Core's hold before the baseline finished. Match the
+              // serial path's fence without repeating attribution or workspace discovery.
+              if (baselinePending && input.session.confirmTurn)
+                yield* input.session.confirmTurn(turnInput, prepared);
+              return prepared;
+            }),
+          );
+          const startTurn = Effect.gen(function* () {
+            const [host, appContext] = yield* Effect.all([preflight, readAppContext], {
+              concurrency: 2,
+            });
+            const providerInput = {
+              ...turnInput,
+              ...(appContext.length === 0 ? {} : { appContext }),
+            };
+            // Preflight may wait behind Git or Main while Pause/Stop withdraws this attempt.
+            if (input.shouldStartProviderTurn) {
+              const current = yield* Effect.exit(input.shouldStartProviderTurn());
+              guardFailed = Exit.isFailure(current);
+              if (!(yield* current)) return yield* Effect.interrupt;
+            }
+            if (!compact)
+              return yield* input.session.startTurn(providerInput, {
+                ...(host === undefined ? {} : { host }),
+                ...(input.timeline === undefined ? {} : { timeline: input.timeline }),
+              });
+            if (input.session.compactThread === undefined)
+              return yield* new ProviderAdapter.ProviderAdapterTurnStartError({
+                driver: input.session.driver,
+                threadId: input.run.threadId,
+                providerThreadId: input.providerThread.id,
+                runId: input.run.id,
+                cause: "This provider does not support context compaction.",
+              });
+            yield* input.timeline?.markEntered ?? Effect.void;
+            yield* input.session.compactThread(providerInput);
+            yield* input.timeline?.markAccepted(input.providerThread.driver) ?? Effect.void;
+          });
           yield* Effect.andThen(shouldStart, startTurn.pipe(Effect.timeout("5 minutes"))).pipe(
             Effect.tap(() => Deferred.succeed(startSettled, undefined)),
             Effect.tap(() =>
@@ -2183,6 +2233,7 @@ export const layer: Layer.Layer<
                     ),
                   ),
             ),
+            Effect.tap(() => input.timeline?.finish ?? Effect.void),
             Effect.catchCause((cause) =>
               Effect.gen(function* () {
                 yield* Fiber.interrupt(providerEventFiber);
@@ -2200,12 +2251,14 @@ export const layer: Layer.Layer<
                       : yield* input.session.subscribeEvents;
                   yield* Deferred.succeed(startSettled, undefined);
                   yield* startObserving(true);
+                  yield* input.timeline?.markAccepted(input.providerThread.driver) ?? Effect.void;
+                  yield* input.timeline?.finish ?? Effect.void;
                   return;
                 }
                 const startError = Cause.squash(cause);
                 const failure = makeProviderFailure({
                   cause: startError,
-                  class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
+                  class: guardFailed ? "unknown" : "provider_error",
                 });
                 const showFailureMessage =
                   startError instanceof ProviderAdapter.ProviderTurnOwnershipConflictError ||
@@ -2220,7 +2273,7 @@ export const layer: Layer.Layer<
                     (yield* Ref.get(latestTurnItemOrdinal)) + 1,
                   ),
                   false,
-                  Exit.isFailure(shouldStart),
+                  guardFailed,
                 );
               }).pipe(
                 Effect.mapError(
