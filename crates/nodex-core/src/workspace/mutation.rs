@@ -918,6 +918,18 @@ pub(super) fn apply(
                     project_id.as_deref(),
                     title,
                 ),
+                ProjectWorkspaceIntent::ClaimDraftSession { session_id, title } => {
+                    session_lifecycle::claim_draft_session(
+                        transaction,
+                        &library_id,
+                        &context,
+                        &store_epoch,
+                        &request.operation_id,
+                        &request_hash,
+                        session_id,
+                        title,
+                    )
+                }
                 ProjectWorkspaceIntent::BindChatFolder { session_id, folder } => super::chat_folder::change(
                     transaction, &library_id, &context, &store_epoch, &request.operation_id,
                     &request_hash, session_id, Some(folder),
@@ -1743,6 +1755,7 @@ pub(super) fn seal_mutation_with_result(
 > {
     let connection = scope.connection();
     let store_epoch = scope.store_epoch();
+    // Creating a Session can establish ownership. Claiming an existing draft preserves its owner.
     if matches!(
         effects.operation_kind,
         "create_session"

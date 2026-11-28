@@ -180,6 +180,7 @@ export interface WorkbenchSessionCatalog {
   readonly unarchive: (session: ProjectSession) => Promise<void>;
   readonly ensureThreadSession: (threadId: string) => Promise<ProjectSession | null>;
   readonly ensureDefaultDraft: (projectId: string | null) => Promise<WorkbenchSessionPresentation>;
+  readonly claimDraft: (sessionId: string, title: string) => Promise<WorkbenchSessionPresentation>;
   readonly createOrdinarySession: (
     projectId: string | null,
     noThreadFallbackTitle?: string,
@@ -821,6 +822,15 @@ export function useWorkbenchSessionCatalog({
     },
     [queryClient, refresh, resolveScene],
   );
+  const claimDraft = useCallback(
+    async (sessionId: string, title: string): Promise<WorkbenchSessionPresentation> => {
+      const domain = await workspaceSessionCommands.claimDraft(sessionId, title);
+      seedProjectSessionDetail(queryClient, domain);
+      await refresh(domain.projectId);
+      return { domain, scene: resolveScene(domain) };
+    },
+    [queryClient, refresh, resolveScene],
+  );
   const createOrdinarySession = useCallback(
     async (
       projectId: string | null,
@@ -1002,6 +1012,7 @@ export function useWorkbenchSessionCatalog({
     unarchive,
     ensureThreadSession,
     ensureDefaultDraft,
+    claimDraft,
     createOrdinarySession,
     fork,
   };

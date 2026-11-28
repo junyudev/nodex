@@ -36589,6 +36589,29 @@
               },
               {
                 "type": "object",
+                "description": "A draft that receives its first message releases the New chat slot and takes that message as its name.",
+                "required": [
+                  "session_id",
+                  "title",
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "claim_draft_session"
+                    ]
+                  },
+                  "session_id": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
                 "required": [
                   "session_id",
                   "folder",
@@ -51342,6 +51365,29 @@
                 "type": [
                   "string",
                   "null"
+                ]
+              },
+              "session_id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A draft that receives its first message releases the New chat slot and takes that message as its name.",
+            "required": [
+              "session_id",
+              "title",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "claim_draft_session"
                 ]
               },
               "session_id": {

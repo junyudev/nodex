@@ -196,6 +196,9 @@ fn chat_changes_reach_core_while_host_bookkeeping_stays_local() {
             decode(
                 json!({"kind":"ensure_default_draft_session","session_id":"draft","title":"New chat"}),
             ),
+            decode(
+                json!({"kind":"claim_draft_session","session_id":"draft","title":"First message"}),
+            ),
             decode(json!({"kind":"settle_idle_sessions","idle_before_ms":1})),
         ],
     );

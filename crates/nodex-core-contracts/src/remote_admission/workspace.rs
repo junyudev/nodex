@@ -179,8 +179,8 @@ impl RemoteAdmission for ProjectWorkspaceIntent {
             Self::DeleteSession { .. } => true,
             // Core's writer lets a remote Member place only their own pins.
             Self::MoveSession { .. } | Self::PlaceSession { .. } => true,
-            // A Member opens a default draft of their own; Core keeps each Member's draft theirs.
-            Self::EnsureDefaultDraftSession { .. } => true,
+            // Core checks which drafts a Member can open and which chats they can manage.
+            Self::EnsureDefaultDraftSession { .. } | Self::ClaimDraftSession { .. } => true,
             // A Member finishes only their own idle chats.
             Self::SettleIdleSessions { .. } | Self::SetSessionsSettled { .. } => true,
             Self::SetInboxRoutingConsent { .. }

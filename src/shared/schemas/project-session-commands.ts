@@ -2,6 +2,7 @@ import { z } from "zod";
 import { isBoundedOperationId } from "../operation-identity";
 import type {
   ProjectSessionArchiveCommandInput,
+  ProjectSessionClaimDraftCommandInput,
   ProjectSessionRenameCommandInput,
   ProjectSessionSettledCommandInput,
 } from "../workspace-catalog-commands";
@@ -16,6 +17,10 @@ const sessionCommand = <Payload extends z.ZodRawShape>(payload: Payload) =>
     operationId: z.string().refine(isBoundedOperationId),
     payload: z.strictObject({ sessionId, ...payload }),
   });
+
+export const ProjectSessionClaimDraftCommandSchema = sessionCommand({
+  title: z.string(),
+}) satisfies z.ZodType<ProjectSessionClaimDraftCommandInput>;
 
 /** Chat commands a Member's Device sends to the Space host, validated where they arrive. */
 export const ProjectSessionRenameCommandSchema = sessionCommand({

@@ -529,6 +529,7 @@ type CoreLocalCommitCommandEndpointPolicy =
   | "library-module:apply"
   | "pages:lifecycle:apply"
   | "project-sessions:archive"
+  | "project-sessions:claim-draft"
   | "project-sessions:create"
   | "project-sessions:delete"
   | "project-sessions:ensure-default-draft"

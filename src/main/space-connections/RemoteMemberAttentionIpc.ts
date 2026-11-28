@@ -86,10 +86,12 @@ export const live = Layer.effectDiscard(
     yield* ipc.handleLocalCommitCommand("project-sessions:set-snooze", (_, command) =>
       own(command, projects.setProjectSessionSnooze(command)),
     );
-    // A New chat opens the Member's own default draft, which no one else lists or starts; its
-    // first message starts it on the Space host.
+    // A Member opens their own default draft and gives it a name when they first send.
     yield* ipc.handleLocalCommitCommand("project-sessions:ensure-default-draft", (_, command) =>
       own(command, projects.ensureDefaultDraftProjectSession(command)),
+    );
+    yield* ipc.handleLocalCommitCommand("project-sessions:claim-draft", (_, command) =>
+      own(command, projects.claimDraftProjectSession(command)),
     );
   }),
 );

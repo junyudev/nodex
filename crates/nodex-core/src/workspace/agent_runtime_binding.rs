@@ -18,9 +18,9 @@ use crate::infrastructure::sqlite::{StoreError, StoreErrorCode};
 use super::ProjectWorkspaceApplyOutcome;
 use super::mutation::project_session_scope;
 use super::session_lifecycle::{
-    finish_lifecycle_mutation, normalize_session_title, prepare_session, require_project,
+    finish_lifecycle_mutation, prepare_session, promote_session_with_title, require_project,
 };
-use super::session_mutation::{require_session, sqlite_now, validate_id};
+use super::session_mutation::{require_session, sqlite_now, touch_session, validate_id};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn create_session(
@@ -251,10 +251,10 @@ pub(super) fn create_session(
             require_project(connection, library_id, project_id, true)?;
         }
         super::page_chat::validate_initial_page_ids(connection, library_id, initial_page_ids)?;
-        let title = normalize_session_title(title)?;
         let now = sqlite_now(connection)?;
-        // Launch graduates a default draft like a native first send; the next New Chat ensures another.
-        connection.execute("UPDATE project_sessions SET is_default_draft = 0, no_thread_fallback_title = ?1, updated_at = ?2 WHERE id = ?3", params![title, now, session_id])?;
+        if !promote_session_with_title(connection, session_id, title, &now)? {
+            touch_session(connection, session_id, &now)?;
+        }
         super::page_chat::link_pages(connection, session_id, initial_page_ids, &now)?;
         now
     } else {
@@ -956,6 +956,95 @@ mod tests {
                 .code,
             CoreErrorCode::Conflict
         );
+    }
+
+    #[test]
+    fn claiming_a_default_draft_releases_the_slot_and_renames_until_execution_binds() {
+        use nodex_core_contracts::CoreModuleEventPayload;
+        use nodex_core_contracts::workspace::ProjectSessionInvalidationScope;
+
+        let workspace = seeded_workspace();
+        let ensure = |operation, session: &str| {
+            workspace
+                .module
+                .apply(
+                    &context(),
+                    request(
+                        operation,
+                        ProjectWorkspaceIntent::EnsureDefaultDraftSession {
+                            session_id: session.into(),
+                            project_id: Some("project:default".into()),
+                            title: "New chat".into(),
+                        },
+                    ),
+                )
+                .unwrap()
+                .committed
+                .value
+                .affected_session_ids
+        };
+        let claim = |operation, title: &str| {
+            workspace
+                .module
+                .apply(
+                    &context(),
+                    request(
+                        operation,
+                        ProjectWorkspaceIntent::ClaimDraftSession {
+                            session_id: "session:draft".into(),
+                            title: title.into(),
+                        },
+                    ),
+                )
+                .unwrap()
+        };
+        let draft_state = |session_id: &'static str| {
+            workspace
+                .kernel
+                .writer()
+                .call(move |connection| {
+                    Ok(connection.query_row(
+                        "SELECT is_default_draft, no_thread_fallback_title FROM project_sessions WHERE id = ?1",
+                        [session_id],
+                        |row| Ok((row.get::<_, bool>(0)?, row.get::<_, String>(1)?)),
+                    )?)
+                })
+                .unwrap()
+        };
+
+        assert_eq!(ensure("draft", "session:draft"), ["session:draft"]);
+        let claimed = claim("claim", "  First message  ");
+        assert_eq!(
+            draft_state("session:draft"),
+            (false, "First message".into())
+        );
+        let CoreModuleEventPayload::ProjectWorkspace(change) = claimed
+            .event
+            .expect("draft claim publishes a catalog change")
+            .payload
+        else {
+            panic!("Workspace event");
+        };
+        assert_eq!(change.session_detail_ids, ["session:draft"]);
+        assert_eq!(
+            change.session_summary_scopes,
+            [ProjectSessionInvalidationScope::Project {
+                project_id: "project:default".into(),
+            }]
+        );
+        assert_eq!(ensure("next", "session:next"), ["session:next"]);
+        assert_eq!(draft_state("session:next"), (true, "New chat".into()));
+
+        assert!(claim("edit", "Edited message").event.is_some());
+        assert_eq!(
+            draft_state("session:draft"),
+            (false, "Edited message".into())
+        );
+        assert!(claim("same", " Edited message ").event.is_none());
+
+        apply(&workspace.module, "launch", create_intent("session:draft"));
+        assert!(claim("late-claim", "Late message").event.is_none());
+        assert_eq!(draft_state("session:draft"), (false, "Task".into()));
     }
 
     #[test]

@@ -3258,8 +3258,32 @@ fn a_member_starts_a_hosted_chat_of_their_own_from_their_own_draft() {
     };
     assert_eq!(ids(0), bob_lists);
     assert_eq!(ids(1), ["bob-draft"]);
+    let claim =
+        |session| json!({"kind":"claim_draft_session","session_id":session,"title":"Hello"});
+    let refused = chats.member_apply(&chats.bob, claim("alice-draft"));
+    assert_eq!(refused["payload"]["code"], "unauthorized", "{refused}");
+    let claimed = chats.member_apply(&chats.bob, claim("bob-draft"));
+    assert_eq!(claimed["status"], "ok", "{claimed}");
+    let renamed = chats.member_read(
+        &chats.bob,
+        json!({"kind":"session","session_id":"bob-draft"}),
+    );
+    assert_eq!(
+        renamed["payload"]["value"]["session"]["display_title"], "Hello",
+        "{renamed}"
+    );
+    assert!(chats.listed(&chats.alice).contains(&"bob-draft".to_owned()));
+    draft(&chats.bob, "bob-next-draft");
+    assert!(
+        chats
+            .listed(&chats.bob)
+            .contains(&"bob-next-draft".to_owned())
+    );
+
     // Bob starts his own draft; the host's proof launches exactly it, and it stays his.
-    chats.admitted(&chats.bob, "session_start", start("bob-draft"), |proof| {
+    let mut bob_start = start("bob-draft");
+    bob_start["title"] = json!("Hello");
+    chats.admitted(&chats.bob, "session_start", bob_start, |proof| {
         let other = chats.launch(proof, "alice-draft", "bob-draft:launch", None);
         assert_eq!(other["status"], "error", "{other}");
         let created = chats.launch(proof, "bob-draft", "bob-draft:launch", None);
