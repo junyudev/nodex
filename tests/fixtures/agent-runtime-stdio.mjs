@@ -87,6 +87,11 @@ for await (const line of { [Symbol.asyncIterator]: () => lines }) {
     } });
     continue;
   }
+  if (request.method === "project.read" && request.input.projectId === "pending-analytics") {
+    send({ type: "product-analytics", name: "fixture.event", properties: {} });
+    success(request.id, { id: "pending-analytics", title: "Ready", workspaceRoot: "/tmp" });
+    continue;
+  }
   if (request.method === "project.read" && request.input.projectId === "released-observers") {
     success(request.id, { releasedObservers });
     continue;

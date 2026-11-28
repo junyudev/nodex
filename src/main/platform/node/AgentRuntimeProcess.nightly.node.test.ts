@@ -61,6 +61,29 @@ const acquire = (
     livenessTickMs,
   });
 
+it.effect("reads an RPC reply while an earlier analytics frame is still being recorded", () =>
+  Effect.gen(function* () {
+    const recording = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const connection = yield* acquireAgentRuntimeProcess({
+      executable: process.execPath,
+      entryPath,
+      configuration: { home: fixtureHome, cwd: fixtureHome, providers: {} },
+      host: () => Effect.void,
+      productEvent: () =>
+        Deferred.succeed(recording, undefined).pipe(Effect.andThen(Deferred.await(release))),
+    });
+    const reply = yield* connection
+      .request("project.read", {
+        projectId: "pending-analytics",
+      })
+      .pipe(Effect.forkChild);
+    yield* Deferred.await(recording);
+    assert.equal((yield* Fiber.join(reply))?.id, "pending-analytics");
+    yield* Deferred.succeed(release, undefined);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect("waits for startup work without a transport readiness deadline", () =>
   Effect.gen(function* () {
     const starting = yield* acquireAgentRuntimeProcess({
