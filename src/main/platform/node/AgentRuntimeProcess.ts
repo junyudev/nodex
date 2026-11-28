@@ -31,6 +31,7 @@ import {
   type AgentRuntimeLiveness,
 } from "./agent-runtime-liveness";
 import * as Deferred from "effect/Deferred";
+import * as Cause from "effect/Cause";
 import type { Done } from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -617,6 +618,28 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
       if (promoted) yield* Deferred.succeed(promoted.admitted, undefined);
     });
 
+  const analytics =
+    yield* Queue.dropping<Extract<AgentRuntimeNotification, { type: "product-analytics" }>>(256);
+  const catalog = yield* Queue.sliding<void>(1);
+  const runSideEffect = <A>(queue: Queue.Queue<A>, handle: (value: A) => Effect.Effect<void>) =>
+    Stream.fromQueue(queue).pipe(
+      Stream.runForEach((value) =>
+        Effect.suspend(() => handle(value)).pipe(
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.failCause(cause)
+              : Effect.logWarning("Agent Runtime notification side effect failed", cause),
+          ),
+        ),
+      ),
+      Effect.forkIn(scope),
+    );
+
+  const { productEvent, providerCatalogChanged } = options;
+  if (productEvent)
+    yield* runSideEffect(analytics, (event) => productEvent(event.name, event.properties));
+  if (providerCatalogChanged) yield* runSideEffect(catalog, () => providerCatalogChanged);
+
   const accept = Effect.fn("AgentRuntimeProcess.accept")(function* (value: unknown) {
     const reply = replySchema.safeParse(value);
     if (reply.success) {
@@ -689,12 +712,11 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
       return;
     }
     if (notification.type === "providers.changed") {
-      if (options.providerCatalogChanged) yield* options.providerCatalogChanged;
+      if (providerCatalogChanged) yield* Queue.offer(catalog, undefined);
       return;
     }
     if (notification.type === "product-analytics") {
-      if (options.productEvent)
-        yield* options.productEvent(notification.name, notification.properties);
+      if (productEvent) yield* Queue.offer(analytics, notification);
       return;
     }
     if (notification.type === "host.cancel") {
