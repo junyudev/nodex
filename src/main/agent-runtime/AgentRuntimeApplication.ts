@@ -936,10 +936,9 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     },
   );
 
-  const readBinding = Effect.fn("AgentRuntimeApplication.readBinding")(function* (
+  const readAuthorizedBinding = Effect.fn("AgentRuntimeApplication.readBinding")(function* (
     connection: AgentRuntimeApplicationConnection,
     sessionId: string,
-    requireActive: boolean,
   ) {
     if (!validId(sessionId)) return yield* failure("session", "Session identity is invalid");
     yield* authorizeSession(sessionId);
@@ -952,22 +951,38 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
       result.value.binding.runtime_id !== connection.identity.runtimeId
     )
       return yield* failure("session", "Session execution is unavailable in this runtime");
-    const binding = result.value.binding;
+    return result.value.binding;
+  });
+  const validateBinding = Effect.fn("AgentRuntimeApplication.validateBinding")(function* (
+    binding: Binding,
+    requireActive: boolean,
+  ) {
     const projectId = binding.project_id ?? null;
     if (!requireActive) {
       yield* projectScope(projectId, false);
-      return binding;
+      return undefined;
     }
-    yield* lifecycle.runExclusive(
+    return yield* lifecycle.runExclusive(
       projectId,
       Effect.gen(function* () {
         // Existing Threads own their execution directory independently of Project placement.
-        yield* projectScope(projectId, true, false);
-        const session = yield* host(readSession(sessionId, projectId));
+        const [, session] = yield* Effect.all(
+          [projectScope(projectId, true, false), host(readSession(binding.session_id, projectId))],
+          { concurrency: 2 },
+        );
         if (session.value.kind !== "session" || session.value.session.archived)
           return yield* failure("session", "Archived tasks cannot start execution");
+        return session.value.session.managed;
       }),
     );
+  });
+  const readBinding = Effect.fnUntraced(function* (
+    connection: AgentRuntimeApplicationConnection,
+    sessionId: string,
+    requireActive: boolean,
+  ) {
+    const binding = yield* readAuthorizedBinding(connection, sessionId);
+    yield* validateBinding(binding, requireActive);
     return binding;
   });
 
@@ -1094,15 +1109,11 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
    * durable intent, so the Thread is created from product metadata the first time it is used.
    * A launch delivered again finds this Thread and gives it the launch's own workspace.
    */
-  const ensureRootThread = Effect.fn("AgentRuntimeApplication.ensureRootThread")(function* (
+  const recoverRootThread = Effect.fn("AgentRuntimeApplication.recoverRootThread")(function* (
     connection: AgentRuntimeApplicationConnection,
     binding: Binding,
     decisionSelection?: AgentRuntimeLaunch["modelSelection"],
   ) {
-    const existing = yield* connection.request("thread.read", {
-      threadId: binding.runtime_thread_id,
-    });
-    if (existing) return existing;
     return yield* creatingRootThread(
       binding.session_id,
       Effect.gen(function* () {
@@ -1157,6 +1168,17 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     );
   });
 
+  const ensureRootThread = Effect.fn("AgentRuntimeApplication.ensureRootThread")(function* (
+    connection: AgentRuntimeApplicationConnection,
+    binding: Binding,
+    decisionSelection?: AgentRuntimeLaunch["modelSelection"],
+  ) {
+    const existing = yield* connection.request("thread.read", {
+      threadId: binding.runtime_thread_id,
+    });
+    return existing ?? (yield* recoverRootThread(connection, binding, decisionSelection));
+  });
+
   /**
    * Opening a conversation proves its binding and lineage with its snapshot. The window's next
    * reads for it, its observation and its queue, follow within moments and reuse that proof
@@ -1208,13 +1230,14 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     target: AgentRuntimeSessionTarget,
     requireActive = false,
   ) {
-    let binding = yield* readBinding(connection, target.sessionId, requireActive);
+    let binding = yield* readAuthorizedBinding(connection, target.sessionId);
     const threadId = target.threadId ?? binding.runtime_thread_id;
-    let thread =
-      threadId === binding.runtime_thread_id
-        ? yield* ensureRootThread(connection, binding)
-        : yield* connection.request("thread.read", { threadId });
     const isRoot = threadId === binding.runtime_thread_id;
+    // Runtime requests can call back into Main. Release the Project permit before crossing.
+    let sessionManaged = yield* validateBinding(binding, requireActive);
+    const read = connection.request("thread.read", { threadId });
+    let thread = yield* read;
+    if (isRoot && !thread) thread = yield* recoverRootThread(connection, binding);
     if (
       !thread ||
       thread.id !== threadId ||
@@ -1229,15 +1252,16 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
       (isRoot && current.archivedAt !== null);
     if (requireActive && stale(thread)) {
       yield* reconcileExecution(connection, binding);
-      binding = yield* readBinding(connection, target.sessionId, true);
-      thread = yield* connection.request("thread.read", { threadId });
+      binding = yield* readAuthorizedBinding(connection, target.sessionId);
+      sessionManaged = yield* validateBinding(binding, true);
+      thread = yield* read;
       if (!thread || stale(thread))
         return yield* failure(
           "placement",
           "Session placement changed while execution was being reconciled",
         );
     }
-    return { binding, threadId, thread };
+    return { binding, threadId, thread, sessionManaged };
   });
   /** The target of a read that follows an open, proven by that open while it is recent. */
   const followingTarget = Effect.fn("AgentRuntimeApplication.followingTarget")(function* (
@@ -3620,7 +3644,11 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
       queueAfterActive = false,
     ) {
       const { connection, loaded, prepared, interactive, agent } = preparedDispatch;
-      yield* recordDelivery(input.sessionId, outgoing);
+      yield* recordDelivery(
+        input.sessionId,
+        outgoing,
+        loaded.sessionManaged === undefined ? undefined : { sessionManaged: loaded.sessionManaged },
+      );
       yield* requireAutomationExecution(input.automationExecution);
       const result = yield* dispatch(
         connection,
