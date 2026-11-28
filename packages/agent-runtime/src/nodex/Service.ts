@@ -1,3 +1,4 @@
+import { requiresRuntimeMessageAdmission } from "@nodex/runtime-contracts";
 import { SUBAGENT_OVERVIEW_BATCH_LIMIT } from "./ActivityLimits.ts";
 import * as ProviderInstallationManagement from "./ProviderInstallationManagement.ts";
 import { GIT_DRAFT_LIMITS, prepareGitDraftGeneration } from "../textGeneration/GitDraft.ts";
@@ -539,7 +540,14 @@ const AgentRequest = Schema.Union([
       incarnationId: Schema.String,
     }),
   ),
-  request("thread.authority", Schema.Struct({ threadId: ThreadId, runId: RunId })),
+  request(
+    "thread.authority",
+    Schema.Struct({
+      threadId: ThreadId,
+      runId: RunId,
+      includeRunAdmission: Schema.optionalKey(Schema.Literal(true)),
+    }),
+  ),
   request(
     "run.outcome",
     Schema.Union([
@@ -1795,8 +1803,19 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
       }
       case "native-session.authority":
         return yield* readNativeSessionAuthority(input.input);
-      case "thread.authority":
-        return yield* readAuthority(input.input);
+      case "thread.authority": {
+        const { threadId, runId, includeRunAdmission } = input.input;
+        const authority = yield* readAuthority({ threadId, runId });
+        if (authority === null || !includeRunAdmission) return authority;
+        const message = yield* projections.getRunUserMessage(threadId, runId);
+        return {
+          ...authority,
+          runMessageRequiresAdmission:
+            message?.id === authority.userMessageId
+              ? requiresRuntimeMessageAdmission(message)
+              : null,
+        };
+      }
       case "runtime.identity":
         return { ...identity, lastSequence: yield* eventSink.latestSequence() };
       case "shutdown":

@@ -26,6 +26,8 @@ import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import { CheckpointServiceV2 } from "./CheckpointService.ts";
+import { MessageDeliveryTiming, timedDeliveryPhase } from "./MessageDeliveryTiming.ts";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -115,6 +117,7 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly threadId: ThreadId;
     readonly runId: RunId;
     readonly willRetry?: boolean;
+    readonly claimedAt?: bigint;
   }) => Effect.Effect<void, ProviderTurnStartError>;
 }
 
@@ -127,6 +130,7 @@ export const layer: Layer.Layer<
   ProviderTurnStartServiceV2,
   never,
   | EventSink.EventSinkV2
+  | CheckpointServiceV2
   | ContextHandoffService.ContextHandoffServiceV2
   | IdAllocator.IdAllocatorV2
   | FileSystem.FileSystem
@@ -141,6 +145,8 @@ export const layer: Layer.Layer<
   ProviderTurnStartServiceV2,
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
+    const checkpointService = yield* CheckpointServiceV2;
+    const deliveryTiming = yield* MessageDeliveryTiming;
     const contextHandoffService = yield* ContextHandoffService.ContextHandoffServiceV2;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const fileSystem = yield* FileSystem.FileSystem;
@@ -236,7 +242,14 @@ export const layer: Layer.Layer<
             ),
             Effect.catchCause(() => Effect.succeed(input.inheritedBackgroundTurnItems)),
           ),
-        shouldStartProviderTurn: () => isCurrentAttemptInStatus("running"),
+        shouldStartProviderTurn: () =>
+          projectionStore
+            .isExecutionPaused(input.threadId)
+            .pipe(
+              Effect.flatMap((held) =>
+                held ? Effect.succeed(false) : isCurrentAttemptInStatus("running"),
+              ),
+            ),
         shouldFinalizeRun: () =>
           projectionStore.getRuntimeRecoveryProjection(input.threadId).pipe(
             Effect.map((current) => {
@@ -265,16 +278,18 @@ export const layer: Layer.Layer<
     };
 
     const makeDeliverySession = (
-      session: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+      session: ProviderSessionManager.ManagedProviderSession,
       startWithHandoffs: (
         input: Parameters<ProviderAdapter.ProviderAdapterV2SessionRuntime["startTurn"]>[0],
-        compact?: boolean,
+        compact: boolean,
+        options?: ProviderSessionManager.ManagedProviderTurnOptions,
       ) => ReturnType<ProviderAdapter.ProviderAdapterV2SessionRuntime["startTurn"]>,
     ) => {
       let deliver: typeof startWithHandoffs | undefined = startWithHandoffs;
       const start = (
         input: Parameters<ProviderAdapter.ProviderAdapterV2SessionRuntime["startTurn"]>[0],
         compact = false,
+        options?: ProviderSessionManager.ManagedProviderTurnOptions,
       ) =>
         Effect.gen(function* () {
           const policy = yield* RuntimeModelPolicy;
@@ -291,10 +306,10 @@ export const layer: Layer.Layer<
             ),
           );
           return yield* Effect.suspend(() => {
-            if (deliver !== undefined) return deliver(input, compact);
+            if (deliver !== undefined) return deliver(input, compact, options);
             return compact && session.compactThread !== undefined
               ? session.compactThread(input)
-              : session.startTurn(input);
+              : session.startTurn(input, options);
           });
         }).pipe(
           // Only startup needs the handoff history. The event worker keeps this
@@ -307,7 +322,10 @@ export const layer: Layer.Layer<
         );
       return {
         ...session,
-        startTurn: (input: Parameters<typeof session.startTurn>[0]) => start(input),
+        startTurn: (
+          input: Parameters<typeof session.startTurn>[0],
+          options?: ProviderSessionManager.ManagedProviderTurnOptions,
+        ) => start(input, false, options),
         ...(session.compactThread === undefined
           ? {}
           : {
@@ -320,6 +338,7 @@ export const layer: Layer.Layer<
       readonly threadId: ThreadId;
       readonly runId: RunId;
       readonly willRetry?: boolean;
+      readonly claimedAt?: bigint;
     }) {
       const { runId } = input;
       if (yield* readExecutionHandoff(projectionStore, input.threadId)) return;
@@ -663,6 +682,19 @@ export const layer: Layer.Layer<
       const existingSessionProjection = projection.providerSessions.find(
         (candidate) => candidate.id === providerSessionId,
       );
+      const timeline =
+        input.claimedAt === undefined
+          ? undefined
+          : deliveryTiming?.attempt(input.threadId, message.id, input.claimedAt);
+      const baseline = yield* timedDeliveryPhase(
+        timeline,
+        "baseline",
+        checkpointService.captureBaseline({
+          scope: checkpointScope,
+          ordinalWithinScope: Math.max(0, run.ordinal - 1),
+        }),
+      ).pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* timeline?.mark("sessionStarted") ?? Effect.void;
       const sessionResult = yield* Effect.result(
         providerSessions.open({
           threadId: projection.thread.id,
@@ -1150,6 +1182,7 @@ export const layer: Layer.Layer<
         return replacement;
       });
       // The last attempt already failed the run.
+      yield* timeline?.mark("sessionEnded") ?? Effect.void;
       if (loadedProviderThread === undefined) return;
       if (!(yield* isCurrentAttemptInStatus("starting"))) {
         return;
@@ -1487,6 +1520,7 @@ export const layer: Layer.Layer<
       const startWithHandoffs = (
         turnInput: Parameters<typeof session.startTurn>[0],
         compact = false,
+        options?: ProviderSessionManager.ManagedProviderTurnOptions,
       ) =>
         Effect.gen(function* () {
           // A failed turn/start can leave the requested turn absent from
@@ -1560,8 +1594,10 @@ export const layer: Layer.Layer<
                 });
               }),
           });
-          if (!(yield* isCurrentAttemptInStatus("running"))) return;
-          const start = compact ? session.compactThread! : session.startTurn;
+          if (!(yield* runControls.shouldStartProviderTurn())) return yield* Effect.interrupt;
+          const start = compact
+            ? session.compactThread!
+            : (input: typeof turnInput) => session.startTurn(input, options);
           const context = [delivery.context, restartNote]
             .filter((part) => part !== "")
             .join("\n\n");
@@ -1662,6 +1698,8 @@ export const layer: Layer.Layer<
         run: runningRun,
         rootNode: runningRootNode,
         checkpointScope,
+        baseline,
+        ...(timeline === undefined ? {} : { timeline }),
         providerThread: runningProviderThread,
         attempt: runningAttempt,
         attemptId: attempt.id,
@@ -1712,6 +1750,7 @@ export const layer: Layer.Layer<
     return ProviderTurnStartServiceV2.of({
       start: (input) =>
         start(input).pipe(
+          Effect.scoped,
           Effect.mapError((cause) =>
             isProviderTurnStartError(cause)
               ? cause

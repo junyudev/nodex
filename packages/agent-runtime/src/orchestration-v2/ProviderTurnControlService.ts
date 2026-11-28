@@ -1,3 +1,4 @@
+import { MessageDeliveryTiming, type DeliveryAttempt } from "./MessageDeliveryTiming.ts";
 import { readModelPolicyFailure } from "../../../../src/shared/model-policy.ts";
 import { projectMessageForProvider } from "@nodex/runtime-shared/messageContextProjection";
 import {
@@ -74,6 +75,7 @@ export interface ProviderTurnControlServiceV2Shape {
     readonly providerTurnId: ProviderTurnId;
   }) => Effect.Effect<void, ProviderTurnControlError>;
   readonly steer: (input: {
+    readonly claimedAt?: bigint;
     readonly delivery: "prompt" | "boundary";
     readonly threadId: ThreadId;
     readonly providerSessionId: ProviderSessionId;
@@ -81,7 +83,7 @@ export interface ProviderTurnControlServiceV2Shape {
     readonly providerTurnId: ProviderTurnId;
     readonly messageId: MessageId;
     readonly modelPolicyOrigin?: "person" | "nodex-agent" | "agent" | "automatic";
-  }) => Effect.Effect<void, ProviderTurnControlError>;
+  }) => Effect.Effect<DeliveryAttempt | void, ProviderTurnControlError>;
   readonly interruptAndAwaitTerminal: (input: {
     readonly threadId: ThreadId;
     readonly providerSessionId: ProviderSessionId;
@@ -394,6 +396,12 @@ export const layer: Layer.Layer<
               delivery: "not_dispatched",
             });
           }
+          const timing = yield* MessageDeliveryTiming;
+          const timeline =
+            input.claimedAt === undefined
+              ? undefined
+              : timing?.attempt(input.threadId, input.messageId, input.claimedAt);
+          yield* timeline?.markEntered ?? Effect.void;
           yield* loaded.session.value
             .steerTurn({
               delivery: input.delivery,
@@ -454,6 +462,8 @@ export const layer: Layer.Layer<
                 }),
               ),
             );
+          yield* timeline?.markAccepted(loaded.providerThread.driver) ?? Effect.void;
+          return timeline;
         }).pipe(
           Effect.mapError((cause) =>
             isProviderTurnControlError(cause)

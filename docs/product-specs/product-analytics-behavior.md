@@ -51,6 +51,7 @@ is not connected to a Nodex account.
 | `thread_started`                                                                                                    | A new conversation, on any Agent. Imported history is excluded           | `provider`, `model`, `source`, `actor`, `host`                                                             |
 | `thread_branched`                                                                                                   | A subagent, fork or side chat                                            | `kind`, plus the fields of `thread_started`                                                                |
 | `turn_completed`                                                                                                    | A provider turn ended. Value: duration in ms                             | `provider`, `model`, `status`, `effort`, `runtime_mode`, `interaction_mode`, `has_subagents`, token counts |
+| `message_delivery_accepted`                                                                                         | A local Runtime Agent accepted a person's message                        | Agent driver, queue status, and phase durations                                                            |
 | `turn_first_response`                                                                                               | Remote hosts: sending a message to the first visible response. Value: ms | `outcome`, `reason`, `submission_kind`, `response_runtime`, `thread_kind`                                  |
 | `thread_opened`                                                                                                     | Remote hosts: opening a Thread. Value: ms                                | `outcome`, `reason`, `thread_kind`, `thread_state`                                                         |
 | `feature_used`                                                                                                      | A surface a person looked at in a window session, once each              | `feature`                                                                                                  |
@@ -62,6 +63,14 @@ is not connected to a Nodex account.
 `src/shared/product-analytics/catalog.ts` is the executable source of truth; anything it does not
 describe is discarded in Main. Prompts, responses, code, titles, file names and paths have no field.
 `model` is a public model name, and any other value is reported as `other`.
+
+The delivery event includes `provider`, `queued`, `admission_to_claim_ms`,
+`claim_to_provider_ms`, `provider_acceptance_ms`, and `admission_to_accepted_ms`.
+The optional `baseline_ms`, `prepare_ms`, and `session_ms` phases can overlap.
+Steering has no turn startup phases. The optional `native_start` is `warm`,
+`prewarmed` or `cold` when available. Durations are rounded monotonic milliseconds.
+A sample requires durable Member admission and provider acceptance observed by the
+same Runtime process.
 
 ## Website and distribution
 

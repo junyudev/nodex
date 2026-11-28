@@ -179,16 +179,29 @@ const makeFixture = Effect.fnUntraced(function* ({
           return (live.get(
             (input as AgentRuntimeOperations["native-session.authority"]["input"]).incarnationId,
           ) ?? null) as AgentRuntimeOperations[M]["output"];
-        if (method === "thread.authority")
-          return (live.get((input as AgentRuntimeOperations["thread.authority"]["input"]).runId) ??
-            null) as AgentRuntimeOperations[M]["output"];
+        const runMessage = {
+          id: "message",
+          text: "Original inbound words",
+          attachments: [],
+          createdBy: "user",
+        };
+        if (method === "thread.authority") {
+          const { runId, includeRunAdmission } =
+            input as AgentRuntimeOperations["thread.authority"]["input"];
+          const proof = live.get(runId);
+          return (
+            proof && includeRunAdmission
+              ? {
+                  ...proof,
+                  runMessageRequiresAdmission: proof.userMessageId === runMessage.id ? true : null,
+                }
+              : (proof ?? null)
+          ) as AgentRuntimeOperations[M]["output"];
+        }
         if (method === "thread.run-message")
-          return {
-            id: "message",
-            text: "Original inbound words",
-            attachments: [],
-            createdBy: "user",
-          } as AgentRuntimeOperations[M]["output"];
+          return runMessage as AgentRuntimeOperations[M]["output"];
+        if (method === "thread.pause")
+          return { status: "stopped" } as AgentRuntimeOperations[M]["output"];
         throw new Error(`Unexpected runtime request ${method}`);
       }),
   };
@@ -505,6 +518,25 @@ it.effect("a Turn without Member acceptance reports a recoverable message failur
       message: "Couldn’t confirm who sent this message. Send it again.",
     });
     assert.deepEqual(f.attributions, []);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a newly committed hold fences dispatch after Host preparation", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    const identity = turn();
+    yield* f.execute(prepareTurn(identity));
+    f.hold();
+    yield* Effect.flip(
+      f.execute({
+        type: "host.request",
+        id: "confirm",
+        operation: "turn.confirm",
+        identity,
+      }),
+    );
+    assert.include(f.calls, "thread.pause");
+    assert.lengthOf(f.recordedRuns, 1);
   }).pipe(Effect.scoped),
 );
 

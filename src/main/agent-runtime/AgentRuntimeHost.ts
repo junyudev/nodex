@@ -2,11 +2,7 @@ import { NODEX_FAILURE_CODES } from "@nodex/agent-runtime/failure-cause";
 import { makePluginSessions } from "../../host/agent-plugins/PluginSessions";
 import { PluginSessionPreparationError } from "../../host/agent-plugins/PluginSessionPreparationError";
 import { createHash } from "node:crypto";
-import {
-  parseDesktopIdentifier,
-  parseDesktopToolActivity,
-  requiresRuntimeMessageAdmission,
-} from "@nodex/agent-runtime/contracts";
+import { parseDesktopIdentifier, parseDesktopToolActivity } from "@nodex/agent-runtime/contracts";
 import { renderPersonalInstructions } from "@nodex/agent-runtime/instructions";
 import {
   DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
@@ -203,6 +199,7 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
     options.providerDriver?.(providerInstanceId) ?? options.providers[providerInstanceId]?.driver;
   const readProof = Effect.fn("AgentRuntimeHost.readProof")(function* (
     identity: AgentHostExecutionIdentity,
+    includeRunAdmission = false,
   ) {
     if (!open) return yield* refuseExecution("runtime_closed");
     if (!isCurrentLease(identity)) return yield* refuseExecution("runtime_lease_mismatch");
@@ -217,6 +214,7 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
         : yield* connection.request("thread.authority", {
             threadId: identity.threadId,
             runId: identity.runId,
+            ...(includeRunAdmission ? { includeRunAdmission: true } : {}),
           });
     if (!open) return yield* refuseExecution("runtime_closed");
     if (!proof) return yield* refuseExecution("proof_missing");
@@ -228,8 +226,9 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
   const authorize = Effect.fn("AgentRuntimeHost.authorize")(function* (
     identity: AgentHostExecutionIdentity,
     pauseIfHeld = false,
+    includeRunAdmission = false,
   ) {
-    const proof = yield* readProof(identity);
+    const proof = yield* readProof(identity, includeRunAdmission);
     const authorized = yield* authorizeExecution(proof, projectIdOf(proof.projectId));
     if (!open) return yield* refuseExecution("runtime_closed");
     const holds = yield* effectiveHolds(core, {
@@ -378,7 +377,7 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
   const prepare = Effect.fn("AgentRuntimeHost.prepare")(function* (
     identity: AgentHostTurnIdentity,
   ) {
-    const { proof, sessionId, context } = yield* authorize(identity, true);
+    const { proof, sessionId, context } = yield* authorize(identity, true, true);
     if (proof.runId === null) return yield* unavailable("turn.prepare");
     const componentError = yield* (
       options.checkClaudeCode?.(proof.providerInstanceId) ?? Effect.succeed(null)
@@ -417,20 +416,15 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
     // Record the verified opening input before the provider can act or request approval.
     const driver = driverOf(proof.providerInstanceId);
     if (!driver) return yield* unavailable("turn.actor");
-    const inputMessage = yield* connection.request("thread.run-message", {
-      threadId: proof.threadId,
-      runId: proof.runId,
-    });
+    const requiresAdmission = proof.runMessageRequiresAdmission;
     yield* core.workspace
       .recordAgentRun({
         session_id: sessionId,
         run_id: proof.runId,
-        ...(inputMessage?.id === proof.userMessageId
+        ...(typeof requiresAdmission === "boolean"
           ? {
               message_id: proof.userMessageId,
-              ...(requiresRuntimeMessageAdmission(inputMessage)
-                ? {}
-                : { require_message_admission: false }),
+              ...(requiresAdmission ? {} : { require_message_admission: false }),
             }
           : {}),
         driver,
@@ -612,6 +606,8 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
       }
       if (request.operation === "message.admit") return yield* admitMessage(request);
       if (request.operation === "turn.prepare") return yield* prepare(request.identity);
+      if (request.operation === "turn.confirm")
+        return yield* authorize(request.identity, true).pipe(Effect.as({}));
       if (request.operation === "desktop.skill-roots") {
         if (!isCurrentLease(request.identity)) return yield* unavailable(request.operation);
         return (yield* prepareDesktop(request.identity, request.cwd))?.pluginRoots ?? [];

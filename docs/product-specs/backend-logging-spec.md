@@ -96,6 +96,18 @@ Test runtime defaults:
 
 Test code can still subscribe to emitted log entries in memory via `subscribeToBackendLogs(...)`.
 
+### Agent message delivery
+
+The Agent Runtime emits one `Agent message delivery timeline` line for each
+person-authored message with admission and provider acceptance observed in the same
+Runtime process. It logs at debug through 3 seconds and at info above 3 seconds. Set
+`NODEX_LOG_LEVEL=debug` to see both levels from the Runtime.
+The line includes the local Thread and message IDs, Agent driver, queue status,
+and monotonic millisecond timings for admission, outbox claim, baseline capture,
+Host preparation, session startup, and provider entry and acceptance. Phase
+start and end offsets are relative to admission. Steering records the delivery
+timings without turn startup phases.
+
 ## Configuration
 
 The logger is configured entirely by environment variables for now.

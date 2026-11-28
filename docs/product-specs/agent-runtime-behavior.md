@@ -139,6 +139,21 @@ work starts or is cancelled. Main's managed-chat observation carries the same qu
 for Page Turns. The Page Turn and chat header show `Queued · 2nd` and refresh rank even
 without new events in that chat. Internal wakes stay outside the editable Composer outbox.
 
+## Provider turn startup
+
+The Runtime claims a durably admitted message before it prepares the provider turn.
+It can check the Git baseline while the provider opens or attaches and while Main
+prepares Run attribution. A Git checkout with an existing baseline can start while
+another chat captures a snapshot in the same directory. Capturing a missing baseline
+still takes the workspace lock and checks again before writing.
+
+The Runtime settles the baseline and waits for Host preparation before the Agent can
+receive the prompt. A baseline Git cannot capture costs that Turn its checkpoint, never
+the message: the Runtime logs it and starts the Agent anyway. If Host preparation fails,
+the Run records the startup failure without sending the prompt. Main refreshes the
+execution-hold check when preparation began before the baseline finished. The Runtime
+also rechecks the current attempt and Pause fence before dispatch.
+
 ## Pause and Stop
 
 Pause is a resumable execution fence backed by Core's Member-owned Page, Project and

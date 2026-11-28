@@ -209,6 +209,8 @@ export class ExecutionHost extends Context.Reference<{
     readonly nativeTurnId?: string;
   }) => Effect.Effect<string, ExecutionHostError>;
   readonly releaseNativeToolCall?: (token: string) => Effect.Effect<void>;
+  /** Refresh the Host hold fence if attribution began before the startup checkpoint settled. */
+  readonly confirmTurn?: (identity: HostTurnIdentity) => Effect.Effect<void, ExecutionHostError>;
   readonly prepareTurn: (
     identity: HostTurnIdentity,
   ) => Effect.Effect<HostTurnPreparation & { readonly identity?: HostTurnIdentity }, ExecutionHostError>;

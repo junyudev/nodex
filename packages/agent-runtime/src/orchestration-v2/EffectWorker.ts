@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import { readModelPolicyFailure } from "../../../../src/shared/model-policy.ts";
 import { RetainedModelPolicyOrigin } from "../nodex/ModelPolicy.ts";
 import { recoveryCommandId } from "./RunRecovery.ts";
@@ -73,7 +74,7 @@ export interface OrchestrationEffectExecutorV2Shape {
    */
   readonly execute: (
     effect: EffectOutbox.OrchestrationEffectV2,
-    options?: { readonly willRetry: boolean },
+    options?: { readonly willRetry: boolean; readonly claimedAt?: bigint },
   ) => Effect.Effect<void, OrchestrationEffectExecutionError>;
 }
 
@@ -183,7 +184,12 @@ export const layerExecutor: Layer.Layer<
               );
           case "provider-turn.start":
             return providerTurnStart
-              .start({ threadId: effect.threadId, runId: effect.request.runId, willRetry })
+              .start({
+                threadId: effect.threadId,
+                runId: effect.request.runId,
+                willRetry,
+                ...(options?.claimedAt === undefined ? {} : { claimedAt: options.claimedAt }),
+              })
               .pipe(
                 Effect.mapError(
                   (cause) =>
@@ -301,16 +307,19 @@ export const layerExecutor: Layer.Layer<
                 );
             return providerTurnControl
               .steer({
-                delivery: effect.request.delivery,
-                modelPolicyOrigin: effect.request.modelPolicyOrigin ?? "automatic",
+                delivery: steerRequest.delivery,
+                modelPolicyOrigin: steerRequest.modelPolicyOrigin ?? "automatic",
                 threadId: effect.threadId,
-                providerSessionId: effect.request.providerSessionId,
-                providerThreadId: effect.request.providerThreadId,
-                providerTurnId: effect.request.providerTurnId,
-                messageId: effect.request.messageId,
+                providerSessionId: steerRequest.providerSessionId,
+                providerThreadId: steerRequest.providerThreadId,
+                providerTurnId: steerRequest.providerTurnId,
+                messageId: steerRequest.messageId,
+                ...(options?.claimedAt === undefined ? {} : { claimedAt: options.claimedAt }),
               })
               .pipe(
-                Effect.tap(() => recordDelivery("accepted")),
+                Effect.tap((timeline) =>
+                  recordDelivery("accepted").pipe(Effect.andThen(timeline?.finish ?? Effect.void)),
+                ),
                 Effect.tap(() =>
                   Effect.gen(function* () {
                     if (effect.request.type !== "provider-turn.steer") return;
@@ -501,6 +510,7 @@ export const layerExecutor: Layer.Layer<
                     threadId: effect.threadId,
                     runId: effect.request.runId,
                     willRetry,
+                    ...(options?.claimedAt === undefined ? {} : { claimedAt: options.claimedAt }),
                   }),
                 ),
                 Effect.mapError(
@@ -823,6 +833,7 @@ export const layerWithOptions = (
             return false;
           }
           const effect = claimed.value;
+          const claimedAt = yield* Clock.monotonicTimeNanos;
           // Arm the process-local cancellation signal before re-reading durable
           // state. A cancellation that commits after the row read has begun can
           // then still win the execution race instead of falling into the gap
@@ -857,7 +868,10 @@ export const layerWithOptions = (
 
           const singleAttempt = effect.request.type === "provider-task.stop";
           const execution = executor
-            .execute(effect, { willRetry: !singleAttempt && effect.attemptCount < maxAttempts })
+            .execute(effect, {
+              willRetry: !singleAttempt && effect.attemptCount < maxAttempts,
+              claimedAt,
+            })
             .pipe(Effect.as("executed" as const));
           const exit = yield* Effect.exit(Effect.raceFirst(execution, cancellation)).pipe(
             Effect.ensuring(outbox.clearCancellation(effect.id)),

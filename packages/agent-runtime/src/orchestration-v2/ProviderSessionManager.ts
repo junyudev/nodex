@@ -1,3 +1,4 @@
+import type { DeliveryAttempt } from "./MessageDeliveryTiming.ts";
 import { DesktopTools } from "../desktopTools/DesktopTools.ts";
 import type { McpProviderSessionConfig } from "@nodex/provider-core/server/mcpSession";
 import { RuntimeModelPolicy } from "../nodex/ModelPolicy.ts";
@@ -175,6 +176,31 @@ export const ProviderSessionManagerV2Error = Schema.Union([
 ]);
 export type ProviderSessionManagerV2Error = typeof ProviderSessionManagerV2Error.Type;
 
+type ProviderTurnInput = ProviderAdapter.ProviderAdapterV2TurnInput;
+
+type PreparedHostTurn = Effect.Success<
+  ReturnType<Context.Service.Shape<typeof ExecutionHost.ExecutionHost>["prepareTurn"]>
+>;
+
+export interface ManagedProviderTurnOptions {
+  readonly host?: PreparedHostTurn;
+  readonly timeline?: DeliveryAttempt;
+}
+
+export interface ManagedProviderSession extends ProviderAdapter.ProviderAdapterV2SessionRuntime {
+  readonly prepareTurn?: (
+    input: ProviderTurnInput,
+  ) => Effect.Effect<PreparedHostTurn, ProviderAdapter.ProviderAdapterV2Error>;
+  readonly confirmTurn?: (
+    input: ProviderTurnInput,
+    host: PreparedHostTurn,
+  ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error>;
+  readonly startTurn: (
+    input: ProviderTurnInput,
+    options?: ManagedProviderTurnOptions,
+  ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error>;
+}
+
 export interface ProviderSessionManagerV2Shape {
   /** Foreground Turns and native background work keep their provider configuration alive. */
   readonly busyInstances: Effect.Effect<ReadonlySet<ProviderInstanceId>>;
@@ -191,10 +217,7 @@ export interface ProviderSessionManagerV2Shape {
     readonly resumeFromSession?: OrchestrationV2ProviderSession;
     readonly initialNativeThreadId?: string;
     readonly initialProviderItemIdentityVersion?: 2;
-  }) => Effect.Effect<
-    ProviderAdapter.ProviderAdapterV2SessionRuntime,
-    ProviderSessionManagerV2Error
-  >;
+  }) => Effect.Effect<ManagedProviderSession, ProviderSessionManagerV2Error>;
   readonly get: (
     providerSessionId: ProviderSessionId,
   ) => Effect.Effect<
@@ -709,10 +732,7 @@ export const layerWithOptions = (
             );
 
       const subscriptionThreads = new WeakMap<object, ThreadId>();
-      const runtimeViews = new WeakMap<
-        object,
-        Map<ThreadId, ProviderAdapter.ProviderAdapterV2SessionRuntime>
-      >();
+      const runtimeViews = new WeakMap<object, Map<ThreadId, ManagedProviderSession>>();
       const belongsToThread = (
         entry: LiveSessionEntry,
         owner: ThreadId | undefined,
@@ -2006,7 +2026,7 @@ export const layerWithOptions = (
         >,
         terminalPublicationWaiters: LiveSessionEntry["terminalPublicationWaiters"],
         threadId: ThreadId,
-      ): ProviderAdapter.ProviderAdapterV2SessionRuntime => {
+      ): ManagedProviderSession => {
         const cached = runtimeViews.get(runtime)?.get(threadId);
         if (cached !== undefined) return cached;
         const providerSessionId = runtime.providerSessionId;
@@ -2069,7 +2089,74 @@ export const layerWithOptions = (
               );
             }),
           );
-        const view: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
+        const turnStartError = (input: ProviderTurnInput) => (cause: unknown) =>
+          new ProviderAdapter.ProviderAdapterTurnStartError({
+            driver: runtime.driver,
+            threadId: input.threadId,
+            providerThreadId: input.providerThread.id,
+            runId: input.runId,
+            cause,
+          });
+        const prepareHost = (input: ProviderTurnInput) =>
+          executionHost
+            .prepareTurn({
+              nativeDriver: runtime.driver,
+              projectId: input.appThread.projectId,
+              threadId: input.threadId,
+              runId: input.runId,
+              attemptId: input.attemptId,
+              providerInstanceId: runtime.instanceId,
+              providerSessionId,
+              providerThreadId: input.providerThread.id,
+              nativeGeneration,
+              nativeThreadRef: input.providerThread.nativeThreadRef,
+              cwd: input.runtimePolicy.cwd ?? null,
+            })
+            .pipe(Effect.mapError(turnStartError(input)));
+        const attachForTurn = (input: ProviderTurnInput) =>
+          observeActivity(
+            providerSessionId,
+            ensureThreadAttached({
+              providerSessionId,
+              threadId: input.threadId,
+              providerInstanceId: runtime.instanceId,
+              desktopPreparation: {
+                driver: runtime.driver,
+                cwd: input.runtimePolicy.cwd ?? null,
+                refresh: !ProviderAdapter.attachesToAgentWake(input),
+              },
+            }),
+          );
+        const validateTurnSource = (input: ProviderTurnInput) =>
+          input.nativeInput !== undefined &&
+          (input.nativeInput.runtimeGeneration !== executionHost.runtimeGeneration ||
+            input.nativeInput.nativeGeneration !== nativeGeneration ||
+            input.nativeInput.providerSessionId !== providerSessionId)
+            ? Effect.fail(
+                new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: runtime.driver,
+                  detail: "Observed native Turn source retired",
+                }),
+              )
+            : Effect.void;
+        const assertTurnModel = (input: ProviderTurnInput) =>
+          modelPolicy
+            .assert(input.modelSelection, input.modelPolicyOrigin ?? "automatic")
+            .pipe(Effect.mapError(turnStartError(input)));
+        // The initial open/load already establishes native identity for the Host.
+        // Refreshing the attached Thread's MCP config is independent of attribution.
+        const prepareTurn = (input: ProviderTurnInput) =>
+          validateTurnSource(input).pipe(
+            Effect.andThen(requireCurrentRuntime),
+            Effect.andThen(assertTurnModel(input)),
+            Effect.andThen(
+              Effect.all([attachForTurn(input), Effect.exit(prepareHost(input))], {
+                concurrency: 2,
+              }),
+            ),
+            Effect.flatMap(([, host]) => host),
+          );
+        const view: ManagedProviderSession = {
           ...runtime,
           nativeGeneration,
           ...(runtime.codexNative === undefined
@@ -2238,171 +2325,118 @@ export const layerWithOptions = (
                 }),
               ),
             ),
-          startTurn: (input) =>
-            input.nativeInput !== undefined &&
-            (input.nativeInput.runtimeGeneration !== executionHost.runtimeGeneration ||
-              input.nativeInput.nativeGeneration !== nativeGeneration ||
-              input.nativeInput.providerSessionId !== providerSessionId)
-              ? Effect.fail(
-                  new ProviderAdapter.ProviderAdapterProtocolError({
-                    driver: runtime.driver,
-                    detail: "Observed native Turn source retired",
-                  }),
-                )
-              : observeActivity(
+          prepareTurn,
+          confirmTurn: (input, host) =>
+            host.identity && executionHost.confirmTurn
+              ? executionHost
+                  .confirmTurn(host.identity)
+                  .pipe(Effect.mapError(turnStartError(input)))
+              : Effect.void,
+          startTurn: (input, options) =>
+            validateTurnSource(input).pipe(
+              Effect.andThen(options?.host === undefined ? attachForTurn(input) : Effect.void),
+              Effect.andThen(assertTurnModel(input)),
+              Effect.andThen(requireCurrentRuntime),
+              // A start that fails or is stopped may never emit turn.terminal,
+              // so it clears its own turn or the session never goes idle. If
+              // the adapter emits the terminal anyway, clearing the same turn
+              // again changes nothing, so another thread's turn on a shared
+              // session stays busy either way.
+              Effect.andThen(
+                holdThreadLoaded({
                   providerSessionId,
-                  ensureThreadAttached({
+                  threadId: input.threadId,
+                  providerThread: input.providerThread,
+                }),
+              ),
+              Effect.andThen(
+                Effect.acquireUseRelease(
+                  observeActivity(
                     providerSessionId,
-                    threadId: input.threadId,
-                    providerInstanceId: runtime.instanceId,
-                    desktopPreparation: {
-                      driver: runtime.driver,
-                      cwd: input.runtimePolicy.cwd ?? null,
-                      refresh: !ProviderAdapter.attachesToAgentWake(input),
-                    },
-                  }),
-                ).pipe(
-                  Effect.andThen(
-                    modelPolicy
-                      .assert(input.modelSelection, input.modelPolicyOrigin ?? "automatic")
-                      .pipe(
-                        Effect.mapError(
-                          (cause) =>
-                            new ProviderAdapter.ProviderAdapterTurnStartError({
-                              driver: runtime.driver,
-                              threadId: input.threadId,
-                              providerThreadId: input.providerThread.id,
-                              runId: input.runId,
-                              cause,
-                            }),
-                        ),
-                      ),
-                  ),
-                  Effect.andThen(requireCurrentRuntime),
-                  // A start that fails or is stopped may never emit turn.terminal,
-                  // so it clears its own turn or the session never goes idle. If
-                  // the adapter emits the terminal anyway, clearing the same turn
-                  // again changes nothing, so another thread's turn on a shared
-                  // session stays busy either way.
-                  Effect.andThen(
-                    holdThreadLoaded({
+                    markBusy(
                       providerSessionId,
-                      threadId: input.threadId,
-                      providerThread: input.providerThread,
-                    }),
-                  ),
-                  Effect.andThen(
-                    Effect.acquireUseRelease(
-                      observeActivity(
-                        providerSessionId,
-                        markBusy(
-                          providerSessionId,
-                          busyTurnKey(input.providerThread.id, input.runOrdinal),
-                        ),
-                      ),
-                      () =>
-                        executionHost
-                          .prepareTurn({
-                            nativeDriver: runtime.driver,
-                            projectId: input.appThread.projectId,
-                            threadId: input.threadId,
-                            runId: input.runId,
-                            attemptId: input.attemptId,
-                            providerInstanceId: runtime.instanceId,
-                            providerSessionId,
-                            providerThreadId: input.providerThread.id,
-                            nativeGeneration,
-                            nativeThreadRef: input.providerThread.nativeThreadRef,
-                            cwd: input.runtimePolicy.cwd ?? null,
-                          })
-                          .pipe(
-                            Effect.mapError(
-                              (cause) =>
-                                new ProviderAdapter.ProviderAdapterTurnStartError({
-                                  driver: runtime.driver,
-                                  threadId: input.threadId,
-                                  providerThreadId: input.providerThread.id,
-                                  runId: input.runId,
-                                  cause,
-                                }),
-                            ),
-                            Effect.flatMap((host) => {
-                              const identity = host.identity;
-                              const prepareDesktopToolPolicy =
-                                desktopTools?.managesSandbox &&
-                                identity &&
-                                runtime.driver !== "codex"
-                                  ? (mode: RuntimeMode) =>
-                                      Effect.sync(() =>
-                                        desktopTools.prepareRun(
-                                          identity,
-                                          mode,
-                                          host.sourceRoots ?? [],
-                                        ),
-                                      )
-                                  : undefined;
-                              // OpenCode's rules come directly from the admitted policy. Claude and ACP
-                              // can narrow it when configuring their native session.
-                              const openCode = runtime.driver === "opencode";
-                              const starting = runtime.startTurn({
-                                ...input,
-                                ...(!openCode && prepareDesktopToolPolicy
-                                  ? { prepareDesktopToolPolicy }
-                                  : {}),
-                                ...(host.identity === undefined
-                                  ? {}
-                                  : { hostExecutionIdentity: host.identity }),
-                                ...(host.instructions === undefined && !input.appThread.sideChat
-                                  ? {}
-                                  : {
-                                      hostInstructions: [
-                                        host.instructions,
-                                        ...(input.appThread.sideChat
-                                          ? [SIDE_CHAT_DEVELOPER_INSTRUCTIONS]
-                                          : []),
-                                      ]
-                                        .filter(Boolean)
-                                        .join("\n\n"),
-                                    }),
-                                ...(host.cliShell === undefined
-                                  ? {}
-                                  : { hostCliShell: host.cliShell }),
-                                ...(host.sourceRoots === undefined
-                                  ? {}
-                                  : { hostSourceRoots: host.sourceRoots }),
-                                ...(input.appThread.sideChat ||
-                                executionHost.orchestrationInstructions === undefined
-                                  ? {}
-                                  : {
-                                      hostOrchestrationInstructions:
-                                        input.appThread.lineage.relationshipToParent === "subagent"
-                                          ? `${executionHost.orchestrationInstructions}\n\n${subagentInstructions(input.appThread.mayDelegate === false)}`
-                                          : executionHost.orchestrationInstructions,
-                                    }),
-                              });
-                              return openCode && prepareDesktopToolPolicy
-                                ? Effect.andThen(
-                                    prepareDesktopToolPolicy(input.runtimePolicy.runtimeMode),
-                                    starting,
-                                  )
-                                : starting;
-                            }),
-                            turnMetrics("send", input.modelSelection.model),
-                          ),
-                      (_, exit) =>
-                        Exit.isFailure(exit)
-                          ? observeActivity(
-                              providerSessionId,
-                              markIdle(
-                                providerSessionId,
-                                input.providerThread.id,
-                                input.runOrdinal,
-                              ),
-                            )
-                          : Effect.void,
+                      busyTurnKey(input.providerThread.id, input.runOrdinal),
                     ),
                   ),
+                  () =>
+                    (options?.host === undefined
+                      ? prepareHost(input)
+                      : Effect.succeed(options.host)
+                    ).pipe(
+                      Effect.flatMap((host) => {
+                        const identity = host.identity;
+                        const prepareDesktopToolPolicy =
+                          desktopTools?.managesSandbox && identity && runtime.driver !== "codex"
+                            ? (mode: RuntimeMode) =>
+                                Effect.sync(() =>
+                                  desktopTools.prepareRun(identity, mode, host.sourceRoots ?? []),
+                                )
+                            : undefined;
+                        // OpenCode's rules come directly from the admitted policy. Claude and ACP
+                        // can narrow it when configuring their native session.
+                        const openCode = runtime.driver === "opencode";
+                        const starting = Effect.suspend(() =>
+                          runtime.startTurn({
+                            ...input,
+                            ...(!openCode && prepareDesktopToolPolicy
+                              ? { prepareDesktopToolPolicy }
+                              : {}),
+                            ...(host.identity === undefined
+                              ? {}
+                              : { hostExecutionIdentity: host.identity }),
+                            ...(host.instructions === undefined && !input.appThread.sideChat
+                              ? {}
+                              : {
+                                  hostInstructions: [
+                                    host.instructions,
+                                    ...(input.appThread.sideChat
+                                      ? [SIDE_CHAT_DEVELOPER_INSTRUCTIONS]
+                                      : []),
+                                  ]
+                                    .filter(Boolean)
+                                    .join("\n\n"),
+                                }),
+                            ...(host.cliShell === undefined ? {} : { hostCliShell: host.cliShell }),
+                            ...(host.sourceRoots === undefined
+                              ? {}
+                              : { hostSourceRoots: host.sourceRoots }),
+                            ...(input.appThread.sideChat ||
+                            executionHost.orchestrationInstructions === undefined
+                              ? {}
+                              : {
+                                  hostOrchestrationInstructions:
+                                    input.appThread.lineage.relationshipToParent === "subagent"
+                                      ? `${executionHost.orchestrationInstructions}\n\n${subagentInstructions(input.appThread.mayDelegate === false)}`
+                                      : executionHost.orchestrationInstructions,
+                                }),
+                          }),
+                        ).pipe(
+                          Effect.tap(
+                            () => options?.timeline?.markAccepted(runtime.driver) ?? Effect.void,
+                          ),
+                        );
+                        const dispatch = (options?.timeline?.markEntered ?? Effect.void).pipe(
+                          Effect.andThen(starting),
+                        );
+                        return openCode && prepareDesktopToolPolicy
+                          ? Effect.andThen(
+                              prepareDesktopToolPolicy(input.runtimePolicy.runtimeMode),
+                              dispatch,
+                            )
+                          : dispatch;
+                      }),
+                      turnMetrics("send", input.modelSelection.model),
+                    ),
+                  (_, exit) =>
+                    Exit.isFailure(exit)
+                      ? observeActivity(
+                          providerSessionId,
+                          markIdle(providerSessionId, input.providerThread.id, input.runOrdinal),
+                        )
+                      : Effect.void,
                 ),
+              ),
+            ),
           ...(runtime.compactThread === undefined
             ? {}
             : {

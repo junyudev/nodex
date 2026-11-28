@@ -193,7 +193,7 @@ const hostRequestSchema = z.discriminatedUnion("operation", [
     .object({
       type: z.literal("host.request"),
       id: z.string().min(1),
-      operation: z.literal("turn.prepare"),
+      operation: z.enum(["turn.prepare", "turn.confirm"]),
       identity: hostIdentitySchema
         .extend({ threadId: z.string().min(1), runId: z.string().min(1) })
         .passthrough(),

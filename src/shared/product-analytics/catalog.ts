@@ -47,6 +47,18 @@ const executionEvents = [
     ...threadFields,
     kind: z.enum(["fork", "subagent", "side_chat"]),
   }),
+  event("message_delivery_accepted", {
+    provider: Provider,
+    queued: z.boolean(),
+    admission_to_claim_ms: Count,
+    claim_to_provider_ms: Count,
+    provider_acceptance_ms: Count,
+    admission_to_accepted_ms: Count,
+    baseline_ms: Count.optional(),
+    prepare_ms: Count.optional(),
+    session_ms: Count.optional(),
+    native_start: z.enum(["warm", "prewarmed", "cold"]).optional(),
+  }),
   event("turn_completed", {
     provider: Provider,
     model: Code,

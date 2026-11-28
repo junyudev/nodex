@@ -7,10 +7,11 @@ const mode = process.argv[3];
 const withHandoff = mode.startsWith("handoff");
 const require = NodeModule.createRequire(root + "/packages/agent-runtime/package.json");
 const load = (name) => import(NodeURL.pathToFileURL(require.resolve("effect/" + name)));
-const [Effect, Layer, FileSystem] = await Promise.all([
+const [Effect, Layer, FileSystem, Fiber] = await Promise.all([
   load("Effect"),
   load("Layer"),
   load("FileSystem"),
+  load("Fiber"),
 ]);
 const app = (file) =>
   import(NodeURL.pathToFileURL(root + "/packages/agent-runtime/src/" + file + ".ts"));
@@ -20,20 +21,33 @@ const providerCore = (file) =>
       root + "/packages/agent-runtime/vendor/provider-core/src/server/" + file + ".ts",
     )
   );
-const [Start, Projection, Run, Sessions, Policy, Id, Sink, Handoff, Project, Auth, Commands] =
-  await Promise.all([
-    app("orchestration-v2/ProviderTurnStartService"),
-    app("orchestration-v2/ProjectionStore"),
-    app("orchestration-v2/RunExecutionService"),
-    app("orchestration-v2/ProviderSessionManager"),
-    app("orchestration-v2/RuntimePolicy"),
-    providerCore("IdAllocator"),
-    app("orchestration-v2/EventSink"),
-    app("orchestration-v2/ContextHandoffService"),
-    app("project/ProjectService"),
-    app("provider/ProviderAuthService"),
-    app("orchestration-v2/ThreadCommandExecutor"),
-  ]);
+const [
+  Start,
+  Projection,
+  Run,
+  Sessions,
+  Policy,
+  Id,
+  Sink,
+  Handoff,
+  Project,
+  Auth,
+  Commands,
+  Checkpoint,
+] = await Promise.all([
+  app("orchestration-v2/ProviderTurnStartService"),
+  app("orchestration-v2/ProjectionStore"),
+  app("orchestration-v2/RunExecutionService"),
+  app("orchestration-v2/ProviderSessionManager"),
+  app("orchestration-v2/RuntimePolicy"),
+  providerCore("IdAllocator"),
+  app("orchestration-v2/EventSink"),
+  app("orchestration-v2/ContextHandoffService"),
+  app("project/ProjectService"),
+  app("provider/ProviderAuthService"),
+  app("orchestration-v2/ThreadCommandExecutor"),
+  app("orchestration-v2/CheckpointService"),
+]);
 let current;
 let fullReads = 0;
 const liveRuns = [];
@@ -54,6 +68,7 @@ const dependencies = Layer.mergeAll(
   Id.layer,
   Commands.layer,
   FileSystem.layerNoop({}),
+  Layer.mock(Checkpoint.CheckpointServiceV2)({ captureBaseline: () => Effect.void }),
   Layer.mock(Project.ProjectService)({}),
   Layer.mock(Auth.ProviderAuthService)({}),
   Layer.mock(Projection.ProjectionStoreV2)({
@@ -63,6 +78,7 @@ const dependencies = Layer.mergeAll(
         fullReads++;
         throw new Error("full transcript read");
       }),
+    isExecutionPaused: () => Effect.succeed(false),
     hasUnpairedRunInterruptRequest: () => Effect.succeed(false),
     getTurnStartContext: () =>
       Effect.sync(() => {
@@ -99,6 +115,7 @@ const dependencies = Layer.mergeAll(
         liveRuns.push(input);
         // The run worker claims the attempt, then publishes it as running.
         NodeAssert.equal(yield* input.publishRunning, true);
+        yield* Fiber.join(input.baseline);
         const turnInput = { ...input, message: input.message };
         const result = yield* Effect.exit(
           mode === "handoff-compact"

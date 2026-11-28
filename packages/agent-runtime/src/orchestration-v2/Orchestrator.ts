@@ -1,3 +1,4 @@
+import { MessageDeliveryTiming } from "./MessageDeliveryTiming.ts";
 import { NODEX_FAILURE_CODES } from "@nodex/provider-core/failureCause";
 import { questionNoticeId, pendingTaskQuestions } from "./DelegatedTaskQuestions.ts";
 import * as ExecutionHost from "@nodex/provider-core/server/ExecutionHost";
@@ -2072,6 +2073,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
         queuedMessage,
       );
+      const timing = yield* MessageDeliveryTiming;
+      timing?.markQueued(threadId, queuedMessage.id);
       yield* writeSystemEvents(
         [
           ...(selectionChanged
@@ -5686,6 +5689,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       messageId: command.messageId,
       requester,
     }).pipe(Effect.mapError((error) => unavailable(error.message)));
+    if (requester.kind === "member" && command.createdBy === "user") {
+      const timing = yield* MessageDeliveryTiming;
+      const queued = pending.some(
+        (event) =>
+          (event.type === "run.created" || event.type === "run.updated") &&
+          event.payload.userMessageId === command.messageId &&
+          event.payload.status === "queued",
+      );
+      yield* timing?.admit(command.threadId, command.messageId, queued) ?? Effect.void;
+    }
   });
 
   const planMessageDispatch = (
