@@ -1,5 +1,13 @@
 import type { GitHubMediaResult } from "./github-media";
 import type {
+  InstructionFileDocument,
+  InstructionFileResult,
+  InstructionFileSaveResult,
+  InstructionFilesChangedEvent,
+  InstructionFilesInput,
+  InstructionFilesSnapshot,
+} from "./instruction-files";
+import type {
   GitHubPullRequestFilesResult,
   GitHubThreadCommand,
   GitHubThreadCommandResult,
@@ -2691,6 +2699,26 @@ export interface IpcApi
     args: [input: CodexComposerPluginListInput];
     result: CodexComposerPlugin[];
   };
+  "instructions:inventory:list": {
+    args: [input: InstructionFilesInput<"list">];
+    result: InstructionFileResult<InstructionFilesSnapshot>;
+  };
+  "instructions:document:read": {
+    args: [input: InstructionFilesInput<"readDocument">];
+    result: InstructionFileResult<InstructionFileDocument>;
+  };
+  "instructions:document:write": {
+    args: [input: InstructionFilesInput<"writeDocument">];
+    result: InstructionFileSaveResult;
+  };
+  "instructions:watch:start": {
+    args: [input: InstructionFilesInput<"watchStart">];
+    result: InstructionFileResult<{ readonly subscriptionId: string }>;
+  };
+  "instructions:watch:stop": {
+    args: [input: InstructionFilesInput<"watchStop">];
+    result: InstructionFileResult<void>;
+  };
   "skills:inventory:list": {
     args: [input: SkillInput<"list">];
     result: SkillResult<SkillInventorySnapshot>;
@@ -3332,6 +3360,7 @@ export interface IpcEvents extends DeepLinkOpenEvents {
   "mini:companion:event": MiniCompanionEvent;
   "settings:language:changed": import("./i18n/locales").LanguageSettings;
   "agent-plugins:app-event": PluginAppViewEvent;
+  "instructions:changed": InstructionFilesChangedEvent;
   "skills:changed": SkillsChangedEvent;
   "skills:composer-invalidated": { readonly hostId: string };
   "codex:plugins:changed": [PluginManagementChanged];

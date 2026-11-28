@@ -57,6 +57,8 @@ export type IpcCommand<
 
 /** Exact owner-audited groups. Never replace one group with an `Exclude<keyof IpcApi, ...>` remainder. */
 type QueryEndpointPolicy =
+  | "instructions:document:read"
+  | "instructions:inventory:list"
   | "skills:document:read"
   | "skills:inventory:list"
   | "sources:automation-options"
@@ -351,6 +353,8 @@ type QueryEndpointPolicy =
   | "worktrees:thread:availability";
 
 type ControlEndpointPolicy =
+  | "instructions:watch:start"
+  | "instructions:watch:stop"
   | "skills:watch:stop"
   | "skills:watch:start"
   | "agent-runtime:restart"
@@ -569,6 +573,7 @@ type MainRevisionCommandEndpointPolicy =
   | "codex:visualization:interaction:write";
 
 type PlainResultCommandEndpointPolicy =
+  | "instructions:document:write"
   | "mini:companion:invoke"
   | "skills:set-enabled"
   | "skills:trash"

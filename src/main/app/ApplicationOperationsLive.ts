@@ -36,6 +36,7 @@ import { live as agentBackendApplicationLive } from "../agent-backend/AgentBacke
 import { live as agentBackendRegistryLive } from "../agent-backend/AgentBackendRegistry";
 import { live as workspaceDependencies } from "../../host/WorkspaceDependenciesLive";
 
+import { live as instructionFilesLive } from "./InstructionFilesLive";
 import { live as skillInventoryLive } from "./SkillInventoryLive";
 
 const backgroundProcesses = Layer.effect(CodexBackgroundProcesses, makeCodexBackgroundProcesses);
@@ -93,7 +94,7 @@ export const live = Layer.mergeAll(
   Layer.effect(WorkbenchContentRouting, makeWorkbenchContentRouting),
 ).pipe(
   Layer.provideMerge(
-    Layer.merge(sessionWaiterLive, skillInventoryLive).pipe(
+    Layer.mergeAll(sessionWaiterLive, skillInventoryLive, instructionFilesLive).pipe(
       Layer.provideMerge(sessionObservationLive.pipe(Layer.provideMerge(agentBackends))),
     ),
   ),

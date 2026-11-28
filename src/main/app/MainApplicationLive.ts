@@ -1,3 +1,5 @@
+import type * as Crypto from "effect/Crypto";
+import type * as Path from "effect/Path";
 import { live as gitActionsLive } from "../git-application/GitActions";
 import { GitMessageGeneration } from "../git-application/GitMessageGeneration";
 import { live as gitActionOperationRuntimeLive } from "../host-runtime/GitActionOperationRuntime";
@@ -248,6 +250,8 @@ export const live: Layer.Layer<
   | ElectronSessionHost
   | ElectronWindowHost
   | FileSystem.FileSystem
+  | Crypto.Crypto
+  | Path.Path
   | BrowserProfileHelperPlatform
   | MainConfig
   | NativeNotificationAuthorization

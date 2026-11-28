@@ -20,6 +20,7 @@
     "./codex-conventions": "./src/nodex/CodexConventions.ts",
     "./process-lifecycle": "./src/nodex/ProcessLifecycle.ts",
     "./node-startup": "./src/nodex/NodeStartup.ts",
+    "./antigravity-instance-directories": "./src/provider/AntigravityInstanceDirectories.ts",
     "./opencode-catalog": "./src/nodex/OpenCodeCatalog.ts",
     "./orchestration/*": "./src/orchestration-v2/*.ts",
     "./palette-search": "./vendor/shared/src/paletteSearch.ts",

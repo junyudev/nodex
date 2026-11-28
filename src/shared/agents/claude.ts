@@ -176,6 +176,20 @@ export const claudeAgent = {
     signIn: { via: "terminal", owner: "claude-code" },
     firstRun: { order: 1, terminalInstall: true },
   },
+  instructionFiles: {
+    home: {
+      files: [{ path: "CLAUDE.md", listed: true }],
+      rules: [{ folder: "rules", recursive: true }],
+    },
+    project: {
+      files: [
+        { path: "CLAUDE.md", listed: true },
+        { path: ".claude/CLAUDE.md" },
+        { path: "CLAUDE.local.md", listed: true },
+      ],
+      rules: [{ folder: ".claude/rules", recursive: true }],
+    },
+  },
   capabilities: {
     automation: { modelSource: "native" },
     insightsLedger: "claude",

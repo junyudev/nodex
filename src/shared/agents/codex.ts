@@ -20,6 +20,14 @@ export const codexAgent = {
     installation: { kind: "component", id: "codex" },
     firstRun: { order: 0, showWhenOff: true },
   },
+  instructionFiles: {
+    home: {
+      files: [
+        { path: "AGENTS.md", listed: true, shared: true, overriddenBy: "AGENTS.override.md" },
+      ],
+    },
+    project: { files: [{ path: "AGENTS.md", listed: true, overriddenBy: "AGENTS.override.md" }] },
+  },
   capabilities: {
     automation: { modelSource: "appServer" },
     insightsLedger: "codex",

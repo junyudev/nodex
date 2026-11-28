@@ -36,13 +36,14 @@ const SHARED_DIRECTORIES = [
   "memories",
   "memories-v2",
 ] as const;
+const SHARED_INSTRUCTIONS = "AGENTS.md";
 const SHARED_FILES = [
   "config.toml",
   "managed_config.toml",
   "requirements.toml",
   "hooks.json",
   "history.jsonl",
-  "AGENTS.md",
+  SHARED_INSTRUCTIONS,
 ] as const;
 const MAX_AUTH_FILE_BYTES = 1024 * 1024;
 const MAX_HOME_ENTRIES = 1024;
@@ -54,6 +55,8 @@ export interface CodexAccountHome {
   readonly directoryIdentity: { readonly device: bigint; readonly inode: bigint } | null;
   readonly sharedDirectoryIdentity: { readonly device: bigint; readonly inode: bigint } | null;
   readonly sharedEntryNames: readonly string[];
+  /** A prepared Windows overlay can link instructions after their first save. */
+  readonly linkSharedInstructions?: () => void;
 }
 
 function statIfPresent(file: string): BigIntStats | null {
@@ -144,10 +147,10 @@ function assertSharedEntry(
   accountHome: string,
   entry: string,
   platform?: string,
-): void {
+): boolean {
   const link = join(accountHome, entry);
   const existing = statIfPresent(link);
-  if (existing === null) return;
+  if (existing === null) return false;
   const target = join(sharedHome, entry);
   const shared = statIfPresent(target);
   if (
@@ -157,11 +160,11 @@ function assertSharedEntry(
     existing.dev === shared.dev &&
     existing.ino === shared.ino
   )
-    return;
+    return true;
   if (platform === "win32" && existing.isSymbolicLink() && shared) {
     const actual = statSync(link, { bigint: true });
     const expected = statSync(target, { bigint: true });
-    if (actual.dev === expected.dev && actual.ino === expected.ino) return;
+    if (actual.dev === expected.dev && actual.ino === expected.ino) return true;
   }
   if (!existing.isSymbolicLink())
     throw new Error(
@@ -169,6 +172,7 @@ function assertSharedEntry(
     );
   if (resolve(dirname(link), readlinkSync(link)) !== join(sharedHome, entry))
     throw new Error(`Codex account directory is linked to a different shared home: ${link}`);
+  return true;
 }
 
 /** Detect the selected home's file-backed login without reading credentials. */
@@ -267,12 +271,37 @@ export function prepareCodexAccountHome(
   }
   const directory = statSync(home.effectiveHome, { bigint: true });
   const sharedDirectory = statSync(home.sharedHome, { bigint: true });
-  return {
+  const prepared: CodexAccountHome = {
     ...home,
     directoryIdentity: { device: directory.dev, inode: directory.ino },
     sharedDirectoryIdentity: { device: sharedDirectory.dev, inode: sharedDirectory.ino },
-    sharedEntryNames: [...entries],
+    sharedEntryNames: entries,
+    ...(input.platform === "win32"
+      ? {
+          linkSharedInstructions: () => {
+            linkCodexAccountInstructions(prepared);
+            if (!entries.includes(SHARED_INSTRUCTIONS)) entries.push(SHARED_INSTRUCTIONS);
+          },
+        }
+      : {}),
   };
+  return prepared;
+}
+
+/** Install the late-created file without replacing account-local content. */
+function linkCodexAccountInstructions(home: CodexAccountHome): void {
+  assertCodexAccountHomeIdentity(home, "win32");
+  const source = join(home.sharedHome, SHARED_INSTRUCTIONS);
+  const destination = join(home.effectiveHome, SHARED_INSTRUCTIONS);
+  if (!statIfPresent(source)?.isFile())
+    throw new Error("Shared Codex instructions are unavailable.");
+  try {
+    linkSync(source, destination);
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException)?.code !== "EEXIST") throw cause;
+  }
+  if (!assertSharedEntry(home.sharedHome, home.effectiveHome, SHARED_INSTRUCTIONS, "win32"))
+    throw new Error("The Codex account lost its shared instructions before the save completed.");
 }
 
 /** Fence process restarts against an account path that was replaced after startup. */
@@ -295,11 +324,10 @@ export function assertCodexAccountHomeIdentity(home: CodexAccountHome, platform:
       "Codex account or shared directory changed after startup. Restart Nodex to select it again.",
     );
   for (const entry of home.sharedEntryNames) {
-    if (statIfPresent(join(home.effectiveHome, entry)) === null)
+    if (!assertSharedEntry(home.sharedHome, home.effectiveHome, entry, platform))
       throw new Error(
         `Codex account directory lost its shared ${entry}. Restart Nodex to prepare it again.`,
       );
-    assertSharedEntry(home.sharedHome, home.effectiveHome, entry, platform);
   }
 }
 

@@ -20,6 +20,11 @@ export function providerKeyComponentDemand(
   return { codex: agents.has(codexAgent.driver), claudeCode: agents.has(claudeAgent.driver) };
 }
 
+export const providerKeyHome = (
+  home: string,
+  { id, agent }: Pick<ProviderKeyConnection, "id" | "agent">,
+) => join(home, "account", "keys", id, agent === codexAgent.driver ? codexAgent.driver : "claude");
+
 const codexKeyVariable = "CODEX_PROVIDER_API_KEY";
 
 export function providerKeyProviders(
@@ -38,11 +43,10 @@ export function providerKeyProviders(
     const { id, displayName, models } = connection;
     const key = connection.enabled ? input.keys.get(id) : undefined;
     const instanceId = providerKeyRuntimeInstanceId(connection);
-    const root = join(input.home, "account", "keys", id);
+    const homePath = providerKeyHome(input.home, connection);
     const baseUrl = providerKeyBaseUrl(providerKeyTarget(connection));
     const customModels = models.map(({ id, name }) => ({ slug: id, name }));
     if (connection.agent === codexAgent.driver) {
-      const homePath = join(root, codexAgent.driver);
       const catalog = providerKeyCodexCatalog(homePath, connection.preset, models);
       if (catalog && key)
         catalogs.push({ instanceId, path: catalog.path, contents: catalog.contents });
@@ -81,7 +85,6 @@ export function providerKeyProviders(
         }),
       ] as const;
     }
-    const homePath = join(root, "claude");
     return [
       instanceId,
       managedClaudeProvider({

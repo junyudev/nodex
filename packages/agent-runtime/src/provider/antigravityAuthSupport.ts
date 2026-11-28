@@ -2,15 +2,13 @@ import { redactProviderApiKey } from "@nodex/provider-core/server/failure";
 // Windows skill links need junctions; Effect's symlink API cannot select the link type.
 import * as NodeFSP from "node:fs/promises";
 
-import type { AntigravityAuthMethod, ProviderInstanceId } from "@nodex/runtime-contracts";
+import type { AntigravityAuthMethod } from "@nodex/runtime-contracts";
 import * as HostProcess from "@nodex/runtime-shared/HostProcess";
 import {
   resolveNodeExecutable,
   nodeRuntimeUnavailableMessage,
 } from "@nodex/runtime-shared/nodeRuntime";
-import * as Crypto from "effect/Crypto";
 import * as Effect from "effect/Effect";
-import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -21,6 +19,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as AcpErrors from "effect-acp/errors";
 
+import { antigravityUsesComputerSignIn } from "./AntigravityInstanceDirectories.ts";
 import { collectUint8StreamText } from "@nodex/provider-core/server/collectStreamText";
 import type * as AcpSessionRuntime from "@nodex/provider-acp/server/AcpSessionRuntime";
 import {
@@ -111,11 +110,6 @@ const ANTIGRAVITY_PERSONAL_AUTH: AntigravityAuthConfig = {
   gcpLocation: "",
 };
 
-/** The instance uses agy's own sign-in on this computer, shared with agy in a terminal. */
-export function antigravityUsesComputerSignIn(authMethod: AntigravityAuthMethod): boolean {
-  return authMethod === "computer";
-}
-
 export function antigravityAuthUsesBrowser(authMethod: AntigravityAuthMethod): boolean {
   return (
     authMethod === "computer" || authMethod === "oauth-personal" || authMethod === "oauth-business"
@@ -192,39 +186,10 @@ export function isAntigravitySignInRequiredError(error: unknown): boolean {
   );
 }
 
-export interface AntigravityInstanceDirectories {
-  /** The instance's Gemini folder (`--gemini-dir`); its sessions live in `antigravity-acp` below it. */
-  readonly profile: string;
-  /** The person's own Gemini folder, shared with agy in a terminal, rather than a private one. */
-  readonly shared: boolean;
-  /** Keep beside the profile: 120-character archive members under its longer name would exceed Windows' 260-character limit. */
-  readonly runtimeTemp: string;
-}
-
-/**
- * Where an instance's agy keeps its configuration and sessions. This computer's sign-in runs in the
- * person's own `~/.gemini`; every other method runs in a private folder named by the instance ID,
- * hashed so case-only differences stay separate on case-insensitive filesystems.
- */
-export const resolveAntigravityInstanceDirectories = Effect.fn(
-  "resolveAntigravityInstanceDirectories",
-)(function* (
-  stateDir: string,
-  instanceId: ProviderInstanceId,
-  location: { readonly authMethod: AntigravityAuthMethod; readonly userHome: string },
-) {
-  const digest = yield* Crypto.Crypto;
-  const path = yield* Path.Path;
-  const key = Hex.encode(yield* digest.digest("SHA-256", new TextEncoder().encode(instanceId)));
-  const shared = antigravityUsesComputerSignIn(location.authMethod);
-  return {
-    profile: shared
-      ? path.join(location.userHome, ".gemini")
-      : path.join(stateDir, "providers", "antigravity", key),
-    shared,
-    runtimeTemp: path.join(stateDir, "antigravity-tmp", key.slice(0, 12)),
-  } satisfies AntigravityInstanceDirectories;
-});
+export {
+  antigravityUsesComputerSignIn,
+  resolveAntigravityInstanceDirectories,
+} from "./AntigravityInstanceDirectories.ts";
 
 function quoteBrowserArgument(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
