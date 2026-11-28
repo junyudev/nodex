@@ -1,10 +1,13 @@
 import { makeWorkbenchSceneKey, type WorkbenchSceneOwner } from "../../../shared/workbench-scene";
 import type { SkillFileController } from "./skill-file-controller";
 
-const mounted = new Map<SkillFileController, { readonly surfaceKey?: string }>();
+/** What the registry needs of any open file, a skill or an instruction file. */
+type MountedFile = Pick<SkillFileController, "flush" | "dispose">;
+
+const mounted = new Map<MountedFile, { readonly surfaceKey?: string }>();
 
 /** Keep pending writes reachable until they finish, even as a page leaves the render tree. */
-export function mountSkillFile(controller: SkillFileController, surfaceKey?: string): () => void {
+export function mountSkillFile(controller: MountedFile, surfaceKey?: string): () => void {
   const registration = { surfaceKey };
   mounted.set(controller, registration);
   return () => {

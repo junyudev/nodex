@@ -182,6 +182,33 @@ describe("skill file controller", () => {
     }
   });
 
+  test("drops a conflict once the disk is back at the edits' revision, and saves them", async () => {
+    // A file that does not exist yet is created by the first write; meanwhile another process
+    // creates it and deletes it again.
+    const missing: Omit<typeof skillDocument, "revision"> & { revision: string | null } = {
+      ...skillDocument,
+      markdown: "",
+      revision: null,
+    };
+    const write = vi.fn(
+      async ({ markdown }: { baseRevision: string | null; markdown: string }) =>
+        ({ status: "ok", value: { ...missing, markdown, revision: "created" } }) as const,
+    );
+    const controller = createSkillFileController(missing, write);
+    try {
+      await controller.setMode("source");
+      controller.setSourceText("Mine.\n");
+      controller.observeDisk({ ...missing, markdown: "Theirs.\n", revision: "theirs" });
+      expect(controller.getSnapshot().conflict).not.toBeNull();
+      controller.observeDisk(missing);
+      expect(controller.getSnapshot().conflict).toBeNull();
+      expect(await controller.flush()).toBe(true);
+      expect(write).toHaveBeenCalledExactlyOnceWith({ baseRevision: null, markdown: "Mine.\n" });
+    } finally {
+      controller.dispose();
+    }
+  });
+
   test("keeps my edits after a revision conflict returned by the writer before the watcher", async () => {
     const { controller, write } = setup();
     const external = {
