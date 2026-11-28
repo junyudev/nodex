@@ -68,8 +68,12 @@ import {
 } from "../../shared/agent-runtime-settings";
 import { AgentRuntimeModeSchema } from "../../shared/schemas/agent-runtime-api";
 import {
+  AGENT_INSTRUCTIONS_MAX_COUNT,
+  AgentInstructionSchema,
   AgentInstructionsSettingsSchema,
   DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
+  newTextInstruction,
+  type AgentInstruction,
   type AgentInstructionsSettings,
 } from "../../shared/agent-instructions-settings";
 import {
@@ -208,7 +212,7 @@ interface ServerTomlConfig {
   default_runtime_mode?: AgentRuntimeSettings["defaultRuntimeMode"];
   writing_model?: AgentRuntimeWritingModel;
   title_model?: AgentRuntimeWritingModel;
-  agent_instructions?: Partial<AgentInstructionsSettings>;
+  agent_instructions?: unknown;
   usage_meters?: Partial<UsageMeterSettings>;
   model_policy?: ModelPolicy;
   open_link_in_target?: LinkOpeningSettings["openLinkInTarget"];
@@ -1807,10 +1811,41 @@ function readAgentInstructionsSettings(stored: unknown): AgentInstructionsSettin
     artifactOpening:
       shape.artifactOpening.safeParse(record.artifactOpening).data ??
       DEFAULT_AGENT_INSTRUCTIONS_SETTINGS.artifactOpening,
-    standingInstructions:
-      shape.standingInstructions.safeParse(record.standingInstructions).data ??
-      DEFAULT_AGENT_INSTRUCTIONS_SETTINGS.standingInstructions,
+    instructions: readStoredInstructions(record),
   };
+}
+
+function readStoredInstructions(record: Record<string, unknown>): AgentInstruction[] {
+  if (!Array.isArray(record.instructions)) {
+    const defaults = DEFAULT_AGENT_INSTRUCTIONS_SETTINGS.instructions;
+    const text = record.standingInstructions;
+    if (typeof text !== "string" || text.length === 0) return defaults;
+    const legacy = AgentInstructionSchema.safeParse({
+      ...newTextInstruction("legacy-standing-instructions"),
+      text,
+    });
+    return legacy.success ? [...defaults, legacy.data] : defaults;
+  }
+
+  const instructions: AgentInstruction[] = [];
+  const ids = new Set<string>();
+  for (const stored of record.instructions as unknown[]) {
+    const instruction = AgentInstructionSchema.safeParse(restoreInstructionNulls(stored));
+    if (!instruction.success || ids.has(instruction.data.id)) continue;
+    ids.add(instruction.data.id);
+    instructions.push(instruction.data);
+    if (instructions.length === AGENT_INSTRUCTIONS_MAX_COUNT) break;
+  }
+  return instructions;
+}
+
+function restoreInstructionNulls(stored: unknown): unknown {
+  if (typeof stored !== "object" || stored === null || !("kind" in stored)) return stored;
+  if (stored.kind !== "hand-off" && stored.kind !== "review") return stored;
+  if (!("target" in stored) || typeof stored.target !== "object" || stored.target === null)
+    return stored;
+  // smol-toml writes instruction cards as arrays of tables and omits null table fields.
+  return { customText: null, ...stored, target: { model: null, ...stored.target } };
 }
 
 export function updateAgentRuntimeSettings(

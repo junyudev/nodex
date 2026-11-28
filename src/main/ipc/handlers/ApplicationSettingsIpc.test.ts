@@ -11,7 +11,10 @@ import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import type { IpcMainInvokeEvent } from "electron";
 import { testLayer as mainConfigLayer } from "../../app/MainConfig";
-import { DEFAULT_AGENT_INSTRUCTIONS_SETTINGS } from "../../../shared/agent-instructions-settings";
+import {
+  DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
+  newTextInstruction,
+} from "../../../shared/agent-instructions-settings";
 import { AgentRuntimeProviderConfiguration } from "../../agent-runtime/AgentRuntimeProviderConfiguration";
 import { ApplicationMenuRuntime } from "../../host-runtime/ApplicationMenuRuntime";
 import { DictationRuntime } from "../../host-runtime/DictationRuntime";
@@ -334,13 +337,20 @@ it.effect("validates and persists settings with the owning window authority", ()
       instructions: DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
       subagentsMayDelegate: true,
     });
+    const instructions = {
+      artifactOpening: "ask-first",
+      instructions: [{ ...newTextInstruction("ipc-guidance"), text: "Keep answers short." }],
+    };
     assert.deepEqual(
-      yield* handlers.get("settings:agent-runtime:update")!(event, { defaultRuntimeMode: "auto" }),
+      yield* handlers.get("settings:agent-runtime:update")!(event, {
+        defaultRuntimeMode: "auto",
+        instructions,
+      }),
       {
         automaticWorkAtOnce: 4,
         defaultRuntimeMode: "auto",
         writingModel: null,
-        instructions: DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
+        instructions,
         subagentsMayDelegate: true,
       },
     );

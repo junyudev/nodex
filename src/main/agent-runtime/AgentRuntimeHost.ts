@@ -6,8 +6,13 @@ import { parseDesktopIdentifier, parseDesktopToolActivity } from "@nodex/agent-r
 import { renderPersonalInstructions } from "@nodex/agent-runtime/instructions";
 import {
   DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
+  instructionTarget,
   type AgentInstructionsSettings,
 } from "../../shared/agent-instructions-settings";
+import {
+  describeInstructionTarget,
+  type InstructionTargetProvider,
+} from "../../shared/agent-instruction-targets";
 import type { RuntimeDesktopActivitySource } from "../host-runtime/RemoteHostedPipRuntime";
 import { win32 } from "node:path";
 import { isWslWorkspacePath } from "../../shared/codex-workspace-paths";
@@ -29,6 +34,7 @@ import { MANAGED_SESSION_INSTRUCTIONS } from "../../host/work-observation/manage
 import { isDeepStrictEqual } from "node:util";
 import type {
   AgentHostRequest,
+  AgentHostThreadPrewarm,
   AgentHostTurnIdentity,
   AgentHostExecutionIdentity,
   AgentNativeSessionAuthority,
@@ -149,6 +155,9 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
     readonly execute: AgentRuntimeHostToolExecutor;
     /** The Profile's own instructions, read at each turn so edits apply to the next turn. */
     readonly agentInstructions?: Effect.Effect<AgentInstructionsSettings>;
+    readonly instructionProviders?: (
+      instanceIds: readonly string[],
+    ) => Effect.Effect<readonly InstructionTargetProvider[]>;
     readonly desktop?: Pick<
       AgentRuntimeDesktopTools,
       "threadConfig" | "desktopTools" | "observeNativeTurn" | "pip"
@@ -407,14 +416,34 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
       : null;
   });
 
+  /**
+   * What a chat's Agent is told, for a turn or for the native session prewarmed for its next
+   * turn: both read the person's instructions meant for that Agent, so the two always agree.
+   */
   const conversationInstructions = Effect.fnUntraced(function* (
     sessionId: string,
     cli: string | null | undefined,
     role: string | null,
+    recipient: { readonly providerInstanceId: string; readonly directsWork: boolean },
   ) {
-    const personal = renderPersonalInstructions(
-      yield* options.agentInstructions ?? Effect.succeed(DEFAULT_AGENT_INSTRUCTIONS_SETTINGS),
+    const settings = yield* (
+      options.agentInstructions ?? Effect.succeed(DEFAULT_AGENT_INSTRUCTIONS_SETTINGS)
     );
+    // Delivery decides what the Agent receives; this only bounds which Agents it may name.
+    const targetIds = recipient.directsWork
+      ? settings.instructions.flatMap((instruction) => {
+          const target = instruction.enabled ? instructionTarget(instruction) : null;
+          return target ? [target.providerInstanceId] : [];
+        })
+      : [];
+    const providers =
+      targetIds.length > 0 && options.instructionProviders
+        ? yield* options.instructionProviders([...new Set(targetIds)])
+        : [];
+    const personal = renderPersonalInstructions(settings, {
+      ...recipient,
+      describeTarget: describeInstructionTarget(providers),
+    });
     return [
       `You are working in Nodex Session ${sessionId}. Use the Nodex application tools for content operations.`,
       cli,
@@ -534,6 +563,7 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
         sessionId,
         driver === "opencode" ? null : cli?.value,
         role,
+        proof,
       ),
       sourceRoots,
       ...(cliShell ? { cliShell } : {}),
@@ -546,7 +576,7 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
    */
   const previewLaunch = Effect.fn("AgentRuntimeHost.previewLaunch")(function* (
     request: Extract<AgentHostRequest, { readonly operation: "thread.prepare" }>,
-    rootThreadId: string,
+    { rootThreadId, directsWork }: AgentHostThreadPrewarm,
   ) {
     const { threadId, providerInstanceId } = request.identity;
     if (!driverOf(providerInstanceId)) return yield* unavailable(request.operation);
@@ -572,7 +602,10 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
     const role = yield* managedRole(sessionId, threadId === rootThreadId);
     const cli = scopedCore ? yield* previewNodexCliBootstrap(config, shellTaskId(threadId)) : null;
     return {
-      instructions: yield* conversationInstructions(sessionId, cli?.instructions, role),
+      instructions: yield* conversationInstructions(sessionId, cli?.instructions, role, {
+        providerInstanceId,
+        directsWork,
+      }),
       sourceRoots,
       ...(cli?.cliShell ? { cliShell: cli.cliShell } : {}),
     } satisfies HostTurnPreparation;
@@ -681,8 +714,8 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
       if (request.operation === "thread.prepare") {
         const { identity } = request;
         if (!isCurrentLease(identity)) return yield* unavailable("thread.prepare");
-        if (request.prewarmRootThreadId !== undefined)
-          return { launch: yield* previewLaunch(request, request.prewarmRootThreadId) };
+        if (request.prewarm !== undefined)
+          return { launch: yield* previewLaunch(request, request.prewarm) };
         if (
           identity.nativeDriver === "codex" &&
           driverOf(identity.providerInstanceId) === "codex"

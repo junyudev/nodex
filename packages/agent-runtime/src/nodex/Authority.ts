@@ -5,6 +5,7 @@ import * as Option from "effect/Option";
 import * as Projections from "../orchestration-v2/ProjectionStore.ts";
 import * as Sessions from "../orchestration-v2/ProviderSessionManager.ts";
 import { HostBridge } from "./HostBridge.ts";
+import { threadDirectsWork } from "./Instructions.ts";
 import type { AgentThreadAuthority, AgentNativeSessionAuthority } from "./Interface.ts";
 
 export const make = Effect.gen(function* () {
@@ -67,6 +68,7 @@ export const make = Effect.gen(function* () {
       userMessageId: run.userMessageId,
       attemptId: run.activeAttemptId,
       rootThreadId: state.thread.lineage.rootThreadId,
+      directsWork: threadDirectsWork(state.thread),
       status: run.status,
       archived: state.thread.archivedAt !== null,
       providerInstanceId: run.providerInstanceId,

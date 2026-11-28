@@ -1,6 +1,12 @@
-import type {
-  AgentInstructionsSettings,
-  ArtifactOpeningPolicy,
+import type { OrchestrationV2AppThread } from "@nodex/runtime-contracts";
+import {
+  directsWork,
+  type AgentInstruction,
+  type AgentInstructionsSettings,
+  type ArtifactOpeningPolicy,
+  type InstructionTarget,
+  type InstructionWorkKind,
+  INSTRUCTION_WORK_KINDS,
 } from "../../../../src/shared/agent-instructions-settings.ts";
 
 /** How every Agent manages Automations; Codex app-server threads reuse it. */
@@ -73,17 +79,166 @@ const ARTIFACT_OPENING_GUIDANCE: Record<ArtifactOpeningPolicy, string> = {
     "Do not open artifacts beside the chat with `open_in_nodex` unless the person asks. Tell them where the artifact is instead.",
 };
 
+/** How each kind of work reads in a hand-off, for the Agent directing the work. */
+const WORK_PHRASES: Record<InstructionWorkKind, string> = {
+  backend: "backend, storage and protocol work",
+  "frontend-plumbing": "front-end plumbing that needs no visual judgment",
+  exploration: "codebase exploration and flow tracing",
+  investigation: "root-cause investigation",
+  research: "reading documentation and reference projects",
+  tests: "writing and running tests",
+  refactors: "mechanical refactors",
+  ui: "UI layout, styling and interaction feel",
+  copy: "copy and wording",
+  architecture: "architecture decisions",
+  integration: "integrating the results",
+  review: "final review",
+};
+
 /**
- * The person's own instructions for every Agent turn in this Profile. Nodex appends them after
- * its guidance, so they win where the two conflict.
+ * Whether a chat directs work, and so receives hand-offs and reviews: tasks it delegated and side
+ * chats do their own part instead.
  */
-export function renderPersonalInstructions(settings: AgentInstructionsSettings): string {
-  const standing = settings.standingInstructions.trim();
+export function threadDirectsWork(
+  thread: Pick<OrchestrationV2AppThread, "lineage" | "sideChat">,
+): boolean {
+  return thread.lineage.relationshipToParent !== "subagent" && thread.sideChat === undefined;
+}
+
+/** Who receives a turn's instructions, and which targets can run for it now. */
+export interface InstructionRecipient {
+  /** The provider instance running the turn. */
+  readonly providerInstanceId: string;
+  /** Whether to deliver hand-offs and independent reviews to this chat. */
+  readonly directsWork: boolean;
+  /**
+   * The display name of a target that can run now, or null when it cannot: the Agent is not set
+   * up or is off, or the model is off.
+   */
+  readonly describeTarget: (target: InstructionTarget) => string | null;
+}
+
+/** Why a recipient does not receive an instruction. */
+export type InstructionSkipReason =
+  | "off"
+  | "audience"
+  | "not-directing-work"
+  | "self"
+  | "unavailable"
+  | "empty";
+
+export type InstructionDelivery =
+  | { readonly status: "sent"; readonly heading: string; readonly body: string }
+  | { readonly status: "skipped"; readonly reason: InstructionSkipReason };
+
+/**
+ * The exact `delegate_task` target, so the Agent copies it rather than guessing. Options go only
+ * with a chosen model: for the Agent's default model, delegation chooses the model itself.
+ */
+function targetLiteral(target: InstructionTarget): string {
+  const literal: Record<string, unknown> = { providerInstanceId: target.providerInstanceId };
+  if (target.model !== null) {
+    literal.model = target.model;
+    if (Object.keys(target.options).length > 0) literal.options = target.options;
+  }
+  return JSON.stringify(literal);
+}
+
+function workList(
+  work: Partial<Record<InstructionWorkKind, string>>,
+  assignment: string,
+): string | null {
+  const phrases = INSTRUCTION_WORK_KINDS.filter((kind) => work[kind] === assignment).map(
+    (kind) => WORK_PHRASES[kind],
+  );
+  return phrases.length === 0 ? null : phrases.join("; ");
+}
+
+/**
+ * The heading and text Nodex sends for one instruction, naming its target by `targetLabel`.
+ * The person's own wording, when they have written it, replaces the text Nodex writes.
+ */
+export function writeInstruction(
+  instruction: AgentInstruction,
+  targetLabel: string,
+): { readonly heading: string; readonly body: string } {
+  if (instruction.kind === "text") {
+    return {
+      heading: instruction.title.trim() || "Standing instructions",
+      body: instruction.text.trim(),
+    };
+  }
+  if (instruction.kind === "review") {
+    return {
+      heading: `Independent review by ${targetLabel}`,
+      body:
+        instruction.customText?.trim() ??
+        `Before you report a change as finished, have ${targetLabel} review it without your conclusions: \`delegate_task\` with \`target: ${targetLiteral(instruction.target)}\` and \`role: "review"\`, giving it the change and what it is for, not your assessment of it. Weigh its findings yourself: fix what holds up, and say what you set aside and why.`,
+    };
+  }
+  const heading = `Hand off work to ${targetLabel}`;
+  if (instruction.customText !== null) return { heading, body: instruction.customText.trim() };
+  const handOff = workList(instruction.work, "hand-off");
+  const keep = workList(instruction.work, "keep");
+  const note = instruction.note.trim();
+  return {
+    heading,
+    body: [
+      instruction.eagerness === "liberal"
+        ? `Hand work to ${targetLabel} early and liberally, to move faster and offload it. This overrides the default lean toward doing the work yourself.`
+        : `Hand work to ${targetLabel} when it clearly saves time or can run while you continue.`,
+      "",
+      `- How: \`delegate_task\` with \`target: ${targetLiteral(instruction.target)}\` and \`mode: "async"\`. Launch independent tasks in parallel, then end your turn; Nodex wakes you when they settle.`,
+      ...(handOff ? [`- Hand off: ${handOff}.`] : []),
+      ...(keep ? [`- Keep: ${keep}.`] : []),
+      "- Brief: the task sees only your prompt. State the goal, references, scope and expected outcome, and leave the implementation to it. Give parallel writers disjoint files or their own worktree.",
+      "- Review: read the diffs and evidence, not just the summary. You own the result.",
+      ...(note ? ["", note] : []),
+    ].join("\n"),
+  };
+}
+
+/** What one recipient receives of one instruction, or why it receives nothing. */
+export function deliverInstruction(
+  instruction: AgentInstruction,
+  recipient: InstructionRecipient,
+): InstructionDelivery {
+  const skip = (reason: InstructionSkipReason) => ({ status: "skipped", reason }) as const;
+  if (!instruction.enabled) return skip("off");
+  if (
+    instruction.audience !== "all" &&
+    !instruction.audience.includes(recipient.providerInstanceId)
+  )
+    return skip("audience");
+  let label = "";
+  if (directsWork(instruction)) {
+    if (!recipient.directsWork) return skip("not-directing-work");
+    if (instruction.target.providerInstanceId === recipient.providerInstanceId) return skip("self");
+    const described = recipient.describeTarget(instruction.target);
+    if (described === null) return skip("unavailable");
+    label = described;
+  }
+  const written = writeInstruction(instruction, label);
+  return written.body === "" ? skip("empty") : { status: "sent", ...written };
+}
+
+/**
+ * The person's own instructions for one Agent turn in this Profile. Nodex appends them after its
+ * guidance, so they win where the two conflict.
+ */
+export function renderPersonalInstructions(
+  settings: AgentInstructionsSettings,
+  recipient: InstructionRecipient,
+): string {
+  const sections = settings.instructions.flatMap((instruction) => {
+    const delivery = deliverInstruction(instruction, recipient);
+    return delivery.status === "sent" ? [`### ${delivery.heading}`, delivery.body] : [];
+  });
   return [
     "## Your instructions",
     "These come from the person who owns this Nodex. Follow them over other Nodex guidance where they conflict.",
     "### Preferences",
     `- ${ARTIFACT_OPENING_GUIDANCE[settings.artifactOpening]}`,
-    ...(standing === "" ? [] : ["### Standing instructions", standing]),
+    ...sections,
   ].join("\n\n");
 }

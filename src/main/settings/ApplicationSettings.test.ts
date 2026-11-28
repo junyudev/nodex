@@ -34,7 +34,7 @@ import * as Deferred from "effect/Deferred";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as Fiber from "effect/Fiber";
-import { parse as parseToml } from "smol-toml";
+import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import { afterEach, describe } from "vite-plus/test";
 import {
   ApplicationSettingsConflictError,
@@ -42,7 +42,14 @@ import {
 } from "./ApplicationSettings";
 import { SETTINGS_DOCUMENT_MAX_BYTES } from "./settings-document";
 import { INBOX_SUGGESTION_MODES, type UpdateInboxSettingsInput } from "../../shared/inbox";
-import { DEFAULT_AGENT_INSTRUCTIONS_SETTINGS } from "../../shared/agent-instructions-settings";
+import {
+  AGENT_INSTRUCTIONS_MAX_COUNT,
+  DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
+  newHandOffInstruction,
+  newReviewInstruction,
+  newTextInstruction,
+  type AgentInstructionsSettings,
+} from "../../shared/agent-instructions-settings";
 
 const roots: string[] = [];
 
@@ -1290,47 +1297,124 @@ it.effect("migrates the writing model and keeps it independent of permission mod
   }),
 );
 
-it.effect(
-  "persists the Profile's Agent instructions and keeps one damaged field from resetting the other",
-  () =>
-    Effect.gen(function* () {
-      const { root, settingsPath } = fixture('[plugin]\nname = "keep"\n');
-      const source = { environment: {}, hostHomeDirectory: root, settingsPath };
-      const settings = yield* makeApplicationSettings(source);
-      const instructions = {
-        artifactOpening: "ask-first",
-        standingInstructions: "Write the test first.\n\nKeep replies short.",
-      } as const;
-      yield* settings.update({ type: "update-agent-runtime", input: { instructions } });
-      assert.deepEqual(
-        (yield* (yield* makeApplicationSettings(source)).snapshot()).agentRuntime.instructions,
-        instructions,
-      );
-      assert.deepEqual(parseToml(readFileSync(settingsPath, "utf8")).plugin, { name: "keep" });
+it.effect("round trips ordered Agent instruction cards and an explicitly empty list", () =>
+  Effect.gen(function* () {
+    const { root, settingsPath } = fixture('[plugin]\nname = "keep"\n');
+    const source = { environment: {}, hostHomeDirectory: root, settingsPath };
+    const settings = yield* makeApplicationSettings(source);
+    const defaultTarget = { providerInstanceId: "codex", model: null, options: {} };
+    const exactTarget = {
+      providerInstanceId: "deepseek",
+      model: "deepseek-v4",
+      options: { reasoning: "high", thinking: false },
+    };
+    const instructions: AgentInstructionsSettings = {
+      artifactOpening: "ask-first",
+      instructions: [
+        {
+          ...newHandOffInstruction(exactTarget, "hand-off-custom"),
+          audience: ["codex", "claude"],
+          eagerness: "measured",
+          work: { "frontend-plumbing": "hand-off", ui: "keep" },
+          note: "Share test results.",
+          customText: "Delegate the tests.",
+        },
+        { ...newHandOffInstruction(defaultTarget, "hand-off-default"), work: {} },
+        { ...newReviewInstruction(exactTarget, "review-custom"), customText: "" },
+        newReviewInstruction(defaultTarget, "review-default"),
+        {
+          ...newTextInstruction("writing"),
+          audience: ["codex"],
+          title: "Writing",
+          text: "Write the test first.\n\nKeep replies short.",
+        },
+      ],
+    };
+    yield* settings.update({ type: "update-agent-runtime", input: { instructions } });
+    assert.deepEqual(
+      (yield* (yield* makeApplicationSettings(source)).snapshot()).agentRuntime.instructions,
+      instructions,
+    );
+    assert.deepEqual(parseToml(readFileSync(settingsPath, "utf8")).plugin, { name: "keep" });
 
-      writeFileSync(
-        settingsPath,
-        '[server.agent_instructions]\nartifactOpening = "sometimes"\nstandingInstructions = "Keep replies short."\n',
-      );
-      assert.deepEqual(
-        (yield* (yield* makeApplicationSettings(source)).snapshot()).agentRuntime.instructions,
-        { artifactOpening: "when-helpful", standingInstructions: "Keep replies short." },
-      );
+    const empty = { ...instructions, instructions: [] };
+    yield* settings.update({ type: "update-agent-runtime", input: { instructions: empty } });
+    assert.deepEqual(
+      (yield* (yield* makeApplicationSettings(source)).snapshot()).agentRuntime.instructions,
+      empty,
+    );
+  }),
+);
 
-      const before = readFileSync(settingsPath, "utf8");
-      assert.equal(
-        (yield* settings
-          .update({
-            type: "update-agent-runtime",
-            input: {
-              instructions: { artifactOpening: "unknown" as never, standingInstructions: "" },
-            },
-          })
-          .pipe(Effect.result))._tag,
-        "Failure",
-      );
-      assert.equal(readFileSync(settingsPath, "utf8"), before);
-    }),
+it.effect("loads legacy standing instructions after the disabled suggestions", () =>
+  Effect.gen(function* () {
+    const { root, settingsPath } = fixture(
+      '[server.agent_instructions]\nartifactOpening = "sometimes"\nstandingInstructions = "Keep replies short."\n',
+    );
+    const source = { environment: {}, hostHomeDirectory: root, settingsPath };
+    const settings = yield* makeApplicationSettings(source);
+    const expected = {
+      artifactOpening: "when-helpful",
+      instructions: [
+        ...DEFAULT_AGENT_INSTRUCTIONS_SETTINGS.instructions,
+        { ...newTextInstruction("legacy-standing-instructions"), text: "Keep replies short." },
+      ],
+    };
+    assert.deepEqual((yield* settings.snapshot()).agentRuntime.instructions, expected);
+    yield* settings.update({ type: "update-agent-runtime", input: { defaultRuntimeMode: "auto" } });
+    assert.notInclude(readFileSync(settingsPath, "utf8"), "standingInstructions");
+    assert.deepEqual(
+      (yield* (yield* makeApplicationSettings(source)).snapshot()).agentRuntime.instructions,
+      expected,
+    );
+  }),
+);
+
+it.effect("reads the first valid instruction for each id up to the Profile limit", () =>
+  Effect.gen(function* () {
+    const valid = Array.from({ length: AGENT_INSTRUCTIONS_MAX_COUNT + 1 }, (_, index) => ({
+      ...newTextInstruction(`instruction-${index}`),
+      text: `Instruction ${index}`,
+    }));
+    const first = valid[0]!;
+    const { root, settingsPath } = fixture(
+      stringifyToml({
+        server: {
+          agent_instructions: {
+            artifactOpening: "ask-first",
+            instructions: [
+              { ...first, audience: false },
+              first,
+              { ...first, text: "Duplicate" },
+              ...valid.slice(1),
+            ],
+          },
+        },
+      }),
+    );
+    const settings = yield* makeApplicationSettings({
+      environment: {},
+      hostHomeDirectory: root,
+      settingsPath,
+    });
+    assert.deepEqual((yield* settings.snapshot()).agentRuntime.instructions, {
+      artifactOpening: "ask-first",
+      instructions: valid.slice(0, AGENT_INSTRUCTIONS_MAX_COUNT),
+    });
+    const before = readFileSync(settingsPath, "utf8");
+    assert.equal(
+      (yield* settings
+        .update({
+          type: "update-agent-runtime",
+          input: {
+            instructions: { artifactOpening: "unknown" as never, instructions: [] },
+          },
+        })
+        .pipe(Effect.result))._tag,
+      "Failure",
+    );
+    assert.equal(readFileSync(settingsPath, "utf8"), before);
+  }),
 );
 
 it.effect(

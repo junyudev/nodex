@@ -177,6 +177,8 @@ export type AgentThreadAuthority = AgentHostTurnIdentity & {
   readonly userMessageId: string;
   readonly runMessageRequiresAdmission?: boolean | null;
   readonly rootThreadId: string;
+  /** Whether this chat receives guidance for directing work, independently of its observation root. */
+  readonly directsWork: boolean;
   readonly status: OrchestrationV2Run["status"];
   readonly archived: boolean;
   /** Native Turn observed in history. Live tool calls are verified from their source registration. */
@@ -1180,6 +1182,15 @@ export type AgentHostToolIdentity = AgentHostExecutionIdentity & {
 export type RuntimeMessageInvocation =
   typeof import("@nodex/provider-core/server/ExecutionHost").RuntimeMessageInvocation.Type;
 
+/**
+ * The thread a prewarmed native session will serve. It launches with what that thread's next turn
+ * would receive, which depends on whether the thread directs work.
+ */
+export interface AgentHostThreadPrewarm {
+  readonly rootThreadId: string;
+  readonly directsWork: boolean;
+}
+
 export type AgentHostRequest =
   | {
       readonly type: "host.request";
@@ -1234,7 +1245,7 @@ export type AgentHostRequest =
         readonly nativeDriver: string;
       };
       readonly cwd: string | null;
-      readonly prewarmRootThreadId?: string;
+      readonly prewarm?: AgentHostThreadPrewarm;
     }
   | {
       readonly type: "host.request";

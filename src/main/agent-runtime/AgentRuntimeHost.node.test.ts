@@ -46,8 +46,12 @@ import { resolveAppToolCallingSession } from "../app-tools/AppToolCallingSession
 import { toCoreAgentTurnProvenance } from "../core-client/core-agent-execution-authorization";
 import { make } from "./AgentRuntimeHost";
 import { renderPersonalInstructions } from "@nodex/agent-runtime/instructions";
+import type { InstructionTargetProvider } from "../../shared/agent-instruction-targets";
 import {
   DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
+  newHandOffInstruction,
+  newReviewInstruction,
+  newTextInstruction,
   type AgentInstructionsSettings,
 } from "../../shared/agent-instructions-settings";
 import { decisionRunInstructions } from "../../host/nodex-decisions/decision-run-instructions";
@@ -91,6 +95,7 @@ const proofOf = <Identity extends AgentHostTurnIdentity | AgentHostNativeSession
 ) => ({
   ...identity,
   rootThreadId: "thread:root",
+  directsWork: identity.threadId !== "thread:child",
   admittedAtMs: identity.runId === null ? 2_000 : 1_000,
   status: (identity.runId === null ? null : "running") as string | null,
   userMessageId: "message",
@@ -114,12 +119,18 @@ const makeFixture = Effect.fnUntraced(function* ({
   readThread,
   pluginCatalog,
   checkClaudeCode,
+  instructionProviders,
+  sideChatRootThreadId,
 }: {
   readonly readThread?: (
     threadId: string,
   ) => Effect.Effect<AgentRuntimeOperations["thread.read"]["output"]>;
   readonly pluginCatalog?: PluginCatalogSnapshot;
   readonly checkClaudeCode?: (instanceId: string) => Effect.Effect<string | null>;
+  readonly instructionProviders?: (
+    instanceIds: readonly string[],
+  ) => Effect.Effect<readonly InstructionTargetProvider[]>;
+  readonly sideChatRootThreadId?: string;
 } = {}) {
   const events = yield* PubSub.unbounded<AgentRuntimeProcessDelivery>();
   const ended = yield* Deferred.make<never>();
@@ -243,16 +254,17 @@ const makeFixture = Effect.fnUntraced(function* ({
         };
       if (input.kind !== "agent_runtime_session_binding_by_execution")
         throw new Error(`Unexpected Core read ${input.kind}`);
-      assert.equal(input.runtime_thread_id, "thread:root");
+      const sideChat = input.runtime_thread_id === sideChatRootThreadId;
+      if (!sideChat) assert.equal(input.runtime_thread_id, "thread:root");
       return {
         value: {
           kind: "agent_runtime_session_binding",
           binding: bound
             ? {
-                session_id: "session",
+                session_id: sideChat ? "session:side" : "session",
                 project_id: boundProjectId,
                 runtime_id: "runtime",
-                runtime_thread_id: "thread:root",
+                runtime_thread_id: input.runtime_thread_id,
                 launch_request_id: "launch",
                 bound_at: "2026-10-14T00:00:00Z",
               }
@@ -324,6 +336,7 @@ const makeFixture = Effect.fnUntraced(function* ({
       return Effect.succeed({ content: [] });
     },
     agentInstructions: Effect.sync(() => agentInstructions),
+    ...(instructionProviders ? { instructionProviders } : {}),
     ...(checkClaudeCode ? { checkClaudeCode } : {}),
   }).pipe(
     Scope.provide(scope),
@@ -929,24 +942,104 @@ it.effect("the Profile's Agent instructions end every turn's instructions, read 
       return (response as { instructions: string }).instructions;
     });
     const defaults = yield* prepare;
+    const recipient = {
+      providerInstanceId: frame.providerInstanceId,
+      directsWork: false,
+      describeTarget: () => null,
+    };
     assert.isTrue(
-      defaults.endsWith(renderPersonalInstructions(DEFAULT_AGENT_INSTRUCTIONS_SETTINGS)),
+      defaults.endsWith(renderPersonalInstructions(DEFAULT_AGENT_INSTRUCTIONS_SETTINGS, recipient)),
     );
-    f.setAgentInstructions({
+    const settings: AgentInstructionsSettings = {
       artifactOpening: "never",
-      standingInstructions: "Keep answers short.",
-    });
+      instructions: [{ ...newTextInstruction("brevity"), text: "Keep answers short." }],
+    };
+    f.setAgentInstructions(settings);
     const edited = yield* prepare;
     assert.include(edited, "Keep answers short.");
-    assert.isTrue(
-      edited.endsWith(
-        renderPersonalInstructions({
-          artifactOpening: "never",
-          standingInstructions: "Keep answers short.",
-        }),
-      ),
-    );
+    assert.isTrue(edited.endsWith(renderPersonalInstructions(settings, recipient)));
   }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "delivers enabled hand-offs and reviews to a lead chat and withholds them from delegated tasks and side chats",
+  () =>
+    Effect.gen(function* () {
+      let modelOn = true;
+      const side = { ...turn("run:side"), threadId: "thread:side" };
+      const f = yield* makeFixture({
+        sideChatRootThreadId: side.threadId,
+        instructionProviders: (ids) =>
+          Effect.sync(() =>
+            ids.includes("deepseek")
+              ? [
+                  {
+                    instanceId: "deepseek",
+                    driver: "codex",
+                    displayName: "DeepSeek",
+                    enabled: true,
+                    installed: true,
+                    models: [
+                      {
+                        slug: "deepseek-v4",
+                        name: "DeepSeek V4",
+                        isCustom: false,
+                        capabilities: null,
+                        policy: { on: modelOn, switchOn: modelOn, spendsCredit: false },
+                      },
+                    ],
+                  },
+                ]
+              : [],
+          ),
+      });
+      const root = { ...turn("run:root"), threadId: "thread:root" };
+      f.bind(root);
+      f.live.set(side.runId!, {
+        ...proofOf(side),
+        rootThreadId: side.threadId,
+        directsWork: false,
+      });
+      const target = { providerInstanceId: "deepseek", model: "deepseek-v4", options: {} };
+      f.setAgentInstructions({
+        artifactOpening: "when-helpful",
+        instructions: [
+          newHandOffInstruction(target, "hand-off"),
+          newReviewInstruction(target, "review"),
+          { ...newTextInstruction("brevity"), text: "Keep answers short." },
+        ],
+      });
+      const lead = (yield* f.execute(prepareTurn(root))) as { instructions: string };
+      const headings = ["### Hand off work to DeepSeek", "### Independent review by DeepSeek"];
+      for (const heading of headings) assert.include(lead.instructions, heading);
+      for (const chat of [turn(), side]) {
+        const response = (yield* f.execute(prepareTurn(chat))) as { instructions: string };
+        for (const heading of headings) assert.notInclude(response.instructions, heading);
+        assert.include(response.instructions, "Keep answers short.");
+      }
+      // A session prewarmed for a chat's next turn launches with what that turn would receive.
+      const prewarmed = (directsWork: boolean) => {
+        const request = prepareThread("acp");
+        if (request.operation !== "thread.prepare") throw new Error("expected preparation");
+        return f.execute({
+          ...request,
+          identity: { ...request.identity, threadId: root.threadId },
+          prewarm: { rootThreadId: root.threadId, directsWork },
+        }) as Effect.Effect<{ launch: { instructions: string } }, unknown>;
+      };
+      const personal = (instructions: string) =>
+        instructions.slice(instructions.indexOf("## Your instructions"));
+      const warmLead = (yield* prewarmed(true)).launch.instructions;
+      assert.equal(personal(warmLead), personal(lead.instructions));
+      for (const heading of headings) assert.include(warmLead, heading);
+      const warmTask = (yield* prewarmed(false)).launch.instructions;
+      for (const heading of headings) assert.notInclude(warmTask, heading);
+      assert.include(warmTask, "Keep answers short.");
+      modelOn = false;
+      const modelOff = (yield* f.execute(prepareTurn(root))) as { instructions: string };
+      assert.notInclude(modelOff.instructions, "### Hand off work to DeepSeek");
+      assert.include(modelOff.instructions, "Keep answers short.");
+    }).pipe(Effect.scoped),
 );
 
 it.effect("binds the managed Run to its proved inbound before tools execute", () =>
