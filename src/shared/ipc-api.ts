@@ -471,6 +471,7 @@ import type {
   ProjectPinnedOrderCommandInput,
   ProjectReorderCommandInput,
   ProjectSessionArchiveCommandInput,
+  ProjectSessionClaimDraftCommandInput,
   ProjectSessionCreateCommandInput,
   ProjectSessionDeleteCommandInput,
   ProjectSessionEnsureDefaultDraftCommandInput,
@@ -1331,6 +1332,10 @@ export interface IpcApi
   };
   "project-sessions:ensure-default-draft": {
     args: [command: ProjectSessionEnsureDefaultDraftCommandInput];
+    result: CoreLocalCommitResult<ProjectSession>;
+  };
+  "project-sessions:claim-draft": {
+    args: [command: ProjectSessionClaimDraftCommandInput];
     result: CoreLocalCommitResult<ProjectSession>;
   };
   "project-sessions:update": {

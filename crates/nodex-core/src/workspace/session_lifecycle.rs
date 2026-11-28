@@ -154,6 +154,88 @@ pub(super) fn ensure_default_draft_session(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(super) fn claim_draft_session(
+    connection: &Connection,
+    library_id: &str,
+    context: &BoundModuleContext,
+    store_epoch: &str,
+    operation_id: &str,
+    request_hash: &str,
+    session_id: &str,
+    title: &str,
+) -> Result<ProjectWorkspaceApplyOutcome, StoreError> {
+    const KIND: &str = "claim_draft_session";
+    validate_id("session_id", session_id)?;
+    let authority = require_session(connection, library_id, session_id)?;
+    super::chat_stewardship::require(
+        connection,
+        library_id,
+        context,
+        session_id,
+        super::chat_stewardship::ChatControl::Manage,
+    )?;
+    if authority.archived || authority.thread_id.is_some() {
+        return Err(StoreError::new(
+            StoreErrorCode::Conflict,
+            "Only an active Session without a native Thread can be claimed",
+            false,
+        ));
+    }
+
+    let project_id = authority.project_id.as_deref();
+    let project_ids = project_id.into_iter().map(str::to_owned).collect();
+    let session_ids = vec![session_id.to_owned()];
+    let now = sqlite_now(connection)?;
+    // A launch that already bound execution owns the title.
+    if super::agent_runtime_binding::is_runtime_bound(connection, session_id)?
+        || !promote_session_with_title(connection, session_id, title, &now)?
+    {
+        return finish_no_op(
+            connection,
+            context,
+            store_epoch,
+            operation_id,
+            request_hash,
+            KIND,
+            project_ids,
+            session_ids,
+            &now,
+        );
+    }
+    finish_lifecycle_mutation(
+        connection,
+        library_id,
+        context,
+        store_epoch,
+        operation_id,
+        request_hash,
+        KIND,
+        project_ids,
+        session_ids,
+        Vec::new(),
+        vec![project_session_scope(project_id)],
+        project_id,
+        &[],
+        now,
+    )
+}
+
+/// A draft that receives its first message releases the New chat slot and takes that message as its name.
+pub(super) fn promote_session_with_title(
+    connection: &Connection,
+    session_id: &str,
+    title: &str,
+    now: &str,
+) -> Result<bool, StoreError> {
+    let title = normalize_session_title(title)?;
+    Ok(connection.execute(
+        "UPDATE project_sessions SET is_default_draft = 0, no_thread_fallback_title = ?1, updated_at = ?2 \
+         WHERE id = ?3 AND (is_default_draft = 1 OR no_thread_fallback_title <> ?1)",
+        params![title, now, session_id],
+    )? == 1)
+}
+
 pub(super) fn insert_session_records(
     connection: &Connection,
     session_id: &str,

@@ -16,6 +16,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
 import type { CodexExecutionProfile } from "../../shared/codex-execution-profile";
+import { ProjectSessionClaimDraftCommandSchema } from "../../shared/schemas/project-session-commands";
 import {
   PageChatActivitySummaryInputSchema,
   SessionLinkedPageSummaryInputSchema,
@@ -63,6 +64,7 @@ import type {
   ProjectPinnedOrderCommandInput,
   ProjectReorderCommandInput,
   ProjectSessionArchiveCommandInput,
+  ProjectSessionClaimDraftCommandInput,
   ProjectSessionCreateCommandInput,
   ProjectSessionDeleteCommandInput,
   ProjectSessionEnsureDefaultDraftCommandInput,
@@ -333,6 +335,9 @@ export interface ProjectWorkspaceService {
   ) => ProjectWorkspaceEffect<ProjectWorkspaceCommandResult<ProjectSession>>;
   readonly ensureDefaultDraftProjectSession: (
     command: ProjectSessionEnsureDefaultDraftCommandInput,
+  ) => ProjectWorkspaceEffect<ProjectWorkspaceCommandResult<ProjectSession>>;
+  readonly claimDraftProjectSession: (
+    command: ProjectSessionClaimDraftCommandInput,
   ) => ProjectWorkspaceEffect<ProjectWorkspaceCommandResult<ProjectSession>>;
   readonly createProjectSession: (
     command: ProjectSessionCreateCommandInput,
@@ -1558,6 +1563,20 @@ export const make: Effect.Effect<ProjectWorkspaceService, never, CoreModules | S
       return { value: yield* requireSession(sessionId), apply: applied };
     });
 
+    const claimDraftProjectSession = Effect.fn("ProjectWorkspace.claimDraftProjectSession")(
+      function* (command: ProjectSessionClaimDraftCommandInput) {
+        const { operationId, payload } = yield* evaluate("session.draft.claim", () =>
+          ProjectSessionClaimDraftCommandSchema.parse(command),
+        );
+        const applied = yield* applyWithId("session.draft.claim", operationId, {
+          kind: "claim_draft_session",
+          session_id: payload.sessionId,
+          title: payload.title,
+        });
+        return { value: yield* requireSession(payload.sessionId), apply: applied };
+      },
+    );
+
     const createProjectSession = Effect.fn("ProjectWorkspace.createProjectSession")(function* (
       command: ProjectSessionCreateCommandInput,
     ) {
@@ -1850,6 +1869,7 @@ export const make: Effect.Effect<ProjectWorkspaceService, never, CoreModules | S
       updateProjectSession,
       renameProjectSession,
       ensureDefaultDraftProjectSession,
+      claimDraftProjectSession,
       createProjectSession,
       createPageFor: Effect.fn("ProjectWorkspace.createPageFor")(function* (input) {
         const parsed = yield* evaluate("page.create-for.parse", () =>

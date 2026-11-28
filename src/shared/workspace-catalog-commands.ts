@@ -98,6 +98,9 @@ export type ProjectSessionCreateCommandInput =
   OperationIdentifiedCommand<ProjectSessionCreateCommandPayload>;
 export type ProjectSessionEnsureDefaultDraftCommandInput =
   OperationIdentifiedCommand<ProjectSessionEnsureDefaultDraftCommandPayload>;
+export type ProjectSessionClaimDraftCommandInput = OperationIdentifiedCommand<
+  ProjectSessionIdentityPayload & { readonly title: string }
+>;
 export type ProjectSessionUpdateCommandInput =
   OperationIdentifiedCommand<ProjectSessionUpdateCommandPayload>;
 export type ProjectSessionRenameCommandInput =

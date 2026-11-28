@@ -583,6 +583,17 @@ export const live: Layer.Layer<
         ),
       ),
     );
+    yield* handleLocalCommitCommand("project-sessions:claim-draft", (event, command) =>
+      authorize(event).pipe(
+        Effect.andThen(
+          catalogCommand(
+            "project-sessions:claim-draft",
+            command,
+            projects.claimDraftProjectSession(command),
+          ),
+        ),
+      ),
+    );
     yield* handleLocalCommitCommand("project-sessions:update", (event, command) =>
       authorize(event).pipe(
         Effect.andThen(

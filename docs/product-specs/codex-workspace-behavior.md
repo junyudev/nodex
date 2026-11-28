@@ -61,11 +61,14 @@ remains owned by the selected provider instance.
 ## Starting and resuming
 
 Opening an ordinary `New chat` atomically ensures and selects the one durable
-default-draft Session for that Project, or the separate projectless scope.
+default-draft Session for the Member in that Project, or the separate projectless scope.
 Repeated New Chat actions return that exact Session, including its existing
 composer, attachments, Scenes, and Terminal tabs. Explicit Page-backed, fork,
 and externally materialized threadless Sessions are ordinary Chats and are not
 eligible for this reuse.
+When Core claims an unstarted Session for its first message, it gives the Session
+that message's title and releases the default slot. The next New Chat opens a
+fresh draft even while the first message's launch is preparing.
 Creating an explicit Page-backed Chat commits the ordinary Session and bounded
 initial Page relationships in one Core transaction before Scene presentation.
 If any Page is missing, belongs to another Library or fails lifecycle validation,

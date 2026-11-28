@@ -16,7 +16,7 @@ use crate::inbox::{
 };
 use crate::{ModuleMutationReceipt, ModuleName, VersionedModuleContract};
 
-pub const PROJECT_WORKSPACE_CONTRACT_VERSION: u32 = 92;
+pub const PROJECT_WORKSPACE_CONTRACT_VERSION: u32 = 93;
 
 /// Retry-key admission shared by the application tools and native CLI.
 pub const RETRY_KEY_MAX_SCALARS: usize = 128;
@@ -2474,6 +2474,11 @@ pub enum ProjectWorkspaceIntent {
     EnsureDefaultDraftSession {
         session_id: String,
         project_id: Option<String>,
+        title: String,
+    },
+    /// A draft that receives its first message releases the New chat slot and takes that message as its name.
+    ClaimDraftSession {
+        session_id: String,
         title: String,
     },
     BindChatFolder {

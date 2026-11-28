@@ -83,6 +83,13 @@ export const workspaceCatalogCommandDefinitions = {
     owner: "workbench-session-catalog",
     protocol: receiptFenced("placeholder"),
   }),
+  sessionClaimDraft: defineLocalCommitRendererCommand({
+    key: "workspace.session.claim-draft",
+    channel: "project-sessions:claim-draft",
+    authority: "core",
+    owner: "workbench-session-catalog",
+    protocol: receiptFenced("pending"),
+  }),
   sessionUpdate: defineLocalCommitRendererCommand({
     key: "workspace.session.update",
     channel: "project-sessions:update",
@@ -240,6 +247,7 @@ const {
   projectSetLifecycle: projectSetLifecycleCommand,
   sessionCreate: sessionCreateCommand,
   sessionEnsureDefaultDraft: sessionEnsureDefaultDraftCommand,
+  sessionClaimDraft: sessionClaimDraftCommand,
   sessionUpdate: sessionUpdateCommand,
   sessionRename: sessionRenameCommand,
   sessionDelete: sessionDeleteCommand,
@@ -327,6 +335,13 @@ export const workspaceSessionCommands = {
       await invokeLocalCommitCommand(sessionEnsureDefaultDraftCommand, {
         operationId: operation("session.ensure-default-draft"),
         payload: { candidateSessionId: createUuidV7(), projectId },
+      })
+    ).value,
+  claimDraft: async (sessionId: string, title: string) =>
+    (
+      await invokeLocalCommitCommand(sessionClaimDraftCommand, {
+        operationId: operation("session.claim-draft"),
+        payload: { sessionId, title },
       })
     ).value,
   update: async (sessionId: string, input: ProjectSessionUpdateInput) =>

@@ -20,14 +20,15 @@ The Project Session is the canonical identity of a Chat and its durable work con
 A Codex Thread is an optional execution conversation linked to that Session when the first send succeeds.
 Core never replaces a Session's existing link with a different Thread; concurrent first sends therefore have one winning link, and Main deletes an app-server Thread that loses that race before it can become an orphan Chat.
 
-Core Workspace owns one optional default-draft Session slot for every Project and one separate projectless slot.
+Core Workspace owns one optional default-draft Session slot for each Member in every Project and in the separate projectless scope.
 `EnsureDefaultDraftSession` atomically returns the existing winner or creates a new active, threadless Session in that scope.
 The winner is the sole affected Session in the apply receipt, so Main can hydrate that exact identity without a second scope lookup.
 Ordinary Session creation never claims the slot, and renderer code neither reads nor writes the internal role flag.
 
 The role has a narrow lifecycle:
 
-- linking the first Thread or archiving the Session clears it in the same transaction;
+- `ClaimDraftSession` clears it and names the unstarted Session from the first message in the same transaction;
+- binding execution, linking the first Thread or archiving the Session also clears it;
 - deleting the Session releases it naturally;
 - restoring or unlinking never reclaims it;
 - rename, pin, unread, fallback-title, and Scene changes leave it unchanged;

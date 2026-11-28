@@ -1204,7 +1204,11 @@ fn normalize_manual_title(value: &str) -> Result<Option<String>, StoreError> {
     Ok(Some(format!("{}…", prefix.trim_end())))
 }
 
-fn touch_session(connection: &Connection, session_id: &str, now: &str) -> Result<(), StoreError> {
+pub(super) fn touch_session(
+    connection: &Connection,
+    session_id: &str,
+    now: &str,
+) -> Result<(), StoreError> {
     let changed = connection.execute(
         "UPDATE project_sessions SET updated_at = ?1 WHERE id = ?2",
         params![now, session_id],
