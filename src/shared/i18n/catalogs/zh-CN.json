@@ -7487,6 +7487,8 @@
   "plugins.pluginsDirectoryPage.plugins": "插件",
   "plugins.pluginsDirectoryPage.popularFallback": "热门",
   "plugins.pluginsDirectoryPage.public": "公开",
+  "plugins.pluginsDirectoryPage.publicEmpty": "暂无可浏览的插件",
+  "plugins.pluginsDirectoryPage.publicEmptyLocal": "你的插件市场中的插件会显示在这里。",
   "plugins.pluginsDirectoryPage.search": "搜索插件",
   "plugins.pluginsDirectoryPage.seeMore": "查看更多",
   "plugins.pluginsDirectoryPage.seeNames": "{count, plural, other {查看 {names} 等}}",
