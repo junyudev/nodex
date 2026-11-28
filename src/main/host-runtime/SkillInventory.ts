@@ -27,7 +27,7 @@ import type {
 } from "../../shared/skill-inventory";
 import * as files from "../platform/node/SkillFilesNode";
 import { localFileWatchHost, type FileWatchHost } from "../file-watch-host";
-import { observeSkillRoots } from "./SkillRootWatch";
+import { observeInventoryFiles } from "./InventoryFileWatch";
 
 export type ClaudeSkillSettings = {
   readonly skillOverrides?: Readonly<Record<string, string>>;
@@ -576,22 +576,25 @@ export const makeSkillInventory = (ports: SkillInventoryPorts) =>
         return Effect.fail(error("read_only", "The skill location is unavailable or read-only."));
       return Effect.succeed(value);
     };
-    const document = ({
+    const readDocument = ({
       directory,
       id,
       writable,
     }: Pick<SkillInventoryEntry, "directory" | "id" | "writable">) =>
-      io(async (): Promise<SkillDocument> => {
+      io(async () => {
         const manifest = await files.readManifest(directory);
         const listed = await files.listSkillFiles(directory);
-        return {
+        const document: SkillDocument = {
           skillId: id,
           markdown: manifest.markdown,
           revision: manifest.revision,
           writable,
           files: listed,
         };
+        return { manifest, document };
       });
+    const document = (entry: Parameters<typeof readDocument>[0]) =>
+      readDocument(entry).pipe(Effect.map(({ document }) => document));
     const asResult = <T>(
       effect: Effect.Effect<T, files.SkillFileError>,
     ): Effect.Effect<SkillResult<T>> =>
@@ -664,7 +667,11 @@ export const makeSkillInventory = (ports: SkillInventoryPorts) =>
                   (await files.readManifest(row.directory)).revision === input.baseRevision,
               ),
             );
-            return saved ? ok(yield* document(row)) : yield* conflict(row);
+            if (!saved) return yield* conflict(row);
+            const latest = yield* readDocument(row);
+            return saved.matches(latest.manifest)
+              ? ok(latest.document)
+              : { status: "conflict" as const, document: latest.document };
           }),
         ),
       createBlank: (input: SkillInput<"createBlank">) =>
@@ -809,7 +816,7 @@ export const makeSkillInventory = (ports: SkillInventoryPorts) =>
           settingsMutations,
         ),
       watch: (input: SkillInput<"watchStart">) =>
-        observeSkillRoots(
+        observeInventoryFiles(
           (forceRefresh) =>
             readInventory({ ...input, forceRefresh }).pipe(
               Effect.map(({ locations, targets }) => {

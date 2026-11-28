@@ -5,7 +5,6 @@ import * as Stream from "effect/Stream";
 import path from "node:path";
 import { isContained, existingAncestor, statIfPresent } from "../platform/node/SkillFilesNode";
 import type { FileWatchHost } from "../file-watch-host";
-import type { SkillFileError } from "../platform/node/SkillFilesNode";
 
 const related = (target: string, changed: string) =>
   changed === target || isContained(target, changed) || isContained(changed, target);
@@ -29,13 +28,13 @@ const bindingFor = ({ path: target, recursive }: WatchTarget) =>
   }).pipe(Effect.orElseSucceed(() => null));
 
 /** Rebind after a root appears or is replaced. Reconcile only after the new watches are ready. */
-export function observeSkillRoots(
-  readRoots: (forceRefresh: boolean) => Effect.Effect<readonly WatchTarget[], SkillFileError>,
+export function observeInventoryFiles<E>(
+  readRoots: (forceRefresh: boolean) => Effect.Effect<readonly WatchTarget[], E>,
   changes: Stream.Stream<unknown>,
   host: FileWatchHost,
-  refreshComposers: Effect.Effect<void>,
+  onFileChange: Effect.Effect<void> = Effect.void,
 ) {
-  return Stream.callback<"ready" | "changed", SkillFileError>((events) =>
+  return Stream.callback<"ready" | "changed", E>((events) =>
     Effect.gen(function* () {
       const wake = yield* Queue.sliding<"native" | "files">(32);
       yield* changes.pipe(
@@ -122,12 +121,12 @@ export function observeSkillRoots(
             const pending = yield* Queue.clear(wake);
             return {
               forceRefresh: event !== "retry" || pending.length > 0,
-              refreshComposers: event !== "native" || pending.includes("files"),
+              fileChanged: event !== "native" || pending.includes("files"),
             };
           }),
         );
         forceRefresh = observed.forceRefresh;
-        if (observed.refreshComposers) yield* refreshComposers;
+        if (observed.fileChanged) yield* onFileChange;
       }
     }),
   );

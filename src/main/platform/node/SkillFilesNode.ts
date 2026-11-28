@@ -1,4 +1,9 @@
-import { createHash, randomUUID } from "node:crypto";
+import {
+  fileIdentity,
+  statIfPresent,
+  readBoundedRegularFile,
+  publishRegularFile,
+} from "./ScopedFilesNode";
 import { constants } from "node:fs";
 import * as fs from "node:fs/promises";
 import path from "node:path";
@@ -28,22 +33,7 @@ export const skillFailure = (cause: unknown): SkillFailure =>
     ? { status: "failed", code: cause.code, message: cause.message }
     : { status: "failed", code: "io", message: "The skill operation could not be completed." };
 
-const missing = (cause: unknown) => (cause as NodeJS.ErrnoException)?.code === "ENOENT";
-export const statIfPresent = (file: string) =>
-  fs.lstat(file).catch((cause: unknown) => {
-    if (missing(cause)) return null;
-    throw cause;
-  });
-
-export function isContained(root: string, candidate: string): boolean {
-  const relative = path.relative(root, candidate);
-  return (
-    relative !== "" &&
-    relative !== ".." &&
-    !relative.startsWith(`..${path.sep}`) &&
-    !path.isAbsolute(relative)
-  );
-}
+export { isContained, statIfPresent } from "./ScopedFilesNode";
 
 export function skillSlug(slug: string): string {
   if (!SkillSlugSchema.safeParse(slug).success)
@@ -54,8 +44,7 @@ export function skillSlug(slug: string): string {
   return slug;
 }
 
-export const skillIdentity = (...parts: readonly string[]): string =>
-  createHash("sha256").update(JSON.stringify(parts)).digest("base64url");
+export const skillIdentity = fileIdentity;
 
 /** A configured base may be an alias. Its child path may never redirect to another location. */
 export async function canonicalBase(base: string): Promise<string> {
@@ -138,39 +127,23 @@ function decode(bytes: Buffer): string {
   }
 }
 
-async function readRegular(file: string, limit = MAX_SKILL_MANIFEST_BYTES) {
-  const before = await statIfPresent(file);
-  if (!before) throw new SkillFileError("unavailable", "The skill file is gone.");
-  if (!before.isFile()) throw new SkillFileError("unsafe", "Skill files must be regular files.");
-  const handle = await fs.open(
-    file,
-    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-  );
-  try {
-    const info = await handle.stat();
-    if (!info.isFile() || info.ino !== before.ino || info.dev !== before.dev || info.size > limit)
-      throw new SkillFileError("unsafe", "The skill file changed or exceeds the supported size.");
-    const buffer = Buffer.alloc(info.size + 1);
-    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-    const after = await handle.stat();
-    if (bytesRead !== info.size || info.mtimeMs !== after.mtimeMs || info.ctimeMs !== after.ctimeMs)
-      throw new SkillFileError("io", "The skill file changed during the read.");
-    const bytes = buffer.subarray(0, bytesRead);
-    return {
-      bytes,
-      mode: info.mode & 0o777,
-      revision: skillIdentity(
-        file,
-        String(info.dev),
-        String(info.ino),
-        String(info.ctimeMs),
-        createHash("sha256").update(bytes).digest("hex"),
-      ),
-    };
-  } finally {
-    await handle.close();
-  }
-}
+const readRegular = (file: string, limit = MAX_SKILL_MANIFEST_BYTES) =>
+  readBoundedRegularFile(file, limit, (reason) => {
+    switch (reason) {
+      case "missing":
+        return new SkillFileError("unavailable", "The skill file is gone.");
+      case "not_regular":
+        return new SkillFileError("unsafe", "Skill files must be regular files.");
+      case "replaced":
+      case "too_large":
+        return new SkillFileError(
+          "unsafe",
+          "The skill file changed or exceeds the supported size.",
+        );
+      case "changed":
+        return new SkillFileError("io", "The skill file changed during the read.");
+    }
+  });
 
 export async function readManifest(directory: string) {
   if (!(await checkDirectory(directory)))
@@ -239,34 +212,22 @@ export function manifestBytes(markdown: string): Buffer {
   return bytes;
 }
 
-/** Replace in the same directory after the final binding and revision check. */
-export async function replaceFile(
+export function replaceFile(
   file: string,
   bytes: Buffer,
   mode: number,
   beforePublish: () => Promise<boolean>,
   create = false,
-): Promise<boolean> {
-  const directory = path.dirname(file);
-  if (!(await checkDirectory(directory)))
-    throw new SkillFileError("unavailable", "The skill directory is gone.");
-  const temporary = path.join(directory, `.nodex-skill-${randomUUID()}`);
-  const handle = await fs.open(temporary, "wx", mode);
-  try {
-    try {
-      await handle.writeFile(bytes);
-      await handle.chmod(mode);
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    if (!(await checkDirectory(directory)) || !(await beforePublish())) return false;
-    if (create) await fs.link(temporary, file);
-    else await fs.rename(temporary, file);
-    return true;
-  } finally {
-    if (await checkDirectory(directory).catch(() => false)) await fs.rm(temporary, { force: true });
-  }
+) {
+  return publishRegularFile(
+    file,
+    bytes,
+    mode,
+    beforePublish,
+    create,
+    checkDirectory,
+    () => new SkillFileError("unavailable", "The skill directory is gone."),
+  );
 }
 
 interface TreeEntry {
@@ -498,6 +459,7 @@ export async function renameSkillDirectory(directory: string, slug: string, base
   );
   if (!saved) return null;
   const patched = await readManifest(directory);
+  if (!saved.matches(patched)) return null;
   try {
     // Windows directory renames already reject existing destinations. POSIX can
     // replace an empty directory, so reserve that name ourselves first.

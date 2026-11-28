@@ -4,6 +4,7 @@ import * as SourcesIpc from "../ipc/handlers/SourcesIpc";
 import * as WorkIpc from "../ipc/handlers/WorkIpc";
 import * as FindIpc from "../ipc/handlers/FindIpc";
 import * as InsightsIpc from "../ipc/handlers/InsightsIpc";
+import * as InstructionFilesIpc from "../ipc/handlers/InstructionFilesIpc";
 import * as SkillInventoryIpc from "../ipc/handlers/SkillInventoryIpc";
 import * as PluginManagerIpc from "../ipc/handlers/PluginManagerIpc";
 import * as McpAppDataIpc from "../ipc/handlers/McpAppDataIpc";
@@ -153,6 +154,7 @@ export const live = Layer.mergeAll(
   PluginManagerIpc.live,
   PluginAppIpc.live.pipe(Layer.provide(WorkspaceFileQueries.live)),
   SkillInventoryIpc.live,
+  InstructionFilesIpc.live,
   McpAppDataIpc.live,
   CodexRendererIpc.live,
   CodexVisualizationIpc.live,

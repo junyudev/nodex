@@ -260,6 +260,26 @@ export const antigravityAgent = {
     installation: { kind: "managed", id: "antigravity" },
     firstRun: { order: 4, showWhenOff: true, requireKnownAccount: true },
   },
+  instructionFiles: {
+    home: {
+      files: [
+        { path: "AGENTS.md", listed: true, shared: true },
+        { path: "GEMINI.md", listed: true, shared: true },
+        { path: "config/AGENTS.md" },
+        { path: "config/GEMINI.md" },
+      ],
+      rules: [{ folder: "config/rules" }, { folder: "antigravity-cli/rules" }],
+    },
+    project: {
+      files: [
+        { path: "AGENTS.md", listed: true },
+        { path: "GEMINI.md", listed: true },
+        { path: ".agents/AGENTS.md" },
+        { path: ".agents/GEMINI.md" },
+      ],
+      rules: [{ folder: ".agents/rules" }, { folder: ".agent/rules" }],
+    },
+  },
   capabilities: {
     automation: { modelSource: "account" },
     cliBootstrap: true,

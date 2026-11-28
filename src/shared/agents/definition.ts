@@ -69,6 +69,34 @@ export interface AgentUsageMeter {
   readonly accountLoadsLater?: true;
 }
 
+/** One instruction file an Agent reads, relative to the folder it reads from. */
+export interface AgentInstructionFile {
+  readonly path: string;
+  /** Listed while it is missing too, so the person can create it where the Agent looks. */
+  readonly listed?: true;
+  /** Shared with the instance's shared home, such as a CLI home both an app and its CLI read. */
+  readonly shared?: true;
+  /** A file the Agent reads in this one's place while that file has content. */
+  readonly overriddenBy?: string;
+  /**
+   * A file the Agent reads in this one's place while this one is missing, when its instance
+   * allows it: in the instance's fallback home for its own files, beside it in a Project folder.
+   */
+  readonly fallback?: string;
+}
+
+/** What an Agent reads from one folder: its files in order, then every file in its rule folders. */
+export interface AgentInstructionFileLayout {
+  readonly files: readonly AgentInstructionFile[];
+  readonly rules?: readonly { readonly folder: string; readonly recursive?: true }[];
+}
+
+/** Where an Agent reads instruction files: in its own home and in each Project folder. */
+export interface AgentInstructionFiles {
+  readonly home: AgentInstructionFileLayout;
+  readonly project: AgentInstructionFileLayout;
+}
+
 export interface AgentDefinition {
   readonly driver: string;
   readonly aliases?: readonly string[];
@@ -92,4 +120,6 @@ export interface AgentDefinition {
   readonly usageMeter?: AgentUsageMeter;
   readonly usageFromAccountControl?: true;
   readonly capabilities: AgentCapabilities;
+  /** The instruction files the Agent reads, which Customize lists and edits. */
+  readonly instructionFiles?: AgentInstructionFiles;
 }
