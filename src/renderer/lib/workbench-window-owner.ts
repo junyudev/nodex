@@ -150,6 +150,8 @@ function createWorkbenchWindowOwner(scope: ScopeHandle, initialSnapshot?: Workbe
   };
   let commitSnapshot: CommitSnapshot | null = null;
   let sessionOpened: ((sessionId: string) => void) | null = null;
+  // Counts every move to a different place; re-rendering the same place does not count.
+  let placeRevision = 0;
   const resolvedDatabaseViews = new Map<
     string,
     { readonly token: object; readonly identity: string; readonly read: () => string }
@@ -230,7 +232,10 @@ function createWorkbenchWindowOwner(scope: ScopeHandle, initialSnapshot?: Workbe
       return { ...next, presentationRevision: current.presentationRevision + 1 };
     });
     const next = read();
-    if (!sameWorkbenchLocation(next.windowState.location, previousLocation)) focusLanding.cancel();
+    if (!sameWorkbenchLocation(next.windowState.location, previousLocation)) {
+      placeRevision += 1;
+      focusLanding.cancel();
+    }
     return next;
   };
   const updateWindow = (
@@ -332,6 +337,15 @@ function createWorkbenchWindowOwner(scope: ScopeHandle, initialSnapshot?: Workbe
     initialize,
     focusLanding,
     landOnScene,
+    /**
+     * Holds the reader's place for something they asked for that arrives later, such as a chat
+     * that is still starting. The hold lapses once the window shows another place, even if the
+     * reader comes back, so a late arrival never moves someone who has moved on.
+     */
+    holdPlace: (): (() => boolean) => {
+      const held = placeRevision;
+      return () => placeRevision === held;
+    },
     registerResolvedDatabaseView: (
       sceneOwner: WorkbenchSceneOwner,
       surface: WorkbenchDatabaseViewReference,

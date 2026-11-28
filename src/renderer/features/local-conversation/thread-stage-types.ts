@@ -67,6 +67,14 @@ import type { ComposerIntelligenceSelection } from "./view/composer/composer-int
 import type { CommandShortcutPresentation } from "../../../shared/command-keybindings";
 import type { LocalConversationAttachmentState } from "./conversation-attachment-state";
 
+/** How ensuring a Project's default draft treats the window. */
+export interface EnsureDefaultDraftOptions {
+  /** `false` ensures the draft without showing it. */
+  readonly select?: boolean;
+  /** The place that asked for the draft; it is shown only while that place still holds. */
+  readonly isSourceCurrent?: () => boolean;
+}
+
 export interface SessionThreadCommands {
   readonly onMaterializeProjectDraft?: (input: {
     readonly projectId: string;
@@ -521,6 +529,8 @@ export interface ThreadStageActions {
     };
     submittedPresentation?: WorkbenchSubmitPresentation;
     presentationTicket?: import("../../../shared/schemas/agent-runtime-api").CodexTurnPresentationTicket;
+    /** Where the person sent from; a chat that starts elsewhere is shown only while it holds. */
+    isSourceCurrent?: () => boolean;
     projectId: string | null;
     sessionId: string;
     projectDraftId?: string;

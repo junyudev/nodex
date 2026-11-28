@@ -27,6 +27,7 @@ import {
   AgentRuntimeConversationOwner,
 } from "./agent-runtime-conversation-owner";
 import { MaitaiProvider, createMaitaiStore } from "../../lib/maitai";
+import { useWorkbenchWindowOwner } from "../../lib/use-workbench-window-state";
 import { clearPersistedAtomStoreForTests } from "../../lib/persisted-atom-store";
 import * as presentation from "../../lib/codex-turn-presentation";
 import { TestQueryProvider } from "../../test/query";
@@ -715,9 +716,10 @@ describe("Agent Runtime response fork entrypoint", () => {
           sourceRunId: answer.runId,
           environment: "same-directory",
         });
-        expect(onOpenThread).toHaveBeenCalledWith(accepted.threadId, {
-          runtimeSessionId: accepted.sessionId,
-        });
+        expect(onOpenThread).toHaveBeenCalledWith(
+          accepted.threadId,
+          expect.objectContaining({ runtimeSessionId: accepted.sessionId }),
+        );
       } finally {
         await act(async () => {
           view.unmount();
@@ -954,6 +956,78 @@ describe("Agent Runtime Codex controls", () => {
     expect(launch.mock.calls[0]![0].modelSelection).toMatchObject({
       instanceId: "codex",
       model: "gpt",
+    });
+    await act(async () => unmount());
+  });
+
+  it("leaves the window where the person went while their first message starts", async () => {
+    let resolveCatalog: (providers: AgentRuntimeProvider[]) => void = () => {};
+    vi.spyOn(agentRuntimeRuntime, "catalog").mockReturnValue(
+      new Promise((resolve) => {
+        resolveCatalog = resolve;
+      }),
+    );
+    const launch = vi
+      .spyOn(agentRuntimeRuntime, "launch")
+      .mockResolvedValue({ sessionId: "other-draft", projectId: "other", threadId: "thread" });
+    vi.spyOn(agentRuntimeRuntime, "control").mockResolvedValue({
+      sessionId: "other-draft",
+      projectId: "other",
+      threadId: "thread",
+      snapshot,
+    });
+    vi.spyOn(agentRuntimeRuntime, "subscribe").mockResolvedValue(() => {});
+    const onOpenThread = vi.fn();
+    const ensureDraft = vi.fn(async () => ({ id: "other-draft" }));
+    const { result, unmount } = renderHook(
+      () => ({
+        adapter: useAgentRuntimeConversationAdapter({
+          sessionId: "early-draft",
+          sessionUnread: false,
+          projectId: "project",
+          modelProjectId: "project",
+          instances,
+          onRefresh: async () => {},
+          onOpenThread,
+          ensureDraft,
+        }),
+        window: useWorkbenchWindowOwner(),
+      }),
+      { wrapper: SavedSettingsWorkbench },
+    );
+    let started: Promise<void> | undefined;
+    await act(async () => {
+      // The chat starts in another Project, so its draft there is shown while the person stays.
+      started = result.current.adapter.actions.onStartThreadForSession!({
+        projectId: "other",
+        sessionId: "early-draft",
+        prompt: "Go",
+      });
+      await Promise.resolve();
+    });
+    const [, ensured] = ensureDraft.mock.calls[0] as unknown as [
+      string,
+      { readonly isSourceCurrent: () => boolean },
+    ];
+    expect(ensured.isSourceCurrent()).toBe(true);
+    // They move on while the Agent is still being checked.
+    act(() => {
+      result.current.window.navigate({
+        kind: "session",
+        sessionId: "elsewhere",
+        projectContextId: null,
+      });
+    });
+    expect(ensured.isSourceCurrent()).toBe(false);
+    await act(async () => {
+      resolveCatalog([codexProvider]);
+      await started;
+    });
+    expect(launch).toHaveBeenCalledOnce();
+    expect(onOpenThread).not.toHaveBeenCalled();
+    expect(result.current.window.read().windowState.location).toMatchObject({
+      kind: "session",
+      sessionId: "elsewhere",
     });
     await act(async () => unmount());
   });
@@ -2485,7 +2559,8 @@ describe("Agent Runtime conversation adapter", () => {
       projectId: "project",
       message: { text: "Build it" },
     });
-    expect(open).toHaveBeenCalledWith("engine-thread", { runtimeSessionId: "draft" });
+    // The Session it started from attaches in place; starting never navigates.
+    expect(open).not.toHaveBeenCalled();
     expect(read).not.toHaveBeenCalled();
     expect(control).toHaveBeenCalledTimes(1);
     expect(result.current.runtime.read("engine-thread")?.threadId).toBe("engine-thread");

@@ -1,4 +1,6 @@
 import type { ThreadExecutionLocationView } from "../../shared/codex-thread-handoff";
+import type { AgentRuntimeSessionActivity } from "../../shared/agent-runtime-api";
+import type { FirstSubmissionPhase } from "../features/conversation-launch/session-first-submission-owner";
 import type { CodexSidebarThreadItem } from "../../shared/types";
 import type { SessionLiveIndicator } from "./session-execution";
 import {
@@ -89,4 +91,18 @@ export function projectSidebarThreadRowLiveView(
       runtime.indicator === "waiting" ||
       runtime.indicator === "approval",
   });
+}
+
+/**
+ * A bound chat's first message, sent from this window, still awaits its Run while the Runtime has
+ * it queued, or reports nothing yet before the launch has returned. Once the launch returned, no
+ * activity means the chat is idle, even if this window never showed the reply.
+ */
+export function firstMessageAwaitsRun(
+  phase: FirstSubmissionPhase | null,
+  activity: Pick<AgentRuntimeSessionActivity, "status"> | null,
+): boolean {
+  if (phase === null) return false;
+  if (activity === null) return phase !== "startingTurn";
+  return activity.status === "queued";
 }

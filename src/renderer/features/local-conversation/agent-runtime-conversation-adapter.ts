@@ -1,7 +1,7 @@
 import { componentReadinessLabel } from "../app-components/provider-component-setup";
 import { CODEX_AGENT_BACKEND_BINDING } from "../../../shared/agent-backend";
 import { agentDefinition } from "../../../shared/agents/registry";
-import { NEW_CHAT_TITLE } from "../../../shared/session-title";
+import { firstMessageChatTitle } from "../../../shared/session-title";
 import { formatComposerSkillDisplayName } from "../../../shared/composer-skill-display";
 import { getIntl, useIntl, type IntlShape } from "@/lib/i18n";
 import { agentRuntimeImageInputUnavailableMessage } from "../../../shared/agent-runtime-image-input";
@@ -125,6 +125,7 @@ import {
   prepareAgentRuntimeMessage,
 } from "../../lib/agent-runtime-prompt";
 import { workspaceSessionCommands } from "../../lib/workspace-catalog-commands";
+import { claimFirstMessageDraft } from "../../lib/agent-runtime-session-launch";
 import {
   acquireAgentRuntimeConversationOwner,
   type AgentRuntimeConversationOwner,
@@ -510,7 +511,11 @@ export function createAgentRuntimeStageActions(input: {
     submitted?: WorkbenchSubmitPresentation,
   ) => Promise<CodexTurnPresentationTicket | undefined>;
   readonly readPresentation?: () => WorkbenchSubmitPresentation;
-  readonly openFork?: (
+  /**
+   * Begins opening a fork the person asked for, holding their place; the returned opener runs
+   * once the fork exists.
+   */
+  readonly openFork?: () => (
     result: import("../../../shared/agent-runtime-api").AgentRuntimeLaunchResult,
   ) => Promise<void>;
   /** The Agent and model the person chose for the chat's next message, when it changes them. */
@@ -1041,6 +1046,7 @@ export function createAgentRuntimeStageActions(input: {
           }) => {
             const source = exactTarget(request.threadId);
             const submittedPresentation = input.readPresentation?.();
+            const openFork = input.openFork!();
             const result = await transport.fork({
               source,
               sessionId: createUuidV7(),
@@ -1061,7 +1067,7 @@ export function createAgentRuntimeStageActions(input: {
                 message: { messageId: createUuidV7(), text: request.message },
               });
             }
-            await input.openFork!(result);
+            await openFork(result);
           },
         }
       : {}),
@@ -1120,10 +1126,10 @@ export function useAgentRuntimeConversationAdapter(input: {
   readonly onRefresh: (projectId: string | null) => Promise<unknown>;
   readonly onSideChatTitle?: (title: string) => void;
   readonly onOpenThread: ThreadStageActions["onOpenThread"];
-  readonly onLaunched?: (
-    result: import("../../../shared/agent-runtime-api").AgentRuntimeLaunchResult,
-  ) => Promise<void>;
-  readonly ensureDraft: (projectId: string | null) => Promise<{ readonly id: string }>;
+  readonly ensureDraft: (
+    projectId: string | null,
+    options?: import("./thread-stage-types").EnsureDefaultDraftOptions,
+  ) => Promise<{ readonly id: string }>;
   readonly materializeDraft?: import("./thread-stage-types").SessionThreadCommands["onMaterializeProjectDraft"];
   readonly commitDraft?: import("./thread-stage-types").SessionThreadCommands["onCommitMaterializedProjectDraft"];
 }) {
@@ -1866,12 +1872,18 @@ export function useAgentRuntimeConversationAdapter(input: {
       readPresentation: () => readCodexSubmissionPresentation(workbenchOwner),
       capturePresentation: (target, submitted) =>
         captureCodexTurnPresentation(workbenchOwner, target, submitted),
-      openFork: async (
-        result: import("../../../shared/agent-runtime-api").AgentRuntimeLaunchResult,
-      ) => {
-        await input.onRefresh(result.projectId);
-        requestComposerFocus({ kind: "session", sessionId: result.sessionId });
-        await input.onOpenThread(result.threadId, { runtimeSessionId: result.sessionId });
+      openFork: () => {
+        const isSourceCurrent = workbenchOwner.holdPlace();
+        return async (result) => {
+          await input.onRefresh(result.projectId);
+          // A fork opens for someone still where they asked for it; otherwise it waits in the sidebar.
+          if (!isSourceCurrent()) return;
+          requestComposerFocus({ kind: "session", sessionId: result.sessionId });
+          await input.onOpenThread(result.threadId, {
+            runtimeSessionId: result.sessionId,
+            isSourceCurrent,
+          });
+        };
       },
       hosted,
       manage: capabilities.canManage,
@@ -1891,6 +1903,7 @@ export function useAgentRuntimeConversationAdapter(input: {
     onStartThreadForSession: async (request) => {
       const submittedPresentation =
         request.submittedPresentation ?? readCodexSubmissionPresentation(workbenchOwner);
+      const isSourceCurrent = request.isSourceCurrent ?? workbenchOwner.holdPlace();
       if (request.runInTarget === "cloud")
         throw new Error(
           getIntl().formatMessage({
@@ -1922,7 +1935,8 @@ export function useAgentRuntimeConversationAdapter(input: {
             ).id
           : request.projectId === input.projectId
             ? request.sessionId
-            : (await input.ensureDraft(request.projectId)).id;
+            : // A chat that starts in another Project is shown only if the person is still here.
+              (await input.ensureDraft(request.projectId, { isSourceCurrent })).id;
       if (request.projectDraftId && !input.materializeDraft)
         throw new Error(
           getIntl().formatMessage({
@@ -1941,6 +1955,7 @@ export function useAgentRuntimeConversationAdapter(input: {
         targetProjectId: request.projectId,
         phase: "startingThread",
       });
+      claimFirstMessageDraft(sessionId, firstMessageChatTitle(request.prompt));
       const launched = await runWithCleanup(
         async () => {
           const launchSelection = pendingSelection ? await pendingSelection : selection;
@@ -1977,7 +1992,7 @@ export function useAgentRuntimeConversationAdapter(input: {
             launchId: submission.launchId,
             acceptedAt: Math.floor(submission.acceptedAt),
             presentationTicket,
-            title: request.prompt.slice(0, 120) || NEW_CHAT_TITLE,
+            title: firstMessageChatTitle(request.prompt),
             modelSelection,
             interactionMode:
               resolved.provider.showInteractionModeToggle === false ? "default" : draftMode,
@@ -2017,25 +2032,12 @@ export function useAgentRuntimeConversationAdapter(input: {
           },
         },
       );
-      // The chat exists from here. Failing to show it must not restore the draft and invite a
-      // second send of the same message.
-      try {
-        await input.onRefresh(request.projectId);
-        if (input.onLaunched) await input.onLaunched(launched);
-        else await input.onOpenThread(launched.threadId, { runtimeSessionId: launched.sessionId });
-        composerDraftIntents.completeFirstSend({ kind: "session", sessionId: launched.sessionId });
-      } catch (cause) {
-        toast.danger(
-          getIntl().formatMessage(
-            {
-              id: "conversation.agentRuntimeConversationAdapter.startedButCannotOpen",
-              defaultMessage: "The chat started, but it could not be opened: {reason}",
-            },
-            { reason: cause instanceof Error ? cause.message : String(cause) },
-          ),
-          { id: `agent-runtime-launch-open:${launched.sessionId}` },
-        );
-      }
+      // The chat exists from here, and the window already shows it wherever the person left it:
+      // its Session is the one they sent from, or was shown when its draft was ensured. Starting
+      // never moves the window, so someone who moved on stays where they went. A failed refresh
+      // must not restore the draft and invite a second send; Core's own updates catch up.
+      await input.onRefresh(request.projectId).catch(() => undefined);
+      composerDraftIntents.completeFirstSend({ kind: "session", sessionId: launched.sessionId });
     },
     onModelChange: (model) => chooseModel({ ...selection, model }),
     onReasoningEffortChange: (effort) =>
@@ -2078,17 +2080,33 @@ export function useAgentRuntimeConversationAdapter(input: {
     ...(target && observed && agentRuntimeForkSource(observed) && capabilities.canManage
       ? {
           onMergeForkBack: async () => {
+            const isSourceCurrent = workbenchOwner.holdPlace();
             const merged = await agentRuntimeRuntime.mergeBack({
               ...target,
               requestId: createUuidV7(),
             });
             await input.onRefresh(merged.projectId);
-            await input.onOpenThread(merged.threadId, { runtimeSessionId: merged.sessionId });
+            const destination = { runtimeSessionId: merged.sessionId } as const;
+            const stayed = isSourceCurrent();
+            // Someone who moved on is not taken there; the toast offers the way instead.
+            if (stayed)
+              await input.onOpenThread(merged.threadId, { ...destination, isSourceCurrent });
             toast.success(
               getIntl().formatMessage({
                 id: "conversation.agentRuntimeConversationAdapter.forkMerged",
                 defaultMessage: "The fork's work joins your next message in this chat.",
               }),
+              stayed
+                ? undefined
+                : {
+                    action: {
+                      label: getIntl().formatMessage({
+                        id: "conversation.agentRuntimeConversationAdapter.openMergedChat",
+                        defaultMessage: "Open",
+                      }),
+                      onClick: () => void input.onOpenThread(merged.threadId, destination),
+                    },
+                  },
             );
           },
         }

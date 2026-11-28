@@ -146,6 +146,7 @@ export function createRemoteCodexStageActions(input: {
       await control.editUserTurn(requireThread(requested), turnId, message, images);
     },
     onForkFromTurn: async ({ threadId: requested, turnId, message }) => {
+      const isSourceCurrent = control.holdPlace();
       const result = await control.forkConversationFromTurn(
         requireThread(requested),
         turnId,
@@ -157,7 +158,7 @@ export function createRemoteCodexStageActions(input: {
           { kind: "remote-thread", hostId: input.hostId, threadId: result.threadId },
           result.composerIntent,
         );
-      await input.host.onOpenThread(result.threadId, { hostId: input.hostId });
+      await input.host.onOpenThread(result.threadId, { hostId: input.hostId, isSourceCurrent });
     },
     onCompactThread: async (requested) => {
       await control.compactThread(requireThread(requested));

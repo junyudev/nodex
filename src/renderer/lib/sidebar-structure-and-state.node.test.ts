@@ -43,7 +43,10 @@ import {
   resolveSidebarRowRestingStatus,
   resolveSidebarRowStatus,
 } from "./sidebar-status";
-import { projectSidebarThreadRowLiveView } from "./sidebar-thread-row-live-view";
+import {
+  firstMessageAwaitsRun,
+  projectSidebarThreadRowLiveView,
+} from "./sidebar-thread-row-live-view";
 
 describe("sidebar chat lifecycle", () => {
   function chat(id: string, overrides: Partial<SidebarLifecycleChat> = {}): SidebarLifecycleChat {
@@ -891,5 +894,15 @@ describe("sidebar thread row live view", () => {
       );
       expect(checkout.item.runLocation).toEqual({ kind: "local-checkout" });
     });
+  });
+
+  test("a first message reads as at work only until its Run can speak for it", () => {
+    const queued = { status: "queued" } as const;
+    expect(firstMessageAwaitsRun("startingThread", null)).toBe(true);
+    expect(firstMessageAwaitsRun("startingTurn", queued)).toBe(true);
+    expect(firstMessageAwaitsRun("startingTurn", { status: "running" })).toBe(false);
+    // After the launch returned, no activity is an idle chat, even if its reply was never shown.
+    expect(firstMessageAwaitsRun("startingTurn", null)).toBe(false);
+    expect(firstMessageAwaitsRun(null, queued)).toBe(false);
   });
 });

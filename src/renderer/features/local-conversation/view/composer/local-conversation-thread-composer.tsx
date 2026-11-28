@@ -114,7 +114,9 @@ import {
   UpArrowIcon,
 } from "@/components/shared/icons";
 import { ShortcutKeycaps } from "@/components/ui/shortcut-keycaps";
-import { toast } from "@/components/ui/toast";
+import { toast, type ToastAction } from "@/components/ui/toast";
+import { type NodexReferenceRouter, useNodexReferenceRouter } from "@/lib/nodex-reference-router";
+import { useWorkbenchWindowOwner } from "@/lib/use-workbench-window-state";
 import { toastFailure } from "@/lib/failure-toast";
 import { readableIpcError } from "@/lib/ipc-error-message";
 import {
@@ -1036,17 +1038,42 @@ function PlanModeTooltipContent() {
 }
 
 /**
- * A message that did not go out. Its draft stays in the composer, so sending again is the retry;
- * each new attempt replaces the previous toast instead of stacking another.
+ * A first message can fail after the person moved on. Its toast then leads back to the chat that
+ * holds the draft; a Project Agent Dock draft has no chat of its own to return to.
  */
-function toastUnsentMessage(reason: unknown): void {
+function reopenWhenLeft(
+  router: NodexReferenceRouter | null,
+  target: { readonly sessionId?: string | null; readonly projectDraftId?: string },
+  isSourceCurrent: () => boolean,
+): ToastAction | undefined {
+  const sessionId = target.sessionId;
+  if (!sessionId || target.projectDraftId || !router || isSourceCurrent()) return;
+  return {
+    label: getIntl().formatMessage({
+      id: "conversation.localConversationThreadComposer.openChat",
+      defaultMessage: "Open",
+    }),
+    onClick: () =>
+      void router.open(
+        { kind: "session", sessionId },
+        { source: { surface: "workbench" }, gesture: { kind: "activate" } },
+      ),
+  };
+}
+
+/**
+ * A message that did not go out. Its draft stays in the composer, so sending again is the retry;
+ * each new attempt replaces the previous toast instead of stacking another. When the person has
+ * moved on since sending, `reopen` leads back to the chat that holds the draft.
+ */
+function toastUnsentMessage(reason: unknown, reopen?: ToastAction): void {
   toastFailure(
     getIntl().formatMessage({
       id: "conversation.localConversationThreadComposer.messageNotSent",
       defaultMessage: "Message not sent",
     }),
     reason,
-    { id: "composer-message-not-sent" },
+    { id: "composer-message-not-sent", ...(reopen ? { action: reopen } : {}) },
   );
 }
 
@@ -1644,6 +1671,8 @@ function HydratedThreadComposer({
   captureUnmountedPromptFocus,
 }: HydratedThreadComposerProps) {
   const intl = useIntl();
+  const workbenchOwner = useWorkbenchWindowOwner();
+  const referenceRouter = useNodexReferenceRouter();
   const executionHold = useComposerExecutionHold(
     model.newThreadTarget
       ? { kind: "new_chat", projectId: model.newThreadTarget.projectId }
@@ -2407,6 +2436,7 @@ function HydratedThreadComposer({
         }
 
         const submittedPresentation = actions.onCaptureSubmissionPresentation?.();
+        const isSourceCurrent = workbenchOwner.holdPlace();
         const firstSendFocus = captureComposerFocus(promptEditorRef.current?.getElement());
         const focusChat = model.composerChatKey;
         let firstSendFocusIntent: CodexComposerIntent | null = null;
@@ -2446,6 +2476,7 @@ function HydratedThreadComposer({
               projectDraftId: target.projectDraftId,
               prompt,
               submittedPresentation,
+              isSourceCurrent,
               threadGoalDraft,
               ...(threadGoalMaterializedDraft === undefined ? {} : { threadGoalMaterializedDraft }),
               ...(threadGoalMaterializedDraft === undefined
@@ -2483,7 +2514,10 @@ function HydratedThreadComposer({
                   defaultMessage: "Couldn’t start the goal",
                 }),
                 error,
-                { id: "thread-goal-start-failed" },
+                {
+                  id: "thread-goal-start-failed",
+                  action: reopenWhenLeft(referenceRouter, target, isSourceCurrent),
+                },
               );
               return false;
             },
@@ -2554,7 +2588,9 @@ function HydratedThreadComposer({
       model.composerChatKey,
       model.newThreadTarget,
       recordSuccessfulPromptSubmit,
+      referenceRouter,
       restoreAdmittedSubmission,
+      workbenchOwner,
     ],
   );
 
@@ -2845,6 +2881,7 @@ function HydratedThreadComposer({
       return false;
     }
 
+    const isSourceCurrent = workbenchOwner.holdPlace();
     const firstSendFocus =
       model.conversation === null && !preserveDraft
         ? captureComposerFocus(promptEditorRef.current?.getElement())
@@ -2888,6 +2925,7 @@ function HydratedThreadComposer({
                 projectId: target.projectId,
                 sessionId: target.sessionId,
                 projectDraftId: target.projectDraftId,
+                isSourceCurrent,
                 prompt: nextPrompt,
                 promptInput: withComposerModelContext(
                   promptInput,
@@ -3104,7 +3142,12 @@ function HydratedThreadComposer({
               imageEditDraft,
             });
           }
-          toastUnsentMessage(error);
+          toastUnsentMessage(
+            error,
+            completedFirstSubmission && target
+              ? reopenWhenLeft(referenceRouter, target, isSourceCurrent)
+              : undefined,
+          );
           return false;
         },
       },
@@ -4142,10 +4185,12 @@ function HydratedThreadComposer({
             !actions.onStartThreadForSession
           )
             throw new Error("This chat is unavailable.");
+          const isSourceCurrent = workbenchOwner.holdPlace();
           await intelligenceController.flush();
           await actions.onStartThreadForSession({
             projectId: target.projectId,
             sessionId: target.sessionId,
+            isSourceCurrent,
             prompt: text,
             promptInput,
             runInTarget: target.runInTarget,

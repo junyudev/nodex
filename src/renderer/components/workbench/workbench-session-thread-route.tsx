@@ -23,6 +23,7 @@ import { composeNativeThreadStageActions } from "@/features/local-conversation/n
 import { resolveSessionExecution, resolveSessionForkAvailability } from "@/lib/session-execution";
 import { useOpenNativeRuntimeDiagnostics } from "@/components/shared/agent-runtime/native-runtime-diagnostics";
 import type {
+  EnsureDefaultDraftOptions,
   NewChatStartInSelectorModel,
   ThreadOpenSideChatInput,
   ThreadPlanSidePanelState,
@@ -160,6 +161,7 @@ function SharedConnectedSessionThread({
   ) => Promise<WorkbenchSessionRenderProjection[]>;
   onEnsureDefaultDraftSessionForProject: (
     projectId: string | null,
+    options?: EnsureDefaultDraftOptions,
   ) => Promise<WorkbenchSessionRenderProjection>;
   onStartNewChatWithPrompt?: NonNullable<ThreadStageActions["onStartNewChatWithPrompt"]>;
   onOpenPendingWorktree: (clientThreadId: string, projectSessionId: string) => void;
@@ -674,7 +676,6 @@ function ConnectedRuntimeSessionThread(props: ConnectedSessionThreadProps) {
     instances: instanceSettings.instances,
     onRefresh: props.onRefreshProjectSessions,
     onOpenThread: props.onOpenThread,
-    onLaunched: props.composerDock ? async () => {} : undefined,
     ensureDraft: props.onEnsureDefaultDraftSessionForProject,
     materializeDraft: props.onMaterializeProjectDraft,
     commitDraft: props.onCommitMaterializedProjectDraft,

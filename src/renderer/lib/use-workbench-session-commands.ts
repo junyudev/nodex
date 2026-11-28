@@ -22,9 +22,13 @@ import type {
   useCodexAppServerControl,
   useConversationSubset,
 } from "@/features/local-conversation";
-import type { ThreadOpenSubagentPayload } from "@/features/local-conversation/thread-stage-types";
+import type {
+  EnsureDefaultDraftOptions,
+  ThreadOpenSubagentPayload,
+} from "@/features/local-conversation/thread-stage-types";
 import { CODEX_CLIENT_THREAD_ID_PREFIX } from "../../shared/codex-client-thread";
 import { useAgentRuntimeSessionLaunch } from "./use-agent-runtime-session-launch";
+import { useWorkbenchWindowOwner } from "./use-workbench-window-state";
 import { agentRuntimeRuntime } from "./agent-runtime-runtime";
 import { readAgentRuntimeEffort } from "../../shared/agent-runtime-provider";
 import { createUuidV7 } from "../../shared/uuid-v7";
@@ -119,6 +123,14 @@ import type {
 import { isAgentExecutionThreadId } from "../../shared/agent-runtime-api";
 import { readCodexThreadSummary } from "./codex-thread-summary";
 import { resolveChatSessionForThreadId } from "./chat-session-for-thread";
+
+/** A Page withheld because the person moved on is not a failure to report. */
+function withheldForMove(
+  result: Awaited<ReturnType<WorkbenchSceneNavigator["presentPanelSurface"]>>,
+  isSourceCurrent: () => boolean,
+): boolean {
+  return result.status !== "presented" && !isSourceCurrent();
+}
 
 function requirePresentedPage(
   result: Awaited<ReturnType<WorkbenchSceneNavigator["presentPanelSurface"]>>,
@@ -412,6 +424,7 @@ export function useWorkbenchSessionCommands({
 }: WorkbenchSessionCommandsInput) {
   const queryClient = useQueryClient();
   const launchAgentRuntimeSession = useAgentRuntimeSessionLaunch();
+  const { holdPlace } = useWorkbenchWindowOwner();
   const panelControllerRef = useRef(controller);
   useLayoutEffect(() => {
     panelControllerRef.current = controller;
@@ -445,11 +458,15 @@ export function useWorkbenchSessionCommands({
   );
 
   const ensureDefaultDraftSessionForProject = useCallback(
-    async (projectId: string | null, options?: { select?: boolean }) => {
-      const shouldSelect = options?.select !== false;
+    async (
+      projectId: string | null,
+      options?: EnsureDefaultDraftOptions & { onSelected?: (session: ProjectSession) => void },
+    ) => {
       const presentation = await sessionCatalog.ensureDefaultDraft(projectId);
       const projected = presentWorkbenchSession(presentation);
-      if (shouldSelect) selectSession(projected);
+      if (options?.select === false || options?.isSourceCurrent?.() === false) return projected;
+      selectSession(projected);
+      options?.onSelected?.(projected);
       return projected;
     },
     [selectSession, sessionCatalog],
@@ -529,6 +546,7 @@ export function useWorkbenchSessionCommands({
 
   const openPageInNewChat = useCallback(
     async (input: OpenPageInNewChatInput): Promise<void> => {
+      const isSourceCurrent = holdPlace();
       const operationKey = `${input.projectId}:${input.pageId}`;
       const existing = pageOpenInFlightRef.current.get(operationKey);
       if (existing) {
@@ -565,7 +583,9 @@ export function useWorkbenchSessionCommands({
             target: { panelId: "right" },
             mode: "durable",
             navigation: "select-owner",
+            isCurrent: isSourceCurrent,
           });
+          if (withheldForMove(result, isSourceCurrent)) return;
           requirePresentedPage(result);
 
           const projected = presentWorkbenchSession(presentation);
@@ -611,7 +631,7 @@ export function useWorkbenchSessionCommands({
       pageOpenInFlightRef.current.set(operationKey, operation);
       await operation;
     },
-    [sceneNavigator, sessionCatalog],
+    [holdPlace, sceneNavigator, sessionCatalog],
   );
 
   const openPageInChat = useCallback(
@@ -775,16 +795,18 @@ export function useWorkbenchSessionCommands({
   /** Opens the Project's new chat with its composer focused, keeping any draft it already has. */
   const startNewChatInProject = useCallback(
     async (projectId: string | null) => {
-      const session = await ensureDefaultDraftSessionForProject(projectId);
-      panelControllerRef.current.durable.patchPanel(session, "right", {
-        size: {
-          ...session.panels.right.size,
-          fullWidth: false,
+      const isSourceCurrent = holdPlace();
+      await ensureDefaultDraftSessionForProject(projectId, {
+        isSourceCurrent,
+        onSelected: (session) => {
+          panelControllerRef.current.durable.patchPanel(session, "right", {
+            size: { ...session.panels.right.size, fullWidth: false },
+          });
+          requestComposerFocus({ kind: "session", sessionId: session.id });
         },
       });
-      requestComposerFocus({ kind: "session", sessionId: session.id });
     },
-    [ensureDefaultDraftSessionForProject],
+    [ensureDefaultDraftSessionForProject, holdPlace],
   );
 
   const prefillNewChat = useCallback(
@@ -1277,13 +1299,16 @@ export function useWorkbenchSessionCommands({
       threadId: string,
       requested?: Parameters<NonNullable<ThreadStageActions["onOpenThread"]>>[1],
     ): Promise<boolean> => {
-      if (requested?.isSourceCurrent?.() === false) return false;
+      const isAtEntryPlace = holdPlace();
+      const isSourceCurrent = () => isAtEntryPlace() && requested?.isSourceCurrent?.() !== false;
+      if (!isSourceCurrent()) return false;
       // A reference names an Agent chat by its execution root Thread; its Session opens it.
       let context = requested;
       if (!requested?.runtimeSessionId && isAgentExecutionThreadId(threadId)) {
         const runtimeSessionId =
           knownSessions.find((session) => session.executionRef?.threadId === threadId)?.id ??
           (await readCodexThreadSummary(threadId))?.sessionId;
+        if (!isSourceCurrent()) return false;
         if (!runtimeSessionId)
           throw new Error(
             getIntl().formatMessage({
@@ -1296,18 +1321,12 @@ export function useWorkbenchSessionCommands({
       if (context?.runtimeSessionId) {
         const navigationRequest = ++runtimeNavigationRequestRef.current;
         const session = await sessionCatalog.readCurrent(context.runtimeSessionId);
-        if (
-          navigationRequest !== runtimeNavigationRequestRef.current ||
-          context.isSourceCurrent?.() === false
-        )
+        if (navigationRequest !== runtimeNavigationRequestRef.current || !isSourceCurrent())
           return false;
         if (!session || session.archived || !session.executionRef)
           throw new Error("Conversation identity changed");
         const inspected = await agentRuntimeRuntime.inspect({ sessionId: session.id, threadId });
-        if (
-          navigationRequest !== runtimeNavigationRequestRef.current ||
-          context.isSourceCurrent?.() === false
-        )
+        if (navigationRequest !== runtimeNavigationRequestRef.current || !isSourceCurrent())
           return false;
         if (inspected.rootThreadId !== session.executionRef.threadId)
           throw new Error("Conversation identity changed");
@@ -1344,7 +1363,7 @@ export function useWorkbenchSessionCommands({
         if (!createdInput) return false;
         return openCreatedThreadSession({
           createdInput,
-          context,
+          context: { ...context, isSourceCurrent },
           queryClient,
           sessionCatalog,
           threadScopeIdentityRegistry,
@@ -1399,6 +1418,7 @@ export function useWorkbenchSessionCommands({
           );
           return false;
         }
+        if (!isSourceCurrent()) return false;
         closePendingWorktreeRoute();
         selectSession(ensured);
         return true;
@@ -1415,6 +1435,7 @@ export function useWorkbenchSessionCommands({
     [
       activeSession?.thread?.threadId,
       closePendingWorktreeRoute,
+      holdPlace,
       knownSessions,
       openSubagentsPanelTab,
       openBackgroundAgentTab,
@@ -1437,7 +1458,13 @@ export function useWorkbenchSessionCommands({
   );
 
   const openResolvedPendingThreadSession = useCallback(
-    async (clientThreadId: string, threadId: string, expectedHostId?: string): Promise<boolean> => {
+    async (
+      clientThreadId: string,
+      threadId: string,
+      expectedHostId?: string,
+      isSourceCurrent = holdPlace(),
+    ): Promise<boolean> => {
+      if (!isSourceCurrent()) return false;
       const resolution = await resolveCreatedThreadTarget({ clientThreadId, expectedHostId });
       if (
         !resolution?.ready ||
@@ -1447,9 +1474,10 @@ export function useWorkbenchSessionCommands({
         return false;
       return openAttachedThreadSessionResult(threadId, {
         createdTarget: { clientThreadId, hostId: resolution.hostId },
+        isSourceCurrent,
       });
     },
-    [openAttachedThreadSessionResult],
+    [holdPlace, openAttachedThreadSessionResult],
   );
 
   const openAttachedThreadSessionById = useCallback(
@@ -1490,6 +1518,7 @@ export function useWorkbenchSessionCommands({
       readonly prompt: string;
       readonly scheduledPath: (sessionId: string) => string;
     }): Promise<void> => {
+      const isSourceCurrent = holdPlace();
       try {
         const session = await ensureDefaultDraftSessionForProject(input.projectId, {
           select: false,
@@ -1500,7 +1529,8 @@ export function useWorkbenchSessionCommands({
           prompt: input.prompt,
         });
         await refreshProjectSessions(input.projectId);
-        selectSession(session, { scheduledPath: input.scheduledPath(session.id) });
+        if (isSourceCurrent())
+          selectSession(session, { scheduledPath: input.scheduledPath(session.id) });
       } catch (error) {
         toast.danger(
           getIntl().formatMessage({
@@ -1516,6 +1546,7 @@ export function useWorkbenchSessionCommands({
     },
     [
       ensureDefaultDraftSessionForProject,
+      holdPlace,
       refreshProjectSessions,
       selectSession,
       launchAgentRuntimeSession,
@@ -1629,6 +1660,7 @@ export function useWorkbenchSessionCommands({
       message: string;
       collaborationMode: CodexCollaborationModeKind;
     }) => {
+      const isSourceCurrent = holdPlace();
       const sourceSession = [
         ...Object.values(sessionsByProject).flat(),
         ...projectlessSessions,
@@ -1653,18 +1685,18 @@ export function useWorkbenchSessionCommands({
         browserViewScopeId: windowSessionId,
       });
       if ("pendingWorktreeId" in result) {
+        if (!isSourceCurrent()) return;
         requestComposerFocus({ kind: "pending-worktree", clientThreadId: result.clientThreadId });
         setPendingWorktreeClientThreadId(result.clientThreadId);
         return;
       }
-      selectSession(result.session);
-      if (result.composerIntent) {
-        composerDraftIntents.set(
-          { kind: "session", sessionId: result.session.id },
-          result.composerIntent,
-        );
-      } else {
-        requestComposerFocus({ kind: "session", sessionId: result.session.id });
+      const shouldOpen = isSourceCurrent();
+      if (shouldOpen) selectSession(result.session);
+      const chat = { kind: "session", sessionId: result.session.id } as const;
+      if (result.composerIntent?.prompt || (shouldOpen && result.composerIntent)) {
+        composerDraftIntents.set(chat, result.composerIntent);
+      } else if (shouldOpen) {
+        requestComposerFocus(chat);
       }
       // The selected task owns resume/hydration; it must not extend the source task's fork action.
       if (!result.session.executionRef)
@@ -1673,6 +1705,7 @@ export function useWorkbenchSessionCommands({
           .catch(() => undefined);
     },
     [
+      holdPlace,
       projectlessSessions,
       selectSession,
       sessionCatalog,
@@ -1685,6 +1718,7 @@ export function useWorkbenchSessionCommands({
 
   const forkSessionFromTurnIntoWorktree = useCallback(
     async (input: { threadId: string; targetTurnId: string; runtimeSessionId?: string }) => {
+      const isSourceCurrent = holdPlace();
       const sourceSession = [
         ...Object.values(sessionsByProject).flat(),
         ...projectlessSessions,
@@ -1720,6 +1754,7 @@ export function useWorkbenchSessionCommands({
         localEnvironmentConfigPath,
         browserViewScopeId: windowSessionId,
       });
+      if (!isSourceCurrent()) return;
       if ("pendingWorktreeId" in result) {
         requestComposerFocus({ kind: "pending-worktree", clientThreadId: result.clientThreadId });
         setPendingWorktreeClientThreadId(result.clientThreadId);
@@ -1729,6 +1764,7 @@ export function useWorkbenchSessionCommands({
       requestComposerFocus({ kind: "session", sessionId: result.session.id });
     },
     [
+      holdPlace,
       projectlessSessions,
       projects,
       resolveForkLocalEnvironmentConfigPath,

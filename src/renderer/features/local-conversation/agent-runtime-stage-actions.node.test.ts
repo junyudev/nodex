@@ -18,7 +18,8 @@ function fixture() {
     projectId: "project",
     threadId: "fork-thread",
   });
-  const openFork = vi.fn().mockResolvedValue(undefined);
+  const openForkResult = vi.fn().mockResolvedValue(undefined);
+  const openFork = vi.fn(() => openForkResult);
   const rewriteMessage = vi.fn().mockResolvedValue({ sequence: 8 });
   const onSideChatTitle = vi.fn();
   const prepare = vi.fn(async (text: string) => ({ text: `Prepared ${text}` }));
@@ -92,6 +93,7 @@ function fixture() {
     queueMessage,
     fork,
     openFork,
+    openForkResult,
     rewriteMessage,
     owner,
     actions,
@@ -798,7 +800,7 @@ describe("Agent Runtime stage commands", () => {
       threadId: "fork-thread",
       message: expect.objectContaining({ text: "Branch prompt" }),
     });
-    expect(f.openFork).toHaveBeenCalledWith({
+    expect(f.openForkResult).toHaveBeenCalledWith({
       sessionId: "fork-session",
       projectId: "project",
       threadId: "fork-thread",

@@ -23,6 +23,7 @@ import {
 import { ReviewRouteOpenAdapter } from "./workbench-review-route-adapter";
 import type { BrowserSettingsDestination } from "@/features/browser-sidebar/browser-settings-pages";
 import { ConnectedReviewDiffPanel } from "@/features/local-conversation";
+import type { EnsureDefaultDraftOptions } from "@/features/local-conversation/thread-stage-types";
 import { resolveLeafIdForPanelTab } from "@/lib/workbench-panel-placement";
 import type { WorkbenchTabProjectionPanelTab } from "@/lib/workbench-panel-tab-model";
 import {
@@ -169,7 +170,7 @@ export function WorkbenchTabProjectionPanel({
   }) => Promise<unknown>;
   onEnsureDefaultDraftSessionForProject: (
     projectId: string | null,
-    options?: { select?: boolean },
+    options?: EnsureDefaultDraftOptions,
   ) => Promise<WorkbenchSessionRenderProjection>;
   onRefreshSessions: (projectId: string | null) => Promise<WorkbenchSessionRenderProjection[]>;
   onCloseTab: (tabId: string) => Promise<void>;
