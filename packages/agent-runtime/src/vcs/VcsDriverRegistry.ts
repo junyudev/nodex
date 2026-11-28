@@ -170,7 +170,9 @@ export const make = Effect.gen(function* () {
   const detect: VcsDriverRegistry["Service"]["detect"] = Effect.fn("VcsDriverRegistry.detect")(
     function* (input) {
       const requestedKind = yield* projectConfig.resolveKind(input);
-      const key = detectionCacheKey({ cwd: input.cwd, requestedKind });
+      // Auto detection probes Git, so an explicit Git check and a later ref lookup share it.
+      const kind = requestedKind === "auto" || requestedKind === "unknown" ? "git" : requestedKind;
+      const key = detectionCacheKey({ cwd: input.cwd, requestedKind: kind });
       const cached = yield* Cache.get(detectionCache, key);
       if (cached === null) return null;
       const disk = yield* readDiskState(input.cwd, cached.handle.repository);

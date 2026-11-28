@@ -85,28 +85,30 @@ describe("VcsDriverRegistry", () => {
       ),
     );
 
-  it.effect("caches repository detection for repeated resolves in the same cwd and kind", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const repoDir = yield* fs.makeTempDirectoryScoped({ prefix: "nodex-vcs-registry-" });
-      yield* fs.makeDirectory(path.join(repoDir, ".git"));
-      const calls: string[] = [];
+  it.effect(
+    "shares cached repository detection across explicit Git and auto resolves in the same cwd",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const repoDir = yield* fs.makeTempDirectoryScoped({ prefix: "nodex-vcs-registry-" });
+        yield* fs.makeDirectory(path.join(repoDir, ".git"));
+        const calls: string[] = [];
 
-      yield* Effect.gen(function* () {
-        const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
-        const first = yield* registry.resolve({ cwd: repoDir, requestedKind: "git" });
-        const second = yield* registry.resolve({ cwd: repoDir, requestedKind: "git" });
+        yield* Effect.gen(function* () {
+          const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
+          const first = yield* registry.resolve({ cwd: repoDir, requestedKind: "git" });
+          const second = yield* registry.resolve({ cwd: repoDir });
 
-        assert.equal(first.repository.rootPath, repoDir);
-        assert.equal(second.repository.rootPath, repoDir);
-        assert.deepStrictEqual(calls, [
-          "rev-parse --is-inside-work-tree",
-          "rev-parse --show-toplevel",
-          "rev-parse --git-common-dir",
-        ]);
-      }).pipe(Effect.provide(makeDiskBackedLayer(repoDir, calls)));
-    }).pipe(Effect.provide(NodeServices.layer)),
+          assert.equal(first.repository.rootPath, repoDir);
+          assert.equal(second.repository.rootPath, repoDir);
+          assert.deepStrictEqual(calls, [
+            "rev-parse --is-inside-work-tree",
+            "rev-parse --show-toplevel",
+            "rev-parse --git-common-dir",
+          ]);
+        }).pipe(Effect.provide(makeDiskBackedLayer(repoDir, calls)));
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("detects again when a cached repository is removed from disk", () =>

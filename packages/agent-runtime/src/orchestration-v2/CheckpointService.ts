@@ -113,6 +113,8 @@ export const CheckpointServiceV2Error = Schema.Union([
 ]);
 export type CheckpointServiceV2Error = typeof CheckpointServiceV2Error.Type;
 
+export const isBaselineCaptureError = Schema.is(CheckpointBaselineCaptureError);
+
 const isCheckpointRestoreError = Schema.is(CheckpointRestoreError);
 
 export interface CheckpointServiceV2Shape {
@@ -265,31 +267,26 @@ export const layer: Layer.Layer<
     const ensureScope: CheckpointServiceV2Shape["ensureScope"] = (scope) => Effect.succeed(scope);
 
     const captureBaseline: CheckpointServiceV2Shape["captureBaseline"] = (input) =>
-      withWorkspaceLock(
-        input.scope.cwd,
-        Effect.gen(function* () {
-          if (!(yield* isGitCheckpointable(input.scope.cwd))) {
-            return;
-          }
+      Effect.gen(function* () {
+        const { cwd } = input.scope;
+        // Repository detection has a disk-validated cwd cache in VcsDriverRegistry.
+        if (!(yield* checkpointStore.isGitRepository(cwd))) return;
+        const checkpointRef = yield* checkpointRefFor({
+          scopeId: input.scope.id,
+          ordinalWithinScope: input.ordinalWithinScope,
+        });
+        const ref = { cwd, checkpointRef };
+        const exists = checkpointStore.hasCheckpointRef(ref);
+        if (yield* exists) return;
 
-          const checkpointRef = yield* checkpointRefFor({
-            scopeId: input.scope.id,
-            ordinalWithinScope: input.ordinalWithinScope,
-          });
-          const exists = yield* checkpointStore.hasCheckpointRef({
-            cwd: input.scope.cwd,
-            checkpointRef,
-          });
-          if (exists) {
-            return;
-          }
-
-          yield* checkpointStore.captureCheckpoint({
-            cwd: input.scope.cwd,
-            checkpointRef,
-          });
-        }),
-      ).pipe(
+        yield* withWorkspaceLock(
+          cwd,
+          Effect.gen(function* () {
+            if (yield* exists) return;
+            yield* checkpointStore.captureCheckpoint(ref);
+          }),
+        );
+      }).pipe(
         Effect.mapError(
           (cause) =>
             new CheckpointBaselineCaptureError({
