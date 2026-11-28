@@ -17,20 +17,25 @@ export const make = Effect.gen(function* () {
     message: AgentRuntimeMessage,
     options?: {
       readonly host?: boolean;
+      readonly sessionManaged?: boolean;
       readonly senderThreadId?: string;
       readonly senderRunId?: string | null;
       readonly question?: { readonly runId: string; readonly requestId: string };
     },
   ) {
-    const session = yield* core.workspace
-      .read(
-        { kind: "session", session_id: sessionId },
-        { hostInvocation: (yield* HostInvocation) ?? undefined },
-        null,
-      )
-      .pipe(Effect.provideService(CoreApplicationAgent, null));
-    if (session.value.kind !== "session") return;
-    if (!session.value.session.managed && !options?.question) return;
+    let managed = options?.sessionManaged;
+    if (managed === undefined) {
+      const session = yield* core.workspace
+        .read(
+          { kind: "session", session_id: sessionId },
+          { hostInvocation: (yield* HostInvocation) ?? undefined },
+          null,
+        )
+        .pipe(Effect.provideService(CoreApplicationAgent, null));
+      if (session.value.kind !== "session") return;
+      managed = session.value.session.managed;
+    }
+    if (!managed && !options?.question) return;
     const caller = yield* CoreApplicationAgent;
     const author: components["schemas"]["ProjectWorkspaceInboxSource"] =
       caller || options?.senderThreadId || options?.host
