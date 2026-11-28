@@ -1,13 +1,12 @@
 import { useIntl } from "@/lib/i18n";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PAGE_TITLE_TEXT_CLASS_NAME } from "@/components/block-documents/page-title-typography";
 import { ActivitySpinnerIcon } from "@/components/shared/icons";
 import { PageEmptyState } from "@/components/ui/section-header";
 import { toast } from "@/components/ui/toast";
 import { ToolbarButton } from "@/components/ui/toolbar-button";
 import { NodexTooltip } from "@/components/ui/tooltip";
-import { WorkspacePierreEditor } from "@/features/workspace-files/workspace-pierre-editor";
 import { useFileReferenceRouter } from "@/lib/file-reference-router";
 import { cn } from "@/lib/utils";
 import type {
@@ -16,12 +15,8 @@ import type {
   SkillInventoryEntry,
   SkillLocation,
 } from "../../../../shared/skill-inventory";
-import { SkillBodyEditor, useSkillEditorSnapshot } from "../skill-body-editor";
-import {
-  createSkillFileController,
-  type SkillFileController,
-  type SkillFileSnapshot,
-} from "../skill-file-controller";
+import { useSkillEditorSnapshot } from "../skill-body-editor";
+import type { SkillFileController, SkillFileSnapshot } from "../skill-file-controller";
 import { useSkillCommands, useSkillDocument, useSkillInventory } from "../skill-inventory";
 import {
   availableSkillSlug,
@@ -31,9 +26,16 @@ import {
   skillLocationKind,
   skillSlugFromInput,
 } from "../skill-presentation";
-import { mountSkillFile } from "../skill-file-lifecycle";
 import { SkillActionsMenu } from "./skill-actions-menu";
 import { SkillAgentMarks } from "./skill-agent-marks";
+import {
+  MarkdownFileBody,
+  MarkdownFileNotice,
+  MarkdownFileNotices,
+  MarkdownFileSaveStatus,
+  MarkdownFileSourceToggle,
+  useMarkdownFile,
+} from "./markdown-file-editor";
 
 export interface SkillPageProps {
   readonly context: SkillInventoryContext;
@@ -56,67 +58,6 @@ const QUIET_FIELD_CLASS =
 
 function PageMessage({ children }: { readonly children: ReactNode }) {
   return <div className="flex h-full items-center justify-center py-8">{children}</div>;
-}
-
-function useSkillFile(
-  context: SkillInventoryContext,
-  document: SkillDocument,
-  surfaceKey?: string,
-): { readonly controller: SkillFileController; readonly file: SkillFileSnapshot } {
-  const commands = useSkillCommands(context);
-  const [controller] = useState(() =>
-    createSkillFileController(document, ({ baseRevision, markdown }) =>
-      commands.writeDocument({ skillId: document.skillId, baseRevision, markdown }),
-    ),
-  );
-  useEffect(() => {
-    controller.observeDisk(document);
-  }, [controller, document]);
-  useEffect(() => mountSkillFile(controller, surfaceKey), [controller, surfaceKey]);
-  const file = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
-  return { controller, file };
-}
-
-/** One quiet word on where the page's edits stand; nothing while they are simply saved. */
-function SaveStatus({ file }: { readonly file: SkillFileSnapshot }) {
-  const intl = useIntl();
-  const { save } = file;
-  if (file.conflict || save.kind === "saved") return null;
-  if (save.kind === "refused" || save.kind === "failed") {
-    return (
-      <NodexTooltip
-        tooltipContent={save.kind === "refused" ? save.reason : save.message}
-        side="bottom"
-      >
-        <span className="text-xs text-danger">
-          {intl.formatMessage({ id: "skills.skillPage.notSaved", defaultMessage: "Not saved" })}
-        </span>
-      </NodexTooltip>
-    );
-  }
-  return (
-    <span className="text-xs text-token-description-foreground">
-      {save.kind === "saving"
-        ? "Saving…"
-        : intl.formatMessage({ id: "skills.skillPage.edited", defaultMessage: "Edited" })}
-    </span>
-  );
-}
-
-/** A line across the page for the one thing that needs a decision before editing continues. */
-function PageNotice({
-  children,
-  actions,
-}: {
-  readonly children: ReactNode;
-  readonly actions?: ReactNode;
-}) {
-  return (
-    <div className="mt-3 flex min-h-9 items-center gap-3 rounded-lg bg-token-foreground/5 py-1 ps-3 pe-1 text-sm text-token-text-secondary">
-      <span className="min-w-0 flex-1 py-1">{children}</span>
-      {actions ? <span className="flex shrink-0 items-center gap-1">{actions}</span> : null}
-    </div>
-  );
 }
 
 function SkillName({
@@ -348,11 +289,15 @@ function LoadedSkillPage({
   readonly document: SkillDocument;
 }) {
   const intl = useIntl();
-  const { controller, file } = useSkillFile(context, document, surfaceKey);
-  useEffect(() => onMetadataChange?.(skill), [onMetadataChange, skill]);
-  const { source } = useSkillEditorSnapshot(file.session);
-  const personal = destinations.find((candidate) => candidate.scope === "user");
   const commands = useSkillCommands(context);
+  const { controller, file } = useMarkdownFile(
+    document,
+    ({ baseRevision, markdown }) =>
+      commands.writeDocument({ skillId: document.skillId, baseRevision, markdown }),
+    surfaceKey,
+  );
+  useEffect(() => onMetadataChange?.(skill), [onMetadataChange, skill]);
+  const personal = destinations.find((candidate) => candidate.scope === "user");
   const readOnly = !file.document.writable;
 
   const duplicateToEdit = async () => {
@@ -382,18 +327,9 @@ function LoadedSkillPage({
           />
         </div>
         <div className="flex h-9 shrink-0 items-center gap-1">
-          <SaveStatus file={file} />
+          <MarkdownFileSaveStatus file={file} />
           <SkillAgentMarks context={context} skill={skill} className="ms-2" />
-          {readOnly && !source.rich.editable ? null : (
-            <ToolbarButton
-              color={file.mode === "source" ? "ghostActive" : "ghost"}
-              aria-pressed={file.mode === "source"}
-              disabled={!source.rich.editable && file.mode === "source"}
-              onClick={() => void controller.setMode(file.mode === "source" ? "rich" : "source")}
-            >
-              {intl.formatMessage({ id: "skills.skillPage.source", defaultMessage: "Source" })}
-            </ToolbarButton>
-          )}
+          <MarkdownFileSourceToggle file={file} controller={controller} readOnly={readOnly} />
           <SkillActionsMenu
             context={context}
             skill={skill}
@@ -418,106 +354,52 @@ function LoadedSkillPage({
         <SkillDescription file={file} controller={controller} />
       </div>
 
-      {file.conflict ? (
-        <PageNotice
-          actions={
-            <>
-              <ToolbarButton color="ghost" onClick={() => void controller.resolveConflict("disk")}>
-                {intl.formatMessage({
-                  id: "skills.skillPage.useFile",
-                  defaultMessage: "Use the file",
+      <MarkdownFileNotices
+        file={file}
+        controller={controller}
+        readOnly={readOnly}
+        conflictMessage={intl.formatMessage({
+          id: "skills.skillPage.fileChanged",
+          defaultMessage: "This skill's file changed while you were editing it.",
+        })}
+        readOnlyNotice={
+          <MarkdownFileNotice
+            actions={
+              personal ? (
+                <ToolbarButton color="outline" onClick={() => void duplicateToEdit()}>
+                  {intl.formatMessage({
+                    id: "skills.skillPage.duplicateToEdit",
+                    defaultMessage: "Duplicate to edit",
+                  })}
+                </ToolbarButton>
+              ) : null
+            }
+          >
+            {location.scope === "plugin"
+              ? intl.formatMessage({
+                  id: "skills.skillPage.pluginReadOnly",
+                  defaultMessage: "This skill belongs to a plugin, so it can't be changed here.",
+                })
+              : intl.formatMessage({
+                  id: "skills.skillPage.builtInReadOnly",
+                  defaultMessage: "This skill is built in, so it can't be changed here.",
                 })}
-              </ToolbarButton>
-              <ToolbarButton
-                color="outline"
-                onClick={() => void controller.resolveConflict("mine")}
-              >
-                {intl.formatMessage({
-                  id: "skills.skillPage.keepEdits",
-                  defaultMessage: "Keep my edits",
-                })}
-              </ToolbarButton>
-            </>
-          }
-        >
-          {intl.formatMessage({
-            id: "skills.skillPage.fileChanged",
-            defaultMessage: "This skill's file changed while you were editing it.",
-          })}
-        </PageNotice>
-      ) : readOnly ? (
-        <PageNotice
-          actions={
-            personal ? (
-              <ToolbarButton color="outline" onClick={() => void duplicateToEdit()}>
-                {intl.formatMessage({
-                  id: "skills.skillPage.duplicateToEdit",
-                  defaultMessage: "Duplicate to edit",
-                })}
-              </ToolbarButton>
-            ) : null
-          }
-        >
-          {location.scope === "plugin"
-            ? intl.formatMessage({
-                id: "skills.skillPage.pluginReadOnly",
-                defaultMessage: "This skill belongs to a plugin, so it can't be changed here.",
-              })
-            : intl.formatMessage({
-                id: "skills.skillPage.builtInReadOnly",
-                defaultMessage: "This skill is built in, so it can't be changed here.",
-              })}
-        </PageNotice>
-      ) : !source.rich.editable ? (
-        <PageNotice>
-          {intl.formatMessage(
-            {
-              id: "skills.skillPage.sourceNotice",
-              defaultMessage: "This skill is edited as source: {reason}.",
-            },
-            { reason: source.rich.reason.replace(/\.$/u, "") },
-          )}
-        </PageNotice>
-      ) : file.save.kind === "refused" ? (
-        <PageNotice
-          actions={
-            <ToolbarButton color="outline" onClick={() => void controller.resolveConflict("disk")}>
-              {intl.formatMessage({
-                id: "skills.skillPage.discardEdit",
-                defaultMessage: "Discard edit",
-              })}
-            </ToolbarButton>
-          }
-        >
-          {intl.formatMessage({
-            id: "skills.skillPage.rewriteNotice",
-            defaultMessage:
-              "That edit would rewrite surrounding text. Discard it, then switch to Source to make it.",
-          })}
-        </PageNotice>
-      ) : null}
+          </MarkdownFileNotice>
+        }
+      />
 
       <div className="pt-4 pb-8">
-        {file.mode === "rich" ? (
-          <SkillBodyEditor session={file.session} readOnly={readOnly || file.conflict !== null} />
-        ) : (
-          <WorkspacePierreEditor
-            value={file.sourceText}
-            filename="SKILL.md"
-            language="markdown"
-            readOnly={readOnly || file.conflict !== null}
-            sourceIdentity={`skill:${skill.id}`}
-            documentVersion={file.sourceVersion}
-            ariaLabel={intl.formatMessage(
-              { id: "skills.skillPage.skillSource", defaultMessage: "Source of {name}" },
-              { name: skill.name },
-            )}
-            className="h-[calc(100vh-18rem)] min-h-80 overflow-hidden rounded-lg ring-[0.5px] ring-token-border ring-inset"
-            onChange={(text) => {
-              if (!readOnly) controller.setSourceText(text);
-            }}
-          />
-        )}
+        <MarkdownFileBody
+          file={file}
+          controller={controller}
+          readOnly={readOnly}
+          filename="SKILL.md"
+          sourceIdentity={`skill:${skill.id}`}
+          sourceLabel={intl.formatMessage(
+            { id: "skills.skillPage.skillSource", defaultMessage: "Source of {name}" },
+            { name: skill.name },
+          )}
+        />
       </div>
       <SkillFiles context={context} skill={skill} files={file.document.files} />
     </div>

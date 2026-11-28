@@ -1,5 +1,5 @@
 import { getIntl } from "@/lib/i18n";
-import type { SkillDocument, SkillSaveResult } from "../../../shared/skill-inventory";
+import type { SkillDocument } from "../../../shared/skill-inventory";
 import {
   parseSkillSource,
   setSkillFrontmatter,
@@ -21,9 +21,22 @@ export type SkillFileSaveState =
   | { readonly kind: "refused"; readonly reason: string }
   | { readonly kind: "failed"; readonly message: string };
 
-export interface SkillFileSnapshot {
+/** A Markdown file an editor page holds: a skill's SKILL.md or an Agent's instruction file. */
+export interface MarkdownFileDocument {
+  readonly markdown: string;
+  /** Null while the file does not exist; writing against null creates it. */
+  readonly revision: string | null;
+  readonly writable: boolean;
+}
+
+export type MarkdownFileSaveResult<Document extends MarkdownFileDocument> =
+  | { readonly status: "ok"; readonly value: Document }
+  | { readonly status: "failed"; readonly message: string }
+  | { readonly status: "conflict"; readonly document: Document };
+
+export interface SkillFileSnapshot<Document extends MarkdownFileDocument = SkillDocument> {
   /** The file as last read from or written to disk. */
-  readonly document: SkillDocument;
+  readonly document: Document;
   readonly session: SkillEditorSession;
   readonly mode: SkillFileMode;
   /** The Source editor's text. */
@@ -32,14 +45,14 @@ export interface SkillFileSnapshot {
   readonly sourceVersion: number;
   readonly save: SkillFileSaveState;
   /** The file changed on disk while this page held unsaved edits. */
-  readonly conflict: SkillDocument | null;
+  readonly conflict: Document | null;
 }
 
-export interface SkillFileController {
+export interface SkillFileController<Document extends MarkdownFileDocument = SkillDocument> {
   readonly subscribe: (listener: () => void) => () => void;
-  readonly getSnapshot: () => SkillFileSnapshot;
+  readonly getSnapshot: () => SkillFileSnapshot<Document>;
   /** Hands the controller what the file watcher last read. */
-  readonly observeDisk: (document: SkillDocument) => void;
+  readonly observeDisk: (document: Document) => void;
   readonly setMode: (mode: SkillFileMode) => Promise<void>;
   readonly setSourceText: (text: string) => void;
   readonly patchFrontmatter: (
@@ -55,27 +68,28 @@ export interface SkillFileController {
 const SOURCE_SAVE_DELAY_MS = 600;
 
 /**
- * One open SKILL.md: the rich editor session, the Source text, and the single queue that writes
- * either back to disk against the revision they were read at. The file on disk stays the truth;
- * a clean page follows it, and a page with edits keeps them and reports the conflict.
+ * One open Markdown file, such as a SKILL.md: the rich editor session, the Source text, and the
+ * single queue that writes either back to disk against the revision they were read at. The file
+ * on disk stays the truth; a clean page follows it, and a page with edits keeps them and reports
+ * the conflict.
  */
-export function createSkillFileController(
-  initial: SkillDocument,
+export function createSkillFileController<Document extends MarkdownFileDocument = SkillDocument>(
+  initial: Document,
   write: (input: {
-    readonly baseRevision: string;
+    readonly baseRevision: Document["revision"];
     readonly markdown: string;
-  }) => Promise<SkillSaveResult>,
-): SkillFileController {
+  }) => Promise<MarkdownFileSaveResult<Document>>,
+): SkillFileController<Document> {
   const listeners = new Set<() => void>();
   let disposed = false;
   let queue: Promise<unknown> = Promise.resolve();
   let sourceTimer: ReturnType<typeof setTimeout> | undefined;
   let sourceDirty = false;
   let saving = 0;
-  let observed: SkillDocument = initial;
+  let observed: Document = initial;
   let unsubscribeSession: () => void = () => undefined;
 
-  let snapshot: SkillFileSnapshot = {
+  let snapshot: SkillFileSnapshot<Document> = {
     document: initial,
     session: createSkillEditorSession(initial.markdown),
     mode: parseSkillSource(initial.markdown).rich.editable ? "rich" : "source",
@@ -85,7 +99,7 @@ export function createSkillFileController(
     conflict: null,
   };
 
-  function publish(next: Partial<SkillFileSnapshot>): void {
+  function publish(next: Partial<SkillFileSnapshot<Document>>): void {
     if (disposed) return;
     snapshot = { ...snapshot, ...next };
     for (const listener of listeners) listener();
@@ -120,7 +134,7 @@ export function createSkillFileController(
   }
 
   /** Takes a disk version as the page's content. */
-  function adopt(document: SkillDocument, forceSession = false): void {
+  function adopt(document: Document, forceSession = false): void {
     sourceDirty = false;
     clearTimeout(sourceTimer);
     const reseeded = !forceSession && snapshot.session.reseed(document.markdown);
@@ -143,19 +157,18 @@ export function createSkillFileController(
   }
 
   /** Writes `markdown` over the revision this page was read at. */
-  async function writeText(markdown: string, onSaved: (document: SkillDocument) => void) {
+  async function writeText(markdown: string, onSaved: (document: Document) => void) {
     if (disposed || snapshot.conflict) return false;
     const baseRevision = snapshot.document.revision;
     const observationAtStart = observed;
     saving += 1;
     publish({ save: { kind: "saving" } });
-    let result: SkillSaveResult;
+    let result: MarkdownFileSaveResult<Document>;
     try {
       result = await write({ baseRevision, markdown });
     } catch (error) {
       result = {
         status: "failed",
-        code: "io",
         message: error instanceof Error ? error.message : String(error),
       };
     } finally {
@@ -230,11 +243,15 @@ export function createSkillFileController(
     return !hasLocalEdits() && snapshot.conflict === null;
   }
 
-  function observeDisk(document: SkillDocument): void {
+  function observeDisk(document: Document): void {
     if (disposed) return;
     observed = document;
     if (document.revision === snapshot.document.revision) {
-      if (document !== snapshot.document) publish({ document });
+      // The disk is back at the revision these edits were made over, such as a file that was
+      // created and deleted again elsewhere: the conflict is gone and the edits can be saved.
+      const resolved = snapshot.conflict !== null;
+      if (document !== snapshot.document || resolved) publish({ document, conflict: null });
+      if (resolved && hasLocalEdits()) void flush();
       return;
     }
     if (saving > 0) return;
