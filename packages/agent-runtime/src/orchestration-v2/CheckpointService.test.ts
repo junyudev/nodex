@@ -10,6 +10,8 @@ import {
   VcsProcessTimeoutError,
 } from "@nodex/runtime-contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -18,22 +20,22 @@ import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as IdAllocator from "@nodex/provider-core/server/IdAllocator";
 
+const scope: OrchestrationV2CheckpointScope = {
+  id: CheckpointScopeId.make("checkpoint-scope:materialize-baseline"),
+  threadId: ThreadId.make("thread:materialize-baseline"),
+  runId: RunId.make("run:materialize-baseline:3"),
+  nodeId: NodeId.make("node:materialize-baseline:3"),
+  parentScopeId: null,
+  providerThreadId: ProviderThreadId.make("provider-thread:materialize-baseline"),
+  kind: "root_run",
+  ordinalWithinParent: 0,
+  advancesAppRunCount: true,
+  cwd: "/repo",
+  createdAt: DateTime.makeUnsafe("2026-07-28T00:00:00.000Z"),
+};
 it.effect.each([false, true, "interrupt"] as const)(
   "materializes baseline, lookup fails=%s",
   (lookupFails) => {
-    const scope: OrchestrationV2CheckpointScope = {
-      id: CheckpointScopeId.make("checkpoint-scope:materialize-baseline"),
-      threadId: ThreadId.make("thread:materialize-baseline"),
-      runId: RunId.make("run:materialize-baseline:3"),
-      nodeId: NodeId.make("node:materialize-baseline:3"),
-      parentScopeId: null,
-      providerThreadId: ProviderThreadId.make("provider-thread:materialize-baseline"),
-      kind: "root_run",
-      ordinalWithinParent: 0,
-      advancesAppRunCount: true,
-      cwd: "/repo",
-      createdAt: DateTime.makeUnsafe("2026-07-28T00:00:00.000Z"),
-    };
     const hasCheckpointRef = vi.fn((_input: CheckpointStore.RestoreCheckpointInput) =>
       lookupFails === "interrupt"
         ? Effect.interrupt
@@ -102,4 +104,40 @@ it.effect.each([false, true, "interrupt"] as const)(
       });
     }).pipe(Effect.provide(layerTest));
   },
+);
+
+it.effect("reads an existing baseline while a snapshot holds the workspace lock", () =>
+  Effect.gen(function* () {
+    const capturing = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const readyRef = yield* CheckpointService.checkpointRefForScopeOrdinal({
+      scopeId: scope.id,
+      ordinalWithinScope: 0,
+    });
+    const checkpoints = yield* CheckpointService.CheckpointServiceV2.pipe(
+      Effect.provide(
+        CheckpointService.layer.pipe(
+          Layer.provide(IdAllocator.layer),
+          Layer.provide(
+            Layer.mock(CheckpointStore.CheckpointStore)({
+              isGitRepository: () => Effect.succeed(true),
+              hasCheckpointRef: ({ checkpointRef }) => Effect.succeed(checkpointRef === readyRef),
+              captureCheckpoint: () =>
+                Deferred.succeed(capturing, undefined).pipe(
+                  Effect.andThen(Deferred.await(release)),
+                ),
+            }),
+          ),
+        ),
+      ),
+    );
+    const capture = yield* checkpoints
+      .captureBaseline({ scope, ordinalWithinScope: 1 })
+      .pipe(Effect.forkChild);
+    yield* Deferred.await(capturing);
+    yield* checkpoints.captureBaseline({ scope, ordinalWithinScope: 0 });
+    assert.isUndefined(capture.pollUnsafe());
+    yield* Deferred.succeed(release, undefined);
+    yield* Fiber.join(capture);
+  }).pipe(Effect.provide(NodeCrypto.layer)),
 );
