@@ -77,8 +77,6 @@ type QueryEndpointPolicy =
   | "codex:plugins:recommended-skills"
   | "codex:plugins:creation-capabilities"
   | "codex:plugins:plugin-hooks"
-  | "codex:plugins:context"
-  | "codex:plugins:capabilities"
   | "codex:plugins:list"
   | "codex:plugins:installed"
   | "codex:plugins:read"

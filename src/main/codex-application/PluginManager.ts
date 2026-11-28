@@ -399,51 +399,74 @@ export const live = (options: {
         kind: PluginManagementChanged["kind"],
         progress?: MarketplaceRemovalProgress,
       ) {
-        if (
-          (kind === "plugins" && !progress) ||
-          kind === "connection" ||
-          kind === "account" ||
-          kind === "skills"
-        )
+        if ((kind === "plugins" && !progress) || kind === "account" || kind === "skills")
           yield* invalidateCatalog;
+        const accountEpoch = yield* Ref.get(epoch);
+        // Progress from an operation another account started is no longer anyone's to show.
+        if (progress?.context && progress.context.accountEpoch !== accountEpoch) return;
         yield* PubSub.publish(events, {
           hostId: "local",
-          accountEpoch: yield* Ref.get(epoch),
+          accountEpoch,
           kind,
           ...(progress ? { progress } : {}),
         });
+      });
+      // The Codex session and account that served the latest reply. Renderers keep replies by
+      // Project alone, so Main decides when they must be revalidated or discarded.
+      const served = yield* Ref.make<{
+        readonly generation: number;
+        readonly account: string | null;
+      } | null>(null);
+      const accountKey = (
+        account: { readonly accountId: string; readonly userId: string } | null,
+      ) => (account ? `${account.accountId}:${account.userId}` : null);
+      const changeAccount = Effect.gen(function* () {
+        detailSkillGrants.clear();
+        yield* Ref.set(served, null);
+        yield* Ref.update(epoch, (n) => n + 1);
+        yield* emit("account");
+      });
+      // A replacement session revalidates what renderers hold; a different account discards it.
+      // Intermediate connection states, and the first session, change nothing that was served.
+      const replaceSession = Effect.fn("PluginManager.replaceSession")(function* (
+        generation: number,
+      ) {
+        const previous = yield* Ref.get(served);
+        if (!previous || previous.generation === generation) return;
+        detailSkillGrants.clear();
+        const account = yield* captureAccount.pipe(Effect.map(accountKey), Effect.option);
+        if (Option.isNone(account) || account.value !== previous.account)
+          return yield* changeAccount;
+        yield* Ref.set(served, { generation, account: account.value });
+        yield* emit("connection");
       });
       yield* gateway.events.pipe(
         Stream.runForEach((event) =>
           Effect.gen(function* () {
             if (event.kind === "connection") {
-              if (event.value.hostId !== "local") return;
-              detailSkillGrants.clear();
-              yield* Ref.update(epoch, (n) => n + 1);
-              yield* emit("connection");
+              if (event.value.hostId !== "local" || event.value.kind !== "ready") return;
+              yield* invalidateCatalog;
+              yield* replaceSession(event.value.generation);
               return;
             }
             if (event.hostId !== "local") return;
-            if (event.value.method === "account/updated") {
-              detailSkillGrants.clear();
-              yield* Ref.update(epoch, (n) => n + 1);
-              yield* emit("account");
-              return;
-            }
+            if (event.value.method === "account/updated") return yield* changeAccount;
             const method: string = event.value.method;
             if (method === "skills/changed" || method === "codex/event/skills_update_available")
               yield* emit("skills");
             else if (method === "app/list/updated") yield* emit("apps");
-            else if (event.value.method === "mcpServer/oauthLogin/completed")
+            else if (event.value.method === "mcpServer/oauthLogin/completed") {
+              // A completion from a replaced session belongs to a login nobody is waiting on.
+              const current = yield* Ref.get(served);
+              if (current && current.generation !== event.generation) return;
               yield* PubSub.publish(events, {
                 hostId: event.hostId,
                 accountEpoch: yield* Ref.get(epoch),
                 kind: "mcp",
-                hostGeneration: event.generation,
                 mcpOauthCompletion: event.value
                   .params as unknown as import("@nodex/codex-app-server-protocol/v2/McpServerOauthLoginCompletedNotification").McpServerOauthLoginCompletedNotification,
               });
-            else if (method === "mcpServer/startupStatus/updated") yield* emit("mcp");
+            } else if (method === "mcpServer/startupStatus/updated") yield* emit("mcp");
             else if (method.startsWith("plugin/") || method.startsWith("marketplace/"))
               yield* emit("plugins");
           }),
@@ -970,6 +993,20 @@ export const live = (options: {
           }),
         };
       });
+      // Codex searches the plugin directory itself for signed-in accounts on newer app servers.
+      const nativeSearch = Effect.gen(function* () {
+        const status = yield* desktop
+          .authStatus(false, false)
+          .pipe(
+            Effect.mapError(() => pluginError("auth_required", "Authentication is unavailable.")),
+          );
+        const version = yield* versions.forHost("local").pipe(Effect.mapError(nativeFailure));
+        return (
+          (status.authMethod === "chatgpt" || status.authMethod === "apikey") &&
+          (version.version === "0.0.0" ||
+            isCodexAppServerVersionAtLeast(version.version, "0.147.0-alpha.6"))
+        );
+      });
       const queryHandlers: {
         [K in keyof PluginQueries]: (
           context: ResolvedPluginContext,
@@ -1059,23 +1096,6 @@ export const live = (options: {
         "plugin-hooks": Effect.fn("PluginManager.pluginHooks")(function* (context, input) {
           const detail = yield* queryHandlers.read(context, input);
           return yield* pluginHooks(context, detail.summary.id);
-        }),
-        context: (context) => Effect.succeed(context),
-        capabilities: Effect.fn("PluginManager.capabilities")(function* (context) {
-          const status = yield* desktop
-            .authStatus(false, false)
-            .pipe(
-              Effect.mapError(() => pluginError("auth_required", "Authentication is unavailable.")),
-            );
-          const version = yield* versions.forHost("local").pipe(Effect.mapError(nativeFailure));
-          return {
-            context,
-            ...(yield* access(context)),
-            nativeSearch:
-              (status.authMethod === "chatgpt" || status.authMethod === "apikey") &&
-              (version.version === "0.0.0" ||
-                isCodexAppServerVersionAtLeast(version.version, "0.147.0-alpha.6")),
-          };
         }),
         list: Effect.fn("PluginManager.list")(function* (context, input) {
           const [response, active] = yield* Effect.all([
@@ -1322,9 +1342,8 @@ export const live = (options: {
           };
         }),
         search: Effect.fn("PluginManager.search")(function* (context, input) {
-          const capabilities = yield* queryHandlers.capabilities(context, context);
           const inventory = yield* requireInventory(context);
-          if (!capabilities.nativeSearch) {
+          if (!(yield* nativeSearch)) {
             if (input.scope === "workspace")
               return yield* pluginError("unsupported", "Workspace plugin search is unavailable.");
             if (input.cursor != null) return { rows: [], nextCursor: null };
@@ -2341,6 +2360,10 @@ export const live = (options: {
           yield* assertCurrent(context);
           if (lease.aborted)
             return yield* pluginError("account_changed", "The authenticated account changed.");
+          yield* Ref.set(served, {
+            generation: context.hostGeneration,
+            account: accountKey(expected),
+          });
           if (name === "read") {
             const detail = value as PluginQueries["read"]["output"];
             const read = input as PluginQueries["read"]["input"];

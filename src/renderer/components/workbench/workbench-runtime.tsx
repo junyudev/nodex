@@ -335,7 +335,7 @@ import { SpaceHome } from "./space-home";
 import { TerminalPanel } from "./workbench-terminal-panel";
 import { buildWorkbenchScenePanels, listWorkbenchSceneTabSurfaces } from "./workbench-scene-panels";
 import { useContentTabLocations } from "./content-tab-location";
-import { useWorkbenchRouteSurfaces } from "./use-workbench-route-surfaces";
+import { prefetchPluginsRoute, useWorkbenchRouteSurfaces } from "./use-workbench-route-surfaces";
 import {
   OpenAgentsTabContext,
   openOrFocusAgentsTab,
@@ -6964,6 +6964,7 @@ export function WorkbenchRuntime({
                           onAutomations={() => openAutomations()}
                           onInsights={openInsights}
                           onPlugins={() => openPlugins()}
+                          onPluginsIntent={() => prefetchPluginsRoute(queryClient, activeProjectId)}
                           footer={
                             <WorkbenchRailFoot
                               onOpenSettings={openSettings}

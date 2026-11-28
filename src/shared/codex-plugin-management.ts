@@ -87,17 +87,6 @@ export interface PluginInventory<T = PluginListResponse | PluginInstalledRespons
   readonly rows: readonly PluginRow[];
   readonly context: ResolvedPluginContext;
 }
-export interface PluginManagementCapabilities {
-  readonly context: ResolvedPluginContext;
-  readonly nativeSearch: boolean;
-  readonly publicHome: boolean;
-  readonly category: boolean;
-  readonly personal: boolean;
-  readonly shared: boolean;
-  readonly remoteToggle: boolean;
-  readonly workspace: boolean;
-  readonly workspaceCreated: boolean;
-}
 export type PluginFailureCode =
   | "invalid_input"
   | "project_unavailable"
@@ -240,7 +229,10 @@ export interface MarketplaceRemovalProgress extends MarketplaceRemovalPreview {
 export interface PluginManagementChanged {
   readonly hostId: string;
   readonly accountEpoch: number;
-  readonly hostGeneration?: number;
+  /**
+   * `connection` means a replacement Codex session, so held replies are revalidated in place;
+   * `account` means a different account, so held replies are discarded.
+   */
   readonly kind: "plugins" | "skills" | "apps" | "mcp" | "hooks" | "account" | "connection";
   readonly mcpOauthCompletion?: import("@nodex/codex-app-server-protocol/v2/McpServerOauthLoginCompletedNotification").McpServerOauthLoginCompletedNotification;
   readonly progress?: MarketplaceRemovalProgress;
@@ -272,8 +264,6 @@ export type FolderPluginPreviewResult =
   | { readonly status: "rejected"; readonly folder: string; readonly reasons: readonly string[] };
 
 export interface PluginQueries extends PluginSettingsQueries {
-  context: { input: PluginContext; output: ResolvedPluginContext };
-  capabilities: { input: PluginContext; output: PluginManagementCapabilities };
   list: {
     input: PluginContext & { readonly forceRefetch?: boolean };
     output: PluginInventory<PluginListResponse>;

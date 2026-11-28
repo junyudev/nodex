@@ -79,6 +79,8 @@ const make = (
     }[];
     appTools?: import("@nodex/codex-app-server-protocol/v2/AppToolSummary").AppToolSummary[];
     accountMetadata?: unknown;
+    /** The signed-in ChatGPT account, read on every auth status. */
+    accountId?: () => string;
     events?: Stream.Stream<import("../codex-runtime/CodexEventHub").CodexEndpointEvent>;
     hooks?: import("@nodex/codex-app-server-protocol/v2/HookMetadata").HookMetadata[];
   } = {},
@@ -440,7 +442,7 @@ const make = (
         Effect.succeed({
           authMethod: options.accountMetadata ? "chatgpt" : "apikey",
           authToken: options.accountMetadata
-            ? `x.${Buffer.from(JSON.stringify({ exp: 9999999999, "https://api.openai.com/auth": { chatgpt_account_id: "account", user_id: "user" } })).toString("base64url")}.x`
+            ? `x.${Buffer.from(JSON.stringify({ exp: 9999999999, "https://api.openai.com/auth": { chatgpt_account_id: options.accountId?.() ?? "account", user_id: "user" } })).toString("base64url")}.x`
             : null,
           requiresOpenaiAuth: true,
         }),
@@ -1540,7 +1542,7 @@ it.effect(
 );
 
 it.effect(
-  "forwards app inventory and MCP OAuth notifications with their owning host and generation",
+  "forwards app inventory and current-session MCP OAuth notifications for their owning host",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1566,22 +1568,27 @@ it.effect(
             generation: 1,
             value: { protocol: "generated", method: "app/list/updated", params: { data: [] } },
           });
-          yield* PubSub.publish(events, {
-            kind: "notification",
-            hostId: "local",
-            generation: 1,
-            value: {
-              protocol: "generated",
-              method: "mcpServer/oauthLogin/completed",
-              params: { name: "server", threadId: null, loginId: "login", success: true },
-            },
-          });
+          // A reply served from session 1 makes a completion from session 0 stale.
+          yield* manager.query("installed", context);
+          for (const [generation, loginId] of [
+            [0, "stale"],
+            [1, "login"],
+          ] as const)
+            yield* PubSub.publish(events, {
+              kind: "notification",
+              hostId: "local",
+              generation,
+              value: {
+                protocol: "generated",
+                method: "mcpServer/oauthLogin/completed",
+                params: { name: "server", threadId: null, loginId, success: true },
+              },
+            });
           const observed = yield* Fiber.join(changes);
           assert.deepEqual(
             observed.map((event) => event.kind),
             ["apps", "mcp"],
           );
-          assert.strictEqual(observed[1]?.hostGeneration, 1);
           assert.strictEqual(observed[1]?.mcpOauthCompletion?.loginId, "login");
           assert.ok(observed.every((event) => event.hostId === "local"));
         }).pipe(Effect.provide(h.layer));
@@ -1912,7 +1919,7 @@ it.effect("revokes observed skill paths after account changes and host reconnect
                 params: { authMode: null, planType: null },
               },
             },
-            { kind: "connection", value: { kind: "ready", hostId: "local", generation: 1 } },
+            { kind: "connection", value: { kind: "ready", hostId: "local", generation: 2 } },
           ] as const) {
             yield* manager.query("read", selector);
             const changed = yield* manager.changes.pipe(
@@ -1931,6 +1938,51 @@ it.effect("revokes observed skill paths after account changes and host reconnect
       );
     }),
   ),
+);
+
+it.effect(
+  "revalidates served replies across a replacement session and discards them for another account",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const events =
+          yield* PubSub.unbounded<import("../codex-runtime/CodexEventHub").CodexEndpointEvent>();
+        let accountId = "account";
+        const h = make({
+          events: Stream.fromPubSub(events),
+          accountMetadata: {},
+          accountId: () => accountId,
+        });
+        yield* Effect.gen(function* () {
+          const manager = yield* PluginManager;
+          const changes = yield* manager.changes.pipe(
+            Stream.take(2),
+            Stream.runCollect,
+            Effect.forkScoped({ startImmediately: true }),
+          );
+          const connection = (
+            value: import("../codex-runtime/CodexEventHub").CodexEndpointConnection,
+          ) => PubSub.publish(events, { kind: "connection", value });
+          // Nothing has been served from the first session, and its own states change nothing.
+          yield* connection({ kind: "connecting", hostId: "local", generation: 1 });
+          yield* connection({ kind: "ready", hostId: "local", generation: 1 });
+          yield* manager.query("installed", context);
+          yield* connection({ kind: "ready", hostId: "local", generation: 1 });
+          yield* connection({ kind: "closing", hostId: "local" });
+          yield* connection({ kind: "ready", hostId: "local", generation: 2 });
+          accountId = "other";
+          yield* connection({ kind: "ready", hostId: "local", generation: 3 });
+          const observed = yield* Fiber.join(changes);
+          assert.deepEqual(
+            observed.map(({ kind, accountEpoch }) => [kind, accountEpoch]),
+            [
+              ["connection", 0],
+              ["account", 1],
+            ],
+          );
+        }).pipe(Effect.provide(h.layer));
+      }),
+    ),
 );
 
 it.effect("retains installed skill authorization and the native remote skill-read path", () => {

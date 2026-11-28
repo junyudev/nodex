@@ -53,6 +53,8 @@ export interface WorkbenchAppRailProps {
   onAutomations: () => void;
   onInsights: () => void;
   onPlugins: () => void;
+  /** The pointer or focus reached Plugins, which may now load ahead of the click. */
+  onPluginsIntent?: () => void;
   /** App-wide controls pinned to the foot of the rail. */
   footer?: ReactNode;
 }
@@ -65,6 +67,7 @@ interface WorkbenchRailEntry {
   readonly group: "places" | "tools";
   readonly icon: (active: boolean) => ReactNode;
   readonly onSelect: () => void;
+  readonly onIntent?: () => void;
 }
 
 export function WorkbenchAppRail({
@@ -77,6 +80,7 @@ export function WorkbenchAppRail({
   onAutomations,
   onInsights,
   onPlugins,
+  onPluginsIntent,
   footer,
   contentOnly = false,
 }: WorkbenchAppRailProps) {
@@ -133,6 +137,7 @@ export function WorkbenchAppRail({
       group: "places",
       icon: (active) => <PluginsIcon filled={active} className="size-5" />,
       onSelect: onPlugins,
+      onIntent: onPluginsIntent,
     },
   ];
 
@@ -160,7 +165,7 @@ export function WorkbenchAppRail({
         <Fragment key={entries[0]?.group}>
           {index > 0 ? <WorkbenchRailDivider /> : null}
           <div className="flex flex-col items-center gap-2">
-            {entries.map(({ id, label, peekArea, icon, onSelect }) => {
+            {entries.map(({ id, label, peekArea, icon, onSelect, onIntent }) => {
               const active = !activePlugin && destination === id;
               return (
                 <NodexTooltip key={id} tooltipContent={label} side="right">
@@ -177,6 +182,8 @@ export function WorkbenchAppRail({
                         "bg-(--color-background-secondary-ghost-hover) text-(--color-text-secondary-ghost-hover)",
                     )}
                     onClick={onSelect}
+                    onPointerEnter={onIntent}
+                    onFocus={onIntent}
                   >
                     {icon(active)}
                   </NodexButton>

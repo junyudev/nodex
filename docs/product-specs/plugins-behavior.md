@@ -136,9 +136,11 @@ inventory without explicit working directories. Missing, inactive and changed Pr
 reject stale work. Local paths are never forwarded to another host.
 
 Resolved context contains the host generation, account epoch, Project binding revision
-and ordered roots. Renderer query keys include these coordinates. Resolving native context
-is independent of ChatGPT directory availability, so a failed directory feed does not
-prevent installed inventory or standalone skills from loading.
+and ordered roots. Main resolves it for every request and rejects a reply whose context
+changed while it was produced, so renderers keep replies by host and Project alone and never
+wait for a context round trip before asking for data. Resolving native context is
+independent of ChatGPT directory availability, so a failed directory feed does not prevent
+installed inventory or standalone skills from loading.
 
 Public home, categories, personal feeds, shared feeds and remote enablement require resolved
 ChatGPT service capabilities. API-key and signed-out accounts do not issue these HTTP
@@ -314,19 +316,32 @@ current-invocation checks and post-removal verification.
 
 ## Renderer cache contract
 
-TanStack Query owns bounded observations. Installed inventory is fresh for one minute;
-skills for five minutes; native directory for six hours with five-minute garbage collection;
-HTTP home for one hour with one-hour garbage collection; categories and search for one minute.
-HTTP feeds do not retry automatically. Search debounces for two hundred milliseconds and
-retains previous results only within the same resolved scope.
+TanStack Query owns bounded observations, keyed by host and Project. Installed inventory is
+fresh for one minute; skills for five minutes; native directory for six hours; HTTP home for one
+hour; categories and search for one minute. The surfaces Plugins opens on (Public home,
+installed inventory, Personal, marketplaces, skills, apps, hooks and MCP servers) stay cached
+for the window's lifetime, and lookups by plugin, search term or page for an hour after they
+close, so reopening Plugins paints the last reply at once and revalidates it in place. Customize
+opens over the active Project; until that Project's first Public home, installed inventory or
+Personal reply arrives, the newest one another Project holds on the same host stands in.
+Commands always carry the current Project. Pointing at or focusing Plugins in the app rail loads
+the route and warms the Public home and installed inventory. HTTP feeds do not retry
+automatically. Search debounces for two hundred milliseconds and retains previous results only
+within the same host and Project. An empty category search is the category itself.
 
 Install, uninstall and enablement patch affected cached rows and restore snapshots on a
 known rejection. Successful installation immediately updates installed inventory even when
-refresh returns a warning. Account changes remove old account caches and prevent late
-mutation settlement from restoring them. Project source or lifecycle changes reset only
-the affected scope. One subscription owner handles host-qualified plugin, skill, app,
-account and connection events, marketplace progress and Project scope changes. Plugin
-mutations also invalidate composer plugin/skill and MCP observations.
+refresh returns a warning. One subscription owner, held for the window's lifetime, handles
+host-qualified plugin, skill, app, account and connection events and marketplace progress.
+Main publishes a connection change only when a replacement Codex session follows one that
+served a reply; renderers then revalidate what they hold while showing it. Main publishes an
+account change, and advances the account epoch, when Codex reports an account update or a
+replacement session signs in as a different account; renderers then discard every held reply
+for the host, reload what is on screen, and prevent late mutation settlement from restoring
+old account data. Progress from an operation of an earlier account, and OAuth completions from
+a replaced session, are not published. Project source, lifecycle and creation changes
+revalidate held replies. Plugin mutations also invalidate composer plugin/skill and MCP
+observations.
 
 Connector account flows, recommendations, sharing, archive uploads, teams, workspace
 management and other Agent Backend exports are separate capabilities outside this contract.

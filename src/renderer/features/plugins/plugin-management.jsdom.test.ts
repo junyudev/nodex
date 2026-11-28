@@ -9,9 +9,7 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   useInstalledPlugins,
-  usePluginCapabilities,
   usePluginSearch,
-  useMcpOauthCompletion,
   usePluginDetail,
   usePluginApps,
   usePluginAppTools,
@@ -30,7 +28,6 @@ vi.mock("../../lib/plugin-management-adapter", () => ({
   queryPluginManagement: vi.fn(),
   commandPluginManagement: vi.fn(),
   subscribePluginManagement: vi.fn(() => () => {}),
-  subscribePluginProjectChanges: vi.fn(() => () => {}),
 }));
 const clients: QueryClient[] = [];
 const wrapper = () => {
@@ -42,38 +39,70 @@ const wrapper = () => {
     createElement(QueryClientProvider, { client }, children);
 };
 const context = { hostId: "local", projectId: null } as const;
-const scope = { ...context, accountEpoch: 1, hostGeneration: 1, bindingRevision: null, cwds: [] };
 afterEach(() => {
   cleanup();
   for (const client of clients.splice(0)) client.clear();
   vi.resetAllMocks();
 });
-it("keeps native inventory available when the selected ChatGPT capability feed fails", async () => {
-  vi.mocked(queryPluginManagement).mockImplementation(async (name) => {
-    if (name === "context") return scope as never;
-    if (name === "capabilities") throw new Error("Directory unavailable");
-    return {
-      context: scope,
-      response: { marketplaces: [], marketplaceLoadErrors: [] },
-      rows: [pluginRow()],
-    } as never;
+it("repaints held rows at once across a replacement session and revalidates them", async () => {
+  installWindowApi({ invoke: async () => undefined, on: () => () => {} });
+  let changed: Parameters<typeof subscribePluginManagement>[0] | undefined;
+  vi.mocked(subscribePluginManagement).mockImplementation((listener) => {
+    changed = listener;
+    return () => {};
   });
-  const hook = renderHook(
-    () => ({
-      installed: useInstalledPlugins(context),
-      capabilities: usePluginCapabilities(context),
-    }),
-    { wrapper: wrapper() },
+  let version = 1;
+  vi.mocked(queryPluginManagement).mockImplementation(
+    async () =>
+      ({
+        response: { marketplaces: [], marketplaceLoadErrors: [] },
+        rows: [pluginRow({ nativeId: `v${version}`, stableIdentity: `v${version}` })],
+      }) as never,
   );
-  await waitFor(() => {
-    expect(hook.result.current.capabilities.isError).toBe(true);
-    expect(hook.result.current.installed.data).toHaveLength(1);
+  const Provider = ({ children }: { children: ReactNode }) =>
+    createElement(NodexQueryProvider, null, children);
+  const first = renderHook(() => useInstalledPlugins(context), { wrapper: Provider });
+  await waitFor(() => expect(first.result.current.data?.[0]?.nativeId).toBe("v1"));
+  await waitFor(() => expect(changed).toBeDefined());
+  version = 2;
+  await act(async () => {
+    changed!({ hostId: "local", accountEpoch: 1, kind: "connection" });
+    await Promise.resolve();
   });
-  expect(hook.result.current.installed.isError).toBe(false);
+  expect(first.result.current.data?.[0]?.nativeId).toBe("v1");
+  await waitFor(() => expect(first.result.current.data?.[0]?.nativeId).toBe("v2"));
+});
+it("stands in another Project's directory reply on the same host until its own arrives", async () => {
+  let resolve: (value: unknown) => void = () => {};
+  vi.mocked(queryPluginManagement).mockImplementation(
+    () => new Promise((settle) => (resolve = settle)) as never,
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  clients.push(client);
+  const inventory = (id: string) => ({
+    response: { marketplaces: [], marketplaceLoadErrors: [] },
+    rows: [pluginRow({ nativeId: id, stableIdentity: id })],
+  });
+  client.setQueryData(
+    pluginManagementKeys.resource({ hostId: "remote", projectId: null }, "installed", {}),
+    inventory("remote"),
+  );
+  client.setQueryData(pluginManagementKeys.resource(context, "installed", {}), inventory("home"));
+  const hook = renderHook(() => useInstalledPlugins({ hostId: "local", projectId: "beta" }), {
+    wrapper: ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client }, children),
+  });
+  expect(hook.result.current.isPlaceholderData).toBe(true);
+  expect(hook.result.current.data?.[0]?.nativeId).toBe("home");
+  await act(async () => {
+    resolve(inventory("beta"));
+    await Promise.resolve();
+  });
+  await waitFor(() => expect(hook.result.current.data?.[0]?.nativeId).toBe("beta"));
+  expect(hook.result.current.isPlaceholderData).toBe(false);
 });
 it("debounces new search terms while retaining the last settled rows", async () => {
   vi.mocked(queryPluginManagement).mockImplementation(async (name, input) => {
-    if (name === "context") return scope as never;
     const term = "term" in input ? input.term : "";
     return {
       rows: [pluginRow({ nativeId: term, stableIdentity: term })],
@@ -110,7 +139,7 @@ it("clears account-scoped caches while no Customize hook is mounted", async () =
   const Provider = ({ children }: { children: ReactNode }) =>
     createElement(NodexQueryProvider, null, children);
   const hook = renderHook(() => useQueryClient(), { wrapper: Provider });
-  const key = pluginManagementKeys.resource(scope, "installed");
+  const key = pluginManagementKeys.resource(context, "installed");
   hook.result.current.setQueryData(key, { rows: [pluginRow()] });
   await waitFor(() => expect(changed).toBeDefined());
   await act(async () => {
@@ -120,34 +149,8 @@ it("clears account-scoped caches while no Customize hook is mounted", async () =
   expect(hook.result.current.getQueryData(key)).toBeUndefined();
 });
 
-it("updates the MCP OAuth observation from the scoped subscription after the hook settles", async () => {
-  vi.mocked(queryPluginManagement).mockResolvedValue(scope as never);
-  const hook = renderHook(() => useMcpOauthCompletion(context), { wrapper: wrapper() });
-  await waitFor(() => expect(queryPluginManagement).toHaveBeenCalledWith("context", context));
-  await waitFor(() => expect(subscribePluginManagement).toHaveBeenCalled());
-  const listener = vi.mocked(subscribePluginManagement).mock.calls[0]?.[0];
-  await waitFor(() =>
-    expect(clients.at(-1)?.getQueryData(pluginManagementKeys.context(context))).toEqual(scope),
-  );
-  await act(async () => {
-    listener?.({
-      hostId: "local",
-      hostGeneration: 1,
-      accountEpoch: 1,
-      kind: "mcp",
-      mcpOauthCompletion: { name: "server", threadId: null, success: true },
-    });
-    await Promise.resolve();
-  });
-  await waitFor(() =>
-    expect(hook.result.current.data).toEqual({ name: "server", threadId: null, success: true }),
-  );
-});
-
 it("refreshes detail and app connections on focus after an external browser flow", async () => {
-  vi.mocked(queryPluginManagement).mockImplementation(
-    async (name) => (name === "context" ? scope : {}) as never,
-  );
+  vi.mocked(queryPluginManagement).mockResolvedValue({} as never);
   const hook = renderHook(
     () => ({
       detail: usePluginDetail(
@@ -204,9 +207,7 @@ it("loads the selected app's native tool view through its scoped query", async (
     events: [],
     eventsAvailable: false,
   };
-  vi.mocked(queryPluginManagement).mockImplementation(
-    async (name) => (name === "context" ? scope : view) as never,
-  );
+  vi.mocked(queryPluginManagement).mockResolvedValue(view as never);
   const hook = renderHook(() => usePluginAppTools(context, "connector_test"), {
     wrapper: wrapper(),
   });

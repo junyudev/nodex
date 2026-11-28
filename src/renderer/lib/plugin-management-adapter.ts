@@ -258,12 +258,3 @@ export function subscribePluginManagement(
     listener(args[0] as PluginManagementChanged),
   );
 }
-
-export function subscribePluginProjectChanges(
-  listener: (event: import("../../shared/ipc-api").ProjectsChangeEvent) => void,
-): () => void {
-  if (!window.api) throw new Error("Plugin management requires the Nodex preload bridge");
-  return window.api.on("projects-changed", (...args: unknown[]) =>
-    listener(args[0] as import("../../shared/ipc-api").ProjectsChangeEvent),
-  );
-}
