@@ -191,6 +191,7 @@ import { useAttentionViewTip } from "@/features/tips/attention-view-tip";
 import { TipsNavigationProvider, type TipsNavigation } from "@/features/tips/tips-navigation";
 import type { CustomizeNavigation } from "@/features/plugins/customize-navigation";
 import {
+  buildInstructionsPath,
   buildPluginDirectoryPath,
   buildPluginSettingsPath,
   buildSkillPath,
@@ -5420,6 +5421,9 @@ export function WorkbenchRuntime({
             projects={projects}
             onOpenSession={sessionCommands.openProjectSessionById}
             onOpenAgents={showAgentsTab}
+            onOpenInstructions={
+              isRemoteSpace() ? undefined : () => openPlugins(buildInstructionsPath())
+            }
             onShowPagesInChat={sessionCommands.showPagesInChat}
             onOpenAutomation={
               isRemoteSpace()
@@ -5880,6 +5884,9 @@ export function WorkbenchRuntime({
             projects={projects}
             onOpenSession={sessionCommands.openProjectSessionById}
             onOpenAgents={showAgentsTab}
+            onOpenInstructions={
+              isRemoteSpace() ? undefined : () => openPlugins(buildInstructionsPath())
+            }
             onOpenProject={openProjectInbox}
             onShowPagesInChat={sessionCommands.showPagesInChat}
             onOpenAutomation={
@@ -6963,7 +6970,7 @@ export function WorkbenchRuntime({
                           onSpace={workbenchWindow.selectLibrary}
                           onAutomations={() => openAutomations()}
                           onInsights={openInsights}
-                          onPlugins={() => openPlugins()}
+                          onPlugins={() => openPlugins(buildInstructionsPath())}
                           onPluginsIntent={() => prefetchPluginsRoute(queryClient, activeProjectId)}
                           footer={
                             <WorkbenchRailFoot

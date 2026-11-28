@@ -17,6 +17,7 @@ import {
 } from "./inbox-agent-picker";
 import { InboxSuggestionModePicker } from "./inbox-suggestion-mode-picker";
 import { USE_A_WORKTREE } from "./inbox-chat-location";
+import { useAgentInstructions } from "@/features/instructions/use-agent-instructions";
 
 const SUGGESTION_HINTS = {
   automatic: defineMessage({
@@ -95,12 +96,45 @@ function SwitchRow({
  * opens beside them, change in place without leaving the Inbox; routing preferences and what is
  * set once stay in Settings. Each section reads the same way: its model, then its switches.
  */
+/** The way to the instructions every chat the Inbox starts receives, with how many are on. */
+function InstructionsLink({ onOpen }: { readonly onOpen: () => void }) {
+  const { settings, ready } = useAgentInstructions();
+  const on = settings.instructions.filter(({ enabled }) => enabled).length;
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="cursor-interaction flex items-center justify-between gap-2 border-t-[0.5px] border-token-border px-3 py-2 text-left text-sm text-token-description-foreground hover:bg-token-list-hover-background hover:text-token-foreground"
+    >
+      <FormattedMessage
+        id="inbox.inboxAgentsPopover.instructions"
+        defaultMessage="Agent instructions"
+      />
+      <span className="flex items-center gap-1.5">
+        {ready ? (
+          <span className="tabular-nums">
+            <FormattedMessage
+              id="inbox.inboxAgentsPopover.instructionsOn"
+              defaultMessage="{count, plural, =0 {None on} other {# on}}"
+              values={{ count: on }}
+            />
+          </span>
+        ) : null}
+        <ChevronRightIcon className="icon-xs shrink-0" />
+      </span>
+    </button>
+  );
+}
+
 export function InboxAgentsPopover({
   agents,
   onOpenSettings,
+  onOpenInstructions,
 }: {
   readonly agents: InboxAgents;
   readonly onOpenSettings: () => void;
+  /** Opens Customize → Instructions; absent where this desktop's Agents aren't customized. */
+  readonly onOpenInstructions?: () => void;
 }) {
   const intl = useIntl();
   const [open, setOpen] = useState(false);
@@ -242,6 +276,14 @@ export function InboxAgentsPopover({
             />
             <ChevronRightIcon className="icon-xs shrink-0" />
           </button>
+          {onOpenInstructions ? (
+            <InstructionsLink
+              onOpen={() => {
+                setOpen(false);
+                onOpenInstructions();
+              }}
+            />
+          ) : null}
         </div>
       </NodexPopoverContent>
     </NodexPopover>

@@ -196,8 +196,14 @@ test("installs the official Codex Component on first use and reuses it after res
     await closeWorkbenchSettings(page);
     const pid = harness.application.process().pid;
     const navigation = page.getByRole("navigation", { name: "App navigation" });
-    const openPlugins = () =>
-      navigation.getByRole("button", { name: "Plugins", exact: true }).click();
+    // Customize opens on Instructions; Plugins is its sidebar's third row.
+    const openPlugins = async () => {
+      await navigation.getByRole("button", { name: "Customize", exact: true }).click();
+      await page
+        .getByRole("navigation", { name: "Customize" })
+        .getByRole("button", { name: "Plugins", exact: true })
+        .click();
+    };
     const openNewChat = async () => {
       await navigation.getByRole("button", { name: "Home", exact: true }).click();
       await page.getByRole("button", { name: "New chat", exact: true }).first().click();

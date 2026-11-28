@@ -2,10 +2,13 @@ import { queryOptions, type QueryClient } from "@tanstack/react-query";
 import type { UpdateAgentRuntimeSettingsInput } from "../../shared/agent-runtime-settings";
 import { defineRendererCommand, invokePlainCommand, invokeRendererQuery } from "./renderer-command";
 
+/** Reads the Profile's Agent runtime settings as Main holds them now. */
+export const readAgentRuntimeSettings = () => invokeRendererQuery("settings:agent-runtime:get");
+
 export const agentRuntimeSettingsQueryOptions = () =>
   queryOptions({
     queryKey: ["settings", "agent-runtime"],
-    queryFn: () => invokeRendererQuery("settings:agent-runtime:get"),
+    queryFn: readAgentRuntimeSettings,
   });
 const updateCommand = defineRendererCommand({
   key: "agent_runtime_settings.update",

@@ -99,8 +99,8 @@ of its models are on, as described in [Model policy](model-policy-behavior.md).
 
 Chats owns what chats may do without asking and how they work with the person:
 Permissions (Default permissions, Let subagents delegate, Automatic chats at once),
-Instructions (Your instructions, Open results beside the chat and What Agents receive,
-as described in [Agent Instructions](agent-instructions-behavior.md)) and In a chat
+Instructions (one row that opens Customize → Instructions, described in
+[Agent Instructions](agent-instructions-behavior.md)) and In a chat
 (Command output, Show predictions, the long-prompt send key, Queue follow-ups and
 Writing model). A team Space window shows only In a chat's presentation rows, because
 permissions, instructions and the Agents behind predictions and writing belong to this

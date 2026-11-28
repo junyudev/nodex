@@ -1,6 +1,6 @@
 import { defineMessage, useIntl } from "@/lib/i18n";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { PluginsIcon, SettingsSearchIcon } from "@/components/shared/icons";
+import { InstructionsIcon, PluginsIcon, SettingsSearchIcon } from "@/components/shared/icons";
 import { SkillsGlyphIcon } from "@/components/shared/icons/customize-icons";
 import { NodexButton } from "@/components/ui/button";
 import {
@@ -15,9 +15,15 @@ import {
   type WorkbenchSidebarFrameProps,
 } from "@/components/workbench/workbench-sidebar-frame";
 import { cn } from "@/lib/utils";
+import { InstructionsSidebarSection } from "@/features/instructions/view/instructions-sidebar-section";
 import type { CustomizeNavigation } from "../customize-navigation";
 import { useInstalledPlugins, type PluginRow } from "../plugin-management";
-import { buildPluginDirectoryPath, buildSkillsPath } from "../plugins-routes";
+import {
+  buildInstructionPath,
+  buildInstructionsPath,
+  buildPluginDirectoryPath,
+  buildSkillsPath,
+} from "../plugins-routes";
 import {
   isPluginRowSelected,
   resolveCustomizeSelection,
@@ -227,7 +233,7 @@ function CustomizeSidebarSkeleton() {
   );
 }
 
-/** Customize's sidebar: Plugins, Skills, and every installed plugin. */
+/** Customize's sidebar: Instructions, Skills, Plugins, your instructions and every installed plugin. */
 export function CustomizeSidebar({
   navigation,
   onHoverSurfaceOpenChange,
@@ -319,12 +325,12 @@ export function CustomizeSidebar({
           <div className="flex flex-col gap-px">
             <CustomizeNavRow
               label={intl.formatMessage({
-                id: "plugins.customizeSidebar.plugins",
-                defaultMessage: "Plugins",
+                id: "plugins.customizeSidebar.instructions",
+                defaultMessage: "Instructions",
               })}
-              active={selection.kind === "plugins"}
-              icon={(className) => <PluginsIcon className={className} />}
-              onSelect={() => navigation.onNavigate(buildPluginDirectoryPath())}
+              active={selection.kind === "instructions" && selection.instructionId === null}
+              icon={(className) => <InstructionsIcon className={className} />}
+              onSelect={() => navigation.onNavigate(buildInstructionsPath())}
             />
             <CustomizeNavRow
               label={intl.formatMessage({
@@ -335,7 +341,20 @@ export function CustomizeSidebar({
               icon={(className) => <SkillsGlyphIcon size={16} className={className} />}
               onSelect={() => navigation.onNavigate(buildSkillsPath())}
             />
+            <CustomizeNavRow
+              label={intl.formatMessage({
+                id: "plugins.customizeSidebar.plugins",
+                defaultMessage: "Plugins",
+              })}
+              active={selection.kind === "plugins"}
+              icon={(className) => <PluginsIcon className={className} />}
+              onSelect={() => navigation.onNavigate(buildPluginDirectoryPath())}
+            />
           </div>
+          <InstructionsSidebarSection
+            selectedId={selection.kind === "instructions" ? selection.instructionId : null}
+            onOpen={(instructionId) => navigation.onNavigate(buildInstructionPath(instructionId))}
+          />
           <div className="flex flex-col gap-1">
             <div className="flex min-h-(--height-token-nav-row) items-center justify-between gap-2 ps-2 pe-1.5">
               <div className="min-w-0 flex-1 text-base font-medium text-tertiary">

@@ -8,8 +8,9 @@ directories and configuration remain the authority for skill files and availabil
 
 ## Customize pages
 
-The rail's Plugins entry opens Customize. Its sidebar has a search over installed plugins, the
-Plugins and Skills pages, and the installed plugins, each with a More actions menu (Try now,
+The rail's Customize entry opens on Instructions ([Agent Instructions](agent-instructions-behavior.md)).
+Its sidebar has a search over installed plugins, the Instructions, Skills and Plugins pages, the
+person's instructions, and the installed plugins, each with a More actions menu (Try now,
 Manage, Update from folder for a plugin added from a folder, Uninstall). The gear on every Customize page opens Settings › Plugins.
 
 - **Plugin page.** Any plugin row opens it. The titlebar breadcrumb reads Plugins, then the
