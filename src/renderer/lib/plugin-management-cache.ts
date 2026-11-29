@@ -83,6 +83,7 @@ const patchSkillData = (value: unknown, selector: SkillEnabledSelector): unknown
     return matches ? { ...node, enabled: selector.enabled } : node;
   });
 const resourcesForChange = (kind: PluginManagementChanged["kind"]): readonly string[] | null => {
+  if (kind === "develop-reviews") return ["develop-reviews"];
   if (kind === "hooks") return ["hooks", "plugin-hooks", "read"];
   if (kind === "skills")
     return ["skills", "recommended-skills", "skill-contents", "read", "creation-capabilities"];
@@ -112,7 +113,7 @@ export async function invalidatePluginManagement(
 ): Promise<void> {
   const resources = resourcesForChange(kind);
   const composer =
-    kind === "mcp" || kind === "hooks"
+    kind === "mcp" || kind === "hooks" || kind === "develop-reviews"
       ? []
       : [queryKeys.codexComposerPlugins.all(), queryKeys.codexComposerSkills.all()];
   await Promise.all([
@@ -126,7 +127,7 @@ export async function invalidatePluginManagement(
     ...composer.map((queryKey) =>
       client.invalidateQueries({ queryKey, predicate: isHostComposerQuery(hostId) }),
     ),
-    ...(kind === "skills" || kind === "hooks"
+    ...(kind === "skills" || kind === "hooks" || kind === "develop-reviews"
       ? []
       : [
           client.invalidateQueries({ queryKey: queryKeys.mcp.apps() }),
@@ -377,7 +378,7 @@ export async function runPluginMutation<K extends PluginMutationName>(
     await invalidatePluginManagement(client, context.hostId, changeForCommand(name));
     return failure(
       "mutation_outcome_unknown",
-      "The plugin operation could not be confirmed. Refresh before trying again.",
+      "The Mod operation could not be confirmed. Refresh before trying again.",
     );
   }
 }

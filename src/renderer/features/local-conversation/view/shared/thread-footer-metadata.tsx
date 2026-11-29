@@ -147,9 +147,9 @@ function SkillDetails({
           const source = app
             ? `${intl.formatMessage({ id: "conversation.threadFooterMetadata.app", defaultMessage: "App" })} · ${app.name}`
             : plugin
-              ? `${intl.formatMessage({ id: "conversation.threadFooterMetadata.plugin", defaultMessage: "Plugin" })} · ${plugin.displayName}`
+              ? `${intl.formatMessage({ id: "conversation.threadFooterMetadata.plugin", defaultMessage: "Mod" })} · ${plugin.displayName}`
               : skill.pluginId
-                ? `${intl.formatMessage({ id: "conversation.threadFooterMetadata.plugin", defaultMessage: "Plugin" })} · ${skill.pluginId}`
+                ? `${intl.formatMessage({ id: "conversation.threadFooterMetadata.plugin", defaultMessage: "Mod" })} · ${skill.pluginId}`
                 : known?.scope === "repo"
                   ? intl.formatMessage({
                       id: "conversation.threadFooterMetadata.project",

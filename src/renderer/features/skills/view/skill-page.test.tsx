@@ -98,7 +98,7 @@ test("offers to duplicate a read-only plugin skill into a personal folder", asyn
   io.transfer.mockResolvedValue({ status: "ok", value: { skillId: "personal-copy" } });
   const { onOpenSkill } = show();
   expect(screen.getByRole("heading", { name: "inspect" })).toBeTruthy();
-  expect(screen.getByText(/belongs to a plugin/u)).toBeTruthy();
+  expect(screen.getByText(/belongs to a Mod/u)).toBeTruthy();
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Duplicate to edit" }));
   });

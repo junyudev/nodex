@@ -1,4 +1,5 @@
 import { useIntl } from "@/lib/i18n";
+import { modSourceFolder } from "../model/plugin-labels";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import starterPromptsBackdropUrl from "@/assets/plugins/starter-prompts-backdrop.png";
@@ -134,7 +135,7 @@ function SectionSkeleton({ announce = false }: { readonly announce?: boolean }) 
         <span className="sr-only">
           {intl.formatMessage({
             id: "plugins.pluginDetailPage.loading",
-            defaultMessage: "Loading plugin details…",
+            defaultMessage: "Loading Mod details…",
           })}
         </span>
       ) : null}
@@ -216,7 +217,7 @@ function PluginDetailReady({
         )
       : intl.formatMessage({
           id: "plugins.pluginDetailPage.unavailableHint",
-          defaultMessage: "This plugin isn't available to install for your account or device",
+          defaultMessage: "This Mod isn't available to install for your account or device",
         });
   const logo = pluginLogoSource(row);
 
@@ -258,11 +259,13 @@ function PluginDetailReady({
               onTryNow: () => actions.tryNow(row),
               onUninstall: () => void actions.uninstall(row),
               onManage: () => navigation.onOpenSettings(selectorToRouteTarget(row)),
-              onUpdateFromFolder: () => void actions.updateFromFolder(row),
+              onUpdate: () => actions.update(row),
+              onKeep: () => actions.keep(row),
               onRevealFolder: () => {
-                if (row.localFolder == null) return;
+                const folder = modSourceFolder(row);
+                if (folder == null) return;
                 void fileReferences.open(
-                  { path: row.localFolder },
+                  { path: folder },
                   { external: true, opener: "fileManager" },
                 );
               },
@@ -350,7 +353,7 @@ export function PluginDetailPage({
   const title =
     (detail.data == null ? null : pluginDisplayName(detail.data.row)) ??
     pluginTitleHint(target.pluginId) ??
-    intl.formatMessage({ id: "plugins.pluginDetailPage.plugin", defaultMessage: "Plugin" });
+    intl.formatMessage({ id: "plugins.pluginDetailPage.plugin", defaultMessage: "Mod" });
   const { onTitleChange } = host;
   useEffect(() => {
     onTitleChange(title);
@@ -377,7 +380,7 @@ export function PluginDetailPage({
       <PluginDetailEmptyState
         title={intl.formatMessage({
           id: "plugins.pluginDetailPage.loadFailed",
-          defaultMessage: "Failed to load plugin",
+          defaultMessage: "Failed to load Mod",
         })}
         description={detail.error.message}
       />

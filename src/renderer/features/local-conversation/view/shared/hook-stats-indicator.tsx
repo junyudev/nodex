@@ -15,7 +15,7 @@ const sources = {
     id: "conversation.hookStatsIndicator.project",
     defaultMessage: "Project",
   }),
-  plugin: defineMessage({ id: "conversation.hookStatsIndicator.plugin", defaultMessage: "Plugin" }),
+  plugin: defineMessage({ id: "conversation.hookStatsIndicator.plugin", defaultMessage: "Mod" }),
   sessionFlags: defineMessage({
     id: "conversation.hookStatsIndicator.session",
     defaultMessage: "Session",

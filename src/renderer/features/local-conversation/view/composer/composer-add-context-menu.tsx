@@ -747,7 +747,7 @@ const ComposerAddContextRootMenuContent = forwardRef<
       toast.danger(
         getIntl().formatMessage({
           id: "conversation.composerAddContextMenu.activatePluginFailed",
-          defaultMessage: "Could not activate plugin",
+          defaultMessage: "Could not activate Mod",
         }),
         {
           description:

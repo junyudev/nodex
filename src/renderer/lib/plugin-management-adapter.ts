@@ -39,6 +39,27 @@ const updateFromFolderCommand = defineRendererCommand({
   owner: "PluginManager",
   protocol: { kind: "returned_value" },
 });
+const updateModCommand = defineRendererCommand({
+  key: "plugins.update",
+  channel: "codex:plugins:update",
+  authority: "main",
+  owner: "PluginManager",
+  protocol: { kind: "returned_value" },
+});
+const answerDevelopCommand = defineRendererCommand({
+  key: "plugins.develop-answer",
+  channel: "codex:plugins:develop-answer",
+  authority: "main",
+  owner: "PluginManager",
+  protocol: { kind: "returned_value" },
+});
+const prepareGitCommand = defineRendererCommand({
+  key: "plugins.git-prepare",
+  channel: "codex:plugins:git-prepare",
+  authority: "main",
+  owner: "PluginManager",
+  protocol: { kind: "returned_value" },
+});
 const setProjectScopeCommand = defineRendererCommand({
   key: "plugins.set-project-scope",
   channel: "codex:plugins:set-project-scope",
@@ -229,6 +250,9 @@ const commands: PluginCommandHandlers = {
   uninstall: (input) => invokePlainCommand(uninstallCommand, input),
   "set-enabled": (input) => invokePlainCommand(setEnabledCommand, input),
   "skill-enabled": (input) => invokePlainCommand(skillEnabledCommand, input),
+  "git-prepare": (input) => invokePlainCommand(prepareGitCommand, input),
+  "develop-answer": (input) => invokePlainCommand(answerDevelopCommand, input),
+  update: (input) => invokePlainCommand(updateModCommand, input),
   "folder-pick": (input) => invokePlainCommand(pickFolderCommand, input),
   "folder-prepare": (input) => invokePlainCommand(prepareFolderCommand, input),
   "folder-install": (input) => invokePlainCommand(installFolderCommand, input),

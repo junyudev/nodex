@@ -283,7 +283,7 @@ export function PluginLegalNotice({ view }: { readonly view: PluginDetailView })
             {intl.formatMessage({
               id: "plugins.pluginInformation.privacyMultipleApps",
               defaultMessage:
-                "This plugin may contain one or more apps, as listed above. When connected to an app, ChatGPT may share relevant chats and memories with the app to help provide context for your requests. An app’s use of this data is subject to their terms and privacy policy, which can be found on the app’s page.",
+                "This Mod may contain one or more apps, as listed above. When connected to an app, ChatGPT may share relevant chats and memories with the app to help provide context for your requests. An app’s use of this data is subject to their terms and privacy policy, which can be found on the app’s page.",
             })}{" "}
           </>
         )}
@@ -294,7 +294,7 @@ export function PluginLegalNotice({ view }: { readonly view: PluginDetailView })
           {intl.formatMessage({
             id: "plugins.pluginInformation.privacyGoogleApps",
             defaultMessage:
-              "Note on Google apps: This plugin may contain one or more Google apps, as listed above. Any data synced from these apps may be used to provide you with relevant and personalized information. We do not train generalized models on this data or derivations of it, except those submitted in feedback or included in ChatGPT’s response. You can delete your conversations, which will also delete any app data used in those conversations.",
+              "Note on Google apps: This Mod may contain one or more Google apps, as listed above. Any data synced from these apps may be used to provide you with relevant and personalized information. We do not train generalized models on this data or derivations of it, except those submitted in feedback or included in ChatGPT’s response. You can delete your conversations, which will also delete any app data used in those conversations.",
           })}{" "}
           <LegalLink href={GOOGLE_APPS_URL}>
             {intl.formatMessage({

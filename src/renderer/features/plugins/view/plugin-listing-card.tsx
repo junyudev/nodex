@@ -63,7 +63,7 @@ function AvailabilityIndicator({ row }: { readonly row: PluginRow }) {
       <NodexTooltip
         tooltipContent={intl.formatMessage({
           id: "plugins.pluginListingCard.unavailableHint",
-          defaultMessage: "This plugin isn't available to install for your account or device",
+          defaultMessage: "This Mod isn't available to install for your account or device",
         })}
         side="top"
       >
