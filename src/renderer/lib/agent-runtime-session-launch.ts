@@ -1,7 +1,6 @@
 import { firstMessageChatTitle } from "../../shared/session-title";
 import type { AgentRuntimeLaunchResult, AgentRuntimeLaunch } from "../../shared/agent-runtime-api";
 import type { CodexPromptInput } from "../../shared/types";
-import type { AgentBackendBinding } from "../../shared/agent-backend";
 import { createUuidV7 } from "../../shared/uuid-v7";
 import { readPastedTextAttachment } from "./api";
 import { workspaceSessionCommands } from "./workspace-catalog-commands";
@@ -35,7 +34,6 @@ export async function launchAgentRuntimeSession(
     /** No picker shows these launches, so they never count as attended. */
     readonly newChatDefaults?: Omit<AgentRuntimeNewChatDefaults, "attended">;
     readonly modelSelection?: AgentRuntimeLaunch["modelSelection"];
-    readonly onSelectionResolved?: (kind: AgentBackendBinding["driver"]) => void;
     readonly interactionMode?: AgentRuntimeLaunch["interactionMode"];
     readonly runInTarget?: AgentRuntimeLaunch["runInTarget"];
     readonly runInEnvironmentPath?: AgentRuntimeLaunch["runInEnvironmentPath"];
@@ -55,7 +53,6 @@ export async function launchAgentRuntimeSession(
     input.modelSelection ?? defaultAgentRuntimeModelSelection(providers, input.newChatDefaults),
   );
   const kind = provider.driver;
-  input.onSelectionResolved?.(kind);
   const prepared = await prepareAgentRuntimeMessage(
     {
       model,

@@ -120,6 +120,10 @@ import { useWorkbenchWindowOwner } from "@/lib/use-workbench-window-state";
 import { toastFailure } from "@/lib/failure-toast";
 import { readableIpcError } from "@/lib/ipc-error-message";
 import {
+  outgoingMessageOwner,
+  type OutgoingFollowUpIntent,
+} from "@/features/conversation-launch/outgoing-message-owner";
+import {
   NodexDialog,
   NodexDialogAction,
   NodexDialogBody,
@@ -131,6 +135,7 @@ import {
   NodexDialogTitle,
 } from "@/components/ui/dialog";
 import type {
+  ComposerSendGate,
   ThreadComposerShellBackgroundAgentRowModel,
   ThreadFooterModel,
   ThreadStageActions,
@@ -1038,8 +1043,8 @@ function PlanModeTooltipContent() {
 }
 
 /**
- * A first message can fail after the person moved on. Its toast then leads back to the chat that
- * holds the draft; a Project Agent Dock draft has no chat of its own to return to.
+ * A message can fail after the person moved on. Its toast then leads back to the chat that holds
+ * it, as a draft or marked Not sent; a Project Agent Dock draft has no chat of its own to return to.
  */
 function reopenWhenLeft(
   router: NodexReferenceRouter | null,
@@ -1059,6 +1064,42 @@ function reopenWhenLeft(
         { source: { surface: "workbench" }, gesture: { kind: "activate" } },
       ),
   };
+}
+
+/**
+ * Resolves once the chat's send gate lifts, for a message sent while it waits. A gate that
+ * turns into one that refuses rejects with its reason. A composer that closes lets the
+ * message go, since delivery never depended on what it showed.
+ */
+function useSendGateLifted(sendGate: ComposerSendGate | null): () => Promise<void> {
+  const gateRef = useRef(sendGate);
+  const waitersRef = useRef(
+    new Set<{ readonly resolve: () => void; readonly reject: (reason: Error) => void }>(),
+  );
+  useEffect(() => {
+    gateRef.current = sendGate;
+    if (sendGate?.waits) return;
+    for (const waiter of waitersRef.current)
+      if (sendGate === null) waiter.resolve();
+      else waiter.reject(new Error(sendGate.unsentReason));
+    waitersRef.current.clear();
+  }, [sendGate]);
+  useEffect(() => {
+    const waiters = waitersRef.current;
+    return () => {
+      for (const waiter of waiters) waiter.resolve();
+      waiters.clear();
+    };
+  }, []);
+  return useCallback(
+    () =>
+      gateRef.current === null
+        ? Promise.resolve()
+        : new Promise<void>((resolve, reject) => {
+            waitersRef.current.add({ resolve, reject });
+          }),
+    [],
+  );
 }
 
 /**
@@ -1682,7 +1723,8 @@ function HydratedThreadComposer({
   );
   // The chat's own condition, such as a cleaned-up worktree, comes before paused work.
   const sendGate = model.sendGate ?? null;
-  const sendHeld = sendGate !== null || executionHold.held;
+  const sendHeld = (sendGate !== null && !sendGate.waits) || executionHold.held;
+  const whenSendable = useSendGateLifted(sendGate);
   const { floating: isFloatingComposer, visible: composerVisible } =
     useRightPanelComposerPresentation();
   const composerHandle = useScopeHandle(ComposerScope);
@@ -1766,6 +1808,8 @@ function HydratedThreadComposer({
   const pastedTextOperationGenerationRef = useRef(new Map<string, number>());
   const pastedTextOperationCounterRef = useRef(0);
   const composerMountedRef = useRef(true);
+  /** Whether the person has written a newer draft since their last message left the composer. */
+  const hasDraftContentRef = useRef(false);
   const ordinaryFileUploadsRef = useRef({ pending: 0, error: null as string | null });
   const [resumeAttemptGate] = useState(createInterruptedTurnResumeGate);
   const commandKeymapQuery = useCommandKeymapState();
@@ -2631,7 +2675,7 @@ function HydratedThreadComposer({
     },
     pageReferences: readonly PageReference[],
   ): Promise<boolean> => {
-    if (sendGate) {
+    if (sendGate && !sendGate.waits) {
       toastUnsentMessage(sendGate.unsentReason);
       return false;
     }
@@ -2882,6 +2926,169 @@ function HydratedThreadComposer({
     }
 
     const isSourceCurrent = workbenchOwner.holdPlace();
+    // A message to a chat that exists leaves the composer at once: one that starts a reply
+    // stands in the transcript, a follow-up beside the composer, in the person's own words while
+    // it is delivered. A failed delivery hands it back.
+    // A message sent while approvals wait answers them inside the running reply instead.
+    const instantChat =
+      model.conversation && !preserveDraft && !isImageEditFollowUp ? model.conversation : null;
+    const runningReply = model.isThreadRunning && approvals.pending.length === 0;
+    const instantFollowUp: OutgoingFollowUpIntent | null =
+      !instantChat ||
+      !runningReply ||
+      !actions.followUpsKeepIdentity ||
+      (queuedFollowUpEdit && actions.onReplaceQueuedFollowUp) ||
+      (input.submitAction !== "queue" && input.submitAction !== "steer")
+        ? null
+        : // A reply that has not started yet takes a steer after its message, as a queued one.
+          input.submitAction === "steer" && model.activeTurn?.turnId
+          ? "steer"
+          : "queue";
+    if (instantChat && (!model.isThreadRunning || instantFollowUp)) {
+      const threadId = instantChat.threadId;
+      const chatKey = model.composerChatKey;
+      const chatSessionId =
+        chatKey?.kind === "session" || chatKey?.kind === "session-thread"
+          ? chatKey.sessionId
+          : null;
+      const outgoing = outgoingMessageOwner.begin({
+        originProjectId: model.projectId,
+        originSessionId: chatSessionId ?? threadId,
+        threadId,
+        ...(instantFollowUp ? { followUp: instantFollowUp } : {}),
+        prompt: nextPrompt,
+        promptInput,
+      });
+      const submissionIdentity = {
+        clientUserMessageId: outgoing.clientUserMessageId,
+        startedAtMs: outgoing.acceptedAt,
+      };
+      const handedBack = {
+        prompt: input.prompt,
+        attachments: effectiveAttachmentState,
+        imageEditDraft,
+        goalModeActive,
+        pageReferences,
+      };
+      const queuedFollowUpResolution =
+        !instantFollowUp &&
+        input.pausedQueueResolution &&
+        model.composerShell.hasInterruptedQueuedFollowUps === true &&
+        actions.onResolveQueuedFollowUpsAfterFreshStart
+          ? {
+              resolution: input.pausedQueueResolution,
+              ledgerRevision: model.composerShell.queuedFollowUpLedgerRevision ?? 0,
+              resolve: actions.onResolveQueuedFollowUpsAfterFreshStart,
+            }
+          : null;
+      const expectedTurnId = model.activeTurn?.turnId;
+      const submittedPresentation = instantFollowUp
+        ? undefined
+        : actions.onCaptureSubmissionPresentation?.();
+      const predictionSubmission = instantFollowUp ? null : composerPrediction.beforeSubmit();
+      // A model chosen just before sending is saved first, and a chat still reconnecting
+      // connects first; either failing is the send's.
+      const ready = Promise.all([intelligenceController.flush(), whenSendable()]).then(() => {});
+      ready.catch(() => {});
+      const delivered = submitContext(async (mcpAppModelContextAttachments) => {
+        const effectivePromptInput = withComposerModelContext(
+          promptInput,
+          nextPrompt,
+          mcpAppModelContextAttachments,
+        );
+        if (!instantFollowUp) {
+          await actions.onSendPrompt(nextPrompt, {
+            submittedPresentation,
+            submissionIdentity,
+            collaborationMode: model.selectedCollaborationMode,
+            promptInput: effectivePromptInput,
+            ready,
+            ...intelligenceController.turnOverrides,
+          });
+          return;
+        }
+        await ready;
+        if (
+          instantFollowUp === "steer" &&
+          expectedTurnId &&
+          !effectivePromptInput?.mcpAppModelContextAttachments?.length
+        ) {
+          await actions.onSteerPrompt({
+            expectedTurnId,
+            prompt: nextPrompt,
+            promptInput: effectivePromptInput,
+            collaborationMode: model.selectedCollaborationMode,
+            submissionIdentity,
+          });
+          return;
+        }
+        await actions.onEnqueueQueuedFollowUp(threadId, nextPrompt, {
+          collaborationMode: model.selectedCollaborationMode,
+          promptInput: effectivePromptInput,
+          submissionIdentity,
+        });
+      });
+      completeSuccessfulSubmission(nextPrompt);
+      void delivered.then(
+        async () => {
+          if (predictionSubmission !== null)
+            composerPrediction.recordSubmitted(predictionSubmission, nextPrompt);
+          if (queuedFollowUpResolution) {
+            await queuedFollowUpResolution
+              .resolve(
+                threadId,
+                queuedFollowUpResolution.ledgerRevision,
+                queuedFollowUpResolution.resolution,
+              )
+              .catch(() => {
+                toast.danger(
+                  intl.formatMessage({
+                    id: "conversation.localConversationThreadComposer.updatePausedQueueFailed",
+                    defaultMessage:
+                      "The message was sent, but the paused queue could not be updated",
+                  }),
+                  { id: "queued-follow-up-fresh-start-resolution-failed" },
+                );
+              });
+          }
+          await finalizeEditedQueuedFollowUp();
+          await cleanupSubmittedPastedTextAttachments(submittedPastedTextFiles);
+        },
+        (error: unknown) => {
+          // Back into an empty composer it goes; a newer draft keeps its place, and the
+          // message stays where it was shown, marked Not sent.
+          if (composerMountedRef.current && !hasDraftContentRef.current) {
+            outgoingMessageOwner.complete(outgoing.launchId);
+            restoreAdmittedSubmission(handedBack);
+            for (const reference of handedBack.pageReferences)
+              pageContext.include(reference.pageId);
+          } else {
+            outgoingMessageOwner.fail(outgoing.launchId, {
+              message: readableIpcError(
+                error,
+                intl.formatMessage({
+                  id: "conversation.localConversationThreadComposer.messageNotSent",
+                  defaultMessage: "Message not sent",
+                }),
+              ),
+              stage: "startingTurn",
+            });
+          }
+          toastUnsentMessage(
+            error,
+            reopenWhenLeft(referenceRouter, { sessionId: chatSessionId }, isSourceCurrent),
+          );
+        },
+      );
+      return true;
+    }
+
+    // Only a message that can stand in the chat waits for it to connect.
+    if (sendGate) {
+      toastUnsentMessage(sendGate.unsentReason);
+      return false;
+    }
+
     const firstSendFocus =
       model.conversation === null && !preserveDraft
         ? captureComposerFocus(promptEditorRef.current?.getElement())
@@ -2938,6 +3145,7 @@ function HydratedThreadComposer({
               });
               if (!preserveDraft) clearAdmittedSubmission();
               completedFirstSubmission = true;
+              setBusyAction("launch");
               await startCompletion;
               if (!preserveDraft)
                 clearBrowserAnnotationAttachments(
@@ -3013,14 +3221,14 @@ function HydratedThreadComposer({
                 return;
               }
               const expectedTurnId = model.activeTurn?.turnId;
-              if (!expectedTurnId)
-                throw new Error(
-                  intl.formatMessage({
-                    id: "conversation.localConversationThreadComposer.waitOrQueue",
-                    defaultMessage:
-                      "Nodex is already running. Wait for the active turn to load or queue the follow-up instead.",
-                  }),
-                );
+              // A reply that has not started yet takes the follow-up after its message.
+              if (!expectedTurnId) {
+                await actions.onEnqueueQueuedFollowUp(threadId, nextPrompt, {
+                  collaborationMode: model.selectedCollaborationMode,
+                  promptInput: effectivePromptInput,
+                });
+                return;
+              }
               await actions.onSteerPrompt({
                 expectedTurnId,
                 prompt: nextPrompt,
@@ -4059,6 +4267,20 @@ function HydratedThreadComposer({
   };
 
   const hasDraftContent = prompt.trim().length > 0 || hasSubmittableAttachments || goalModeActive;
+  useLayoutEffect(() => {
+    hasDraftContentRef.current = hasDraftContent;
+  }, [hasDraftContent]);
+  // Writing to an idle chat starts its Agent, so the message finds it ready.
+  const prewarm = actions.onPrewarm;
+  const canPrewarm =
+    hasDraftContent &&
+    model.conversation !== null &&
+    !model.isThreadRunning &&
+    sendGate === null &&
+    !executionHold.held;
+  useEffect(() => {
+    if (canPrewarm) prewarm?.();
+  }, [canPrewarm, prewarm]);
   const hasComposerContent = prompt.trim().length > 0 || hasAttachments || goalModeActive;
   const hasFooterGoalChip =
     goalModeActive || Boolean(model.conversation?.threadGoal && actions.onClearThreadGoal);

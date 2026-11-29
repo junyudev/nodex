@@ -6,7 +6,6 @@ import type {
   CodexConversationSnapshot,
   CodexConversationServerRequest,
   CodexConversationTurn,
-  CodexPendingSteer,
   CodexQueuedFollowUp,
   CodexQueuedFollowUpProjection,
   CodexThreadActiveFlag,
@@ -17,8 +16,9 @@ import type {
   ThreadComposerShellPendingRequestModel,
   ThreadComposerShellBackgroundAgentRowModel,
 } from "../thread-stage-types";
+import type { OutgoingMessage } from "../../conversation-launch/outgoing-message-owner";
 import {
-  buildComposerPendingSteerRows,
+  buildComposerOutgoingFollowUpRows,
   buildComposerQueuedFollowUpRows,
 } from "./build-composer-follow-up-lane-model";
 import {
@@ -33,7 +33,8 @@ interface ExplicitBuildComposerShellModelInput {
   turns: CodexConversationTurn[];
   requests: CodexConversationServerRequest[];
   canonicalRequests?: CodexCanonicalServerRequest[];
-  pendingSteers: CodexPendingSteer[];
+  /** Follow-ups the person sent that the chat has not shown yet. */
+  outgoingFollowUps?: readonly OutgoingMessage[];
   queuedFollowUps: CodexQueuedFollowUp[];
   queuedFollowUpProjection?: CodexQueuedFollowUpProjection;
   childMemberships: CodexConversationChildMembership[];
@@ -66,7 +67,6 @@ function normalizeBuildComposerShellModelInput(
       turns: input.conversation.turns,
       requests: input.conversation.requests,
       canonicalRequests: input.conversation.canonicalRequests,
-      pendingSteers: input.conversation.pendingSteers,
       queuedFollowUps: [...input.conversation.queuedFollowUps.entries],
       queuedFollowUpProjection: input.conversation.queuedFollowUps,
       childMemberships: input.childMemberships ?? [],
@@ -152,7 +152,7 @@ export function buildComposerShellModel(
     return {
       activeRequest: null,
       backgroundRequest: null,
-      pendingSteerRows: [],
+      outgoingFollowUpRows: [],
       queuedFollowUpRows: [],
       backgroundAgentRows: [],
       showRequestCards: false,
@@ -197,7 +197,10 @@ export function buildComposerShellModel(
         }
       : null,
     backgroundRequest,
-    pendingSteerRows: buildComposerPendingSteerRows(normalized.pendingSteers),
+    outgoingFollowUpRows: buildComposerOutgoingFollowUpRows(
+      normalized.outgoingFollowUps ?? [],
+      intl,
+    ),
     queuedFollowUpRows: buildComposerQueuedFollowUpRows(queuedFollowUpProjection, intl),
     queuedFollowUpStatus: queuedFollowUpProjection.status,
     queuedFollowUpLedgerRevision: queuedFollowUpProjection.ledgerRevision,

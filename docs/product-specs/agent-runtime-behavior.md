@@ -406,6 +406,20 @@ input, independently of who most recently spoke in the chat. Live responses that
 requester. If skipping a question submits other answers or clears an existing answer, the
 resulting answer batch follows the same admission rule.
 
+Sending never waits on the computer. A message the person sends leaves the composer at once,
+with its focus kept, and stands where it will live, in the person's own words, until the chat's own
+row for the same message appears: a message that starts a reply ends the transcript with its turn
+already thinking, and a queued or steering follow-up waits muted beside the composer until the
+chat's queue or reply holds it. A follow-up shows early only where the chat admits it under the
+composer's identity for it. A chat delivers the person's messages, follow-ups and Stop in the
+order made: a follow-up sent while the reply is still starting queues behind it, and Stop
+applies to what was sent before it. A message waits looking sent; when its Agent has not taken it
+1.5 seconds after sending, its turn's thinking line reads `Starting <Agent>…` until the Agent does.
+A message that cannot be delivered goes back into an empty composer with `Message not sent` and
+the reason; when the person has written a newer draft meanwhile, the draft keeps its place and the
+message stays where it was shown, marked `Not sent`. A new chat's first message leaves the
+composer the same way; sending another stays unavailable, without a spinner, until the chat exists.
+
 Launch returns execution identity without transcript bodies. Controls acquire only
 execution metadata and observe control events. Activating a transcript reader opens
 one bounded history page and publishes canonical items into the keyed
@@ -836,8 +850,9 @@ with the reason. The same notice names the condition and its fix, before any oth
 - a chat another app is writing to: `This chat is open in another app` with `Retry`;
 - a chat that could not connect: `Couldn’t connect to this chat` with the reason and `Retry`.
 
-Reconnecting holds sending without a notice, since it usually ends before a message is
-written; after three seconds the composer says `Reconnecting to this chat…`. A failed
+Reconnecting does not hold sending: a message sent while the chat reconnects leaves the
+composer as usual and goes once the chat connects, or comes back with the reason if the
+connection fails. After three seconds the composer says `Reconnecting to this chat…`. A failed
 connection is tried again each time the chat is shown and when the app reconnects, never in
 a loop while the chat stays open. An empty transcript that already says the chat could not
 be restored carries the failure and its `Retry` itself.
@@ -1382,8 +1397,9 @@ any process after eight hours of inactivity. Active Turns and native background 
 keep their process outside the idle budget. Silent background work still has a
 bounded pin. The process and its MCP resources are released together.
 
-Desktop can request prewarm for an existing local Session with a resumable Claude
-Code or Codex Thread. The request may include the Composer's next model and Plan
+When the person starts writing to an idle chat, the Composer asks for its Agent ahead of
+the message, at most every 30 seconds per chat. Desktop can request prewarm for an existing
+local Session with a resumable Claude Code or Codex Thread. The request may include the Composer's next model and Plan
 choice. Concurrent requests for a Thread share one attempt. An already warm process
 is reused where its launch configuration still matches. Prewarm prepares the
 process without sending a message, creating a Run, recording transcript items, or

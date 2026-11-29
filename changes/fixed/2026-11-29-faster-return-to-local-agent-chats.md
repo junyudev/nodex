@@ -1,1 +1,1 @@
-Replies in recently used local Agent chats can start sooner after you return to them. Nodex keeps a small pool of Agents ready between messages.
+A chat you come back to no longer makes you wait several seconds for its Agent to start. Nodex keeps the Agents of your recent chats ready between messages and starts a chat's Agent as soon as you begin typing to it.

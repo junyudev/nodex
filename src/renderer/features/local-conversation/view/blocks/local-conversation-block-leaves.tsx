@@ -1146,15 +1146,14 @@ export function UserMessageBubble({
   const userActions = block.userMessageActions;
   const canEdit = userActions?.canEdit ?? false;
   const isNotSent = block.entry.deliveryStatus === "not-sent";
+  // A message on its way looks sent; its turn's thinking line says when its Agent is starting.
   const deliveryLabel =
     block.entry.deliveryStatus === "unknown"
       ? intl.formatMessage({
           id: "conversation.blockLeaves.deliveryUnconfirmed",
           defaultMessage: "Delivery unconfirmed",
         })
-      : block.entry.deliveryStatus === "pending"
-        ? intl.formatMessage({ id: "conversation.blockLeaves.sending", defaultMessage: "Sending" })
-        : null;
+      : null;
   // Launch failures never ran a submit hook and must not point users at hook settings.
   const isHookBlocked = isNotSent && block.entry.status !== "failed";
   const isGoalMessage = block.entry.goal === true;

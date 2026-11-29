@@ -26,6 +26,7 @@ import {
   publishBrowserImageAttachment,
 } from "@/features/browser-sidebar/browser-image-attachments";
 import { NodexModalHost } from "@/lib/modal-registry";
+import { outgoingMessageOwner } from "@/features/conversation-launch/outgoing-message-owner";
 import type { ThreadGoal } from "@nodex/codex-app-server-protocol/v2";
 import type {
   ThreadComposerShellBackgroundAgentRowModel,
@@ -370,7 +371,7 @@ function buildModel(overrides?: Partial<ThreadFooterModel>): ThreadFooterModel {
     composerShell: {
       activeRequest: null,
       backgroundRequest: null,
-      pendingSteerRows: [],
+      outgoingFollowUpRows: [],
       queuedFollowUpRows: [],
       backgroundAgentRows: [],
       showRequestCards: false,
@@ -2480,6 +2481,48 @@ describe("ThreadComposer speed menu", () => {
     });
     await waitFor(() => expect(resolutions).toEqual([{ revision: 9, resolution: "resume" }]));
   });
+});
+
+test("a message leaves the composer before its chat confirms it and comes back if it cannot be sent", async () => {
+  resetStorage();
+  let failDelivery!: (error: Error) => void;
+  const send = vi.fn<ThreadStageActions["onSendPrompt"]>().mockImplementationOnce(
+    () =>
+      new Promise<void>((_, reject) => {
+        failDelivery = reject;
+      }),
+  );
+  const view = await renderComposer(
+    { composerIntent: { prompt: "Ship the release", focusNonce: 4401 } },
+    { onSendPrompt: send },
+  );
+  await waitFor(() => expect(readComposerText(view)).toBe("Ship the release"));
+  await submitCurrentComposerDraft(view);
+
+  // Delivery is still on its way: the draft is gone and the message stands in the chat.
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  expect(readComposerText(view)).toBe("");
+  const identity = send.mock.calls[0]?.[1]?.submissionIdentity;
+  expect(outgoingMessageOwner.getSnapshot().submissions).toContainEqual(
+    expect.objectContaining({
+      clientUserMessageId: identity?.clientUserMessageId,
+      threadId: "thread_1",
+      followUp: null,
+      prompt: "Ship the release",
+    }),
+  );
+
+  await act(async () => {
+    failDelivery(new Error("The Agent is unavailable"));
+    await Promise.resolve();
+  });
+  await waitFor(() => expect(readComposerText(view)).toBe("Ship the release"));
+  expect(failureToasts()).toContain("Message not sent: The Agent is unavailable");
+  expect(
+    outgoingMessageOwner
+      .getSnapshot()
+      .submissions.some((entry) => entry.clientUserMessageId === identity?.clientUserMessageId),
+  ).toBe(false);
 });
 
 test("selected text can send without prose and remains intact after a rejected send", async () => {

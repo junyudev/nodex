@@ -41,7 +41,6 @@ import {
   EditIcon,
   QueueFailureIcon,
   QueuePauseIcon,
-  QueuePendingInfoIcon,
   QueueSteerIcon,
   QueuedFollowUpIcon,
   SidePanelSideChatIcon,
@@ -62,8 +61,9 @@ import {
 import { NodexTooltip } from "@/components/ui/tooltip";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
+import { outgoingMessageOwner } from "@/features/conversation-launch/outgoing-message-owner";
 import type {
-  ThreadComposerShellPendingSteerRowModel,
+  ThreadComposerShellOutgoingFollowUpRowModel,
   ThreadComposerShellQueuedFollowUpRowModel,
   ThreadFooterModel,
   ThreadStageActions,
@@ -216,27 +216,6 @@ const restrictToScrollableAncestor: Modifier = ({
   return clampTransformToRect(transform, draggingNodeRect, scrollRect);
 };
 
-function PendingSteerTooltipContent() {
-  const intl = useIntl();
-  return (
-    <div className="max-w-sm space-y-1 text-pretty whitespace-normal">
-      <p>
-        {intl.formatMessage({
-          id: "conversation.localConversationComposerShell.pendingSteer",
-          defaultMessage:
-            "This steer will be submitted to the model as soon as possible without interrupting it, usually at the next tool call.",
-        })}
-      </p>
-      <p className="text-token-description-foreground">
-        {intl.formatMessage({
-          id: "conversation.localConversationComposerShell.interruptForImmediateInput",
-          defaultMessage: "Interrupt the model if you want to give it more immediate input.",
-        })}
-      </p>
-    </div>
-  );
-}
-
 function QueuedFollowUpTooltipContent() {
   const intl = useIntl();
   return (
@@ -289,30 +268,57 @@ function FailedQueuedFollowUpRetryTooltipContent() {
   );
 }
 
-function PendingSteerRow({ row }: { row: ThreadComposerShellPendingSteerRowModel }) {
+/**
+ * A follow-up still on its way, in the person's words and muted, until the chat's queue or reply
+ * holds it. One that could not be sent says so and stays until the person dismisses it.
+ */
+function OutgoingFollowUpRow({ row }: { row: ThreadComposerShellOutgoingFollowUpRowModel }) {
   const intl = useIntl();
+  const IntentIcon = row.intent === "steer" ? QueueSteerIcon : QueuedFollowUpIcon;
   return (
-    <div className="flex min-w-0 items-center justify-between gap-2 py-0.5 text-sm">
+    <div
+      data-outgoing-follow-up-row={row.clientUserMessageId}
+      aria-busy={row.failure === null}
+      className="flex min-w-0 items-center justify-between gap-2 py-0.5 text-sm"
+    >
       <div className="flex min-w-0 flex-1 items-center gap-1.5">
         <span className="flex h-4 shrink-0 items-center justify-center">
-          <QueueSteerIcon className="text-token-text-tertiary/70" />
+          {row.failure === null ? (
+            <IntentIcon className="text-token-text-tertiary/70" />
+          ) : (
+            <QueueFailureIcon className="text-[var(--color-text-warning)]" />
+          )}
         </span>
-        <span className="text-size-chat line-clamp-2 min-w-0 flex-1 leading-4 text-token-foreground">
+        <span
+          className={cn(
+            "text-size-chat line-clamp-1 max-h-lh min-w-0 flex-1 leading-5 whitespace-pre-wrap",
+            row.failure === null ? "text-token-foreground/55" : "text-token-foreground",
+          )}
+        >
           {row.displayText}
         </span>
       </div>
-      <div className="flex shrink-0 items-center gap-1">
-        <NodexTooltip tooltipContent={<PendingSteerTooltipContent />}>
+      {row.failure === null ? null : (
+        <div className="flex shrink-0 items-center gap-1">
+          <NodexTooltip tooltipContent={row.failure}>
+            <span className="text-xs text-[var(--color-text-warning)]">
+              {intl.formatMessage({
+                id: "conversation.localConversationComposerShell.followUpNotSent",
+                defaultMessage: "Not sent",
+              })}
+            </span>
+          </NodexTooltip>
           <QueueActionButton
             ariaLabel={intl.formatMessage({
-              id: "conversation.localConversationComposerShell.whySteerPending",
-              defaultMessage: "Why this steer is pending",
+              id: "conversation.localConversationComposerShell.dismissUnsentFollowUp",
+              defaultMessage: "Dismiss unsent message",
             })}
+            onClick={() => outgoingMessageOwner.complete(row.launchId)}
           >
-            <QueuePendingInfoIcon />
+            <DeleteIcon className="icon-2xs" />
           </QueueActionButton>
-        </NodexTooltip>
-      </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -557,7 +563,7 @@ function QueuedFollowUpRow({
 function QueuePanel({ model, actions }: { model: ThreadFooterModel; actions: ThreadStageActions }) {
   const intl = useIntl();
   const threadId = model.threadId;
-  const pendingSteerRows = model.composerShell.pendingSteerRows;
+  const outgoingFollowUpRows = model.composerShell.outgoingFollowUpRows;
   const queuedFollowUpRows = model.composerShell.queuedFollowUpRows;
   const queueStatus = model.composerShell.queuedFollowUpStatus ?? "ready";
   const queueError = model.composerShell.queuedFollowUpError ?? null;
@@ -576,7 +582,9 @@ function QueuePanel({ model, actions }: { model: ThreadFooterModel; actions: Thr
 
   if (
     !threadId ||
-    (queueStatus === "ready" && pendingSteerRows.length === 0 && queuedFollowUpRows.length === 0)
+    (queueStatus === "ready" &&
+      outgoingFollowUpRows.length === 0 &&
+      queuedFollowUpRows.length === 0)
   ) {
     return null;
   }
@@ -706,8 +714,8 @@ function QueuePanel({ model, actions }: { model: ThreadFooterModel; actions: Thr
             </span>
           </div>
         ) : null}
-        {pendingSteerRows.map((row) => (
-          <PendingSteerRow key={row.steerId} row={row} />
+        {outgoingFollowUpRows.map((row) => (
+          <OutgoingFollowUpRow key={row.launchId} row={row} />
         ))}
         <DndContext
           sensors={sensors}
@@ -1020,7 +1028,7 @@ function ScopedLocalConversationComposerShell({
     conversationId: model.threadId,
   });
   const showQueuePanel =
-    model.composerShell.pendingSteerRows.length > 0 ||
+    model.composerShell.outgoingFollowUpRows.length > 0 ||
     model.composerShell.queuedFollowUpRows.length > 0;
   const threadGoal = model.conversation?.threadGoal ?? null;
   const showThreadGoalStatusRow = threadGoal !== null && threadGoal.status !== "complete";

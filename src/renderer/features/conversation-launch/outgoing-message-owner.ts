@@ -2,8 +2,6 @@ import type { CodexConversationTurn, CodexPromptInput, CodexUserAttachment } fro
 import { createUuidV7 } from "../../../shared/uuid-v7";
 import type { CodexTranscriptStructure } from "../local-conversation/normalized-transcript-read-owner";
 
-export type OutgoingMessageBackend = string;
-
 export type OutgoingMessagePhase =
   | "accepted"
   | "materializingTarget"
@@ -17,6 +15,13 @@ export interface OutgoingMessageIdentity {
   readonly clientUserMessageId: string;
 }
 
+/** What a send carries of its outgoing message: the identity its chat admits it under. */
+export interface OutgoingMessageSubmission {
+  readonly clientUserMessageId: string;
+  /** When the person sent it, in epoch milliseconds. */
+  readonly startedAtMs: number;
+}
+
 export interface OutgoingMessageHandle extends OutgoingMessageIdentity {
   readonly originProjectId: string | null;
   readonly originSessionId: string;
@@ -28,8 +33,19 @@ export interface OutgoingMessageFailure {
   readonly stage: "materializingTarget" | "startingThread" | "adoptingOwner" | "startingTurn";
 }
 
+/**
+ * A message the person sent that its chat has not shown yet. It stands in the transcript, in the
+ * person's own words, from the moment they send until the chat's own row for it appears. A
+ * launch also starts the chat it is sent to; any other message goes to a chat that exists.
+ */
 export interface OutgoingMessage extends OutgoingMessageIdentity {
-  readonly backend: OutgoingMessageBackend;
+  /** The message starts a new chat; its target has no Thread until the launch adopts one. */
+  readonly launch: boolean;
+  /**
+   * A follow-up to a reply in progress, which waits beside the composer instead of the
+   * transcript: queued after the reply or steering it. Null for a message that starts a reply.
+   */
+  readonly followUp: OutgoingFollowUpIntent | null;
   readonly originProjectId: string | null;
   readonly originSessionId: string;
   readonly targetProjectId: string | null;
@@ -44,6 +60,8 @@ export interface OutgoingMessage extends OutgoingMessageIdentity {
   readonly failure: OutgoingMessageFailure | null;
 }
 
+export type OutgoingFollowUpIntent = "queue" | "steer";
+
 export interface OutgoingMessagesSnapshot {
   readonly submissions: readonly OutgoingMessage[];
 }
@@ -56,11 +74,14 @@ export interface OutgoingMessagePresentationTarget {
 }
 
 export interface BeginOutgoingMessageInput {
-  readonly backend: OutgoingMessageBackend;
   readonly originProjectId: string | null;
   readonly originSessionId: string;
   readonly prompt: string;
   readonly promptInput?: CodexPromptInput;
+  /** The chat that exists and receives the message; absent, the message launches a new chat. */
+  readonly threadId?: string;
+  /** A follow-up to the chat's reply in progress; requires `threadId`. */
+  readonly followUp?: OutgoingFollowUpIntent;
   /** Commands that survive a panel remount retain their original admission identity. */
   readonly identity?: OutgoingMessageIdentity & { readonly acceptedAt: number };
 }
@@ -78,13 +99,7 @@ function submissionNow(): number {
 type OutgoingMessagePatch = Partial<
   Pick<
     OutgoingMessage,
-    | "backend"
-    | "targetProjectId"
-    | "targetSessionId"
-    | "threadId"
-    | "clientThreadId"
-    | "phase"
-    | "failure"
+    "targetProjectId" | "targetSessionId" | "threadId" | "clientThreadId" | "phase" | "failure"
   >
 >;
 
@@ -238,7 +253,7 @@ export function buildOutgoingMessagePresentationTurn(
         status: failed ? "failed" : "completed",
         source: "live",
         markdownText: submission.promptInput?.text ?? submission.prompt,
-        ...(failed ? { deliveryStatus: "not-sent" as const } : {}),
+        deliveryStatus: failed ? ("not-sent" as const) : ("pending" as const),
         ...(userAttachments.length > 0 ? { userAttachments } : {}),
         ...(submission.promptInput?.commentAttachments?.length
           ? { commentAttachments: [...submission.promptInput.commentAttachments] }
@@ -262,7 +277,10 @@ function matchesPresentationTarget(
   submission: OutgoingMessage,
   target: OutgoingMessagePresentationTarget,
 ): boolean {
+  if (submission.followUp !== null) return false;
   if (target.threadId && submission.threadId === target.threadId) return true;
+  // A message to an existing chat belongs to that chat alone, never to a sibling in its Session.
+  if (!submission.launch) return false;
   if (target.clientThreadId && submission.clientThreadId === target.clientThreadId) return true;
   if (!target.sessionId) return false;
   return submission.targetSessionId === target.sessionId;
@@ -276,6 +294,52 @@ export function selectOutgoingMessage(
     [...snapshot.submissions]
       .reverse()
       .find((candidate) => matchesPresentationTarget(candidate, target)) ?? null
+  );
+}
+
+const NO_FOLLOW_UPS: readonly OutgoingMessage[] = Object.freeze([]);
+const followUpSelections = new WeakMap<
+  OutgoingMessagesSnapshot,
+  Map<string, readonly OutgoingMessage[]>
+>();
+
+/** One chat's follow-ups still on their way, in the order the person sent them. */
+export function selectOutgoingFollowUps(
+  snapshot: OutgoingMessagesSnapshot,
+  threadId: string | null,
+): readonly OutgoingMessage[] {
+  if (threadId === null) return NO_FOLLOW_UPS;
+  let selections = followUpSelections.get(snapshot);
+  if (!selections) {
+    selections = new Map();
+    followUpSelections.set(snapshot, selections);
+  }
+  const cached = selections.get(threadId);
+  if (cached) return cached;
+  const selected = snapshot.submissions.filter(
+    (submission) => submission.followUp !== null && submission.threadId === threadId,
+  );
+  const result = selected.length === 0 ? NO_FOLLOW_UPS : Object.freeze(selected);
+  selections.set(threadId, result);
+  return result;
+}
+
+/** Whether any of the chat's turns holds the person's message, as its opening or within it. */
+export function hasCanonicalClientMessage(
+  turns: readonly CodexConversationTurn[],
+  clientUserMessageId: string,
+): boolean {
+  return turns.some(
+    (turn) =>
+      turn.turnId !== null &&
+      (turn.clientUserMessageId === clientUserMessageId ||
+        turn.items.some(
+          (item) =>
+            (item.semanticKind === "userMessage" || item.kind === "userMessage") &&
+            typeof item.rawItem === "object" &&
+            item.rawItem !== null &&
+            (item.rawItem as { readonly clientId?: unknown }).clientId === clientUserMessageId,
+        )),
   );
 }
 
@@ -298,6 +362,13 @@ export interface OutgoingMessageOwner {
   readonly update: (launchId: string, patch: OutgoingMessagePatch) => void;
   readonly fail: (launchId: string, failure: OutgoingMessageFailure) => void;
   readonly complete: (launchId: string) => void;
+  /** Retires the message its chat now holds elsewhere, such as in its queue. */
+  readonly retire: (clientUserMessageId: string) => void;
+  /**
+   * Runs one chat's deliveries in the order the person made them: a follow-up or a stop waits
+   * for the send before it, so nothing overtakes a message that is still on its way.
+   */
+  readonly deliver: <T>(threadId: string, delivery: () => Promise<T>) => Promise<T>;
   readonly projectTurns: (
     target: OutgoingMessagePresentationTarget,
     canonicalTurns: readonly CodexConversationTurn[],
@@ -311,6 +382,7 @@ export function createOutgoingMessageOwner(
   const createId = dependencies.createId ?? createUuidV7;
   const now = dependencies.now ?? submissionNow;
   const listeners = new Set<() => void>();
+  const deliveryTails = new Map<string, Promise<void>>();
   let snapshot = EMPTY_SNAPSHOT;
 
   const publish = (submissions: readonly OutgoingMessage[]): void => {
@@ -346,28 +418,38 @@ export function createOutgoingMessageOwner(
       const launchId = input.identity?.launchId ?? createId();
       const clientUserMessageId = input.identity?.clientUserMessageId ?? createId();
       const acceptedAt = input.identity?.acceptedAt ?? now();
+      const threadId = input.threadId ?? null;
+      const followUp = threadId === null ? null : (input.followUp ?? null);
       const retained = snapshot.submissions.filter((submission) => {
+        if (submission.launchId === launchId) return false;
+        if (followUp !== null) return true;
+        // A chat's transcript shows one outgoing message; a newer send replaces a failed one.
+        if (threadId !== null)
+          return (
+            submission.launch || submission.followUp !== null || submission.threadId !== threadId
+          );
         const matchesOrigin =
           submission.originSessionId === input.originSessionId &&
           submission.originProjectId === input.originProjectId;
         const matchesCurrentTarget =
           submission.targetSessionId === input.originSessionId &&
           submission.targetProjectId === input.originProjectId;
-        return !matchesOrigin && !matchesCurrentTarget;
+        return !submission.launch || (!matchesOrigin && !matchesCurrentTarget);
       });
       const submission: OutgoingMessage = Object.freeze({
         launchId,
         clientUserMessageId,
-        backend: input.backend,
+        launch: threadId === null,
+        followUp,
         originProjectId: input.originProjectId,
         originSessionId: input.originSessionId,
         targetProjectId: input.originProjectId,
         targetSessionId: input.originSessionId,
-        threadId: null,
+        threadId,
         clientThreadId: null,
         prompt: input.prompt,
         promptInput: input.promptInput,
-        phase: "accepted",
+        phase: threadId === null ? "accepted" : "startingTurn",
         acceptedAt,
         updatedAt: acceptedAt,
         failure: null,
@@ -390,10 +472,30 @@ export function createOutgoingMessageOwner(
       if (submissions.length === snapshot.submissions.length) return;
       publish(submissions);
     },
+    retire: (clientUserMessageId) => {
+      const submissions = snapshot.submissions.filter(
+        (submission) => submission.clientUserMessageId !== clientUserMessageId,
+      );
+      if (submissions.length === snapshot.submissions.length) return;
+      publish(submissions);
+    },
+    deliver: (threadId, delivery) => {
+      const delivered = (deliveryTails.get(threadId) ?? Promise.resolve()).then(delivery);
+      const tail = delivered.then(
+        () => {},
+        () => {},
+      );
+      deliveryTails.set(threadId, tail);
+      void tail.then(() => {
+        if (deliveryTails.get(threadId) === tail) deliveryTails.delete(threadId);
+      });
+      return delivered;
+    },
     projectTurns: (target, canonicalTurns) =>
       projectOutgoingMessageTurns(snapshot, target, canonicalTurns),
     dispose: () => {
       listeners.clear();
+      deliveryTails.clear();
       snapshot = EMPTY_SNAPSHOT;
     },
   };

@@ -812,7 +812,6 @@ export function buildComposerShellFixture(
     turns,
     requests,
     canonicalRequests,
-    pendingSteers: conversation.pendingSteers,
     queuedFollowUps: [...conversation.queuedFollowUps.entries],
     childMemberships: [...scenario.childMemberships],
     statusType,

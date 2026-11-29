@@ -504,7 +504,7 @@ describe("Agent Runtime stage commands", () => {
     const f = fixture();
     const ticket = { ticketId: "018f0097-a39b-7000-8000-000000000000" };
     const options = {
-      submissionIdentity: { clientUserMessageId: "side-opening" },
+      submissionIdentity: { clientUserMessageId: "side-opening", startedAtMs: 1 },
       presentationTicket: ticket,
     };
     await f.actions.onSendPrompt!("Side question", options);

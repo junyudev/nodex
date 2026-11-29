@@ -480,6 +480,10 @@ const without = (
     Object.entries(actions).filter(([name]) => !(names as readonly string[]).includes(name)),
   );
 
+/** How soon the same chat's Agent is asked again to be ready while the person keeps writing. */
+const PREWARM_REPEAT_MS = 30_000;
+const lastPrewarmAt = new Map<string, number>();
+
 /** Shared editor controls address the exact Session/Thread/Run observed by the read owner. */
 export function createAgentRuntimeStageActions(input: {
   /** Child conversations share their root's product Session but have their own draft channel. */
@@ -496,7 +500,10 @@ export function createAgentRuntimeStageActions(input: {
         | "readSentMessage"
       > &
         Partial<
-          Pick<AgentRuntimeConversationOwner, "contentSource" | "whenObserved" | "approvals">
+          Pick<
+            AgentRuntimeConversationOwner,
+            "contentSource" | "whenObserved" | "whenQueueRead" | "approvals"
+          >
         >)
     | null;
   readonly transport?: AgentRuntimeRendererTransport;
@@ -553,6 +560,22 @@ export function createAgentRuntimeStageActions(input: {
       );
     return target;
   };
+  /**
+   * A message the chat queued hands over to its queue row once the conversation holds its queued
+   * Run and the queue has read it, even on a queue page not shown. A Run the conversation has not
+   * applied yet hands over when the chat's queue or reply shows the message.
+   */
+  const handOverQueued = async (messageId: string) => {
+    const owner = input.owner();
+    const queued = owner
+      ?.getSnapshot()
+      .conversation?.snapshot.projection.runs.some(
+        (run) => run.userMessageId === messageId && run.status === "queued",
+      );
+    if (!queued) return;
+    await owner?.whenQueueRead?.();
+    outgoingMessageOwner.retire(messageId);
+  };
   const dispatch = async (
     text: string,
     promptInput?: CodexPromptInput,
@@ -563,58 +586,71 @@ export function createAgentRuntimeStageActions(input: {
       readonly assertCurrent?: () => void;
       readonly messageId: string;
       readonly presentationTicket?: CodexTurnPresentationTicket;
+      readonly ready?: Promise<void>;
     },
   ) => {
     const target = requireTarget();
-    const approvalRuntime = input.owner()?.approvals;
-    // Choose before Send releases the typing hold, so a held request is not refused unseen.
-    const approvals = approvalRuntime ? approvalsRefusedBySend(approvalRuntime.getSnapshot()) : [];
-    approvalRuntime?.interact({ type: "send" });
-    const plan = planAgentApprovalDeclineOnSend(approvals, text);
-    for (const response of plan.responses)
-      await approvalRuntime!.respond(response.requestId, response.response);
-    const hasSupplementalInput =
-      Boolean(appMessage) ||
-      Object.entries(promptInput ?? {}).some(
-        ([key, value]) =>
-          key !== "text" && (Array.isArray(value) ? value.length > 0 : value != null),
+    const deliver = <T>(delivery: () => Promise<T>) =>
+      target.threadId ? outgoingMessageOwner.deliver(target.threadId, delivery) : delivery();
+    return deliver(async () => {
+      await admission?.ready;
+      const approvalRuntime = input.owner()?.approvals;
+      // Choose before Send releases the typing hold, so a held request is not refused unseen.
+      const approvals = approvalRuntime
+        ? approvalsRefusedBySend(approvalRuntime.getSnapshot())
+        : [];
+      approvalRuntime?.interact({ type: "send" });
+      const plan = planAgentApprovalDeclineOnSend(approvals, text);
+      for (const response of plan.responses)
+        await approvalRuntime!.respond(response.requestId, response.response);
+      const hasSupplementalInput =
+        Boolean(appMessage) ||
+        Object.entries(promptInput ?? {}).some(
+          ([key, value]) =>
+            key !== "text" && (Array.isArray(value) ? value.length > 0 : value != null),
+        );
+      if (plan.responses.length && plan.steerMessage === null && !hasSupplementalInput) {
+        // The words answered the approvals; no message of their own reaches the chat.
+        if (admission) outgoingMessageOwner.retire(admission.messageId);
+        return;
+      }
+      if (plan.responses.length) intent = plan.steer ? "steer" : undefined;
+      const messageId = admission?.messageId ?? createUuidV7();
+      const presentationTicket =
+        admission?.presentationTicket ??
+        (target.threadId
+          ? await input.capturePresentation?.(
+              { kind: "thread", threadId: target.threadId },
+              submitted,
+            )
+          : undefined);
+      const messageText = plan.responses.length ? (plan.steerMessage ?? "") : text;
+      const prepared = await input.prepare(
+        messageText,
+        plan.responses.length && promptInput ? { ...promptInput, text: messageText } : promptInput,
+        appMessage,
       );
-    if (plan.responses.length && plan.steerMessage === null && !hasSupplementalInput) return;
-    if (plan.responses.length) intent = plan.steer ? "steer" : undefined;
-    const messageId = admission?.messageId ?? createUuidV7();
-    const presentationTicket =
-      admission?.presentationTicket ??
-      (target.threadId
-        ? await input.capturePresentation?.(
-            { kind: "thread", threadId: target.threadId },
-            submitted,
-          )
-        : undefined);
-    const messageText = plan.responses.length ? (plan.steerMessage ?? "") : text;
-    const prepared = await input.prepare(
-      messageText,
-      plan.responses.length && promptInput ? { ...promptInput, text: messageText } : promptInput,
-      appMessage,
-    );
-    admission?.assertCurrent?.();
-    const owner = input.owner();
-    const accepted = await transport.message({
-      ...target,
-      presentationTicket,
-      message: {
-        messageId,
-        ...prepared,
-        images: agentRuntimePromptImages(promptInput, appMessage),
-        ...(promptInput?.agentConfigs !== undefined
-          ? { agentConfigs: promptInput.agentConfigs }
-          : {}),
-        ...chosenSelection(),
-      },
-      ...(intent ? { intent } : {}),
+      admission?.assertCurrent?.();
+      const owner = input.owner();
+      const accepted = await transport.message({
+        ...target,
+        presentationTicket,
+        message: {
+          messageId,
+          ...prepared,
+          images: agentRuntimePromptImages(promptInput, appMessage),
+          ...(promptInput?.agentConfigs !== undefined
+            ? { agentConfigs: promptInput.agentConfigs }
+            : {}),
+          ...chosenSelection(),
+        },
+        ...(intent ? { intent } : {}),
+      });
+      await owner?.whenObserved?.(accepted.sequence);
+      if (accepted.sideChatTitle !== undefined) input.onSideChatTitle?.(accepted.sideChatTitle);
+      // A chat that started other work meanwhile queues the message; its queue shows it from then.
+      void handOverQueued(messageId);
     });
-    // The Composer clears when this resolves; the sent message is on screen by then.
-    await owner?.whenObserved?.(accepted.sequence);
-    if (accepted.sideChatTitle !== undefined) input.onSideChatTitle?.(accepted.sideChatTitle);
   };
   const continueAfterFailure = async (turnId: string, compact = false): Promise<void> => {
     const target = { ...requireTarget() };
@@ -744,49 +780,51 @@ export function createAgentRuntimeStageActions(input: {
       );
     return target;
   };
-  const queuedMessage = async (
+  const queuedMessage = (
     threadId: string,
     prompt: string,
     promptInput?: CodexPromptInput,
     appMessage?: import("../../../shared/codex-untrusted-app-input").CodexUntrustedAppMessage,
-  ) => {
-    const target = exactTarget(threadId);
-    const owner = input.owner();
-    const lease = owner?.contentSource?.();
-    const assertCurrent = () => {
-      const current = exactTarget(threadId);
-      if (
-        current.sessionId !== target.sessionId ||
-        input.owner() !== owner ||
-        (lease && !lease.isCurrent())
-      )
-        throw new Error(
-          getIntl().formatMessage({
-            id: "conversation.agentRuntimeConversationAdapter.sourceChanged",
-            defaultMessage: "Conversation source changed",
-          }),
-        );
-    };
-    const messageId = createUuidV7();
-    const presentationTicket = await input.capturePresentation?.({ kind: "thread", threadId });
-    const prepared = await input.prepare(prompt, promptInput, appMessage);
-    assertCurrent();
-    const accepted = await transport.queueMessage({
-      ...target,
-      presentationTicket,
-      message: {
-        messageId,
-        ...prepared,
-        images: agentRuntimePromptImages(promptInput, appMessage),
-        ...(promptInput?.agentConfigs !== undefined
-          ? { agentConfigs: promptInput.agentConfigs }
-          : {}),
-        ...chosenSelection(),
-      },
+    messageId: string = createUuidV7(),
+  ) =>
+    outgoingMessageOwner.deliver(threadId, async () => {
+      const target = exactTarget(threadId);
+      const owner = input.owner();
+      const lease = owner?.contentSource?.();
+      const assertCurrent = () => {
+        const current = exactTarget(threadId);
+        if (
+          current.sessionId !== target.sessionId ||
+          input.owner() !== owner ||
+          (lease && !lease.isCurrent())
+        )
+          throw new Error(
+            getIntl().formatMessage({
+              id: "conversation.agentRuntimeConversationAdapter.sourceChanged",
+              defaultMessage: "Conversation source changed",
+            }),
+          );
+      };
+      const presentationTicket = await input.capturePresentation?.({ kind: "thread", threadId });
+      const prepared = await input.prepare(prompt, promptInput, appMessage);
+      assertCurrent();
+      const accepted = await transport.queueMessage({
+        ...target,
+        presentationTicket,
+        message: {
+          messageId,
+          ...prepared,
+          images: agentRuntimePromptImages(promptInput, appMessage),
+          ...(promptInput?.agentConfigs !== undefined
+            ? { agentConfigs: promptInput.agentConfigs }
+            : {}),
+          ...chosenSelection(),
+        },
+      });
+      await owner?.whenObserved?.(accepted.sequence);
+      if (accepted.sideChatTitle !== undefined) input.onSideChatTitle?.(accepted.sideChatTitle);
+      void handOverQueued(messageId);
     });
-    await owner?.whenObserved?.(accepted.sequence);
-    if (accepted.sideChatTitle !== undefined) input.onSideChatTitle?.(accepted.sideChatTitle);
-  };
   const editQueuedMessage = async (
     threadId: string,
     runId: string,
@@ -884,12 +922,11 @@ export function createAgentRuntimeStageActions(input: {
         undefined,
         options?.submittedPresentation,
         options?.untrustedAppMessage,
-        options?.submissionIdentity
-          ? {
-              messageId: options.submissionIdentity.clientUserMessageId,
-              presentationTicket: options.presentationTicket,
-            }
-          : undefined,
+        {
+          messageId: options?.submissionIdentity?.clientUserMessageId ?? createUuidV7(),
+          presentationTicket: options?.presentationTicket,
+          ready: options?.ready,
+        },
       ),
     onContinueAfterFailure: continueAfterFailure,
     onCompactAndRetry: (turnId) => continueAfterFailure(turnId, true),
@@ -935,8 +972,24 @@ export function createAgentRuntimeStageActions(input: {
       });
       await owner.whenObserved?.(accepted.sequence);
     },
+    followUpsKeepIdentity: true,
+    onPrewarm: () => {
+      const target = input.target();
+      // A hosted chat's Agent runs on its Space host, which prepares it itself.
+      if (!target?.threadId || input.hosted) return;
+      const now = Date.now();
+      if (now - (lastPrewarmAt.get(target.threadId) ?? -Infinity) < PREWARM_REPEAT_MS) return;
+      lastPrewarmAt.set(target.threadId, now);
+      void transport.prewarm({ ...target, ...chosenSelection() }).catch(() => {});
+    },
     onEnqueueQueuedFollowUp: (threadId, prompt, options) =>
-      queuedMessage(threadId, prompt, options?.promptInput, options?.untrustedAppMessage),
+      queuedMessage(
+        threadId,
+        prompt,
+        options?.promptInput,
+        options?.untrustedAppMessage,
+        options?.submissionIdentity?.clientUserMessageId,
+      ),
     onSendCapturedFollowUp: (threadId, prompt, options) =>
       queuedMessage(threadId, prompt, options?.promptInput, options?.untrustedAppMessage),
     onRemoveQueuedFollowUp: async (threadId, runId) => {
@@ -1071,15 +1124,27 @@ export function createAgentRuntimeStageActions(input: {
           },
         }
       : {}),
-    onSteerPrompt: ({ prompt, promptInput }) => dispatch(prompt, promptInput, "steer"),
+    onSteerPrompt: ({ prompt, promptInput, submissionIdentity }) =>
+      dispatch(
+        prompt,
+        promptInput,
+        "steer",
+        undefined,
+        undefined,
+        submissionIdentity ? { messageId: submissionIdentity.clientUserMessageId } : undefined,
+      ),
     onInterruptTurn: async (runId) => {
       const target = requireTarget();
-      const runs = input.owner()?.getSnapshot().conversation?.snapshot.projection.runs ?? [];
-      const run = runs
-        .filter((value) => ["preparing", "starting", "running", "waiting"].includes(value.status))
-        .sort((a, b) => b.ordinal - a.ordinal)[0];
-      const selected = runId ?? run?.id;
-      if (selected) await transport.stop({ ...target, runId: selected });
+      // Stop applies to what the person sent before it, including a message still on its way.
+      const stop = async () => {
+        const runs = input.owner()?.getSnapshot().conversation?.snapshot.projection.runs ?? [];
+        const run = runs
+          .filter((value) => ["preparing", "starting", "running", "waiting"].includes(value.status))
+          .sort((a, b) => b.ordinal - a.ordinal)[0];
+        const selected = runId ?? run?.id;
+        if (selected) await transport.stop({ ...target, runId: selected });
+      };
+      await (target.threadId ? outgoingMessageOwner.deliver(target.threadId, stop) : stop());
     },
     onRespondApproval: async (requestId, response) => {
       requireTarget();
@@ -1918,7 +1983,6 @@ export function useAgentRuntimeConversationAdapter(input: {
       // Its failure is reported where the launch awaits it.
       pendingSelection?.catch(() => {});
       const submission = outgoingMessageOwner.begin({
-        backend: selection.binding.driver,
         originProjectId: request.projectId,
         originSessionId: request.sessionId,
         prompt: request.prompt,
@@ -1971,10 +2035,6 @@ export function useAgentRuntimeConversationAdapter(input: {
             ? await agentRuntimeRuntime.catalog({ instanceIds: [modelSelection.instanceId] })
             : catalogState.providers;
           const resolved = requireAgentRuntimeModelSelection(launchProviders, modelSelection);
-          if (launchSelection.binding.driver !== selection.binding.driver)
-            outgoingMessageOwner.update(submission.launchId, {
-              backend: launchSelection.binding.driver,
-            });
           const presentationTicket =
             request.presentationTicket ??
             (await captureCodexTurnPresentation(

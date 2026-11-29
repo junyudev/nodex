@@ -4,7 +4,7 @@ import type { Config } from "@nodex/codex-app-server-protocol/v2/Config";
 import type { ThreadStartParams } from "@nodex/codex-app-server-protocol/v2/ThreadStartParams";
 import type { CodexCanonicalWorktreeInitItem } from "./codex-conversation-state/codex-conversation-state";
 import type {
-  ConversationOutgoingMessageIdentity,
+  ConversationFirstSubmissionIdentity,
   CodexLiveFileAttachment,
   CodexPromptTextAttachmentInput,
   CodexReviewDiffCommentAttachment,
@@ -66,7 +66,7 @@ export interface CodexPendingForkConversationRequest extends CodexPendingWorktre
 
 export interface CodexPendingStartConversationRequest extends CodexPendingWorktreeRequestBase {
   readonly launchMode: "start-conversation";
-  readonly firstSubmission: ConversationOutgoingMessageIdentity;
+  readonly firstSubmission: ConversationFirstSubmissionIdentity;
   readonly clientThreadId: string;
   readonly localEnvironmentConfigPath: string | null;
   readonly startConversationParamsInput: CodexPendingStartConversationParamsInput;

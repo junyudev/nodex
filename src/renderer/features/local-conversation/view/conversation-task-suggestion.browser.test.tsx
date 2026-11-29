@@ -111,7 +111,7 @@ describe("task suggestion Composer handoff", () => {
                 activeRequest: null,
                 backgroundRequest: null,
                 queuedFollowUpRows: [],
-                pendingSteerRows: [],
+                outgoingFollowUpRows: [],
                 backgroundAgentRows: [],
                 showComposer: true,
                 showRequestCards: false,

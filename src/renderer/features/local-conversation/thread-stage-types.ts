@@ -287,8 +287,14 @@ export interface ComposerNoticeAction {
 export interface ComposerSendGate {
   /** The standing condition and its fix. Null while the chat is only reconnecting. */
   readonly notice: ComposerNotice | null;
-  /** Said when a message is sent anyway. */
+  /** Said when a message is sent anyway, or when one waiting for the gate cannot go. */
   readonly unsentReason: string;
+  /**
+   * The condition passes by itself, such as a reconnect: a message sent meanwhile leaves the
+   * composer as usual and is delivered once the gate lifts, or handed back if it turns into one
+   * that refuses.
+   */
+  readonly waits?: true;
 }
 
 /** Work the Agent left running after the tool call that started it, such as a dev server. */
@@ -562,13 +568,18 @@ export interface ThreadStageActions {
     opts?: {
       untrustedAppMessage?: import("../../../shared/codex-untrusted-app-input").CodexUntrustedAppMessage;
       submittedPresentation?: WorkbenchSubmitPresentation;
-      submissionIdentity?: { readonly clientUserMessageId: string };
+      submissionIdentity?: import("../conversation-launch/outgoing-message-owner").OutgoingMessageSubmission;
       presentationTicket?: import("../../../shared/schemas/agent-runtime-api").CodexTurnPresentationTicket;
       collaborationMode?: CodexCollaborationModeKind;
       promptInput?: CodexPromptInput;
       model?: string;
       reasoningEffort?: CodexReasoningEffort;
       serviceTier?: CodexServiceTier;
+      /**
+       * Settles once what the message depends on in its composer, such as a model the person
+       * just chose, is saved. The message is delivered after it, in order with the chat's others.
+       */
+      ready?: Promise<void>;
     },
   ) => Promise<void>;
   onOpenSideChat?: (input?: ThreadOpenSideChatInput) => Promise<void>;
@@ -595,7 +606,11 @@ export interface ThreadStageActions {
   /** Snoozes the chat or wakes it with null. */
   onSetThreadSnooze?: (snoozedUntil: string | null) => void | Promise<void>;
   onCopyConversationMarkdown?: () => Promise<void>;
-  onSteerPrompt: (input: Omit<CodexSteerTurnInput, "threadId">) => Promise<void>;
+  onSteerPrompt: (
+    input: Omit<CodexSteerTurnInput, "threadId"> & {
+      readonly submissionIdentity?: import("../conversation-launch/outgoing-message-owner").OutgoingMessageSubmission;
+    },
+  ) => Promise<void>;
   onInterruptTurn: (turnId?: string) => Promise<void>;
   onResumeInterruptedTurn?: () => Promise<void>;
   /** Continues only the exact latest failed Turn, without replaying its original request. */
@@ -619,6 +634,16 @@ export interface ThreadStageActions {
     context?: ThreadRequestResponseContext,
   ) => Promise<void>;
   onResolvePlanImplementationRequest: (threadId: string, turnId: string) => Promise<void>;
+  /**
+   * The person is writing to this chat while it is idle: its Agent may start now, so the message
+   * finds it ready. Cheap to call repeatedly; a chat that cannot prepare ahead ignores it.
+   */
+  onPrewarm?: () => void;
+  /**
+   * The chat admits a queued or steering follow-up under the identity the composer gives it, so
+   * the follow-up can show beside the composer until the chat's own row for it appears.
+   */
+  readonly followUpsKeepIdentity?: boolean;
   onEnqueueQueuedFollowUp: (
     threadId: string,
     prompt: string,
@@ -626,6 +651,7 @@ export interface ThreadStageActions {
       untrustedAppMessage?: import("../../../shared/codex-untrusted-app-input").CodexUntrustedAppMessage;
       collaborationMode?: CodexCollaborationModeKind | null;
       promptInput?: CodexPromptInput;
+      submissionIdentity?: import("../conversation-launch/outgoing-message-owner").OutgoingMessageSubmission;
     },
   ) => Promise<void>;
   onSendCapturedFollowUp: ThreadStageActions["onEnqueueQueuedFollowUp"];
@@ -1301,12 +1327,14 @@ export interface ThreadComposerShellPendingRequestModel {
   requestItem?: CodexConversationItem | null;
 }
 
-export interface ThreadComposerShellPendingSteerRowModel {
-  steerId: string;
-  threadId: string;
-  turnId: string;
-  prompt: string;
-  displayText: string;
+/** A follow-up the person sent that the chat's queue or reply has not shown yet. */
+export interface ThreadComposerShellOutgoingFollowUpRowModel {
+  readonly launchId: string;
+  readonly clientUserMessageId: string;
+  readonly intent: "queue" | "steer";
+  readonly displayText: string;
+  /** Why it did not reach the chat; the row stays until the person dismisses it. */
+  readonly failure: string | null;
 }
 
 export interface ThreadComposerShellQueuedFollowUpRowModel {
@@ -1330,7 +1358,7 @@ export type ThreadComposerShellBackgroundAgentRowModel =
 export interface ThreadComposerShellModel {
   activeRequest: ThreadComposerShellPendingRequestModel | null;
   backgroundRequest: ThreadComposerShellPendingRequestModel | null;
-  pendingSteerRows: ThreadComposerShellPendingSteerRowModel[];
+  outgoingFollowUpRows: readonly ThreadComposerShellOutgoingFollowUpRowModel[];
   queuedFollowUpRows: ThreadComposerShellQueuedFollowUpRowModel[];
   queuedFollowUpStatus?: "loading" | "ready" | "error";
   queuedFollowUpLedgerRevision?: number;

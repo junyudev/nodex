@@ -418,9 +418,8 @@ describe("agent runtime session launch", () => {
           },
         ]),
       } as unknown as AgentRuntimeRendererTransport;
-      const onSelectionResolved = vi.fn();
       await launchAgentRuntimeSession(
-        { sessionId: "draft", projectId: null, prompt: "Task", onSelectionResolved },
+        { sessionId: "draft", projectId: null, prompt: "Task" },
         transport,
       );
       expect(launch).toHaveBeenCalledWith(
@@ -428,7 +427,6 @@ describe("agent runtime session launch", () => {
           modelSelection: { instanceId: `${driver}_configured`, model: "available-model" },
         }),
       );
-      expect(onSelectionResolved).toHaveBeenCalledWith(driver);
     },
   );
 

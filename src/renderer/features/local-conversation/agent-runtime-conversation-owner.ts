@@ -488,6 +488,10 @@ export class AgentRuntimeConversationOwner {
   readonly rewindTargetIds = (): readonly string[] => this.#editEligibility();
   readonly children = (): readonly CodexConversationChildMembership[] => this.#children;
   readonly queueBoundary = (): string | null => this.#queuePage?.nextRunId ?? null;
+  /** Resolves once the queue has read everything the conversation has applied so far. */
+  readonly whenQueueRead = async (): Promise<void> => {
+    while (this.#queueRequest) await this.#queueRequest;
+  };
   /**
    * Resolves once the conversation has applied the event a write reported, so what the write
    * shows appears together with whatever the writer clears. A missing event waits no longer
