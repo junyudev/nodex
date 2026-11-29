@@ -27,7 +27,13 @@ import {
   PENDING_MESSAGE_DELIVERY_PREDICATE,
 } from "./MessageDelivery.ts";
 import { projectTurnItemForWire, projectThreadProjectionForWire } from "./WireProjection.ts";
-import { splitCommandOutput, turnItemPayloadSql } from "./commandOutputStorage.ts";
+import { splitCommandOutput } from "./commandOutputStorage.ts";
+import {
+  encodeTextChunk,
+  isTurnItemText,
+  turnItemPayloadSql,
+  turnItemTextPayloadSql,
+} from "./turnItemStorage.ts";
 import {
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,
@@ -122,6 +128,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
@@ -1116,6 +1123,22 @@ export interface ProjectionStoreV2Shape {
     readonly threadId: ThreadId;
     readonly itemId: TurnItemId;
   }) => Effect.Effect<OrchestrationV2TurnItem | null, ProjectionStoreV2Error>;
+  /** Only the durable coordinate is needed to publish another append. */
+  readonly getTurnItemTextHead: (
+    threadId: ThreadId,
+    itemId: TurnItemId,
+  ) => Effect.Effect<
+    { readonly offset: number; readonly revision: number } | null,
+    ProjectionStoreV2Error
+  >;
+  /** An observer's cold base and its projection watermark, read atomically. */
+  readonly getTurnItemAtSequence: (
+    threadId: ThreadId,
+    itemId: TurnItemId,
+  ) => Effect.Effect<
+    { readonly sequence: number; readonly item: OrchestrationV2TurnItem } | null,
+    ProjectionStoreV2Error
+  >;
   /** One visible local or captured fork item, resolved without materializing a timeline. */
   readonly getVisibleTurnItem: (input: {
     readonly threadId: ThreadId;
@@ -1980,6 +2003,15 @@ export function applyToProjection(
         ...base,
         messages: upsertById(base.messages, event.payload),
       };
+    case "turn-item.text-appended":
+      return withLocalVisibleTurnItems({
+        ...base,
+        turnItems: base.turnItems.map((item) =>
+          item.id === event.payload.itemId && isTurnItemText(item)
+            ? { ...item, text: item.text + event.payload.text, updatedAt: event.payload.updatedAt }
+            : item,
+        ),
+      });
     case "turn-item.updated":
       return projectRunReadback(
         withLocalVisibleTurnItems({
@@ -2408,6 +2440,34 @@ const decodePlanPayload = (json: string) => decodePlanArtifact(parseEncodedPaylo
 const decodeTurnItemPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2TurnItemJsonSchema),
 );
+/** Read open imported items on the startup transaction before admitting a Runtime. */
+export const streamImportedOpenTurnItems = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const read = (afterRowId: number) => sql<{
+    row_id: number;
+    thread_id: string;
+    payload_json: string;
+  }>`
+    SELECT item.rowid AS row_id, item.thread_id,
+      ${sql.literal(turnItemPayloadSql("item"))} AS payload_json
+    FROM orchestration_v2_projection_turn_items AS item
+    WHERE item.rowid > ${afterRowId}
+      AND (item.status IN ('pending', 'running', 'waiting')
+        OR (item.type = 'secret_request' AND json_extract(item.payload_json, '$.secretStatus') = 'pending'))
+    ORDER BY item.rowid LIMIT 200
+  `;
+  return Stream.paginate(0, (after) =>
+    read(after).pipe(
+      Effect.map((rows) => [rows, Option.fromNullishOr(rows.at(-1)?.row_id)] as const),
+    ),
+  ).pipe(
+    Stream.mapEffect((row) =>
+      decodeTurnItemPayload(row.payload_json).pipe(
+        Effect.map((item) => ({ threadId: ThreadId.make(row.thread_id), item })),
+      ),
+    ),
+  );
+});
 const decodeCheckpointScopePayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2CheckpointScopeJsonSchema),
 );
@@ -2466,6 +2526,50 @@ function messageIdForTurnItem(item: OrchestrationV2TurnItem): string | null {
     default:
       return null;
   }
+}
+
+/** The active assistant item owns live text. Snapshot message readers share its assembled body. */
+function messagesWithLiveAssistantItems(
+  messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
+  items: ReadonlyArray<OrchestrationV2TurnItem>,
+  filter?: ProjectionRecordFilter,
+): ReadonlyArray<OrchestrationV2ConversationMessage> {
+  if (
+    filter?.taskLifecycleInputs === true ||
+    (filter?.messageRoles !== undefined && !filter.messageRoles.includes("assistant"))
+  )
+    return messages;
+  let byId: Map<MessageId, OrchestrationV2ConversationMessage> | undefined;
+  for (const item of items) {
+    if (
+      item.type !== "assistant_message" ||
+      !item.streaming ||
+      (filter?.messageIds !== undefined && !filter.messageIds.includes(item.messageId)) ||
+      (filter?.messageRunIds !== undefined &&
+        (item.runId === null || !filter.messageRunIds.includes(item.runId)))
+    )
+      continue;
+    byId ??= new Map(messages.map((message) => [message.id, message]));
+    const previous = byId.get(item.messageId);
+    if (previous !== undefined && !previous.streaming) continue;
+    byId.set(item.messageId, {
+      ...(previous ?? {
+        id: item.messageId,
+        threadId: item.threadId,
+        runId: item.runId,
+        nodeId: item.nodeId,
+        role: "assistant",
+        createdBy: "agent",
+        creationSource: "provider",
+        attachments: item.attachments ?? [],
+        createdAt: item.startedAt ?? item.updatedAt,
+        streaming: true,
+      }),
+      text: item.text,
+      updatedAt: item.updatedAt,
+    });
+  }
+  return byId === undefined ? messages : [...byId.values()];
 }
 
 function sortMessagesByTurnItemOrder(
@@ -3507,6 +3611,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.streaming') END = 1
             `;
             yield* sql`
+              UPDATE orchestration_v2_projection_turn_items AS item
+              SET payload_json = ${sql.literal(turnItemTextPayloadSql("item"))},
+                  text_length = NULL, text_json_bytes = 0
+              WHERE thread_id = ${event.threadId} AND run_id = ${runId} AND text_length IS NOT NULL
+            `;
+            yield* sql`
               UPDATE orchestration_v2_projection_runtime_requests
               SET status = 'cancelled', resolved_at = ${now},
                   payload_json = json_set(payload_json, '$.status', 'cancelled', '$.resolvedAt', ${now},
@@ -4068,9 +4178,39 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             `;
             break;
           }
+          case "turn-item.text-appended": {
+            const { itemId, offset, revision, text, updatedAt } = event.payload;
+            const chunk = encodeTextChunk(text);
+            const now = DateTime.formatIso(updatedAt);
+            const rows = yield* sql<{ readonly turn_item_id: string }>`
+              UPDATE orchestration_v2_projection_turn_items
+              SET text_length = text_length + ${text.length}, text_revision = ${revision},
+                  text_json_bytes = text_json_bytes + ${Buffer.byteLength(chunk)},
+                  historical_text_bytes = historical_text_bytes + CASE WHEN type = 'assistant_message'
+                    THEN ${Buffer.byteLength(text)}
+                    + CASE WHEN text_length = 0 AND historical_text_bytes > 0 THEN 1 ELSE 0 END
+                    ELSE 0 END,
+                  updated_at = ${now}, payload_json = json_set(payload_json, '$.updatedAt', ${now})
+              WHERE thread_id = ${event.threadId} AND turn_item_id = ${itemId}
+                AND text_length = ${offset} AND text_revision = ${revision - 1}
+              RETURNING turn_item_id
+            `;
+            if (rows.length === 0)
+              return yield* Effect.fail(new Error("Turn item text append lost its durable base."));
+            yield* sql`INSERT INTO orchestration_v2_projection_turn_item_text_chunks
+              VALUES (${event.threadId}, ${itemId}, ${revision}, ${chunk})`;
+            break;
+          }
           case "turn-item.updated": {
+            const stream =
+              isTurnItemText(event.payload) && event.payload.streaming ? event.payload.text : null;
+            const chunk = stream === null ? "" : encodeTextChunk(stream);
             const stored = splitCommandOutput(event.payload);
-            const payloadJson = yield* encodeTurnItemPayload(stored.item);
+            const payloadJson = yield* encodeTurnItemPayload(
+              stream !== null && isTurnItemText(stored.item)
+                ? { ...stored.item, text: "" }
+                : stored.item,
+            );
             const payload = parseEncodedPayload(payloadJson);
             const historical = historicalMessage(event.payload);
             const historicalTextBytes =
@@ -4096,6 +4236,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 native_attachment_allowance,
                 output_zstd,
                 output_bytes,
+                text_length,
+                text_json_bytes,
                 payload_json
               )
               VALUES (
@@ -4114,6 +4256,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 ${nativeAttachmentAllowance},
                 ${stored.output?.zstd ?? null},
                 ${stored.output?.bytes ?? 0},
+                ${stream?.length ?? null},
+                ${Buffer.byteLength(chunk)},
                 ${payloadJson}
               )
               ON CONFLICT(turn_item_id)
@@ -4134,8 +4278,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 output_zstd = COALESCE(excluded.output_zstd, output_zstd),
                 output_bytes = CASE WHEN excluded.output_zstd IS NULL THEN output_bytes
                   ELSE excluded.output_bytes END,
+                text_revision = text_revision + CASE
+                  WHEN text_length IS NOT NULL OR excluded.text_length IS NOT NULL THEN 1 ELSE 0 END,
+                text_length = excluded.text_length,
+                text_json_bytes = excluded.text_json_bytes,
                 payload_json = excluded.payload_json
             `;
+            if (stream !== null) {
+              yield* sql`DELETE FROM orchestration_v2_projection_turn_item_text_chunks
+                WHERE item_id = ${event.payload.id}`;
+              if (chunk.length > 0)
+                yield* sql`INSERT INTO orchestration_v2_projection_turn_item_text_chunks
+                  VALUES (${event.threadId}, ${event.payload.id}, 0, ${chunk})`;
+            }
             yield* recordRunReadback(event.payload, event.id).pipe(
               Effect.provideService(SqlClient.SqlClient, sql),
             );
@@ -4529,7 +4684,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   LIMIT ${Math.min(window.rowLimit, THREAD_HISTORY_PAGE_POLICY.maxItems)}
                 ), costs AS (
                   SELECT candidates.*,
-                    item.output_bytes + length(CAST(CASE WHEN item.type = 'subagent'
+                    item.output_bytes + item.text_json_bytes + length(CAST(CASE WHEN item.type = 'subagent'
                       THEN json_set(json_remove(item.payload_json, '$.prompt', '$.result', '$.progress'), '$.prompt', '', '$.result', NULL)
                       ELSE item.payload_json END AS BLOB)) AS payload_bytes
                   FROM candidates
@@ -5131,7 +5286,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           `;
           for (const row of rows) messageOrdinals.set(row.message_id, row.ordinal);
         }
-        const orderedMessages = sortMessagesByTurnItemOrder(messages, turnItems, messageOrdinals);
+        const snapshotMessages =
+          fields === undefined || fields.includes("messages")
+            ? messagesWithLiveAssistantItems(messages, turnItems, filter)
+            : messages;
+        const orderedMessages = sortMessagesByTurnItemOrder(
+          snapshotMessages,
+          turnItems,
+          messageOrdinals,
+        );
         const projection = {
           thread,
           runs,
@@ -6482,7 +6645,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               });
             const contentText = sql`CASE items.type
           WHEN 'user_message' THEN json_extract(items.payload_json, '$.text')
-          WHEN 'assistant_message' THEN json_extract(items.payload_json, '$.text')
+          WHEN 'assistant_message' THEN json_extract(${sql.literal(turnItemTextPayloadSql("items"))}, '$.text')
           WHEN 'command_execution' THEN 'Command: ' || json_extract(items.payload_json, '$.input') || char(10) ||
             'Exit code: ' || COALESCE(json_extract(items.payload_json, '$.exitCode'), 'unknown') || char(10) || COALESCE(zstd_text(items.output_zstd), '')
           WHEN 'error' THEN json_extract(items.payload_json, '$.failure.message')
@@ -7088,7 +7251,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           providerThreads,
           providerTurns,
           runtimeRequests,
-          messages,
+          messages: messagesWithLiveAssistantItems(messages, turnItems),
           turnItems,
         } satisfies ProjectionRuntimeRecoveryState;
       }).pipe(
@@ -7520,14 +7683,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
     const getLatestReplies: ProjectionStoreV2Shape["getLatestReplies"] = (threadIds) =>
       Effect.forEach(threadIds, (threadId) =>
         sql<{ run_id: string; text: string; completed_at: string | null }>`
-          SELECT item.run_id, substr(json_extract(item.payload_json, '$.text'), 1, ${LATEST_REPLY_TEXT_LIMIT}) AS text,
+          SELECT item.run_id, substr(json_extract(${sql.literal(turnItemTextPayloadSql("item"))}, '$.text'), 1, ${LATEST_REPLY_TEXT_LIMIT}) AS text,
             run.completed_at
           FROM orchestration_v2_projection_turn_items item
           JOIN orchestration_v2_projection_runs run
             ON run.run_id = item.run_id AND run.thread_id = item.thread_id
           WHERE item.thread_id = ${threadId} AND item.type = 'assistant_message'
             AND COALESCE(json_extract(item.payload_json, '$.responseKind'), 'final') != 'commentary'
-            AND COALESCE(json_extract(item.payload_json, '$.text'), '') != ''
+            AND (item.text_length > 0 OR COALESCE(json_extract(item.payload_json, '$.text'), '') != '')
             AND run.status IN ${sql.in(REPLY_RUN_STATUSES)}
             AND EXISTS (
               SELECT 1 FROM orchestration_v2_projection_nodes node
@@ -8492,6 +8655,38 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         Effect.mapError(controlReadError(threadId)),
       );
 
+    const getTurnItemTextHead: ProjectionStoreV2Shape["getTurnItemTextHead"] = (threadId, itemId) =>
+      sql<{ offset: number; revision: number }>`
+        SELECT text_length AS offset, text_revision AS revision
+        FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ${threadId} AND turn_item_id = ${itemId} AND text_length IS NOT NULL
+      `.pipe(
+        Effect.map((rows) => rows[0] ?? null),
+        Effect.mapError(controlReadError(threadId)),
+      );
+
+    const getTurnItemAtSequence: ProjectionStoreV2Shape["getTurnItemAtSequence"] = (
+      threadId,
+      itemId,
+    ) =>
+      sql<{ payload_json: string; sequence: number }>`
+        SELECT ${sql.literal(turnItemPayloadSql("item"))} AS payload_json,
+          COALESCE((SELECT last_sequence FROM orchestration_v2_projection_metadata
+            WHERE projection_name = 'thread-projections'), 0) AS sequence
+        FROM orchestration_v2_projection_turn_items AS item
+        WHERE thread_id = ${threadId} AND turn_item_id = ${itemId}
+      `.pipe(
+        Effect.flatMap((rows) => {
+          const row = rows[0];
+          return row === undefined
+            ? Effect.succeed(null)
+            : decodeTurnItemPayload(row.payload_json).pipe(
+                Effect.map((item) => ({ item, sequence: row.sequence })),
+              );
+        }),
+        Effect.mapError(controlReadError(threadId)),
+      );
+
     const getTurnItem: ProjectionStoreV2Shape["getTurnItem"] = ({ threadId, itemId }) =>
       sql<{
         payload_json: string;
@@ -8986,7 +9181,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           CASE WHEN type = 'user_message' THEN json_extract(payload_json, '$.inputIntent') END AS input_intent,
           CASE WHEN type = 'user_message' THEN json_extract(payload_json, '$.createdBy') END AS created_by,
           CASE WHEN type IN ('user_message', 'assistant_message') THEN json_extract(payload_json, '$.messageId') END AS message_id,
-          length(CAST(payload_json AS BLOB)) AS payload_bytes
+          text_json_bytes + length(CAST(payload_json AS BLOB)) AS payload_bytes
         FROM orchestration_v2_projection_turn_items WHERE thread_id = ${threadId}
         ORDER BY ordinal ASC, turn_item_id ASC`;
         const items: Array<TimelineIndexItem> = rows.map((row) => ({
@@ -9076,8 +9271,32 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         };
       }).pipe(Effect.mapError(timelineIndexReadError(threadId)));
 
-    const { searchThread, searchThreadStream } = yield* makeThreadFind((threadId) =>
-      readTimelineIndex(threadId, new Set()).pipe(Effect.map((index) => index.visible)),
+    const { searchThread, searchThreadStream } = yield* makeThreadFind(
+      (threadId) =>
+        readTimelineIndex(threadId, new Set()).pipe(Effect.map((index) => index.visible)),
+      (threadId, sources) => {
+        const wanted = JSON.stringify(
+          sources.map(({ sourceThreadId, sourceItemId }) => ({
+            threadId: sourceThreadId,
+            id: sourceItemId,
+          })),
+        );
+        return sql<{
+          thread_id: string;
+          turn_item_id: string;
+          payload_json: string;
+          entry_id: string;
+          item_type: OrchestrationV2TurnItem["type"];
+        }>`
+          SELECT item.thread_id, item.turn_item_id, ${sql.literal(turnItemTextPayloadSql("item"))} AS payload_json,
+            COALESCE(json_extract(item.payload_json, '$.messageId'), item.turn_item_id) AS entry_id,
+            item.type AS item_type
+          FROM orchestration_v2_projection_turn_items AS item
+          JOIN json_each(${wanted}) AS wanted
+            ON item.thread_id = json_extract(wanted.value, '$.threadId')
+              AND item.turn_item_id = json_extract(wanted.value, '$.id')
+        `.pipe(Effect.mapError(controlReadError(threadId)));
+      },
     );
 
     const getThreadHistoryPage: ProjectionStoreV2Shape["getThreadHistoryPage"] = (
@@ -9184,9 +9403,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 text: string | null;
                 scheduled: number;
               }>`SELECT turn_item_id,
-                substr(json_extract(payload_json, '$.text'), 1, ${THREAD_PROMPT_INDEX_PROMPT_CHARACTERS}) AS text,
+                substr(json_extract(${sql.literal(turnItemTextPayloadSql("item"))}, '$.text'), 1, ${THREAD_PROMPT_INDEX_PROMPT_CHARACTERS}) AS text,
                 json_extract(payload_json, '$.scheduledTaskId') IS NOT NULL AS scheduled
-              FROM orchestration_v2_projection_turn_items
+              FROM orchestration_v2_projection_turn_items AS item
               WHERE thread_id = ${threadId} AND turn_item_id IN ${sql.in(itemIds.slice(start, start + 500))}`;
               for (const row of rows)
                 texts.set(row.turn_item_id, {
@@ -10386,6 +10605,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getMessageCount,
       getNextTurnItemOrdinal,
       getTurnItem,
+      getTurnItemAtSequence,
+      getTurnItemTextHead,
       getVisibleTurnItem,
       getVisibleTurnItemRecord,
       getThreadRecords,
@@ -10474,6 +10695,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getMessageCount: readOnReader(service.getMessageCount),
       getNextTurnItemOrdinal: readOnReader(service.getNextTurnItemOrdinal),
       getTurnItem: readOnReader(service.getTurnItem),
+      getTurnItemAtSequence: readOnReader(service.getTurnItemAtSequence),
+      getTurnItemTextHead: readOnReader(service.getTurnItemTextHead),
       getVisibleTurnItem: readOnReader(service.getVisibleTurnItem),
       getVisibleTurnItemRecord: readOnReader(service.getVisibleTurnItemRecord),
       getThreadRecords: readOnReader(service.getThreadRecords),
@@ -10505,6 +10728,7 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
   ProjectionStoreV2,
   Effect.gen(function* () {
     const replayState = yield* Ref.make(makeProjectionReplayState());
+    const textRevisions = new Map<TurnItemId, number>();
     const sequence = yield* Ref.make(0);
 
     const sideChatContexts = new Map<ThreadId, ProjectionHandoffHistory>();
@@ -10521,6 +10745,8 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
         Effect.sync(() => {
           if (event.type === "side-chat.context-captured")
             sideChatContexts.set(event.threadId, event.payload);
+          if (event.type === "turn-item.text-appended")
+            textRevisions.set(event.payload.itemId, event.payload.revision);
         }).pipe(
           Effect.andThen(
             Effect.gen(function* () {
@@ -10835,6 +11061,20 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
               state.projections.get(threadId)?.turnItems.find((item) => item.id === itemId) ?? null,
           ),
         ),
+      getTurnItemTextHead: (threadId, itemId) =>
+        service
+          .getTurnItem({ threadId, itemId })
+          .pipe(
+            Effect.map((item) =>
+              item !== null && isTurnItemText(item) && item.streaming
+                ? { offset: item.text.length, revision: textRevisions.get(itemId) ?? 0 }
+                : null,
+            ),
+          ),
+      getTurnItemAtSequence: (threadId, itemId) =>
+        service
+          .getTurnItem({ threadId, itemId })
+          .pipe(Effect.map((item) => (item === null ? null : { item, sequence: 0 }))),
       getVisibleTurnItem: ({ threadId, itemId, sourceThreadId }) =>
         service
           .getThreadProjection(threadId)
@@ -11319,7 +11559,13 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
           if (!projection) {
             return yield* new ProjectionStoreThreadNotFoundError({ threadId });
           }
-          return projection;
+          return {
+            ...projection,
+            messages: sortMessagesByTurnItemOrder(
+              messagesWithLiveAssistantItems(projection.messages, projection.turnItems),
+              projection.turnItems,
+            ),
+          };
         }),
       getTurnStartContext: (threadId, runId) =>
         service.getThreadProjection(threadId).pipe(

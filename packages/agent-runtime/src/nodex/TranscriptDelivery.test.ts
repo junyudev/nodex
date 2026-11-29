@@ -155,7 +155,7 @@ describe("transcript delivery", () => {
       subscriptionId: "full",
       event,
     }));
-    const deliver = makeTranscriptDelivery("transcript");
+    const { deliver } = makeTranscriptDelivery("transcript");
     const transcript = events.flatMap((event) => deliver(event) ?? []);
 
     expect(read(transcript)).toEqual(read(full));
@@ -194,7 +194,7 @@ describe("transcript delivery", () => {
   });
 
   it("sends a settled item whole the next time and keeps other events unchanged", () => {
-    const deliver = makeTranscriptDelivery("transcript");
+    const { deliver } = makeTranscriptDelivery("transcript");
     const settled = turnItem(item("assistant_message", 3, "Done.", false, 1), 1);
     const again = turnItem(item("assistant_message", 3, "Done. Edited.", false, 2), 2);
     expect(deliver(settled)).toMatchObject({ type: "event", event: settled });

@@ -764,7 +764,7 @@ const AgentRequest = Schema.Union([
       afterSequence: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
       eventTypes: Schema.optional(Schema.Array(EventType).check(Schema.isMaxLength(64))),
       subagentTree: Schema.optional(Schema.Boolean),
-      delivery: Schema.optional(Schema.Literal("transcript")),
+      delivery: Schema.optional(Schema.Literals(["transcript", "invalidation"])),
     }),
   ),
   request(
@@ -2409,9 +2409,8 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
           });
         const observe = makeObservedEventDelivery(
           input.id,
-          input.method === "events.observe" && input.input.delivery === "transcript"
-            ? "transcript"
-            : "events",
+          input.method === "events.observe" ? (input.input.delivery ?? "events") : "events",
+          projections.getTurnItemAtSequence,
         );
         const consume: Effect.Effect<void, unknown> =
           input.method === "execution.observe"

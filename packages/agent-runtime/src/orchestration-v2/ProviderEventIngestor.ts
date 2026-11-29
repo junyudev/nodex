@@ -47,6 +47,7 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { stripUnservedToolOutputImageBytes } from "./toolOutputImageBytes.ts";
 import { isNativeCompactCommand } from "./nativeMaintenanceCommand.ts";
 import { retryObservation } from "./ProviderObservation.ts";
+import { isTurnItemText } from "./turnItemStorage.ts";
 
 export class ProviderEventNormalizeError extends Schema.TaggedError<ProviderEventNormalizeError>()(
   "ProviderEventNormalizeError",
@@ -270,6 +271,8 @@ export interface ProviderEventIngestInput {
   readonly nodeId?: NodeId;
   readonly rawEventId?: RawEventId;
   readonly event: ProviderAdapter.ProviderAdapterV2Event;
+  /** The Run owner has resolved a native suffix against its paragraph boundary. */
+  readonly paragraphText?: true;
   readonly analyticsContext?: ProviderTurnAnalyticsContext;
 }
 
@@ -793,6 +796,44 @@ export const layer: Layer.Layer<
               }),
             ];
           case "turn_item.updated": {
+            const offered = input.event.turnItem;
+            const append = input.event.textAppend;
+            if (
+              input.paragraphText &&
+              input.commandId === undefined &&
+              append !== undefined &&
+              isTurnItemText(offered) &&
+              offered.streaming
+            ) {
+              const head = yield* projections.getTurnItemTextHead(offered.threadId, offered.id);
+              if (head !== null && head.offset === append.offset) {
+                const appended: OrchestrationV2DomainEvent[] = [];
+                // A late paragraph boundary can release a large suffix at once.
+                // Keep each event under the public frame budget while committing the flush atomically.
+                for (let start = 0; start < append.text.length;) {
+                  let end = Math.min(start + 64 * 1024, append.text.length);
+                  const last = append.text.charCodeAt(end - 1);
+                  if (end < append.text.length && last >= 0xd800 && last <= 0xdbff) end -= 1;
+                  appended.push(
+                    yield* makeDomainEvent(input, {
+                      type: "turn-item.text-appended",
+                      threadId: offered.threadId,
+                      runId: offered.runId,
+                      nodeId: offered.nodeId,
+                      payload: {
+                        itemId: offered.id,
+                        text: append.text.slice(start, end),
+                        offset: append.offset + start,
+                        revision: head.revision + appended.length + 1,
+                        updatedAt: offered.updatedAt,
+                      },
+                    }),
+                  );
+                  start = end;
+                }
+                return appended;
+              }
+            }
             const item = yield* retainViewedImage(input.event.turnItem).pipe(
               Effect.flatMap(enrichDesktopTool),
             );

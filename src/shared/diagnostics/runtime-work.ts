@@ -202,6 +202,12 @@ export function classifyRuntimeFrame(frame: unknown): RuntimeFrameWork | null {
   if (typeof frame.subscriptionId !== "string") return null;
   if (frame.type === "event.error")
     return { kind: "event", subscriptionId: frame.subscriptionId, metric: "runtime.event:error" };
+  if (frame.type === "event.invalidation")
+    return {
+      kind: "event",
+      subscriptionId: frame.subscriptionId,
+      metric: "runtime.event:invalidation",
+    };
   // A transcript's live item arrives as a patch against the version it already holds.
   if (frame.type === "event.item-patch")
     return {

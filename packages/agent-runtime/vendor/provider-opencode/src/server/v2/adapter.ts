@@ -927,6 +927,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       ProviderAdapter.ProviderAdapterEventStreamError
     >({
       label: "OpenCode native events",
+      sizeOf: ProviderAdapter.providerEventBytes,
       mapOverflow: (cause) =>
         new ProviderAdapter.ProviderAdapterEventStreamError({
           driver: driver,
@@ -1174,7 +1175,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         },
       });
 
-    /** One text or reasoning block, re-emitted with its accumulated text on every change. */
+    /** One text or reasoning block and the native suffix since its last update. */
     const emitText = Effect.fnUntraced(function* (
       state: ThreadState,
       turn: ActiveTurn,
@@ -1186,6 +1187,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       kind: "text" | "reasoning",
       update: (current: string) => string,
       completed = "text" in data,
+      delta?: string,
     ) {
       const nativeId = `${data.assistantMessageID}:${kind}:${data.ordinal}`;
       const updatedAt = yield* DateTime.now;
@@ -1195,6 +1197,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         startedAt: updatedAt,
         text: "",
       };
+      const textAppend = completed || delta === undefined
+        ? undefined
+        : { offset: entry.text.length, text: delta };
       entry.text = update(entry.text);
       if (completed) turn.texts.delete(nativeId);
       else turn.texts.set(nativeId, entry);
@@ -1208,6 +1213,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         yield* emit({
           type: "turn_item.updated",
           driver,
+          ...(textAppend === undefined ? {} : { textAppend }),
           turnItem: { ...base, type: "reasoning", text: entry.text, streaming: !completed },
         });
         return;
@@ -1230,10 +1236,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         createdAt: entry.startedAt,
         updatedAt,
       };
-      yield* emit({ type: "message.updated", driver, message });
+      if (completed) yield* emit({ type: "message.updated", driver, message });
       yield* emit({
         type: "turn_item.updated",
         driver,
+        ...(textAppend === undefined ? {} : { textAppend }),
         turnItem: {
           ...base,
           type: "assistant_message",
@@ -2375,8 +2382,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         case "session.reasoning.ended": {
           const data = event.data;
           const kind = event.type.startsWith("session.text.") ? "text" : "reasoning";
+          const delta = "delta" in data ? data.delta : undefined;
           return yield* emitText(state, turn, data, kind, (text) =>
-            "delta" in data ? text + data.delta : "text" in data ? data.text : text,
+            delta !== undefined ? text + delta : "text" in data ? data.text : text,
+            "text" in data, delta,
           );
         }
         case "session.tool.input.started": {

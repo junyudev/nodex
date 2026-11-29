@@ -297,6 +297,7 @@ interface ActiveOpenCodeTurn {
   readonly runAttemptId: OrchestrationV2ProviderTurn["runAttemptId"];
   readonly startedAt: DateTime.Utc;
   readonly itemOrdinals: Map<string, number>;
+  readonly textEmission: Map<string, { startedAt: DateTime.Utc; finalText?: string }>;
   readonly parts: Map<string, Exclude<OpenCodePart, ToolPart>>;
   readonly partIdsByMessage: Map<string, Set<string>>;
   readonly toolNamesByCallId: Map<string, string>;
@@ -1104,6 +1105,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           ProviderAdapter.ProviderAdapterEventStreamError
         >({
           label: "OpenCode native events",
+          sizeOf: ProviderAdapter.providerEventBytes,
           mapOverflow: (cause) =>
             new ProviderAdapter.ProviderAdapterEventStreamError({
               driver: OPENCODE_PROVIDER,
@@ -1327,12 +1329,16 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           turn: ActiveOpenCodeTurn,
           part: Extract<OpenCodePart, { type: "text" | "reasoning" }>,
           forceCompleted = false,
+          textAppend?: { readonly offset: number; readonly text: string },
         ) {
           if (part.type === "text" && (part.ignored === true || part.synthetic === true)) return;
           if (part.text.length === 0) return;
           const emittedAt = yield* DateTime.now;
           const isCompleted = forceCompleted || part.time?.end !== undefined;
-          const startedAt = dateTimeFromEpoch(part.time?.start, emittedAt);
+          const prior = turn.textEmission.get(part.id);
+          if (isCompleted && prior?.finalText === part.text) return;
+          const startedAt = prior?.startedAt ?? dateTimeFromEpoch(part.time?.start, emittedAt);
+          turn.textEmission.set(part.id, { startedAt, ...(isCompleted ? { finalText: part.text } : {}) });
           const completedAt = isCompleted ? dateTimeFromEpoch(part.time?.end, emittedAt) : null;
           const nativeItemRef = providerRef(part.id);
           const nodeId = idAllocator.derive.nodeFromProviderItem({
@@ -1384,7 +1390,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               createdAt: startedAt,
               updatedAt: emittedAt,
             };
-            yield* emitProviderEvent({
+            if (isCompleted) yield* emitProviderEvent({
               type: "message.updated",
               driver: OPENCODE_PROVIDER,
               message,
@@ -1392,6 +1398,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             yield* emitProviderEvent({
               type: "turn_item.updated",
               driver: OPENCODE_PROVIDER,
+              ...(textAppend === undefined || isCompleted ? {} : { textAppend }),
               turnItem: {
                 id: turnItemId,
                 threadId: turn.threadId,
@@ -1418,6 +1425,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           yield* emitProviderEvent({
             type: "turn_item.updated",
             driver: OPENCODE_PROVIDER,
+            ...(textAppend === undefined || isCompleted ? {} : { textAppend }),
             turnItem: {
               id: turnItemId,
               threadId: turn.threadId,
@@ -2438,6 +2446,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             runAttemptId: null,
             startedAt,
             itemOrdinals: new Map(),
+            textEmission: new Map(),
             usage: makeOpenCodeTurnTokenUsageAccumulator(),
             parts: new Map(),
             partIdsByMessage: new Map(),
@@ -2729,7 +2738,10 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           }
           const updated = { ...current, text: current.text + event.properties.delta };
           turn.parts.set(updated.id, updated);
-          yield* emitTextPart(state, turn, updated);
+          yield* emitTextPart(state, turn, updated, false, {
+            offset: current.text.length,
+            text: event.properties.delta,
+          });
         });
 
         const handleAssistantCompleted = Effect.fnUntraced(function* (
@@ -3476,6 +3488,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 runAttemptId: turnInput.attemptId,
                 startedAt,
                 itemOrdinals: new Map(),
+                textEmission: new Map(),
                 usage: makeOpenCodeTurnTokenUsageAccumulator(),
                 parts: new Map(),
                 partIdsByMessage: new Map(),

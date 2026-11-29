@@ -2055,6 +2055,10 @@ export const layerWithOptions = (
           >({
             label: "Provider event subscription",
             maxItems: MAX_EVENT_SUBSCRIPTION_ITEMS,
+            sizeOf: (signal) =>
+              signal.type === "event"
+                ? ProviderAdapter.providerEventBytes(signal.event)
+                : BoundedQueue.encodedBytes(signal),
             mapOverflow: (cause) =>
               new ProviderAdapter.ProviderAdapterEventStreamError({
                 driver: runtime.driver,

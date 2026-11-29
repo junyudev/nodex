@@ -1,3 +1,4 @@
+import { encodedBytes } from "@nodex/runtime-shared/BoundedQueue";
 import path from "node:path";
 import type { OrchestrationV2HistoricalMessage } from "@nodex/runtime-contracts";
 import {
@@ -135,6 +136,8 @@ export const ProviderAdapterV2Event = Schema.Union([
     type: Schema.Literal("turn_item.updated"),
     driver: ProviderDriverKind,
     turnItem: OrchestrationV2TurnItem,
+    // Native streams can vouch for this suffix without re-reading the accumulated item.
+    textAppend: Schema.optional(Schema.Struct({ offset: Schema.Int, text: Schema.String })),
   }),
   Schema.Struct({
     type: Schema.Literal("runtime_request.updated"),
@@ -192,6 +195,18 @@ export function workflowMemberThreads(
       thread.lineage.parentThreadId === subagent.childThreadId &&
       memberIds.delete(thread.id),
   );
+}
+
+/** Bound retained text from the known suffix, or from the size of an unverified snapshot. */
+export function providerEventBytes(event: ProviderAdapterV2Event): number {
+  if (event.type === "turn_item.updated") {
+    const item = event.turnItem;
+    if ((item.type === "reasoning" || item.type === "assistant_message") && item.streaming) {
+      const textBytes = (event.textAppend?.text.length ?? item.text.length) * 3;
+      return textBytes + encodedBytes({ ...event, textAppend: undefined, turnItem: { ...item, text: "" } });
+    }
+  }
+  return encodedBytes(event);
 }
 
 export class ProviderAdapterCapabilitiesError extends Schema.TaggedError<ProviderAdapterCapabilitiesError>()(

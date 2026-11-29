@@ -1045,7 +1045,7 @@ export interface AgentRuntimeOperations
        * A transcript reader holds every item it was sent: live items arrive as patches against
        * its copy, and assistant message records, which repeat item text, are not sent.
        */
-      readonly delivery?: "transcript";
+      readonly delivery?: "transcript" | "invalidation";
     };
     readonly output: {
       readonly subscribed: true;
@@ -1320,6 +1320,11 @@ export type AgentRuntimeNotification =
       readonly incarnationId: string;
     }
   | { readonly type: "event"; readonly subscriptionId: string; readonly event: AgentEvent }
+  | {
+      readonly type: "event.invalidation";
+      readonly subscriptionId: string;
+      readonly sequence: number;
+    }
   /** A transcript subscription's next version of a live item it already holds. */
   | {
       readonly type: "event.item-patch";

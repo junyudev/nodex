@@ -764,19 +764,28 @@ describe("AgentRuntimeSessionObservation", () => {
         subscriptionId: "observer",
         afterSequence: 42,
       } as const);
-      const event = { type: "run.updated" } as never;
+      const sequence = 43;
       yield* Queue.offerAll(notifications, [
-        { delivery: 1, notification: { type: "event", subscriptionId: "other", event } },
-        { delivery: 2, notification: { type: "event", subscriptionId: "observer", event } },
+        {
+          delivery: 1,
+          notification: { type: "event.invalidation", subscriptionId: "other", sequence },
+        },
+        {
+          delivery: 2,
+          notification: { type: "event.invalidation", subscriptionId: "observer", sequence },
+        },
         {
           delivery: 3,
           notification: { type: "event.error", subscriptionId: "observer", message: "stopped" },
         },
-        { delivery: 4, notification: { type: "event", subscriptionId: "observer", event } },
+        {
+          delivery: 4,
+          notification: { type: "event.invalidation", subscriptionId: "observer", sequence },
+        },
       ] as unknown as AgentRuntimeProcessDelivery[]);
       // The watch does not wait on a stream that will never speak again.
       expect(Array.from(yield* Fiber.join(reader))).toEqual([
-        { kind: "event", event },
+        { kind: "invalidation", sequence },
         { kind: "reset" },
       ]);
     }),

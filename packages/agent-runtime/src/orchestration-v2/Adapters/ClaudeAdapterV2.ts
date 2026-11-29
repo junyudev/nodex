@@ -3307,7 +3307,12 @@ interface ActiveClaudeTurnContext {
     } | null;
     readonly blocks: Map<
       string,
-      { readonly startedAt: DateTime.Utc; readonly ordinal: number; text: string }
+      {
+        readonly startedAt: DateTime.Utc;
+        readonly ordinal: number;
+        text: string;
+        completed?: boolean;
+      }
     >;
   };
   readonly toolCalls: Map<string, ActiveClaudeToolCall>;
@@ -5277,6 +5282,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           ProviderAdapter.ProviderAdapterEventStreamError
         >({
           label: "Claude native events",
+          sizeOf: ProviderAdapter.providerEventBytes,
           mapOverflow: (cause) =>
             new ProviderAdapter.ProviderAdapterEventStreamError({
               driver: CLAUDE_PROVIDER,
@@ -7202,11 +7208,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               if (context === null || context.nativeTurnId !== update.turnId) return;
               const block = context.reasoning.blocks.get(update.itemId);
               if (block === undefined || update.text.length === 0) return;
+              if (update.completed && block.completed && block.text === update.text) return;
               block.text = update.text;
+              block.completed = update.completed;
               const now = yield* DateTime.now;
               yield* emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CLAUDE_PROVIDER,
+                ...(update.textAppend === undefined ? {} : { textAppend: update.textAppend }),
                 turnItem: {
                   id: idAllocator.derive.turnItemFromProviderItem({
                     driver: CLAUDE_PROVIDER,

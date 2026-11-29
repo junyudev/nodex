@@ -14450,12 +14450,14 @@ describe("Claude ACP native work", () => {
         assert.equal(childTool.threadId, task.childThreadId);
         assert.equal(childTool.runId, null);
         assert.equal(childTool.providerTurnId, null);
+        // A streaming reply is its assistant item; its message settles with the reply.
         assert.isTrue(
           h.events.some(
             (event) =>
-              event.type === "message.updated" &&
-              event.message.threadId === task.childThreadId &&
-              event.message.text === "Child research",
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "assistant_message" &&
+              event.turnItem.threadId === task.childThreadId &&
+              event.turnItem.text === "Child research",
           ),
         );
         yield* h.childState("child-1", "idle");

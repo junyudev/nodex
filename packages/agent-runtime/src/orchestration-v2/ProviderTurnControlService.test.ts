@@ -263,6 +263,8 @@ it.effect(
           getTimelineMetadataPage: () => Effect.die("Unused timeline metadata read"),
           getMessageCount: () => Effect.die("unused message count"),
           getNextTurnItemOrdinal: () => Effect.die("unused ordinal read"),
+          getTurnItemTextHead: () => Effect.succeed(null),
+          getTurnItemAtSequence: () => Effect.succeed(null),
           getTurnItem: () => Effect.die("unused turn item read"),
           getVisibleTurnItemRecord: () => Effect.die("unused visible record"),
           getVisibleTurnItem: () => Effect.die("unused visible turn item read"),

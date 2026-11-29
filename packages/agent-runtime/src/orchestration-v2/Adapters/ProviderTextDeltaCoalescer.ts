@@ -9,6 +9,7 @@ export interface ProviderTextDeltaUpdate {
   readonly itemId: string;
   readonly text: string;
   readonly completed: boolean;
+  readonly textAppend?: { readonly offset: number; readonly text: string };
 }
 
 export interface ProviderTextDeltaCoalescer {
@@ -34,7 +35,7 @@ interface BufferedProviderText {
   readonly turnId: string;
   readonly itemId: string;
   readonly text: string;
-  readonly dirty: boolean;
+  readonly pending: string;
 }
 
 function providerTextBufferKey(turnId: string, itemId: string): string {
@@ -62,7 +63,10 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
           const current = yield* Ref.get(buffered);
           const updates: Array<ProviderTextDeltaUpdate> = [];
           for (const message of current.values()) {
-            if (!options.predicate(message) || (options.onlyDirty && !message.dirty)) {
+            if (
+              !options.predicate(message) ||
+              (options.onlyDirty && message.pending.length === 0)
+            ) {
               continue;
             }
             updates.push({
@@ -70,6 +74,14 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
               itemId: message.itemId,
               text: message.text,
               completed: options.completed,
+              ...(options.completed
+                ? {}
+                : {
+                    textAppend: {
+                      offset: message.text.length - message.pending.length,
+                      text: message.pending,
+                    },
+                  }),
             });
           }
           const emitUpdates = Effect.forEach(updates, input.emit, { discard: true });
@@ -79,13 +91,16 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
           yield* Ref.update(buffered, (current) => {
             const next = new Map(current);
             for (const [key, message] of current) {
-              if (!options.predicate(message) || (options.onlyDirty && !message.dirty)) {
+              if (
+                !options.predicate(message) ||
+                (options.onlyDirty && message.pending.length === 0)
+              ) {
                 continue;
               }
               if (options.completed) {
                 next.delete(key);
               } else {
-                next.set(key, { ...message, dirty: false });
+                next.set(key, { ...message, pending: "" });
               }
             }
             return next;
@@ -116,7 +131,7 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
                         turnId,
                         itemId,
                         text: `${existing?.text ?? ""}${delta}`,
-                        dirty: true,
+                        pending: (existing?.pending ?? "") + delta,
                       });
                       return next;
                     });

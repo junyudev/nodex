@@ -32,80 +32,176 @@ const TOP_LEVEL_HEADING_PATTERN = /^#{1,6}(?:[ \t]|$)/;
  * A section title holds the boundary until a content line follows it, so a
  * title never lands alone and waits above a block that is still streaming.
  */
-export function splitBufferedAssistantText(text: string): { ready: string; rest: string } {
-  let openFence: { marker: string; indent: number } | null = null;
-  let boundary = -1;
-  let lineStart = 0;
-  let titleAwaitingContent = false;
-  for (;;) {
-    const newline = text.indexOf("\n", lineStart);
-    const line = text
-      .slice(lineStart, newline === -1 ? text.length : newline)
-      .replace(/[ \t\r]+$/, "");
+class ParagraphScanner {
+  #openFence: { marker: string; indent: number } | null = null;
+  #lineStart = 0;
+  #lineLength = 0;
+  #lineParts: string[] = [];
+  #titleAwaitingContent = false;
+  // The list marker has at most ten characters plus its required separator.
+  #listPrefix = "";
+  #listLookahead = true;
+  boundary = 0;
+
+  append(text: string): void {
+    let start = 0;
+    while (start < text.length) {
+      const newline = text.indexOf("\n", start);
+      const fragment = text.slice(start, newline === -1 ? text.length : newline);
+      this.#lineParts.push(fragment);
+      this.#lineLength += fragment.length;
+      this.#lookAheadForListItem(fragment);
+      if (newline === -1) return;
+      this.#finishLine();
+      start = newline + 1;
+    }
+  }
+
+  #lookAheadForListItem(fragment: string): void {
     if (
-      openFence === null &&
-      lineStart > 0 &&
-      !titleAwaitingContent &&
-      LIST_ITEM_START_PATTERN.test(line)
+      !this.#listLookahead ||
+      this.#openFence !== null ||
+      this.#lineStart === 0 ||
+      this.#titleAwaitingContent
+    )
+      return;
+    const content = this.#listPrefix === "" ? fragment.replace(/^[ \t]+/, "") : fragment;
+    const start = this.#listPrefix.length;
+    this.#listPrefix += content.slice(0, 11 - start);
+    const marker = LIST_ITEM_START_PATTERN.exec(this.#listPrefix);
+    if (marker === null) {
+      if (this.#listPrefix.length === 11) this.#listLookahead = false;
+      return;
+    }
+    if (
+      /[^ \t\r]/.test(this.#listPrefix.slice(marker[0].length)) ||
+      /[^ \t\r]/.test(content.slice(11 - start))
     ) {
-      boundary = lineStart;
+      this.boundary = this.#lineStart;
+      this.#listLookahead = false;
     }
-    if (newline === -1) {
-      break;
-    }
+  }
+
+  #finishLine(): void {
+    const line = this.#lineParts.join("").replace(/[ \t\r]+$/, "");
+    const end = this.#lineStart + this.#lineLength + 1;
     const fenceMatch = MARKDOWN_FENCE_PATTERN.exec(line);
     if (fenceMatch) {
       const indent = fenceMatch[1]!.length;
       const marker = fenceMatch[2]!;
-      if (openFence === null) {
-        openFence = { marker, indent };
-        titleAwaitingContent = false;
+      if (this.#openFence === null) {
+        this.#openFence = { marker, indent };
+        this.#titleAwaitingContent = false;
       } else if (
-        marker[0] === openFence.marker[0] &&
-        marker.length >= openFence.marker.length &&
-        indent <= openFence.indent + 3 &&
+        marker[0] === this.#openFence.marker[0] &&
+        marker.length >= this.#openFence.marker.length &&
+        indent <= this.#openFence.indent + 3 &&
         line.length === indent + marker.length
       ) {
-        // CommonMark: a closing fence carries no info string.
-        openFence = null;
-        boundary = newline + 1;
+        this.#openFence = null;
+        this.boundary = end;
       }
-    } else if (openFence === null && BLANK_LINE_PATTERN.test(line) && lineStart > 0) {
-      if (!titleAwaitingContent) {
-        boundary = newline + 1;
-      }
-    } else if (openFence === null) {
-      if (lineStart > 0 && !titleAwaitingContent && TOP_LEVEL_HEADING_PATTERN.test(line)) {
-        boundary = lineStart;
-      }
-      titleAwaitingContent = SECTION_TITLE_PATTERN.test(line);
+    } else if (this.#openFence === null && BLANK_LINE_PATTERN.test(line) && this.#lineStart > 0) {
+      if (!this.#titleAwaitingContent) this.boundary = end;
+    } else if (this.#openFence === null) {
+      if (
+        this.#lineStart > 0 &&
+        !this.#titleAwaitingContent &&
+        TOP_LEVEL_HEADING_PATTERN.test(line)
+      )
+        this.boundary = this.#lineStart;
+      this.#titleAwaitingContent = SECTION_TITLE_PATTERN.test(line);
     }
-    lineStart = newline + 1;
+    this.#lineStart = end;
+    this.#lineLength = 0;
+    this.#lineParts = [];
+    this.#listPrefix = "";
+    this.#listLookahead = true;
   }
-  if (boundary === -1) {
-    return { ready: "", rest: text };
-  }
-  return { ready: text.slice(0, boundary), rest: text.slice(boundary) };
+}
+
+export function splitBufferedAssistantText(text: string): { ready: string; rest: string } {
+  const scanner = new ParagraphScanner();
+  scanner.append(text);
+  return { ready: text.slice(0, scanner.boundary), rest: text.slice(scanner.boundary) };
 }
 
 /** Paragraph updates of one message land at most once per window. */
 export const ASSISTANT_STREAMING_WINDOW_MS = 400;
 
-/**
- * Buffer assistant messages and reasoning alike, keeping unfinished markdown out of the read
- * model. Paragraphs that arrive inside one window are held and land together when it ends, so
- * the last paragraph of a burst never waits for an update that may not come.
- */
-export function makeAssistantStreamingFilter(mode: ResponseStreamingMode) {
-  const delivered = new Map<string, { text: string; at: number }>();
-  const held = new Map<
-    string,
-    {
-      readonly event: ProviderAdapter.ProviderAdapterV2Event;
-      readonly text: string;
-      readonly dueAt: number;
+type TextOffer = Extract<
+  ProviderAdapter.ProviderAdapterV2Event,
+  { type: "message.updated" | "turn_item.updated" }
+>;
+
+interface StreamedParagraphs {
+  scanner: ParagraphScanner;
+  pending: string[];
+  source: string;
+  ready: string;
+  offered: TextOffer;
+  deliveredAt: number | undefined;
+  dueAt: number | undefined;
+  metadata: string | undefined;
+  deliveredType?: "assistant_message" | "reasoning";
+  replaced: boolean;
+}
+
+function takeReady(entry: StreamedParagraphs): string {
+  let remaining = entry.scanner.boundary - (entry.replaced ? 0 : entry.ready.length);
+  const ready: string[] = [];
+  let consumed = 0;
+  for (const part of entry.pending) {
+    if (remaining === 0) break;
+    if (part.length > remaining) {
+      ready.push(part.slice(0, remaining));
+      entry.pending[consumed] = part.slice(remaining);
+      break;
     }
-  >();
+    ready.push(part);
+    remaining -= part.length;
+    consumed += 1;
+  }
+  entry.pending.splice(0, consumed);
+  return ready.join("");
+}
+
+/** Keep incomplete Markdown buffered and coalesce each newly ready suffix inside the same window. */
+export function makeAssistantStreamingFilter(mode: ResponseStreamingMode) {
+  const items = new Map<string, StreamedParagraphs>();
+  const held = new Map<string, StreamedParagraphs>();
+
+  const deliver = (entry: StreamedParagraphs, now: number): TextOffer => {
+    const offset = entry.ready.length;
+    const suffix = takeReady(entry);
+    const replaced = entry.replaced;
+    entry.ready = replaced ? suffix : entry.ready + suffix;
+    entry.replaced = false;
+    entry.deliveredAt = now;
+    entry.dueAt = undefined;
+    const event = entry.offered;
+    if (event.type === "message.updated")
+      return { ...event, message: { ...event.message, text: entry.ready } };
+
+    // Only text and its update timestamp may change on an append. Structural or
+    // provider-authored changes still go through the complete item path.
+    const item = event.turnItem;
+    const metadata = JSON.stringify({ ...item, text: undefined, updatedAt: undefined });
+    const append =
+      !replaced && entry.metadata === metadata && suffix.length > 0
+        ? { offset, text: suffix }
+        : undefined;
+    entry.metadata = metadata;
+    const { textAppend: _sourceAppend, ...base } = event;
+    if (item.type !== "assistant_message" && item.type !== "reasoning") return base;
+    entry.deliveredType = item.type;
+    return {
+      ...base,
+      turnItem: { ...item, text: entry.ready },
+      ...(append === undefined ? {} : { textAppend: append }),
+    };
+  };
+
   const accept = (
     event: ProviderAdapter.ProviderAdapterV2Event,
     now: number,
@@ -116,56 +212,80 @@ export function makeAssistantStreamingFilter(mode: ResponseStreamingMode) {
       event.node.status === "running"
     )
       return null;
-    const message =
-      event.type === "message.updated" && event.message.role === "assistant"
-        ? event.message
-        : event.type === "turn_item.updated" &&
-            (event.turnItem.type === "assistant_message" || event.turnItem.type === "reasoning")
-          ? event.turnItem
-          : null;
-    if (!message) return event;
-    const key = `${event.type}:${message.id}`;
-    if (!message.streaming) {
-      delivered.delete(key);
+    if (event.type !== "message.updated" && event.type !== "turn_item.updated") return event;
+    const item = event.type === "message.updated" ? event.message : event.turnItem;
+    const key = `${event.type}:${item.threadId}:${item.id}`;
+    const eligible =
+      ("type" in item && (item.type === "assistant_message" || item.type === "reasoning")) ||
+      ("role" in item && item.role === "assistant");
+    if (!eligible || !("streaming" in item) || !item.streaming || !("text" in item)) {
+      items.delete(key);
       held.delete(key);
       return event;
     }
     if (mode === "turn") return null;
-    const previous = delivered.get(key);
-    const { ready } = splitBufferedAssistantText(message.text);
-    if (!ready || ready === previous?.text) return null;
-    const update =
-      event.type === "message.updated"
-        ? { ...event, message: { ...event.message, text: ready } }
-        : event.type === "turn_item.updated" &&
-            (event.turnItem.type === "assistant_message" || event.turnItem.type === "reasoning")
-          ? { ...event, turnItem: { ...event.turnItem, text: ready } }
-          : event;
-    if (previous && now - previous.at < ASSISTANT_STREAMING_WINDOW_MS) {
-      held.set(key, {
-        event: update,
-        text: ready,
-        dueAt: previous.at + ASSISTANT_STREAMING_WINDOW_MS,
-      });
+    let entry = items.get(key);
+    if (entry === undefined) {
+      entry = {
+        scanner: new ParagraphScanner(),
+        pending: [],
+        source: "",
+        ready: "",
+        offered: event,
+        deliveredAt: undefined,
+        dueAt: undefined,
+        metadata: undefined,
+        replaced: false,
+      };
+      items.set(key, entry);
+    }
+    const hint = event.type === "turn_item.updated" ? event.textAppend : undefined;
+    let suffix: string;
+    if (
+      hint?.offset === entry.source.length &&
+      hint.offset + hint.text.length === item.text.length
+    ) {
+      suffix = hint.text;
+    } else if (item.text.startsWith(entry.source)) {
+      suffix = item.text.slice(entry.source.length);
+    } else {
+      suffix = item.text;
+      entry.replaced = entry.deliveredAt !== undefined;
+      entry.scanner = new ParagraphScanner();
+      entry.pending = [];
+    }
+    entry.source = item.text;
+    entry.offered = event;
+    if (suffix.length > 0) {
+      entry.pending.push(suffix);
+      entry.scanner.append(suffix);
+    }
+    const offeredType = event.type === "turn_item.updated" ? event.turnItem.type : undefined;
+    const typeChanged = entry.deliveredAt !== undefined && offeredType !== entry.deliveredType;
+    if (!entry.replaced && !typeChanged && entry.scanner.boundary === entry.ready.length)
+      return null;
+    if (
+      entry.deliveredAt !== undefined &&
+      now - entry.deliveredAt < ASSISTANT_STREAMING_WINDOW_MS
+    ) {
+      entry.dueAt = entry.deliveredAt + ASSISTANT_STREAMING_WINDOW_MS;
+      held.set(key, entry);
       return null;
     }
     held.delete(key);
-    delivered.set(key, { text: ready, at: now });
-    return update;
+    return deliver(entry, now);
   };
-  /** Held paragraphs whose window has ended, now delivered. */
+
   const takeDue = (now: number): ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event> => {
     const due: ProviderAdapter.ProviderAdapterV2Event[] = [];
     for (const [key, entry] of held) {
-      if (entry.dueAt > now) continue;
+      if (entry.dueAt === undefined || entry.dueAt > now) continue;
       held.delete(key);
-      delivered.set(key, { text: entry.text, at: now });
-      due.push(entry.event);
+      due.push(deliver(entry, now));
     }
     return due;
   };
-  /** When the earliest held paragraph is due, if any is held. */
   const nextDueAt = (): number | null =>
-    held.size === 0 ? null : Math.min(...[...held.values()].map((entry) => entry.dueAt));
+    held.size === 0 ? null : Math.min(...[...held.values()].map((entry) => entry.dueAt!));
   return { accept, takeDue, nextDueAt };
 }
