@@ -725,6 +725,7 @@ import type {
   MiniIpcApi,
   MiniPresentationEvent,
   MiniPreviews,
+  MiniSeen,
   MiniSettings,
 } from "./mini";
 
@@ -3303,6 +3304,7 @@ export type IpcArgs<Channel extends keyof IpcApi> = IpcApi[Channel]["args"];
 export interface IpcEvents extends DeepLinkOpenEvents {
   "mini:presentation": MiniPresentationEvent;
   "mini:previews": MiniPreviews;
+  "mini:seen": MiniSeen;
   "mini:companion:event": MiniCompanionEvent;
   "settings:language:changed": import("./i18n/locales").LanguageSettings;
   "agent-plugins:app-event": PluginAppViewEvent;

@@ -3,7 +3,6 @@ import {
   DEFAULT_MINI_SETTINGS,
   miniVisibility,
   EMPTY_MINI_COVERAGE,
-  miniCoverageIsEmpty,
   type MiniGeometry,
   type MiniCoverage,
   type MiniHideReason,
@@ -61,8 +60,7 @@ function settle(state: MiniPresentationState, reason: MiniHideReason): MiniPrese
     return show(state, "resting");
   }
   const shouldRest =
-    state.visibility === "always" ||
-    (state.visibility === "active" && !miniCoverageIsEmpty(state.coverage));
+    state.visibility === "always" || (state.visibility === "active" && state.coverage.showing);
   return shouldRest ? show(state, "resting") : hide(state, reason);
 }
 

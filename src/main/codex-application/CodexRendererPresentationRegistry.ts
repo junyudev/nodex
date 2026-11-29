@@ -4,7 +4,9 @@ import {
 } from "../../shared/codex-user-input-auto-resolution";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as PubSub from "effect/PubSub";
 import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import { CodexRendererViewRegistry } from "../codex/codex-renderer-view-registry";
 
 export interface CodexRendererPresentationRegistryService {
@@ -21,6 +23,10 @@ export interface CodexRendererPresentationRegistryService {
     presented: boolean,
     hostId?: string,
   ) => { readonly accepted: boolean; readonly presentedInForeground: boolean };
+  /** The current snapshot retains its identity until the set changes. */
+  readonly foregroundConversations: () => readonly Conversation[];
+  /** Starts with the current desktop snapshot, then publishes changes to the set. */
+  readonly foregroundConversationChanges: Stream.Stream<readonly Conversation[]>;
   readonly isPresentedInForeground: (conversationId: string, hostId?: string) => boolean;
   readonly hasForegroundClient: () => boolean;
   readonly isClientPresenting: (
@@ -53,6 +59,25 @@ export const make: Effect.Effect<CodexRendererPresentationRegistryService, never
         const [hostId, conversationId] = JSON.parse(value) as [string, string];
         return { hostId, conversationId };
       });
+    let foregroundKeys: readonly string[] = [];
+    let foreground: readonly Conversation[] = [];
+    // Each publication is the whole set, so a subscriber that falls behind skips to the latest.
+    const foregroundChanges = yield* PubSub.sliding<readonly Conversation[]>({
+      capacity: 1,
+      replay: 1,
+    });
+    yield* PubSub.publish(foregroundChanges, foreground);
+    const publishForegroundChanges = () => {
+      const keys = views.foregroundConversationIds().sort();
+      if (
+        keys.length === foregroundKeys.length &&
+        keys.every((value, index) => value === foregroundKeys[index])
+      )
+        return;
+      foregroundKeys = keys;
+      foreground = targets(keys);
+      PubSub.publishUnsafe(foregroundChanges, foreground);
+    };
     const disposedClientIds = new Set<string>();
     let closed = false;
     const normalize = (value: string): string => value.trim();
@@ -61,10 +86,14 @@ export const make: Effect.Effect<CodexRendererPresentationRegistryService, never
         closed = true;
         disposedClientIds.clear();
         views.reset();
-      }),
+        foregroundKeys = [];
+        foreground = [];
+      }).pipe(Effect.andThen(PubSub.shutdown(foregroundChanges))),
     );
 
     return CodexRendererPresentationRegistry.of({
+      foregroundConversations: () => foreground,
+      foregroundConversationChanges: Stream.fromPubSub(foregroundChanges),
       setClientForegrounded: (clientId, foregrounded) => {
         const normalizedClientId = normalize(clientId);
         if (
@@ -73,9 +102,16 @@ export const make: Effect.Effect<CodexRendererPresentationRegistryService, never
           (foregrounded && disposedClientIds.has(normalizedClientId))
         )
           return [];
-        return targets(views.setClientForegrounded(normalizedClientId, foregrounded));
+        const affected = views.setClientForegrounded(normalizedClientId, foregrounded);
+        publishForegroundChanges();
+        return targets(affected);
       },
-      setScreenLocked: (locked) => (closed ? [] : targets(views.setScreenLocked(locked))),
+      setScreenLocked: (locked) => {
+        if (closed) return [];
+        const affected = views.setScreenLocked(locked);
+        publishForegroundChanges();
+        return targets(affected);
+      },
       setPresented: (conversationId, clientId, surfaceId, presented, hostId = "local") => {
         const normalizedClientId = normalize(clientId);
         if (
@@ -86,6 +122,7 @@ export const make: Effect.Effect<CodexRendererPresentationRegistryService, never
           return { accepted: false, presentedInForeground: false };
         const conversationKey = key(conversationId, hostId);
         views.setPresented(conversationKey, normalizedClientId, surfaceId, presented);
+        publishForegroundChanges();
         return {
           accepted: true,
           presentedInForeground: presented && views.isPresentedInForeground(conversationKey),
@@ -105,12 +142,15 @@ export const make: Effect.Effect<CodexRendererPresentationRegistryService, never
         const normalizedClientId = normalize(clientId);
         if (closed || !normalizedClientId || disposedClientIds.has(normalizedClientId)) return [];
         disposedClientIds.add(normalizedClientId);
-        return targets(views.removeClient(normalizedClientId));
+        const affected = views.removeClient(normalizedClientId);
+        publishForegroundChanges();
+        return targets(affected);
       },
       clearConversation: (conversationId, hostId) => {
         if (closed) return;
         const conversationKey = key(conversationId, hostId);
         views.clearConversation(conversationKey);
+        publishForegroundChanges();
       },
     });
   });

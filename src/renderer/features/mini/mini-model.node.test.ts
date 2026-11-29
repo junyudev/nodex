@@ -1,8 +1,10 @@
 import type { ChatSummary, InboxEntry } from "@nodex/mobile-protocol";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  miniActivityIsNews,
   miniAttentionCount,
   miniCards,
+  miniCoverage,
   miniStartSettled,
   type MiniDismissal,
   type MiniStart,
@@ -72,6 +74,7 @@ const cardsOf = (input: {
   readonly inbox?: readonly InboxEntry[];
   readonly starts?: readonly MiniStart[];
   readonly dismissed?: readonly MiniDismissal[];
+  readonly seen?: readonly string[];
 }) =>
   miniCards({
     chats: input.chats ?? [],
@@ -79,6 +82,7 @@ const cardsOf = (input: {
     inbox: input.inbox ?? [],
     starts: input.starts ?? [],
     dismissed: input.dismissed ?? [],
+    seen: new Set(input.seen ?? []),
     projectName: () => null,
   });
 
@@ -88,9 +92,14 @@ describe("miniCards", () => {
       chats: [
         chat("working-old", { status: "running", activityAt: 1 }),
         chat("done", { unread: true, activityAt: 5 }),
-        chat("waiting", { status: "waiting", attention: "Approve the migration?", activityAt: 2 }),
+        chat("waiting", {
+          status: "waiting",
+          attention: "Approve the migration?",
+          unread: true,
+          activityAt: 2,
+        }),
         chat("working-new", { status: "background", activityAt: 9 }),
-        chat("failed", { status: "failed", activityAt: 3 }),
+        chat("failed", { status: "failed", unread: true, activityAt: 3 }),
         chat("read-idle", { activityAt: 99 }),
         chat("mine", { status: "running", activityAt: 0 }),
       ],
@@ -150,5 +159,88 @@ describe("miniCards", () => {
     const done = cardsOf({ chats: [chat("s1", { unread: true, activityAt: 9 })] });
     const later = chat("s1", { unread: true, activityAt: 12 });
     expect(cardsOf({ chats: [later], dismissed: [done[0]!] })).toHaveLength(1);
+  });
+
+  it("keeps what the person has seen away until the chat asks or ends again", () => {
+    // Opening a chat, on any surface, reads it: its question, failure or reply is no longer news.
+    const read = [
+      chat("asked", { status: "waiting", pendingRequestCount: 1 }),
+      chat("failed", { status: "failed" }),
+      chat("done", {}),
+    ];
+    expect(cardsOf({ chats: read })).toEqual([]);
+    // Work under way stays a card however often they have looked.
+    expect(cardsOf({ chats: [chat("working", { status: "running" })] })).toEqual([
+      expect.objectContaining({ key: "chat:working", tone: "working" }),
+    ]);
+    const asked = chat("asked", { status: "waiting", pendingRequestCount: 1, unread: true });
+    expect(cardsOf({ chats: [asked] })).toEqual([
+      expect.objectContaining({ key: "chat:asked", tone: "attention" }),
+    ]);
+  });
+
+  it("never repeats a chat in front of the person, nor a Page Turn about it", () => {
+    const chats = [
+      chat("watched", { status: "running" }),
+      chat("finished", { unread: true }),
+      chat("elsewhere", { status: "running", activityAt: 2 }),
+    ];
+    const inbox = [turn("p1", "review", { chatSessionId: "reviewed" })];
+    const starts = [start("started")];
+    const all = cardsOf({ chats, inbox, starts });
+    expect(all.map((card) => card.sessionId)).toEqual([
+      "started",
+      "reviewed",
+      "finished",
+      "elsewhere",
+      "watched",
+    ]);
+    const seen = ["watched", "finished", "reviewed", "started"];
+    expect(cardsOf({ chats, inbox, starts, seen }).map((card) => card.sessionId)).toEqual([
+      "elsewhere",
+    ]);
+  });
+});
+
+describe("miniCoverage", () => {
+  it("stands in for every chat Mini lists, also one whose card steps aside for now", () => {
+    const chats = [
+      chat("watched", { status: "running" }),
+      chat("asked-and-seen", { status: "waiting", pendingRequestCount: 1 }),
+      chat("archived", { archived: true }),
+    ];
+    const inbox = [turn("p1", "question", { chatSessionId: "watched" }), turn("p2", "working")];
+    const seen = ["watched"];
+    const cards = cardsOf({ chats, inbox, starts: [start("started")], seen });
+    expect(cards.map((card) => card.sessionId)).toEqual(["started"]);
+    expect(miniCoverage({ chats, inbox, cards, notice: false })).toEqual({
+      chats: ["watched", "asked-and-seen", "started"],
+      turns: [{ pageId: "p1", episode: "p1-1" }],
+      showing: true,
+    });
+    // With nothing to show, a Mini resting `When active` leaves the screen; a notice keeps it.
+    expect(miniCoverage({ chats, inbox, cards: [], notice: false }).showing).toBe(false);
+    expect(miniCoverage({ chats, inbox, cards: [], notice: true }).showing).toBe(true);
+  });
+});
+
+describe("miniActivityIsNews", () => {
+  const status = (value: ChatSummary["status"], pendingRequestCount = 0) => ({
+    status: value,
+    pendingRequestCount,
+  });
+
+  it("is news when a chat starts asking for the person or its work ends", () => {
+    expect(miniActivityIsNews(status("running"), status("waiting", 1))).toBe(true);
+    expect(miniActivityIsNews(status("idle"), status("waiting"))).toBe(true);
+    expect(miniActivityIsNews(status("running"), status("idle"))).toBe(true);
+    expect(miniActivityIsNews(status("background"), status("failed"))).toBe(true);
+  });
+
+  it("is not news while it keeps asking, keeps working, or resumes after an answer", () => {
+    expect(miniActivityIsNews(status("waiting", 1), status("waiting", 2))).toBe(false);
+    expect(miniActivityIsNews(status("running"), status("background"))).toBe(false);
+    expect(miniActivityIsNews(status("waiting", 1), status("running"))).toBe(false);
+    expect(miniActivityIsNews(status("idle"), status("idle"))).toBe(false);
   });
 });

@@ -5,11 +5,13 @@ import {
   MINI_PRESENTATION_CHANNEL,
   MINI_PREVIEWS_CHANNEL,
   MINI_ROUTE,
+  MINI_SEEN_CHANNEL,
   NO_MINI_PREVIEWS,
   miniDockWidth,
   type MiniPoint,
   type MiniContentLayout,
   type MiniPreviews,
+  type MiniSeen,
   type MiniCoverage,
   type MiniVisibility,
 } from "../../shared/mini";
@@ -57,6 +59,7 @@ export class MiniWindowController {
   #contentLayout: MiniContentLayout | null = null;
   #lastPreviewHost: { alignment: RemoteHostedPipAnchorAlignment; geometry: string } | null = null;
   #previewChats = NO_MINI_PREVIEWS.chats;
+  #lastSentSeen: MiniSeen | null = null;
   #disposed = false;
   #recreate: ReturnType<typeof setTimeout> | null = null;
   #state;
@@ -73,6 +76,7 @@ export class MiniWindowController {
     private readonly options: {
       readonly windows: WindowRuntimeService;
       readonly preloadPath: string;
+      readonly seenChats: () => MiniSeen | null;
       readonly rendererUrl: string;
       readonly native: NativeMiniPanelBridge | null;
       readonly miniFocusProbe: boolean;
@@ -192,6 +196,18 @@ export class MiniWindowController {
       this.#present(this.#state.event.kind !== "hidden");
     }
     this.#sendPreviews();
+    this.#lastSentSeen = null;
+    this.refreshSeenChats();
+  }
+
+  refreshSeenChats(): void {
+    if (!this.#rendererReady) return;
+    const seen = this.options.seenChats();
+    if (seen === null) return;
+    const last = this.#lastSentSeen?.sessionIds;
+    if (last?.length === seen.sessionIds.length && last.every((id, i) => id === seen.sessionIds[i]))
+      return;
+    if (safeSendToWindow(this.#window, MINI_SEEN_CHANNEL, [seen])) this.#lastSentSeen = seen;
   }
 
   reportLayout(layout: MiniContentLayout | null, dockWidth = this.#dockWidth): void {

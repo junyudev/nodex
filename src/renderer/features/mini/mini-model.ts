@@ -4,8 +4,9 @@ import type { InboxDraft } from "../inbox/inbox-capture-state";
 
 /**
  * What Mini shows, derived from the same companion reads the phone uses. A card is one chat, or one
- * Page Turn, that is the person's concern right now: it needs them, it failed, it finished and
- * they have not seen it, or it is working. Read chats that are idle are not Mini's concern.
+ * Page Turn, that is the person's concern right now: it asks for them, it failed or it finished,
+ * and they have not seen that yet; or it is working. Mini never repeats a chat in front of the
+ * person, so a chat seen on this desktop has no card.
  */
 export type MiniCardTone = "attention" | "failed" | "starting" | "done" | "working";
 
@@ -65,6 +66,15 @@ const TURN_REASONS = new Set<string>([
   "failed",
 ]);
 
+type TurnEntry = Extract<InboxEntry, { rowKind: "turn" }>;
+
+/** The Page Turns Mini shows, with why each is the person's move. */
+function* miniTurns(inbox: readonly InboxEntry[]): Generator<[TurnEntry, MiniTurnReason]> {
+  for (const entry of inbox)
+    if (entry.rowKind === "turn" && entry.turn.reason && TURN_REASONS.has(entry.turn.reason))
+      yield [entry, entry.turn.reason as MiniTurnReason];
+}
+
 /**
  * A chat the person asked Mini to start, kept until the chat list settles it. Its identities are
  * chosen once, so sending it again, after a failure or a reload, replays the same chat; its draft
@@ -100,11 +110,33 @@ const TONE_ORDER: Readonly<Record<MiniCardTone, number>> = {
 
 const WORKING = new Set<ChatSummary["status"]>(["running", "background"]);
 
+const waitingOf = (chat: Pick<ChatSummary, "status" | "pendingRequestCount">): boolean =>
+  chat.status === "waiting" || chat.pendingRequestCount > 0;
+
+/**
+ * What a chat asked or how it ended is news until the person has seen it, by the unread state the
+ * chat list, the app badge and system notifications share; work under way concerns them however
+ * often they have looked.
+ */
 function chatTone(chat: ChatSummary): MiniCardTone | null {
-  if (chat.status === "waiting" || chat.pendingRequestCount > 0) return "attention";
-  if (chat.status === "failed") return "failed";
-  if (WORKING.has(chat.status)) return "working";
-  return chat.unread ? "done" : null;
+  const waiting = waitingOf(chat);
+  if (!waiting && WORKING.has(chat.status)) return "working";
+  if (!chat.unread) return null;
+  if (waiting) return "attention";
+  return chat.status === "failed" ? "failed" : "done";
+}
+
+/**
+ * Whether a live status change is news the Host has just marked unread: the chat asked for the
+ * person, or its Run ended. A row patched from it is unread until the next read says otherwise,
+ * so its card turns at once instead of leaving for a moment.
+ */
+export function miniActivityIsNews(
+  before: Pick<ChatSummary, "status" | "pendingRequestCount">,
+  after: Pick<ChatSummary, "status" | "pendingRequestCount">,
+): boolean {
+  if (waitingOf(after)) return !waitingOf(before);
+  return WORKING.has(before.status) && !WORKING.has(after.status);
 }
 
 function turnTone(reason: MiniTurnReason): MiniCardTone {
@@ -132,7 +164,8 @@ export function miniStartSettled(
  * Cards in the order Mini stacks them. A chat the person started from Mini leads until it settles,
  * so they see it take and follow it; then what needs them, what failed, what finished unseen and
  * what is working, newest first within each. A Page Turn about a chat stands in for that chat's own
- * card, since the Turn carries the decision.
+ * card, since the Turn carries the decision. A chat in front of the person, and a Turn about it,
+ * step aside while it is.
  */
 export function miniCards(input: {
   readonly chats: readonly ChatSummary[];
@@ -141,17 +174,15 @@ export function miniCards(input: {
   readonly inbox: readonly InboxEntry[];
   readonly starts: readonly MiniStart[];
   readonly dismissed: readonly MiniDismissal[];
+  /** Chat session ids in front of the person on this desktop now. */
+  readonly seen: ReadonlySet<string>;
   /** Names a Project the Inbox refers to by id. */
   readonly projectName: (projectId: string) => string | null;
 }): MiniCard[] {
   const cards: MiniCard[] = [];
   const leading = new Set<string>();
   const turnSessions = new Set<string>();
-  for (const entry of input.inbox) {
-    if (entry.rowKind !== "turn") continue;
-    const reason = entry.turn.reason;
-    if (!reason || !TURN_REASONS.has(reason)) continue;
-    const turnReason = reason as MiniTurnReason;
+  for (const [entry, turnReason] of miniTurns(input.inbox)) {
     if (entry.turn.chatSessionId) turnSessions.add(entry.turn.chatSessionId);
     cards.push({
       kind: "turn",
@@ -215,7 +246,11 @@ export function miniCards(input: {
   }
   const dismissed = new Map(input.dismissed.map((entry) => [entry.key, entry.version]));
   return cards
-    .filter((card) => dismissed.get(card.key) !== card.version)
+    .filter(
+      (card) =>
+        dismissed.get(card.key) !== card.version &&
+        !(card.sessionId !== null && input.seen.has(card.sessionId)),
+    )
     .sort(
       (left, right) =>
         Number(leading.has(right.key)) - Number(leading.has(left.key)) ||
@@ -239,15 +274,25 @@ export function miniStartTitle(draft: InboxDraft): string {
   return line.length > 80 ? `${line.slice(0, 79)}…` : line;
 }
 
-/** What Mini tells Main it shows: every card's chat and Page Turn, and a passing notice. */
-export function miniCoverage(cards: readonly MiniCard[], notice: boolean): MiniCoverage {
-  const chats = new Set<string>();
-  const turns: MiniTurnRef[] = [];
-  for (const card of cards) {
-    if (card.kind === "turn") turns.push({ pageId: card.pageId, episode: card.episode });
-    else chats.add(card.sessionId);
-  }
-  return { chats: [...chats], turns, notice };
+/**
+ * What Mini tells Main. Mini shows a chat's news itself, so while it rests it stands in for the
+ * system notifications of every chat it lists and every Page Turn it would show, also one whose
+ * card steps aside for now: its next news brings the card back. A Mini that rests `When active`
+ * stays on screen while it has a card or a passing notice to show.
+ */
+export function miniCoverage(input: {
+  readonly chats: readonly ChatSummary[];
+  readonly inbox: readonly InboxEntry[];
+  readonly cards: readonly MiniCard[];
+  readonly notice: boolean;
+}): MiniCoverage {
+  const chats = new Set(input.chats.flatMap((chat) => (chat.archived ? [] : [chat.sessionId])));
+  for (const card of input.cards) if (card.kind === "starting") chats.add(card.sessionId);
+  const turns = Array.from(miniTurns(input.inbox), ([entry]): MiniTurnRef => ({
+    pageId: entry.pageId,
+    episode: entry.turn.episode,
+  }));
+  return { chats: [...chats], turns, showing: input.cards.length > 0 || input.notice };
 }
 
 /** How your chats stand, as the dock's Nodex mark shows it. */

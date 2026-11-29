@@ -22,6 +22,19 @@ export const MINI_COMPANION_EVENT_CHANNEL = "mini:companion:event";
 /** Main → panel renderer: the chats with a live preview, and whether previews dock beside Mini. */
 export const MINI_PREVIEWS_CHANNEL = "mini:previews";
 
+/**
+ * Main → panel renderer: the companion chat session ids in front of the person on this desktop
+ * now, that is presented in a focused Workbench window while the screen is unlocked. Mini never
+ * repeats a chat in front of the person, so it hides their cards. Sent whenever the set changes
+ * and again whenever the panel renderer reports ready.
+ */
+export const MINI_SEEN_CHANNEL = "mini:seen";
+
+/** The payload of `MINI_SEEN_CHANNEL`. */
+export interface MiniSeen {
+  readonly sessionIds: readonly string[];
+}
+
 export const MINI_DOCK_HEIGHT = 40;
 
 /** Width of the pill with its optional dictation button, in DIP. */
@@ -71,7 +84,7 @@ export interface MiniAnchor {
 
 export const DEFAULT_MINI_ANCHOR: MiniAnchor = { vertical: "bottom", horizontal: "center" };
 
-/** How a shown Mini rests on screen: while anything is your concern, or always. */
+/** How a shown Mini rests on screen, while it has something to draw or always. */
 export const MINI_RESTING_MODES = ["active", "always"] as const;
 
 export type MiniResting = (typeof MINI_RESTING_MODES)[number];
@@ -89,8 +102,8 @@ export interface MiniSettings {
 export const DEFAULT_MINI_SETTINGS: MiniSettings = { shown: false, resting: "always" };
 
 /**
- * When Mini is on screen without being asked for: `always`; `active` while any chat works or
- * something needs the person; `on-demand` only while its shortcut has it open.
+ * When Mini is on screen without being asked for. With `active` it rests while it has something
+ * to draw. With `always` it keeps resting. With `on-demand` it opens through its shortcut.
  */
 export const MINI_VISIBILITIES = ["always", "active", "on-demand"] as const;
 
@@ -135,16 +148,16 @@ export type MiniPresentationEvent =
     };
 
 /**
- * What Mini is showing: the chats and Page Turns it has a card for, and whether a passing notice
- * (such as `Saved to Inbox`) wants it on screen. With `active` visibility Mini rests on screen only
- * while this is not empty, and while it rests it stands in for the system notifications of exactly
- * what it covers.
+ * What Mini tells Main. While it rests on screen, Mini tells the news of these chats and Page
+ * Turns with a card instead of a system notification: every chat it lists and every Turn it would
+ * show, also one whose card has stepped aside for now, since that news brings the card back.
  */
 export interface MiniCoverage {
   /** Chat session ids. */
   readonly chats: readonly string[];
   readonly turns: readonly MiniTurnRef[];
-  readonly notice: boolean;
+  /** Mini has a card or a passing notice to draw. */
+  readonly showing: boolean;
 }
 
 export interface MiniTurnRef {
@@ -152,10 +165,7 @@ export interface MiniTurnRef {
   readonly episode: string;
 }
 
-export const EMPTY_MINI_COVERAGE: MiniCoverage = { chats: [], turns: [], notice: false };
-
-export const miniCoverageIsEmpty = (coverage: MiniCoverage): boolean =>
-  coverage.chats.length === 0 && coverage.turns.length === 0 && !coverage.notice;
+export const EMPTY_MINI_COVERAGE: MiniCoverage = { chats: [], turns: [], showing: false };
 
 export type MiniDrag =
   | { readonly phase: "start"; readonly x: number; readonly y: number }
@@ -216,7 +226,7 @@ export interface MiniIpcApi {
   "mini:ready": { args: []; result: void };
   /** Whether the pointer is over drawn content; elsewhere it reaches the app beneath. */
   "mini:pointer": { args: [overContent: boolean]; result: void };
-  /** What Mini is showing now; see `MiniCoverage`. */
+  /** Which notifications Mini covers and whether it has something to draw. */
   "mini:activity": { args: [coverage: MiniCoverage]; result: void };
   /**
    * Move Mini with the pointer: `start` once it is held past a small threshold, from the screen

@@ -20,7 +20,7 @@ import {
 } from "./mini-presentation";
 
 describe("Mini presentation", () => {
-  const notice = { ...EMPTY_MINI_COVERAGE, notice: true };
+  const passingNotice = { ...EMPTY_MINI_COVERAGE, showing: true };
   const visibilityCases = MINI_VISIBILITIES.flatMap((visibility) =>
     [false, true].map((active) => ({ visibility, active })),
   );
@@ -28,7 +28,7 @@ describe("Mini presentation", () => {
   test.each(visibilityCases)("$visibility, active=$active", (input) => {
     const initial = dispatch(initialMiniPresentation(input.visibility), {
       kind: "presence",
-      update: { coverage: input.active ? notice : EMPTY_MINI_COVERAGE },
+      update: { coverage: input.active ? passingNotice : EMPTY_MINI_COVERAGE },
     });
     const expected =
       input.visibility === "always" || (input.visibility === "active" && input.active)
@@ -69,13 +69,21 @@ describe("Mini presentation", () => {
 
   test("policy and activity re-evaluate resting presence right away", () => {
     const hidden = initialMiniPresentation("active");
-    const active = dispatch(hidden, { kind: "presence", update: { coverage: notice } });
+    const covered = {
+      ...EMPTY_MINI_COVERAGE,
+      chats: ["chat"],
+      turns: [{ pageId: "page", episode: "turn" }],
+    };
+    const active = dispatch(hidden, {
+      kind: "presence",
+      update: { coverage: { ...covered, showing: true } },
+    });
     expect(active.event.kind).toBe("resting");
     const onDemand = dispatch(active, { kind: "presence", update: { visibility: "on-demand" } });
     expect(onDemand.event).toMatchObject({ kind: "hidden", reason: "idle" });
     const always = dispatch(onDemand, {
       kind: "presence",
-      update: { visibility: "always", coverage: EMPTY_MINI_COVERAGE },
+      update: { visibility: "always", coverage: covered },
     });
     expect(always.event.kind).toBe("resting");
     const idle = dispatch(always, { kind: "presence", update: { visibility: "active" } });
@@ -121,7 +129,7 @@ describe("Mini presentation", () => {
     const focused = dispatch(initialMiniPresentation("always"), { kind: "focus" });
     const next = dispatch(focused, {
       kind: "presence",
-      update: { visibility: "active", coverage: notice },
+      update: { visibility: "active", coverage: passingNotice },
     });
     expect(next.event).toBe(focused.event);
     // Opening Nodex from Mini gives the keyboard to Nodex; Mini stays on screen beside it.
@@ -176,7 +184,7 @@ describe("Mini presentation", () => {
   test("renderer loss clears its activity before a replacement is ready", () => {
     const active = dispatch(initialMiniPresentation("active"), {
       kind: "presence",
-      update: { coverage: notice },
+      update: { coverage: passingNotice },
     });
     const lost = dispatch(active, { kind: "renderer-lost" });
     expect(lost.coverage).toEqual(EMPTY_MINI_COVERAGE);

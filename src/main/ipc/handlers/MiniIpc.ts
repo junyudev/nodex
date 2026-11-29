@@ -25,7 +25,7 @@ const Id = z.string().trim().min(1).max(512);
 const Coverage = z.strictObject({
   chats: z.array(Id),
   turns: z.array(z.strictObject({ pageId: Id, episode: Id })),
-  notice: z.boolean(),
+  showing: z.boolean(),
 });
 const Generation = z.number().int().nonnegative();
 const ScreenCoordinate = z.number().finite();
