@@ -82,7 +82,7 @@ function resolveLocationTitleParts(
       return [
         intl.formatMessage({
           id: "lib.workbenchWindowTitle.plugins",
-          defaultMessage: "Plugins",
+          defaultMessage: "Mods",
         }),
       ];
     case "insights":

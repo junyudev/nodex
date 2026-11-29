@@ -25,7 +25,7 @@ export const composerContextSectionMessages = defineMessages({
     defaultMessage: "Files and chats",
   },
   Pages: { id: "conversation.composerContextSuggestions.pages", defaultMessage: "Pages" },
-  Plugins: { id: "conversation.composerContextSuggestions.plugins", defaultMessage: "Plugins" },
+  Plugins: { id: "conversation.composerContextSuggestions.plugins", defaultMessage: "Mods" },
   Sites: { id: "conversation.composerContextSuggestions.sites", defaultMessage: "Sites" },
   Skills: { id: "conversation.composerContextSuggestions.skills", defaultMessage: "Skills" },
 });

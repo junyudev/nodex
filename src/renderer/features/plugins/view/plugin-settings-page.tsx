@@ -378,7 +378,7 @@ export function PluginSettingsPage({
           id: "plugin-settings",
           label: intl.formatMessage({
             id: "plugins.pluginSettingsPage.settings",
-            defaultMessage: "Plugin settings",
+            defaultMessage: "Mod settings",
           }),
           onSelect: onBack,
         },
@@ -405,7 +405,7 @@ export function PluginSettingsPage({
       <PageEmptyState
         title={intl.formatMessage({
           id: "plugins.pluginSettingsPage.loadFailed",
-          defaultMessage: "Failed to load plugin",
+          defaultMessage: "Failed to load Mod",
         })}
         description={detail.error.message}
       />
@@ -429,7 +429,7 @@ export function PluginSettingsPage({
     <NodexSettingsPageSurface
       title={intl.formatMessage({
         id: "plugins.pluginSettingsPage.settings",
-        defaultMessage: "Plugin settings",
+        defaultMessage: "Mod settings",
       })}
       backSlot={backSlot}
     >

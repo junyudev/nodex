@@ -1,10 +1,11 @@
+import { useModReview } from "./mod-review-dialog";
 import { useIntl } from "@/lib/i18n";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { toast } from "@/components/ui/toast";
 import type { CustomizeNavigation } from "../customize-navigation";
 import { pluginMutationSucceeded } from "../model/mutation-result";
 import { beginPluginAction, showPluginAppsOnboarding } from "../model/install-sessions";
-import { pluginDisplayName } from "../model/plugin-labels";
+import { developingModFolder, pluginDisplayName } from "../model/plugin-labels";
 import { markdownLink } from "../model/skill-model";
 import { usePluginManagement, type PluginContext, type PluginRow } from "../plugin-management";
 
@@ -29,6 +30,7 @@ export function usePluginRowActions(
 ) {
   const intl = useIntl();
   const management = usePluginManagement(context);
+  const review = useModReview();
 
   const tryNow = (row: PluginRow, prompt = firstDefaultPrompt(row)) =>
     navigation.onStartChat(tryPluginPrompt(row, prompt));
@@ -63,7 +65,7 @@ export function usePluginRowActions(
               intl.formatMessage(
                 {
                   id: "plugins.usePluginRowActions.installedListRefreshFailed",
-                  defaultMessage: "Installed {name}, but failed to refresh the plugin list",
+                  defaultMessage: "Installed {name}, but failed to refresh the Mod list",
                 },
                 { name },
               ),
@@ -75,7 +77,7 @@ export function usePluginRowActions(
             showPluginAppsOnboarding({ row, apps: result.value.appsNeedingAuth, prompt });
             return false;
           } else {
-            toast.success(`${name} plugin installed`, {
+            toast.success(`${name} Mod installed`, {
               action: {
                 label: intl.formatMessage({
                   id: "plugins.usePluginRowActions.tryNow",
@@ -90,7 +92,7 @@ export function usePluginRowActions(
         toast.danger(
           intl.formatMessage({
             id: "plugins.usePluginRowActions.installFailed",
-            defaultMessage: "Failed to install plugin",
+            defaultMessage: "Failed to install Mod",
           }),
           { description: result.error.message },
         );
@@ -101,7 +103,7 @@ export function usePluginRowActions(
           toast.danger(
             intl.formatMessage({
               id: "plugins.usePluginRowActions.installFailed",
-              defaultMessage: "Failed to install plugin",
+              defaultMessage: "Failed to install Mod",
             }),
           );
           return false;
@@ -125,18 +127,18 @@ export function usePluginRowActions(
               intl.formatMessage({
                 id: "plugins.usePluginRowActions.refreshFailed",
                 defaultMessage:
-                  "Plugin changed, but skills couldn't refresh. Reload skills before starting a new chat",
+                  "Mod changed, but skills couldn't refresh. Reload skills before starting a new chat",
               }),
             );
           } else {
-            toast.success(`${name} plugin uninstalled`);
+            toast.success(`${name} Mod uninstalled`);
           }
           return;
         }
         toast.danger(
           intl.formatMessage({
             id: "plugins.usePluginRowActions.uninstallFailed",
-            defaultMessage: "Failed to uninstall plugin",
+            defaultMessage: "Failed to uninstall Mod",
           }),
         );
       },
@@ -145,7 +147,7 @@ export function usePluginRowActions(
           toast.danger(
             intl.formatMessage({
               id: "plugins.usePluginRowActions.uninstallFailed",
-              defaultMessage: "Failed to uninstall plugin",
+              defaultMessage: "Failed to uninstall Mod",
             }),
           );
         },
@@ -167,7 +169,7 @@ export function usePluginRowActions(
               intl.formatMessage({
                 id: "plugins.usePluginRowActions.refreshFailed",
                 defaultMessage:
-                  "Plugin changed, but skills couldn't refresh. Reload skills before starting a new chat",
+                  "Mod changed, but skills couldn't refresh. Reload skills before starting a new chat",
               }),
             );
           } else {
@@ -176,14 +178,14 @@ export function usePluginRowActions(
                 ? intl.formatMessage(
                     {
                       id: "plugins.usePluginRowActions.pluginEnabled",
-                      defaultMessage: "{name} plugin enabled",
+                      defaultMessage: "{name} Mod enabled",
                     },
                     { name },
                   )
                 : intl.formatMessage(
                     {
                       id: "plugins.usePluginRowActions.pluginDisabled",
-                      defaultMessage: "{name} plugin disabled",
+                      defaultMessage: "{name} Mod disabled",
                     },
                     { name },
                   ),
@@ -194,7 +196,7 @@ export function usePluginRowActions(
         toast.danger(
           intl.formatMessage({
             id: "plugins.usePluginRowActions.updateFailed",
-            defaultMessage: "Failed to update plugin",
+            defaultMessage: "Failed to update Mod",
           }),
         );
         return false;
@@ -204,7 +206,7 @@ export function usePluginRowActions(
           toast.danger(
             intl.formatMessage({
               id: "plugins.usePluginRowActions.updateFailed",
-              defaultMessage: "Failed to update plugin",
+              defaultMessage: "Failed to update Mod",
             }),
           );
           return false;
@@ -213,32 +215,13 @@ export function usePluginRowActions(
     );
   };
 
-  /** Copies a folder plugin's source folder again and reinstalls it. */
-  const updateFromFolder = async (row: PluginRow) => {
-    const name = pluginDisplayName(row);
-    const end = beginPluginAction(row.stableIdentity, "installing");
-    return runWithCleanup(
-      async () => {
-        const result = await management.updateFromFolder({ pluginId: row.nativeId });
-        if (pluginMutationSucceeded(result)) toast.success(`${name} updated from its folder`);
-        else toast.danger(result.error.message);
-      },
-      {
-        onError: () => {
-          toast.danger(
-            intl.formatMessage(
-              {
-                id: "plugins.usePluginRowActions.updateNamedFailed",
-                defaultMessage: "Couldn’t update {name}",
-              },
-              { name },
-            ),
-          );
-        },
-        cleanup: end,
-      },
-    );
+  /** Checks a Mod's folder or repository again; changed content opens a new review. */
+  const update = (row: PluginRow) => review({ kind: "update", row });
+  /** Turns a Developing Mod into a Mod installed from its folder, after a review. */
+  const keep = (row: PluginRow) => {
+    const folder = developingModFolder(row);
+    if (folder != null) review({ kind: "keep", folder });
   };
 
-  return { install, uninstall, setEnabled, tryNow, updateFromFolder };
+  return { install, uninstall, setEnabled, tryNow, update, keep };
 }

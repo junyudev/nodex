@@ -48,7 +48,7 @@ export function skillLocationKind(
   if (location.scope === "plugin")
     return intl.formatMessage({
       id: "skills.skillPresentation.plugin",
-      defaultMessage: "Plugin",
+      defaultMessage: "Mod",
     });
   return intl.formatMessage({
     id: "skills.skillPresentation.builtIn",

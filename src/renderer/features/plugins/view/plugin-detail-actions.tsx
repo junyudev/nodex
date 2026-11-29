@@ -1,3 +1,4 @@
+import { developingModFolder, modSourceFolder, modUpdateLabel } from "../model/plugin-labels";
 import { useIntl } from "@/lib/i18n";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { motion, useReducedMotion } from "motion/react";
@@ -107,9 +108,11 @@ export interface PluginDetailActionHandlers {
   readonly onUninstall: () => void;
   /** Opens the plugin's settings; omitted while there is no settings page for it. */
   readonly onManage?: () => void;
-  /** For a plugin added from a folder: copy the folder again and reinstall. */
-  readonly onUpdateFromFolder?: () => void;
-  /** For a plugin added from a folder: show that folder in the file manager. */
+  /** For a Mod from a folder or repository: check its source again. */
+  readonly onUpdate?: () => void;
+  /** For a Developing Mod: install its folder as a reviewed copy. */
+  readonly onKeep?: () => void;
+  /** For a Mod read from or copied from a folder: show that folder in the file manager. */
   readonly onRevealFolder?: () => void;
 }
 
@@ -168,12 +171,12 @@ export function PluginDetailActions({
         row.summary.disabledReason === "required_app_unavailable"
           ? intl.formatMessage({
               id: "plugins.pluginDetailActions.requiredAppUnavailable",
-              defaultMessage: "This plugin can’t be used because a required app is unavailable",
+              defaultMessage: "This Mod can’t be used because a required app is unavailable",
             })
           : row.summary.disabledReason === "disabled_by_admin" || row.summary.disabledReason == null
             ? intl.formatMessage({
                 id: "plugins.pluginDetailActions.unavailableToYou",
-                defaultMessage: "This plugin isn’t available to you",
+                defaultMessage: "This Mod isn’t available to you",
               })
             : label;
       primary = (
@@ -195,7 +198,7 @@ export function PluginDetailActions({
           })}
           tooltip={intl.formatMessage({
             id: "plugins.pluginDetailActions.unavailableHint",
-            defaultMessage: "This plugin isn't available to install for your account or device",
+            defaultMessage: "This Mod isn't available to install for your account or device",
           })}
         >
           <ToolbarButton color="primary" disabled aria-hidden>
@@ -218,7 +221,7 @@ export function PluginDetailActions({
           <PlusMdIcon />
           {intl.formatMessage({
             id: "plugins.pluginDetailActions.install",
-            defaultMessage: "Install plugin",
+            defaultMessage: "Install Mod",
           })}
         </ToolbarButton>
       );
@@ -259,10 +262,12 @@ export function PluginDetailActions({
   }
 
   const canUninstall = installed && row.canUninstall;
-  const fromFolder = installed && row.localFolder != null;
-  const canUpdateFromFolder = fromFolder && handlers.onUpdateFromFolder != null;
-  const canRevealFolder = fromFolder && handlers.onRevealFolder != null;
-  const hasFolderActions = canUpdateFromFolder || canRevealFolder;
+  const updateLabel = installed ? modUpdateLabel(row, intl) : null;
+  const canUpdateFromFolder = updateLabel != null && handlers.onUpdate != null;
+  const canKeep = installed && developingModFolder(row) != null && handlers.onKeep != null;
+  const canRevealFolder =
+    installed && modSourceFolder(row) != null && handlers.onRevealFolder != null;
+  const hasFolderActions = canUpdateFromFolder || canRevealFolder || canKeep;
   return (
     <div className="flex flex-wrap items-center justify-end gap-2">
       {canUninstall || hasFolderActions ? (
@@ -284,6 +289,17 @@ export function PluginDetailActions({
               {intl.formatMessage(getFileManagerRevealMessage(navigator.platform))}
             </NodexDropdownItem>
           ) : null}
+          {canKeep ? (
+            <NodexDropdownItem
+              leftSlot={<FolderIcon />}
+              onSelect={() => {
+                setMenuOpen(false);
+                handlers.onKeep?.();
+              }}
+            >
+              {intl.formatMessage({ id: "mods.actions.keep", defaultMessage: "Keep" })}
+            </NodexDropdownItem>
+          ) : null}
           {canRevealFolder && canUpdateFromFolder ? <NodexDropdownSeparator /> : null}
           {canUpdateFromFolder ? (
             <NodexDropdownItem
@@ -291,13 +307,10 @@ export function PluginDetailActions({
               disabled={pending != null}
               onSelect={() => {
                 setMenuOpen(false);
-                handlers.onUpdateFromFolder?.();
+                handlers.onUpdate?.();
               }}
             >
-              {intl.formatMessage({
-                id: "plugins.pluginDetailActions.updateFromFolder",
-                defaultMessage: "Update from folder",
-              })}
+              {updateLabel}
             </NodexDropdownItem>
           ) : null}
           {hasFolderActions && canUninstall ? <NodexDropdownSeparator /> : null}

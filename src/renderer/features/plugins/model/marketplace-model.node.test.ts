@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseAddMarketplaceForm } from "./marketplace-form";
+import { modGitSourceLabel, parseModGitSource } from "./mod-git-source";
 import { pluginRow, pluginSummary } from "../../../../shared/test-fixtures/plugins";
 import type {
   MarketplaceRemovalPreview,
@@ -13,6 +14,55 @@ import {
   marketplaceUpgradeTooltip,
   marketplaceUpgradeToast,
 } from "./marketplace-model";
+
+describe("parseModGitSource", () => {
+  const source = (repository: string, ref = "", subdirectory = "") =>
+    parseModGitSource({ repository, ref, subdirectory });
+
+  it("expands GitHub shorthand and keeps other Git URLs as typed", () => {
+    expect(source(" acme/page-tools ")).toEqual({ url: "https://github.com/acme/page-tools.git" });
+    expect(source("git@github.com:acme/page-tools.git", "v1")).toEqual({
+      url: "git@github.com:acme/page-tools.git",
+      ref: "v1",
+    });
+    expect(source("https://git.example.com/mods.git", "", "/mods/notes/")).toEqual({
+      url: "https://git.example.com/mods.git",
+      subdirectory: "mods/notes",
+    });
+  });
+
+  it("reads the ref and folder from a GitHub tree link, and lets the fields override it", () => {
+    expect(source("https://github.com/acme/mods/tree/main/page-tools")).toEqual({
+      url: "https://github.com/acme/mods.git",
+      ref: "main",
+      subdirectory: "page-tools",
+    });
+    expect(source("https://github.com/acme/mods/tree/main/page-tools", "v2", "other")).toEqual({
+      url: "https://github.com/acme/mods.git",
+      ref: "v2",
+      subdirectory: "other",
+    });
+  });
+
+  it("rejects what is not a repository", () => {
+    expect(source("  ")).toBeNull();
+    expect(source("/Users/me/mods")).toBeNull();
+    expect(source("file:///tmp/repo")).toBeNull();
+  });
+
+  it("labels a source by its GitHub repository, ref and folder", () => {
+    expect(
+      modGitSourceLabel({
+        url: "https://github.com/acme/mods.git",
+        ref: "main",
+        subdirectory: "page-tools",
+      }),
+    ).toBe("acme/mods @ main · page-tools");
+    expect(modGitSourceLabel({ url: "git@git.example.com:team/mods.git" })).toBe(
+      "git@git.example.com:team/mods.git",
+    );
+  });
+});
 
 describe("parseAddMarketplaceForm", () => {
   it("requires a source and trims every field", () => {

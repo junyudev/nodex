@@ -6,7 +6,7 @@ import type {
   FolderPluginPreviewResult,
 } from "../../../../shared/codex-plugin-management";
 import { usePluginManagement, type PluginManagement } from "../plugin-management";
-import { useAddPluginFromFolder } from "./folder-plugin-dialog";
+import { ModReviewProvider, useModReview } from "./mod-review-dialog";
 
 vi.mock("../plugin-management", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../plugin-management")>()),
@@ -50,20 +50,21 @@ const success = <T,>(value: T) => ({
 let management: {
   pickFolder: ReturnType<typeof vi.fn>;
   prepareFolder: ReturnType<typeof vi.fn>;
+  prepareGit: ReturnType<typeof vi.fn>;
   installFolder: ReturnType<typeof vi.fn>;
   discardFolder: ReturnType<typeof vi.fn>;
 };
 
-function Host({ onInstalled }: { readonly onInstalled: (pluginId: string) => void }) {
-  const { start, dialog } = useAddPluginFromFolder(context, ({ pluginId }) =>
-    onInstalled(pluginId),
-  );
+function Buttons() {
+  const review = useModReview();
   return (
     <>
-      <button type="button" onClick={start}>
+      <button type="button" onClick={() => review({ kind: "folder" })}>
         From folder
       </button>
-      {dialog}
+      <button type="button" onClick={() => review({ kind: "github" })}>
+        From GitHub
+      </button>
     </>
   );
 }
@@ -72,7 +73,9 @@ function renderHost(onInstalled = vi.fn()) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <Host onInstalled={onInstalled} />
+      <ModReviewProvider context={context} onInstalled={({ pluginId }) => onInstalled(pluginId)}>
+        <Buttons />
+      </ModReviewProvider>
     </QueryClientProvider>,
   );
   return onInstalled;
@@ -90,9 +93,10 @@ beforeEach(() => {
   management = {
     pickFolder: vi.fn(async () => folder),
     prepareFolder: vi.fn(),
+    prepareGit: vi.fn(),
     installFolder: vi.fn(async () =>
       success({
-        pluginId: "notes@nodex-local",
+        pluginId: "notes@nodex-mods",
         selector: { marketplacePath: "/catalog.json", pluginName: "notes" },
       }),
     ),
@@ -120,7 +124,7 @@ it("installs exactly the reviewed copy", async () => {
     await Promise.resolve();
   });
 
-  await waitFor(() => expect(onInstalled).toHaveBeenCalledWith("notes@nodex-local"));
+  await waitFor(() => expect(onInstalled).toHaveBeenCalledWith("notes@nodex-mods"));
   expect(management.installFolder).toHaveBeenCalledWith({ stagingId: preview.stagingId });
   expect(management.discardFolder).not.toHaveBeenCalled();
 });
@@ -144,7 +148,7 @@ it("explains why a folder is not a plugin", async () => {
   renderHost();
   await openReview({ status: "rejected", folder, reasons: ["The folder has no plugin manifest."] });
 
-  expect(await screen.findByText("This folder isn’t a plugin")).toBeTruthy();
+  expect(await screen.findByText("This folder isn’t a Mod")).toBeTruthy();
   expect(screen.getByText("The folder has no plugin manifest.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Install" })).toBeNull();
 });
@@ -155,7 +159,7 @@ it("keeps the review open when installing fails, so the person can try again", a
     status: "failed",
     error: {
       code: "service_unavailable",
-      message: "Codex couldn’t add the plugin.",
+      message: "Couldn’t install the Mod.",
       retryable: true,
     },
   });
@@ -167,13 +171,65 @@ it("keeps the review open when installing fails, so the person can try again", a
     await Promise.resolve();
   });
   expect(await screen.findByRole("alert")).toBeTruthy();
-  expect(screen.getByText("Codex couldn’t add the plugin.")).toBeTruthy();
+  expect(screen.getByText("Couldn’t install the Mod.")).toBeTruthy();
   expect(management.discardFolder).not.toHaveBeenCalled();
 
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Install" }));
     await Promise.resolve();
   });
-  await waitFor(() => expect(onInstalled).toHaveBeenCalledWith("notes@nodex-local"));
+  await waitFor(() => expect(onInstalled).toHaveBeenCalledWith("notes@nodex-mods"));
   expect(management.installFolder).toHaveBeenCalledTimes(2);
+});
+
+it("checks out a GitHub repository for review, with what it adds to Nodex", async () => {
+  renderHost();
+  management.prepareGit.mockResolvedValue(
+    success({
+      status: "ready",
+      preview: {
+        ...preview,
+        source: {
+          kind: "git",
+          url: "https://github.com/acme/notes.git",
+          ref: "main",
+          commit: "a".repeat(40),
+          subdirectory: null,
+        },
+        mod: {
+          version: 1,
+          views: [
+            {
+              id: "board",
+              title: "Notes board",
+              server: "notes",
+              tool: "open_board",
+              in: ["rail", "page"],
+            },
+          ],
+          commands: [],
+          themes: [],
+        },
+      },
+    }),
+  );
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "From GitHub" }));
+    await Promise.resolve();
+  });
+  fireEvent.change(await screen.findByRole("textbox", { name: "Repository" }), {
+    target: { value: "https://github.com/acme/notes/tree/main" },
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await Promise.resolve();
+  });
+
+  expect(management.prepareGit).toHaveBeenCalledWith({
+    url: "https://github.com/acme/notes.git",
+    ref: "main",
+  });
+  expect(await screen.findByText("Notes board")).toBeTruthy();
+  expect(screen.getByText("Rail · Beside Pages")).toBeTruthy();
+  expect(management.pickFolder).not.toHaveBeenCalled();
 });
