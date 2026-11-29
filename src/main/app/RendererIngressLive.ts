@@ -58,6 +58,7 @@ import * as ApplicationLocalStateIpc from "../ipc/handlers/ApplicationLocalState
 import * as MiniCompanionIpc from "../ipc/handlers/MiniCompanionIpc";
 import * as MiniCompanion from "../mini/MiniCompanion";
 import * as MiniIpc from "../ipc/handlers/MiniIpc";
+import * as MiniPetLibraryIpc from "../ipc/handlers/MiniPetLibraryIpc";
 import * as ApplicationSettingsIpc from "../ipc/handlers/ApplicationSettingsIpc";
 import * as LinkFaviconsIpc from "../ipc/handlers/LinkFaviconsIpc";
 import * as LinkFavicons from "../link-favicons/LinkFavicons";
@@ -168,6 +169,7 @@ export const live = Layer.mergeAll(
   ApplicationSettingsIpc.live,
   LinkFaviconsIpc.live.pipe(Layer.provide(LinkFavicons.live)),
   MiniIpc.live,
+  MiniPetLibraryIpc.live,
   MiniCompanionIpc.live,
   SpaceAdministrationIpc.live,
   AgentBackendIpc.live,

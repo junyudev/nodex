@@ -723,10 +723,13 @@ export interface RendererDiagnosticsLogInput {
 import type {
   MiniCompanionEvent,
   MiniIpcApi,
+  MiniPoint,
   MiniPresentationEvent,
   MiniPreviews,
   MiniSettings,
 } from "./mini";
+
+import type { MiniBase, MiniLook, MiniPetLibrary } from "./mini-pet";
 
 export interface IpcApi
   extends
@@ -1814,6 +1817,13 @@ export interface IpcApi
     args: [input: import("./terminal-shell-settings").TerminalShellSettings];
     result: import("./terminal-shell-settings").TerminalShellSettings;
   };
+  "mini:pet:get": { args: []; result: MiniPetLibrary };
+  "mini:pet:install": { args: [id: string]; result: void };
+  "mini:pet:install-file": { args: []; result: void };
+  "mini:pet:cancel-install": { args: []; result: void };
+  "mini:pet:remove": { args: [id: string]; result: void };
+  "mini:pet:choose": { args: [id: string | null]; result: void };
+  "mini:pet:set-look": { args: [look: MiniLook]; result: void };
   "settings:mini:get": { args: []; result: MiniSettings };
   "settings:mini:update": { args: [change: Partial<MiniSettings>]; result: MiniSettings };
   "settings:window-restore:get": { args: []; result: WindowRestoreSettings };
@@ -3302,6 +3312,9 @@ export type IpcArgs<Channel extends keyof IpcApi> = IpcApi[Channel]["args"];
 
 export interface IpcEvents extends DeepLinkOpenEvents {
   "mini:presentation": MiniPresentationEvent;
+  "mini:base": MiniBase;
+  "mini:cursor": MiniPoint;
+  "mini:pet:changed": MiniPetLibrary;
   "mini:previews": MiniPreviews;
   "mini:companion:event": MiniCompanionEvent;
   "settings:language:changed": import("./i18n/locales").LanguageSettings;

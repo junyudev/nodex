@@ -4,7 +4,6 @@ import * as Schema from "effect/Schema";
 import type { IpcMainInvokeEvent } from "electron";
 import { z } from "zod";
 import { InboxScopeSchema } from "../../../shared/schemas/inbox-scope";
-import { miniDockWidth } from "../../../shared/mini";
 import { MINI_WINDOW_WIDTH } from "../../mini/mini-geometry";
 import { RemoteHostedPipRuntime } from "../../host-runtime/RemoteHostedPipRuntime";
 import { MiniCompanion } from "../../mini/MiniCompanion";
@@ -36,7 +35,10 @@ const LayoutRect = z.strictObject({
   width: z.number().finite().positive().max(MINI_WINDOW_WIDTH),
   height: z.number().finite().positive(),
 });
-const DockWidth = z.literal([miniDockWidth(false), miniDockWidth(true)]);
+const BaseSize = z.strictObject({
+  width: z.number().finite().positive().max(MINI_WINDOW_WIDTH),
+  height: z.number().finite().positive().max(8192),
+});
 const Layout = z.strictObject({ content: LayoutRect, base: LayoutRect }).nullable();
 const PreviewVisibility = z.enum(["shown", "hidden"]);
 const Drag = z.discriminatedUnion("phase", [
@@ -90,9 +92,9 @@ export const live = Layer.effectDiscard(
         panel.ready();
       }).pipe(Effect.andThen(companion.ready(event.sender))),
     );
-    yield* ipc.handleControl("mini:layout", (event, input, dockWidth) =>
+    yield* ipc.handleControl("mini:layout", (event, input, baseSize) =>
       run(event, "layout", (panel) =>
-        panel.reportLayout(Layout.parse(input), DockWidth.parse(dockWidth)),
+        panel.reportLayout(Layout.parse(input), BaseSize.parse(baseSize)),
       ),
     );
     yield* ipc.handleControl("mini:preview-visibility", (event, sessionId, visibility) =>

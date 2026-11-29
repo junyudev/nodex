@@ -23,7 +23,7 @@ import { live as localStateIpcLive } from "./ApplicationLocalStateIpc";
 import { PageFileHtmlRuntime } from "../../host-runtime/PageFileHtmlRuntime";
 import { live as livePageFileHtmlIpc } from "./PageFileHtmlIpc";
 import {
-  miniDockWidth,
+  miniDockSize,
   type MiniContentLayout,
   type MiniPreviewVisibility,
 } from "../../../shared/mini";
@@ -302,11 +302,11 @@ it.effect("only the owned Mini document can submit bounded layout and preview vi
     const setVisibility = handlers.get("mini:preview-visibility")!;
     const base = { x: 100, y: 1400, width: 120, height: 45 };
     const layout = { content: { ...base, y: 500, height: 945 }, base };
-    const dockWidth = miniDockWidth(false);
+    const baseSize = miniDockSize(false);
 
-    assert.isTrue(Exit.isFailure(yield* Effect.exit(report(event(41), layout, dockWidth))));
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(report(event(41), layout, baseSize))));
     assert.isTrue(
-      Exit.isFailure(yield* Effect.exit(report(event(42, { ...frame }), layout, dockWidth))),
+      Exit.isFailure(yield* Effect.exit(report(event(42, { ...frame }), layout, baseSize))),
     );
     for (const badBase of [
       { ...base, x: Infinity },
@@ -316,17 +316,22 @@ it.effect("only the owned Mini document can submit bounded layout and preview vi
     ]) {
       assert.isTrue(
         Exit.isFailure(
-          yield* Effect.exit(report(event(42), { ...layout, base: badBase }, dockWidth)),
+          yield* Effect.exit(report(event(42), { ...layout, base: badBase }, baseSize)),
         ),
       );
     }
     assert.isTrue(Exit.isFailure(yield* Effect.exit(setVisibility(event(41), "chat", "hidden"))));
     assert.isTrue(Exit.isFailure(yield* Effect.exit(setVisibility(event(42), "chat", "always"))));
+    assert.isTrue(
+      Exit.isFailure(
+        yield* Effect.exit(report(event(42), layout, { width: 132, height: Infinity })),
+      ),
+    );
     assert.isEmpty(layouts);
     assert.isEmpty(choices);
 
-    yield* report(event(42), layout, dockWidth);
-    yield* report(event(42), null, dockWidth);
+    yield* report(event(42), layout, baseSize);
+    yield* report(event(42), null, baseSize);
     yield* setVisibility(event(42), "chat", "hidden");
     assert.deepEqual(layouts, [layout, null]);
     assert.deepEqual(choices, [["chat", "hidden"]]);

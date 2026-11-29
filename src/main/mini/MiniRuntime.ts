@@ -28,6 +28,7 @@ import {
   type ApplicationSettingsError,
 } from "../settings/ApplicationSettings";
 import { WindowRuntime } from "../window-runtime/WindowRuntime";
+import { MiniPetLibrary } from "./MiniPetLibrary";
 import { MiniWindowController } from "./mini-window-controller";
 import { GlobalMiniShortcut } from "./global-mini-shortcut";
 
@@ -84,6 +85,7 @@ export const live = (preloadPath: string) =>
       const initial = yield* settings.snapshot().pipe(Effect.orDie);
       const desktop = yield* ElectronDesktop;
       const previews = yield* RemoteHostedPipRuntime;
+      const pets = yield* MiniPetLibrary;
       let screenLocked = false;
       for (const locked of [true, false]) {
         yield* desktop.onPowerEvent(
@@ -148,10 +150,16 @@ export const live = (preloadPath: string) =>
         ),
         (controller) => Effect.sync(() => controller.dispose()),
       );
-      yield* settings.miniVisibilityChanges.pipe(
+      yield* settings.miniSettingsChanges.pipe(
+        Stream.map(miniVisibility),
+        Stream.changes,
         Stream.runForEach((visibility) =>
           Effect.sync(() => panel.apply({ kind: "presence", update: { visibility } })),
         ),
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* pets.baseChanges.pipe(
+        Stream.runForEach((base) => Effect.sync(() => panel.setBase(base))),
         Effect.forkScoped({ startImmediately: true }),
       );
       yield* previews.revisions.pipe(

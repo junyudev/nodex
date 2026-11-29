@@ -70,6 +70,7 @@ import {
   live as workbenchNotificationDeliveryLive,
 } from "../host-runtime/WorkbenchNotificationDelivery";
 import { DeepLinkRuntime, live as deepLinkRuntimeLive } from "../host-runtime/DeepLinkRuntime";
+import { MiniPetLibrary, live as miniPetLibraryLive } from "../mini/MiniPetLibrary";
 import { MiniRuntime, live as miniRuntimeLive } from "../mini/MiniRuntime";
 import { DictationRuntime, live as dictationRuntimeLive } from "../host-runtime/DictationRuntime";
 import {
@@ -160,7 +161,7 @@ const computerUseSettings = computerUseSettingsRuntimeLive.pipe(
   Layer.provideMerge(remoteHostedPip),
 );
 const mini = miniRuntimeLive(resolveBundledElectronPreload(__dirname, "index.js")).pipe(
-  Layer.provideMerge(remoteHostedPip),
+  Layer.provideMerge(Layer.merge(remoteHostedPip, miniPetLibraryLive)),
 );
 const remoteHostedPipIntegration = RemoteHostedPipIntegration.live.pipe(Layer.provideMerge(mini));
 
@@ -304,6 +305,7 @@ export const live: Layer.Layer<
   | ComputerUseSettingsRuntime
   | CodexMedia
   | MiniRuntime
+  | MiniPetLibrary
   | DictationDictionary
   | DesktopNotificationRuntime
   | WorkbenchNotificationDelivery

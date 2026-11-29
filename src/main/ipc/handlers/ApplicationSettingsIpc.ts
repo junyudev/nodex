@@ -1,3 +1,5 @@
+import { MINI_LOOKS } from "../../../shared/mini-pet";
+import { MiniPetIdSchema } from "../../../shared/mini-pet-validation";
 import { rendererSpaceParameter } from "../../../shared/space-ipc-policy";
 import { CoreAuthority } from "../../core-runtime/CoreAuthority";
 import { readEffectiveLinkOpeningSettings } from "../../settings/effective-link-opening";
@@ -82,6 +84,7 @@ import { isTrustedAppRendererIpcSender } from "../../app-renderer-ipc-authorizat
 import { ApplicationMenuRuntime } from "../../host-runtime/ApplicationMenuRuntime";
 import { DesktopNotificationRuntime } from "../../host-runtime/DesktopNotificationRuntime";
 import { shell } from "electron";
+import { MiniPetLibrary } from "../../mini/MiniPetLibrary";
 import { MiniRuntime } from "../../mini/MiniRuntime";
 import { DictationRuntime } from "../../host-runtime/DictationRuntime";
 import { StoreAdministrationSchedulerRuntime } from "../../host-runtime/StoreAdministrationSchedulerRuntime";
@@ -126,6 +129,8 @@ type SettingsReadChannel =
 const MiniSettingsChange = z.strictObject({
   shown: z.boolean().optional(),
   resting: z.enum(MINI_RESTING_MODES).optional(),
+  look: z.enum(MINI_LOOKS).optional(),
+  petId: MiniPetIdSchema.nullable().optional(),
 });
 
 const BackupUpdate = z
@@ -204,6 +209,7 @@ export const live: Layer.Layer<
   | AgentRuntimeProviderConfiguration
   | DictationRuntime
   | MiniRuntime
+  | MiniPetLibrary
   | DesktopNotificationRuntime
   | StoreAdministrationSchedulerRuntime
   | ElectronIpc
@@ -218,6 +224,7 @@ export const live: Layer.Layer<
     const config = yield* MainConfig;
     const dictation = yield* DictationRuntime;
     const mini = yield* MiniRuntime;
+    const pets = yield* MiniPetLibrary;
     const notifications = yield* DesktopNotificationRuntime;
     const ipc = yield* ElectronIpc;
     const menus = yield* ApplicationMenuRuntime;
@@ -756,8 +763,8 @@ export const live: Layer.Layer<
     yield* ipc.handlePlainCommand("settings:mini:update", (event, input: unknown) =>
       authorize(event, "Mini settings").pipe(
         Effect.andThen(parse("parse-mini", () => MiniSettingsChange.parse(input))),
-        Effect.flatMap((parsed) =>
-          update("update-mini", { type: "update-mini", input: parsed }, (value) => value.mini),
+        Effect.flatMap((change) =>
+          pets.changeSettings(change).pipe(Effect.mapError(settingsError("update-mini"))),
         ),
       ),
     );

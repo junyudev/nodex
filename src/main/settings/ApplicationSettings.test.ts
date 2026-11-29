@@ -99,15 +99,25 @@ it.effect("persists disabled components without changing other Profile settings"
   }),
 );
 
-it.effect("persists Mini visibility and dock points per display", () =>
+it.effect("persists Mini preferences and base positions per display", () =>
   Effect.gen(function* () {
-    const { root, settingsPath } = fixture('[server]\nmini_resting = "unknown"\n');
+    const { root, settingsPath } = fixture(
+      '[server]\nmini_resting = "unknown"\nmini_look = "unknown"\nmini_pet = "../cat"\n',
+    );
     const input = { environment: {}, hostHomeDirectory: root, settingsPath };
     const settings = yield* makeApplicationSettings(input);
-    // Mini starts hidden; an unknown resting mode reads as the default.
-    assert.deepEqual((yield* settings.snapshot()).mini, { shown: false, resting: "always" });
+    assert.deepEqual((yield* settings.snapshot()).mini, {
+      shown: false,
+      resting: "always",
+      look: "dock",
+      petId: null,
+    });
     const first = { x: 270.5, y: 112 };
-    const second = { x: 72, y: 860 };
+    const second = {
+      x: 72,
+      y: 860,
+      basis: { workArea: { width: 1600, height: 900 }, base: { width: 132, height: 156 } },
+    };
     yield* settings.update({
       type: "update-mini-placement",
       input: { displayId: 11, dock: first },
@@ -117,10 +127,18 @@ it.effect("persists Mini visibility and dock points per display", () =>
       input: { displayId: 22, dock: second },
     });
     yield* settings.update({ type: "update-mini", input: { resting: "active" } });
-    yield* settings.update({ type: "update-mini", input: { shown: true } });
+    yield* settings.update({
+      type: "update-mini",
+      input: { shown: true, look: "pet", petId: "small-cat" },
+    });
     const reopened = yield* makeApplicationSettings(input);
     const snapshot = yield* reopened.snapshot();
-    assert.deepEqual(snapshot.mini, { shown: true, resting: "active" });
+    assert.deepEqual(snapshot.mini, {
+      shown: true,
+      resting: "active",
+      look: "pet",
+      petId: "small-cat",
+    });
     assert.deepEqual(snapshot.miniPlacement, {
       lastDisplayId: 22,
       docks: { 11: first, 22: second },

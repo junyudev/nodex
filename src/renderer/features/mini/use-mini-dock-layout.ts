@@ -1,9 +1,10 @@
 import { useEffect, type RefObject } from "react";
 import type { MiniContentLayout, MiniRect } from "../../../shared/mini";
+import type { MiniBaseSize } from "../../../shared/mini-pet";
 import { miniHost } from "./mini-host";
 
 /**
- * Each block Mini draws carries `data-mini-content`; the dock, or the composer while it is open,
+ * Each block Mini draws carries `data-mini-content`; the base, or the composer while it is open,
  * also carries `data-mini-base`.
  */
 const CONTENT = "[data-mini-content]";
@@ -51,17 +52,18 @@ export function measureMiniContent(frame: Element): MiniContentLayout | null {
 
 /**
  * Tells Main where Mini's content sits while it is on screen, so the live previews docked beside
- * it line up with its dock and move with it; nothing while it is hidden.
+ * it line up with its base and move with it; nothing while it is hidden.
  */
 export function useMiniDockLayout(
   frame: RefObject<HTMLElement | null>,
   onScreen: boolean,
-  dockWidth: number,
+  { width, height }: MiniBaseSize,
 ): void {
   useEffect(() => {
+    const baseSize = { width, height };
     const element = frame.current;
     if (!element || !onScreen) {
-      miniHost.layout(null, dockWidth);
+      miniHost.layout(null, baseSize);
       return;
     }
     let request: number | null = null;
@@ -77,7 +79,7 @@ export function useMiniDockLayout(
       const serialized = JSON.stringify(layout);
       if (serialized === reported) return;
       reported = serialized;
-      miniHost.layout(layout, dockWidth);
+      miniHost.layout(layout, baseSize);
     };
     const schedule = () => {
       if (request === null) request = window.requestAnimationFrame(report);
@@ -106,7 +108,7 @@ export function useMiniDockLayout(
       geometry.disconnect();
       element.removeEventListener("transitionend", schedule);
       element.removeEventListener("scroll", schedule, true);
-      miniHost.layout(null, dockWidth);
+      miniHost.layout(null, baseSize);
     };
-  }, [frame, onScreen, dockWidth]);
+  }, [frame, onScreen, width, height]);
 }

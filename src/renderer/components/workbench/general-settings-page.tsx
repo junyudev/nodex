@@ -12,6 +12,7 @@ import { CodexRequestDiagnostics } from "@/features/local-conversation/codex-req
 import { AppUpdateSettingRows } from "./app-update-settings-control";
 import { AppComponentsSettingsSection } from "@/features/app-components/app-components-settings-section";
 import { MiniSettingRow } from "./mini-setting-row";
+import { MiniPetSettingRows } from "./mini-pet-setting-rows";
 import { OpenAtLoginSettingRow } from "./open-at-login-setting-row";
 import {
   DiagnosticsSettingRows,
@@ -51,7 +52,12 @@ export function GeneralSettingsPage({ onPathChange, open }: SettingsSectionPageP
         </SettingRow>
         <TerminalShellSettingRow />
         <OpenAtLoginSettingRow open={open} />
-        {isRemoteSpace() || !readSettingsHostPresentation().mini ? null : <MiniSettingRow />}
+        {isRemoteSpace() || !readSettingsHostPresentation().mini ? null : (
+          <>
+            <MiniSettingRow />
+            <MiniPetSettingRows />
+          </>
+        )}
         <SettingRow
           label={intl.formatMessage(settingsMessages.generalShowTips)}
           description={intl.formatMessage(settingsMessages.generalShowTipsDescription)}

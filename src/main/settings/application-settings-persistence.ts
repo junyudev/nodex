@@ -1,3 +1,4 @@
+import { isMiniPetId, MINI_LOOKS, type MiniBaseSize, type MiniLook } from "../../shared/mini-pet";
 import {
   DEFAULT_MINI_SETTINGS,
   MINI_RESTING_MODES,
@@ -172,22 +173,29 @@ import {
 
 // ─── Profile-local TOML [server] settings ───
 
+export interface SavedMiniPoint extends MiniPoint {
+  /** The geometry at the time the base was placed. Earlier saved points have no basis. */
+  readonly basis?: { readonly workArea: MiniBaseSize; readonly base: MiniBaseSize };
+}
+
 export interface MiniPlacement {
   readonly displayId: number;
-  /** The dock's center relative to this display's work area. */
-  readonly dock: MiniPoint;
+  /** The base's center relative to this display's work area. */
+  readonly dock: SavedMiniPoint;
 }
 
 export interface MiniPlacementSettings {
   readonly lastDisplayId: number | null;
-  readonly docks: Readonly<Record<string, MiniPoint>>;
+  readonly docks: Readonly<Record<string, SavedMiniPoint>>;
 }
 
 interface ServerTomlConfig {
   mini_shown?: boolean;
   mini_resting?: MiniResting;
+  mini_look?: MiniLook;
+  mini_pet?: string;
   mini_last_display_id?: number;
-  mini_display_docks?: Record<string, MiniPoint>;
+  mini_display_docks?: Record<string, SavedMiniPoint>;
   home?: string;
   codex_home?: string;
   codex_executable?: string;
@@ -1693,25 +1701,42 @@ export function updateLanguagePreference(
 }
 
 export function getMiniSettings(source: ApplicationSettingsDocumentSource): MiniSettings {
-  const { mini_shown, mini_resting } = loadProfileServerTomlConfig(source);
+  const { mini_shown, mini_resting, mini_look, mini_pet } = loadProfileServerTomlConfig(source);
   return {
     shown: typeof mini_shown === "boolean" ? mini_shown : DEFAULT_MINI_SETTINGS.shown,
     resting:
       mini_resting && MINI_RESTING_MODES.includes(mini_resting)
         ? mini_resting
         : DEFAULT_MINI_SETTINGS.resting,
+    look: mini_look && MINI_LOOKS.includes(mini_look) ? mini_look : DEFAULT_MINI_SETTINGS.look,
+    petId: isMiniPetId(mini_pet) ? mini_pet : null,
   };
+}
+
+function finiteMiniSize(size: MiniBaseSize | undefined): boolean {
+  return Boolean(
+    size &&
+    Number.isFinite(size.width) &&
+    size.width > 0 &&
+    Number.isFinite(size.height) &&
+    size.height > 0,
+  );
 }
 
 export function getMiniPlacementSettings(
   source: ApplicationSettingsDocumentSource,
 ): MiniPlacementSettings {
   const { mini_last_display_id, mini_display_docks } = loadProfileServerTomlConfig(source);
-  const docks: Record<string, MiniPoint> = {};
+  const docks: Record<string, SavedMiniPoint> = {};
   for (const [id, dock] of Object.entries(mini_display_docks ?? {})) {
     if (!/^-?\d+$/.test(id)) continue;
     if (!Number.isFinite(dock?.x) || !Number.isFinite(dock?.y)) continue;
-    docks[id] = { x: dock.x, y: dock.y };
+    const basis = dock.basis;
+    docks[id] = {
+      x: dock.x,
+      y: dock.y,
+      ...(finiteMiniSize(basis?.workArea) && finiteMiniSize(basis?.base) ? { basis } : {}),
+    };
   }
   return {
     lastDisplayId:
@@ -1726,12 +1751,17 @@ export function updateMiniSettings(
   change: Partial<MiniSettings>,
   source: ApplicationSettingsDocumentSource,
 ): void {
-  const next = { ...getMiniSettings(source), ...change };
-  writeProfileServerTomlConfig(source, {
+  const current = getMiniSettings(source);
+  const petId = change.petId === undefined ? current.petId : change.petId;
+  const server = {
     ...loadProfileServerTomlConfig(source),
-    mini_shown: next.shown,
-    mini_resting: next.resting,
-  });
+    mini_shown: change.shown ?? current.shown,
+    mini_resting: change.resting ?? current.resting,
+    mini_look: change.look ?? current.look,
+  };
+  if (petId === null) delete server.mini_pet;
+  else server.mini_pet = petId;
+  writeProfileServerTomlConfig(source, server);
 }
 
 export function updateMiniPlacement(

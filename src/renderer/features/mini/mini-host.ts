@@ -14,10 +14,17 @@ import {
   type MiniCoverage,
   type MiniDrag,
   type MiniOpenTarget,
+  type MiniPoint,
   type MiniPresentationEvent,
   type MiniPreviews,
   type MiniPreviewVisibility,
 } from "../../../shared/mini";
+import {
+  MINI_BASE_CHANNEL,
+  MINI_CURSOR_CHANNEL,
+  type MiniBase,
+  type MiniBaseSize,
+} from "../../../shared/mini-pet";
 
 const ignore = (): void => undefined;
 
@@ -51,10 +58,18 @@ export const miniHost = {
   release: (generation: number) =>
     void invokeRendererControl("mini:release", generation).catch(ignore),
   open: (target: MiniOpenTarget) => void invokeRendererControl("mini:open", target).catch(ignore),
-  layout: (layout: MiniContentLayout | null, dockWidth: number) =>
-    void invokeRendererControl("mini:layout", layout, dockWidth).catch(ignore),
+  layout: (layout: MiniContentLayout | null, baseSize: MiniBaseSize) =>
+    void invokeRendererControl("mini:layout", layout, baseSize).catch(ignore),
   previewVisibility: (sessionId: string, visibility: MiniPreviewVisibility) =>
     void invokeRendererControl("mini:preview-visibility", sessionId, visibility).catch(ignore),
+  onBase: (listener: (base: MiniBase) => void): (() => void) =>
+    window.api?.on(MINI_BASE_CHANNEL, (payload) => {
+      if (isBase(payload)) listener(payload);
+    }) ?? ignore,
+  onCursor: (listener: (cursor: MiniPoint) => void): (() => void) =>
+    window.api?.on(MINI_CURSOR_CHANNEL, (payload) => {
+      if (isCursor(payload)) listener(payload);
+    }) ?? ignore,
   onPreviews: (listener: (previews: MiniPreviews) => void): (() => void) =>
     window.api?.on(MINI_PREVIEWS_CHANNEL, (payload) => {
       if (isPreviews(payload)) listener(payload);
@@ -109,4 +124,18 @@ function isPreviews(value: unknown): value is MiniPreviews {
   if (typeof value !== "object" || value === null) return false;
   const { chats, docked } = value as { chats?: unknown; docked?: unknown };
   return typeof docked === "boolean" && typeof chats === "object" && chats !== null;
+}
+
+function isBase(value: unknown): value is MiniBase {
+  if (typeof value !== "object" || value === null || !("look" in value)) return false;
+  return (
+    value.look === "dock" ||
+    (value.look === "pet" && "pet" in value && typeof value.pet === "object" && value.pet !== null)
+  );
+}
+
+function isCursor(value: unknown): value is MiniPoint {
+  if (typeof value !== "object" || value === null) return false;
+  const { x, y } = value as Partial<MiniPoint>;
+  return Number.isFinite(x) && Number.isFinite(y);
 }
