@@ -1,6 +1,8 @@
 import { useIntl } from "@/lib/i18n";
+import { AnimatePresence, motion, MotionConfig } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { CheckmarkIcon } from "@/components/shared/icons";
+import { useResolvedReducedMotion } from "@/lib/use-reduced-motion";
 import { cn } from "@/lib/utils";
 import {
   MINI_DOCK_HEIGHT,
@@ -14,9 +16,10 @@ import {
 import type { InboxScope } from "../../../shared/inbox";
 import { useComposerDictationCapabilityState } from "../dictation/use-composer-dictation-capability-state";
 import { supportsComposerDictation } from "../local-conversation/view/composer/use-composer-dictation";
-import { MiniCard, MINI_SURFACE_CLASS } from "./mini-card";
+import { MiniCard, miniCardTitle } from "./mini-card";
 import { MiniComposer, useRestoreMiniDraft } from "./mini-composer";
 import { MiniDock } from "./mini-dock";
+import { MiniFlightCard, type MiniFlight } from "./mini-flight";
 import { useChooseMiniLocation } from "./mini-location-menu";
 import { miniHost } from "./mini-host";
 import {
@@ -25,6 +28,9 @@ import {
   miniStatus,
   type MiniCard as MiniCardModel,
 } from "./mini-model";
+import { MINI_BASE_FOLD, MINI_BASE_OPEN, MINI_FADE, MINI_STACK_SPRING } from "./mini-motion";
+import { MiniStack } from "./mini-stack";
+import { CENTERED_ON_DOCK, MINI_SURFACE_CLASS } from "./mini-surface";
 import { useMiniDockLayout } from "./use-mini-dock-layout";
 import { useMiniActivity } from "./use-mini-activity";
 import { startMiniDrag } from "./mini-drag";
@@ -41,13 +47,7 @@ const DRAWN_SELECTOR = [
 
 /** Cards that follow their chat live; the rest show how they stand. */
 const FOLLOWED_CARDS = 3;
-/** Backing plates drawn behind the front card while the stack is collapsed. */
-const STACK_DEPTH = 2;
 const NOTICE_MS = 2_600;
-
-/** Translate from the dock center by half this surface's own width, within the frame inset. */
-const CENTERED_ON_DOCK =
-  "relative left-(--mini-dock-x) transform-[translateX(clamp(calc(16px_-_var(--mini-dock-x)),-50%,calc(100vw_-_16px_-_var(--mini-dock-x)_-_100%)))]";
 
 type Presentation =
   | { readonly kind: "hidden" }
@@ -60,7 +60,9 @@ type FocusTarget = { readonly kind: "composer" } | { readonly kind: "reply"; rea
  * Mini: Nodex's presence over other apps. A dock to start a chat or dictate one, the cards of the
  * chats that are the person's concern, and the composer that grows from the dock. Main decides
  * where Mini sits, when it is on screen and when it holds the keyboard. The renderer draws the
- * surfaces around the dock center, growing away from the nearer vertical edge.
+ * surfaces around the dock center, growing away from the nearer vertical edge, and moves them
+ * between those states rather than cutting: the composer opens out of the dock and folds back,
+ * a sent message flies into its card, and the cards unfold from their stack.
  */
 export function MiniPanel() {
   const intl = useIntl();
@@ -76,6 +78,9 @@ export function MiniPanel() {
   const [notice, setNotice] = useState<{ readonly scope: InboxScope; readonly at: number } | null>(
     null,
   );
+  // A message just sent, on its way into its chat's card.
+  const [flight, setFlight] = useState<MiniFlight | null>(null);
+  const reducedMotion = useResolvedReducedMotion();
   const frameRef = useRef<HTMLDivElement>(null);
   const [previews, setPreviews] = useState<MiniPreviews>(NO_MINI_PREVIEWS);
   useEffect(() => miniHost.onPreviews(setPreviews), []);
@@ -194,8 +199,8 @@ export function MiniPanel() {
   const replyKey =
     presentation.kind === "focused" && focusTarget.kind === "reply" ? focusTarget.key : null;
   const showCards = cardsShown && cards.length > 0 && presentation.kind !== "hidden";
-  useMiniDockLayout(frameRef, presentation.kind !== "hidden", miniDockWidth(canDictate));
-  const visibleCards = expanded ? cards : cards.slice(0, 1);
+  const dockWidth = miniDockWidth(canDictate);
+  useMiniDockLayout(frameRef, presentation.kind !== "hidden", dockWidth);
   const stacked = !expanded && cards.length > 1;
   // Clearing never discards a chat Mini is still starting or could not start: those hold a message.
   const clearable = cards.filter((card) => card.kind !== "starting");
@@ -204,187 +209,226 @@ export function MiniPanel() {
   const outerInset = bottom
     ? `calc(100vh - var(--mini-dock-y) - ${halfDock}px)`
     : `calc(var(--mini-dock-y) - ${halfDock}px)`;
+  const flightKey = flight ? `chat:${flight.sessionId}` : null;
+  const flightCard = flight
+    ? (cards.find((card) => card.kind !== "turn" && card.sessionId === flight.sessionId) ?? null)
+    : null;
+
+  const renderCard = (card: MiniCardModel, front: boolean) => (
+    <MiniCard
+      card={card}
+      front={front}
+      replying={replyKey === card.key}
+      preview={card.sessionId ? (previews.chats[card.sessionId] ?? null) : null}
+      onPreview={(visibility) =>
+        card.sessionId ? miniHost.previewVisibility(card.sessionId, visibility) : undefined
+      }
+      onReply={(openReply) =>
+        openReply ? requestFocus({ kind: "reply", key: card.key }) : release()
+      }
+      // A stack unfolds first, as a stack of notifications does; a card on its own opens in Nodex.
+      onOpen={() => (stacked ? setExpanded(true) : openCard(card))}
+      onDismiss={() => activity.dismiss(card)}
+      onRetryStart={() => activity.retryStart(card.sessionId ?? "")}
+      onTakeBackStart={() =>
+        void activity.takeBackStart(card.sessionId ?? "").then(async (start) => {
+          if (!start) return;
+          // The message returns with the place it was meant for.
+          await Promise.all([restoreDraft(start.draft), chooseLocation(start.projectId)]);
+          requestFocus({ kind: "composer" });
+        })
+      }
+    />
+  );
 
   return (
-    <div
-      ref={frameRef}
-      data-mini-frame
-      onPointerDown={(event) => startMiniDrag(event, DRAWN_SELECTOR)}
-      className={cn(
-        "fixed inset-0 overflow-hidden select-none",
-        presentation.kind === "hidden" && "invisible",
-      )}
-    >
+    <MotionConfig reducedMotion={reducedMotion ? "always" : "never"}>
       <div
+        ref={frameRef}
+        data-mini-frame
+        onPointerDown={(event) => startMiniDrag(event, DRAWN_SELECTOR)}
         className={cn(
-          "absolute inset-x-0 flex items-start gap-2",
-          bottom ? "top-4 flex-col-reverse" : "bottom-4 flex-col",
+          "fixed inset-0 overflow-hidden select-none",
+          presentation.kind === "hidden" && "invisible",
         )}
-        style={bottom ? { bottom: outerInset } : { top: outerInset }}
       >
-        {/* Nearest the edge: the composer while it is open, otherwise the dock. */}
         <div
-          data-mini-content={composing || undefined}
-          data-mini-base={composing || undefined}
           className={cn(
-            CENTERED_ON_DOCK,
-            "w-[520px] max-w-[calc(100%-32px)] shrink-0 select-text",
-            composing ? "block" : "hidden",
+            "absolute inset-x-0 flex items-start gap-2",
+            bottom ? "top-4 flex-col-reverse" : "bottom-4 flex-col",
           )}
+          style={bottom ? { bottom: outerInset } : { top: outerInset }}
         >
-          <MiniComposer
-            projects={activity.projects}
-            focusToken={
-              composing && presentation.kind === "focused" ? presentation.generation + 1 : 0
-            }
-            dictateToken={dictateToken}
-            visible={composing}
-            onStart={activity.start}
-            onStarted={() => {
-              setCardsShown(true);
-              release();
-            }}
-            onSaved={(scope) => {
-              setNotice({ scope, at: Date.now() });
-              release();
-            }}
-          />
-        </div>
-        {composing ? null : (
-          // Main already clamps the pill to the work area's 12 px margin.
-          <div className="relative left-(--mini-dock-x) shrink-0 -translate-x-1/2">
-            <MiniDock
-              canDictate={canDictate}
-              cardCount={cards.length}
-              attentionCount={miniAttentionCount(cards)}
-              cardsShown={cardsShown}
-              status={miniStatus(cards)}
-              onNewChat={() => requestFocus({ kind: "composer" })}
-              onDictate={() => {
-                setDictateToken((token) => token + 1);
-                requestFocus({ kind: "composer" });
+          {/* Nearest the edge: the dock, or the composer grown out of it. */}
+          <div className="flex w-full shrink-0 flex-col gap-2">
+            <MiniComposer
+              projects={activity.projects}
+              open={composing}
+              // After a send the composer hurries out of the way of the message leaving it.
+              fold={flight ? MINI_BASE_OPEN : MINI_BASE_FOLD}
+              vertical={vertical}
+              dockWidth={dockWidth}
+              dock={
+                <MiniDock
+                  canDictate={canDictate}
+                  cardCount={cards.length}
+                  attentionCount={miniAttentionCount(cards)}
+                  cardsShown={cardsShown}
+                  status={miniStatus(cards)}
+                  onNewChat={() => requestFocus({ kind: "composer" })}
+                  onDictate={() => {
+                    setDictateToken((token) => token + 1);
+                    requestFocus({ kind: "composer" });
+                  }}
+                  onToggleCards={() => {
+                    setCardsShown((shown) => !shown);
+                    setExpanded(false);
+                  }}
+                />
+              }
+              focusToken={
+                composing && presentation.kind === "focused" ? presentation.generation + 1 : 0
+              }
+              dictateToken={dictateToken}
+              onStart={(start, departing) => {
+                // The message is on its way before its card can show, so the card never shows
+                // ahead of it.
+                setFlight(reducedMotion ? null : departing);
+                setCardsShown(true);
+                return activity.start(start);
               }}
-              onToggleCards={() => {
-                setCardsShown((shown) => !shown);
-                setExpanded(false);
-              }}
+              onStarted={release}
+              // Saving keeps the composer and the keyboard, so several thoughts go in one after
+              // another.
+              onSaved={(scope) => setNotice({ scope, at: Date.now() })}
             />
           </div>
-        )}
-        {notice ? (
-          <button
-            type="button"
-            data-mini-drawn
-            data-mini-content
-            className={cn(
-              CENTERED_ON_DOCK,
-              "cursor-interaction inline-flex h-8 max-w-[calc(100%-32px)] shrink-0 items-center gap-1.5 rounded-full px-3 text-xs",
-              MINI_SURFACE_CLASS,
-            )}
-            onClick={() => open({ kind: "inbox", scope: notice.scope })}
-          >
-            <CheckmarkIcon className="icon-2xs text-token-charts-green" />
-            {intl.formatMessage({ id: "mini.notice.saved", defaultMessage: "Saved to Inbox" })}
-            <span className="text-token-text-secondary">
-              {intl.formatMessage({ id: "mini.notice.open", defaultMessage: "Open" })}
-            </span>
-          </button>
-        ) : null}
-        {showCards ? (
-          <div
-            className={cn(
-              CENTERED_ON_DOCK,
-              "flex min-h-0 w-[400px] max-w-[calc(100%-32px)] flex-col",
-            )}
-          >
-            <div
-              data-mini-card-scroll={expanded || undefined}
-              className={cn(
-                "flex gap-1.5",
-                bottom ? "flex-col-reverse" : "flex-col",
-                // Keep shadows inside the scroll viewport while aligning the actual cards.
-                expanded &&
-                  "vertical-scroll-fade-mask hide-scrollbar pointer-events-none -m-8 overflow-y-auto overscroll-contain p-8 [--edge-fade-distance:2rem] *:pointer-events-auto",
-              )}
-              style={
-                expanded
-                  ? {
-                      maxHeight: `min(504px, max(0px, calc(100vh - ${outerInset} - 16px - var(--mini-base-height, ${MINI_DOCK_HEIGHT}px))))`,
-                    }
-                  : undefined
-              }
-            >
-              {visibleCards.map((card, index) => (
-                <div
-                  key={card.key}
+          <AnimatePresence initial={false} mode="popLayout">
+            {notice ? (
+              <motion.div
+                key="notice"
+                className={cn(CENTERED_ON_DOCK, "shrink-0")}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={MINI_FADE}
+              >
+                <motion.button
+                  type="button"
+                  data-mini-drawn
                   data-mini-content
+                  initial={{ scale: 0.92 }}
+                  animate={{ scale: 1 }}
+                  transition={MINI_STACK_SPRING}
                   className={cn(
-                    "relative",
-                    // Room for the plates, which peek out on the side away from the dock.
-                    stacked && (bottom ? "mt-2.5" : "mb-2.5"),
+                    "cursor-interaction inline-flex h-8 max-w-[calc(100vw-24px)] items-center gap-1.5 rounded-full px-3 text-xs",
+                    MINI_SURFACE_CLASS,
                   )}
-                  // Each card sits above the one higher on screen, so a shadow, which falls
-                  // downward, lands beneath the next card rather than across it.
-                  style={{ zIndex: bottom ? visibleCards.length - index : index + 1 }}
+                  onClick={() => open({ kind: "inbox", scope: notice.scope })}
                 >
-                  {stacked ? (
-                    <StackPlates depth={Math.min(cards.length - 1, STACK_DEPTH)} bottom={bottom} />
-                  ) : null}
-                  <MiniCard
-                    card={card}
-                    front={index < FOLLOWED_CARDS}
-                    replying={replyKey === card.key}
-                    preview={card.sessionId ? (previews.chats[card.sessionId] ?? null) : null}
-                    onPreview={(visibility) =>
-                      card.sessionId
-                        ? miniHost.previewVisibility(card.sessionId, visibility)
-                        : undefined
-                    }
-                    onReply={(openReply) =>
-                      openReply ? requestFocus({ kind: "reply", key: card.key }) : release()
-                    }
-                    // A stack unfolds first, as a stack of notifications does; a card on its own
-                    // opens in Nodex.
-                    onOpen={() => (stacked ? setExpanded(true) : openCard(card))}
-                    onDismiss={() => activity.dismiss(card)}
-                    onRetryStart={() => activity.retryStart(card.sessionId ?? "")}
-                    onTakeBackStart={() =>
-                      void activity.takeBackStart(card.sessionId ?? "").then(async (start) => {
-                        if (!start) return;
-                        // The message returns with the place it was meant for.
-                        await Promise.all([
-                          restoreDraft(start.draft),
-                          chooseLocation(start.projectId),
-                        ]);
-                        requestFocus({ kind: "composer" });
-                      })
+                  {/* Each save lands with its own check, so saving again reads as saved again. */}
+                  <motion.span
+                    key={notice.at}
+                    className="inline-flex"
+                    initial={{ scale: 0.4, opacity: 0 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    transition={MINI_STACK_SPRING}
+                  >
+                    <CheckmarkIcon className="icon-2xs text-token-charts-green" />
+                  </motion.span>
+                  {intl.formatMessage({
+                    id: "mini.notice.saved",
+                    defaultMessage: "Saved to Inbox",
+                  })}
+                  <span className="text-token-text-secondary">
+                    {intl.formatMessage({ id: "mini.notice.open", defaultMessage: "Open" })}
+                  </span>
+                </motion.button>
+              </motion.div>
+            ) : null}
+          </AnimatePresence>
+          <AnimatePresence initial={false}>
+            {showCards ? (
+              <motion.div
+                key="cards"
+                className={cn(
+                  CENTERED_ON_DOCK,
+                  "flex min-h-0 w-[400px] max-w-[calc(100vw-24px)] flex-col",
+                )}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={MINI_FADE}
+              >
+                {/* Steps aside, rather than jumping, as a notice comes and goes beneath it. */}
+                <motion.div
+                  layout="position"
+                  layoutDependency={notice !== null}
+                  transition={MINI_STACK_SPRING}
+                  className="flex min-h-0 flex-col"
+                >
+                  <MiniStack
+                    cards={cards}
+                    expanded={expanded}
+                    bottom={bottom}
+                    hidden={flightKey}
+                    maxHeight={`min(504px, max(0px, calc(100vh - ${outerInset} - 16px - var(--mini-base-height, ${MINI_DOCK_HEIGHT}px))))`}
+                    renderCard={(card, { index }) =>
+                      renderCard(card, index < FOLLOWED_CARDS && (expanded || index === 0))
                     }
                   />
-                </div>
-              ))}
-            </div>
-          </div>
-        ) : null}
-        {/* Outside the list, so it stays in reach however far the list is scrolled. */}
-        {showCards && expanded ? (
-          <div className={cn(CENTERED_ON_DOCK, "flex shrink-0 items-center gap-1.5")}>
-            <StackControl onClick={() => setExpanded(false)}>
-              {intl.formatMessage({ id: "mini.stack.showLess", defaultMessage: "Show less" })}
-            </StackControl>
-            {clearable.length > 0 ? (
-              <StackControl
-                onClick={() => {
-                  for (const card of clearable) activity.dismiss(card);
-                  setExpanded(false);
-                }}
-              >
-                {intl.formatMessage({ id: "mini.stack.clearAll", defaultMessage: "Clear all" })}
-              </StackControl>
+                </motion.div>
+              </motion.div>
             ) : null}
-          </div>
+          </AnimatePresence>
+          {/* Outside the list, so it stays in reach however far the list is scrolled. */}
+          <AnimatePresence initial={false}>
+            {showCards && expanded ? (
+              <motion.div
+                key="stack-controls"
+                className={cn(CENTERED_ON_DOCK, "flex shrink-0 items-center gap-1.5")}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={MINI_FADE}
+              >
+                <StackControl onClick={() => setExpanded(false)}>
+                  {intl.formatMessage({ id: "mini.stack.showLess", defaultMessage: "Show less" })}
+                </StackControl>
+                {clearable.length > 0 ? (
+                  <StackControl
+                    onClick={() => {
+                      for (const card of clearable) activity.dismiss(card);
+                      setExpanded(false);
+                    }}
+                  >
+                    {intl.formatMessage({ id: "mini.stack.clearAll", defaultMessage: "Clear all" })}
+                  </StackControl>
+                ) : null}
+              </motion.div>
+            ) : null}
+          </AnimatePresence>
+        </div>
+        {flight ? (
+          <MiniFlightCard
+            key={flight.sessionId}
+            flight={flight}
+            title={flightCard ? miniCardTitle(flightCard, intl) : flight.title}
+            details={flightCard ? renderCard(flightCard, false) : null}
+            findCard={() =>
+              frameRef.current?.querySelector(`[data-mini-row="${flightKey}"]`) ?? null
+            }
+            settling={() => {
+              // The stack still moves by as much as the base has left to fold.
+              const base = frameRef.current?.querySelector("[data-mini-base]");
+              const left = base ? base.getBoundingClientRect().height - MINI_DOCK_HEIGHT : 0;
+              return bottom ? left : -left;
+            }}
+            onLanded={() => setFlight(null)}
+          />
         ) : null}
       </div>
-    </div>
+    </MotionConfig>
   );
 }
 
@@ -413,33 +457,4 @@ function StackControl({
 
 function blurActiveElement(): void {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-}
-
-/** Solid, so the stack reads the same over any app; each plate a step further back. */
-const PLATE_SHADE = [
-  "brightness-[0.94] dark:brightness-[0.86]",
-  "brightness-[0.88] dark:brightness-[0.72]",
-];
-
-/** The cards behind the front one, drawn as plates peeking out on the side away from the dock. */
-function StackPlates({ depth, bottom }: { readonly depth: number; readonly bottom: boolean }) {
-  return (
-    <>
-      {Array.from({ length: depth }, (_, index) => (
-        <span
-          key={index}
-          aria-hidden
-          className={cn(
-            "pointer-events-none absolute inset-x-0 h-full rounded-[18px]",
-            MINI_SURFACE_CLASS,
-            PLATE_SHADE[index],
-          )}
-          style={{
-            transform: `translateY(${(bottom ? -1 : 1) * (index + 1) * 6}px) scale(${1 - (index + 1) * 0.04})`,
-            zIndex: -1 - index,
-          }}
-        />
-      ))}
-    </>
-  );
 }

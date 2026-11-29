@@ -4,7 +4,6 @@ import { DictationMicrophoneIcon, NewChatIcon, NodexLogoMarkIcon } from "@/compo
 import { NodexTooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { MINI_DOCK_HEIGHT, miniDockWidth } from "../../../shared/mini";
-import { MINI_SURFACE_CLASS } from "./mini-card";
 import type { MiniStatus } from "./mini-model";
 
 const DOCK_BUTTON_CLASS =
@@ -19,7 +18,8 @@ const STATUS_DOT: Record<MiniStatus, string | null> = {
 };
 
 /**
- * Mini at rest: the Nodex mark, then start a chat or start one by voice. A dot beside the mark
+ * Mini at rest, drawn on the base it shares with the composer: the Nodex mark, then start a chat
+ * or start one by voice. A dot beside the mark
  * tells how your chats stand (pulsing green while work is under way, blue when something needs
  * you, amber when something failed), and the mark shows or hides their cards; with the cards
  * hidden it carries the count of what waits on you, never what is merely running.
@@ -67,11 +67,8 @@ export function MiniDock({
   );
   return (
     <div
-      data-mini-drawn
       data-mini-dock
-      data-mini-content
-      data-mini-base
-      className={cn("flex items-center gap-0.5 rounded-full px-1", MINI_SURFACE_CLASS)}
+      className="flex items-center gap-0.5 px-1"
       style={{ height: MINI_DOCK_HEIGHT, width: miniDockWidth(canDictate) }}
     >
       {cardCount > 0 ? (

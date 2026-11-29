@@ -20,13 +20,6 @@ import type { MiniPreviewVisibility } from "../../../shared/mini";
 import type { MiniCard as MiniCardModel, MiniTurnReason } from "./mini-model";
 import { sendToChat, stopChat, useMiniChatState } from "./use-mini-chat";
 
-/**
- * Mini's one material, in the app's light or dark: an opaque elevated surface with a hairline and
- * a shadow deep enough to lift it off whatever app is beneath.
- */
-export const MINI_SURFACE_CLASS =
-  "bg-background-composer-surface text-token-foreground ring-1 ring-token-foreground/[0.08] shadow-[0_10px_28px_-10px_rgb(0_0_0/0.22),0_2px_6px_-2px_rgb(0_0_0/0.1)] dark:shadow-[0_12px_32px_-12px_rgb(0_0_0/0.6),0_2px_8px_-2px_rgb(0_0_0/0.3)]";
-
 const CARD_ACTION_CLASS =
   "cursor-interaction inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs text-token-foreground bg-token-foreground/[0.07] hover:bg-token-foreground/[0.12] disabled:opacity-40";
 const CARD_PRIMARY_ACTION_CLASS =
@@ -34,8 +27,12 @@ const CARD_PRIMARY_ACTION_CLASS =
 const CARD_ICON_CLASS =
   "cursor-interaction flex size-6 items-center justify-center rounded-full text-token-text-secondary hover:bg-token-foreground/[0.08] hover:text-token-foreground";
 
+/** What a card is called: its chat's or Page's title, or `New chat` until it has one. */
+export const miniCardTitle = (card: MiniCardModel, intl: IntlShape): string =>
+  card.title || intl.formatMessage({ id: "mini.card.untitled", defaultMessage: "New chat" });
+
 /**
- * One chat or Page Turn that is the person's concern. Its glyph says how it stands, its line what
+ * One chat or Page Turn that is the person's concern, drawn on the surface its stack gives it. Its glyph says how it stands, its line what
  * it asks or is doing, and it answers in place what a short answer can settle: a choice, an
  * approval, Accept, a reply, Stop. Anything longer opens in Nodex.
  */
@@ -90,7 +87,7 @@ export function MiniCard({
     <div
       data-mini-drawn
       data-mini-card={card.key}
-      className={cn("group/card relative w-full rounded-[18px] px-3.5 py-2.5", MINI_SURFACE_CLASS)}
+      className="group/card relative w-full px-3.5 py-2.5"
     >
       <div className="flex min-w-0 items-start gap-2.5">
         <span className="mt-[3px] flex size-4 shrink-0 items-center justify-center">
@@ -102,9 +99,8 @@ export function MiniCard({
           onClick={onOpen}
         >
           <span className="flex min-w-0 items-baseline gap-2">
-            <span className="min-w-0 truncate text-[13px] font-medium">
-              {card.title ||
-                intl.formatMessage({ id: "mini.card.untitled", defaultMessage: "New chat" })}
+            <span data-mini-card-title className="min-w-0 truncate text-[13px] font-medium">
+              {miniCardTitle(card, intl)}
             </span>
             {card.project ? (
               <span className="shrink-0 truncate text-[11px] text-token-description-foreground group-hover/card:hidden">

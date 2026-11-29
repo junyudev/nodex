@@ -29,7 +29,12 @@ you, a Turn that is your move, and what each action does read exactly as they do
 - **Composer.** Grows from the dock when **Open Mini** (`Shift+Option+Space`) or `New chat` asks
   for it: the Inbox composer with images, dictation, a chip naming where a new chat works and,
   beside the microphone, the model it runs on.
-  Escape, the shortcut again or a click elsewhere give the keyboard back to the app you were in.
+  Escape, the shortcut again or a click elsewhere give the keyboard back to the app you were in,
+  and the composer folds back into the dock.
+- **Motion.** Mini moves between these states rather than cutting: the dock and the composer are
+  one surface that grows and folds, cards unfold from their stack and fold back behind the front
+  one, and cards and notices fade as they come and go. With reduced motion, each state shows at
+  once.
 - Mini follows the app's appearance, light or dark. Its surfaces are opaque, with a hairline and
   a shadow, so they read over any app.
 
@@ -64,16 +69,18 @@ you, a Turn that is your move, and what each action does read exactly as they do
   Inbox's chat Agent as a chat started from the phone runs on, or a model chosen for this
   message, at its effort and the model's own speed. A choice belongs to the message, as in the
   Inbox composer: the next one starts from `Default` again, and `Set as Inbox default` keeps
-  it. The composer folds back into the dock and a card shows the chat starting, then working,
-  in front of the others until it settles.
+  it. The message travels from the composer into its chat's card as the composer folds back into
+  the dock; the card shows the chat starting, then working, in front of the others until it
+  settles.
 - Mini keeps the message until the Host has the chat, also across Mini closing or Nodex quitting,
   and sends it again as the same chat when it comes back. A start that fails says why on its card
   and offers `Try again` and `Edit`, which puts the message back in the composer, after anything
   typed since, with its Project and model.
 - `Cmd/Ctrl+Enter` saves the message to that place's Inbox instead, as the Inbox composer sends
   it, with any model chosen for it as what does its work, and Mini says `Saved to Inbox` for a
-  moment, with `Open`. A save that does not go through waits under the composer with its reason
-  and `Retry`, as in the Inbox.
+  moment, with `Open`. The composer stays open with the keyboard, so several messages can go to
+  the Inbox one after another. A save that does not go through waits under the composer with its
+  reason and `Retry`, as in the Inbox.
 - The draft, its images, its model and the chosen Project stay until sent, also when Mini is
   closed. Until Mini has read the Projects, the chip names none and nothing is sent, so a chat
   never starts somewhere other than the chip says.
