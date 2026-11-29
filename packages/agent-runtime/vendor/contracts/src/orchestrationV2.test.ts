@@ -1491,6 +1491,23 @@ describe("background work kinds from older or newer servers", () => {
     const sendOverWire = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2TurnItem));
     const cases = [
       [{ kind: "subagent", childThreadId: "child" }, { kind: "background_task" }],
+      [
+        {
+          kind: "subagent",
+          childThreadId: "workflow-thread",
+          workflow: {
+            name: "review-source",
+            phases: [
+              {
+                title: "Review",
+                reached: true,
+                agents: { queued: 0, running: 0, completed: 1, failed: 0, stopped: 1 },
+              },
+            ],
+          },
+        },
+        { kind: "background_task" },
+      ],
       [{ kind: "subagent" }, { kind: "background_task" }],
       [{ kind: "command" }, { kind: "background_command" }],
       [{ kind: "monitor" }, { kind: "monitor" }],

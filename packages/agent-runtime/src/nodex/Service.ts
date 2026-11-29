@@ -146,7 +146,20 @@ import * as AntigravityHistory from "./AntigravityHistory.ts";
 import * as AcpManagement from "./AcpManagement.ts";
 import * as ProviderManagement from "./ProviderManagement.ts";
 import { NativeChildWorkQuery } from "../orchestration-v2/NativeChildWorkQuery.ts";
-import { OrchestrationV2GetNativeChildWorkResult } from "@nodex/runtime-contracts";
+import {
+  ClaudeSettings,
+  OrchestrationV2GetNativeChildWorkResult,
+  OrchestrationV2GetWorkflowRunInput,
+  type OrchestrationV2Subagent,
+  OrchestrationV2WorkflowRun,
+} from "@nodex/runtime-contracts";
+import { buildWorkflowRunPhases } from "../orchestration-v2/workflowRunPresentation.ts";
+import {
+  claudeWorkflowReportDetails,
+  readClaudeWorkflowReport,
+} from "../orchestration-v2/claudeWorkflowReport.ts";
+import { resolveClaudeHomePath } from "../provider/Drivers/ClaudeHome.ts";
+import { mergeProviderInstanceEnvironment } from "@nodex/provider-core/server/instanceEnvironment";
 import * as Environment from "../environment/ServerEnvironment.ts";
 import { buildBoundedThreadStreamSnapshot } from "../orchestration-v2/ThreadStream.ts";
 import { makeObservedEventDelivery } from "./ObservedEvents.ts";
@@ -201,6 +214,7 @@ const AgentRequest = Schema.Union([
   ...ProviderManagement.Request.members,
   ...ProviderInstallationManagement.Request.members,
   request("native-child-work.read", Schema.Struct({ threadId: ThreadId })),
+  request("workflow-run.read", OrchestrationV2GetWorkflowRunInput),
   request("execution.roots", ExecutionRoots.Input),
   request("execution.workspace-in-use", ExecutionRoots.WorkspaceInUseInput),
   request(
@@ -1079,6 +1093,68 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
   const configuration = yield* Configuration.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const readWorkflowReport = Effect.fnUntraced(function* (task: OrchestrationV2Subagent) {
+    const handles = task.workflow?.runHandles;
+    if (
+      task.driver !== "claudeAgent" ||
+      handles?.runId === undefined ||
+      handles.transcriptDir === undefined
+    )
+      return;
+
+    const nativeTaskId = task.nativeTaskRef?.nativeId ?? undefined;
+    if (task.runId === null) {
+      const [source] = yield* sql<{ source_home: string; source_native_thread_id: string }>`
+        SELECT source_home, source_native_thread_id FROM orchestration_v2_native_imports
+        WHERE thread_id = ${task.threadId} AND backend_kind = 'claude'`;
+      if (source !== undefined) {
+        return yield* readClaudeWorkflowReport({
+          handles,
+          configDir: source.source_home,
+          nativeSessionId: source.source_native_thread_id,
+          taskId: nativeTaskId === handles.runId ? undefined : nativeTaskId,
+        });
+      }
+    }
+    if (nativeTaskId === undefined) return;
+
+    const declaration = (yield* providerPolicy.current)[task.providerInstanceId];
+    if (declaration !== undefined && declaration.driver !== "claudeAgent") return;
+    const settings = Option.getOrUndefined(
+      Schema.decodeUnknownOption(ClaudeSettings)(declaration?.config ?? {}),
+    );
+    if (settings === undefined) return;
+    const environment = yield* mergeProviderInstanceEnvironment(declaration?.environment, {
+      isolated: settings.isolated,
+    });
+    const configDir = yield* resolveClaudeHomePath(settings, environment).pipe(
+      Effect.provideService(Path.Path, path),
+    );
+
+    let nativeSessionId: string | undefined;
+    if (task.runId !== null) {
+      const { runs } = yield* projections.getThreadRecords(task.threadId, ["runs"], {
+        runIds: [task.runId],
+      });
+      const providerThreadId = runs[0]?.providerThreadId;
+      if (providerThreadId != null) {
+        const { providerThreads } = yield* projections.getThreadRecords(
+          task.threadId,
+          ["providerThreads"],
+          {
+            providerThreadIds: [providerThreadId],
+          },
+        );
+        nativeSessionId = providerThreads[0]?.nativeThreadRef?.nativeId ?? undefined;
+      }
+    }
+    return yield* readClaudeWorkflowReport({
+      handles,
+      configDir,
+      taskId: nativeTaskId,
+      ...(nativeSessionId === undefined ? {} : { nativeSessionId }),
+    });
+  });
   const subscriptions = yield* Ref.make<ReadonlyMap<string, Fiber.Fiber<void>>>(new Map());
   const unobserve = Effect.fn("AgentRuntime.unobserve")(function* (id: string) {
     const fiber = yield* Ref.modify(subscriptions, (current) => {
@@ -1166,6 +1242,72 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
           Effect.flatMap(Schema.encodeEffect(OrchestrationV2GetNativeChildWorkResult)),
           Effect.flatMap((encoded) => Effect.try(() => assertPublicWirePayloadBudget(encoded))),
         );
+      case "workflow-run.read": {
+        const thread = yield* projections
+          .getThread(input.input.threadId)
+          .pipe(Effect.catchTag("ProjectionStoreThreadNotFoundError", () => Effect.succeed(null)));
+        if (thread === null) return null;
+        const parentThreadId = thread.lineage.parentThreadId;
+        if (
+          thread.deletedAt !== null ||
+          parentThreadId === null ||
+          thread.lineage.relationshipToParent !== "subagent" ||
+          thread.forkedFrom?.type !== "node"
+        )
+          return null;
+        const { subagents } = yield* projections.getThreadRecords(parentThreadId, ["subagents"], {
+          subagentIds: [thread.forkedFrom.nodeId],
+          subagentChildThreadId: thread.id,
+        });
+        const task = subagents[0];
+        const workflow = task?.workflow;
+        if (task === undefined || workflow === undefined) return null;
+
+        const maxScriptBytes = 256 * 1024;
+        const truncated =
+          task.prompt.length > maxScriptBytes ||
+          Buffer.byteLength(task.prompt, "utf8") > maxScriptBytes;
+        const path = workflow.runHandles?.scriptPath;
+        const script =
+          task.prompt.length === 0 && path === undefined
+            ? null
+            : {
+                // Leave an incomplete UTF-8 sequence at the cap out of the response.
+                source: truncated
+                  ? new TextDecoder("utf-8", { ignoreBOM: true }).decode(
+                      Buffer.from(task.prompt.slice(0, maxScriptBytes + 1), "utf8").subarray(
+                        0,
+                        maxScriptBytes,
+                      ),
+                      { stream: true },
+                    )
+                  : task.prompt,
+                ...(path === undefined ? {} : { path }),
+                truncated,
+              };
+        const report = yield* readWorkflowReport(task).pipe(Effect.orElseSucceed(() => undefined));
+        const { plan: _plan, agents: _agents, runHandles: _handles, ...details } = workflow;
+        const encoded = yield* Schema.encodeEffect(Schema.toCodecJson(OrchestrationV2WorkflowRun))({
+          ...details,
+          taskId: task.id,
+          parentThreadId,
+          threadId: thread.id,
+          runId: task.runId,
+          driver: task.driver,
+          providerInstanceId: task.providerInstanceId,
+          model: task.model,
+          ...(task.modelSelection === undefined ? {} : { modelSelection: task.modelSelection }),
+          status: task.status,
+          phases: buildWorkflowRunPhases(workflow),
+          script,
+          result: task.result,
+          ...claudeWorkflowReportDetails(report),
+          startedAt: task.startedAt === null ? null : DateTime.toEpochMillis(task.startedAt),
+          completedAt: task.completedAt === null ? null : DateTime.toEpochMillis(task.completedAt),
+          updatedAt: DateTime.toEpochMillis(task.updatedAt),
+        });
+        return yield* Effect.try(() => assertPublicWirePayloadBudget(encoded));
+      }
       case "providers.install.read":
       case "providers.install.start":
       case "providers.install.operation.read":

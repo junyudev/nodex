@@ -146,6 +146,9 @@ export const live = Layer.effectDiscard(
     yield* ipc.handleQuery("agent-runtime:thread:identity", (_, input) =>
       call<"agent-runtime:thread:identity">("thread_identity", input),
     );
+    yield* ipc.handleQuery("agent-runtime:session:workflow-run", (_, input) =>
+      call<"agent-runtime:session:workflow-run">("session_workflow_run", input),
+    );
     yield* ipc.handleQuery("agent-runtime:session:native-child-work", (_, input) =>
       call<"agent-runtime:session:native-child-work">("session_native_child_work", input),
     );

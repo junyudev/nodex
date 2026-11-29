@@ -21589,6 +21589,7 @@
           "thread_identity",
           "session_history",
           "session_native_child_work",
+          "session_workflow_run",
           "session_message",
           "session_respond",
           "session_stop",

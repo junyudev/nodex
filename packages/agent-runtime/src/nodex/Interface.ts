@@ -16,6 +16,8 @@ import type * as Brand from "effect/Brand";
 import type {
   ModelSelection,
   OrchestrationV2Command,
+  OrchestrationV2Notification,
+  OrchestrationV2NotificationSource,
   OrchestrationV2StoredEvent,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadShellSnapshot,
@@ -32,6 +34,11 @@ import type {
   ChatImageAttachment,
 } from "@nodex/runtime-contracts";
 
+// The encoded subagent tag lets earlier transcript clients read these reports.
+type EncodedSubagentNotificationSource = AgentWire<
+  Extract<typeof OrchestrationV2NotificationSource.Encoded, { readonly work: "subagent" }>
+>;
+
 /** Plain transport types. Execution schemas and their codecs stay in the engine process. */
 export type AgentWire<T> = T extends DateTime.Utc
   ? string
@@ -42,7 +49,13 @@ export type AgentWire<T> = T extends DateTime.Utc
     : T extends ReadonlyArray<infer Item>
       ? ReadonlyArray<AgentWire<Item>>
       : T extends object
-        ? { readonly [Key in keyof T]: AgentWire<T[Key]> }
+        ? {
+            readonly [Key in keyof T]: Key extends "source"
+              ? T extends OrchestrationV2Notification
+                ? AgentWire<T[Key]> | EncodedSubagentNotificationSource
+                : AgentWire<T[Key]>
+              : AgentWire<T[Key]>;
+          }
         : T;
 export type AgentCommand = AgentWire<OrchestrationV2Command>;
 export type AgentDispatchModeLimit = AgentWire<
@@ -110,6 +123,12 @@ export interface AgentThreadProgress {
 }
 export type AgentProjectExecutionActivity = AgentWire<
   import("../orchestration-v2/ProjectionStore.ts").ProjectionProjectExecutionActivity
+>;
+export type AgentWorkflowRun = AgentWire<
+  import("@nodex/runtime-contracts").OrchestrationV2WorkflowRun
+>;
+export type AgentWorkflowRunSummary = AgentWire<
+  import("@nodex/runtime-contracts").OrchestrationV2WorkflowRunSummary
 >;
 export type AgentSubagentOverviewItem = AgentWire<
   import("../orchestration-v2/ProjectionStore.ts").ProjectionSubagentOverviewItem
@@ -296,6 +315,14 @@ export interface AgentRuntimeOperations
     readonly output: AgentWire<
       import("@nodex/runtime-contracts").OrchestrationV2GetNativeChildWorkResult
     >;
+  };
+  /**
+   * A workflow run as its own view presents it, by the run's own thread. Null when the
+   * thread holds no workflow run.
+   */
+  readonly "workflow-run.read": {
+    readonly input: { readonly threadId: string };
+    readonly output: AgentWorkflowRun | null;
   };
   readonly "antigravity.history.list": {
     readonly input: { readonly instanceId: string; readonly home: string };

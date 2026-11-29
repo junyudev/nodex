@@ -85,6 +85,7 @@ export interface ConversationDelegatedTaskPort {
     task: {
       readonly taskId: string;
       readonly ownerRunId: string | null;
+      readonly origin?: "app_owned" | "provider_native";
       readonly childThreadId: string | null;
     },
   ) => Promise<void>;

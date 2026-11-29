@@ -481,6 +481,11 @@ export const OrchestrationV2AppThread = Schema.Struct({
   sideChat: Schema.optional(OrchestrationV2SideChat),
   capturedContext: Schema.optional(Schema.Literal(true)),
   /**
+   * On a workflow run's own thread: the run is presented as its plan and
+   * members, read with the workflow run read, never as a conversation.
+   */
+  workflowRun: Schema.optional(Schema.Literal(true)),
+  /**
    * On a conversation's lead: whether its subagents may delegate, as the person chose for this
    * conversation. Absent follows the Profile setting.
    */
@@ -842,6 +847,32 @@ export const OrchestrationV2WorkflowPhase = Schema.Struct({
 export type OrchestrationV2WorkflowPhase = typeof OrchestrationV2WorkflowPhase.Type;
 
 /**
+ * A phase the run's script declares in its `meta.phases` literal. The whole
+ * plan is known when the run launches, so a reader can show the phases still
+ * ahead before any of them starts. A runtime phase matches its declared phase
+ * by exact title.
+ */
+export const OrchestrationV2WorkflowPlanPhase = Schema.Struct({
+  title: TrimmedNonEmptyString,
+  detail: Schema.optional(TrimmedNonEmptyString),
+});
+export type OrchestrationV2WorkflowPlanPhase = typeof OrchestrationV2WorkflowPlanPhase.Type;
+
+/**
+ * How a workflow member stands. `stopped` is a member the run left unfinished
+ * when it ended, whether it had started or was still queued; the provider
+ * itself only reports the other four.
+ */
+export const OrchestrationV2WorkflowAgentState = Schema.Literals([
+  "queued",
+  "running",
+  "completed",
+  "failed",
+  "stopped",
+]);
+export type OrchestrationV2WorkflowAgentState = typeof OrchestrationV2WorkflowAgentState.Type;
+
+/**
  * One agent inside a workflow run. Timestamps are epoch milliseconds rather
  * than `DateTimeUtc` because only the top-level entity fields are remapped for
  * the JSON wire shape (see `OrchestrationV2SubagentJson`), so a nested
@@ -858,7 +889,7 @@ export const OrchestrationV2WorkflowAgent = Schema.Struct({
   agentId: Schema.optional(TrimmedNonEmptyString),
   /** The member's own thread, so the UI can open it like any subagent's. */
   childThreadId: Schema.optional(ThreadId),
-  state: Schema.Literals(["queued", "running", "completed", "failed"]),
+  state: OrchestrationV2WorkflowAgentState,
   phaseIndex: Schema.optional(NonNegativeInt),
   phaseTitle: Schema.optional(TrimmedNonEmptyString),
   model: Schema.optional(TrimmedNonEmptyString),
@@ -899,7 +930,12 @@ export type OrchestrationV2WorkflowRunHandles = typeof OrchestrationV2WorkflowRu
  * projected as subagents in their own right.
  */
 export const OrchestrationV2SubagentWorkflow = Schema.Struct({
+  /** The script's `meta.name`. */
   name: Schema.optional(TrimmedNonEmptyString),
+  /** The script's `meta.description`. */
+  description: Schema.optional(TrimmedNonEmptyString),
+  /** The script's declared `meta.phases`, in order; absent when the script declares none. */
+  plan: Schema.optional(Schema.Array(OrchestrationV2WorkflowPlanPhase)),
   runHandles: Schema.optional(OrchestrationV2WorkflowRunHandles),
   phases: Schema.Array(OrchestrationV2WorkflowPhase),
   agents: Schema.Array(OrchestrationV2WorkflowAgent),
@@ -908,6 +944,121 @@ export const OrchestrationV2SubagentWorkflow = Schema.Struct({
   durationMs: Schema.optional(NonNegativeInt),
 });
 export type OrchestrationV2SubagentWorkflow = typeof OrchestrationV2SubagentWorkflow.Type;
+
+/** Members by state. A run's own counts are the sum over its phases. */
+export const OrchestrationV2WorkflowAgentCounts = Schema.Struct({
+  queued: NonNegativeInt,
+  running: NonNegativeInt,
+  completed: NonNegativeInt,
+  failed: NonNegativeInt,
+  stopped: NonNegativeInt,
+});
+export type OrchestrationV2WorkflowAgentCounts = typeof OrchestrationV2WorkflowAgentCounts.Type;
+
+/**
+ * One phase as every reader presents it. Phases come in reading order: the
+ * declared plan first, then any phase the run reached that the plan did not
+ * declare (by runtime index), then, titled null, the members that ran outside
+ * every phase. A declared phase no member has reached yet has zero counts.
+ */
+export const OrchestrationV2WorkflowRunSummaryPhase = Schema.Struct({
+  title: Schema.NullOr(TrimmedNonEmptyString),
+  /**
+   * Whether the run has entered the phase: a runtime phase it reported, or a
+   * phase one of its members ran in. A declared phase the run has not entered
+   * yet is not reached; the members-without-a-phase bucket always is.
+   */
+  reached: Schema.Boolean,
+  agents: OrchestrationV2WorkflowAgentCounts,
+});
+export type OrchestrationV2WorkflowRunSummaryPhase =
+  typeof OrchestrationV2WorkflowRunSummaryPhase.Type;
+
+/**
+ * The bounded shape of a workflow run that rows and cards carry: the
+ * Subagents overview row, the launching conversation's subagent item, and its
+ * completion report. The run's own read lists its members.
+ */
+export const OrchestrationV2WorkflowRunSummary = Schema.Struct({
+  name: Schema.optional(TrimmedNonEmptyString),
+  description: Schema.optional(TrimmedNonEmptyString),
+  phases: Schema.Array(OrchestrationV2WorkflowRunSummaryPhase),
+  totalTokens: Schema.optional(NonNegativeInt),
+  toolCalls: Schema.optional(NonNegativeInt),
+  durationMs: Schema.optional(NonNegativeInt),
+});
+export type OrchestrationV2WorkflowRunSummary = typeof OrchestrationV2WorkflowRunSummary.Type;
+
+/** One phase of a run's own read, in the summary's reading order, with its members by spawn order. */
+export const OrchestrationV2WorkflowRunPhase = Schema.Struct({
+  title: Schema.NullOr(TrimmedNonEmptyString),
+  /** The declared phase's `detail`. */
+  detail: Schema.optional(TrimmedNonEmptyString),
+  /** As in the summary phase. */
+  reached: Schema.Boolean,
+  agents: Schema.Array(OrchestrationV2WorkflowAgent),
+});
+export type OrchestrationV2WorkflowRunPhase = typeof OrchestrationV2WorkflowRunPhase.Type;
+
+/**
+ * A workflow run as its own view presents it: the plan with every member,
+ * the script it ran and how it ended. Times are epoch milliseconds, like its
+ * members'.
+ */
+export const OrchestrationV2WorkflowRun = Schema.Struct({
+  /** The coordinator task the launching conversation delegated. */
+  taskId: NodeId,
+  /** The conversation that launched the run. */
+  parentThreadId: ThreadId,
+  /** The run's own thread; every member's thread is its child. */
+  threadId: ThreadId,
+  /** The Run that launched it, which a reader needs authority over to stop it. */
+  runId: Schema.NullOr(RunId),
+  status: Schema.Literals([
+    "idle",
+    "pending",
+    "running",
+    "waiting",
+    "completed",
+    "failed",
+    "cancelled",
+    "interrupted",
+  ]),
+  driver: ProviderDriverKind,
+  providerInstanceId: ProviderInstanceId,
+  model: Schema.NullOr(Schema.String),
+  modelSelection: Schema.optional(ModelSelection),
+  name: Schema.optional(TrimmedNonEmptyString),
+  description: Schema.optional(TrimmedNonEmptyString),
+  phases: Schema.Array(OrchestrationV2WorkflowRunPhase),
+  totalTokens: Schema.optional(NonNegativeInt),
+  toolCalls: Schema.optional(NonNegativeInt),
+  durationMs: Schema.optional(NonNegativeInt),
+  /** The script the run executes; `truncated` when only its beginning fits the read. */
+  script: Schema.NullOr(
+    Schema.Struct({
+      source: Schema.String,
+      path: Schema.optional(TrimmedNonEmptyString),
+      truncated: Schema.Boolean,
+    }),
+  ),
+  /** The run's closing summary, once it ends. */
+  result: Schema.NullOr(Schema.String),
+  /** A bounded JSON preview of the script's return value from the saved report. */
+  returned: Schema.optional(Schema.Struct({ json: Schema.String, truncated: Schema.Boolean })),
+  /** Log lines recorded by the script in the saved report. */
+  logs: Schema.optional(Schema.Array(Schema.String)),
+  startedAt: Schema.NullOr(NonNegativeInt),
+  completedAt: Schema.NullOr(NonNegativeInt),
+  updatedAt: NonNegativeInt,
+});
+export type OrchestrationV2WorkflowRun = typeof OrchestrationV2WorkflowRun.Type;
+
+export const OrchestrationV2GetWorkflowRunInput = Schema.Struct({
+  /** The run's own thread. */
+  threadId: ThreadId,
+});
+export type OrchestrationV2GetWorkflowRunInput = typeof OrchestrationV2GetWorkflowRunInput.Type;
 
 /** Presentation copied from the child Run; it never owns task settlement. */
 export const OrchestrationV2RunRecoverySummary = Schema.Struct({
@@ -1380,6 +1531,7 @@ const SubagentNotificationSource = Schema.Struct({
   kind: Schema.Literal("subagent"),
   /** The subagent's own thread, when the notification reports one subagent. */
   childThreadId: Schema.optional(ThreadId),
+  workflow: Schema.optional(OrchestrationV2WorkflowRunSummary),
 });
 const CommandNotificationSource = Schema.Struct({ kind: Schema.Literal("command") });
 
@@ -1403,20 +1555,19 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
       childThreadId: Schema.optional(ThreadId),
     }),
     Schema.Struct({
+      ...SubagentNotificationSource.fields,
       kind: Schema.Literal("background_task"),
       work: Schema.Literal("subagent"),
-      childThreadId: Schema.optional(ThreadId),
     }).pipe(
       Schema.decodeTo(Schema.toType(SubagentNotificationSource), {
-        decode: SchemaGetter.transform(({ childThreadId }) =>
-          childThreadId === undefined
-            ? { kind: "subagent" as const }
-            : { kind: "subagent" as const, childThreadId },
-        ),
-        encode: SchemaGetter.transform(({ childThreadId }) => ({
+        decode: SchemaGetter.transform(({ work: _work, ...source }) => ({
+          ...source,
+          kind: "subagent" as const,
+        })),
+        encode: SchemaGetter.transform((source) => ({
+          ...source,
           kind: "background_task" as const,
           work: "subagent" as const,
-          ...(childThreadId === undefined ? {} : { childThreadId }),
         })),
       }),
     ),
@@ -2136,6 +2287,8 @@ export const OrchestrationV2TurnItem = Schema.Union([
     prompt: Schema.String,
     progress: Schema.optional(Schema.String),
     recovery: Schema.optional(Schema.NullOr(OrchestrationV2RunRecoverySummary)),
+    /** Present when the subagent is a workflow run; its card shows the run's phases. */
+    workflow: Schema.optional(OrchestrationV2WorkflowRunSummary),
     result: Schema.NullOr(Schema.String),
   }),
   Schema.Struct({
@@ -2485,6 +2638,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   lineage: OrchestrationV2AppThreadLineage,
   forkedFrom: Schema.NullOr(OrchestrationV2AppThread.fields.forkedFrom),
+  /** As on the thread: the thread holds a workflow run. */
+  workflowRun: OrchestrationV2AppThread.fields.workflowRun,
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
   latestRunId: Schema.NullOr(RunId),
@@ -2993,6 +3148,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     prompt: Schema.String,
     progress: Schema.optional(Schema.String),
     recovery: Schema.optional(Schema.NullOr(OrchestrationV2RunRecoverySummaryJson)),
+    workflow: Schema.optional(OrchestrationV2WorkflowRunSummary),
     result: Schema.NullOr(Schema.String),
   }),
   Schema.Struct({

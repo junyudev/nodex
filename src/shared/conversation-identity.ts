@@ -24,10 +24,12 @@ export interface ConversationIdentity {
   readonly threadId: string;
   /** The Session that owns the conversation; opening it addresses this Session. */
   readonly sessionId: string | null;
-  /** A chat's Session title, or a subagent's own name. */
+  /** A chat's Session title, a subagent's own name, or a workflow run's name. */
   readonly title: string;
   /** A subagent belongs to the conversation that delegated it, inside the same Session. */
   readonly role: "chat" | "subagent";
+  /** A workflow run carries its raw name for presentation. */
+  readonly workflowRun?: true;
   readonly agent: ConversationAgent | null;
   /** Archived chats stay nameable but no longer open from a reference. */
   readonly archived: boolean;

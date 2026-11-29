@@ -6,6 +6,7 @@ import {
   CommandId,
   OrchestrationV2DomainEvent,
   OrchestrationV2StoredEvent,
+  type OrchestrationV2AppThread,
   type OrchestrationV2PlanArtifact,
   type OrchestrationV2Run,
   type OrchestrationV2ProviderTurn,
@@ -648,40 +649,45 @@ export const layer: Layer.Layer<
       return events;
     });
 
+    const normalizeAppThread = Effect.fnUntraced(function* (
+      input: ProviderEventIngestInput,
+      offered: OrchestrationV2AppThread,
+    ) {
+      const existing = yield* projections.getThread(offered.id).pipe(
+        Effect.catchTags({
+          ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
+        }),
+      );
+      if (
+        existing !== null &&
+        existing.title === offered.title &&
+        modelSelectionsEqual(existing.modelSelection, offered.modelSelection)
+      )
+        return [];
+      const now = yield* DateTime.now;
+      return [
+        yield* makeDomainEvent(input, {
+          type: existing === null ? "thread.created" : "thread.metadata-updated",
+          threadId: offered.id,
+          payload:
+            existing === null
+              ? offered
+              : {
+                  ...existing,
+                  title: offered.title,
+                  modelSelection: offered.modelSelection,
+                  updatedAt: now,
+                },
+          occurredAt: now,
+        }),
+      ];
+    });
+
     const normalize: ProviderEventIngestorV2Shape["normalize"] = (input) =>
       Effect.gen(function* () {
         switch (input.event.type) {
-          case "app_thread.created": {
-            const offered = input.event.appThread;
-            const existing = yield* projections.getThread(offered.id).pipe(
-              Effect.catchTags({
-                ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
-              }),
-            );
-            if (
-              existing !== null &&
-              existing.title === offered.title &&
-              modelSelectionsEqual(existing.modelSelection, offered.modelSelection)
-            )
-              return [];
-            const now = yield* DateTime.now;
-            return [
-              yield* makeDomainEvent(input, {
-                type: existing === null ? "thread.created" : "thread.metadata-updated",
-                threadId: offered.id,
-                payload:
-                  existing === null
-                    ? offered
-                    : {
-                        ...existing,
-                        title: offered.title,
-                        modelSelection: offered.modelSelection,
-                        updatedAt: now,
-                      },
-                occurredAt: now,
-              }),
-            ];
-          }
+          case "app_thread.created":
+            return yield* normalizeAppThread(input, input.event.appThread);
           case "provider_session.updated":
             return [
               yield* makeDomainEvent(input, {
@@ -746,8 +752,13 @@ export const layer: Layer.Layer<
                 nodeId: input.event.node.id,
               }),
             ];
-          case "subagent.updated":
+          case "subagent.updated": {
+            const memberEvents = yield* Effect.forEach(
+              ProviderAdapter.workflowMemberThreads(input.event),
+              (thread) => normalizeAppThread(input, thread),
+            );
             return [
+              ...memberEvents.flat(),
               yield* makeDomainEvent(input, {
                 type: "subagent.updated",
                 threadId: input.event.subagent.threadId,
@@ -756,6 +767,7 @@ export const layer: Layer.Layer<
                 nodeId: input.event.subagent.id,
               }),
             ];
+          }
           case "message.delivery.updated":
             return [
               yield* makeDomainEvent(input, {

@@ -48,14 +48,14 @@ export function useAgentRuntimeSubagentStop(
     /** A row offers Stop only where its own `canStop` says this reader may. */
     stop: (row: CodexSubagentOverviewRow) => {
       const subagent = liveSubagent(row);
-      if (!subagent) return;
+      if (!subagent || !row.canStop) return;
       void requestAgentRuntimeTaskStop(
         sessionId,
         {
           taskId: subagent.taskId,
           parentThreadId: subagent.threadId,
           ownerRunId: subagent.runId,
-          childThreadId: subagent.childThreadId,
+          origin: subagent.origin,
         },
         agentRuntimeRuntime,
       ).catch(onError);

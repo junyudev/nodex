@@ -29,6 +29,8 @@ import type {
   AgentRuntimeSideChatDeleteInput,
   AgentRuntimeHistoryInput,
   AgentRuntimeNativeChildWork,
+  AgentRuntimeWorkflowRun,
+  AgentRuntimeWorkflowRunTarget,
   AgentRuntimeNativeChildWorkTarget,
   AgentRuntimeQueueReadInput,
   AgentRuntimeQueuePage,
@@ -335,6 +337,9 @@ export interface AgentRuntimeRendererTransport {
   readonly refreshSubscriptionUsage: () => Promise<SubscriptionUsageSnapshot>;
   /** Signs the named Claude Agents out of Claude Code. */
   readonly logoutClaude: (instanceIds: readonly string[]) => Promise<SubscriptionUsageSnapshot>;
+  readonly workflowRun: (
+    input: AgentRuntimeWorkflowRunTarget,
+  ) => Promise<AgentRuntimeWorkflowRun | null>;
   readonly nativeChildWork: (
     input: AgentRuntimeNativeChildWorkTarget,
   ) => Promise<AgentRuntimeNativeChildWork>;
@@ -403,6 +408,7 @@ export const agentRuntimeRuntime: AgentRuntimeRendererTransport = {
   subscriptionUsage: () => invokeRendererQuery("agent-runtime:subscription-usage:read"),
   refreshSubscriptionUsage: () => invokeRendererQuery("agent-runtime:subscription-usage:refresh"),
   logoutClaude: (instanceIds) => invokePlainCommand(logoutClaude, { instanceIds }),
+  workflowRun: (input) => invokeRendererQuery("agent-runtime:session:workflow-run", input),
   nativeChildWork: (input) => invokeRendererQuery("agent-runtime:session:native-child-work", input),
   history: (input) => invokeRendererQuery("agent-runtime:session:history", input),
   promptTurns: (input) => invokeRendererQuery("agent-runtime:session:prompt-turns", input),

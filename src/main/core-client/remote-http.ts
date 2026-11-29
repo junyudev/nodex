@@ -248,6 +248,7 @@ export class RemoteHttpTransport extends LocalHttpTransport {
             "session_inspect",
             "session_history",
             "session_native_child_work",
+            "session_workflow_run",
             "session_prompt_turns",
             "session_prompt_index",
             "session_queue_read",

@@ -117,6 +117,8 @@ export const ProviderAdapterV2Event = Schema.Union([
     type: Schema.Literal("subagent.updated"),
     driver: ProviderDriverKind,
     subagent: OrchestrationV2Subagent,
+    /** New member threads that must exist as soon as the coordinator names them. */
+    workflowMemberThreads: Schema.optional(Schema.Array(OrchestrationV2AppThread)),
   }),
   Schema.Struct({
     type: Schema.Literal("message.updated"),
@@ -170,6 +172,27 @@ export const ProviderAdapterV2Event = Schema.Union([
   }),
 ]);
 export type ProviderAdapterV2Event = typeof ProviderAdapterV2Event.Type;
+
+/** Only the coordinator's own referenced subagent children can travel with its update. */
+export function workflowMemberThreads(
+  event: Extract<ProviderAdapterV2Event, { type: "subagent.updated" }>,
+): readonly OrchestrationV2AppThread[] {
+  const { subagent, workflowMemberThreads: threads } = event;
+  if (
+    !threads?.length ||
+    subagent.origin !== "provider_native" ||
+    subagent.childThreadId === null ||
+    subagent.workflow === undefined
+  )
+    return [];
+  const memberIds = new Set(subagent.workflow.agents.map((member) => member.childThreadId));
+  return threads.filter(
+    (thread) =>
+      thread.lineage.relationshipToParent === "subagent" &&
+      thread.lineage.parentThreadId === subagent.childThreadId &&
+      memberIds.delete(thread.id),
+  );
+}
 
 export class ProviderAdapterCapabilitiesError extends Schema.TaggedError<ProviderAdapterCapabilitiesError>()(
   "ProviderAdapterCapabilitiesError",

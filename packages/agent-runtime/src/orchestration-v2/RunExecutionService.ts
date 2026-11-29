@@ -1,5 +1,7 @@
 import { timedDeliveryPhase, type DeliveryAttempt } from "./MessageDeliveryTiming.ts";
 import type { ManagedProviderSession } from "./ProviderSessionManager.ts";
+import { stopUnfinishedWorkflowMembers } from "@nodex/provider-core/server/workflowRunState";
+import { summarizeWorkflowRun } from "./workflowRunPresentation.ts";
 import { RuntimeModelPolicy } from "../nodex/ModelPolicy.ts";
 import { nodexCreditFailure, nodexProviderEvent } from "../nodex/NodexModelPolicy.ts";
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
@@ -242,6 +244,16 @@ export function cascadeTerminalizeRunOwnedSubagents(input: {
         childThreadIds.add(item.childThreadId);
       }
     }
+    const memberThreads = new Set(
+      [...input.open.subagents.values()].flatMap((task) =>
+        (task.workflow?.agents ?? []).flatMap((agent) => agent.childThreadId ?? []),
+      ),
+    );
+    const memberTasks = new Set(
+      [...input.open.subagents.values()]
+        .filter((task) => task.childThreadId !== null && memberThreads.has(task.childThreadId))
+        .map(({ id }) => id),
+    );
     const keys = new Set<NodeId>([
       ...input.open.subagents.keys(),
       ...input.open.turnItems.keys(),
@@ -249,6 +261,10 @@ export function cascadeTerminalizeRunOwnedSubagents(input: {
     ]);
     for (const key of keys) {
       const subagent = input.open.subagents.get(key);
+      const workflow =
+        subagent?.workflow === undefined
+          ? undefined
+          : stopUnfinishedWorkflowMembers(subagent.workflow);
       if (subagent !== undefined && !isSettledSubagentStatus(subagent.status)) {
         events.push({
           id: yield* input.allocateEventId(),
@@ -261,7 +277,8 @@ export function cascadeTerminalizeRunOwnedSubagents(input: {
           occurredAt: input.completedAt,
           payload: {
             ...subagent,
-            status: input.status,
+            ...(workflow === undefined ? {} : { workflow }),
+            status: memberTasks.has(key) ? "interrupted" : input.status,
             completedAt: input.completedAt,
             updatedAt: input.completedAt,
           },
@@ -284,7 +301,10 @@ export function cascadeTerminalizeRunOwnedSubagents(input: {
           occurredAt: input.completedAt,
           payload: {
             ...node,
-            status: input.status,
+            status:
+              memberTasks.has(key) || memberThreads.has(node.threadId)
+                ? "interrupted"
+                : input.status,
             completedAt: input.completedAt,
           },
         });
@@ -305,6 +325,9 @@ export function cascadeTerminalizeRunOwnedSubagents(input: {
           occurredAt: input.completedAt,
           payload: {
             ...turnItem,
+            ...(workflow !== undefined && turnItem.type === "subagent"
+              ? { workflow: summarizeWorkflowRun(workflow) }
+              : {}),
             status: input.status,
             completedAt: input.completedAt,
             updatedAt: input.completedAt,
@@ -391,6 +414,11 @@ function followRelatedNativeThread(
     } else {
       ownedThreadIds.delete(related.threadId);
       handedOffThreadIds.add(related.threadId);
+      for (const [memberId, parentId] of state.workflowMemberParents) {
+        if (parentId !== related.threadId) continue;
+        ownedThreadIds.delete(memberId);
+        handedOffThreadIds.add(memberId);
+      }
     }
   }
   if (changeProvider && related.providerThreadId !== null) {
@@ -509,18 +537,25 @@ export function routeProviderEvent(
           : state;
       if (
         !ownsRun(coordinator.runId) ||
+        coordinator.origin !== "provider_native" ||
         coordinator.workflow === undefined ||
-        coordinator.childThreadId === null
+        coordinator.childThreadId === null ||
+        !next.ownedThreadIds.has(coordinator.childThreadId)
       ) {
-        return [belongs, next];
+        return [belongs && event.workflowMemberThreads === undefined, next];
       }
+      // While this run owns the coordinator, it also owns the member identities
+      // the coordinator names, including those reported after the root turn ended.
       const workflowMemberParents = new Map(next.workflowMemberParents);
+      const ownedThreadIds = new Set(next.ownedThreadIds);
+      const handedOffThreadIds = new Set(next.handedOffThreadIds);
       for (const member of coordinator.workflow.agents) {
-        if (member.childThreadId !== undefined) {
-          workflowMemberParents.set(member.childThreadId, coordinator.childThreadId);
-        }
+        if (member.childThreadId === undefined) continue;
+        workflowMemberParents.set(member.childThreadId, coordinator.childThreadId);
+        ownedThreadIds.add(member.childThreadId);
+        handedOffThreadIds.delete(member.childThreadId);
       }
-      return [true, { ...next, workflowMemberParents }];
+      return [true, { ...next, workflowMemberParents, ownedThreadIds, handedOffThreadIds }];
     }
     case "message.updated":
       return [ownsRun(event.message.runId) || ownsChildThread(event.message.threadId), state];

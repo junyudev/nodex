@@ -1,3 +1,4 @@
+import { parseClaudeWorkflowMeta } from "./claudeWorkflowMeta.ts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -314,5 +315,136 @@ describe("mergeClaudeWorkflowProgress", () => {
       ]),
     });
     expect(workflow).toEqual({ phases: [{ index: 1, title: "Alpha" }], agents: [] });
+  });
+});
+
+describe("Claude workflow metadata", () => {
+  it("reads opening literals and bounds the declared text and plan", () => {
+    const script = [
+      "// workflow",
+      "export const meta = {",
+      "  name: 'probe', description: `" + "d".repeat(1001) + "`,",
+      "  phases: [" +
+        Array.from(
+          { length: 51 },
+          (_, index) =>
+            "{title: '" +
+            (index === 0 ? "x".repeat(201) : "Phase " + index) +
+            "', detail: '" +
+            "y".repeat(501) +
+            "'}",
+        ).join(",") +
+        "],",
+      "  extras: [true, false, null, -1, { note: `raw literal` }],",
+      "};",
+      "throw new Error('the script must never execute');",
+    ].join("\n");
+    const meta = parseClaudeWorkflowMeta(script);
+    expect(meta?.name).toBe("probe");
+    expect(meta?.description).toBe("d".repeat(1000));
+    expect(meta?.plan).toHaveLength(50);
+    expect(meta?.plan?.[0]).toEqual({ title: "x".repeat(200), detail: "y".repeat(500) });
+  });
+
+  it("reads the declaration of a script that awaits and returns at the top level", () => {
+    const script = [
+      "/* haiku relay */",
+      "export const meta = {",
+      "  name: 'haiku-relay',",
+      "  description: 'Write haikus and score them',",
+      "  phases: [{ title: 'Survey', detail: 'pick images', model: 'haiku' }, { title: 'Review' }],",
+      "}",
+      "phase('Survey')",
+      "const picks = await parallel([])",
+      "return { picks }",
+    ].join("\n");
+    expect(parseClaudeWorkflowMeta(script)).toEqual({
+      name: "haiku-relay",
+      description: "Write haikus and score them",
+      plan: [{ title: "Survey", detail: "pick images" }, { title: "Review" }],
+    });
+  });
+
+  it.each([
+    "import x from 'x'; export const meta = { name: 'late' };",
+    "export const meta = { name: 'safe', description: doSomething() };",
+    "export const meta = { name: `hello ${x}` };",
+    "export const meta = { ...hidden };",
+    "export const meta = { get name() { throw 0; } };",
+    "export const meta = { ['name']: 'computed' };",
+    "export const meta = { __proto__: null, name: 'prototype' };",
+    "export const meta = { name: 'first', name: 'duplicate' };",
+    "export const meta = { name };",
+    "export const meta = { name: 'x', phases: [,] };",
+    "export const meta = { name: 'x', phases: [{ title: 'a', detail: 1 }] };",
+    "export const meta = { phases: [{ title: /pattern/ }] };",
+  ])("ignores invalid or dynamic declarations (%s)", (script) => {
+    expect(parseClaudeWorkflowMeta(script)).toBeUndefined();
+  });
+
+  it("keeps the SDK name on parse failure and retains parsed metadata across snapshots", () => {
+    const launch = (script: string) =>
+      mergeClaudeWorkflowProgress({
+        previous: undefined,
+        name: "sdk-name",
+        meta: parseClaudeWorkflowMeta(script),
+        message: startFrame,
+      });
+    expect(launch("export const meta = dynamic();")).toEqual({
+      name: "sdk-name",
+      phases: [],
+      agents: [],
+    });
+    const workflow = launch(
+      "export const meta = { name: 'declared', description: 'Work', phases: [{title: 'Alpha'}] };",
+    );
+    const withProgress = mergeClaudeWorkflowProgress({
+      previous: workflow,
+      message: snapshotFrame([phase(1, "Alpha"), agent({})]),
+    });
+    expect(withProgress).toMatchObject({
+      name: "declared",
+      description: "Work",
+      plan: [{ title: "Alpha" }],
+    });
+  });
+
+  it("settles queued and running members, even if a late frame claims a newer attempt", () => {
+    const started = mergeClaudeWorkflowProgress({
+      previous: undefined,
+      observedAt: 25,
+      message: snapshotFrame([
+        agent({ index: 1, state: "queued" }),
+        agent({ index: 2, state: "start" }),
+        agent({ index: 3, state: "done" }),
+        agent({ index: 4, state: "error" }),
+      ]),
+    });
+    const settled = mergeClaudeWorkflowProgress({
+      previous: started,
+      settled: true,
+      message: { type: "system", subtype: "task_notification" },
+    });
+    expect(settled?.agents.map(({ state }) => state)).toEqual([
+      "stopped",
+      "stopped",
+      "completed",
+      "failed",
+    ]);
+    expect(settled?.agents.map(({ startedAt }) => startedAt)).toEqual([
+      undefined,
+      25,
+      undefined,
+      undefined,
+    ]);
+    expect(
+      mergeClaudeWorkflowProgress({
+        previous: settled,
+        message: snapshotFrame([
+          agent({ index: 1, state: "start", attempt: 2 }),
+          agent({ index: 2, state: "done" }),
+        ]),
+      }),
+    ).toEqual(settled);
   });
 });

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
+  createAgentRuntimeDelegatedTaskPort,
   createAgentRuntimeDelegatedTaskStore,
   isAgentRuntimeTaskStopping,
   requestAgentRuntimeTaskStop,
@@ -24,7 +25,7 @@ describe("agent runtime delegated tasks", () => {
       const store = createAgentRuntimeDelegatedTaskStore();
       await requestAgentRuntimeTaskStop(
         "session",
-        { taskId: "task", parentThreadId: "root", ownerRunId: "run", childThreadId: "child" },
+        { taskId: "task", parentThreadId: "root", ownerRunId: "run", origin: "app_owned" },
         wire,
         store,
       );
@@ -36,17 +37,23 @@ describe("agent runtime delegated tasks", () => {
       expect(isAgentRuntimeTaskStopping(store.readStopping(), "session", "task")).toBe(true);
     });
 
-    it("stops a provider-native task through the Run that owns it", async () => {
+    it("stops a provider-native workflow through the Run that owns it", async () => {
       const wire = transport();
-      await requestAgentRuntimeTaskStop(
+      const port = createAgentRuntimeDelegatedTaskPort(
         "session",
-        { taskId: "native", parentThreadId: "root", ownerRunId: "run", childThreadId: null },
         wire,
         createAgentRuntimeDelegatedTaskStore(),
       );
+      await port.stop("root", {
+        taskId: "native",
+        ownerRunId: "run",
+        origin: "provider_native",
+        childThreadId: "workflow",
+      });
       expect(wire.stopTask).toHaveBeenCalledWith(
         expect.objectContaining({ threadId: "root", runId: "run", taskId: "native" }),
       );
+      expect(wire.cancelTask).not.toHaveBeenCalled();
     });
 
     it("releases the mark when the request fails", async () => {
@@ -56,7 +63,7 @@ describe("agent runtime delegated tasks", () => {
       await expect(
         requestAgentRuntimeTaskStop(
           "session",
-          { taskId: "task", parentThreadId: "root", ownerRunId: null, childThreadId: "child" },
+          { taskId: "task", parentThreadId: "root", ownerRunId: null, origin: "app_owned" },
           wire,
           store,
         ),
@@ -71,7 +78,7 @@ describe("agent runtime delegated tasks", () => {
         taskId: "native",
         parentThreadId: "root",
         ownerRunId: "run",
-        childThreadId: null,
+        origin: "provider_native" as const,
       };
       await requestAgentRuntimeTaskStop("session", task, wire, store);
       await requestAgentRuntimeTaskStop("session", task, wire, store);

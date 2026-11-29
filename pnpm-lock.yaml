@@ -822,6 +822,9 @@ importers:
       '@types/node':
         specifier: 24.19.2
         version: 24.19.2
+      acorn:
+        specifier: 8.17.0
+        version: 8.17.0
       effect:
         specifier: 4.0.6
         version: 4.0.6

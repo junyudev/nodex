@@ -175,6 +175,13 @@ export type AgentRuntimeNativeChildWorkTarget = AgentRuntimeSessionTarget & {
 };
 export type AgentRuntimeNativeChildWork =
   AgentRuntimeOperations["native-child-work.read"]["output"];
+/** A workflow run's own thread. */
+export type AgentRuntimeWorkflowRunTarget = AgentRuntimeSessionTarget & {
+  readonly threadId: string;
+};
+export type AgentRuntimeWorkflowRun = NonNullable<
+  AgentRuntimeOperations["workflow-run.read"]["output"]
+>;
 
 /** Metadata and verified lineage for navigation; this never hydrates transcript items. */
 export interface AgentRuntimeInspection extends AgentRuntimeLaunchResult {
@@ -584,6 +591,10 @@ export interface AgentRuntimeIpcApi {
   "agent-runtime:session:native-child-work": {
     args: [input: AgentRuntimeNativeChildWorkTarget];
     result: AgentRuntimeNativeChildWork;
+  };
+  "agent-runtime:session:workflow-run": {
+    args: [input: AgentRuntimeWorkflowRunTarget];
+    result: AgentRuntimeWorkflowRun | null;
   };
   "agent-runtime:session:history": {
     args: [input: AgentRuntimeHistoryInput];

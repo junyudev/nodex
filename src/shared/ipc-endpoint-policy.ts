@@ -113,6 +113,7 @@ type QueryEndpointPolicy =
   | "agent-runtime:session:delegation"
   | "agent-runtime:session:background-output"
   | "agent-runtime:session:native-child-work"
+  | "agent-runtime:session:workflow-run"
   | "agent-runtime:session:history"
   | "agent-runtime:session:prompt-turns"
   | "agent-runtime:session:prompt-index"
