@@ -781,10 +781,9 @@ export function LocalConversationThreadScrollControllerProvider({
     scrollElement,
   ]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!scrollElement) return;
-    const abort = new AbortController();
-    const listenerOptions = { passive: true, signal: abort.signal };
+    const listenerOptions = { passive: true };
     let scrollbarPointerStart: { scrollHeight: number; scrollTop: number } | null = null;
     let touch: Touch | null = null;
 
@@ -877,7 +876,14 @@ export function LocalConversationThreadScrollControllerProvider({
     scrollElement.addEventListener("touchcancel", handleTouchEnd, listenerOptions);
     scrollElement.addEventListener("scroll", handleScroll, listenerOptions);
     return () => {
-      abort.abort();
+      scrollElement.removeEventListener("pointerdown", handlePointerDown);
+      scrollElement.removeEventListener("pointerup", handlePointerEnd);
+      scrollElement.removeEventListener("pointercancel", handlePointerEnd);
+      scrollElement.removeEventListener("touchstart", handleTouchStart);
+      scrollElement.removeEventListener("touchmove", handleTouchMove);
+      scrollElement.removeEventListener("touchend", handleTouchEnd);
+      scrollElement.removeEventListener("touchcancel", handleTouchEnd);
+      scrollElement.removeEventListener("scroll", handleScroll);
     };
   }, [
     cancelNativeFindScroll,
