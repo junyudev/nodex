@@ -10,6 +10,7 @@ import { waitForCoreRuntimeRemoval } from "../profile/isolated-profile";
 import { materializeScenario } from "../seed/scenario-seed";
 import { materializeSeededSourceFolder } from "../seed/source-folder";
 import { RELEASE_CAPTURE_SCENARIO_ID } from "../scenarios/nodex-coordination";
+import { CLAUDE_WORKFLOW_SCENARIO_ID } from "../scenarios/agent-claude-workflow-run";
 import { CROSS_PROVIDER_SCENARIO_ID } from "../scenarios/agent-cross-provider-delegation";
 
 export const materializeDevelopmentSeed = async (input: {
@@ -65,6 +66,15 @@ export const materializeDevelopmentSeed = async (input: {
     const { prepareCrossProviderDelegationRuntime } =
       await import("../runtime/cross-provider-delegation");
     await prepareCrossProviderDelegationRuntime({
+      nodexHome: input.nodexHome,
+      spaceId: runtime.identity.libraryId,
+      manifest,
+      clock: input.runtimeClock,
+    });
+  }
+  if (input.scenarioId === CLAUDE_WORKFLOW_SCENARIO_ID) {
+    const { prepareClaudeWorkflowRunRuntime } = await import("../runtime/claude-workflow-run");
+    await prepareClaudeWorkflowRunRuntime({
       nodexHome: input.nodexHome,
       spaceId: runtime.identity.libraryId,
       manifest,

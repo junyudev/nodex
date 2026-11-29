@@ -706,7 +706,7 @@ and projection with illustrative workspace edits. The seed runs without model
 calls or credentials.
 
 The seed receipt in `dev-home.json` opts this home into scripted execution.
-Only the launcher for this seed sets `NODEX_DEV_AGENT_RUNTIME_PROJECT_ROOT`
+The launcher for scripted seeds sets `NODEX_DEV_AGENT_RUNTIME_PROJECT_ROOT`
 and `NODEX_DEV_AGENT_RUNTIME_NODE_EXECUTABLE`; Main admits them only when
 unpackaged. Ordinary homes and packaged applications retain verified runtimes.
 The peers and their isolated configuration live in `<home>/scripted-agent-runtime`.
@@ -724,6 +724,31 @@ corresponding native Runs, so assertions do not depend on those development dela
 
 ```bash
 vp run test:e2e tests/e2e/agent-cross-provider-delegation.spec.ts
+```
+
+`agent/claude-workflow-run` creates the fictional `lumen-web` Project with two
+Claude Code chats. Both start on Claude Opus 5.5 with High effort and run
+without credentials or model calls. Launch them in a fresh development home.
+
+```bash
+vp run dev --home "$HOME/repo/nodex/runs.local/workflow-run-seed" --seed agent/claude-workflow-run
+```
+
+Expand `lumen-web` and send any first message in **Release readiness**. Open
+**Release readiness audit** from its transcript row to see all four phases.
+Over about 82 seconds, Survey maps the release, Verify runs seven checks with
+one retry and one media-check failure, Fix updates the checklist and handoff,
+and Report gives the staging verdict. Open any member to read its conversation,
+then go back to the run. Use **Stop** in the run header to end it where it is.
+For a settled run in about five seconds, send any first message in **Docs refresh**.
+Reopen the home to review the resulting chat history, or start a new home to
+repeat either run.
+
+The focused Electron spec advances its manual clock through gates under
+`scripted-agent-runtime/gates/`.
+
+```bash
+vp run test:e2e tests/e2e/agent-claude-workflow-run.spec.ts
 ```
 
 `page/file-provenance` creates `lumen-web` with two Pages. Dashboard cold start has

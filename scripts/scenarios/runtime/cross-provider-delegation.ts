@@ -1,24 +1,24 @@
 import fs from "node:fs";
 import path from "node:path";
-import { makePersistedAtomStore } from "../../../src/main/local-store/persisted-atoms";
 import {
   getModelPolicy,
   updateAgentProfiles,
   updateModelPolicy,
 } from "../../../src/main/settings/application-settings-persistence";
-import {
-  AGENT_RUNTIME_COMPOSER_CHOICES_STORAGE_KEY,
-  agentRuntimeChoiceKey,
-  AgentRuntimeComposerChoiceSchema,
-} from "../../../src/shared/agent-runtime-composer-choice-storage";
 import { CODEX_BINDING } from "../../../src/shared/agents/codex";
 import { setModelOn } from "../../../src/shared/model-policy";
-import { spaceStorageKeyFor } from "../../../src/shared/space-personal-state";
 import type { ScenarioManifest } from "../contracts";
 import { prepareScenarioCodexAppServerRuntimeSync } from "./agent-runtime-fixture";
+import {
+  installScriptedPeer,
+  scriptedClaudeProfile,
+  scriptedClaudeSelection,
+  scriptedRuntimeRoot,
+  scriptedRuntimeSettings,
+  seedScriptedComposerChoices,
+} from "./scripted-claude";
 
-export const crossProviderRuntimeRoot = (nodexHome: string): string =>
-  path.join(path.dirname(nodexHome), "scripted-agent-runtime");
+export { scriptedRuntimeRoot as crossProviderRuntimeRoot } from "./scripted-claude";
 
 /** Installed only in an owned seed home, before any Electron writer opens its local stores. */
 export const prepareCrossProviderDelegationRuntime = async (input: {
@@ -27,12 +27,12 @@ export const prepareCrossProviderDelegationRuntime = async (input: {
   readonly manifest: ScenarioManifest;
   readonly clock?: "manual" | "realtime";
 }): Promise<void> => {
-  const root = crossProviderRuntimeRoot(input.nodexHome);
+  const root = scriptedRuntimeRoot(input.nodexHome);
   fs.mkdirSync(path.join(root, "gates"), { recursive: true });
   const parentSession = input.manifest.entityIdsByKey?.parentSession;
   const releaseNotesSession = input.manifest.entityIdsByKey?.releaseNotesSession;
   if (!parentSession || !releaseNotesSession) throw new Error("Lumen Session identities missing");
-  const claudeBinding = { driver: "claudeAgent", instanceId: "lumen-claude" } as const;
+  const claude = scriptedClaudeProfile(root, "lumen-claude");
   const openCodeBinding = { driver: "opencode", instanceId: "lumen-opencode" } as const;
   const openCodeModel = "opencode/glm-5.3-flash-free";
   const children = [
@@ -118,40 +118,12 @@ export const prepareCrossProviderDelegationRuntime = async (input: {
     path.join(root, "scenario-manifest.json"),
     JSON.stringify(input.manifest, null, 2),
   );
-  const sourceDirectory = path.resolve("scripts/scenarios/runtime");
-  for (const [name, source] of [
-    ["claude", "cross-provider-peer.mjs"],
-    ["codex", "cross-provider-peer.mjs"],
-    ["opencode", "scripted-opencode-agent.mjs"],
-  ]) {
-    const body = fs
-      .readFileSync(path.join(sourceDirectory, source), "utf8")
-      .replace(/^#![^\n]*\n/u, "");
-    fs.writeFileSync(
-      path.join(root, name),
-      `#!${process.execPath}\nprocess.env.NODEX_TEST_CROSS_PROVIDER_HOME = ${JSON.stringify(root)};\n${body}`,
-      { mode: 0o755 },
-    );
-  }
-  prepareScenarioCodexAppServerRuntimeSync(root, path.join(root, "codex"));
-  const settings = { settingsPath: path.join(input.nodexHome, "config.toml"), environment: {} };
-  updateAgentProfiles(
-    {
-      driver: claudeBinding.driver,
-      instances: [
-        {
-          driver: claudeBinding.driver,
-          settings: { configDirectory: path.join(root, "claude-home"), customModels: [] },
-          id: claudeBinding.instanceId,
-          displayName: "Claude Code",
-          enabled: true,
-          binaryPath: path.join(root, "claude"),
-          environment: [],
-        },
-      ],
-    },
-    settings,
-  );
+  installScriptedPeer(root, "claude", "cross-provider-peer.mjs");
+  const codex = installScriptedPeer(root, "codex", "cross-provider-peer.mjs");
+  installScriptedPeer(root, "opencode", "scripted-opencode-agent.mjs");
+  prepareScenarioCodexAppServerRuntimeSync(root, codex);
+  const settings = scriptedRuntimeSettings(input.nodexHome);
+  updateAgentProfiles({ driver: claude.driver, instances: [claude] }, settings);
   updateAgentProfiles(
     {
       driver: openCodeBinding.driver,
@@ -173,31 +145,15 @@ export const prepareCrossProviderDelegationRuntime = async (input: {
     setModelOn(getModelPolicy(settings), openCodeBinding, openCodeModel, true),
     settings,
   );
-  const atoms = makePersistedAtomStore(input.nodexHome);
-  // Personal Space windows use the Core Library identity and an empty Member coordinate.
-  atoms.update({
-    key: spaceStorageKeyFor(
-      { spaceId: input.spaceId, memberId: null },
-      AGENT_RUNTIME_COMPOSER_CHOICES_STORAGE_KEY,
-    ),
-    value: {
-      [agentRuntimeChoiceKey.draft(parentSession, input.manifest.projectId)]:
-        AgentRuntimeComposerChoiceSchema.parse({
-          selection: {
-            binding: claudeBinding,
-            model: "claude-opus-5-5",
-            options: [{ id: "effort", value: "high" }],
-          },
-        }),
-      [agentRuntimeChoiceKey.draft(releaseNotesSession, input.manifest.projectId)]:
-        AgentRuntimeComposerChoiceSchema.parse({
-          selection: {
-            binding: CODEX_BINDING,
-            model: "gpt-6.1-sol",
-            options: [{ id: "reasoningEffort", value: "high" }],
-          },
-        }),
-    },
-  });
-  await atoms.whenDurable();
+  await seedScriptedComposerChoices(input, [
+    [parentSession, scriptedClaudeSelection(claude.id)],
+    [
+      releaseNotesSession,
+      {
+        binding: CODEX_BINDING,
+        model: "gpt-6.1-sol",
+        options: [{ id: "reasoningEffort", value: "high" }],
+      },
+    ],
+  ]);
 };
