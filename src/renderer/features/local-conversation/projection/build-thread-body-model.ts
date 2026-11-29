@@ -26,7 +26,7 @@ export interface ThreadBodyModelInput {
     outputText: string;
     updatedAt: number;
   } | null;
-  firstSubmissionActive?: boolean;
+  firstMessageLaunching?: boolean;
   readOnly?: boolean;
   /** Replaces the generic empty transcript when the conversation explains its own history. */
   emptyHistory?: { readonly title: string; readonly description: string } | null;
@@ -121,7 +121,7 @@ export function buildThreadBodyModel(
   }
 
   if (!conversation) {
-    if (input.firstSubmissionActive) {
+    if (input.firstMessageLaunching) {
       return {
         threadId: input.activeThreadId,
         turnCount: 1,
@@ -316,7 +316,7 @@ export function buildThreadBodyModel(
     !canReadAttachedHistory &&
     !canReadBoundedHistory &&
     !hasRealtimeHistory &&
-    !input.firstSubmissionActive
+    !input.firstMessageLaunching
   ) {
     if (hasThreadStartProgress) {
       return {
@@ -403,11 +403,11 @@ export function buildThreadBodyModel(
   }
 
   if (visibleTurnCount === 0 && !hasRealtimeHistory) {
-    if (hasThreadStartProgress || input.firstSubmissionActive) {
+    if (hasThreadStartProgress || input.firstMessageLaunching) {
       return {
         threadId: conversation.threadId,
-        turnCount: input.firstSubmissionActive ? 1 : 0,
-        isThreadRunning: input.firstSubmissionActive || isThreadRunning,
+        turnCount: input.firstMessageLaunching ? 1 : 0,
+        isThreadRunning: input.firstMessageLaunching || isThreadRunning,
         activeTurnId,
         latestTurnId,
         showThreadStartProgressPanel,

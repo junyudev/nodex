@@ -16,7 +16,7 @@ import {
   type ConversationTurnListEntry,
 } from "./selectors";
 import type { CodexConversationTurn } from "../../../shared/types";
-import { readCanonicalClientUserMessageId } from "../conversation-launch/session-first-submission-owner";
+import { readCanonicalClientUserMessageId } from "../conversation-launch/outgoing-message-owner";
 
 interface EntryCache {
   readonly row: CodexTranscriptStructure["turns"][number];
@@ -35,16 +35,16 @@ const EMPTY_ENTRIES: readonly NormalizedConversationTurnEntry[] = [];
 const overlayTurns = new WeakMap<CodexConversationTurn, CodexConversationTurn[]>();
 
 /** Launch presentation is separate from raw transcript authority until its client identity arrives. */
-export function selectNormalizedConversationEntriesWithFirstSubmission(input: {
+export function selectNormalizedConversationEntriesWithOutgoingMessage(input: {
   readonly owner: CodexTranscriptReadOwner;
   readonly structure: CodexTranscriptStructure | null;
   readonly conversation: VisibleConversationContext | null;
-  readonly firstSubmissionTurn?: CodexConversationTurn | null;
+  readonly outgoingMessageTurn?: CodexConversationTurn | null;
 }): readonly ConversationTurnListEntry[] {
   const entries = input.structure
     ? selectNormalizedConversationTurnEntries({ ...input, structure: input.structure })
     : EMPTY_ENTRIES;
-  const overlay = input.firstSubmissionTurn;
+  const overlay = input.outgoingMessageTurn;
   if (!overlay) return entries;
   const clientId = readCanonicalClientUserMessageId(overlay);
   if (

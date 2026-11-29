@@ -1,6 +1,6 @@
 import { presentSessionTitle } from "@/lib/session-title-presentation";
-import { useSessionFirstSubmission } from "@/features/conversation-launch/use-session-first-submission";
-import type { FirstSubmissionPhase } from "@/features/conversation-launch/session-first-submission-owner";
+import { useOutgoingMessage } from "@/features/conversation-launch/use-outgoing-message";
+import type { OutgoingMessagePhase } from "@/features/conversation-launch/outgoing-message-owner";
 import { getIntl, useIntl, type IntlShape } from "@/lib/i18n";
 import { localProjectSourceRoots } from "../../../shared/project-sources";
 import { isHostedChat } from "@/lib/hosted-chat";
@@ -2393,8 +2393,8 @@ function UnboundCodexSidebarThreadRow(props: CodexSidebarThreadRowProps) {
 }
 
 /** Where the chat's first message, sent from this window, is in starting; null once it failed. */
-function useFirstMessagePhase(item: CodexSidebarThreadItem): FirstSubmissionPhase | null {
-  const submission = useSessionFirstSubmission({
+function useFirstMessagePhase(item: CodexSidebarThreadItem): OutgoingMessagePhase | null {
+  const submission = useOutgoingMessage({
     projectId: item.projectId,
     sessionId: item.sessionId ?? null,
     threadId: null,

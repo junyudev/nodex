@@ -524,7 +524,7 @@ export interface ThreadStageActions {
   onOpenTaskObservation?: (observationId: string) => void;
   onCaptureSubmissionPresentation?: () => WorkbenchSubmitPresentation;
   onStartThreadForSession?: (input: {
-    submissionIdentity?: import("../conversation-launch/session-first-submission-owner").FirstSubmissionIdentity & {
+    submissionIdentity?: import("../conversation-launch/outgoing-message-owner").OutgoingMessageIdentity & {
       readonly acceptedAt: number;
     };
     submittedPresentation?: WorkbenchSubmitPresentation;
@@ -1387,7 +1387,7 @@ export interface ThreadBodySurfaceModel {
   cwd: string | null;
   turns: CodexConversationTurn[];
   /** One launch presentation row survives until the normalized read owner observes its identity. */
-  firstSubmissionTurn?: CodexConversationTurn | null;
+  outgoingMessageTurn?: CodexConversationTurn | null;
   turnPagination?: CodexConversationTurnPagination | null;
   historyRows?: readonly import("../../../shared/codex-conversation-state/codex-history-topology").CodexHistoryRow[];
   history?: import("./conversation-runtime").ConversationHistoryPort;

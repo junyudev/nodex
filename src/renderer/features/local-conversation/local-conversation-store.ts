@@ -412,7 +412,7 @@ import type {
 } from "../../../shared/types";
 import { applyTerminalTextDelta } from "../../../shared/terminal-text";
 import { WORKTREE_OUTPUT_TAIL_MAX_CHARS } from "../../../shared/worktree-output";
-import { sessionFirstSubmissionOwner } from "../conversation-launch/session-first-submission-owner";
+import { outgoingMessageOwner } from "../conversation-launch/outgoing-message-owner";
 import {
   IDLE_LOCAL_CONVERSATION_ATTACHMENT_STATE,
   areLocalConversationAttachmentStatesEqual,
@@ -8574,7 +8574,7 @@ export class CodexAppServerManager {
       }
     >["value"],
   ): void {
-    const activeSubmission = sessionFirstSubmissionOwner
+    const activeSubmission = outgoingMessageOwner
       .getSnapshot()
       .submissions.find(
         (submission) =>

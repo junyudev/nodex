@@ -712,7 +712,7 @@ describe("LocalConversationThreadBody", () => {
       body: buildThreadBodyModel({
         activeThreadId: "thread_1",
         conversation: buildConversation({ turns: [], resumeState: "needs_resume" }),
-        firstSubmissionActive: true,
+        firstMessageLaunching: true,
         activeThreadArchived: false,
         parentTurns: [],
         isNewThreadTab: false,
@@ -727,7 +727,7 @@ describe("LocalConversationThreadBody", () => {
             <LocalConversationThreadScrollLayout>
               <LocalConversationThreadBodyOwner
                 {...model}
-                firstSubmissionTurn={presentationTurn}
+                outgoingMessageTurn={presentationTurn}
                 turnPagination={null}
                 canonicalRequests={[]}
                 backgroundAgentRows={[]}

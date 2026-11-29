@@ -2,9 +2,9 @@ import { describe, expect, test } from "vite-plus/test";
 
 import type { CodexConversationTurn } from "../../lib/types";
 import {
-  createSessionFirstSubmissionOwner,
-  hasDurableCanonicalFirstSubmission,
-} from "./session-first-submission-owner";
+  createOutgoingMessageOwner,
+  hasDurableCanonicalOutgoingMessage,
+} from "./outgoing-message-owner";
 
 const LAUNCH_ID = "01991e60-b800-7000-8000-000000000001";
 const MESSAGE_ID = "01991e60-b800-7000-8000-000000000002";
@@ -39,9 +39,9 @@ function canonicalTurn(clientUserMessageId: string): CodexConversationTurn {
   };
 }
 
-describe("SessionFirstSubmissionOwner", () => {
+describe("OutgoingMessageOwner", () => {
   test("a remounted command retains its original launch, user-message and admission time", () => {
-    const owner = createSessionFirstSubmissionOwner({
+    const owner = createOutgoingMessageOwner({
       createId: () => {
         throw new Error("A resumed command must retain its identity");
       },
@@ -69,7 +69,7 @@ describe("SessionFirstSubmissionOwner", () => {
 
   test("publishes the submitted user row synchronously and yields to its canonical row", () => {
     const ids = [LAUNCH_ID, MESSAGE_ID];
-    const owner = createSessionFirstSubmissionOwner({
+    const owner = createOutgoingMessageOwner({
       createId: () => ids.shift() ?? "unexpected-id",
       now: () => 10,
     });
@@ -110,7 +110,7 @@ describe("SessionFirstSubmissionOwner", () => {
 
     const canonical = canonicalTurn(MESSAGE_ID);
     const optimistic = { ...canonical, turnId: null };
-    expect(hasDurableCanonicalFirstSubmission([optimistic], MESSAGE_ID)).toBe(false);
+    expect(hasDurableCanonicalOutgoingMessage([optimistic], MESSAGE_ID)).toBe(false);
     expect(
       owner.projectTurns(
         {
@@ -121,7 +121,7 @@ describe("SessionFirstSubmissionOwner", () => {
         [optimistic],
       ),
     ).toEqual([optimistic]);
-    expect(hasDurableCanonicalFirstSubmission([canonical], MESSAGE_ID)).toBe(true);
+    expect(hasDurableCanonicalOutgoingMessage([canonical], MESSAGE_ID)).toBe(true);
     const handedOff = owner.projectTurns(
       {
         projectId: "project_1",
@@ -135,7 +135,7 @@ describe("SessionFirstSubmissionOwner", () => {
 
   test("retargets one presentation without leaving a second row on its origin Session", () => {
     const ids = [LAUNCH_ID, MESSAGE_ID];
-    const owner = createSessionFirstSubmissionOwner({
+    const owner = createOutgoingMessageOwner({
       createId: () => ids.shift() ?? "unexpected-id",
       now: () => 10,
     });
@@ -162,7 +162,7 @@ describe("SessionFirstSubmissionOwner", () => {
 
   test("keeps failed submissions recoverable and ignores stale progress", () => {
     const ids = [LAUNCH_ID, MESSAGE_ID];
-    const owner = createSessionFirstSubmissionOwner({
+    const owner = createOutgoingMessageOwner({
       createId: () => ids.shift() ?? "unexpected-id",
       now: () => 10,
     });
@@ -202,7 +202,7 @@ describe("SessionFirstSubmissionOwner", () => {
       "01991e60-b800-7000-8000-000000000003",
       "01991e60-b800-7000-8000-000000000004",
     ];
-    const owner = createSessionFirstSubmissionOwner({
+    const owner = createOutgoingMessageOwner({
       createId: () => ids.shift() ?? "unexpected-id",
       now: () => 10,
     });
@@ -242,7 +242,7 @@ describe("SessionFirstSubmissionOwner", () => {
 
   test("dispose releases pending submissions and subscriptions", () => {
     const ids = [LAUNCH_ID, MESSAGE_ID, "new-launch", "new-message"];
-    const owner = createSessionFirstSubmissionOwner({
+    const owner = createOutgoingMessageOwner({
       createId: () => ids.shift() ?? "unexpected-id",
       now: () => 10,
     });

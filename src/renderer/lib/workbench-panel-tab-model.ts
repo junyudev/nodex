@@ -73,7 +73,7 @@ export interface SideChatCreation {
   readonly draftPromptInput?: CodexPromptInput;
   readonly draftAttachmentMode?: "append";
   /** The opening message, sent once by the side chat's panel after the Session exists. */
-  readonly initialSubmission?: import("../features/conversation-launch/session-first-submission-owner").FirstSubmissionIdentity & {
+  readonly initialSubmission?: import("../features/conversation-launch/outgoing-message-owner").OutgoingMessageIdentity & {
     readonly acceptedAt: number;
     readonly presentationTicket?: import("../../shared/schemas/agent-runtime-api").CodexTurnPresentationTicket;
   };

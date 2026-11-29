@@ -62,13 +62,13 @@ import {
 import { useCodexTranscriptStructure } from "../normalized-transcript-hooks";
 import type { CodexTranscriptReadOwner } from "../normalized-transcript-read-owner";
 import { revealContentSearchUnit } from "../../content-search/content-search-reveal-owner";
-import { selectNormalizedConversationEntriesWithFirstSubmission } from "../normalized-transcript-selectors";
+import { selectNormalizedConversationEntriesWithOutgoingMessage } from "../normalized-transcript-selectors";
 import {
   isCodexRealtimeTimelineEntry,
   projectNormalizedTimelineEntries,
   type CodexTimelineViewEntry,
 } from "../projection/normalized-timeline-entries";
-import { readCanonicalClientUserMessageId } from "../../conversation-launch/session-first-submission-owner";
+import { readCanonicalClientUserMessageId } from "../../conversation-launch/outgoing-message-owner";
 import type {
   ThreadBodyModel,
   ThreadBodyUiStateOverrides,
@@ -668,7 +668,7 @@ interface LocalConversationThreadBodyOwnerProps {
   isSideChat: boolean;
   cwd: string | null;
   turns: CodexConversationTurn[];
-  firstSubmissionTurn?: CodexConversationTurn | null;
+  outgoingMessageTurn?: CodexConversationTurn | null;
   turnPagination: CodexConversationTurnPagination | null;
   historyRows?: readonly CodexHistoryRow[];
   history?: ConversationHistoryPort;
@@ -727,7 +727,7 @@ export function LocalConversationThreadBodyOwner({
   isSideChat,
   cwd,
   turns,
-  firstSubmissionTurn,
+  outgoingMessageTurn,
   turnPagination,
   historyRows: canonicalHistoryRows,
   history,
@@ -874,14 +874,14 @@ export function LocalConversationThreadBodyOwner({
   );
   const canForkFromTurn = capabilityFlags.canForkFromTurn;
   const [firstSubmissionPresentation, setFirstSubmissionPresentation] =
-    useState<CodexConversationTurn | null>(firstSubmissionTurn ?? null);
-  const submittedTurnPresentation = firstSubmissionTurn ?? firstSubmissionPresentation;
+    useState<CodexConversationTurn | null>(outgoingMessageTurn ?? null);
+  const submittedTurnPresentation = outgoingMessageTurn ?? firstSubmissionPresentation;
   const presentationClientId = submittedTurnPresentation
     ? readCanonicalClientUserMessageId(submittedTurnPresentation)
     : null;
   const shouldRetireFirstSubmission = Boolean(
     submittedTurnPresentation &&
-    ((submittedTurnPresentation.threadId !== threadId && !firstSubmissionTurn) ||
+    ((submittedTurnPresentation.threadId !== threadId && !outgoingMessageTurn) ||
       transcriptStructure?.turns.some(
         (row) => row.value.details.params.clientUserMessageId === presentationClientId,
       )),
@@ -894,11 +894,11 @@ export function LocalConversationThreadBodyOwner({
   const turnEntries = useMemo(
     () =>
       transcriptOwner && parentTurns.length === 0
-        ? selectNormalizedConversationEntriesWithFirstSubmission({
+        ? selectNormalizedConversationEntriesWithOutgoingMessage({
             owner: transcriptOwner,
             structure: transcriptStructure,
             conversation,
-            firstSubmissionTurn: retainedFirstSubmission,
+            outgoingMessageTurn: retainedFirstSubmission,
           })
         : selectVisibleConversationTurnEntries({
             conversation,

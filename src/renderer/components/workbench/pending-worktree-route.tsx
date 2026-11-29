@@ -35,10 +35,10 @@ import {
 import { cn } from "@/lib/utils";
 import { useWorkbenchWindowOwner } from "@/lib/use-workbench-window-state";
 import {
-  sessionFirstSubmissionOwner,
-  type SessionFirstSubmission,
-} from "@/features/conversation-launch/session-first-submission-owner";
-import { useSessionFirstSubmission } from "@/features/conversation-launch/use-session-first-submission";
+  outgoingMessageOwner,
+  type OutgoingMessage,
+} from "@/features/conversation-launch/outgoing-message-owner";
+import { useOutgoingMessage } from "@/features/conversation-launch/use-outgoing-message";
 import type {
   CodexPendingWorktreeEntry,
   CodexPendingWorktreeThreadResolution,
@@ -107,7 +107,7 @@ function verifiedPendingResolution(
 
 export interface PendingWorktreeRouteViewProps {
   entry: CodexPendingWorktreeEntry;
-  firstSubmission?: SessionFirstSubmission | null;
+  firstSubmission?: OutgoingMessage | null;
   resolution: CodexPendingWorktreeThreadResolution | null;
   busyAction?: PendingWorktreeRouteAction | null;
   actionError?: string | null;
@@ -279,7 +279,7 @@ export function PendingWorktreeRouteView({
 function PendingWorktreeFirstSubmissionSurface({
   submission,
 }: {
-  readonly submission: SessionFirstSubmission;
+  readonly submission: OutgoingMessage;
 }) {
   return (
     <div className="h-full min-h-0 bg-token-main-surface-primary">
@@ -412,7 +412,7 @@ export function PendingWorktreeRoute({
   const [busyAction, setBusyAction] = useState<PendingWorktreeRouteAction | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [workLocallyHidden, setWorkLocallyHidden] = useState(false);
-  const firstSubmission = useSessionFirstSubmission({
+  const firstSubmission = useOutgoingMessage({
     projectId: null,
     sessionId: null,
     threadId: null,
@@ -516,7 +516,7 @@ export function PendingWorktreeRoute({
       );
     }
     if (!snapshot.entry || !firstSubmission) return;
-    sessionFirstSubmissionOwner.complete(firstSubmission.launchId);
+    outgoingMessageOwner.complete(firstSubmission.launchId);
   }, [clientThreadId, firstSubmission, snapshot.entry]);
 
   const openResolvedThread = useCallback(
