@@ -206,7 +206,7 @@ it.effect("keeps Session directories complete and scopes sidebar pages explicitl
         placement_scope: "all",
         lifecycle: "all",
         order: "activity",
-        window: { after: null, first: undefined },
+        window: { after: null },
       },
       {
         kind: "task_window",
@@ -1215,4 +1215,55 @@ it.effect("reads a bounded source side-chat window and validates pagination befo
     assert.equal(observed.length, 1);
     yield* Scope.close(scope, Exit.void);
   }),
+);
+
+it.effect(
+  "three windows share one Core row read and its bounded response for a catalog revision",
+  () =>
+    Effect.gen(function* () {
+      const requested: string[][] = [];
+      let returnedBytes = 0;
+      const firstRead = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const row = {
+        task: { session: session({ thread_id: null }), thread: null, manual_rank: null },
+        listed: true,
+        builtin: true,
+        side_chat_source_id: null,
+        side_chat_title: null,
+        page_ids: [],
+        has_more_pages: false,
+      };
+      const read: CoreModuleClients["workspace"]["read"] = (input) =>
+        Effect.gen(function* () {
+          if (input.kind !== "task_rows") return yield* Effect.die("Unexpected catalog read");
+          requested.push([...input.session_ids]);
+          yield* Deferred.succeed(firstRead, undefined);
+          yield* Deferred.await(release);
+          const value = { kind: "task_rows" as const, rows: [row], projection_revision: 71 };
+          returnedBytes += Buffer.byteLength(JSON.stringify(value));
+          return { contract_version: 1, commit_head: 71, store_epoch: "epoch", value };
+        });
+      const { scope, workspace } = yield* open(core(read));
+
+      const arrivals = yield* Effect.all(
+        Array.from({ length: 3 }, () =>
+          workspace.readProjectSessionCatalogRows(["session:one"], 71),
+        ),
+        { concurrency: "unbounded" },
+      ).pipe(Effect.forkScoped);
+      yield* Deferred.await(firstRead);
+      yield* Deferred.succeed(release, undefined);
+      const windows = yield* Fiber.join(arrivals);
+      assert.deepEqual(requested, [["session:one"]]);
+      assert.isBelow(returnedBytes, 1_200);
+      assert.isTrue(
+        windows.every(({ rows }) => rows.length === 1 && rows[0]?.summary.id === "session:one"),
+      );
+
+      // A later commit cannot reuse an earlier result.
+      yield* workspace.readProjectSessionCatalogRows(["session:one"], 72);
+      assert.strictEqual(requested.length, 2);
+      yield* Scope.close(scope, Exit.void);
+    }),
 );

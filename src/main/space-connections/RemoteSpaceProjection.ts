@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { mergeProjectSessionChanges } from "../../shared/project-session-invalidation";
 import type { ProjectSessionsChangeEvent } from "../../shared/ipc-api";
 import { CoreApplicationProjectionRuntime } from "../core-runtime/CoreApplicationProjectionRuntime";
 import {
@@ -9,29 +10,6 @@ import {
 import { projectCoreApplicationEvent } from "../core-runtime/CoreApplicationEventProjection";
 import { DatabaseNotifierRuntime } from "../host-runtime/DatabaseNotifierRuntime";
 
-const mergeSessionChanges = (
-  previous: ProjectSessionsChangeEvent | null,
-  next: ProjectSessionsChangeEvent,
-): ProjectSessionsChangeEvent => {
-  const scopes = [...(previous?.summaryScopes ?? []), ...next.summaryScopes];
-  const summaryScopes =
-    scopes.some((scope) => scope.kind === "all") || scopes.length > 128
-      ? [{ kind: "all" as const }]
-      : [...new Map(scopes.map((scope) => [JSON.stringify(scope), scope])).values()];
-  const details = [...(previous ? [previous.detailInvalidation] : []), next.detailInvalidation];
-  const sessionIds = [
-    ...new Set(details.flatMap((detail) => (detail.kind === "sessions" ? detail.sessionIds : []))),
-  ];
-  return {
-    changeType: "update",
-    summaryScopes,
-    detailInvalidation:
-      details.some((detail) => detail.kind === "all") || sessionIds.length > 128
-        ? { kind: "all" }
-        : { kind: "sessions", sessionIds },
-  };
-};
-
 /** Read-model fanout only: no Agent Runtime, scheduler or Source producer.
  * A Space rename on the host rereads the name for this desktop's switcher and Home title. */
 export const live = (spaceRenamed: Effect.Effect<void>) =>
@@ -40,7 +18,10 @@ export const live = (spaceRenamed: Effect.Effect<void>) =>
     Effect.gen(function* () {
       const notifier = yield* DatabaseNotifierRuntime;
       const scope = yield* Effect.scope;
-      let sessions: ProjectSessionsChangeEvent | null = null;
+      const sessions = new Map<
+        NonNullable<ProjectSessionsChangeEvent["catalog"]>["kind"],
+        ProjectSessionsChangeEvent
+      >();
       let inbox = false;
       // Host execution emits bursts of metadata commits. One bounded repair per second
       // keeps the remote Desktop within Core's request budget without delaying commit delivery.
@@ -48,12 +29,13 @@ export const live = (spaceRenamed: Effect.Effect<void>) =>
         Effect.sleep("1 second").pipe(
           Effect.andThen(
             Effect.gen(function* () {
-              const pendingSessions = sessions;
+              const pendingSessions = [...sessions.values()];
               const pendingInbox = inbox;
-              sessions = null;
+              sessions.clear();
               inbox = false;
-              if (pendingSessions)
-                yield* notifier.notifyProjectSessionInvalidation(pendingSessions);
+              for (const change of pendingSessions) {
+                yield* notifier.notifyProjectSessionInvalidation(change);
+              }
               if (pendingInbox) yield* notifier.notifyInboxChanged({ reason: "content" });
             }),
           ),
@@ -84,7 +66,16 @@ export const live = (spaceRenamed: Effect.Effect<void>) =>
             }
             if (projected.kind !== "project-workspace") return;
             const planned = planCoreWorkspaceNotifications(projected.value);
-            if (planned.sessions) sessions = mergeSessionChanges(sessions, planned.sessions);
+            if (planned.sessions) {
+              const kind = planned.sessions.catalog?.kind ?? "structure";
+              const previous = sessions.get(kind);
+              sessions.set(
+                kind,
+                previous
+                  ? mergeProjectSessionChanges([previous, planned.sessions])
+                  : planned.sessions,
+              );
+            }
             if (planned.project)
               yield* notifier.notifyProjectsChanged(
                 planned.project.changeType,
@@ -92,11 +83,12 @@ export const live = (spaceRenamed: Effect.Effect<void>) =>
               );
             if (projected.value.inboxChanged || planned.sessions) inbox = true;
           }),
-        publishResync: () =>
+        publishResync: ({ commitSeq }) =>
           notifier.notifyProjectsChanged("update").pipe(
             Effect.andThen(
               Effect.sync(() => {
-                sessions = allProjectSessionInvalidation();
+                sessions.clear();
+                sessions.set("structure", allProjectSessionInvalidation(commitSeq));
                 inbox = true;
               }),
             ),

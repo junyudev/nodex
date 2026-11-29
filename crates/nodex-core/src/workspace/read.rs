@@ -572,6 +572,15 @@ pub(super) fn read(
                 sessions,
             })
         }
+        ProjectWorkspaceRead::TaskRows { session_ids } => Ok(ProjectWorkspaceReadValue::TaskRows {
+            rows: super::task_window::read_task_rows(
+                connection,
+                library_id,
+                &member,
+                &session_ids,
+            )?,
+            projection_revision: commit_head,
+        }),
         ProjectWorkspaceRead::TaskWindow {
             project_id,
             whole_library,

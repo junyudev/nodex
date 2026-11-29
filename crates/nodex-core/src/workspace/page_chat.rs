@@ -343,7 +343,7 @@ pub(super) fn link_page(
         session_id,
         authority,
         authority.thread_id.iter().cloned().collect(),
-        SessionInvalidationKind::SummaryAndDetail,
+        SessionInvalidationKind::LinkedPage(page_id),
         now,
     )
 }
@@ -393,7 +393,7 @@ pub(super) fn unlink_page(
         session_id,
         authority,
         authority.thread_id.iter().cloned().collect(),
-        SessionInvalidationKind::SummaryAndDetail,
+        SessionInvalidationKind::LinkedPage(page_id),
         now,
     )
 }

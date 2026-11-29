@@ -1,4 +1,11 @@
-import type { QueryClient } from "@tanstack/react-query";
+import type { InfiniteData, QueryClient, QueryKey } from "@tanstack/react-query";
+import { mergeProjectSessionChanges } from "../../shared/project-session-invalidation";
+import type {
+  PageChatActivitySummaryResult,
+  PageChatWindow,
+  ProjectSessionCatalogRows,
+  ProjectSessionSummaryWindowInput,
+} from "../../shared/types";
 import type { ProjectSessionsChangeEvent } from "../../shared/ipc-api";
 import type { ConversationIdentity } from "../../shared/conversation-identity";
 import type {
@@ -11,6 +18,13 @@ import type {
 import { projectSessionDetailQueryOptions } from "./query-options";
 import { queryKeys } from "./query-keys";
 import { invokeRendererQuery } from "./renderer-command";
+import {
+  patchProjectSessionSummaryWindow,
+  PROJECT_SESSION_SUMMARY_PAGE_SIZE,
+  reconcileProjectSessionSummaryHead,
+  withinProjectSessionSummaryWindow,
+} from "./project-session-summary-window";
+import { readSessionSummaryLane } from "./session-summary-lanes";
 
 export function sortProjectSessionSummariesForSidebar(
   summaries: readonly ProjectSessionSummary[],
@@ -88,6 +102,7 @@ export function setProjectSessionSummaries(
   const installed = queryClient.setQueryData<ProjectSessionSummaryWindow>(
     queryKeys.projectSessions.summaries(projectId),
     (current) => ({
+      ...current,
       items: [...summaries],
       totalCount: current?.totalCount ?? summaries.length,
       nextCursor: current?.nextCursor ?? null,
@@ -122,7 +137,9 @@ export function seedProjectSessionDetail(
     (current) => {
       if (!current) return current;
       const next = current.items.some((candidate) => candidate.id === summary.id)
-        ? current.items.map((candidate) => (candidate.id === summary.id ? summary : candidate))
+        ? current.items.map((candidate) =>
+            candidate.id === summary.id ? { ...candidate, ...summary } : candidate,
+          )
         : [...current.items, summary];
       return {
         ...current,
@@ -260,112 +277,397 @@ export function listSessionSideChats(
   return invokeRendererQuery("project-sessions:side-chats", sourceSessionId, input);
 }
 
+interface CatalogLane {
+  readonly projectId: string | null;
+  readonly input: ProjectSessionSummaryWindowInput;
+}
+
+/** Decode the two catalog query owners' keys into their shared Core lane. */
+function catalogLane(key: QueryKey): CatalogLane {
+  const [, , , family, scope, placementOrOrder, orderOrSearch, lifecycle] = key;
+  const projectId = typeof scope === "string" && scope ? scope : null;
+  if (family === "librarySummaries") {
+    return {
+      projectId,
+      input: {
+        wholeLibrary: projectId === null,
+        placementScope: "all",
+        order: placementOrOrder as ProjectSessionSummaryWindowInput["order"],
+        lifecycle: lifecycle as ProjectSessionSummaryWindowInput["lifecycle"],
+        ...(typeof orderOrSearch === "string" ? { query: orderOrSearch } : {}),
+      },
+    };
+  }
+  return {
+    projectId,
+    input: {
+      placementScope: placementOrOrder as ProjectSessionSummaryWindowInput["placementScope"],
+      order: orderOrSearch as ProjectSessionSummaryWindowInput["order"],
+      lifecycle: lifecycle as ProjectSessionSummaryWindowInput["lifecycle"],
+    },
+  };
+}
+
+async function refreshCatalogHead(
+  client: QueryClient,
+  key: QueryKey,
+  lane: CatalogLane,
+  revision: number,
+  unversioned = false,
+  changed?: { readonly ids: ReadonlySet<string>; readonly rows: ProjectSessionCatalogRows["rows"] },
+): Promise<void> {
+  const query = client.getQueryCache().find({ queryKey: key, exact: true });
+  if (!query) return;
+  const filter = { queryKey: key, exact: true };
+  if (!query.isActive()) {
+    if (unversioned) await client.invalidateQueries({ ...filter, refetchType: "none" });
+    else client.removeQueries(filter);
+    return;
+  }
+  try {
+    await client.cancelQueries(filter);
+    const head = await readSessionSummaryLane(
+      lane.projectId,
+      { ...lane.input, first: PROJECT_SESSION_SUMMARY_PAGE_SIZE },
+      unversioned ? undefined : revision,
+    );
+    if (head.projectionRevision < revision) throw new Error("Catalog head precedes its change");
+    client.setQueryData<ProjectSessionSummaryWindow>(key, (current) => {
+      if (!current) return head;
+      if (current.projectionRevision > head.projectionRevision) return current;
+      if (!changed || !current.hasLoadedContinuation || lane.input.query) return head;
+      return reconcileProjectSessionSummaryHead(
+        current,
+        head,
+        changed.ids,
+        changed.rows
+          .filter((row) => catalogRowMatchesLane(row, lane))
+          .map(({ summary }) => summary),
+        lane.input.order ?? "activity",
+      );
+    });
+  } catch {
+    // A failed read keeps the prior rows available and marks them stale for the next read.
+    await client.invalidateQueries({ ...filter, refetchType: "none" });
+  }
+}
+
+function catalogRowMatchesLane(row: ProjectSessionCatalogRows["rows"][number], lane: CatalogLane) {
+  const { summary, listed, builtin } = row;
+  return (
+    listed &&
+    !summary.archived &&
+    (lane.input.wholeLibrary || summary.projectId === lane.projectId) &&
+    (lane.input.placementScope !== "builtin" || builtin) &&
+    (lane.input.lifecycle !== "open" || summary.settledAt == null) &&
+    (lane.input.lifecycle !== "settled" || summary.settledAt != null)
+  );
+}
+
+function applyCatalogRows(
+  client: QueryClient,
+  key: QueryKey,
+  lane: CatalogLane,
+  rows: ProjectSessionCatalogRows,
+  observation: boolean,
+): Promise<void> | undefined {
+  const window = client.getQueryData<ProjectSessionSummaryWindow>(key);
+  if (!window?.items) {
+    const loading = client.getQueryCache().find({ queryKey: key, exact: true })?.promise;
+    return loading?.then(
+      () => {
+        if (client.getQueryData<ProjectSessionSummaryWindow>(key)?.items) {
+          return applyCatalogRows(client, key, lane, rows, observation);
+        }
+      },
+      () => undefined,
+    );
+  }
+  if (rows.projectionRevision < window.projectionRevision) return;
+  const currentById = new Map(window.items.map((row) => [row.id, row]));
+  const order = lane.input.order ?? "activity";
+  const patches: ProjectSessionSummary[] = [];
+  for (const row of rows.rows) {
+    const { summary } = row;
+    const current = currentById.get(summary.id);
+    const included = catalogRowMatchesLane(row, lane);
+    if (!included && current) {
+      return refreshCatalogHead(client, key, lane, rows.projectionRevision);
+    }
+    if (!included) continue;
+    if (lane.input.query && !observation) {
+      // Core owns Unicode search and its exact count. A changed search term may
+      // alter membership, including beyond the cached prefix.
+      if (
+        !current ||
+        current.displayTitle !== summary.displayTitle ||
+        current.thread?.threadPreview !== summary.thread?.threadPreview
+      ) {
+        return refreshCatalogHead(client, key, lane, rows.projectionRevision);
+      }
+    }
+    if (lane.input.query && !current) continue;
+    if (current || withinProjectSessionSummaryWindow(window, summary, order)) patches.push(summary);
+  }
+  client.setQueryData<ProjectSessionSummaryWindow>(key, (current) =>
+    current === window
+      ? patchProjectSessionSummaryWindow(window, patches, rows.projectionRevision, order)
+      : undefined,
+  );
+}
+
+export function invalidatePageChatScope(client: QueryClient, pageId: string): Promise<void> {
+  const prefix = queryKeys.pageChats.all();
+  return client.invalidateQueries({
+    queryKey: prefix,
+    predicate: (query) => {
+      const [family, ...coordinates] = query.queryKey.slice(prefix.length);
+      return family === "activity" ? coordinates.includes(pageId) : coordinates[0] === pageId;
+    },
+  });
+}
+
 export async function invalidateProjectSessionScope(
-  queryClient: QueryClient,
+  client: QueryClient,
   event: ProjectSessionsChangeEvent,
 ): Promise<void> {
-  const invalidations: Array<Promise<unknown>> = [];
-  invalidations.push(
-    queryClient.invalidateQueries({
-      queryKey: queryKeys.projectActivity.all(),
-    }),
+  const unversioned = !event.catalog;
+  const change = event.catalog ?? { kind: "structure", revision: 0, pageIds: [], threadIds: [] };
+  const catalog = client.getQueryCache();
+  const catalogKey = [...queryKeys.projectSessions.all(), "summaries"];
+  const projectIds = new Set(
+    event.summaryScopes.flatMap((scope) =>
+      scope.kind === "project" ? [scope.projectId] : scope.kind === "projectless" ? [null] : [],
+    ),
   );
-  invalidations.push(
-    queryClient.invalidateQueries({
-      queryKey: queryKeys.pageChats.all(),
-    }),
+  const everyScope = event.summaryScopes.some((scope) => scope.kind === "all");
+  const everyId = event.detailInvalidation.kind === "all";
+  const sessionIds = new Set(
+    event.detailInvalidation.kind === "sessions" ? event.detailInvalidation.sessionIds : [],
   );
-
-  // A side chat's creation, rename, or deletion lists under its source, which no scope names.
-  // The whole Library's lists hold every scope's chats.
-  if (event.summaryScopes.length > 0)
-    invalidations.push(
-      queryClient.invalidateQueries({
-        queryKey: [...queryKeys.projectSessions.all(), "sideChats"],
-      }),
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.projectSessions.librarySummariesAll(),
-      }),
+  const structural = change.kind === "structure";
+  const observation = change.kind === "observation";
+  const lanes = [
+    ...catalog.findAll({ queryKey: catalogKey }),
+    ...catalog.findAll({ queryKey: queryKeys.projectSessions.librarySummariesAll() }),
+  ]
+    .map((query) => ({ key: query.queryKey, lane: catalogLane(query.queryKey) }))
+    .filter(
+      ({ lane }) =>
+        everyScope ||
+        projectIds.has(lane.projectId) ||
+        (projectIds.size > 0 && lane.input.wholeLibrary),
     );
-  for (const scope of event.summaryScopes) {
-    if (scope.kind === "all") {
-      invalidations.push(
-        queryClient.invalidateQueries({
-          queryKey: [...queryKeys.projectSessions.all(), "summaries"],
-        }),
+  const sidePrefix = [...queryKeys.projectSessions.all(), "sideChats"];
+  const wantsRelations =
+    catalog.findAll({ queryKey: queryKeys.pageChats.all(), type: "active" }).length > 0 ||
+    (!observation && catalog.findAll({ queryKey: sidePrefix, type: "active" }).length > 0);
+  const wantsTail = lanes.some(
+    ({ key, lane }) =>
+      !lane.input.query &&
+      client.getQueryCache().find({ queryKey: key, exact: true })?.isActive() &&
+      client.getQueryData<ProjectSessionSummaryWindow>(key)?.hasLoadedContinuation,
+  );
+  const readRows =
+    !unversioned &&
+    sessionIds.size > 0 &&
+    ((!structural && lanes.length > 0) ||
+      (structural && !everyId && wantsTail) ||
+      wantsRelations ||
+      (!structural &&
+        [...sessionIds].some((id) =>
+          catalog.find({ queryKey: queryKeys.projectSessions.detail(id), exact: true }),
+        )));
+  let rows: ProjectSessionCatalogRows | undefined;
+  if (readRows) {
+    try {
+      const ids = [...sessionIds].sort((left, right) => left.localeCompare(right));
+      const chunks = Array.from({ length: Math.ceil(ids.length / 64) }, (_, index) =>
+        invokeRendererQuery(
+          "workspace:tasks:rows",
+          ids.slice(index * 64, index * 64 + 64),
+          change.revision,
+        ),
       );
-      continue;
+      const reads = await Promise.all(chunks);
+      rows = {
+        // A batch covers only the conveyed IDs. Its fence is the observed event revision.
+        projectionRevision: change.revision,
+        rows: reads.flatMap((read) => read.rows),
+      };
+      if (reads.some((read) => read.projectionRevision < change.revision)) rows = undefined;
+    } catch {
+      // The affected scopes can recover with an authoritative first page.
     }
-    invalidations.push(
-      queryClient.invalidateQueries({
-        queryKey: [
-          ...queryKeys.projectSessions.all(),
-          "summaries",
-          scope.kind === "project" ? scope.projectId : "",
-        ],
-      }),
+  }
+
+  const pending: Array<Promise<unknown> | undefined> = [];
+  const structuralRows = structural && rows && { ids: sessionIds, rows: rows.rows };
+  for (const { key, lane } of lanes) {
+    pending.push(
+      structural || !rows
+        ? refreshCatalogHead(
+            client,
+            key,
+            lane,
+            change.revision,
+            unversioned,
+            structuralRows || undefined,
+          )
+        : applyCatalogRows(client, key, lane, rows, observation),
     );
   }
 
-  // A renamed, archived or deleted chat updates every reference that names it.
-  const named =
-    event.detailInvalidation.kind === "all" ? null : event.detailInvalidation.sessionIds;
-  invalidations.push(
-    queryClient.invalidateQueries({
-      queryKey: queryKeys.conversationIdentity.all(),
+  const pageIds = new Set([...change.pageIds, ...(rows?.rows.flatMap((row) => row.pageIds) ?? [])]);
+  const needsPageFallback =
+    everyId ||
+    (unversioned && event.changeType === "link") ||
+    (readRows && !rows) ||
+    rows?.rows.some((row) => row.hasMorePages) ||
+    (structural && sessionIds.size === 0 && event.summaryScopes.length > 0);
+  const linkedIn = (item: { sessionId: string }) => sessionIds.has(item.sessionId);
+  const pagePrefix = queryKeys.pageChats.all();
+  pending.push(
+    client.invalidateQueries({
+      queryKey: pagePrefix,
       predicate: (query) => {
-        const identity = query.state.data as ConversationIdentity | null | undefined;
-        return !named || !identity?.sessionId || named.includes(identity.sessionId);
+        if (needsPageFallback) return true;
+        const [family, ...ids] = query.queryKey.slice(pagePrefix.length);
+        if (family === "activity") {
+          const data = query.state.data as PageChatActivitySummaryResult | undefined;
+          return (
+            ids.some((id) => typeof id === "string" && pageIds.has(id)) ||
+            (data?.summaries.some(
+              (page) =>
+                page.runtimeSessionIds.some((id) => sessionIds.has(id)) ||
+                (page.soleSessionId !== null && sessionIds.has(page.soleSessionId)),
+            ) ??
+              false)
+          );
+        }
+        const data = query.state.data as InfiniteData<PageChatWindow> | undefined;
+        return (
+          (typeof ids[0] === "string" && pageIds.has(ids[0])) ||
+          (data?.pages.some((page) => page.items.some(linkedIn)) ?? false)
+        );
       },
     }),
   );
 
-  // What a chat's reader may do follows Core's chat: a Run that Core has since attributed to its
-  // Member, or a message another Member sent, changes which messages are theirs to edit and
-  // which work they may stop, while the Runs the reader names stay the same.
-  if (event.detailInvalidation.kind === "all") {
-    invalidations.push(
-      queryClient.invalidateQueries({
-        queryKey: [...queryKeys.projectSessions.all(), "detail"],
-      }),
-      queryClient.invalidateQueries({
-        queryKey: [...queryKeys.projectSessions.all(), "start"],
-      }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.agentRuntime.memberActionsAll() }),
+  if (!observation) {
+    const projectPrefix = queryKeys.projectActivity.all();
+    const identityPrefix = queryKeys.conversationIdentity.all();
+    const threadIds = new Set([
+      ...change.threadIds,
+      ...(rows?.rows.flatMap(({ summary }) => (summary.thread ? [summary.thread.threadId] : [])) ??
+        []),
+    ]);
+    const sideRows = new Map(
+      rows?.rows.flatMap(({ summary, sideChat }) =>
+        sideChat ? [[summary.id, { summary, sideChat }] as const] : [],
+      ),
     );
-    await Promise.all(invalidations);
-    return;
-  }
-
-  const sessionIds = event.detailInvalidation.sessionIds;
-  for (const sessionId of sessionIds)
-    invalidations.push(
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.agentRuntime.memberActionsOf(sessionId),
+    const sideSources = new Set([...sideRows.values()].map(({ sideChat }) => sideChat.sourceId));
+    pending.push(
+      client.invalidateQueries({
+        queryKey: projectPrefix,
+        predicate: (query) =>
+          everyScope ||
+          query.queryKey
+            .slice(projectPrefix.length + 1)
+            .some((id) => typeof id === "string" && projectIds.has(id)),
+      }),
+      client.invalidateQueries({
+        queryKey: identityPrefix,
+        predicate: (query) => {
+          const data = query.state.data as ConversationIdentity | null | undefined;
+          const threadId = query.queryKey[identityPrefix.length];
+          return (
+            everyId ||
+            (typeof threadId === "string" && threadIds.has(threadId)) ||
+            (data?.sessionId != null && sessionIds.has(data.sessionId))
+          );
+        },
       }),
     );
-  if (event.changeType === "delete" || event.changeType === "archive") {
-    for (const sessionId of sessionIds) {
-      queryClient.removeQueries({
-        queryKey: queryKeys.projectSessions.detail(sessionId),
-        exact: true,
+    for (const query of catalog.findAll({ queryKey: sidePrefix })) {
+      const data = query.state.data as InfiniteData<SessionSideChatWindow> | undefined;
+      const sourceId = query.queryKey[sidePrefix.length] as string;
+      const hasChangedChild = data?.pages.some((page) => page.items.some(linkedIn));
+      if (
+        everyId ||
+        (structural && (sessionIds.has(sourceId) || sideSources.has(sourceId) || hasChangedChild))
+      ) {
+        pending.push(client.invalidateQueries({ queryKey: query.queryKey, exact: true }));
+        continue;
+      }
+      if (!hasChangedChild || !data) continue;
+      client.setQueryData<InfiniteData<SessionSideChatWindow>>(query.queryKey, {
+        ...data,
+        pages: data.pages.map((page) => ({
+          ...page,
+          items: page.items.map((item) => {
+            const patch = sideRows.get(item.sessionId);
+            return patch
+              ? { ...item, displayTitle: patch.sideChat.title, updatedAt: patch.summary.updatedAt }
+              : item;
+          }),
+        })),
       });
     }
-    await Promise.all(invalidations);
-    return;
   }
 
-  for (const sessionId of sessionIds) {
-    invalidations.push(
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.projectSessions.detail(sessionId),
-        exact: true,
-      }),
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.projectSessions.start(sessionId),
-        exact: true,
-      }),
+  for (const id of sessionIds) {
+    const key = queryKeys.projectSessions.detail(id);
+    const current = client.getQueryData<ProjectSession | null>(key);
+    const summary = rows?.rows.find((row) => row.summary.id === id)?.summary;
+    if (
+      current &&
+      summary &&
+      !structural &&
+      current.thread?.threadId === summary.thread?.threadId
+    ) {
+      client.setQueryData<ProjectSession>(key, {
+        ...current,
+        ...summary,
+        thread: current.thread && summary.thread ? { ...current.thread, ...summary.thread } : null,
+      });
+    } else if (!observation || !rows) {
+      pending.push(client.invalidateQueries({ queryKey: key, exact: true }));
+    }
+    pending.push(
+      client.invalidateQueries({ queryKey: queryKeys.agentRuntime.memberActionsOf(id) }),
     );
+    if (!observation) {
+      pending.push(
+        client.invalidateQueries({ queryKey: queryKeys.projectSessions.start(id), exact: true }),
+      );
+    }
   }
-  await Promise.all(invalidations);
+
+  if (everyId) {
+    for (const family of ["detail", "start"]) {
+      pending.push(
+        client.invalidateQueries({ queryKey: [...queryKeys.projectSessions.all(), family] }),
+      );
+    }
+    pending.push(client.invalidateQueries({ queryKey: queryKeys.agentRuntime.memberActionsAll() }));
+  }
+  await Promise.all(pending);
+}
+
+/** Window notifications can arrive in bursts. Keep structural scopes separate from row work. */
+export async function applyProjectSessionChangeBatch(
+  client: QueryClient,
+  events: readonly ProjectSessionsChangeEvent[],
+): Promise<void> {
+  for (const kind of ["unversioned", "structure", "rows", "observation"] as const) {
+    const group = events.filter((event) => (event.catalog?.kind ?? "unversioned") === kind);
+    if (group.length === 0) continue;
+    if (kind === "unversioned") {
+      await Promise.all(group.map((event) => invalidateProjectSessionScope(client, event)));
+    } else {
+      await invalidateProjectSessionScope(client, mergeProjectSessionChanges(group));
+    }
+  }
 }

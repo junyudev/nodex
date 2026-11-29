@@ -139,7 +139,9 @@ export const live: Layer.Layer<
         });
       }
       if (planned.sessions) {
-        codexEvents.publish({ kind: "sessionOrganizationChanged", value: null });
+        if (planned.sessions.catalog?.kind !== "observation") {
+          codexEvents.publish({ kind: "sessionOrganizationChanged", value: null });
+        }
         yield* notifications.notifyProjectSessionInvalidation(planned.sessions);
       }
       if (workspaceEvent.inboxChanged) {
@@ -168,7 +170,9 @@ export const live: Layer.Layer<
           affectedViewIds: [],
         });
         yield* notifications.notifyProjectsChanged("update");
-        yield* notifications.notifyProjectSessionInvalidation(allProjectSessionInvalidation());
+        yield* notifications.notifyProjectSessionInvalidation(
+          allProjectSessionInvalidation(input.commitSeq),
+        );
         yield* notifications.notifyExecutionHoldInvalidation({ kind: "all" });
         codexEvents.publish({ kind: "sessionOrganizationChanged", value: null });
         yield* notifications.notifyInboxChanged({ reason: "inbox" });

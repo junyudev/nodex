@@ -19,6 +19,25 @@ const projectChangeType = (kind: ProjectCatalogChangeKind): ProjectsChangeEvent[
   }
 };
 
+// These operations change data or ordering within a lane without changing its membership.
+const rowOperations = new Set([
+  "rename_session",
+  "set_session_fallback_title",
+  "set_session_snooze",
+  "consume_session_snooze",
+  "record_session_activity",
+  "link_session_page",
+  "unlink_session_page",
+  "set_thread_execution_location",
+  "update_thread_metadata",
+  "upsert_thread_metadata",
+]);
+const observationOperations = new Set([
+  "record_session_execution",
+  "report_page_work",
+  "accept_page_work",
+]);
+
 export interface CoreWorkspaceNotificationPlan {
   readonly project?: ProjectsChangeEvent;
   readonly sessions?: ProjectSessionsChangeEvent;
@@ -43,6 +62,18 @@ export function planCoreWorkspaceNotifications(
             sessionIds: event.sessionDetailIds,
           },
           changeType: "update" as const,
+          ...(event.revision !== undefined && {
+            catalog: {
+              kind: observationOperations.has(event.operationKind ?? "")
+                ? ("observation" as const)
+                : rowOperations.has(event.operationKind ?? "")
+                  ? ("rows" as const)
+                  : ("structure" as const),
+              revision: event.revision,
+              pageIds: event.pageIds ?? [],
+              threadIds: event.threadIds,
+            },
+          }),
         }
       : undefined;
   const invalidateStandaloneRoots =
@@ -50,7 +81,10 @@ export function planCoreWorkspaceNotifications(
   return { project, sessions, invalidateStandaloneRoots };
 }
 
-export const allProjectSessionInvalidation = (): ProjectSessionsChangeEvent => ({
+export const allProjectSessionInvalidation = (revision?: number): ProjectSessionsChangeEvent => ({
+  ...(revision !== undefined && {
+    catalog: { kind: "structure", revision, pageIds: [], threadIds: [] },
+  }),
   summaryScopes: [{ kind: "all" }],
   detailInvalidation: { kind: "all" },
   changeType: "update",

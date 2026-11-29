@@ -572,6 +572,7 @@ another site, the page it is embedded in. Nodex never shows them as a system dia
   Returning to the original insertion boundary is a silent no-op that installs no optimistic mutation and sends no command.
   The initiating window keeps a real operation's optimistic placement through command acknowledgement and query-cache installation, releasing it only after the affected canonical lanes have committed the placement in React or a later projection supersedes it.
   Late older projections cannot replace newer installed windows, and a same-revision nonterminal first-page response cannot trim an already loaded window.
+  Live row changes reorder chats within the loaded range while Show more continues from the original keyset boundary. Membership or placement changes refresh the first page of the affected lists and reconcile the changed chats with rows already loaded. An explicit reorder in the initiating window still confirms through its visible depth.
   During the gesture the source stays in its original slot as an inert ghost, sibling rows do not live-shift, and the insertion rail paints from a zero-height boundary without changing list or scroll geometry.
   Releasing the pointer paints the final row position immediately and never replays a source-to-target layout transition.
   Pinned rows sort through the same Session placement and render-aware handoff as every other lane.

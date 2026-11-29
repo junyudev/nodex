@@ -670,6 +670,13 @@ export type ProjectSessionDetailInvalidation =
   | { readonly kind: "all" };
 
 export interface ProjectSessionsChangeEvent {
+  /** Core's commit revision and the catalog surfaces affected by this change. */
+  readonly catalog?: {
+    readonly kind: "rows" | "observation" | "structure";
+    readonly revision: number;
+    readonly pageIds: readonly string[];
+    readonly threadIds: readonly string[];
+  };
   readonly summaryScopes: readonly ProjectSessionInvalidationScope[];
   readonly detailInvalidation: ProjectSessionDetailInvalidation;
   readonly changeType: ProjectSessionChangeType;
@@ -1310,13 +1317,21 @@ export interface IpcApi
     args: [command: SidebarSectionSessionCreateCommandInput];
     result: CoreLocalCommitResult<ProjectSession>;
   };
+  "workspace:tasks:rows": {
+    args: [sessionIds: readonly string[], revision: number];
+    result: import("./types").ProjectSessionCatalogRows;
+  };
   "workspace:tasks:list": {
-    args: [projectId: string | null, input?: ProjectSessionSummaryWindowInput];
+    args: [projectId: string | null, input?: ProjectSessionSummaryWindowInput, revision?: number];
     result: ProjectSessionSummaryWindow;
   };
   /** Several lanes of one scope's chat list, in request order, from one Core snapshot. */
   "workspace:tasks:lanes": {
-    args: [projectId: string | null, lanes: readonly ProjectSessionSummaryWindowInput[]];
+    args: [
+      projectId: string | null,
+      lanes: readonly ProjectSessionSummaryWindowInput[],
+      revision?: number,
+    ];
     result: readonly ProjectSessionSummaryWindow[];
   };
   "project-sessions:side-chats": {

@@ -1805,6 +1805,7 @@ pub(super) fn seal_mutation_with_result(
     let payload = json!({
         "module": MODULE_NAME,
         "operationKind": effects.operation_kind,
+        "pageIds": effects.page_ids,
         "kind": "workspace_changed",
         "projectCatalogChange": effects.project_catalog_change,
         "projectIds": effects.project_ids,

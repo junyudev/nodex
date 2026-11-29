@@ -305,11 +305,14 @@ const readModels = Layer.effectDiscard(
         } satisfies CodexSidebarSnapshot;
       }),
     );
-    yield* ipc.handleQuery("workspace:tasks:list", (_, projectId, input) =>
-      projects.listProjectSessionSummaryWindow(projectId, input),
+    yield* ipc.handleQuery("workspace:tasks:rows", (_, sessionIds, revision) =>
+      projects.readProjectSessionCatalogRows(sessionIds, revision),
     );
-    yield* ipc.handleQuery("workspace:tasks:lanes", (_, projectId, lanes) =>
-      projects.listProjectSessionSummaryLanes(projectId, lanes),
+    yield* ipc.handleQuery("workspace:tasks:list", (_, projectId, input, revision) =>
+      projects.listProjectSessionSummaryWindow(projectId, input, revision),
+    );
+    yield* ipc.handleQuery("workspace:tasks:lanes", (_, projectId, lanes, revision) =>
+      projects.listProjectSessionSummaryLanes(projectId, lanes, revision),
     );
     yield* ipc.handleQuery("inbox:counts", () =>
       core.workspace.read({ kind: "inbox_counts" }, undefined, null).pipe(

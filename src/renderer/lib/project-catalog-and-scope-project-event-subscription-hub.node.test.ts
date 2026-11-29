@@ -234,7 +234,7 @@ describe("project session query cache", () => {
   }
 
   describe("project session query cache", () => {
-    test("continues from the same cursor across revisions and deduplicates chats", () => {
+    test("deduplicates continuation rows and keeps the loaded head's revision", () => {
       const first = projectSessionToSummary(createSession({ id: "first" }));
       const second = projectSessionToSummary(createSession({ id: "second" }));
       const base = {
@@ -252,12 +252,16 @@ describe("project session query cache", () => {
         projectionRevision: 5,
       };
       const appended = appendProjectSessionSummaryWindow(base, "base", next);
-      expect(appended).toEqual({ ...next, items: [first, second] });
+      expect(appended).toMatchObject({
+        items: [first, second],
+        nextCursor: next.nextCursor,
+        totalCount: next.totalCount,
+        projectionRevision: base.projectionRevision,
+      });
       const replaced = { ...base, nextCursor: "elsewhere" };
       expect(appendProjectSessionSummaryWindow(replaced, "base", next)).toBe(replaced);
-      expect(
-        appendProjectSessionSummaryWindow({ ...base, projectionRevision: 6 }, "base", next),
-      ).toEqual({ ...next, items: [first, second], totalCount: 4, projectionRevision: 6 });
+      const newerHead = { ...base, projectionRevision: 6 };
+      expect(appendProjectSessionSummaryWindow(newerHead, "base", next)).toBe(newerHead);
     });
 
     test("refills depth across short pages without giving an older head a newer revision", async () => {

@@ -37,6 +37,7 @@ import {
   loadNextProjectSessionSummaryWindow,
   normalizeProjectSessionSummaryQuery,
   preferNewestProjectSessionSummaryWindow,
+  PROJECT_SESSION_SUMMARY_PAGE_SIZE,
   readProjectSessionSummaryWindowThrough,
 } from "./project-session-summary-window";
 import {
@@ -388,10 +389,19 @@ export function useWorkbenchSessionCollections({
   );
   const refresh = useCallback(
     async (projectId: string | null): Promise<readonly WorkbenchSessionPresentation[]> => {
-      const window = await refreshThrough(projectId, 0);
-      return window.items.map(presentSummary);
+      const key = queryKeys.projectSessions.summaries(projectId, placementScope, order, lifecycle);
+      const head = await listWorkbenchSessions(projectId, {
+        first: PROJECT_SESSION_SUMMARY_PAGE_SIZE,
+        placementScope,
+        order,
+        lifecycle,
+      });
+      const installed = queryClient.setQueryData<ProjectSessionSummaryWindow>(key, (current) =>
+        preferNewestProjectSessionSummaryWindow(current, head),
+      );
+      return (installed ?? head).items.map(presentSummary);
     },
-    [presentSummary, refreshThrough],
+    [lifecycle, order, placementScope, presentSummary, queryClient],
   );
   const retryCollection = useCallback(
     async (projectId: string | null): Promise<void> => {
@@ -777,10 +787,9 @@ export function useWorkbenchSessionCatalog({
     async (session: ProjectSession, title: string): Promise<ProjectSession> => {
       const updated = await workspaceSessionCommands.rename(session.id, { title });
       seedProjectSessionDetail(queryClient, updated);
-      await refresh(updated.projectId);
       return updated;
     },
-    [queryClient, refresh],
+    [queryClient],
   );
   const archive = useCallback(
     async (session: ProjectSession): Promise<readonly WorkbenchSessionPresentation[]> => {
@@ -929,11 +938,12 @@ export function useWorkbenchSessionCatalog({
   const place = useCallback(
     async (sessionId: string, placement: ProjectSessionPlacement): Promise<void> => {
       await workspaceSessionCommands.place(sessionId, placement);
-      await refresh(
+      await refreshThrough(
         known.find((session) => session.domain.id === sessionId)?.domain.projectId ?? null,
+        0,
       );
     },
-    [known, refresh],
+    [known, refreshThrough],
   );
   const findByThreadId = useCallback(
     (threadId: string) =>

@@ -933,6 +933,7 @@ pub(super) fn read_threads(
 }
 
 pub(super) struct ThreadUpsertEffects {
+    structural: bool,
     pub(super) project_ids: Vec<String>,
     pub(super) session_ids: Vec<String>,
     pub(super) session_summary_scopes:
@@ -958,7 +959,11 @@ pub(super) fn upsert_thread(
         store_epoch,
         operation_id,
         request_hash,
-        "upsert_thread",
+        if effects.structural {
+            "upsert_thread"
+        } else {
+            "upsert_thread_metadata"
+        },
         effects.session_summary_scopes,
         effects.project_ids,
         effects.session_ids,
@@ -986,7 +991,11 @@ pub(super) fn update_thread(
         store_epoch,
         operation_id,
         request_hash,
-        "update_thread",
+        if effects.structural {
+            "update_thread"
+        } else {
+            "update_thread_metadata"
+        },
         effects.session_summary_scopes,
         effects.project_ids,
         effects.session_ids,
@@ -1428,6 +1437,9 @@ pub(super) fn upsert_thread_records(
     );
     let session_summary_scopes = project_session_scopes(&project_ids, &session_ids);
     Ok(ThreadUpsertEffects {
+        structural: existing.as_ref().is_none_or(|prior| {
+            prior.parent_thread_id != parent_thread_id || (prior.archived == 1) != archived
+        }),
         project_ids,
         session_ids,
         session_summary_scopes,

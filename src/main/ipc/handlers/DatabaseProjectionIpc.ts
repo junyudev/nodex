@@ -111,13 +111,13 @@ export const live: Layer.Layer<
       window: A,
       projectId?: string,
     ): A => {
-      logDevRuntimeMetric(metric, {
+      logDevRuntimeMetric(metric, () => ({
         ...(projectId ? { projectId } : {}),
         rowCount: window.rows.length,
         hasContinuation: window.nextCursor !== null,
         approxPayloadBytes: approximateJsonPayloadBytes(window),
         durationMs: getDevRuntimeMetricDurationMs(startedAt),
-      });
+      }));
       return window;
     };
 

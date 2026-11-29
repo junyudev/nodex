@@ -1108,6 +1108,7 @@ describe("RemoteSpaceProjection", () => {
         yield* TestClock.adjust("1 second");
         assert.deepEqual(changes, [
           {
+            catalog: { kind: "structure", revision: 9, pageIds: [], threadIds: [] },
             summaryScopes: [{ kind: "project", projectId: "project:host" }],
             detailInvalidation: { kind: "sessions", sessionIds: ["session:host"] },
             changeType: "update",
@@ -1123,6 +1124,7 @@ describe("RemoteSpaceProjection", () => {
         assert.equal(projectRefreshes, 1);
         yield* TestClock.adjust("1 second");
         assert.deepEqual(changes[1], {
+          catalog: { kind: "structure", revision: 9, pageIds: [], threadIds: [] },
           summaryScopes: [{ kind: "all" }],
           detailInvalidation: { kind: "all" },
           changeType: "update",

@@ -21,6 +21,9 @@ export interface CoreAutomationInvalidation {
 }
 
 export interface CoreProjectWorkspaceInvalidation {
+  readonly operationKind?: string;
+  readonly pageIds?: readonly string[];
+  readonly revision?: number;
   readonly projectCatalogChange?: ProjectCatalogChangeKind;
   readonly inboxChanged: boolean;
   readonly projectIds: readonly string[];
@@ -182,6 +185,8 @@ export const projectCoreProjectWorkspaceEvent = (
   const payload = atom.payload;
   if (payload.module !== "project_workspace") return null;
   return {
+    operationKind: payload.event.operation_kind ?? undefined,
+    pageIds: payload.event.page_ids ?? [],
     projectCatalogChange: payload.event.project_catalog_change ?? undefined,
     inboxChanged: payload.event.inbox_changed ?? false,
     projectIds: payload.event.project_ids,
@@ -216,5 +221,10 @@ export const projectCoreApplicationEvent = (
   if (library) return { kind: "library-navigation", value: library };
 
   const projectWorkspace = projectCoreProjectWorkspaceEvent(atom);
-  return projectWorkspace ? { kind: "project-workspace", value: projectWorkspace } : null;
+  return projectWorkspace
+    ? {
+        kind: "project-workspace",
+        value: { ...projectWorkspace, revision: envelope.packet.manifest.identity.commit_seq },
+      }
+    : null;
 };

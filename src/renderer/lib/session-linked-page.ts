@@ -188,6 +188,7 @@ export function createSessionLinkedPageStore(
       entries.set(sessionId, entry);
       entry.listeners.add(listener);
       stopSessions ??= source.subscribeSessions((event) => {
+        if (event.catalog?.kind === "observation") return;
         invalidate(
           event.detailInvalidation.kind === "all"
             ? entries.keys()

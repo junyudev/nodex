@@ -227,7 +227,10 @@ export function useSidebarSectionsCatalog() {
       void queryClient.invalidateQueries({ queryKey: SIDEBAR_SECTIONS_QUERY_KEY });
     };
     const unsubscribeProjects = subscribeProjectChanges(invalidateCatalog);
-    const unsubscribeSessions = subscribeProjectSessionChanges(invalidateCatalog);
+    const unsubscribeSessions = subscribeProjectSessionChanges((event) => {
+      // Execution observations do not affect custom placement or native thread counts.
+      if (event.catalog?.kind !== "observation") invalidateCatalog();
+    });
     return () => {
       unsubscribeProjects();
       unsubscribeSessions();

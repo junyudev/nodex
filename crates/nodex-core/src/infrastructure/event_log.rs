@@ -600,6 +600,8 @@ struct WorkspaceMetadata {
     #[serde(default)]
     operation_kind: Option<String>,
     #[serde(default)]
+    page_ids: Vec<String>,
+    #[serde(default)]
     project_catalog_change: Option<ProjectCatalogChangeKind>,
     #[serde(default)]
     project_catalog_changed: Option<bool>,
@@ -1139,6 +1141,7 @@ fn reconstruct_event(
             validate_strings(&metadata.project_ids, "Project Workspace Project")?;
             validate_strings(&metadata.session_ids, "Project Workspace Session")?;
             validate_strings(&metadata.thread_ids, "Project Workspace Thread")?;
+            validate_strings(&metadata.page_ids, "Project Workspace Page")?;
             let project_catalog_change = metadata.project_catalog_change.or_else(|| {
                 metadata
                     .project_catalog_changed
@@ -1160,6 +1163,8 @@ fn reconstruct_event(
             validate_strings(&session_detail_ids, "Project Workspace Session detail")?;
             CoreModuleEventPayload::ProjectWorkspace(ProjectWorkspaceEvent {
                 kind: ProjectWorkspaceEventKind::WorkspaceChanged,
+                operation_kind: metadata.operation_kind,
+                page_ids: metadata.page_ids,
                 inbox_changed: metadata.inbox_changed,
                 project_catalog_change,
                 project_ids: metadata.project_ids,

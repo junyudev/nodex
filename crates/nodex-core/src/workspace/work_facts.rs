@@ -42,6 +42,7 @@ pub(super) fn apply(
     let mut sessions = Vec::new();
     let mut pages = Vec::new();
     let mut status_receipt = None;
+    let mut catalog_changed = true;
     if !matches!(
         intent,
         ProjectWorkspaceIntent::ReportPageWork { .. }
@@ -227,19 +228,23 @@ pub(super) fn apply(
                 recorded.agent = super::page_chat::session_agent_selection(connection, session_id)?;
             }
             let encoded = encode_observation(&recorded)?;
-            let revision = connection
+            let previous = connection
                 .query_row(
-                    "SELECT revision FROM session_execution_observations WHERE session_id=?1",
+                    "SELECT revision, observed_json FROM session_execution_observations WHERE session_id=?1",
                     [session_id],
-                    |r| r.get::<_, i64>(0),
+                    |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
                 )
-                .optional()?
-                .unwrap_or(0);
+                .optional()?;
+            let revision = previous.as_ref().map_or(0, |(revision, _)| *revision);
+            catalog_changed = match previous {
+                Some((_, json)) => changed_chat_observation(decode(json)?, &recorded),
+                None => true,
+            };
             if revision != *expected_revision {
                 return Err(conflict("Session execution observation revision changed"));
             }
             if let Some(run) = &observation.run_id {
-                connection.execute("INSERT OR IGNORE INTO session_run_members(session_id,run_id,member_id) SELECT ?1,?2,member_id FROM session_requesting_members WHERE session_id=?1 ORDER BY accepted_at DESC,message_id DESC LIMIT 1",params![session_id,run])?;
+                catalog_changed |= connection.execute("INSERT OR IGNORE INTO session_run_members(session_id,run_id,member_id) SELECT ?1,?2,member_id FROM session_requesting_members WHERE session_id=?1 ORDER BY accepted_at DESC,message_id DESC LIMIT 1",params![session_id,run])? != 0;
             }
             connection.execute("INSERT INTO session_execution_observations(session_id,revision,observed_json,observed_at) VALUES(?1,1,?2,?3) ON CONFLICT(session_id) DO UPDATE SET revision=revision+1,observed_json=excluded.observed_json,observed_at=excluded.observed_at",params![session_id,encoded,now])?;
             pages.extend(
@@ -254,16 +259,31 @@ pub(super) fn apply(
                 if changed.is_empty() {
                     continue;
                 }
+                catalog_changed = true;
                 pages.extend(changed);
                 captures.push((Some(scoped.scope.key()), &scoped.observation));
             }
             status_receipt = supersede_ready_reports(
                 connection, library, context, operation, session_id, &captures, &now,
             )?;
+            catalog_changed |= status_receipt.is_some();
             sessions.push(session_id.clone());
         }
         _ => return Err(invalid("Not a work facts command")),
     }
+    let session_detail_ids = if catalog_changed {
+        sessions.clone()
+    } else {
+        vec![]
+    };
+    let session_summary_scopes = session_detail_ids
+        .iter()
+        .map(|id| {
+            require_session(connection, library, id).map(|authority| {
+                super::mutation::project_session_scope(authority.project_id.as_deref())
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let mut effects = WorkspaceMutationEffects {
         operation_kind: match intent {
             ProjectWorkspaceIntent::AcceptPageWork { .. } => "accept_page_work",
@@ -275,8 +295,8 @@ pub(super) fn apply(
         project_ids: vec![],
         session_ids: sessions.clone(),
         thread_ids: vec![],
-        session_summary_scopes: vec![ProjectSessionInvalidationScope::All],
-        session_detail_ids: sessions,
+        session_summary_scopes,
+        session_detail_ids,
         block_ids: pages.clone(),
         document_ids: vec![],
         database_ids: vec![],
@@ -320,6 +340,26 @@ fn validate_observation(observation: &SessionExecutionObservation) -> Result<(),
         crate::library::validate_agent_selection(agent)?;
     }
     Ok(())
+}
+
+/// Keep durable stall-clock progress without waking chat catalogs. A partial
+/// reply is only shown in the Inbox after the Run comes back to its Member.
+fn changed_chat_observation(
+    mut previous: SessionExecutionObservation,
+    next: &SessionExecutionObservation,
+) -> bool {
+    previous
+        .progress_fingerprint
+        .clone_from(&next.progress_fingerprint);
+    previous.progress_since = next.progress_since;
+    if previous.state == SessionExecutionState::Working
+        && next.state == SessionExecutionState::Working
+    {
+        previous
+            .last_reply_excerpt
+            .clone_from(&next.last_reply_excerpt);
+    }
+    &previous != next
 }
 
 fn encode_observation(observation: &SessionExecutionObservation) -> Result<String, StoreError> {

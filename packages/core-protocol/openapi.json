@@ -43665,6 +43665,28 @@
               },
               {
                 "type": "object",
+                "description": "The current catalog projection and related surfaces of up to 64 named chats.",
+                "required": [
+                  "session_ids",
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "task_rows"
+                    ]
+                  },
+                  "session_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
                 "required": [
                   "window",
                   "kind"
@@ -47954,6 +47976,18 @@
           },
           "kind": {
             "$ref": "#/components/schemas/ProjectWorkspaceEventKind"
+          },
+          "operation_kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "page_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "project_catalog_change": {
             "oneOf": [
@@ -55390,12 +55424,62 @@
           "builtin"
         ]
       },
+      "ProjectWorkspaceTaskRow": {
+        "type": "object",
+        "description": "One bounded point read. Rows hidden from the catalog can still update related chat lists.",
+        "required": [
+          "task",
+          "listed",
+          "builtin",
+          "page_ids",
+          "has_more_pages"
+        ],
+        "properties": {
+          "builtin": {
+            "type": "boolean"
+          },
+          "has_more_pages": {
+            "type": "boolean"
+          },
+          "listed": {
+            "type": "boolean"
+          },
+          "page_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "side_chat_source_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "side_chat_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task": {
+            "$ref": "#/components/schemas/ProjectWorkspaceTaskSummary"
+          }
+        }
+      },
       "ProjectWorkspaceTaskSummary": {
         "type": "object",
         "required": [
           "session"
         ],
         "properties": {
+          "manual_rank": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
           "session": {
             "$ref": "#/components/schemas/ProjectWorkspaceSessionSummary"
           },
@@ -64062,6 +64146,32 @@
                           },
                           "sessions": {
                             "$ref": "#/components/schemas/CollectionWindow_ProjectWorkspaceSessionListingItem"
+                          }
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "rows",
+                          "projection_revision",
+                          "kind"
+                        ],
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "task_rows"
+                            ]
+                          },
+                          "projection_revision": {
+                            "type": "integer",
+                            "format": "int64"
+                          },
+                          "rows": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/ProjectWorkspaceTaskRow"
+                            }
                           }
                         }
                       },

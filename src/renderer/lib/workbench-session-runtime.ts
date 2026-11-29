@@ -6,6 +6,7 @@ import type {
   ProjectSessionSummaryWindow,
   ProjectSessionSummaryWindowInput,
 } from "../../shared/types";
+import { retainProjectSessionContinuation } from "./project-session-summary-window";
 import { defineRendererCommand, invokePlainCommand, invokeRendererQuery } from "./renderer-command";
 
 const ensureThreadSessionCommand = defineRendererCommand({
@@ -28,7 +29,9 @@ export function listWorkbenchSessions(
   projectId: string | null,
   input?: ProjectSessionSummaryWindowInput,
 ): Promise<ProjectSessionSummaryWindow> {
-  return invokeRendererQuery("workspace:tasks:list", projectId, input);
+  return invokeRendererQuery("workspace:tasks:list", projectId, input).then((window) =>
+    retainProjectSessionContinuation(window, input?.order),
+  );
 }
 
 export function ensureWorkbenchThreadSession(threadId: string): Promise<ProjectSession | null> {

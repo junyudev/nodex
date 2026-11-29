@@ -6,7 +6,7 @@ import type {
 } from "@/components/board/page-stage/types";
 import { unlinkPageChat } from "./page-chat-runtime";
 import { pageChatWindowQueryOptions } from "./query-options";
-import { queryKeys } from "./query-keys";
+import { invalidatePageChatScope } from "./project-session-query-cache";
 
 /** The window-wide Chat commands every Page Stage offers in its Linked chats Property. */
 export interface PageChatCommands {
@@ -40,7 +40,7 @@ export function usePageLinkedChats(pageId: string, { enabled }: { readonly enabl
     relatedChatsLoadingMore: query.isFetchingNextPage,
     onRemoveRelatedChat: async (sessionId: string): Promise<void> => {
       await unlinkPageChat(sessionId, { pageId });
-      await queryClient.invalidateQueries({ queryKey: queryKeys.pageChats.all() });
+      await invalidatePageChatScope(queryClient, pageId);
     },
     onRetryRelatedChats: async (): Promise<void> => {
       await query.refetch();

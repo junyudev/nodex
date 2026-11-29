@@ -151,6 +151,8 @@ fn inbox_messages_changed(library_id: &str) -> DeliveryAtomDraft {
             library_id: library_id.to_owned(),
             event: ProjectWorkspaceEvent {
                 kind: ProjectWorkspaceEventKind::WorkspaceChanged,
+                operation_kind: None,
+                page_ids: Vec::new(),
                 inbox_changed: true,
                 project_catalog_change: None,
                 project_ids: Vec::new(),
@@ -923,6 +925,8 @@ pub(crate) fn execution_holds_changed(
             library_id: library_id.to_owned(),
             event: ProjectWorkspaceEvent {
                 kind: ProjectWorkspaceEventKind::WorkspaceChanged,
+                operation_kind: None,
+                page_ids: Vec::new(),
                 inbox_changed: false,
                 project_catalog_change: None,
                 project_ids: project_id.into_iter().collect(),
@@ -955,6 +959,8 @@ fn compile_workspace(
                 library_id: library_id.to_owned(),
                 event: ProjectWorkspaceEvent {
                     kind: event.kind,
+                    operation_kind: None,
+                    page_ids: Vec::new(),
                     inbox_changed: false,
                     project_catalog_change: event.project_catalog_change,
                     project_ids: vec![project_id.clone()],
@@ -984,6 +990,8 @@ fn compile_workspace(
                 library_id: library_id.to_owned(),
                 event: ProjectWorkspaceEvent {
                     kind: event.kind,
+                    operation_kind: event.operation_kind,
+                    page_ids: event.page_ids,
                     inbox_changed: event.inbox_changed,
                     project_catalog_change: None,
                     project_ids: physical_project_id.map(str::to_owned).into_iter().collect(),

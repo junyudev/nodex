@@ -340,6 +340,7 @@ type QueryEndpointPolicy =
   | "workspace-path-states"
   | "workspace:tasks:lanes"
   | "workspace:tasks:list"
+  | "workspace:tasks:rows"
   | "worktrees:environments:config:read"
   | "worktrees:environments:configs:list"
   | "worktrees:environments:configs:list-for-workspace"

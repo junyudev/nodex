@@ -240,6 +240,10 @@ pub enum ProjectWorkspaceRead {
         session_ids: Option<Vec<String>>,
         window: CollectionWindowRequest,
     },
+    /// The current catalog projection and related surfaces of up to 64 named chats.
+    TaskRows {
+        session_ids: Vec<String>,
+    },
     TaskWindow {
         project_id: Option<String>,
         /// Every Project's chats and every chat outside a Project, instead of one scope's.
@@ -606,6 +610,10 @@ pub enum ProjectWorkspaceReadValue {
     SessionWindow {
         sessions: CollectionWindow<ProjectWorkspaceSessionListingItem>,
         search_revision: i64,
+    },
+    TaskRows {
+        rows: Vec<ProjectWorkspaceTaskRow>,
+        projection_revision: i64,
     },
     TaskWindow {
         tasks: ProjectWorkspaceTaskWindow,
@@ -2058,8 +2066,21 @@ pub struct ProjectWorkspaceAgentRuntimeExecutionCleanup {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 pub struct ProjectWorkspaceTaskSummary {
+    pub manual_rank: Option<i64>,
     pub session: ProjectWorkspaceSessionSummary,
     pub thread: Option<ProjectWorkspaceTaskThreadSummary>,
+}
+
+/// One bounded point read. Rows hidden from the catalog can still update related chat lists.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+pub struct ProjectWorkspaceTaskRow {
+    pub task: ProjectWorkspaceTaskSummary,
+    pub listed: bool,
+    pub builtin: bool,
+    pub side_chat_source_id: Option<String>,
+    pub side_chat_title: Option<String>,
+    pub page_ids: Vec<String>,
+    pub has_more_pages: bool,
 }
 
 /// Profile-wide Session discovery metadata; conversation history uses the same Profile identity.
@@ -3094,6 +3115,10 @@ pub struct ProjectWorkspaceReceipt {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 pub struct ProjectWorkspaceEvent {
     pub kind: ProjectWorkspaceEventKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub page_ids: Vec<String>,
     /// The committed mutation changed Inbox entries or dispatch proposals.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub inbox_changed: bool,
