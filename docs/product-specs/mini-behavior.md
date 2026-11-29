@@ -106,8 +106,9 @@ notifications follow their usual rules.
   returns Mini to its resting visibility. A native picker keeps Mini focused
   when the picker closes. On macOS, clicking Mini never activates Nodex or
   brings a Workbench window forward; Mini takes the keyboard without activating
-  Nodex and gives it back to the other app when released, and it stays on
-  screen when Nodex is hidden. Global Dictation can use a focused Mini composer.
+  Nodex and gives it back to the other app when released, staying where it is
+  on screen, and it stays on screen when Nodex is hidden. Global Dictation can
+  use a focused Mini composer.
 - The Profile keeps whether Mini is shown (off by default) and how a shown Mini
   rests: **Always** (the default) keeps it on screen, **When active** follows
   the activity reported by the panel. A hidden Mini is on screen only while

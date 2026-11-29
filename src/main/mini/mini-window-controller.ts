@@ -542,9 +542,21 @@ export class MiniWindowController {
         this.#place(window);
         this.pointer(false);
       }
-      // Ordering out a key window returns the keyboard to the previously active app.
-      if (kind === "resting") this.#orderOut(window);
+      // Only a Mini that still holds the keyboard has it to give back: after a click elsewhere the
+      // other app already has it. Elsewhere than macOS, ordering Mini out returns it, and Mini is
+      // shown again below.
+      const handBack = kind === "resting" && window.isFocused();
+      if (handBack && !this.options.native) this.#orderOut(window);
       window.setFocusable(kind === "focused");
+      // macOS takes the keyboard back while Mini stays on screen, so it folds away where it is.
+      // Mini can no longer take the keyboard by then, so it is not handed straight back to it.
+      if (
+        handBack &&
+        this.options.native &&
+        !this.options.native.releaseMiniPanelKey(window.getNativeWindowHandle())
+      ) {
+        this.#orderOut(window);
+      }
       // Electron changes Windows taskbar admission with focusability.
       if (!this.options.native) window.setSkipTaskbar(true);
       if (!window.isVisible()) window.showInactive();
