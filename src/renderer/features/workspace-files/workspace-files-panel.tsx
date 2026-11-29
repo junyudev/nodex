@@ -1,5 +1,5 @@
 import { getIntl, useIntl } from "@/lib/i18n";
-import type { PluginAppBinding } from "../../../shared/agent-plugins/app-entrypoints";
+import type { PluginAppBinding } from "../../../shared/agent-plugins/app-binding";
 import { WorkspaceFilePluginActions } from "./workspace-file-plugin-actions";
 import { localProjectSourceRoots } from "../../../shared/project-sources";
 import { useFileSearch } from "@/lib/use-file-search";

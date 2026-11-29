@@ -5,8 +5,8 @@ import { pluginAppCatalogOptions } from "@/lib/plugin-app-adapter";
 import {
   pluginAppFileName,
   selectPluginAppEntries,
-  type PluginAppBinding,
 } from "../../../shared/agent-plugins/app-entrypoints";
+import type { PluginAppBinding } from "../../../shared/agent-plugins/app-binding";
 
 export function WorkspaceFilePluginActions({
   projectId,

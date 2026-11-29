@@ -73,4 +73,34 @@ describe("accent color preferences", () => {
     expect(updated.light).toEqual({ kind: "preset", name: "blue" });
     expect(updated.dark).toEqual({ kind: "preset", name: "pink" });
   });
+  test("resolves Mod accents from the current theme and falls back when the reference is missing", () => {
+    const choice = { kind: "mod", pluginId: "field@nodex-mods", themeId: "forest" } as const;
+    const preferences = decodeAccentColorPreferences({ light: choice, dark: choice });
+    expect(preferences).toEqual({ light: choice, dark: choice });
+
+    const theme = {
+      id: "forest",
+      title: "Forest",
+      pluginId: choice.pluginId,
+      pluginName: "Field",
+      accent: { light: "#334422", dark: "#c4d091" },
+    };
+    expect(resolveAccentColorPreference(preferences, "light", [theme])).toEqual({
+      kind: "custom",
+      color: "#334422",
+    });
+    expect(resolveAccentColorPreference(preferences, "dark", [theme])).toEqual({
+      kind: "custom",
+      color: "#c4d091",
+    });
+    expect(
+      resolveAccentColorPreference(preferences, "dark", [
+        { ...theme, accent: { light: "#345678" } },
+      ]),
+    ).toEqual({ kind: "custom", color: "#345678" });
+    expect(resolveAccentColorPreference(preferences, "light", [])).toEqual({
+      kind: "preset",
+      name: "default",
+    });
+  });
 });

@@ -956,10 +956,7 @@ export interface WorkbenchProjectionTabConfigByKind {
   browser: WorkbenchProjectionBrowserTabConfig;
   review: WorkbenchReviewConfig;
   files: WorkbenchProjectionFilesTabConfig;
-  plugin_app: Exclude<
-    import("./agent-plugins/app-entrypoints").PluginAppBinding,
-    { kind: "global" }
-  >;
+  plugin_app: Exclude<import("./agent-plugins/app-binding").PluginAppBinding, { kind: "global" }>;
   image_editor: WorkbenchImageEditorSurfaceConfig;
   side_chat: WorkbenchSideChatSurfaceConfig;
   agents: AgentsMapScope;

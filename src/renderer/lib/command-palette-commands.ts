@@ -1,3 +1,4 @@
+import type { ModCommandEntry } from "../../shared/agent-plugins/ipc";
 import { getIntl, type IntlShape, type MessageDescriptor } from "@/lib/i18n";
 import { isRemoteSpace } from "./renderer-space";
 import type { CommandKeymapState } from "../../shared/command-keybindings";
@@ -23,6 +24,24 @@ import type { CommandPaletteCommand, CommandPaletteCommandGroup } from "./comman
 import type { ChatSnoozePresetId } from "./chat-snooze";
 import type { WorkbenchPanelActionKind } from "./workbench-panel-capabilities";
 import { formatToggleFullViewShortcutLabel } from "./workbench-command-shortcuts";
+
+export const modCommandPaletteId = ({ pluginId, id }: ModCommandEntry) =>
+  `mod:${JSON.stringify([pluginId, id])}`;
+
+export function buildModPaletteCommands(
+  commands: readonly ModCommandEntry[],
+): CommandPaletteCommand[] {
+  return commands.map((command) => ({
+    kind: "command",
+    id: modCommandPaletteId(command),
+    title: `${command.title} · ${command.pluginName}`,
+    subtitle: "",
+    keywords: ["mod", command.pluginName],
+    group: "Mods",
+    priority: 100,
+    ...(command.logoUrl ? { iconUrl: command.logoUrl } : {}),
+  }));
+}
 
 export const OPEN_DB_VIEW_TAB_COMMAND_ID = "openDbViewTab";
 

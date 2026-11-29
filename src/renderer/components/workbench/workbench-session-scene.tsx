@@ -1,5 +1,5 @@
 import { WorkbenchThreadAppMenu } from "./workbench-thread-app-menu";
-import type { PluginAppBinding } from "../../../shared/agent-plugins/app-entrypoints";
+import type { PluginAppBinding } from "../../../shared/agent-plugins/app-binding";
 import {
   type ComponentProps,
   type PointerEvent as ReactPointerEvent,

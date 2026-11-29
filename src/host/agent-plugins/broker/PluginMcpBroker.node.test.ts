@@ -23,6 +23,7 @@ import * as Logger from "effect/Logger";
 import * as TestClock from "effect/testing/TestClock";
 import { it } from "@effect/vitest";
 import { afterEach, expect, vi } from "vitest";
+import { modManifest } from "../../../shared/mods/manifest";
 import type { PluginMcpFailureCode } from "../../../shared/agent-plugins/mcp-lease";
 import {
   makePluginMcpBroker,
@@ -162,6 +163,43 @@ function expectFailure<A, E extends { code: PluginMcpFailureCode }>(
     Effect.tap((failure) => Effect.sync(() => expect(failure.code).toBe(code))),
   );
 }
+
+it.live("keeps Mod command tools off Agent leases while interface leases can invoke them", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fixture = yield* httpFixture;
+      const installation = httpInstallation(fixture.url);
+      const mod = modManifest.parse({
+        version: 1,
+        commands: [{ id: "inspect", title: "Inspect", server: scope.serverKey, tool: "inspect" }],
+      });
+      const broker = yield* make({ resolveMod: () => Effect.succeed(mod) });
+      const agent = yield* broker.openLease(scope, installation, { approval: allow });
+      const client = yield* attach(agent);
+      expect(
+        (yield* Effect.promise(() => client.listTools())).tools.map(({ name }) => name),
+      ).toEqual(["hang"]);
+      yield* Effect.promise(() =>
+        expect(client.callTool({ name: "inspect" })).rejects.toThrow(/unknown_tool/),
+      );
+      expect(fixture.calls).toEqual([]);
+
+      const hostScope = {
+        ...scope,
+        principal: { kind: "interface-view", id: "mod-command" },
+      } as const;
+      const host = yield* broker.openLease(hostScope, installation, { approval: allow });
+      expect((yield* broker.listTools(hostScope, host)).map(({ name }) => name)).toEqual([
+        "inspect",
+        "hang",
+      ]);
+      expect(yield* broker.callTool(hostScope, host, "inspect")).toMatchObject({
+        content: [{ type: "text", text: "from HTTP" }],
+      });
+      expect(fixture.calls).toEqual(["inspect"]);
+    }),
+  ),
+);
 
 it.live(
   "starts stdio lazily, confines the launch environment and kills the child at Scope shutdown",

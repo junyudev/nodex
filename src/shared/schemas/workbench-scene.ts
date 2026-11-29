@@ -1,5 +1,5 @@
 import { gitHubThreadSurfaceConfigSchema, gitHubThreadSurfaceStateSchema } from "../github-thread";
-import type { PluginAppBinding } from "../agent-plugins/app-entrypoints";
+import type { PluginAppBinding } from "../agent-plugins/app-binding";
 
 import { WorkbenchSkillSurfaceConfigSchema } from "./workbench-skill";
 import { z } from "zod";
@@ -282,13 +282,21 @@ export const WorkbenchThreadPluginAppBindingSchema = z.strictObject({
   projectId: z.string().min(1).max(512).nullable(),
   sessionId: z.string().min(1).max(512),
 }) satisfies z.ZodType<Extract<PluginAppBinding, { kind: "thread" }>>;
+export const WorkbenchPagePluginAppBindingSchema = z.strictObject({
+  ...pluginAppBindingFields,
+  kind: z.literal("page"),
+  projectId: z.string().min(1).max(512).nullable(),
+  pageId: z.string().min(1).max(512),
+}) satisfies z.ZodType<Extract<PluginAppBinding, { kind: "page" }>>;
 export const WorkbenchPanelPluginAppBindingSchema = z.discriminatedUnion("kind", [
   WorkbenchFilePluginAppBindingSchema,
   WorkbenchThreadPluginAppBindingSchema,
+  WorkbenchPagePluginAppBindingSchema,
 ]);
 export const WorkbenchPluginAppBindingSchema = z.discriminatedUnion("kind", [
   WorkbenchGlobalPluginAppBindingSchema,
   WorkbenchThreadPluginAppBindingSchema,
+  WorkbenchPagePluginAppBindingSchema,
   WorkbenchFilePluginAppBindingSchema,
 ]);
 
@@ -797,6 +805,7 @@ function isRawScenePanelSurfaceAllowed(ownerKind: unknown, surface: unknown): bo
   const config = record.config;
   if (!config || typeof config !== "object" || Array.isArray(config)) return false;
   const configRecord = config as Record<string, unknown>;
+  if (record.kind === "plugin_app") return configRecord.kind === "page";
   if (record.kind === "files")
     return (
       configRecord.projectId === null && Boolean(configRecord.path || configRecord.workspaceRoot)

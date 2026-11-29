@@ -85,6 +85,7 @@ const COMMAND_GROUP_TITLES = defineMessages({
     defaultMessage: "Color themes",
   },
   Skills: { id: "lib.commandPaletteSections.group.skills", defaultMessage: "Skills" },
+  Mods: { id: "lib.commandPaletteSections.group.mods", defaultMessage: "Mods" },
   App: { id: "lib.commandPaletteSections.group.app", defaultMessage: "App" },
 }) satisfies Record<CommandPaletteCommandGroup, MessageDescriptor>;
 

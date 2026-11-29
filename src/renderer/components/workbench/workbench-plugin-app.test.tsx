@@ -1,8 +1,9 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
-import { expect, test, vi } from "vite-plus/test";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 import { WorkbenchAppRail } from "./workbench-app-rail";
 import { WorkspaceFilePluginActions } from "@/features/workspace-files/workspace-file-plugin-actions";
 import { PluginAppView } from "@/features/plugins/view/plugin-app-view";
+import { usePluginAppCatalogChanges } from "@/lib/plugin-app-adapter";
 import { renderWithQuery } from "../../test/query";
 import { derivePluginAppEntrypoints } from "../../../shared/agent-plugins/app-entrypoints";
 
@@ -30,6 +31,8 @@ vi.mock("@/lib/renderer-command", async (importOriginal) => ({
   }),
 }));
 
+afterEach(() => vi.unstubAllGlobals());
+
 const pluginId = "workbench-field-notes@nodex-local";
 const catalog = derivePluginAppEntrypoints("notes", [
   {
@@ -48,19 +51,23 @@ test("only the current Project's enabled global app appears in the rail", async 
   list.mockImplementation(async (projectId) => (projectId === "field" ? catalog : []));
   const onOpenPluginApp = vi.fn();
   const noop = () => {};
-  const rail = (projectId: string) => (
-    <WorkbenchAppRail
-      pluginProjectId={projectId}
-      destination="home"
-      onOpenPluginApp={onOpenPluginApp}
-      onHome={noop}
-      onSpace={noop}
-      onAutomations={noop}
-      onInsights={noop}
-      onPlugins={noop}
-    />
-  );
-  const view = renderWithQuery(rail("field"));
+  const Rail = ({ projectId }: { projectId: string }) => {
+    usePluginAppCatalogChanges();
+    return (
+      <WorkbenchAppRail
+        pluginProjectId={projectId}
+        destination="home"
+        onOpenPluginApp={onOpenPluginApp}
+        onHome={noop}
+        onSpace={noop}
+        onAutomations={noop}
+        onInsights={noop}
+        onPlugins={noop}
+      />
+    );
+  };
+  vi.stubGlobal("api", { on: () => () => {} });
+  const view = renderWithQuery(<Rail projectId="field" />);
   const button = await screen.findByRole("button", { name: "Field Notes" });
   await act(async () => {
     fireEvent.click(button);
@@ -76,12 +83,12 @@ test("only the current Project's enabled global app appears in the rail", async 
     "Field Notes",
   );
   await act(async () => {
-    view.rerender(rail("other"));
+    view.rerender(<Rail projectId="other" />);
   });
   expect(screen.queryByRole("button", { name: "Field Notes" })).toBeNull();
   expect(list).toHaveBeenCalledWith("other");
   await act(async () => {
-    view.rerender(rail("field"));
+    view.rerender(<Rail projectId="field" />);
   });
   await screen.findByRole("button", { name: "Field Notes" });
   list.mockResolvedValue([]);
@@ -127,7 +134,7 @@ test.each(["global", "thread", "file"] as const)(
       ok: false,
       error: {
         code: "app_unavailable",
-        message: "This plugin app is unavailable for this Project.",
+        message: "This Mod app is unavailable for this Project.",
       },
     });
     const entry = {
@@ -160,7 +167,7 @@ test.each(["global", "thread", "file"] as const)(
       />,
     );
     await screen.findByText("This app is no longer available here.");
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Open in Plugins" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Open in Mods" })));
     expect(onOpenPlugins).toHaveBeenCalledWith(
       expect.stringContaining(encodeURIComponent(pluginId)),
     );

@@ -14,10 +14,11 @@ export function usePageExecutionContext(
 ) {
   const location = useResourceLocation({ kind: "page", pageId });
   const resolvedLocation = location.data?.status === "available" ? location.data : null;
+  const pageHomeProjectId = resourceLocationProjectId(resolvedLocation?.segments ?? []);
   const context = resolvePageExecutionContext({
     sceneProjectId,
     destination: destination ?? undefined,
-    pageHomeProjectId: resourceLocationProjectId(resolvedLocation?.segments ?? []),
+    pageHomeProjectId,
   });
   const project = projects.find((item) => item.id === context.executionProjectId);
   const workspaceProject = projects.find((item) => item.id === context.workspaceProjectId);
@@ -28,6 +29,8 @@ export function usePageExecutionContext(
   const workspaceRoot = projectWorkspaceRootOrNull(workspaceProject ?? workspaceProjectDetail.data);
   return {
     ...context,
+    locationAvailable: resolvedLocation !== null,
+    pageHomeProjectId,
     projectName: project?.name ?? null,
     // Until Location resolves, a foreign Page's relative path has no known base.
     workspaceRoot: resolvedLocation ? workspaceRoot : null,
