@@ -1,8 +1,12 @@
 import { lstatSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { BROWSER_RUNTIME_RELEASE_TAG } from "../../src/shared/release-download";
 import { materializeBrowserRuntime } from "../materialize-browser-runtime";
-import { readBrowserRuntimeReleaseLock } from "../browser-runtime-release-lock";
+import {
+  browserRuntimeReleaseForTarget,
+  readBrowserRuntimeReleaseLock,
+} from "../browser-runtime-release-lock";
 import {
   publishRuntimeArchive,
   runtimeDraftArguments,
@@ -23,7 +27,7 @@ function browserRuntimePublication(options: {
   readonly repo: string;
   readonly tag: string;
 }): RuntimePublication {
-  if (!/^browser-runtime-v\d+(?:\.\d+)+$/.test(options.tag)) {
+  if (!BROWSER_RUNTIME_RELEASE_TAG.test(options.tag)) {
     throw new Error("Browser runtime tag must use browser-runtime-v<version>.");
   }
   const arm64Path = resolve(options.arm64Path);
@@ -74,6 +78,12 @@ export async function verifyBrowserRuntimePublishInput(
   try {
     for (const archive of localBrowserRuntimeArchives(options)) {
       const asset = lock.assets[archive.target];
+      const release = browserRuntimeReleaseForTarget(lock, archive.target);
+      if (release.repository !== options.repo || release.tag !== options.tag) {
+        if (archive.path)
+          throw new Error(`Desktop Tool asset ${archive.target} belongs to ${release.tag}.`);
+        continue;
+      }
       if (!archive.path) {
         if (asset?.url) throw new Error(`Missing local Browser runtime asset ${asset.assetName}.`);
         continue;

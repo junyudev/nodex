@@ -1,9 +1,15 @@
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { publishRuntimeArchive } from "./runtime-publication";
+import {
+  backfillRuntimeMirrors,
+  planLockedRuntimeMirrors,
+  planRuntimeMirrors,
+} from "./runtime-mirror";
+import { sha256Bytes } from "./r2";
 import { assertWorkspaceRuntimePublicationTarget } from "./workspace-runtime";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { writeBrowserRuntimeFixture } from "../../src/main/codex/browser-runtime-test-fixture";
 import { archiveBrowserRuntime } from "../archive-browser-runtime";
 import {
@@ -40,6 +46,7 @@ function githubFixture({
   assets = [] as (typeof asset)[],
   exists = false,
   latestAfter = "v0.5.10",
+  immutable = true,
 } = {}) {
   const release = { assets, draft: true, prerelease: false, tag_name: target.tag };
   let existsRemotely = exists;
@@ -47,6 +54,8 @@ function githubFixture({
     if (args[0] === "api") {
       if (args[1]?.endsWith("latest"))
         return JSON.stringify({ tag_name: release.draft ? "v0.5.10" : latestAfter });
+      if (args[1]?.includes("/releases/tags/"))
+        return JSON.stringify({ immutable: immutable && !release.draft });
       return JSON.stringify([existsRemotely ? [release] : []]);
     }
     if (args[1] === "create") existsRemotely = true;
@@ -58,7 +67,7 @@ function githubFixture({
 
 test("creates a draft, uploads only missing assets and verifies stable Latest after publication", async () => {
   const github = githubFixture();
-  await publishRuntimeArchive(target, expected, paths, github);
+  await publishRuntimeArchive(target, expected, paths, { github });
   const mutations = github.mock.calls.map(([args]) => args).filter(([verb]) => verb === "release");
   expect(mutations.map((args) => args[1])).toEqual(["create", "upload", "edit"]);
   expect(mutations[0]).toEqual(
@@ -72,7 +81,7 @@ test("creates a draft, uploads only missing assets and verifies stable Latest af
 
 test("resumes an exact draft without replacing its asset and rejects a changed Latest", async () => {
   const github = githubFixture({ assets: [asset], exists: true, latestAfter: target.tag });
-  await expect(publishRuntimeArchive(target, expected, paths, github)).rejects.toThrow(
+  await expect(publishRuntimeArchive(target, expected, paths, { github })).rejects.toThrow(
     /changed.*Latest/,
   );
   expect(github.mock.calls.map(([args]) => args[1])).not.toContain("upload");
@@ -80,7 +89,7 @@ test("resumes an exact draft without replacing its asset and rejects a changed L
 
 test("rejects conflicting assets before mutating a release", async () => {
   const github = githubFixture({ assets: [{ ...asset, size: 21 }], exists: true });
-  await expect(publishRuntimeArchive(target, expected, paths, github)).rejects.toThrow(
+  await expect(publishRuntimeArchive(target, expected, paths, { github })).rejects.toThrow(
     "does not match its lock",
   );
   expect(github.mock.calls.every(([args]) => args[0] === "api")).toBe(true);
@@ -101,6 +110,137 @@ test("requires a remote annotated tag at the chosen commit and immutable release
   expect(() =>
     assertWorkspaceRuntimePublicationTarget(target.repo, target.tag, commit, github),
   ).toThrow("immutable releases");
+});
+
+describe("Nodex runtime mirrors", () => {
+  const official = { ...target, repo: "junyudev/nodex" };
+  const key = `runtimes/${official.tag}/${asset.name}`;
+  const publicUrl = `https://dl.nodex.jyu.app/${key}`;
+
+  test("mirrors the local archive only after GitHub verifies the release", async () => {
+    const github = githubFixture();
+    const putImmutableFile = vi.fn(async () => {
+      expect(github.mock.calls.at(-1)?.[0]).toEqual([
+        "api",
+        `repos/${official.repo}/releases/tags/${official.tag}`,
+      ]);
+      return "uploaded" as const;
+    });
+    const fetchRequest = vi.fn<typeof fetch>(
+      async () => new Response(null, { headers: { "content-length": String(asset.size) } }),
+    );
+    await publishRuntimeArchive(official, expected, paths, {
+      github,
+      bucket: { putImmutableFile },
+      fetchRequest,
+    });
+    expect(putImmutableFile).toHaveBeenCalledExactlyOnceWith(key, paths.get(asset.name), {
+      bytes: asset.size,
+      sha256: expected.get(asset.name)?.sha256,
+      contentType: "application/gzip",
+    });
+    expect(fetchRequest).toHaveBeenCalledExactlyOnceWith(
+      publicUrl,
+      expect.objectContaining({ method: "HEAD" }),
+    );
+  });
+
+  test("does not mirror a GitHub release that failed its immutability check", async () => {
+    const github = githubFixture({ immutable: false });
+    const putImmutableFile = vi.fn(async () => "uploaded" as const);
+    await expect(
+      publishRuntimeArchive(official, expected, paths, {
+        github,
+        bucket: { putImmutableFile },
+      }),
+    ).rejects.toThrow("as immutable");
+    expect(putImmutableFile).not.toHaveBeenCalled();
+  });
+
+  test("plans backfill from the canonical pins in both locks", () => {
+    const assets = planLockedRuntimeMirrors(resolve(import.meta.dirname, "../.."));
+    expect(assets.some(({ key }) => key.startsWith("runtimes/browser-runtime-v"))).toBe(true);
+    expect(assets.some(({ key }) => key.startsWith("runtimes/workspace-runtime-v"))).toBe(true);
+    for (const entry of assets) {
+      expect(entry.githubUrl).toBe(
+        `https://github.com/junyudev/nodex/releases/download/${entry.key.slice("runtimes/".length)}`,
+      );
+    }
+  });
+
+  test("backfill uses the locked asset's own tag and skips unpublished candidates", () => {
+    const assetName = "fixture-win32-x64.tar.gz";
+    const tag = "browser-runtime-v26.1117.41037.2";
+    const pin = {
+      assetName,
+      archiveSize: 20,
+      archiveSha256: "a".repeat(64),
+      url: `https://github.com/junyudev/nodex/releases/download/${tag}/${assetName}`,
+    };
+    expect(planRuntimeMirrors([null, { ...pin, url: null }, pin]).map(({ key }) => key)).toEqual([
+      `runtimes/${tag}/${assetName}`,
+    ]);
+  });
+
+  test("backfill verifies GitHub bytes before uploading and publicly checks skipped objects", async () => {
+    const body = new TextEncoder().encode("locked runtime");
+    const githubUrl = `https://github.com/${official.repo}/releases/download/${official.tag}/${asset.name}`;
+    const assets = planRuntimeMirrors([
+      {
+        assetName: asset.name,
+        url: githubUrl,
+        archiveSize: body.length,
+        archiveSha256: sha256Bytes(body),
+      },
+    ]);
+    const files: string[] = [];
+    const putImmutableFile = vi.fn<
+      Parameters<typeof backfillRuntimeMirrors>[1]["putImmutableFile"]
+    >(async (_key, file) => {
+      files.push(file);
+      expect(readFileSync(file)).toEqual(Buffer.from(body));
+      return "skipped";
+    });
+    const fetchRequest = vi.fn<typeof fetch>(async (url) =>
+      url === githubUrl
+        ? new Response(body)
+        : new Response(null, { headers: { "content-length": String(body.length) } }),
+    );
+    const hasImmutableObject = vi.fn(async () => false);
+    const bucket = { hasImmutableObject, putImmutableFile };
+    await expect(backfillRuntimeMirrors(assets, bucket, fetchRequest)).resolves.toEqual([
+      { key, status: "skipped" },
+    ]);
+    expect(putImmutableFile).toHaveBeenCalledExactlyOnceWith(key, files[0], {
+      bytes: body.length,
+      sha256: sha256Bytes(body),
+      contentType: "application/gzip",
+    });
+    expect(fetchRequest).toHaveBeenLastCalledWith(
+      publicUrl,
+      expect.objectContaining({ method: "HEAD" }),
+    );
+    expect(existsSync(files[0]!)).toBe(false);
+
+    putImmutableFile.mockClear();
+    fetchRequest.mockResolvedValueOnce(new Response(new Uint8Array(body.length)));
+    await expect(backfillRuntimeMirrors(assets, bucket, fetchRequest)).rejects.toThrow(
+      "checksum mismatch",
+    );
+    expect(putImmutableFile).not.toHaveBeenCalled();
+
+    // An archive already in the bucket is checked publicly without downloading it again.
+    hasImmutableObject.mockResolvedValueOnce(true);
+    fetchRequest.mockClear();
+    await expect(backfillRuntimeMirrors(assets, bucket, fetchRequest)).resolves.toEqual([
+      { key, status: "skipped" },
+    ]);
+    expect(fetchRequest).toHaveBeenCalledExactlyOnceWith(
+      publicUrl,
+      expect.objectContaining({ method: "HEAD" }),
+    );
+    expect(putImmutableFile).not.toHaveBeenCalled();
+  });
 });
 
 describe("Browser runtime publication", () => {

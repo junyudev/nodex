@@ -1,3 +1,9 @@
+import {
+  githubRuntimeDownloadUrl,
+  NODEX_RELEASE_REPOSITORY,
+} from "../../src/shared/release-download";
+import { openReleaseBucket, type ReleaseBucket } from "./r2";
+import { planRuntimeMirrors, publishRuntimeMirror } from "./runtime-mirror";
 import { gh } from "./github-release";
 import { stableVersionFromAppTag } from "./model";
 
@@ -112,9 +118,30 @@ export async function publishRuntimeArchive(
   options: RuntimePublication,
   expected: ReadonlyMap<string, RuntimeAssetIdentity>,
   pathsByName: ReadonlyMap<string, string>,
-  github = gh,
+  dependencies: {
+    readonly github?: typeof gh;
+    readonly bucket?: Pick<ReleaseBucket, "putImmutableFile">;
+    readonly fetchRequest?: typeof fetch;
+  } = {},
 ): Promise<void> {
   if (expected.size === 0) throw new Error("Runtime release must contain an archive.");
+  const { github = gh, fetchRequest } = dependencies;
+  const mirrors =
+    options.repo === NODEX_RELEASE_REPOSITORY
+      ? planRuntimeMirrors(
+          [...expected].map(([assetName, identity]) => ({
+            assetName,
+            url: githubRuntimeDownloadUrl(options.tag, assetName),
+            archiveSize: identity.size,
+            archiveSha256: identity.sha256,
+          })),
+        ).map((asset) => {
+          const file = pathsByName.get(asset.assetName);
+          if (!file) throw new Error(`Missing local Runtime asset ${asset.assetName}.`);
+          return { asset, file };
+        })
+      : [];
+  const bucket = mirrors.length > 0 ? (dependencies.bucket ?? openReleaseBucket()) : null;
   const latestBefore = JSON.parse(github(["api", `repos/${options.repo}/releases/latest`])) as {
     readonly tag_name?: unknown;
   };
@@ -178,5 +205,12 @@ export async function publishRuntimeArchive(
   };
   if (latestAfter.tag_name !== latestBefore.tag_name) {
     throw new Error("Runtime publication changed the stable app Latest release.");
+  }
+  if (!bucket) return;
+  const release = JSON.parse(github(["api", `repos/${options.repo}/releases/tags/${options.tag}`]));
+  if (release.immutable !== true)
+    throw new Error("GitHub did not report the Runtime release as immutable.");
+  for (const { asset, file } of mirrors) {
+    await publishRuntimeMirror(asset, file, bucket, fetchRequest);
   }
 }

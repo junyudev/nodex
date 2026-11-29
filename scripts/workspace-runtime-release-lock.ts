@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { WORKSPACE_RUNTIME_DISTRIBUTION_ID } from "../src/shared/workspace-dependency-runtime";
+import {
+  WORKSPACE_RUNTIME_DISTRIBUTION_ID,
+  WORKSPACE_RUNTIME_TAG_PREFIX,
+} from "../src/shared/release-download";
 
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/u);
 export const workspaceSourceAssetSchema = z.strictObject({
@@ -53,7 +56,7 @@ export const workspaceRuntimeLockSchema = z
     }),
   })
   .superRefine(({ distributionId, release }, ctx) => {
-    const tagPrefix = `workspace-runtime-v${distributionId}`;
+    const tagPrefix = `${WORKSPACE_RUNTIME_TAG_PREFIX}${distributionId}`;
     const suffix = release.tag.slice(tagPrefix.length);
     if (!release.tag.startsWith(tagPrefix) || (suffix !== "" && !/^-[1-9]\d*$/u.test(suffix))) {
       ctx.addIssue({

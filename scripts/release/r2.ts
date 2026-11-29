@@ -72,7 +72,7 @@ export class ReleaseBucket {
   }
 
   /** An immutable object that exists must be the expected bytes: same size and recorded digest. */
-  private async matchingObject(key: string, { bytes, sha256 }: ObjectIdentity): Promise<boolean> {
+  async hasImmutableObject(key: string, { bytes, sha256 }: ObjectIdentity): Promise<boolean> {
     // Cloudflare compresses text objects for clients that accept it, which drops Content-Length.
     const response = await this.request(`${RELEASE_BUCKET}/${key}`, {
       method: "HEAD",
@@ -93,7 +93,7 @@ export class ReleaseBucket {
     filePath: string,
     identity: ObjectIdentity,
   ): Promise<"uploaded" | "skipped"> {
-    if (await this.matchingObject(key, identity)) return "skipped";
+    if (await this.hasImmutableObject(key, identity)) return "skipped";
 
     // A file-backed Blob streams through fetch and can be read again for each retry.
     const body = await openAsBlob(filePath);
@@ -114,7 +114,7 @@ export class ReleaseBucket {
     );
     if (response.status === 412) {
       await response.body?.cancel();
-      if (await this.matchingObject(key, identity)) return "skipped";
+      if (await this.hasImmutableObject(key, identity)) return "skipped";
     }
     await requireSuccess(response, `R2 PUT ${key}`);
     await response.body?.cancel();

@@ -9,6 +9,7 @@ import {
 } from "./bundle";
 import { renderReleaseNotesAtRef } from "./changelog";
 import { publishBrowserRuntime } from "./browser-runtime";
+import { backfillRuntimeMirrors, planLockedRuntimeMirrors } from "./runtime-mirror";
 import { buildWindowsDistribution } from "./windows-distribution";
 import { buildAndroidDistribution, buildIosDistribution } from "./mobile-distribution";
 import { publishTestFlight } from "./testflight";
@@ -396,6 +397,13 @@ const main = async (): Promise<void> => {
     );
     releaseAssetPaths(bundlePath);
     writeJson(flags.get("output"), bundle);
+    return;
+  }
+  if (command === "mirror-runtimes") {
+    const assets = planLockedRuntimeMirrors(projectRoot);
+    for (const { key, status } of await backfillRuntimeMirrors(assets, openReleaseBucket())) {
+      process.stdout.write(`${status} ${key}\n`);
+    }
     return;
   }
   if (command === "publish-browser-runtime") {
