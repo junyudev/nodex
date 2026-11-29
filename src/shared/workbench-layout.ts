@@ -1,4 +1,4 @@
-import type { PluginAppBinding } from "./agent-plugins/app-entrypoints";
+import type { PluginAppBinding } from "./agent-plugins/app-binding";
 import { ALL_HOME_SCOPE, type HomeScope } from "./home-scope";
 import type { WorkbenchSessionViewSnapshot } from "./workbench-session-view";
 import type {

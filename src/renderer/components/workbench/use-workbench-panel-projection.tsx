@@ -209,6 +209,7 @@ interface WorkbenchPanelProjectionInput {
     | "taskSearchOpenTick"
     | "onSearchInFiles"
     | "onOpenPluginFile"
+    | "onOpenPageApp"
     | "onOpenPlugins"
     | "renderCustomizeItem"
   >;

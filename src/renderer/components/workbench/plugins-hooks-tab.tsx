@@ -123,7 +123,7 @@ const HOOK_EVENT_DESCRIPTIONS: Record<HookEventName, MessageDescriptor> = {
 };
 
 const HOOK_SOURCE_LABELS: Record<CodexHooksSettingsSource, MessageDescriptor> = {
-  plugin: defineMessage({ id: "settings.hooks.plugin", defaultMessage: "Plugin" }),
+  plugin: defineMessage({ id: "settings.hooks.plugin", defaultMessage: "Mod" }),
   user: settingsMessages.hooksUserConfig,
   admin: settingsMessages.hooksAdminConfig,
   project: settingsMessages.hooksProjectConfig,
@@ -745,7 +745,7 @@ export interface CodexHooksSettingsViewProps {
   onTrust: (hook: HookMetadata) => void;
 }
 
-/** The Hooks tab of Settings › Plugins: hooks by where they are configured. */
+/** The Hooks tab of Settings › Mods: hooks by where they are configured. */
 export function CodexHooksSettingsView({
   entries,
   hostId,

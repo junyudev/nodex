@@ -17,6 +17,7 @@ import {
   type PluginMcpBrokerOptions,
   type PluginMcpLeaseOptions,
 } from "./contract";
+import { isModHostOnlyTool, type ModManifest } from "../../../shared/mods/manifest";
 import { skillCatalog, type SkillCatalogSource } from "./skill-catalog";
 import { leasePath, listen } from "./http";
 import { makeUpstream } from "./upstream";
@@ -69,6 +70,7 @@ type ServerLease = LiveLease & {
   readonly scope: PluginMcpLeaseScope;
   readonly entry: Entry;
   readonly approval: PluginMcpApproval;
+  readonly mod: ModManifest | null;
 };
 type CatalogLease = LiveLease & {
   readonly kind: "catalog";
@@ -184,18 +186,23 @@ export const makePluginMcpBroker = Effect.fn("PluginMcpBroker.make")(function* (
       return yield* Effect.fromResult(result);
     });
 
+  const toolVisible = (lease: ServerLease, name: string) =>
+    lease.scope.principal.kind !== "agent-session" ||
+    !isModHostOnlyTool(lease.mod, lease.scope.serverKey, name);
+
   const serverProjection = (lease: ServerLease) => ({
     listTools: withLease(
       lease,
       dispatch(
         lease,
         Effect.flatMap(lease.entry.upstream.get, (connection) => connection.listTools),
-      ),
+      ).pipe(Effect.map((tools) => tools.filter(({ name }) => toolVisible(lease, name)))),
     ),
     callTool: (name: string, args: Record<string, unknown>) =>
       withLease(
         lease,
         Effect.gen(function* () {
+          if (!toolVisible(lease, name)) return yield* new PluginMcpFailure("unknown_tool");
           const { connection, tools } = yield* dispatch(
             lease,
             Effect.gen(function* () {
@@ -337,52 +344,60 @@ export const makePluginMcpBroker = Effect.fn("PluginMcpBroker.make")(function* (
       maxLifetimeMs = DEFAULT_PLUGIN_MCP_LEASE_LIFETIME_MS,
     }: PluginMcpLeaseOptions = {},
   ) =>
-    gate.withPermit(
-      Effect.uninterruptible(
-        Effect.gen(function* () {
-          if (closed) return yield* new PluginMcpFailure("broker_closed");
-          if (!Number.isSafeInteger(maxLifetimeMs) || maxLifetimeMs <= 0)
-            return yield* new PluginMcpFailure("invalid_configuration");
-          const scope = structuredClone(requestedScope);
-          if (installation.generation !== scope.generation)
-            return yield* new PluginMcpFailure("server_inactive");
-          const server = installation.servers.find(({ key }) => key === scope.serverKey);
-          if (!server) return yield* new PluginMcpFailure("server_inactive");
+    Effect.gen(function* () {
+      if (closed) return yield* new PluginMcpFailure("broker_closed");
+      if (!Number.isSafeInteger(maxLifetimeMs) || maxLifetimeMs <= 0)
+        return yield* new PluginMcpFailure("invalid_configuration");
+      const scope = structuredClone(requestedScope);
+      if (installation.generation !== scope.generation)
+        return yield* new PluginMcpFailure("server_inactive");
+      const server = installation.servers.find(({ key }) => key === scope.serverKey);
+      if (!server) return yield* new PluginMcpFailure("server_inactive");
+      const mod =
+        scope.principal.kind === "agent-session" && options.resolveMod
+          ? yield* options.resolveMod(scope, installation)
+          : null;
 
-          const key = keyFor(scope);
-          let entry = upstreams.get(key);
-          if (!entry) {
-            const child = yield* Scope.fork(owner);
-            const upstream = yield* makeUpstream(scope, installation, server, options).pipe(
-              Scope.provide(child),
-            );
-            const requests = yield* FiberSet.make().pipe(Scope.provide(child));
-            entry = {
+      return yield* gate.withPermit(
+        Effect.uninterruptible(
+          Effect.gen(function* () {
+            if (closed) return yield* new PluginMcpFailure("broker_closed");
+            const key = keyFor(scope);
+            let entry = upstreams.get(key);
+            if (!entry) {
+              const child = yield* Scope.fork(owner);
+              const upstream = yield* makeUpstream(scope, installation, server, options).pipe(
+                Scope.provide(child),
+              );
+              const requests = yield* FiberSet.make().pipe(Scope.provide(child));
+              entry = {
+                key,
+                owner: child,
+                upstream,
+                requests,
+                refs: 0,
+              };
+              upstreams.set(key, entry);
+            }
+            entry.refs++;
+            return yield* issue(
               key,
-              owner: child,
-              upstream,
-              requests,
-              refs: 0,
-            };
-            upstreams.set(key, entry);
-          }
-          entry.refs++;
-          return yield* issue(
-            key,
-            maxLifetimeMs,
-            scope.principal.kind === "interface-view",
-            (live) => ({
-              ...live,
-              kind: "server",
-              scope,
-              entry,
-              approval,
-              authorize,
-            }),
-          );
-        }),
-      ),
-    );
+              maxLifetimeMs,
+              scope.principal.kind === "interface-view",
+              (live) => ({
+                ...live,
+                kind: "server",
+                scope,
+                entry,
+                mod,
+                approval,
+                authorize,
+              }),
+            );
+          }),
+        ),
+      );
+    });
 
   const use = <A>(
     scope: PluginMcpLeaseScope,

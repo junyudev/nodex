@@ -1,5 +1,5 @@
 import { lazySurface } from "@/bootstrap/application-surface";
-import { pluginAppBindingKey } from "../../../shared/agent-plugins/app-entrypoints";
+import { pluginAppBindingKey } from "../../../shared/agent-plugins/app-binding";
 import { inboxScopeKey } from "../../../shared/inbox";
 
 // Surfaces that load with the first tab, panel or overlay that shows them, not with the Workbench.

@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { PluginAppBinding } from "../../shared/agent-plugins/app-entrypoints";
+import type { ModCommandInvocation, ModThemeEntry } from "../../shared/agent-plugins/ipc";
+import type { PluginAppBinding } from "../../shared/agent-plugins/app-binding";
 import { defineRendererCommand, invokePlainCommand, invokeRendererQuery } from "./renderer-command";
 import { resolveRendererTransport } from "./renderer-transport";
 import { isRemoteSpace, spaceQueryKey } from "./renderer-space";
@@ -18,6 +19,49 @@ const command = <const Name extends "open" | "close" | "request">(name: Name) =>
 const open = command("open");
 const close = command("close");
 const request = command("request");
+const runModCommand = defineRendererCommand({
+  key: "agent-plugins.mod-command-run",
+  channel: "agent-plugins:mod-command-run",
+  authority: "main",
+  owner: "PluginAppViews",
+  protocol: { kind: "returned_value" },
+});
+const contributionsKey = () => spaceQueryKey(["agent-plugins", "contributions"]);
+const noModThemes: readonly ModThemeEntry[] = [];
+
+export function useModThemes() {
+  return (
+    useQuery({
+      queryKey: [...contributionsKey(), "themes"],
+      enabled: typeof window !== "undefined" && Boolean(window.api) && !isRemoteSpace(),
+      staleTime: 30_000,
+      queryFn: async () => {
+        const result = await invokeRendererQuery("agent-plugins:mod-themes");
+        if (!result.ok) throw new Error(result.error.message);
+        return result.value;
+      },
+    }).data ?? noModThemes
+  );
+}
+
+export function useModCommands(projectId: string | null, enabled: boolean) {
+  return (
+    useQuery({
+      queryKey: [...contributionsKey(), "commands", projectId],
+      enabled: enabled && Boolean(window.api) && !isRemoteSpace(),
+      staleTime: 30_000,
+      queryFn: async () => {
+        const result = await invokeRendererQuery("agent-plugins:mod-commands", projectId);
+        if (!result.ok) throw new Error(result.error.message);
+        return result.value;
+      },
+    }).data ?? []
+  );
+}
+
+export const runPluginModCommand = (input: ModCommandInvocation) =>
+  invokePlainCommand(runModCommand, input);
+
 export const pluginAppCatalogKey = () => spaceQueryKey(["agent-plugins", "app-entries"]);
 export const pluginAppCatalogOptions = (projectId: string | null) =>
   queryOptions({
@@ -58,12 +102,12 @@ export function usePluginAppEntries(projectId: string | null) {
 
 export function usePluginAppCatalogChanges() {
   const client = useQueryClient();
-  useEffect(
-    () =>
-      pluginAppAdapter.subscribe((event) => {
-        if (event.kind === "catalog-changed")
-          void client.resetQueries({ queryKey: pluginAppCatalogKey() });
-      }),
-    [client],
-  );
+  useEffect(() => {
+    if (typeof window.api?.on !== "function" || isRemoteSpace()) return;
+    return pluginAppAdapter.subscribe((event) => {
+      if (event.kind !== "catalog-changed") return;
+      void client.resetQueries({ queryKey: pluginAppCatalogKey() });
+      void client.invalidateQueries({ queryKey: contributionsKey() });
+    });
+  }, [client]);
 }

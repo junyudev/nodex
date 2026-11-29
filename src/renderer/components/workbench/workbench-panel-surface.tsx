@@ -10,7 +10,7 @@ import {
   WorkbenchPageFileSurface,
 } from "./workbench-lazy-surfaces";
 import type { OpenPageInNewWindowHandler } from "@/lib/workbench-shell-operations";
-import type { PluginAppBinding } from "../../../shared/agent-plugins/app-entrypoints";
+import type { PluginAppBinding } from "../../../shared/agent-plugins/app-binding";
 import type { ComponentProps, MutableRefObject, ReactNode, RefObject } from "react";
 import type { PageStageSessionSnapshot } from "@/components/board/page-stage/types";
 import { updateWorkbenchPageFileConfig } from "@/lib/workbench-page-file-surface-state";
@@ -98,6 +98,7 @@ export function WorkbenchTabProjectionPanel({
   onOpenPlugins,
   renderCustomizeItem,
   onOpenPluginFile,
+  onOpenPageApp,
   onOpenThread,
   onOpenPageStageHistoryModal,
   onOpenBrowserSettings,
@@ -174,6 +175,11 @@ export function WorkbenchTabProjectionPanel({
   onSearchInFiles?: () => void;
   renderCustomizeItem?: (tabId: string) => ReactNode;
   onOpenPlugins?: (path: string) => void;
+  onOpenPageApp?: (
+    panelId: PanelId,
+    sourceSurfaceId: string,
+    binding: Extract<PluginAppBinding, { kind: "page" }>,
+  ) => void;
   onOpenPluginFile?: (
     panelId: PanelId,
     sourceSurfaceId: string,
@@ -419,6 +425,9 @@ export function WorkbenchTabProjectionPanel({
         onClose={() => void onCloseTab(tab.id)}
         onOpenPageInNewWindow={onOpenPageInNewWindow}
         onOpenPageFile={onOpenPageFile}
+        onOpenPageApp={
+          onOpenPageApp ? (binding) => onOpenPageApp(tab.panelId, tab.id, binding) : undefined
+        }
         onOpenPage={(pageId, titleSnapshot, placement, blockId) =>
           presentContentHere({ kind: "page", pageId }, { titleSnapshot, placement, blockId })
         }
@@ -527,7 +536,7 @@ export function WorkbenchTabProjectionPanel({
   if (tab.kind === "plugin_app") {
     if (!isActivePanelTab) return null;
     if (
-      activeSession.projectId !== tab.config.projectId ||
+      (tab.config.kind !== "page" && activeSession.projectId !== tab.config.projectId) ||
       (tab.config.kind === "thread" && activeSession.id !== tab.config.sessionId)
     )
       return <PluginAppView binding={tab.config} unavailable onOpenPlugins={onOpenPlugins} />;

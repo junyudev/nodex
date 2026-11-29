@@ -6,22 +6,26 @@ import {
 } from "@/components/ui/dropdown";
 import { PluginAppLogo } from "@/features/plugins/view/plugin-logo";
 import { usePluginAppEntries } from "@/lib/plugin-app-adapter";
-import {
-  selectPluginAppEntries,
-  type PluginAppBinding,
-} from "../../../shared/agent-plugins/app-entrypoints";
+import { selectPluginAppEntries } from "../../../shared/agent-plugins/app-entrypoints";
+import type { PluginAppBinding } from "../../../shared/agent-plugins/app-binding";
 
-export function WorkbenchThreadAppMenu({
-  projectId,
-  sessionId,
+type PanelAppAnchor =
+  | Pick<Extract<PluginAppBinding, { kind: "thread" }>, "kind" | "projectId" | "sessionId">
+  | Pick<Extract<PluginAppBinding, { kind: "page" }>, "kind" | "projectId" | "pageId">;
+type PanelAppBinding<Anchor extends PanelAppAnchor> = Anchor &
+  Pick<PluginAppBinding, "pluginId" | "entryId" | "presentation">;
+
+export function WorkbenchPanelAppMenu<Anchor extends PanelAppAnchor>({
+  anchor,
   onOpen,
 }: {
-  readonly projectId: string | null;
-  readonly sessionId: string;
-  readonly onOpen: (binding: Extract<PluginAppBinding, { kind: "thread" }>) => void;
+  readonly anchor: Anchor;
+  readonly onOpen: (binding: PanelAppBinding<Anchor>) => void;
 }) {
   const intl = useIntl();
-  const entries = selectPluginAppEntries(usePluginAppEntries(projectId), { kind: "thread" });
+  const entries = selectPluginAppEntries(usePluginAppEntries(anchor.projectId), {
+    kind: anchor.kind,
+  });
   if (!entries.length) return null;
   return (
     <>
@@ -38,9 +42,7 @@ export function WorkbenchThreadAppMenu({
           leftSlot={<PluginAppLogo presentation={presentation} className="icon-xs" />}
           onSelect={() =>
             onOpen({
-              kind: "thread",
-              projectId,
-              sessionId,
+              ...anchor,
               pluginId,
               entryId: entry.id,
               presentation,
@@ -51,5 +53,19 @@ export function WorkbenchThreadAppMenu({
         </NodexDropdownItem>
       ))}
     </>
+  );
+}
+
+export function WorkbenchThreadAppMenu({
+  projectId,
+  sessionId,
+  onOpen,
+}: {
+  readonly projectId: string | null;
+  readonly sessionId: string;
+  readonly onOpen: (binding: Extract<PluginAppBinding, { kind: "thread" }>) => void;
+}) {
+  return (
+    <WorkbenchPanelAppMenu anchor={{ kind: "thread", projectId, sessionId }} onOpen={onOpen} />
   );
 }

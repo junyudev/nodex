@@ -37,6 +37,7 @@ import type { PageCopyAction, PageCopyActionId } from "@/lib/page-copy-model";
 /** What the Page menu can do for the Page it belongs to; an absent action is not offered. */
 export interface PageStageMenuActions {
   readonly pageId: string;
+  readonly appActions?: ReactNode;
   /** Returns the title to move focus into, with its text selected. */
   readonly onRename?: () => HTMLElement | null;
   /** Copies the Page beside itself. */
@@ -264,6 +265,7 @@ export function PageStageMenu({
           })}
         </NodexDropdownItem>
       ) : null}
+      {actions.appActions}
       {actions.onDelete ? (
         <>
           <NodexDropdownSeparator />

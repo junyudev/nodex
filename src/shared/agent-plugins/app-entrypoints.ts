@@ -1,39 +1,6 @@
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
-import type { PluginRouteTarget } from "../codex-plugin-management";
-import type { WorkspaceFileRequest } from "../types";
-
-export interface PluginAppPresentation {
-  readonly pluginName: string;
-  readonly entryTitle: string;
-  readonly logoUrl?: string | null;
-  readonly logoDarkUrl?: string | null;
-  readonly composerIconUrl?: string | null;
-  readonly target?: PluginRouteTarget;
-}
-
-export type PluginAppBinding = {
-  readonly pluginId: string;
-  readonly entryId: string;
-  readonly presentation?: PluginAppPresentation;
-} & (
-  | { readonly kind: "global"; readonly projectId: string | null }
-  | { readonly kind: "thread"; readonly projectId: string | null; readonly sessionId: string }
-  | {
-      readonly kind: "file";
-      readonly projectId: string;
-      readonly file: WorkspaceFileRequest & { readonly hostId: string };
-    }
-);
-
-export const pluginAppBindingKey = (binding: PluginAppBinding) =>
-  JSON.stringify([
-    binding.kind,
-    binding.projectId,
-    binding.pluginId,
-    binding.entryId,
-    binding.kind === "thread" ? binding.sessionId : null,
-    binding.kind === "file" ? [binding.file.hostId, binding.file.path] : null,
-  ]);
+import type { ModView } from "../mods/manifest";
+import type { PluginAppBinding, PluginAppPresentation } from "./app-binding";
 
 export type PluginAppEntrypoint = {
   readonly id: string;
@@ -42,7 +9,7 @@ export type PluginAppEntrypoint = {
   readonly title: string;
   readonly resourceUri: string;
 } & (
-  | { readonly kind: "global" | "thread" }
+  | { readonly kind: "global" | "thread" | "page" }
   | { readonly kind: "file"; readonly extensions: readonly string[] }
 );
 
@@ -108,10 +75,56 @@ export function derivePluginAppEntrypoints(
   });
 }
 
+export const modViewEntryId = (server: string, viewId: string, kind: PluginAppBinding["kind"]) =>
+  JSON.stringify([server, "mod", viewId, kind]);
+
+export function modViewPlacements(view: ModView) {
+  const extensions = [
+    ...new Set(
+      view.in.flatMap((placement) =>
+        typeof placement === "string" ? [] : placement.files.map((ext) => ext.toLowerCase()),
+      ),
+    ),
+  ].sort();
+  return [
+    ...(view.in.includes("rail") ? [{ kind: "global" as const }] : []),
+    ...(view.in.includes("chat") ? [{ kind: "thread" as const }] : []),
+    ...(view.in.includes("page") ? [{ kind: "page" as const }] : []),
+    ...(extensions.length ? [{ kind: "file" as const, extensions }] : []),
+  ];
+}
+
+/** Mod view ids are durable across a launch tool rename. */
+export function deriveModAppEntrypoints(
+  serverKey: string,
+  tools: readonly Tool[],
+  views: readonly ModView[],
+  diagnose: (message: string) => void,
+): PluginAppEntrypoint[] {
+  return views
+    .filter((view) => view.server === serverKey)
+    .flatMap((view) => {
+      const tool = tools.find(({ name }) => name === view.tool);
+      const resourceUri = tool && pluginAppResourceUri(tool);
+      if (!resourceUri) {
+        diagnose(`View "${view.id}" requires an MCP App resource on ${serverKey}/${view.tool}.`);
+        return [];
+      }
+      return modViewPlacements(view).map((placement) => ({
+        ...placement,
+        id: modViewEntryId(serverKey, view.id, placement.kind),
+        serverKey,
+        toolName: view.tool,
+        title: view.title,
+        resourceUri,
+      }));
+    });
+}
+
 /** Each navigation entry stays selectable. File actions choose one matching viewer per plugin. */
 export function selectPluginAppEntries(
   catalog: readonly PluginAppCatalogEntry[],
-  target: { kind: "global" | "thread" } | { kind: "file"; name: string },
+  target: { kind: "global" | "thread" | "page" } | { kind: "file"; name: string },
 ) {
   const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
   const sorted = [...catalog].sort(
@@ -144,7 +157,14 @@ export function pluginAppFileName(path: string) {
   return path.split(/[\\/]/u).at(-1) ?? "";
 }
 
+export interface ModPageContext {
+  readonly id: string;
+  readonly title: string;
+  readonly markdown: string;
+}
+
 export type PluginAppLaunchInput = {
+  readonly page?: ModPageContext;
   readonly file?: { readonly name: string; readonly resourceUri: string };
 };
 

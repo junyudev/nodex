@@ -4,7 +4,7 @@ import type {
   PageChatSend,
   PageChatThreadSendInput,
 } from "@/lib/page-chat-send";
-import type { MutableRefObject } from "react";
+import type { MutableRefObject, ReactNode } from "react";
 import type { PageInput, CodexThreadSummary, PageChatItem } from "@/lib/types";
 import type { ReadyPageBlockDocumentDescriptor } from "@/lib/owned-block-document";
 import type { BlockDocumentSurfaceDependencies } from "@/components/block-documents/block-document-surface";
@@ -55,6 +55,7 @@ export interface PageStageDocumentAuthority {
 
 export interface PageStageProps {
   onClose: () => void;
+  appActions?: ReactNode;
   /** Opens this Page as a tab in a new window. Absent when the host cannot. */
   onOpenInNewWindow?: () => void;
   /** Opens this Page again in the tab group to the right, keeping this tab. Absent when the host cannot. */

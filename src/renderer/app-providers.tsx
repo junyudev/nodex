@@ -20,6 +20,7 @@ import { ReducedMotionProvider } from "./lib/use-reduced-motion";
 import { CodexServiceTierSettingsProvider } from "./lib/use-codex-service-tier-settings";
 import { CodexThreadSettingsProvider } from "./lib/use-codex-thread-settings";
 import { NodexQueryProvider } from "./lib/query-client";
+import { useModThemes, usePluginAppCatalogChanges } from "./lib/plugin-app-adapter";
 import { ThemeProvider } from "./lib/use-theme";
 import { readAppUpdateStatus, subscribeAppUpdateStatus } from "./lib/app-update-runtime";
 import type { AppUpdateStatus } from "./lib/types";
@@ -111,6 +112,12 @@ export function useAppUpdateStatus(): AppUpdateStatus | null {
   return useContext(AppUpdateStatusContext);
 }
 
+function ApplicationAppearance({ children }: { children: ReactNode }) {
+  usePluginAppCatalogChanges();
+  const modThemes = useModThemes();
+  return <ThemeProvider modThemes={modThemes}>{children}</ThemeProvider>;
+}
+
 export function AppProviders({
   children,
   runtimeCapabilities = FAIL_CLOSED_RUNTIME_CAPABILITIES,
@@ -121,7 +128,7 @@ export function AppProviders({
     <DevelopmentFeaturesProvider capabilities={runtimeCapabilities}>
       <NodexQueryProvider>
         <RendererStateProvider>
-          <ThemeProvider>
+          <ApplicationAppearance>
             <ReducedMotionProvider>
               <AppUpdateStatusProvider>
                 <KeyboardLayoutProvider>
@@ -147,7 +154,7 @@ export function AppProviders({
                 </KeyboardLayoutProvider>
               </AppUpdateStatusProvider>
             </ReducedMotionProvider>
-          </ThemeProvider>
+          </ApplicationAppearance>
         </RendererStateProvider>
       </NodexQueryProvider>
     </DevelopmentFeaturesProvider>
