@@ -90,19 +90,7 @@ function PromptHistoryHarness({
     };
 
     editorRef.current = {
-      dictation: {
-        get document(): never {
-          throw new Error("Dictation is not exercised by prompt history");
-        },
-        start: () => undefined,
-        update: () => undefined,
-        finish: async () => {
-          throw new Error("Dictation is not exercised by prompt history");
-        },
-        cancel: () => undefined,
-        preserve: () => undefined,
-        dispose: () => undefined,
-      },
+      readDictation: () => null,
       getElement: () => null,
       completeSuggestionQuery: () => undefined,
       focus: () => {
