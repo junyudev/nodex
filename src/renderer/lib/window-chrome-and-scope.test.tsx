@@ -82,14 +82,18 @@ describe("workbench ui scopes", () => {
   }
 
   describe("Workbench Maitai scopes", () => {
-    test("skill reload follows the selected route and restores the previous mounted owner on disposal", async () => {
+    test("skill reload follows the selected route and revokes the retired owner on disposal", async () => {
       const store = createMaitaiStore();
       const reloadCodex = vi.fn(async () => {});
       const reloadClaude = vi.fn(async () => {});
       const codex = { provider: "codex" as const, reload: reloadCodex };
       const claude = { provider: "claude" as const, reload: reloadClaude };
+      let selectedReload: (() => Promise<void>) | undefined;
       function Probe() {
         const control = useSelectedConversationSkillsReloadControl();
+        useLayoutEffect(() => {
+          selectedReload = control?.reload;
+        }, [control]);
         return (
           <button
             type="button"
@@ -146,7 +150,13 @@ describe("workbench ui scopes", () => {
         fireEvent.click(view.getByRole("button", { name: "claude" }));
       });
       expect(reloadClaude).toHaveBeenCalledTimes(2);
+      const retiredReload = selectedReload;
+      expect(retiredReload).toBeTypeOf("function");
       view.rerender(tree("a"));
+      await act(async () => {
+        await retiredReload?.();
+      });
+      expect(reloadClaude).toHaveBeenCalledTimes(2);
       await act(async () => {
         fireEvent.click(view.getByRole("button", { name: "codex" }));
       });
