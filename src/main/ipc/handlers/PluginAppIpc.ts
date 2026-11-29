@@ -6,7 +6,13 @@ import { PluginMcpBroker } from "../../../host/agent-plugins/broker";
 import { PLUGIN_CATALOG_LOAD_DEADLINE } from "../../../host/agent-plugins/PluginCatalogCache";
 import { PluginCatalogSource } from "../../../host/agent-plugins/PluginCatalogSource";
 import { PluginManager } from "../../codex-application/PluginManager";
-import { CoreAuthority } from "../../core-runtime/CoreAuthority";
+import { LibraryModule } from "../../library-application/LibraryModule";
+import { resourceLocationProjectId } from "../../../shared/resource-locations";
+import {
+  WorkbenchAbsoluteFilePathSchema,
+  WorkbenchFileHostIdSchema,
+} from "../../../shared/workbench-resource-identity";
+import { CoreAuthority, CoreSessionAccess } from "../../core-runtime/CoreAuthority";
 import { ProjectWorkspace } from "../../project-application/ProjectWorkspace";
 import type {
   AgentPluginFailure,
@@ -23,17 +29,31 @@ import { ElectronIpc } from "../../platform/electron/ElectronIpc";
 import { requireTrustedAppRendererSender } from "../../platform/electron/TrustedRendererSender";
 import { WindowRuntime } from "../../window-runtime/WindowRuntime";
 
-const projectIdSchema = z.string().min(1).max(512).nullable();
+const identitySchema = z.string().min(1).max(512);
+const projectIdSchema = identitySchema.nullable();
+const commandSchema = z.strictObject({
+  pluginId: identitySchema,
+  commandId: identitySchema,
+  projectId: projectIdSchema,
+  pageId: identitySchema.optional(),
+  sessionId: identitySchema.optional(),
+  file: z
+    .strictObject({
+      hostId: WorkbenchFileHostIdSchema,
+      path: WorkbenchAbsoluteFilePathSchema,
+    })
+    .optional(),
+});
 const viewIdSchema = z.uuid();
 const requestSchema = z.strictObject({
   viewId: viewIdSchema,
   method: z.string().max(200),
   params: z.unknown().optional(),
 });
-const invalid = { code: "invalid_input", message: "Invalid plugin app request." };
+const invalid = { code: "invalid_input", message: "Invalid Mod app request." };
 const unavailable = {
   code: "app_unavailable",
-  message: "This plugin app is unavailable for this Project.",
+  message: "This Mod app is unavailable for this Project.",
 };
 
 const outcome = <T>(effect: Effect.Effect<T, AgentPluginFailure>) =>
@@ -53,6 +73,8 @@ export const live = Layer.effectDiscard(
     const files = yield* WorkspaceFileQueries;
     const projects = yield* ProjectWorkspace;
     const { identity } = yield* CoreAuthority;
+    const core = yield* CoreSessionAccess;
+    const library = yield* LibraryModule;
     const personalSpaceId = identity.libraryId;
     const projectIsActive = (projectId: string | null) =>
       projectId === null
@@ -90,14 +112,35 @@ export const live = Layer.effectDiscard(
             ),
           ),
       projectIsActive: (project) => projectIsActive(project.projectId),
-      sessionIsInProject: (sessionId, projectId) =>
+      findSessionLocation: (sessionId) =>
         projects
           .getProjectSession(sessionId)
           .pipe(
-            Effect.map(
-              (session) => !!session && session.projectId === projectId && !session.archived,
+            Effect.map((session) =>
+              session && !session.archived ? { projectId: session.projectId } : null,
             ),
           ),
+      findPageLocation: (pageId) =>
+        library
+          .resolveResourceLocation({ kind: "page", pageId })
+          .pipe(
+            Effect.map((location) =>
+              location?.status === "available"
+                ? { projectId: resourceLocationProjectId(location.segments) }
+                : null,
+            ),
+          ),
+      readPage: (pageId) =>
+        core.use("mods.readPage", async (client, signal) => {
+          const { value } = await client.libraryRead(
+            { kind: "page_content", page_id: pageId },
+            { signal },
+          );
+          if (value.kind !== "page_content" || value.value.page_id !== pageId)
+            throw new Error("Core returned content for a different Page");
+          const { title, body_markdown: markdown } = value.value;
+          return { id: pageId, title, markdown };
+        }),
       ownerIsCurrent: (owner) =>
         windows.resolveRendererGeneration(owner.windowId) === owner.generation,
     });
@@ -137,6 +180,28 @@ export const live = Layer.effectDiscard(
       if (!active) return yield* Effect.fail(unavailable);
       return project;
     });
+    yield* ipc.handleQuery("agent-plugins:mod-commands", (event, raw) =>
+      outcome(
+        Effect.gen(function* () {
+          const owner = yield* authorize(event);
+          const projectId = yield* decode(projectIdSchema, raw);
+          yield* projectFor(owner.spaceId, projectId);
+          return yield* views.listCommands(projectId);
+        }),
+      ),
+    );
+    yield* ipc.handleQuery("agent-plugins:mod-themes", (event) =>
+      outcome(authorize(event).pipe(Effect.andThen(views.listThemes))),
+    );
+    yield* ipc.handlePlainCommand("agent-plugins:mod-command-run", (event, raw) =>
+      outcome(
+        Effect.gen(function* () {
+          const owner = yield* authorize(event);
+          const input = yield* decode(commandSchema, raw);
+          return yield* views.runCommand(owner, input);
+        }),
+      ),
+    );
     yield* ipc.handleQuery("agent-plugins:app-entries", (event, raw) =>
       outcome(
         Effect.gen(function* () {

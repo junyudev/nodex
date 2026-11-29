@@ -37,3 +37,14 @@ export function resourceLocationTargetKey(target: LibraryRouteTarget): string {
       return `view:${target.viewId}`;
   }
 }
+
+/** The Project whose primary Database holds the resource, however deeply it is nested there. */
+export function resourceLocationProjectId(
+  segments: readonly ResourceLocationSegment[],
+): string | null {
+  for (let index = segments.length - 1; index >= 0; index -= 1) {
+    const segment = segments[index];
+    if (segment?.kind === "database" && segment.primaryProjectId) return segment.primaryProjectId;
+  }
+  return null;
+}

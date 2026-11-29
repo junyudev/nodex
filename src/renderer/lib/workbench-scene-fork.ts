@@ -126,6 +126,8 @@ function forkSurface(
         return config.sessionId === context.sourceSessionId
           ? { ...surface, config: { ...config, sessionId: context.targetSessionId } }
           : null;
+      // A Mod's view beside a Page follows the Page, which the fork shares with its source.
+      if (config.kind !== "file") return surface;
       return {
         ...surface,
         config: { ...config, file: { ...config.file, path: context.relocate(config.file.path) } },

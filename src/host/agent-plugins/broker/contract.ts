@@ -9,6 +9,8 @@ import type {
 } from "../../../shared/agent-plugins/mcp-lease";
 import type { AgentPluginMcpServer, AgentPluginSkill } from "../../../shared/agent-plugins/types";
 
+import type { ModManifest } from "../../../shared/mods/manifest";
+
 export const DEFAULT_PLUGIN_MCP_LEASE_LIFETIME_MS = 8 * 60 * 60 * 1_000;
 
 export class PluginMcpFailure extends Data.TaggedError("PluginMcpFailure")<{
@@ -50,6 +52,11 @@ export type PluginMcpSecrets = (request: {
 
 export interface PluginMcpBrokerOptions {
   readonly resolveHeaders: PluginMcpSecrets;
+  /** Resolve the parsed manifest for the exact enabled package behind an Agent lease. */
+  readonly resolveMod?: (
+    scope: PluginMcpLeaseScope,
+    installation: PluginMcpInstallation,
+  ) => Effect.Effect<ModManifest | null, PluginMcpFailure>;
   /** Trusted absolute directories for resolving bare commands. Never passed as child environment. */
   readonly executableSearchPath: readonly string[];
   /** Host `SYSTEMROOT`, which native Windows servers need during startup. Ignored elsewhere. */

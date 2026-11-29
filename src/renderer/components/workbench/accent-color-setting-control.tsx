@@ -18,7 +18,12 @@ import {
   type CodexAccentPreset,
 } from "@/lib/codex-theme-variant";
 import { useAppearanceAccent, useTheme } from "@/lib/use-theme";
-import type { ResolvedTheme } from "@/lib/theme-preferences";
+import {
+  findModTheme,
+  modThemeAccent,
+  modThemeChoiceKey,
+  type ResolvedTheme,
+} from "@/lib/theme-preferences";
 
 function accentSwatch(name: CodexAccentPreset, variant: "light" | "dark"): string {
   if (name !== "default" && name !== "black") return `var(--brand-${name}-400)`;
@@ -103,7 +108,8 @@ export function AccentColorSettingControl({ variant }: { variant?: ResolvedTheme
   const intl = useIntl();
   const { resolved } = useTheme();
   const appearance = variant ?? resolved;
-  const { accent, setAccent } = useAppearanceAccent(appearance);
+  const { accent, choice, themes, setAccent } = useAppearanceAccent(appearance);
+  const chosenTheme = findModTheme(choice, themes);
   const effectiveAccent = resolveEffectiveCodexAccent(accent);
   const selectedColor =
     effectiveAccent.kind === "preset"
@@ -113,9 +119,16 @@ export function AccentColorSettingControl({ variant }: { variant?: ResolvedTheme
     appearance === "light"
       ? intl.formatMessage(settingsMessages.appearanceLight)
       : intl.formatMessage(settingsMessages.appearanceDark);
-  const value = accent.kind === "custom" ? "custom" : accent.name;
-  const label =
-    accent.kind === "custom"
+  const value =
+    choice.kind === "mod" && chosenTheme
+      ? modThemeChoiceKey(choice)
+      : accent.kind === "custom"
+        ? "custom"
+        : accent.name;
+  const themeLabel = (theme: (typeof themes)[number]) => `${theme.title} · ${theme.pluginName}`;
+  const label = chosenTheme
+    ? themeLabel(chosenTheme)
+    : accent.kind === "custom"
       ? intl.formatMessage(settingsMessages.appearanceCustom)
       : presentAccentPresetLabel(accent.name, appearance, intl);
   const chooseAccent = (next: string) => {
@@ -125,8 +138,14 @@ export function AccentColorSettingControl({ variant }: { variant?: ResolvedTheme
       return;
     }
     const name = CODEX_ACCENT_PRESETS.find((preset) => preset === next);
-    if (name === undefined) return;
-    setAccent({ kind: "preset", name });
+    if (name !== undefined) {
+      setAccent({ kind: "preset", name });
+      return;
+    }
+    const theme = themes.find(
+      ({ id, pluginId }) => modThemeChoiceKey({ kind: "mod", themeId: id, pluginId }) === next,
+    );
+    if (theme) setAccent({ kind: "mod", pluginId: theme.pluginId, themeId: theme.id });
   };
   const updateCustomAccent = (color: string) => setAccent({ kind: "custom", color });
 
@@ -142,6 +161,11 @@ export function AccentColorSettingControl({ variant }: { variant?: ResolvedTheme
             value: name,
             label: presentAccentPresetLabel(name, appearance, intl),
             leftSlot: <NodexDropdownColorDot color={accentSwatch(name, appearance)} />,
+          })),
+          ...themes.map((theme) => ({
+            value: modThemeChoiceKey({ kind: "mod", pluginId: theme.pluginId, themeId: theme.id }),
+            label: themeLabel(theme),
+            leftSlot: <NodexDropdownColorDot color={modThemeAccent(theme, appearance)} />,
           })),
           {
             value: "custom",
@@ -170,10 +194,10 @@ export function AccentColorSettingControl({ variant }: { variant?: ResolvedTheme
           </NodexSettingsDropdownTrigger>
         }
       />
-      {accent.kind === "custom" ? (
+      {choice.kind === "custom" ? (
         <CustomAccentColorInput
           key={appearance}
-          color={accent.color}
+          color={choice.color}
           label={intl.formatMessage(
             {
               id: "settings.appearance.customAccentColor",

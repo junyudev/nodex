@@ -179,7 +179,8 @@ Agents.
   when that view has such a placement, else beside the chat, else in the rail. Failures and
   timeouts name the Mod. A command's tool is for Nodex only; Agents never see it.
 - **Themes** add accent colors to Settings › Appearance, under the Mod's name. A chosen Mod
-  theme follows the Mod's updates and returns to the default accent when the Mod is removed.
+  theme follows the Mod's updates and returns to the default accent when the Mod is removed. The
+  accent belongs to the whole app, so a Mod limited to chosen Projects offers no themes.
 - Disabling or removing a Mod, or changing which Projects it applies to, removes its
   contributions wherever it no longer applies. An open view shows an unavailable state with
   **Retry** and **Open in Mods**.

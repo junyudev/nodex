@@ -10,6 +10,8 @@ import type { MutableRefObject, RefObject } from "react";
 import type { PageStageProps, PageStageSessionSnapshot } from "../board/page-stage/types";
 import type { WorkbenchPageStageSurfaceConfig } from "../../../shared/workbench-scene";
 import type { PageStageHistoryModalContext } from "@/lib/workbench-page-history";
+import { WorkbenchPanelAppMenu } from "./workbench-thread-app-menu";
+import type { PluginAppBinding } from "../../../shared/agent-plugins/app-binding";
 import { useIntl } from "@/lib/i18n";
 import { toast } from "@/components/ui/toast";
 import type { WorkbenchSceneOwner } from "../../../shared/workbench-scene";
@@ -89,6 +91,7 @@ export function WorkbenchPageSurface({
   onOpenDatabase,
   onOpenPage,
   onOpenPageFile,
+  onOpenPageApp,
   onOpenPageInNewWindow,
   onOpenCanvas,
   onOpenTerminalPanel,
@@ -113,6 +116,7 @@ export function WorkbenchPageSurface({
   readonly onClose: () => void;
   readonly onOpenDatabase: (databaseId: DatabaseId) => void;
   readonly onOpenPageInNewWindow?: OpenPageInNewWindowHandler;
+  readonly onOpenPageApp?: (binding: Extract<PluginAppBinding, { kind: "page" }>) => void;
   readonly onOpenPageFile?: import("@/lib/workbench-page-file-opener").OpenPageFileTabHandler;
   readonly onOpenPage: (
     pageId: string,
@@ -322,6 +326,14 @@ export function WorkbenchPageSurface({
           : null
       }
       onOpenDatabase={onOpenDatabase}
+      appActions={
+        onOpenPageApp && execution.locationAvailable ? (
+          <WorkbenchPanelAppMenu
+            anchor={{ kind: "page", pageId, projectId: execution.pageHomeProjectId }}
+            onOpen={onOpenPageApp}
+          />
+        ) : undefined
+      }
       onOpenPageFile={
         onOpenPageFile
           ? async (input) => {

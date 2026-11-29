@@ -1,9 +1,46 @@
 import type { McpRenderableResource } from "../mcp-app/mcp-app-resource-contract";
 import type {
-  PluginAppBinding,
+  ModPageContext,
   PluginAppCatalogEntry,
   PluginAppLaunchInput,
 } from "./app-entrypoints";
+import type { PluginAppBinding } from "./app-binding";
+import type { ModTheme } from "../mods/manifest";
+
+export interface ModCommandEntry {
+  readonly pluginId: string;
+  readonly pluginName: string;
+  /** The Mod's authorized logo, shown beside its commands. */
+  readonly logoUrl: string | null;
+  readonly id: string;
+  readonly title: string;
+}
+
+export interface ModCommandInvocation {
+  readonly pluginId: string;
+  readonly commandId: string;
+  readonly projectId: string | null;
+  readonly pageId?: string;
+  readonly sessionId?: string;
+  readonly file?: Extract<PluginAppBinding, { kind: "file" }>["file"];
+}
+
+export interface ModCommandContextInput {
+  readonly page?: ModPageContext;
+  readonly chat?: { readonly sessionId: string };
+  readonly project?: { readonly projectId: string };
+}
+
+export interface ModCommandResult {
+  readonly text: string;
+  readonly view?: PluginAppBinding;
+}
+
+export interface ModThemeEntry extends ModTheme {
+  readonly pluginId: string;
+  readonly pluginName: string;
+}
+
 export type AgentPluginFailure = {
   readonly code: string;
   readonly message: string;
@@ -26,6 +63,18 @@ export type PluginAppViewEvent =
   | { readonly viewId: string; readonly kind: "resource-updated"; readonly uri: string };
 
 export interface PluginAppIpcApi {
+  "agent-plugins:mod-commands": {
+    args: [projectId: string | null];
+    result: AgentPluginResult<readonly ModCommandEntry[]>;
+  };
+  "agent-plugins:mod-command-run": {
+    args: [input: ModCommandInvocation];
+    result: AgentPluginResult<ModCommandResult>;
+  };
+  "agent-plugins:mod-themes": {
+    args: [];
+    result: AgentPluginResult<readonly ModThemeEntry[]>;
+  };
   "agent-plugins:app-entries": {
     args: [projectId: string | null];
     result: AgentPluginResult<readonly PluginAppCatalogEntry[]>;

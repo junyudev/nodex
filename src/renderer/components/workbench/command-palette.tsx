@@ -1,3 +1,4 @@
+import type { ModCommandEntry } from "../../../shared/agent-plugins/ipc";
 import { useOfferedAppComponentIds } from "@/features/app-components/use-app-components";
 import { settingsSearchIndex } from "./workbench-settings-search-catalog";
 import { FormattedMessage, useIntl } from "@/lib/i18n";
@@ -35,6 +36,7 @@ import {
 } from "@/lib/command-palette";
 import {
   buildCommandPaletteCommands,
+  buildModPaletteCommands,
   executeCommandPaletteShellCommand,
   isCommandPaletteShellCommandId,
   type CommandPaletteShellCommandContext,
@@ -81,6 +83,8 @@ interface CommandPaletteProps {
   recentPageSessions: readonly RecentPageSession[];
   commandContext: Omit<CommandPaletteShellCommandContext, "isMac" | "now">;
   commandHandlers: CommandPaletteShellCommandHandlers;
+  modCommands?: readonly ModCommandEntry[];
+  onExecuteMod?: (commandId: string) => void;
   /** Runs a chosen snooze on the chat on screen. */
   onSnooze: (command: SnoozeCommand) => void;
   /** Opens each Space other than this window's. */
@@ -251,6 +255,8 @@ function CommandPaletteContents({
     commandContext,
     commandHandlers,
     onSnooze,
+    modCommands,
+    onExecuteMod,
     customizeResults,
     spaceCommands,
     onOpenPage,
@@ -315,6 +321,7 @@ function CommandPaletteContents({
       }),
     ),
     ...(spaceCommands?.commands ?? []),
+    ...buildModPaletteCommands(modCommands ?? []),
   ];
 
   const handleExecute = (item: PaletteItem, query: string) => {
@@ -341,6 +348,10 @@ function CommandPaletteContents({
     const customizeResult = customizeResultsById.get(item.id);
     if (customizeResult) {
       openCustomizeItem?.(customizeResult.item, { title: customizeResult.title });
+      return;
+    }
+    if (item.id.startsWith("mod:")) {
+      onExecuteMod?.(item.id);
       return;
     }
     if (spaceCommands?.execute(item.id)) return;
