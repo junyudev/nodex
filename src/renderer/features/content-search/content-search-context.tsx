@@ -187,6 +187,47 @@ function focusContentSearchInput(): void {
   });
 }
 
+/** A Find render or pending operation can outlive the surface that registered it. */
+function createLocalSourceLease(initial: ContentSearchLocalSource) {
+  let current: ContentSearchLocalSource | null = initial;
+  const source: ContentSearchLocalSource = {
+    domain: initial.domain,
+    contextId: initial.contextId,
+    readyForChatReveal: initial.readyForChatReveal,
+    isFocused: initial.isFocused ? () => current?.isFocused?.() ?? false : undefined,
+    findHost: initial.findHost ? () => current?.findHost?.() ?? null : undefined,
+    subscribe: initial.subscribe
+      ? (listener) => current?.subscribe?.(listener) ?? (() => {})
+      : undefined,
+    replace: initial.replace
+      ? {
+          current: (text) => current?.replace?.current(text),
+          all: (text) => current?.replace?.all(text),
+        }
+      : undefined,
+    search: (query, limit, options) =>
+      current?.search(query, limit, options) ?? {
+        query,
+        matches: [],
+        totalMatches: 0,
+        capped: false,
+      },
+    ensureVisible: (match, options) => current?.ensureVisible?.(match, options),
+    publishResult: (result, matchId) => current?.publishResult?.(result, matchId),
+    activate: (match, query, options) => current?.activate(match, query, options),
+    returnFocus: () => current?.returnFocus?.(),
+    clear: () => current?.clear(),
+  };
+  return {
+    source,
+    release() {
+      const previous = current;
+      current = null;
+      previous?.clear();
+    },
+  };
+}
+
 interface ContentSearchRequests {
   openRequest?: ContentSearchOpenRequest | null;
   chatReveal?: WorkbenchChatSearchRequest;
@@ -433,15 +474,21 @@ export function ContentSearchProvider({
     stepLocal(domain, -1);
   }, [state.domain, stepLocal]);
 
-  const registerLocalSource = useCallback((source: ContentSearchLocalSource) => {
+  const registerLocalSource = useCallback((input: ContentSearchLocalSource) => {
+    const { source, release } = createLocalSourceLease(input);
+    const { contextId } = source;
     sourcesRef.current.add(source);
     setSources([...sourcesRef.current]);
     return () => {
       if (!sourcesRef.current.delete(source)) return;
-      source.clear();
+      release();
+      if (activeSourceRef.current === source) {
+        activeSourceRef.current = undefined;
+        activeEnsureAbortRef.current?.abort();
+      }
       setSources([...sourcesRef.current]);
       setState((current) =>
-        current.pageContextId === source.contextId
+        current.pageContextId === contextId
           ? { ...current, pageContextId: null, pageReveal: null }
           : current,
       );
