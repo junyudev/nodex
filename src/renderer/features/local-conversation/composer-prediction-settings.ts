@@ -25,10 +25,18 @@ import {
 import { runConversationOperation } from "./local-conversation-operations";
 import { resolveRendererTransport } from "../../lib/renderer-transport";
 
+type ComposerPredictionAvailabilityKey = readonly ["composer_prediction_availability", string];
+
+function readComposerPredictionAvailability({
+  queryKey: [, hostId],
+}: QueryFunctionContext<ComposerPredictionAvailabilityKey>) {
+  return runConversationOperation("codex:composer-prediction:availability", hostId);
+}
+
 export const composerPredictionAvailabilityOptions = (hostId: string) =>
   queryOptions({
     queryKey: ["composer_prediction_availability", hostId],
-    queryFn: () => runConversationOperation("codex:composer-prediction:availability", hostId),
+    queryFn: readComposerPredictionAvailability,
     gcTime: 0,
     retry: false,
     networkMode: "always",
