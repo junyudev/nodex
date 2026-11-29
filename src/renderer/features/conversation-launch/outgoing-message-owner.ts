@@ -2,9 +2,9 @@ import type { CodexConversationTurn, CodexPromptInput, CodexUserAttachment } fro
 import { createUuidV7 } from "../../../shared/uuid-v7";
 import type { CodexTranscriptStructure } from "../local-conversation/normalized-transcript-read-owner";
 
-export type FirstSubmissionBackend = string;
+export type OutgoingMessageBackend = string;
 
-export type FirstSubmissionPhase =
+export type OutgoingMessagePhase =
   | "accepted"
   | "materializingTarget"
   | "startingThread"
@@ -12,24 +12,24 @@ export type FirstSubmissionPhase =
   | "startingTurn"
   | "failed";
 
-export interface FirstSubmissionIdentity {
+export interface OutgoingMessageIdentity {
   readonly launchId: string;
   readonly clientUserMessageId: string;
 }
 
-export interface FirstSubmissionHandle extends FirstSubmissionIdentity {
+export interface OutgoingMessageHandle extends OutgoingMessageIdentity {
   readonly originProjectId: string | null;
   readonly originSessionId: string;
   readonly acceptedAt: number;
 }
 
-export interface FirstSubmissionFailure {
+export interface OutgoingMessageFailure {
   readonly message: string;
   readonly stage: "materializingTarget" | "startingThread" | "adoptingOwner" | "startingTurn";
 }
 
-export interface SessionFirstSubmission extends FirstSubmissionIdentity {
-  readonly backend: FirstSubmissionBackend;
+export interface OutgoingMessage extends OutgoingMessageIdentity {
+  readonly backend: OutgoingMessageBackend;
   readonly originProjectId: string | null;
   readonly originSessionId: string;
   readonly targetProjectId: string | null;
@@ -38,34 +38,34 @@ export interface SessionFirstSubmission extends FirstSubmissionIdentity {
   readonly clientThreadId: string | null;
   readonly prompt: string;
   readonly promptInput: CodexPromptInput | undefined;
-  readonly phase: FirstSubmissionPhase;
+  readonly phase: OutgoingMessagePhase;
   readonly acceptedAt: number;
   readonly updatedAt: number;
-  readonly failure: FirstSubmissionFailure | null;
+  readonly failure: OutgoingMessageFailure | null;
 }
 
-export interface SessionFirstSubmissionsSnapshot {
-  readonly submissions: readonly SessionFirstSubmission[];
+export interface OutgoingMessagesSnapshot {
+  readonly submissions: readonly OutgoingMessage[];
 }
 
-export interface FirstSubmissionPresentationTarget {
+export interface OutgoingMessagePresentationTarget {
   readonly projectId: string | null;
   readonly sessionId: string | null;
   readonly threadId: string | null;
   readonly clientThreadId?: string | null;
 }
 
-export interface BeginFirstSubmissionInput {
-  readonly backend: FirstSubmissionBackend;
+export interface BeginOutgoingMessageInput {
+  readonly backend: OutgoingMessageBackend;
   readonly originProjectId: string | null;
   readonly originSessionId: string;
   readonly prompt: string;
   readonly promptInput?: CodexPromptInput;
   /** Commands that survive a panel remount retain their original admission identity. */
-  readonly identity?: FirstSubmissionIdentity & { readonly acceptedAt: number };
+  readonly identity?: OutgoingMessageIdentity & { readonly acceptedAt: number };
 }
 
-interface SessionFirstSubmissionOwnerDependencies {
+interface OutgoingMessageOwnerDependencies {
   readonly createId?: () => string;
   readonly now?: () => number;
 }
@@ -75,9 +75,9 @@ function submissionNow(): number {
   return Date.now();
 }
 
-type FirstSubmissionPatch = Partial<
+type OutgoingMessagePatch = Partial<
   Pick<
-    SessionFirstSubmission,
+    OutgoingMessage,
     | "backend"
     | "targetProjectId"
     | "targetSessionId"
@@ -88,11 +88,11 @@ type FirstSubmissionPatch = Partial<
   >
 >;
 
-const EMPTY_SNAPSHOT: SessionFirstSubmissionsSnapshot = Object.freeze({
+const EMPTY_SNAPSHOT: OutgoingMessagesSnapshot = Object.freeze({
   submissions: Object.freeze([]),
 });
 
-const PHASE_ORDER: Readonly<Record<Exclude<FirstSubmissionPhase, "failed">, number>> = {
+const PHASE_ORDER: Readonly<Record<Exclude<OutgoingMessagePhase, "failed">, number>> = {
   accepted: 0,
   materializingTarget: 1,
   startingThread: 2,
@@ -101,8 +101,8 @@ const PHASE_ORDER: Readonly<Record<Exclude<FirstSubmissionPhase, "failed">, numb
 };
 
 function isStalePhase(
-  current: FirstSubmissionPhase,
-  next: FirstSubmissionPhase | undefined,
+  current: OutgoingMessagePhase,
+  next: OutgoingMessagePhase | undefined,
 ): boolean {
   if (!next || next === current || next === "failed") return false;
   if (current === "failed") return true;
@@ -120,7 +120,7 @@ export function readCanonicalClientUserMessageId(turn: CodexConversationTurn): s
   return null;
 }
 
-export function hasCanonicalFirstSubmission(
+export function hasCanonicalOutgoingMessage(
   turns: readonly CodexConversationTurn[],
   clientUserMessageId: string,
 ): boolean {
@@ -128,7 +128,7 @@ export function hasCanonicalFirstSubmission(
 }
 
 /** A renderer-optimistic turn has no server id and is not yet a safe handoff boundary. */
-export function hasDurableCanonicalFirstSubmission(
+export function hasDurableCanonicalOutgoingMessage(
   turns: readonly CodexConversationTurn[],
   clientUserMessageId: string,
   normalizedTurns?: CodexTranscriptStructure["turns"],
@@ -145,8 +145,8 @@ export function hasDurableCanonicalFirstSubmission(
   );
 }
 
-function buildUserAttachments(submission: SessionFirstSubmission): CodexUserAttachment[] {
-  const itemId = `first-submission:${submission.clientUserMessageId}`;
+function buildUserAttachments(submission: OutgoingMessage): CodexUserAttachment[] {
+  const itemId = `outgoing-message:${submission.clientUserMessageId}`;
   const promptInput = submission.promptInput;
   if (!promptInput) return [];
 
@@ -206,13 +206,13 @@ function buildUserAttachments(submission: SessionFirstSubmission): CodexUserAtta
   return [...files, ...images];
 }
 
-const presentationTurns = new WeakMap<SessionFirstSubmission, CodexConversationTurn>();
-export function buildFirstSubmissionPresentationTurn(
-  submission: SessionFirstSubmission,
+const presentationTurns = new WeakMap<OutgoingMessage, CodexConversationTurn>();
+export function buildOutgoingMessagePresentationTurn(
+  submission: OutgoingMessage,
 ): CodexConversationTurn {
   const cached = presentationTurns.get(submission);
   if (cached) return cached;
-  const itemId = `first-submission:${submission.clientUserMessageId}`;
+  const itemId = `outgoing-message:${submission.clientUserMessageId}`;
   const threadId = submission.threadId ?? `launch:${submission.launchId}`;
   const userAttachments = buildUserAttachments(submission);
   const failed = submission.phase === "failed";
@@ -259,8 +259,8 @@ export function buildFirstSubmissionPresentationTurn(
 }
 
 function matchesPresentationTarget(
-  submission: SessionFirstSubmission,
-  target: FirstSubmissionPresentationTarget,
+  submission: OutgoingMessage,
+  target: OutgoingMessagePresentationTarget,
 ): boolean {
   if (target.threadId && submission.threadId === target.threadId) return true;
   if (target.clientThreadId && submission.clientThreadId === target.clientThreadId) return true;
@@ -268,10 +268,10 @@ function matchesPresentationTarget(
   return submission.targetSessionId === target.sessionId;
 }
 
-export function selectSessionFirstSubmission(
-  snapshot: SessionFirstSubmissionsSnapshot,
-  target: FirstSubmissionPresentationTarget,
-): SessionFirstSubmission | null {
+export function selectOutgoingMessage(
+  snapshot: OutgoingMessagesSnapshot,
+  target: OutgoingMessagePresentationTarget,
+): OutgoingMessage | null {
   return (
     [...snapshot.submissions]
       .reverse()
@@ -279,46 +279,46 @@ export function selectSessionFirstSubmission(
   );
 }
 
-export function projectSessionFirstSubmissionTurns(
-  snapshot: SessionFirstSubmissionsSnapshot,
-  target: FirstSubmissionPresentationTarget,
+export function projectOutgoingMessageTurns(
+  snapshot: OutgoingMessagesSnapshot,
+  target: OutgoingMessagePresentationTarget,
   canonicalTurns: readonly CodexConversationTurn[],
 ): CodexConversationTurn[] {
-  const submission = selectSessionFirstSubmission(snapshot, target);
-  if (!submission || hasCanonicalFirstSubmission(canonicalTurns, submission.clientUserMessageId)) {
+  const submission = selectOutgoingMessage(snapshot, target);
+  if (!submission || hasCanonicalOutgoingMessage(canonicalTurns, submission.clientUserMessageId)) {
     return canonicalTurns as CodexConversationTurn[];
   }
-  return [...canonicalTurns, buildFirstSubmissionPresentationTurn(submission)];
+  return [...canonicalTurns, buildOutgoingMessagePresentationTurn(submission)];
 }
 
-export interface SessionFirstSubmissionOwner {
-  readonly getSnapshot: () => SessionFirstSubmissionsSnapshot;
+export interface OutgoingMessageOwner {
+  readonly getSnapshot: () => OutgoingMessagesSnapshot;
   readonly subscribe: (listener: () => void) => () => void;
-  readonly begin: (input: BeginFirstSubmissionInput) => FirstSubmissionHandle;
-  readonly update: (launchId: string, patch: FirstSubmissionPatch) => void;
-  readonly fail: (launchId: string, failure: FirstSubmissionFailure) => void;
+  readonly begin: (input: BeginOutgoingMessageInput) => OutgoingMessageHandle;
+  readonly update: (launchId: string, patch: OutgoingMessagePatch) => void;
+  readonly fail: (launchId: string, failure: OutgoingMessageFailure) => void;
   readonly complete: (launchId: string) => void;
   readonly projectTurns: (
-    target: FirstSubmissionPresentationTarget,
+    target: OutgoingMessagePresentationTarget,
     canonicalTurns: readonly CodexConversationTurn[],
   ) => CodexConversationTurn[];
   readonly dispose: () => void;
 }
 
-export function createSessionFirstSubmissionOwner(
-  dependencies: SessionFirstSubmissionOwnerDependencies = {},
-): SessionFirstSubmissionOwner {
+export function createOutgoingMessageOwner(
+  dependencies: OutgoingMessageOwnerDependencies = {},
+): OutgoingMessageOwner {
   const createId = dependencies.createId ?? createUuidV7;
   const now = dependencies.now ?? submissionNow;
   const listeners = new Set<() => void>();
   let snapshot = EMPTY_SNAPSHOT;
 
-  const publish = (submissions: readonly SessionFirstSubmission[]): void => {
+  const publish = (submissions: readonly OutgoingMessage[]): void => {
     snapshot = Object.freeze({ submissions: Object.freeze([...submissions]) });
     for (const listener of listeners) listener();
   };
 
-  const update = (launchId: string, patch: FirstSubmissionPatch): void => {
+  const update = (launchId: string, patch: OutgoingMessagePatch): void => {
     let changed = false;
     const submissions = snapshot.submissions.map((submission) => {
       if (submission.launchId !== launchId) return submission;
@@ -329,7 +329,7 @@ export function createSessionFirstSubmissionOwner(
         updatedAt: now(),
       });
       changed = Object.entries(patch).some(
-        ([key, value]) => submission[key as keyof SessionFirstSubmission] !== value,
+        ([key, value]) => submission[key as keyof OutgoingMessage] !== value,
       );
       return changed ? candidate : submission;
     });
@@ -355,7 +355,7 @@ export function createSessionFirstSubmissionOwner(
           submission.targetProjectId === input.originProjectId;
         return !matchesOrigin && !matchesCurrentTarget;
       });
-      const submission: SessionFirstSubmission = Object.freeze({
+      const submission: OutgoingMessage = Object.freeze({
         launchId,
         clientUserMessageId,
         backend: input.backend,
@@ -391,7 +391,7 @@ export function createSessionFirstSubmissionOwner(
       publish(submissions);
     },
     projectTurns: (target, canonicalTurns) =>
-      projectSessionFirstSubmissionTurns(snapshot, target, canonicalTurns),
+      projectOutgoingMessageTurns(snapshot, target, canonicalTurns),
     dispose: () => {
       listeners.clear();
       snapshot = EMPTY_SNAPSHOT;
@@ -399,4 +399,4 @@ export function createSessionFirstSubmissionOwner(
   };
 }
 
-export const sessionFirstSubmissionOwner = createSessionFirstSubmissionOwner();
+export const outgoingMessageOwner = createOutgoingMessageOwner();

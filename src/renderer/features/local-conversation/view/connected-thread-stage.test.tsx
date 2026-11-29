@@ -37,7 +37,7 @@ import { ConversationRuntimeContext, type ConversationRuntime } from "../convers
 import { NativeConversationHistoryOwner } from "../native-conversation-history-owner";
 import { createNativeConversationHistoryRuntime } from "../native-conversation-history-adapter";
 import type { FloatingComposerPlacement } from "@/features/floating-composer/floating-composer";
-import { sessionFirstSubmissionOwner } from "../../conversation-launch/session-first-submission-owner";
+import { outgoingMessageOwner } from "../../conversation-launch/outgoing-message-owner";
 // Load the fixed stage graph during collection, before any test owns an async act scope.
 import { ConnectedThreadStage } from "./connected-thread-stage";
 
@@ -1212,14 +1212,14 @@ describe("ConnectedThreadStage read-state control plane", () => {
 describe("ConnectedThreadStage new-chat home", () => {
   test("replaces the provisional first submission with its canonical row before releasing it", async () => {
     installAsyncRequestAnimationFrame();
-    sessionFirstSubmissionOwner.dispose();
-    const submission = sessionFirstSubmissionOwner.begin({
+    outgoingMessageOwner.dispose();
+    const submission = outgoingMessageOwner.begin({
       backend: "codex",
       originProjectId: "project_1",
       originSessionId: "session_1",
       prompt: "Keep one row through canonical handoff.",
     });
-    sessionFirstSubmissionOwner.update(submission.launchId, {
+    outgoingMessageOwner.update(submission.launchId, {
       threadId: "thread_active",
       phase: "startingTurn",
     });
@@ -1301,18 +1301,18 @@ describe("ConnectedThreadStage new-chat home", () => {
           view.container.querySelector('[data-user-message-bubble="true"]')?.textContent,
         ).toContain("Canonical first submission is visible."),
       );
-      expect(sessionFirstSubmissionOwner.getSnapshot().submissions).toHaveLength(1);
+      expect(outgoingMessageOwner.getSnapshot().submissions).toHaveLength(1);
       await advancePresentationFrame();
-      expect(sessionFirstSubmissionOwner.getSnapshot().submissions).toHaveLength(1);
+      expect(outgoingMessageOwner.getSnapshot().submissions).toHaveLength(1);
       await advancePresentationFrame();
-      expect(sessionFirstSubmissionOwner.getSnapshot().submissions).toHaveLength(0);
+      expect(outgoingMessageOwner.getSnapshot().submissions).toHaveLength(0);
       expect(view.container.querySelectorAll('[data-user-message-bubble="true"]')).toHaveLength(1);
       expect(
         view.container.querySelector('[data-user-message-bubble="true"]')?.textContent,
       ).toContain("Canonical first submission is visible.");
     } finally {
       view.unmount();
-      sessionFirstSubmissionOwner.dispose();
+      outgoingMessageOwner.dispose();
       requestFrame.mockRestore();
       cancelFrame.mockRestore();
     }

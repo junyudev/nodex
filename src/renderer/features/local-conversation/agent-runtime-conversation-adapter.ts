@@ -138,7 +138,7 @@ import type {
   ConversationProviderPresentation,
 } from "./thread-stage-types";
 import type { AgentModelPickerEntry } from "../../components/shared/agent-runtime/agent-model-picker";
-import { sessionFirstSubmissionOwner } from "../conversation-launch/session-first-submission-owner";
+import { outgoingMessageOwner } from "../conversation-launch/outgoing-message-owner";
 import { setLocalConversationThreadPresented } from "./local-conversation-store";
 import { resolveComposerInventoryIconUrl } from "../../../shared/codex-composer-inventory-icon";
 import { threadWorkspaceAvailabilityQuery } from "@/lib/managed-worktree-runtime";
@@ -1917,7 +1917,7 @@ export function useAgentRuntimeConversationAdapter(input: {
         modelOf(selection) && !provisionalChoice ? null : resolveDefaultSelection();
       // Its failure is reported where the launch awaits it.
       pendingSelection?.catch(() => {});
-      const submission = sessionFirstSubmissionOwner.begin({
+      const submission = outgoingMessageOwner.begin({
         backend: selection.binding.driver,
         originProjectId: request.projectId,
         originSessionId: request.sessionId,
@@ -1950,7 +1950,7 @@ export function useAgentRuntimeConversationAdapter(input: {
           { kind: "session", sessionId },
         );
       }
-      sessionFirstSubmissionOwner.update(submission.launchId, {
+      outgoingMessageOwner.update(submission.launchId, {
         targetSessionId: sessionId,
         targetProjectId: request.projectId,
         phase: "startingThread",
@@ -1972,7 +1972,7 @@ export function useAgentRuntimeConversationAdapter(input: {
             : catalogState.providers;
           const resolved = requireAgentRuntimeModelSelection(launchProviders, modelSelection);
           if (launchSelection.binding.driver !== selection.binding.driver)
-            sessionFirstSubmissionOwner.update(submission.launchId, {
+            outgoingMessageOwner.update(submission.launchId, {
               backend: launchSelection.binding.driver,
             });
           const presentationTicket =
@@ -2016,7 +2016,7 @@ export function useAgentRuntimeConversationAdapter(input: {
               sessionId: result.sessionId,
             });
           setCreatedTarget({ sessionId: result.sessionId, threadId: result.threadId });
-          sessionFirstSubmissionOwner.update(submission.launchId, {
+          outgoingMessageOwner.update(submission.launchId, {
             threadId: result.threadId,
             phase: "startingTurn",
           });
@@ -2024,7 +2024,7 @@ export function useAgentRuntimeConversationAdapter(input: {
         },
         {
           onError: (cause) => {
-            sessionFirstSubmissionOwner.fail(submission.launchId, {
+            outgoingMessageOwner.fail(submission.launchId, {
               stage: "startingThread",
               message: cause instanceof Error ? cause.message : String(cause),
             });

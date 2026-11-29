@@ -16,7 +16,7 @@ import {
   projectAgentConversation,
 } from "./agent-conversation-presentation";
 import { buildRendererItemStream } from "../renderer/features/local-conversation/projection/build-renderer-item-stream";
-import { hasDurableCanonicalFirstSubmission } from "../renderer/features/conversation-launch/session-first-submission-owner";
+import { hasDurableCanonicalOutgoingMessage } from "../renderer/features/conversation-launch/outgoing-message-owner";
 import { buildAgentHistoryImageSource, parseAgentHistoryImageSource } from "./agent-history-images";
 
 describe("agent conversation presentation", () => {
@@ -727,7 +727,7 @@ describe("agent conversation presentation", () => {
   describe.each(["claude", "acp"] as const)("%s shared conversation presentation", (backend) => {
     test("uses the normal timeline and acknowledges the accepted first message without raw Codex records", () => {
       const conversation = projectAgentConversation(presentation(backend), summary);
-      expect(hasDurableCanonicalFirstSubmission(conversation.turns, "client-message")).toBe(true);
+      expect(hasDurableCanonicalOutgoingMessage(conversation.turns, "client-message")).toBe(true);
       expect(conversation.turns[0]?.items.every((item) => item.rawItem === undefined)).toBe(true);
       const items = buildRendererItemStream({
         entries: conversation.turns[0]!.items,

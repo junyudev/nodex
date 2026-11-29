@@ -3113,11 +3113,10 @@ describe("local-conversation-store", () => {
     const { CodexAppServerManager, __resetLocalConversationStoreForTests } =
       await import("./local-conversation-store");
     const { dispatchCodexAppServerMessage } = await import("./app-server-message-bus");
-    const { sessionFirstSubmissionOwner } =
-      await import("../conversation-launch/session-first-submission-owner");
+    const { outgoingMessageOwner } = await import("../conversation-launch/outgoing-message-owner");
     resetLocalConversationStoreTestHarness(__resetLocalConversationStoreForTests);
     const manager = trackNativeTestManager(new CodexAppServerManager("local"));
-    const active = sessionFirstSubmissionOwner.begin({
+    const active = outgoingMessageOwner.begin({
       backend: "codex",
       originProjectId: "project-1",
       originSessionId: "session-1",
@@ -3152,7 +3151,7 @@ describe("local-conversation-store", () => {
         "startingThread",
       );
     } finally {
-      sessionFirstSubmissionOwner.dispose();
+      outgoingMessageOwner.dispose();
       manager.destroy();
     }
   });

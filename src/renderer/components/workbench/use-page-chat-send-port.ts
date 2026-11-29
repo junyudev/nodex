@@ -4,7 +4,7 @@ import type { WorkbenchSubmitPresentation } from "../../../shared/nodex-app-tool
 import type { ContentRoutingContext } from "../../../shared/content-routing-context";
 import { prepareAgentMessage } from "../../../shared/agent-prompt";
 import { createUuidV7 } from "../../../shared/uuid-v7";
-import { sessionFirstSubmissionOwner } from "@/features/conversation-launch/session-first-submission-owner";
+import { outgoingMessageOwner } from "@/features/conversation-launch/outgoing-message-owner";
 import type { EnsureDefaultDraftOptions } from "@/features/local-conversation/thread-stage-types";
 import { agentRuntimePromptImages } from "@/lib/agent-runtime-prompt";
 import { agentRuntimeRuntime } from "@/lib/agent-runtime-runtime";
@@ -91,7 +91,7 @@ export function usePageChatSendPort({
         submittedPresentation,
       );
       // Launch links the Page in its binding transaction, so a rejected launch leaves no link.
-      const submission = sessionFirstSubmissionOwner.begin({
+      const submission = outgoingMessageOwner.begin({
         backend: "codex",
         originProjectId: input.projectId,
         originSessionId: targetSessionId,
@@ -99,7 +99,7 @@ export function usePageChatSendPort({
         promptInput,
         identity,
       });
-      sessionFirstSubmissionOwner.update(submission.launchId, { phase: "startingThread" });
+      outgoingMessageOwner.update(submission.launchId, { phase: "startingThread" });
       try {
         const result = await launchAgentRuntimeSession({
           projectId: input.projectId,
@@ -110,7 +110,7 @@ export function usePageChatSendPort({
           initialPageIds: [pageId],
           workPage: { pageId, onlyIfAgentWork: true },
           onSelectionResolved: (backend) =>
-            sessionFirstSubmissionOwner.update(submission.launchId, { backend }),
+            outgoingMessageOwner.update(submission.launchId, { backend }),
           presentationTicket,
           launchIdentity: {
             launchId: submission.launchId,
@@ -118,7 +118,7 @@ export function usePageChatSendPort({
             acceptedAt: submission.acceptedAt,
           },
         });
-        sessionFirstSubmissionOwner.update(submission.launchId, {
+        outgoingMessageOwner.update(submission.launchId, {
           threadId: result.threadId,
           phase: "startingTurn",
         });
@@ -129,7 +129,7 @@ export function usePageChatSendPort({
           messageId: submission.clientUserMessageId,
         };
       } catch (cause) {
-        sessionFirstSubmissionOwner.fail(submission.launchId, {
+        outgoingMessageOwner.fail(submission.launchId, {
           stage: "startingThread",
           message: cause instanceof Error ? cause.message : String(cause),
         });

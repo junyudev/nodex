@@ -130,10 +130,10 @@ import {
   mcpAppsQueryOptions,
 } from "@/lib/query-options";
 import {
-  useAcknowledgeSessionFirstSubmission,
-  useSessionFirstSubmission,
-  useSessionFirstSubmissionTurns,
-} from "../../conversation-launch/use-session-first-submission";
+  useAcknowledgeOutgoingMessage,
+  useOutgoingMessage,
+  useOutgoingMessageTurns,
+} from "../../conversation-launch/use-outgoing-message";
 import type { CodexConversationTurn } from "../../../lib/types";
 import { useRuntimeExecutionLocation } from "@/lib/use-session-execution";
 
@@ -389,8 +389,8 @@ interface ConnectedThreadStageBodyProps {
   transcriptVisible?: boolean;
   turnDiffHoverPreviewDisabled?: boolean;
   presentedTurns?: CodexConversationTurn[];
-  firstSubmissionTurn?: CodexConversationTurn | null;
-  firstSubmissionActive?: boolean;
+  outgoingMessageTurn?: CodexConversationTurn | null;
+  firstMessageLaunching?: boolean;
   readOnly?: boolean;
   presentation?: ThreadBodyPresentation;
 }
@@ -408,8 +408,8 @@ function ConnectedThreadStageBody({
   transcriptVisible = true,
   turnDiffHoverPreviewDisabled = false,
   presentedTurns,
-  firstSubmissionTurn,
-  firstSubmissionActive = false,
+  outgoingMessageTurn,
+  firstMessageLaunching = false,
   readOnly = false,
   presentation = "main",
 }: ConnectedThreadStageBodyProps) {
@@ -421,7 +421,7 @@ function ConnectedThreadStageBody({
   const turns = presentedTurns ?? canonicalTurns;
   const { structure: transcriptStructure } =
     useCodexConversationTranscriptStructure(activeThreadId);
-  useAcknowledgeSessionFirstSubmission(
+  useAcknowledgeOutgoingMessage(
     {
       projectId: input.projectId,
       sessionId: input.sessionId ?? input.newThreadTarget?.sessionId ?? null,
@@ -483,7 +483,7 @@ function ConnectedThreadStageBody({
           isNewThreadTab: input.isNewThreadTab,
           newThreadTarget: input.newThreadTarget,
           threadStartProgress: input.threadStartProgress,
-          firstSubmissionActive,
+          firstMessageLaunching,
           readOnly,
           emptyHistory:
             emptyHistoryTitle === undefined || emptyHistoryDescription === undefined
@@ -505,7 +505,7 @@ function ConnectedThreadStageBody({
       input.newThreadTarget,
       input.threadStartProgress,
       parentTurns,
-      firstSubmissionActive,
+      firstMessageLaunching,
       readOnly,
     ],
   );
@@ -539,7 +539,7 @@ function ConnectedThreadStageBody({
       isSideChat: Boolean(input.sideChatContext),
       cwd,
       turns,
-      firstSubmissionTurn,
+      outgoingMessageTurn,
       turnPagination: conversationSnapshot?.turnPagination ?? null,
       historyRows: conversationSnapshot?.historyRows,
       history,
@@ -596,7 +596,7 @@ function ConnectedThreadStageBody({
       attachmentState,
       statusType,
       turns,
-      firstSubmissionTurn,
+      outgoingMessageTurn,
     ],
   );
 
@@ -630,8 +630,8 @@ type ConnectedFloatingThreadTranscriptProps = Omit<
   | "transcriptVisible"
   | "turnDiffHoverPreviewDisabled"
   | "presentedTurns"
-  | "firstSubmissionTurn"
-  | "firstSubmissionActive"
+  | "outgoingMessageTurn"
+  | "firstMessageLaunching"
   | "presentation"
 >;
 
@@ -643,7 +643,7 @@ type ConnectedFloatingThreadTranscriptProps = Omit<
 function ConnectedFloatingThreadTranscript(props: ConnectedFloatingThreadTranscriptProps) {
   const { activeThreadId, input } = props;
   const { turns } = useConversationBodyPresentation(activeThreadId);
-  const firstSubmission = useSessionFirstSubmissionTurns(
+  const firstSubmission = useOutgoingMessageTurns(
     {
       projectId: input.projectId,
       sessionId: input.sessionId ?? input.newThreadTarget?.sessionId ?? null,
@@ -668,8 +668,8 @@ function ConnectedFloatingThreadTranscript(props: ConnectedFloatingThreadTranscr
         presentation="floating"
         turnDiffHoverPreviewDisabled={true}
         presentedTurns={firstSubmission.turns}
-        firstSubmissionTurn={firstSubmission.presentationTurn}
-        firstSubmissionActive={firstSubmission.submission !== null}
+        outgoingMessageTurn={firstSubmission.presentationTurn}
+        firstMessageLaunching={firstSubmission.submission !== null}
       />
     </div>
   );
@@ -1252,7 +1252,7 @@ export function ConnectedThreadComposerDock({
   const preferredHostId = input.activeThreadSummary?.executionHostId ?? null;
   const runtime = useConversationRuntime(activeThreadId, preferredHostId);
   const connection = useLocalConversationConnection(activeThreadId);
-  const firstSubmission = useSessionFirstSubmission({
+  const firstSubmission = useOutgoingMessage({
     projectId: input.projectId,
     sessionId: input.sessionId ?? input.newThreadTarget?.sessionId ?? null,
     threadId: activeThreadId,
@@ -1490,7 +1490,7 @@ function ConnectedThreadStageContent({
   const statusActiveFlags = useConversationStatusActiveFlags(activeThreadId);
   const primaryRequest = useConversationPrimaryRequest(activeThreadId);
   const { turns } = useConversationBodyPresentation(activeThreadId);
-  const firstSubmissionProjection = useSessionFirstSubmissionTurns(
+  const firstSubmissionProjection = useOutgoingMessageTurns(
     {
       projectId: input.projectId,
       sessionId: input.sessionId ?? input.newThreadTarget?.sessionId ?? null,
@@ -1912,8 +1912,8 @@ function ConnectedThreadStageContent({
             transcriptVisible={threadBodyVisible}
             turnDiffHoverPreviewDisabled={turnDiffHoverPreviewDisabled}
             presentedTurns={presentedTurns}
-            firstSubmissionTurn={firstSubmissionProjection.presentationTurn}
-            firstSubmissionActive={hasFirstSubmission}
+            outgoingMessageTurn={firstSubmissionProjection.presentationTurn}
+            firstMessageLaunching={hasFirstSubmission}
             readOnly={childControlsUnavailable || writerConflict}
           />
         }

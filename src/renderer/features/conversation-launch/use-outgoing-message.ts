@@ -3,44 +3,44 @@ import { useEffect, useSyncExternalStore } from "react";
 import type { CodexConversationTurn } from "../../lib/types";
 import type { CodexTranscriptStructure } from "../local-conversation/normalized-transcript-read-owner";
 import {
-  hasDurableCanonicalFirstSubmission,
-  projectSessionFirstSubmissionTurns,
-  selectSessionFirstSubmission,
-  sessionFirstSubmissionOwner,
-  buildFirstSubmissionPresentationTurn,
-  type FirstSubmissionPresentationTarget,
-  type SessionFirstSubmission,
-} from "./session-first-submission-owner";
+  hasDurableCanonicalOutgoingMessage,
+  projectOutgoingMessageTurns,
+  selectOutgoingMessage,
+  outgoingMessageOwner,
+  buildOutgoingMessagePresentationTurn,
+  type OutgoingMessagePresentationTarget,
+  type OutgoingMessage,
+} from "./outgoing-message-owner";
 
-function useFirstSubmissionSnapshot() {
+function useOutgoingMessagesSnapshot() {
   return useSyncExternalStore(
-    sessionFirstSubmissionOwner.subscribe,
-    sessionFirstSubmissionOwner.getSnapshot,
-    sessionFirstSubmissionOwner.getSnapshot,
+    outgoingMessageOwner.subscribe,
+    outgoingMessageOwner.getSnapshot,
+    outgoingMessageOwner.getSnapshot,
   );
 }
 
-export function useSessionFirstSubmission(
-  target: FirstSubmissionPresentationTarget,
-): SessionFirstSubmission | null {
-  const snapshot = useFirstSubmissionSnapshot();
-  return selectSessionFirstSubmission(snapshot, target);
+export function useOutgoingMessage(
+  target: OutgoingMessagePresentationTarget,
+): OutgoingMessage | null {
+  const snapshot = useOutgoingMessagesSnapshot();
+  return selectOutgoingMessage(snapshot, target);
 }
 
-export function useSessionFirstSubmissionTurns(
-  target: FirstSubmissionPresentationTarget,
+export function useOutgoingMessageTurns(
+  target: OutgoingMessagePresentationTarget,
   canonicalTurns: readonly CodexConversationTurn[],
 ): {
-  readonly submission: SessionFirstSubmission | null;
+  readonly submission: OutgoingMessage | null;
   readonly turns: CodexConversationTurn[];
   readonly presentationTurn: CodexConversationTurn | null;
 } {
-  const snapshot = useFirstSubmissionSnapshot();
-  const submission = selectSessionFirstSubmission(snapshot, target);
+  const snapshot = useOutgoingMessagesSnapshot();
+  const submission = selectOutgoingMessage(snapshot, target);
   return {
     submission,
-    turns: projectSessionFirstSubmissionTurns(snapshot, target, canonicalTurns),
-    presentationTurn: submission ? buildFirstSubmissionPresentationTurn(submission) : null,
+    turns: projectOutgoingMessageTurns(snapshot, target, canonicalTurns),
+    presentationTurn: submission ? buildOutgoingMessagePresentationTurn(submission) : null,
   };
 }
 
@@ -69,17 +69,17 @@ function scheduleAfterStablePresentation(callback: () => void): () => void {
  * Keeping it across two presentation frames covers route/body remounts without duplicating the
  * row: projection already yields to canonical data whenever that data is present.
  */
-export function useAcknowledgeSessionFirstSubmission(
-  target: FirstSubmissionPresentationTarget,
+export function useAcknowledgeOutgoingMessage(
+  target: OutgoingMessagePresentationTarget,
   canonicalTurns: readonly CodexConversationTurn[],
   ready: boolean,
   normalizedTurns?: CodexTranscriptStructure["turns"],
 ): void {
-  const snapshot = useFirstSubmissionSnapshot();
-  const submission = selectSessionFirstSubmission(snapshot, target);
+  const snapshot = useOutgoingMessagesSnapshot();
+  const submission = selectOutgoingMessage(snapshot, target);
   const durableCanonicalSubmissionVisible = Boolean(
     submission &&
-    hasDurableCanonicalFirstSubmission(
+    hasDurableCanonicalOutgoingMessage(
       canonicalTurns,
       submission.clientUserMessageId,
       normalizedTurns,
@@ -89,7 +89,7 @@ export function useAcknowledgeSessionFirstSubmission(
   useEffect(() => {
     if (!ready || !launchId || !durableCanonicalSubmissionVisible) return;
     return scheduleAfterStablePresentation(() => {
-      sessionFirstSubmissionOwner.complete(launchId);
+      outgoingMessageOwner.complete(launchId);
     });
   }, [durableCanonicalSubmissionVisible, launchId, ready]);
 }

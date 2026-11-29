@@ -14,7 +14,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { projectSessionDetailQueryOptions } from "@/lib/query-options";
 import { toast } from "@/components/ui/toast";
-import type { FirstSubmissionIdentity } from "@/features/conversation-launch/session-first-submission-owner";
+import type { OutgoingMessageIdentity } from "@/features/conversation-launch/outgoing-message-owner";
 import type {
   AgentSubagentOverview,
   AgentSubagentOverviewItem,
@@ -166,7 +166,7 @@ export function AgentRuntimeSideChatPanel(input: {
   readonly onInitialSubmissionSettled?: () => void;
   readonly project: Project | null;
   readonly initialPrompt: Pick<CodexComposerIntent, "prompt" | "promptInput"> | null;
-  readonly initialSubmission?: FirstSubmissionIdentity & {
+  readonly initialSubmission?: OutgoingMessageIdentity & {
     readonly acceptedAt: number;
     readonly presentationTicket?: import("../../../shared/schemas/agent-runtime-api").CodexTurnPresentationTicket;
   };

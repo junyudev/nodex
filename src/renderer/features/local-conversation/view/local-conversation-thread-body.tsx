@@ -147,7 +147,7 @@ function LocalConversationThreadBodyLayout({
                   isSideChat={model.isSideChat}
                   cwd={model.cwd}
                   turns={model.turns}
-                  firstSubmissionTurn={model.firstSubmissionTurn}
+                  outgoingMessageTurn={model.outgoingMessageTurn}
                   turnPagination={model.turnPagination ?? null}
                   historyRows={model.historyRows}
                   history={model.history}
@@ -368,7 +368,7 @@ export const LocalConversationThreadBody = memo(
     left.model.statusType === right.model.statusType &&
     left.model.parentTurns === right.model.parentTurns &&
     left.model.turns === right.model.turns &&
-    left.model.firstSubmissionTurn === right.model.firstSubmissionTurn &&
+    left.model.outgoingMessageTurn === right.model.outgoingMessageTurn &&
     left.model.turnPagination === right.model.turnPagination &&
     left.model.historyRows === right.model.historyRows &&
     left.model.history === right.model.history &&

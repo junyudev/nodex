@@ -16,7 +16,7 @@ import {
   REPLIED_SINCE_REASON,
   type AgentRuntimeReadTransport,
 } from "./agent-runtime-conversation-owner";
-import { hasDurableCanonicalFirstSubmission } from "../conversation-launch/session-first-submission-owner";
+import { hasDurableCanonicalOutgoingMessage } from "../conversation-launch/outgoing-message-owner";
 import { prepareAgentMessage } from "../../../shared/agent-prompt";
 import { agentRuntimeRow } from "../../../shared/testing/agent-runtime-snapshot";
 import type { CodexHistoryBoundaryRef } from "../../../shared/codex-conversation-state/codex-history-topology";
@@ -1435,10 +1435,10 @@ describe("Agent Runtime keyed transcript reads", () => {
     expect(owner.getSnapshot().conversation?.snapshot.projection.visibleTurnItems).toEqual([]);
     expect(owner.getSnapshot().conversation?.snapshot.projection.turnItems).toEqual([]);
     expect(owner.getSnapshot().view?.turns).toEqual([]);
-    expect(hasDurableCanonicalFirstSubmission([], "user-message", structure.turns)).toBe(true);
-    expect(hasDurableCanonicalFirstSubmission([], "another-message", structure.turns)).toBe(false);
+    expect(hasDurableCanonicalOutgoingMessage([], "user-message", structure.turns)).toBe(true);
+    expect(hasDurableCanonicalOutgoingMessage([], "another-message", structure.turns)).toBe(false);
     expect(
-      hasDurableCanonicalFirstSubmission(
+      hasDurableCanonicalOutgoingMessage(
         [],
         "user-message",
         structure.turns.map((row) => ({

@@ -1,6 +1,6 @@
 import type { ThreadExecutionLocationView } from "../../shared/codex-thread-handoff";
 import type { AgentRuntimeSessionActivity } from "../../shared/agent-runtime-api";
-import type { FirstSubmissionPhase } from "../features/conversation-launch/session-first-submission-owner";
+import type { OutgoingMessagePhase } from "../features/conversation-launch/outgoing-message-owner";
 import type { CodexSidebarThreadItem } from "../../shared/types";
 import type { SessionLiveIndicator } from "./session-execution";
 import {
@@ -99,7 +99,7 @@ export function projectSidebarThreadRowLiveView(
  * activity means the chat is idle, even if this window never showed the reply.
  */
 export function firstMessageAwaitsRun(
-  phase: FirstSubmissionPhase | null,
+  phase: OutgoingMessagePhase | null,
   activity: Pick<AgentRuntimeSessionActivity, "status"> | null,
 ): boolean {
   if (phase === null) return false;

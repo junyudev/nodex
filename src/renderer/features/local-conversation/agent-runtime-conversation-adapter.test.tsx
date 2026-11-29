@@ -20,7 +20,7 @@ import {
   useAgentRuntimeConversationAdapter,
   type AgentRuntimeProvider,
 } from "./agent-runtime-conversation-adapter";
-import { sessionFirstSubmissionOwner } from "../conversation-launch/session-first-submission-owner";
+import { outgoingMessageOwner } from "../conversation-launch/outgoing-message-owner";
 import {
   acquireAgentRuntimeConversationOwner,
   coolWarmConversations,
@@ -164,7 +164,7 @@ beforeEach(() => {
 afterEach(() => {
   coolWarmConversations();
   vi.restoreAllMocks();
-  sessionFirstSubmissionOwner.dispose();
+  outgoingMessageOwner.dispose();
   clearPersistedAtomStoreForTests();
 });
 
@@ -945,9 +945,9 @@ describe("Agent Runtime Codex controls", () => {
       await Promise.resolve();
     });
     // The message is already shown; only its launch waits for a model.
-    expect(
-      sessionFirstSubmissionOwner.getSnapshot().submissions.map(({ prompt }) => prompt),
-    ).toEqual(["Go"]);
+    expect(outgoingMessageOwner.getSnapshot().submissions.map(({ prompt }) => prompt)).toEqual([
+      "Go",
+    ]);
     expect(launch).not.toHaveBeenCalled();
     await act(async () => {
       resolveCatalog([codexProvider]);

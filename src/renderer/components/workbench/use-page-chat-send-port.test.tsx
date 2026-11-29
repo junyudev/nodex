@@ -33,8 +33,8 @@ vi.mock("@/lib/thread-composer-follow-up-mode", () => ({
   readThreadQueueFollowUpsEnabled: () => mocks.queued,
 }));
 vi.mock("@/lib/api", () => ({ readPastedTextAttachment: vi.fn() }));
-vi.mock("@/features/conversation-launch/session-first-submission-owner", () => ({
-  sessionFirstSubmissionOwner: {
+vi.mock("@/features/conversation-launch/outgoing-message-owner", () => ({
+  outgoingMessageOwner: {
     begin: (input: { identity: object }) => input.identity,
     update: vi.fn(),
     fail: vi.fn(),
