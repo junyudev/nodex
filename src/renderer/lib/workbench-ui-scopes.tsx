@@ -129,6 +129,17 @@ const skillsReloadControlsAtom = scopedAtom<
   }[]
 >(RouteScope, [], { debugLabel: "conversation-skills-reload-controls" });
 
+function leaseConversationSkillsReload(source: ConversationSkillsReloadControl) {
+  let current: ConversationSkillsReloadControl | null = source;
+  // Command handlers and React alternates can keep a superseded control.
+  return {
+    control: { provider: source.provider, reload: () => current?.reload() ?? Promise.resolve() },
+    release() {
+      current = null;
+    },
+  };
+}
+
 /** Mounted conversation owners publish their real discovery action for the selected route. */
 export function ConversationSkillsReloadRegistrar({
   control,
@@ -143,11 +154,13 @@ export function ConversationSkillsReloadRegistrar({
   }, [setControls]);
   useLayoutEffect(() => {
     const identity = owner.current;
+    const lease = control && leaseConversationSkillsReload(control);
     setControls((previous) => {
-      const next = { owner: identity, control };
+      const next = { owner: identity, control: lease?.control ?? null };
       if (!previous.some((entry) => entry.owner === identity)) return [...previous, next];
       return previous.map((entry) => (entry.owner === identity ? next : entry));
     });
+    return lease?.release;
   }, [control, setControls]);
   return null;
 }
