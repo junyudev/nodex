@@ -1,6 +1,7 @@
 import { FormattedMessage, useIntl } from "@/lib/i18n";
 import { useInboxSkillAvailability, InboxSkillToggles } from "./inbox-skill-review";
-import { inboxActionSkills, inboxAgentChoiceOf, inboxAssignedAgent } from "../../../shared/inbox";
+import { inboxActionSkills } from "../../../shared/inbox";
+import { inboxAgentChoiceOf, inboxAssignedAgent } from "../../../shared/inbox-assignment";
 import { useSpaceHostAvailable } from "@/lib/space-host-runtime";
 import { useInboxClock } from "./use-inbox-clock";
 import { loadPageDocumentMaterialization } from "@/lib/page-prompt-context";

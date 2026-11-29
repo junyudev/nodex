@@ -17,7 +17,6 @@ import { startWork } from "../../lib/work-graph-runtime";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  inboxAssignedAgent,
   inboxNewChatAction,
   inboxRowKey,
   inboxScopeKey,
@@ -27,6 +26,7 @@ import {
   type ActivityFilter,
   type InboxSendInput,
 } from "../../../shared/inbox";
+import { inboxAssignedAgent } from "../../../shared/inbox-assignment";
 import {
   inboxSuggestionPolicy,
   inboxSuggestionsOffered,

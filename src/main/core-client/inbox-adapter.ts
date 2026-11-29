@@ -3,7 +3,7 @@ import {
   projectAutomationHeartbeatExcerpt,
 } from "../../shared/automation-heartbeat";
 import type { components } from "@nodex/core-protocol";
-import { inboxAssignedAgent } from "../../shared/inbox";
+import { inboxAssignedAgent } from "../../shared/inbox-assignment";
 import type {
   ActivityWindow,
   InboxChat,

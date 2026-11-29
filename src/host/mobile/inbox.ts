@@ -8,13 +8,13 @@ import { encodeBoundedOperationId, isBoundedOperationId } from "../../shared/ope
 import { isUuidV7 } from "../../shared/uuid-v7";
 import {
   inboxDispatchRetryable,
-  inboxAgentChoiceOf,
   inboxNewChatAction,
   type InboxAgentChoice,
   type InboxItem,
   type InboxPreparedConfirmation,
   type InboxProposal,
 } from "../../shared/inbox";
+import { inboxAgentChoiceOf } from "../../shared/inbox-assignment";
 import { InboxSendInputSchema } from "../../shared/schemas/inbox";
 import { CoreAuthority } from "../../main/core-runtime/CoreAuthority";
 import { CoreModuleResponseError } from "../../main/core-client/core-client";

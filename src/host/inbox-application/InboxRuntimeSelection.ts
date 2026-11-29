@@ -1,11 +1,8 @@
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import type { AgentRuntimeLaunch } from "../../shared/agent-runtime-api";
-import {
-  inboxAgentChoiceOf,
-  resolveInboxModel as resolveFromCatalog,
-  type InboxAgentChoice,
-} from "../../shared/inbox";
+import { resolveInboxModel as resolveFromCatalog, type InboxAgentChoice } from "../../shared/inbox";
+import { inboxAgentChoiceOf } from "../../shared/inbox-assignment";
 import { agentRuntimeWorkSelection } from "../../shared/agent-runtime-provider";
 import type { AgentSelection } from "../../shared/work-graph";
 import type { AgentRuntimeApplication } from "../../main/agent-runtime/AgentRuntimeApplication";

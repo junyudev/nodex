@@ -246,12 +246,8 @@ export const InboxSendInputSchema = z
   })
   .strict()
   .refine(
-    (input) => !input.start || (!input.replyToPageId && !input.turnEpisode),
-    "Only a new message can request a start",
-  )
-  .refine(
-    (input) => !input.agent || (!input.replyToPageId && !input.turnEpisode),
-    "Only a new message can choose what does its work",
+    (input) => !(input.start || input.agent) || (!input.replyToPageId && !input.turnEpisode),
+    "Only a new message can request a start or choose what does its work",
   ) satisfies z.ZodType<InboxSendInput>;
 
 export const InboxEditInputSchema = z

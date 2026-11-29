@@ -2,14 +2,13 @@ import { FormattedMessage, defineMessage, useIntl, type MessageDescriptor } from
 import { useProviderKeyUsageAccounts } from "../provider-keys/use-provider-key-usage-accounts";
 import { forwardRef, useState, type ComponentPropsWithoutRef, type ReactElement } from "react";
 import {
-  agentSelectionOfInboxChoice,
   DEFAULT_INBOX_AGENT_CHOICE,
   DEFAULT_INBOX_SETTINGS,
-  inboxAgentChoiceOf,
   type InboxAgentChoice,
   type InboxSettings,
   type UpdateInboxSettingsInput,
 } from "../../../shared/inbox";
+import { agentSelectionOfInboxChoice, inboxAgentChoiceOf } from "../../../shared/inbox-assignment";
 import type { AgentSelection } from "../../../shared/work-graph";
 import {
   AgentModelPicker,

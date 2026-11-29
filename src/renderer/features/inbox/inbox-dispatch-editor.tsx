@@ -22,11 +22,11 @@ import type { AgentSelection } from "../../../shared/work-graph";
 import {
   LIBRARY_INBOX,
   inboxActionSkills,
-  inboxAgentChoiceOf,
   inboxNewChatAction,
   inboxPromptWithAdditions,
   projectInbox,
 } from "../../../shared/inbox";
+import { inboxAgentChoiceOf } from "../../../shared/inbox-assignment";
 import { useInboxChatTargets } from "./use-inbox";
 import { cn } from "@/lib/utils";
 import { INBOX_ACTION_ICONS } from "./inbox-icon-action";

@@ -2,10 +2,10 @@ import { InboxSkillAvailabilityInputSchema } from "../../shared/schemas/inbox";
 import { inboxSkillTokens, makeInboxSkills, type InboxSkillOffer } from "./inbox-skills";
 import {
   inboxActionSkills,
-  inboxAgentChoiceOf,
   type InboxSkillAvailabilityInput,
   type InboxSkillAvailability,
 } from "../../shared/inbox";
+import { inboxAgentChoiceOf } from "../../shared/inbox-assignment";
 import type { ActivityWindowInput, ActivityWindow, RetryProblemInput } from "../../shared/inbox";
 import type { AgentSelection } from "../../shared/work-graph";
 import { ActivityWindowInputSchema, RetryProblemInputSchema } from "../../shared/schemas/inbox";
