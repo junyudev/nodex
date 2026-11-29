@@ -174,6 +174,12 @@ public changelog JSON with the build. The deploy job reads
 `CLOUDFLARE_LANDING_DEPLOY_TOKEN` from the protected `landing-production`
 environment.
 
+Cloudflare zone rules answer plain HTTP on `nodex.jyu.app` and `dl.nodex.jyu.app`
+with a 301 to HTTPS and add `Strict-Transport-Security` (one year, without
+subdomains) to their HTTPS responses. `nodexapp.github.io` keeps `nodex.jyu.app` as
+its Pages custom domain, so GitHub answers every old link there with a 301 to the
+same path on the website.
+
 The custom domain stays attached across deploys. Cloudflare will not attach a
 Worker custom domain over an ordinary DNS record, so recreating it, for
 example after a rollback to another host, means deleting the `nodex.jyu.app`
