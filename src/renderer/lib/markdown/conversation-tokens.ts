@@ -17,6 +17,7 @@ import {
 } from "./markdown-cache";
 import { findMarkdownStablePrefix } from "./markdown-prefix";
 import {
+  linkConversationDocumentEmbed,
   normalizeConversationTargetTokens,
   tokenizeConversationFileCitation,
 } from "./conversation-target-grammar";
@@ -259,6 +260,7 @@ export function createConversationTokenEngine() {
     const tokens = lexer.lexer(prepareConversationDirectiveClosings(source));
     parsedUnits += source.length;
     parseCalls += 1;
+    if (source.includes("](")) normalizeConversationTargetTokens(tokens);
     void lexer.walkTokens(tokens, (token) => {
       // A code block's trailing line separator is not part of its displayed/copied payload.
       if (token.type === "code" && token.codeBlockStyle === "indented") {
@@ -270,8 +272,8 @@ export function createConversationTokenEngine() {
         /^mailto:.*@[1-9]\d*x\.(?:png|jpe?g|gif|webp|avif|heic)$/iu.test(token.href)
       )
         Object.assign(token, { type: "text", tokens: undefined });
+      linkConversationDocumentEmbed(token);
     });
-    if (source.includes("](")) normalizeConversationTargetTokens(tokens);
     normalizeLists(tokens);
     mergeImages(tokens);
     return freeze({

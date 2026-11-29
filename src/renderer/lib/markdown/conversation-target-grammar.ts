@@ -3,6 +3,10 @@ import {
   interpretConversationFilePath,
   readConversationFileCitation,
 } from "./conversation-markdown-targets";
+import {
+  conversationMediaFilename,
+  namesConversationDocument,
+} from "../content-image/media-target";
 type FileCitationToken = Tokens.Generic & {
   type: "codexDirective";
   name: "codex-file-citation";
@@ -48,6 +52,17 @@ function recoverText(token: Tokens.Text): Token[] {
   if (cursor === 0) return [token];
   if (cursor < token.raw.length) recovered.push(rawText(token.raw.slice(cursor)));
   return recovered;
+}
+
+/**
+ * Image syntax naming a page or document, such as `![review](/work/review.html)`, is a link to
+ * that file labelled by its alt text or its name, so it opens like any file link rather than
+ * failing as a picture.
+ */
+export function linkConversationDocumentEmbed(token: Token): void {
+  if (token.type !== "image" || !namesConversationDocument(token.href)) return;
+  const label = token.text.trim() || conversationMediaFilename(token.href);
+  Object.assign(token, { type: "link", text: label, tokens: [rawText(label)] });
 }
 
 /** Mutable lexer tokens are normalized once before entering the immutable document cache. */

@@ -65,21 +65,38 @@ export function conversationMediaMimeType(source: string): string | null {
   return mimeTypes.get(basename.slice(dot + 1).toLowerCase()) ?? null;
 }
 
+/** An absolute path, a `file:` URL or a path relative to the content's folder. */
+function namesConversationFile(source: string): boolean {
+  return (
+    isAbsoluteAppFilesystemPath(source) ||
+    /^file:/iu.test(source) ||
+    classifyImageSource(source).kind === "relative"
+  );
+}
+
 /**
  * A file plays by its name wherever it is written from: an absolute path, a `file:` URL or a path
  * relative to the content's folder. A web locator remains an image even when its pathname has an
  * audio/video extension.
  */
 export function classifyConversationMedia(source: string): ConversationMediaKind {
-  const namesFile =
-    isAbsoluteAppFilesystemPath(source) ||
-    /^file:/iu.test(source) ||
-    classifyImageSource(source).kind === "relative";
-  if (!/^data:(?:audio|image|video)\//iu.test(source) && !namesFile) return "image";
+  if (!/^data:(?:audio|image|video)\//iu.test(source) && !namesConversationFile(source))
+    return "image";
   const mime = conversationMediaMimeType(source);
   if (mime?.startsWith("audio/")) return "audio";
   if (mime?.startsWith("video/")) return "video";
   return "image";
+}
+
+/**
+ * A file whose name says it is neither image, audio nor video, such as an HTML page or a PDF:
+ * written with image syntax, it is a reference to the file, not media to show. A file with no
+ * known type is still tried as an image.
+ */
+export function namesConversationDocument(source: string): boolean {
+  if (!namesConversationFile(source)) return false;
+  const mime = conversationMediaMimeType(source);
+  return mime !== null && !/^(?:audio|image|video)\//u.test(mime);
 }
 
 export type ConversationMediaTarget =

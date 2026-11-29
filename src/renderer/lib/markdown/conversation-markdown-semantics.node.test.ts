@@ -283,6 +283,43 @@ describe("conversation target grammar", () => {
         expect(Object.isFrozen(document)).toBe(true);
       },
     );
+    test("reads image syntax naming a page or document as a link to the file, wherever it sits", () => {
+      const targets = (source: string) => {
+        const found: { href: string; label: string }[] = [];
+        const visit = (value: unknown): void => {
+          if (Array.isArray(value)) return value.forEach(visit);
+          if (!value || typeof value !== "object") return;
+          const token = value as Record<string, unknown>;
+          if (token.type === "link" || token.type === "image")
+            found.push({ href: `${token.type}:${String(token.href)}`, label: String(token.text) });
+          Object.values(token).forEach(visit);
+        };
+        visit(engine.read(source, false).tokens);
+        return found;
+      };
+      expect(
+        targets(
+          [
+            "Opened beside the chat: ![review](/work/notes/review.html)",
+            "![](/work/report%20draft.pdf) ![review](/work/my notes/review.html)",
+            "- ![spec](file:///work/spec.md)",
+            "| Page |\n| --- |\n| ![page](/work/page.html) |",
+          ].join("\n\n"),
+        ),
+      ).toEqual([
+        { href: "link:/work/notes/review.html", label: "review" },
+        { href: "link:/work/report%20draft.pdf", label: "report draft.pdf" },
+        { href: "link:/work/my notes/review.html", label: "review" },
+        { href: "link:file:///work/spec.md", label: "spec" },
+        { href: "link:/work/page.html", label: "page" },
+      ]);
+      // Pictures, players, files of no known type and web locators stay media.
+      expect(
+        targets(
+          "![shot](/work/shot.png) ![voice](/work/voice.wav) ![clip](/work/clip.mp4) ![capture](/work/capture) ![web](https://example.com/page.html)",
+        ).map(({ href }) => href.split(":")[0]),
+      ).toEqual(["image", "image", "image", "image", "image"]);
+    });
     test("preserves code/escape scopes and nested reference metadata while admitting real citations", () => {
       const citation = "【F:src/a%2520b.ts†L0-L2】";
       const document = engine.read(
