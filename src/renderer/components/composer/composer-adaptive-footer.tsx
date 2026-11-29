@@ -1,3 +1,4 @@
+import { subscribeDocumentFontsReady } from "@/lib/document-font-readiness";
 import { useCallback, useLayoutEffect, useRef, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
@@ -115,15 +116,12 @@ export function ComposerAdaptiveFooter({
     if (!onCompactInputWidthChange) return undefined;
     measureCompactInputWidth();
 
-    let active = true;
-    void document.fonts?.ready.then(() => {
-      if (active) measureCompactInputWidth();
-    });
+    const unsubscribeFonts = subscribeDocumentFontsReady(measureCompactInputWidth);
 
     if (typeof ResizeObserver === "undefined") {
       window.addEventListener("resize", measureCompactInputWidth);
       return () => {
-        active = false;
+        unsubscribeFonts?.();
         window.removeEventListener("resize", measureCompactInputWidth);
       };
     }
@@ -134,7 +132,7 @@ export function ComposerAdaptiveFooter({
       if (element) observer.observe(element);
     }
     return () => {
-      active = false;
+      unsubscribeFonts?.();
       observer.disconnect();
     };
   }, [measureCompactInputWidth, onCompactInputWidthChange]);
