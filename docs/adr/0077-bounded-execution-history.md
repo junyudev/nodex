@@ -36,6 +36,13 @@ Each part keeps what its readers need.
 - **A gap is never silent.** The boundary is published before deletion. A cursor below it that its
   thread has moved past fails, and the client reloads a snapshot. Only a reader that captured its
   cursor from the store moments earlier opts out of this check.
+- **Active text is appended at each streaming flush.** Reasoning and assistant items carry revisioned
+  UTF-16 offsets in the delivery tail. Projections store each suffix in a separate row and assemble
+  it with the item head at the reader's snapshot sequence. The same assembled assistant text supplies
+  the snapshot message. A rewrite replaces the base. Finalization
+  writes the complete item and releases its chunks in the same transaction. A transcript observer
+  that lacks a base reads the current item once and resumes with later appends. The phone observes
+  invalidation signals and reads the bounded snapshot.
 - **Command output is bounded and compressed.** History keeps at most 256 KiB of one output, its
   start and its end, because clients read no more than that of one item. Output moves out of
   `payload_json` into a zstd column with its decompressed size beside it. No query filters on it,

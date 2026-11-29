@@ -1082,7 +1082,11 @@ Live provider sessions own their threads' background-work observations across Ru
 Runtime persists each roster for its current provider binding and clears it when that
 session ends. See [Agent Runtime behavior](product-specs/agent-runtime-behavior.md).
 Its projections are that durable history; the event log is a bounded delivery tail that cannot
-rebuild them, as [ADR 0077](adr/0077-bounded-execution-history.md) records. It also owns admission receipts
+rebuild them. The Run owner releases ready text suffixes. Each suffix commits with its event and
+projection chunk in one transaction. Projection readers assemble the current item at their
+snapshot watermark, and transcript observers patch a copy they already hold. Finalization stores
+the complete item and releases its chunks. See [ADR 0077](adr/0077-bounded-execution-history.md).
+The Runtime also owns admission receipts
 for remote Native messages; the Native execution owner performs producer writes and resolves
 uncertain delivery through producer evidence. Immutable staged launch input and owned resources
 belong to the Runtime; execution begins only after Core admits the product binding. Core owns the product
