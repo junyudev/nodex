@@ -1,6 +1,6 @@
 import { FormattedMessage, useIntl } from "@/lib/i18n";
 import { useInboxSkillAvailability, InboxSkillToggles } from "./inbox-skill-review";
-import { inboxActionSkills } from "../../../shared/inbox";
+import { inboxActionSkills, inboxAgentChoiceOf, inboxAssignedAgent } from "../../../shared/inbox";
 import { useSpaceHostAvailable } from "@/lib/space-host-runtime";
 import { useInboxClock } from "./use-inbox-clock";
 import { loadPageDocumentMaterialization } from "@/lib/page-prompt-context";
@@ -607,8 +607,17 @@ export function InboxTriage({
     projects,
     agents,
   );
-  // A new chat starts from the Inbox's own model; an Automation admission from its Automation's.
-  const baseAgent = suggested?.type === "execute_decision" ? taskAgent : agents.settings.chatAgent;
+  // A new chat starts on what its messages were assigned to, else the Inbox's own model; an
+  // Automation admission on its Automation's. A choice shows whenever it differs from the Inbox's.
+  const assigned =
+    item.proposal?.assignedAgent ?? inboxAssignedAgent(members?.length ? members : [item]);
+  const ownAgent = suggested?.type === "execute_decision" ? taskAgent : agents.settings.chatAgent;
+  const baseAgent =
+    suggested?.type === "execute_decision"
+      ? taskAgent
+      : assigned
+        ? inboxAgentChoiceOf(assigned)
+        : agents.settings.chatAgent;
   const chatAgent =
     (edit?.agent !== undefined ? edit.agent : suggested?.agent) ??
     baseAgent ??
@@ -847,6 +856,7 @@ export function InboxTriage({
               projects={projects}
               agents={agents}
               inboxProjectId={inboxProjectId}
+              assigned={assigned}
               onEditTask={onOpenAutomation}
               onCancel={() => onManualDraftChange(null)}
               onSubmit={(action, chat, droppedSkills) =>
@@ -1058,7 +1068,7 @@ export function InboxTriage({
                       agents={agents}
                       value={chatAgent}
                       changed={
-                        !sameInboxAgentChoice(chatAgent, baseAgent ?? agents.settings.chatAgent)
+                        !sameInboxAgentChoice(chatAgent, ownAgent ?? agents.settings.chatAgent)
                       }
                       label={
                         executesDecision

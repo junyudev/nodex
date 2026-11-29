@@ -1,7 +1,8 @@
 import { useIntl } from "@/lib/i18n";
 import { useMemo, useState } from "react";
 import { z } from "zod";
-import { ChevronDownIcon, FolderIcon } from "@/components/shared/icons";
+import { ChevronDownIcon, FolderIcon, WorktreeStatusIcon } from "@/components/shared/icons";
+import { NodexSwitchTrack } from "@/components/ui/button";
 import {
   NodexDropdownItem,
   NodexDropdownMenu,
@@ -12,28 +13,35 @@ import {
   NodexDropdownSelectedIcon,
   NodexDropdownSeparator,
 } from "@/components/ui/dropdown";
+import { USE_A_WORKTREE } from "../inbox/inbox-chat-location";
 import { persistedAtom, usePersistedAtomValue, useSetPersistedAtom } from "@/lib/maitai";
 import { COMPOSER_PICKER_ITEM_CLASS_NAME } from "../local-conversation/view/shared/inline-composer-picker";
 
 export interface MiniProject {
   readonly id: string;
   readonly name: string;
+  /** Whether a chat here can start in a new worktree. */
+  readonly supportsWorktree: boolean;
 }
 
 const locationAtom = persistedAtom({
   debugLabel: "mini-location",
   storageKey: "mini-location-v1",
-  defaultValue: { projectId: null as string | null },
+  defaultValue: { projectId: null as string | null, worktree: false },
   hydration: "eager",
   synchronization: "same-window",
   writeFailure: "retain-and-error",
-  decode: (value: unknown) => z.object({ projectId: z.string().min(1).nullable() }).parse(value),
+  decode: (value: unknown) =>
+    z
+      .object({ projectId: z.string().min(1).nullable(), worktree: z.boolean().default(false) })
+      .parse(value),
 });
 
 /**
- * Where a chat Mini starts works: the Project chosen last, kept until changed, or no Project. A
- * Project that is gone falls back to none, but only once the Projects are read: until then the
- * place is unresolved and nothing is sent.
+ * Where a chat Mini starts works: the Project chosen last, kept until changed, or no Project, and
+ * whether it works in a new worktree, kept as chosen for any Project that can use one. A Project
+ * that is gone falls back to none, but only once the Projects are read: until then the place is
+ * unresolved and nothing is sent.
  */
 export function useMiniLocation(projects: readonly MiniProject[] | null) {
   const stored = usePersistedAtomValue(locationAtom);
@@ -45,32 +53,44 @@ export function useMiniLocation(projects: readonly MiniProject[] | null) {
       : (projects.find((candidate) => candidate.id === projectId) ?? null);
   return {
     project,
+    worktree: project?.supportsWorktree === true && stored.value.worktree,
     resolved: stored.status !== "loading" && (projectId === null || projects !== null),
-    choose: (next: string | null) => void write(() => ({ projectId: next })).catch(() => undefined),
+    choose: (next: string | null) =>
+      void write((current) => ({ ...current, projectId: next })).catch(() => undefined),
+    chooseWorktree: (worktree: boolean) =>
+      void write((current) => ({ ...current, worktree })).catch(() => undefined),
   };
 }
 
 /** Chooses where the next chat Mini starts works, as the chip would. */
 export function useChooseMiniLocation() {
   const write = useSetPersistedAtom(locationAtom);
-  return (projectId: string | null) => write(() => ({ projectId })).catch(() => undefined);
+  return (projectId: string | null) =>
+    write((current) => ({ ...current, projectId })).catch(() => undefined);
 }
 
 const focusComposerText = (): HTMLElement | null =>
   document.querySelector<HTMLElement>("[data-inbox-composer] textarea");
 
-/** The composer's chip naming where a new chat works, opening the Projects it can work in. */
+/**
+ * The composer's chip naming where a new chat works, opening the Projects it can work in and, for
+ * a Project that can use one, the switch for a new worktree, whose glyph the chip then carries.
+ */
 export function MiniLocationMenu({
   project,
   resolved,
   projects,
   onChange,
+  worktree,
+  onWorktreeChange,
 }: {
   readonly project: MiniProject | null;
   /** False until the chosen Project is known; the chip names nothing meanwhile. */
   readonly resolved: boolean;
   readonly projects: readonly MiniProject[];
   readonly onChange: (projectId: string | null) => void;
+  readonly worktree: boolean;
+  readonly onWorktreeChange: (worktree: boolean) => void;
 }) {
   const intl = useIntl();
   const [open, setOpen] = useState(false);
@@ -113,6 +133,12 @@ export function MiniLocationMenu({
         >
           <FolderIcon className="icon-xs shrink-0" />
           {resolved ? <span className="min-w-0 truncate">{project?.name ?? noProject}</span> : null}
+          {worktree ? (
+            <WorktreeStatusIcon
+              aria-label={intl.formatMessage(USE_A_WORKTREE)}
+              className="icon-2xs shrink-0"
+            />
+          ) : null}
           <ChevronDownIcon className="icon-2xs shrink-0 opacity-60" />
         </button>
       }
@@ -165,6 +191,23 @@ export function MiniLocationMenu({
               )}
             </NodexDropdownScrollList>
           </NodexDropdownSection>
+        </>
+      ) : null}
+      {project?.supportsWorktree ? (
+        <>
+          <NodexDropdownSeparator />
+          <NodexDropdownItem
+            role="menuitemcheckbox"
+            aria-checked={worktree}
+            className={COMPOSER_PICKER_ITEM_CLASS_NAME}
+            leftSlot={<WorktreeStatusIcon className="icon-xs text-token-description-foreground" />}
+            rightSlot={<NodexSwitchTrack checked={worktree} size="compact" />}
+            // The switch changes in place, so the menu stays open on what it changed.
+            closeOnClick={false}
+            onSelect={() => onWorktreeChange(!worktree)}
+          >
+            {intl.formatMessage(USE_A_WORKTREE)}
+          </NodexDropdownItem>
         </>
       ) : null}
     </NodexDropdownMenu>

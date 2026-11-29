@@ -63,6 +63,12 @@ export interface AgentIntelligenceModelChoice {
   readonly opensSettings: boolean;
 }
 
+/**
+ * Which of a model's own options a choice keeps: all of them; its effort alone, where the model
+ * runs at its own speed and modes; or none, where Nodex decides them.
+ */
+export type AgentModelPickerOptions = "all" | "effort" | "none";
+
 export interface AgentIntelligenceOptionChoice {
   readonly value: string;
   readonly label: string;
@@ -395,11 +401,15 @@ function projectConfigOptions(catalog: AgentModelCatalogPresentation, intl: Intl
 export function useAgentIntelligenceMenu(
   props: AgentIntelligenceDropdownProps & {
     readonly catalog: AgentModelCatalogPresentation;
-    readonly modelOnly?: boolean;
+    readonly options?: AgentModelPickerOptions;
   },
 ): AgentIntelligenceMenu {
   const intl = useIntl();
   const { catalog, selection, models, provider, onSelectionChange } = props;
+  const scope = props.options ?? "all";
+  const modelOnly = scope === "none";
+  // An effort-only choice runs at the model's own speed and with its own modes.
+  const withModes = scope === "all";
   const isCodex = selection.kind === "codex";
   // Codex and Claude show every option their models have as a control of its own; any other
   // Agent lists the options beyond effort as it names them.
@@ -424,7 +434,7 @@ export function useAgentIntelligenceMenu(
     ? resolveCodexReasoningEffortOptions(selection.model, models)
     : (currentModel?.supportedReasoningEfforts ?? []);
   // Every Agent's effort is the same ordinal choice, so it takes the same track.
-  const stops = props.modelOnly
+  const stops = modelOnly
     ? []
     : resolveIntelligenceEffortStops(
         {
@@ -441,8 +451,7 @@ export function useAgentIntelligenceMenu(
     thinkingOff: native?.selected.thinking === false,
   });
   const codexTier = isCodex ? codexSpeed(selection.serviceTier) : null;
-  const speedTiers =
-    isCodex && !props.modelOnly ? resolveCodexSpeedTiers(selection.model, models) : [];
+  const speedTiers = isCodex && withModes ? resolveCodexSpeedTiers(selection.model, models) : [];
   const committedFast = isCodex ? codexTier !== null : native?.selected.fast === true;
   const committedUltracode =
     native?.capabilities.ultracode === true && native.selected.ultracode === true;
@@ -482,8 +491,7 @@ export function useAgentIntelligenceMenu(
   };
   const effortSlider =
     stops.length > 1 ? { stops, ...position, flow: speedInForce, choose: chooseEffort } : null;
-  const configOptions =
-    props.modelOnly || hasNativeOptions ? [] : projectConfigOptions(catalog, intl);
+  const configOptions = !withModes || hasNativeOptions ? [] : projectConfigOptions(catalog, intl);
   const effort = effortSlider
     ? {
         label: reasoningLabel,
@@ -507,7 +515,7 @@ export function useAgentIntelligenceMenu(
         }
       : null;
   const fast =
-    !props.modelOnly && !isCodex && native?.capabilities.fastMode
+    withModes && !isCodex && native?.capabilities.fastMode
       ? {
           on: fastOn,
           description: intl.formatMessage({
@@ -519,7 +527,7 @@ export function useAgentIntelligenceMenu(
       : null;
   const unavailableReason = native?.capabilities.ultracodeUnavailableReason || null;
   const ultracode =
-    !props.modelOnly && (native?.capabilities.ultracode || unavailableReason)
+    withModes && (native?.capabilities.ultracode || unavailableReason)
       ? {
           on: ultracodeOn && !unavailableReason,
           description: intl.formatMessage({
@@ -536,7 +544,7 @@ export function useAgentIntelligenceMenu(
       : null;
   // A model with a thinking switch but no effort levels shows that switch as a mode.
   const thinking =
-    !props.modelOnly && native?.capabilities.disableThinking && reasoningOptions.length === 0
+    !modelOnly && native?.capabilities.disableThinking && reasoningOptions.length === 0
       ? {
           on: native.selected.thinking === true,
           description: intl.formatMessage({

@@ -69,6 +69,7 @@ import { isEmptyInboxDraft, type InboxDraft } from "./inbox-capture-state";
 import { MAX_INBOX_TITLE_LENGTH } from "../../../shared/schemas/inbox";
 
 import { useInboxReplyDestination } from "./use-inbox-reply-destination";
+import { InboxMessageAgentPicker, type InboxAgents } from "./inbox-agent-picker";
 import type { InboxReplyDestination } from "../../../shared/inbox";
 
 /** Runs the composer's alternate action, such as starting the work now. */
@@ -95,6 +96,7 @@ export function InboxComposer({
   sendLabel,
   alternate,
   leadingAccessory,
+  agentChoice,
   draft,
   onDraftChange,
   images,
@@ -124,6 +126,14 @@ export function InboxComposer({
   };
   /** A control that belongs with the message, beside `Add photos`. */
   readonly leadingAccessory?: ReactNode;
+  /**
+   * What a new message's work runs on, chosen beside Send as a chat's model is; a reply goes to
+   * its chat and offers none. `sends` says whether Send saves the message or starts its chat.
+   */
+  readonly agentChoice?: {
+    readonly agents: InboxAgents;
+    readonly sends: "capture" | "start";
+  };
   readonly draft: InboxDraft;
   /** Applied to the draft as it is when written, since an image import finishes later. */
   readonly onDraftChange: (change: (draft: InboxDraft) => InboxDraft) => void;
@@ -497,6 +507,15 @@ export function InboxComposer({
                 : "flex items-center justify-end gap-2"
             }
           >
+            {agentChoice && !draft.replyTo && !showBufferedDictation ? (
+              <InboxMessageAgentPicker
+                agents={agentChoice.agents}
+                sends={agentChoice.sends}
+                value={draft.agent ?? null}
+                disabled={readOnly}
+                onChange={(agent) => onDraftChange((current) => ({ ...current, agent }))}
+              />
+            ) : null}
             {dictationSupported ? (
               <InboxDictateButton
                 dictation={dictation}

@@ -12,6 +12,7 @@ import {
 } from "../inbox/inbox-capture-state";
 import { InboxCaptureRecovery } from "../inbox/inbox-capture-recovery";
 import { InboxComposer } from "../inbox/inbox-composer";
+import { useInboxAgents } from "../inbox/inbox-agent-picker";
 import { useInboxSummary } from "../inbox/use-inbox";
 import { useSendInboxMessage } from "../inbox/use-inbox-actions";
 import { useInboxCapture, useInboxCaptureState } from "../inbox/use-inbox-capture";
@@ -57,6 +58,7 @@ export function MiniComposer({
     : LIBRARY_INBOX;
   const summary = useInboxSummary(inbox);
   const send = useSendInboxMessage();
+  const agents = useInboxAgents();
   const routed = useInboxImageAccess(inbox.kind === "project" ? inbox : { kind: "library" });
   const images = routed ? { ...routed, chooseImages: chooseMiniImages } : null;
   const capture = useInboxCapture({
@@ -78,6 +80,7 @@ export function MiniComposer({
       messageId: createUuidV7(),
       projectId: location.project?.id ?? null,
       project: location.project?.name ?? null,
+      worktree: location.worktree,
       draft,
       startedAt: Date.now(),
       status: "sending",
@@ -123,12 +126,15 @@ export function MiniComposer({
             if (result.outcome === "sent") onSaved(inbox);
           },
         }}
+        agentChoice={{ agents, sends: "start" }}
         leadingAccessory={
           <MiniLocationMenu
             project={location.project}
             resolved={location.resolved}
             projects={projects ?? []}
             onChange={location.choose}
+            worktree={location.worktree}
+            onWorktreeChange={location.chooseWorktree}
           />
         }
       />

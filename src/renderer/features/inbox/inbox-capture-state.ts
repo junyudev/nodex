@@ -7,6 +7,7 @@ import type {
   InboxSendInput,
   InboxStartRequest,
 } from "../../../shared/inbox";
+import type { AgentSelection } from "../../../shared/work-graph";
 import { inboxScopeKey } from "../../../shared/inbox";
 import {
   InboxSendInputSchema,
@@ -32,14 +33,19 @@ export interface InboxDraftReply {
 }
 
 /**
- * What the composer holds: an optional title, the message text as typed, its images, and the
- * Nodex post it replies to.
+ * What the composer holds: an optional title, the message text as typed, its images, the Nodex
+ * post it replies to, and what the sender chose to do its work.
  */
 export interface InboxDraft {
   readonly title: string;
   readonly text: string;
   readonly images: readonly MessageDraftImage[];
   readonly replyTo?: InboxDraftReply | null;
+  /**
+   * The Agent, model and effort this message's work runs on, as part of the message like its
+   * images; absent leaves it to the Inbox. A reply goes to its chat and carries none.
+   */
+  readonly agent?: AgentSelection | null;
 }
 
 export const EMPTY_INBOX_DRAFT: InboxDraft = { title: "", text: "", images: [] };
@@ -129,6 +135,14 @@ export const inboxDraftSchema = z.object({
     .object({ pageId: z.string().min(1), label: z.string(), turnEpisode: z.string().optional() })
     .nullable()
     .optional(),
+  agent: z
+    .object({
+      instanceId: z.string().min(1),
+      model: z.string().min(1),
+      effort: z.string().min(1).nullable(),
+    })
+    .nullable()
+    .optional(),
 });
 
 const stateSchema = z.object({
@@ -167,6 +181,8 @@ export const changeInboxDraft = (
 export const recoverInboxDraft = (draft: InboxDraft, recovered: InboxDraft): InboxDraft => ({
   title: draft.title.trim() ? draft.title : recovered.title,
   ...((draft.replyTo ?? recovered.replyTo) ? { replyTo: draft.replyTo ?? recovered.replyTo } : {}),
+  // What the person chose since stays; otherwise the recovered message keeps its own choice.
+  ...((draft.agent ?? recovered.agent) ? { agent: draft.agent ?? recovered.agent } : {}),
   text: [draft.text, recovered.text].filter((text) => text.trim()).join("\n\n"),
   images: [
     ...draft.images,
@@ -203,6 +219,7 @@ export function createInboxCapture(
         : {}),
       body: inboxDraftBody(state.draft),
       ...(start && !state.draft.replyTo ? { start } : {}),
+      ...(state.draft.agent && !state.draft.replyTo ? { agent: state.draft.agent } : {}),
     },
     draft: state.draft,
     draftRevision: state.draftRevision,

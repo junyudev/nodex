@@ -52,6 +52,9 @@ const miniSpaceChannels: ReadonlySet<keyof IpcApi> = new Set([
   "local-commit-audience:unsubscribe",
   "recipient-delivery:admit",
   "settings:inbox:get",
+  // The composer's model: what it can run on, and making a chosen model the Inbox's own.
+  "agent-runtime:providers:read",
+  "settings:inbox:update",
 ]);
 
 const registry = Layer.unwrap(

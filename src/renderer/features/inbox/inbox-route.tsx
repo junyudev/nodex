@@ -17,6 +17,7 @@ import { startWork } from "../../lib/work-graph-runtime";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
+  inboxAssignedAgent,
   inboxNewChatAction,
   inboxRowKey,
   inboxScopeKey,
@@ -829,6 +830,8 @@ export function InboxRoute({
                   pageId,
                   label: member.pageKey ?? member.title,
                   preview: extractMarkdownText(member.body),
+                  submittedAt: member.submittedAt,
+                  agent: member.agent,
                 },
               ]
             : [];
@@ -1079,6 +1082,11 @@ export function InboxRoute({
                     projects={projects}
                     agents={agents}
                     inboxProjectId={inboxProjectId}
+                    assigned={inboxAssignedAgent(
+                      inboxItems.filter((entry) =>
+                        (bulkDraft.basis ?? []).some((basis) => basis.pageId === entry.pageId),
+                      ),
+                    )}
                     onCancel={() => setBulkDraft(null)}
                     onSubmit={async (action, choice) => {
                       const done = await actions.dispatch(
@@ -1297,6 +1305,8 @@ export function InboxRoute({
             icon: NewChatIcon,
             run: () => capture.submit({ start: captureStartRequest(scope) }),
           }}
+          // A team Space's host runs its Inbox with its own Agents.
+          agentChoice={isRemoteSpace() ? undefined : { agents, sends: "capture" }}
           focusToken={replyFocusToken}
           placeholder={
             projectName

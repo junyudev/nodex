@@ -181,6 +181,20 @@ hydrate only after the bounded fact window is selected.
   holds up to a quarter of the window's height, then scrolls by itself, so the
   controls and any title stay in place. An image dragged over the composer marks
   it as the place to drop.
+- Beside the microphone, where a chat names its model, the composer names what
+  the message's work runs on. Left to the Inbox, it reads `Auto` while
+  suggestions run and choose models, and otherwise names the model the Inbox's
+  new chats run on. Its menu is the composer's model menu, led by that choice
+  (`Auto`, or `Default` with the model it names), then every Agent's models
+  and the chosen model's effort; a chosen model runs at its own speed. Choosing
+  one assigns the message to that Agent, model and effort as it is sent, as its
+  Page's Assignee, so its work runs on it wherever it goes next. The choice is
+  part of the message, like its images: the draft keeps it, a recovered capture
+  brings it back, and the next message starts from the Inbox's own again.
+  `Set as Inbox default` makes it what the Inbox's new chats run on. A reply
+  goes to its chat and names no model. Below a line, `Suggested by` names what
+  writes every message's suggestions and opens its model menu beside this one.
+  A team Space's Inbox runs on its host's Agents and offers no model here.
 - Each image becomes a Library File as soon as it is added and shows in the row
   above the text; the message is sent once every image is in. A sent message is
   its images followed by its text, so its Page opens with them as the stream
@@ -554,6 +568,12 @@ no Agent choices. New chats use the Inbox default; Nodex must leave the Agent,
 model and effort fields empty, including each plan step's Agent. Choices from
 earlier requests do not apply.
 
+A message assigned to an Agent, by its sender's choice in the composer or on its
+Page, already has its model. Its request names that Assignee beside the message,
+and a new chat or plan step covering it must leave Agent, model and effort
+empty, as when suggestions do not choose models; an answer that names one is
+refused so the run can correct it. Nodex still chooses where the message goes.
+
 A chat suggestion can offer up to three skills available to its destination.
 The skill list sits above the additions. Each skill is selected by default and
 can be turned off before confirming. A skill the person invoked with `$name`
@@ -911,7 +931,8 @@ outdated suggestion.
 
 Every Inbox composer offers **Start** with `Cmd/Ctrl+Enter`. In a Project Inbox,
 Start saves the message and confirms a new chat in that Project together. The
-chat uses the message as written and the Inbox's New chats settings. In the
+chat uses the message as written, on the model chosen beside Send when there is
+one, and otherwise the Inbox's New chats settings. In the
 Library Inbox, Start asks Nodex to choose where the work goes. With Suggestions
 Off, the Library Inbox starts a new chat without a Project. In a Team Space,
 the Space Host prepares the start with its Inbox settings and submits it on
@@ -942,8 +963,9 @@ Every confirmation, including an edited action, checks the message the user
 reviewed. It freezes the complete original message, final prompt and
 destination; a chat receives each message as written, its images attached in
 place. New chats also retain the resolved Agent instance, model and
-options: the one their decision names, chosen by the suggestion or by the user,
-or else the Inbox's own. Retries do not re-read the current defaults. A choice the catalog cannot run is refused
+options: the one their decision names, chosen by the suggestion or by the user;
+else the Agent their messages are assigned to, the newest assigned message's in
+a group; or else the Inbox's own. Retries do not re-read the current defaults. A choice the catalog cannot run is refused
 with its reason; it never silently starts on another Agent or model. What the
 Inbox shows before the decision is read against the same catalog with the same
 rules, so it names the model the chat will start with. Confirmed text is ordinary

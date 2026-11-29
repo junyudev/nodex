@@ -5,7 +5,9 @@ import { ProjectMarker } from "@/components/workbench/project-marker";
 import { cn } from "@/lib/utils";
 import type { InboxScope, InboxStartRequest } from "../../../shared/inbox";
 import type { ProjectAppearance } from "../../../shared/project-appearance";
+import { isRemoteSpace } from "@/lib/renderer-space";
 import { InboxCaptureRecovery } from "./inbox-capture-recovery";
+import { useInboxAgents } from "./inbox-agent-picker";
 import { InboxComposer } from "./inbox-composer";
 import { useInboxSummary } from "./use-inbox";
 import { useSendInboxMessage } from "./use-inbox-actions";
@@ -126,6 +128,7 @@ export function InboxCaptureCard({
   const intl = useIntl();
   const summary = useInboxSummary(destination.scope);
   const send = useSendInboxMessage();
+  const agents = useInboxAgents();
   const routedImages = useInboxImageAccess(
     destination.scope.kind === "project" ? destination.scope : { kind: "library" },
   );
@@ -210,6 +213,7 @@ export function InboxCaptureCard({
           icon: NewChatIcon,
           run: () => submit(captureStartRequest(destination.scope)),
         }}
+        agentChoice={isRemoteSpace() ? undefined : { agents, sends: "capture" }}
         visible={visible}
       />
       {/* A message that could not be saved waits here, under its reason, to be retried. */}

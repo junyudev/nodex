@@ -86,6 +86,9 @@ export interface MiniStart {
   readonly messageId: string;
   readonly projectId: string | null;
   readonly project: string | null;
+  /** Whether the chat works in a new worktree of its Project rather than the checkout. */
+  readonly worktree: boolean;
+  /** The message, with what the person chose to run it on, which is the chat's Agent. */
   readonly draft: InboxDraft;
   readonly startedAt: number;
   /** `sending` until the Host answers, then `sent`, or `failed` with why. */

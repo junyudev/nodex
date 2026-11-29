@@ -3,12 +3,16 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { NodexButton } from "@/components/ui/button";
 import { libraryPageDetailQueryOptions } from "@/lib/library-page-detail-query";
+import type { AgentSelection } from "../../../shared/work-graph";
 
 export interface InboxGroupMember {
   readonly pageId: string;
   readonly label: string;
   /** The message as one line of plain text. */
   readonly preview: string | null;
+  readonly submittedAt: string;
+  /** What the message was assigned to do its work; see `InboxItem.agent`. */
+  readonly agent: AgentSelection | null;
 }
 
 function Member({

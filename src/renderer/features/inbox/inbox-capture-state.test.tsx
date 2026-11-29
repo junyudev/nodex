@@ -31,6 +31,7 @@ import {
   inboxCaptureStorageKey,
   isEmptyInboxDraft,
   recoverInboxDraft,
+  retainInboxCapture,
 } from "./inbox-capture-state";
 import { useInboxCapture, useInboxCaptureState, type InboxSubmitResult } from "./use-inbox-capture";
 import { useInboxActions } from "./use-inbox-actions";
@@ -273,6 +274,25 @@ describe("Inbox capture ownership", () => {
         "epoch:1",
       ).intent,
     ).not.toHaveProperty("replyToPageId");
+  });
+
+  test("what the sender chose to do the work travels with the message, never with a reply", () => {
+    const agent = { instanceId: "claude", model: "claude-opus-5-5", effort: "high" };
+    const draft = { ...EMPTY_INBOX_DRAFT, text: "Redesign the empty state", agent };
+    const state = { ...EMPTY_INBOX_CAPTURE_STATE, draft };
+    const capture = createInboxCapture(state, LIBRARY_INBOX, "epoch:1", { kind: "routed" });
+    expect(capture.intent.agent).toEqual(agent);
+    // The outbox keeps it, so a retried or recovered send runs on the same choice.
+    expect(
+      decodeInboxCaptureState(retainInboxCapture(state, capture)).captures[0]?.intent.agent,
+    ).toEqual(agent);
+    expect(consumeInboxDraft(state, capture).draft).not.toHaveProperty("agent");
+    expect(recoverInboxDraft(EMPTY_INBOX_DRAFT, capture.draft).agent).toEqual(agent);
+    const reply = {
+      ...state,
+      draft: { ...draft, replyTo: { pageId: "page:post", label: "README typo fixed" } },
+    };
+    expect(createInboxCapture(reply, LIBRARY_INBOX, "epoch:1").intent).not.toHaveProperty("agent");
   });
 
   test("a title alone is empty and blank titles are omitted from capture intents", () => {

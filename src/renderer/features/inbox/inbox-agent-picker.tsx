@@ -2,19 +2,25 @@ import { FormattedMessage, defineMessage, useIntl, type MessageDescriptor } from
 import { useProviderKeyUsageAccounts } from "../provider-keys/use-provider-key-usage-accounts";
 import { forwardRef, useState, type ComponentPropsWithoutRef, type ReactElement } from "react";
 import {
+  agentSelectionOfInboxChoice,
   DEFAULT_INBOX_AGENT_CHOICE,
   DEFAULT_INBOX_SETTINGS,
+  inboxAgentChoiceOf,
   type InboxAgentChoice,
   type InboxSettings,
   type UpdateInboxSettingsInput,
 } from "../../../shared/inbox";
+import type { AgentSelection } from "../../../shared/work-graph";
 import {
   AgentModelPicker,
+  AgentModelPickerRowTrigger,
   type AgentModelCatalogPresentation,
 } from "@/components/shared/agent-runtime/agent-model-picker";
+import { IntelligenceSelectorTrigger } from "@/components/shared/agent-runtime/intelligence-selector-trigger";
 import {
   AgentInstanceIcon,
   CompactChevronDownIcon,
+  NodexLogoMarkIcon,
   WorktreeStatusIcon,
 } from "@/components/shared/icons";
 import { NodexSettingsDropdownTrigger } from "@/components/ui/dropdown";
@@ -28,6 +34,7 @@ import {
 } from "@/lib/use-agent-runtime-providers";
 import { cn } from "@/lib/utils";
 import { useAgentInstances } from "../local-conversation/use-agent-instances";
+import type { AgentModelSelection } from "../../../shared/agent-model-catalog";
 import { useInboxSettingsQuery, useUpdateInboxSettings } from "./use-inbox";
 import {
   InboxChatLocationLabel,
@@ -184,6 +191,82 @@ export interface InboxChatWorktreeChoice {
   readonly onChange: (worktree: boolean) => void;
 }
 
+/**
+ * What every Inbox model menu shares: the catalog read against the choice, the model list and
+ * effort it opens on, and where its gear leads. Opening the menu reads the catalog again.
+ */
+function useInboxAgentMenu({
+  agents,
+  value,
+  purpose,
+  onChange,
+  disabled,
+  openOnMount = false,
+}: {
+  readonly agents: InboxAgents;
+  readonly value: InboxAgentChoice;
+  readonly purpose: InboxAgentPurpose;
+  readonly onChange: (next: InboxAgentChoice) => void;
+  readonly disabled: boolean;
+  readonly openOnMount?: boolean;
+}) {
+  const intl = useIntl();
+  const openAgentSettings = useAgentSettingsNavigation();
+  const [open, setOpen] = useState(false);
+  const changeOpen = (next: boolean) => {
+    if (next && disabled) return;
+    if (next && !open) agents.reload();
+    setOpen(next);
+  };
+  useMountAction(openOnMount && !disabled, () => changeOpen(true));
+  const model = inboxAgentPickerModel(agents, value, purpose);
+  // An effort or speed set on Nodex's default keeps the model it ran on, so it stops following.
+  const chooseOptions = (change: Parameters<typeof chooseInboxChatOptions>[1]) =>
+    onChange(chooseInboxChatOptions(pinInboxAgentChoice(agents, value, purpose), change));
+  return {
+    model,
+    presentation: describeInboxAgent(agents, value, purpose, intl),
+    picker: {
+      disabled,
+      open,
+      onOpenChange: changeOpen,
+      models: model.models,
+      selection: {
+        kind: model.kind,
+        model: model.selected.model,
+        reasoningEffort: model.reasoningEffort,
+        serviceTier: model.serviceTier,
+      },
+      onSelectionChange: (
+        next: { readonly reasoningEffort: string; readonly serviceTier?: string | null },
+        change: string,
+      ) => {
+        if (change === "reasoningEffort") chooseOptions({ reasoningEffort: next.reasoningEffort });
+        else if (change === "serviceTier") chooseOptions({ serviceTier: next.serviceTier ?? null });
+      },
+    },
+    catalog: {
+      entries: model.entries,
+      selected: model.selected,
+      loading: agents.state === "loading",
+      error:
+        agents.state === "error"
+          ? intl.formatMessage({
+              id: "inbox.inboxAgentPicker.couldnTLoadAgents",
+              defaultMessage: "Couldn’t load Agents",
+            })
+          : null,
+      choose: (selection: AgentModelSelection) =>
+        onChange(chooseInboxModel(agents, value, selection)),
+      refresh: agents.refresh,
+      manage: () => {
+        const target = agentSettingsTarget(model.selected.binding);
+        openAgentSettings?.(target.kind, target.instanceId);
+      },
+    },
+  };
+}
+
 const PURPOSE_LABELS: Readonly<Record<InboxAgentPurpose, MessageDescriptor>> = {
   chat: defineMessage({
     id: "inbox.inboxAgentPicker.newChatModel",
@@ -208,6 +291,7 @@ export function InboxAgentPicker({
   worktree,
   disabled = false,
   openOnMount = false,
+  side,
 }: {
   readonly agents: InboxAgents;
   readonly purpose: InboxAgentPurpose;
@@ -231,21 +315,12 @@ export function InboxAgentPicker({
   readonly worktree?: InboxChatWorktreeChoice;
   readonly disabled?: boolean;
   readonly openOnMount?: boolean;
+  /** Where its menu opens, such as beside the menu its trigger sits in. */
+  readonly side?: "top" | "bottom" | "left" | "right";
 }) {
   const intl = useIntl();
-  const openAgentSettings = useAgentSettingsNavigation();
-  const [open, setOpen] = useState(false);
-  const changeOpen = (next: boolean) => {
-    if (next && disabled) return;
-    if (next && !open) agents.reload();
-    setOpen(next);
-  };
-  useMountAction(openOnMount && !disabled, () => changeOpen(true));
-  const model = inboxAgentPickerModel(agents, value, purpose);
-  const presentation = describeInboxAgent(agents, value, purpose, intl);
-  // An effort or speed set on Nodex's default keeps the model it ran on, so it stops following.
-  const chooseOptions = (change: Parameters<typeof chooseInboxChatOptions>[1]) =>
-    onChange(chooseInboxChatOptions(pinInboxAgentChoice(agents, value, purpose), change));
+  const menu = useInboxAgentMenu({ agents, value, purpose, onChange, disabled, openOnMount });
+  const { presentation } = menu;
   // How one message's chat starts can differ from the Inbox's in what it runs on, where it works,
   // or both; either can become the Inbox's own.
   const worktreeDiffers =
@@ -283,9 +358,8 @@ export function InboxAgentPicker({
     );
   return (
     <AgentModelPicker
-      disabled={disabled}
-      open={open}
-      onOpenChange={changeOpen}
+      {...menu.picker}
+      side={side}
       triggerStyle={trigger === "field" ? "settings" : "composer"}
       triggerButton={triggerButton}
       additionalOptions={
@@ -321,34 +395,8 @@ export function InboxAgentPicker({
       onAdditionalChoice={(value) =>
         people?.choose(value === "none" ? null : value.slice("member:".length))
       }
-      models={model.models}
-      selection={{
-        kind: model.kind,
-        model: model.selected.model,
-        reasoningEffort: model.reasoningEffort,
-        serviceTier: model.serviceTier,
-      }}
-      onSelectionChange={(next, change) => {
-        if (change === "reasoningEffort") chooseOptions({ reasoningEffort: next.reasoningEffort });
-        else if (change === "serviceTier") chooseOptions({ serviceTier: next.serviceTier });
-      }}
       catalog={{
-        entries: model.entries,
-        selected: model.selected,
-        loading: agents.state === "loading",
-        error:
-          agents.state === "error"
-            ? intl.formatMessage({
-                id: "inbox.inboxAgentPicker.couldnTLoadAgents",
-                defaultMessage: "Couldn’t load Agents",
-              })
-            : null,
-        choose: (selection) => onChange(chooseInboxModel(agents, value, selection)),
-        refresh: agents.refresh,
-        manage: () => {
-          const target = agentSettingsTarget(model.selected.binding);
-          openAgentSettings?.(target.kind, target.instanceId);
-        },
+        ...menu.catalog,
         toggles: [
           ...(worktree
             ? [
@@ -402,10 +450,12 @@ export function InboxSuggestionAgentPicker({
   agents,
   trigger,
   disabled,
+  side,
 }: {
   readonly agents: InboxAgents;
   readonly trigger: "field" | ReactElement;
   readonly disabled?: boolean;
+  readonly side?: "top" | "bottom" | "left" | "right";
 }) {
   return (
     <InboxAgentPicker
@@ -415,6 +465,7 @@ export function InboxSuggestionAgentPicker({
       value={agents.settings.suggestionAgent}
       trigger={trigger}
       disabled={disabled}
+      side={side}
       onChange={(suggestionAgent) => void agents.save({ suggestionAgent })}
     />
   );
@@ -442,3 +493,163 @@ export function InboxChatAgentPicker({
     />
   );
 }
+
+/**
+ * The composer's model chip: what the message being written runs on, as part of the message like
+ * its images. Left to the Inbox, it reads `Auto` where Nodex chooses a model for each message it
+ * routes, and otherwise names the Inbox's own model. A choice is the message's alone and leaves
+ * with it; `Set as Inbox default` keeps it for the chats the Inbox starts. In a composer whose
+ * messages Nodex suggests for, the menu ends with what writes those suggestions, for every message.
+ */
+export function InboxMessageAgentPicker({
+  agents,
+  value,
+  onChange,
+  sends,
+  disabled = false,
+}: {
+  readonly agents: InboxAgents;
+  readonly value: AgentSelection | null;
+  readonly onChange: (next: AgentSelection | null) => void;
+  /**
+   * `capture` saves the message to the Inbox, which suggests what happens next; `start` starts its
+   * chat at once, on the Inbox's own model unless one is chosen.
+   */
+  readonly sends: "capture" | "start";
+  readonly disabled?: boolean;
+}) {
+  const intl = useIntl();
+  const { settings } = agents;
+  const suggests = sends === "capture" && settings.suggestions !== "off";
+  const auto = suggests && settings.suggestionsChooseModels;
+  // What the chat starts on when nothing is chosen, named outright so the chip and menu read it.
+  const inboxOwn = pinInboxAgentChoice(agents, settings.chatAgent, "chat");
+  const chosen = value ? inboxAgentChoiceOf(value) : null;
+  // Choosing what the Inbox would run anyway leaves the message following the Inbox, unless Nodex
+  // would otherwise choose, so a deliberate pick still holds against its choice.
+  const choose = (next: InboxAgentChoice | null) => {
+    const selection = next ? agentSelectionOfInboxChoice(next) : null;
+    const own = agentSelectionOfInboxChoice(inboxOwn);
+    onChange(selection && (auto || !own || !sameAgentSelection(selection, own)) ? selection : null);
+  };
+  const menu = useInboxAgentMenu({
+    agents,
+    value: chosen ?? inboxOwn,
+    purpose: "chat",
+    onChange: choose,
+    disabled,
+  });
+  const ownPresentation = describeInboxAgent(agents, settings.chatAgent, "chat", intl);
+  const differs = chosen !== null && !sameInboxAgentChoice(chosen, settings.chatAgent);
+  const autoLabel = intl.formatMessage({
+    id: "inbox.inboxMessageAgentPicker.auto",
+    defaultMessage: "Auto",
+  });
+  const suggestion = suggests
+    ? describeInboxAgent(agents, settings.suggestionAgent, "suggestion", intl)
+    : null;
+  // Beside a chat's own model picker, as when the Inbox shows beside a chat, the two stay apart.
+  const triggerLabel = intl.formatMessage({
+    id: "inbox.inboxMessageAgentPicker.modelForThisMessage",
+    defaultMessage: "Model for this message",
+  });
+  return (
+    <AgentModelPicker
+      {...menu.picker}
+      triggerStyle="composer"
+      triggerLabel={triggerLabel}
+      // An effort is part of what the message is assigned to; its speed stays the model's own.
+      options={chosen || !auto ? "effort" : "none"}
+      allowInherit
+      inheritance={chosen ? "explicit" : "inherited"}
+      inheritLabel={
+        auto
+          ? autoLabel
+          : intl.formatMessage({
+              id: "inbox.inboxMessageAgentPicker.default",
+              defaultMessage: "Default",
+            })
+      }
+      inheritIcon={
+        auto ? <NodexLogoMarkIcon monochrome className="size-3.5 shrink-0" /> : undefined
+      }
+      inheritHint={
+        auto
+          ? intl.formatMessage({
+              id: "inbox.inboxMessageAgentPicker.autoHint",
+              defaultMessage: "Nodex chooses",
+            })
+          : ownPresentation.status === "ready"
+            ? inboxAgentShortLine(ownPresentation)
+            : undefined
+      }
+      onInherit={() => onChange(null)}
+      // Auto names no model of its own, so the chip says so rather than naming a fallback.
+      triggerButton={
+        !chosen && auto ? (
+          <IntelligenceSelectorTrigger
+            aria-label={triggerLabel}
+            modelLabel={autoLabel}
+            reasoningLabel={null}
+            indicators={[]}
+            title={intl.formatMessage({
+              id: "inbox.inboxMessageAgentPicker.autoTitle",
+              defaultMessage: "Nodex chooses the model for each message",
+            })}
+          />
+        ) : undefined
+      }
+      catalog={{
+        ...menu.catalog,
+        // A choice for one message can become the Inbox's own, so the two never drift apart unseen.
+        actions:
+          differs && chosen
+            ? [
+                {
+                  label: intl.formatMessage({
+                    id: "inbox.inboxAgentPicker.setAsInboxDefault",
+                    defaultMessage: "Set as Inbox default",
+                  }),
+                  run: () =>
+                    void agents.save({ chatAgent: chosen }).then((saved) => {
+                      // Now the Inbox's own, it is what the message runs on without being chosen.
+                      if (saved && !auto) onChange(null);
+                    }),
+                },
+              ]
+            : [],
+      }}
+      footerEnd={
+        suggestion ? (
+          // What writes every message's suggestions, opened beside this menu.
+          <InboxSuggestionAgentPicker
+            agents={agents}
+            side="left"
+            disabled={agents.state !== "ready"}
+            trigger={
+              <AgentModelPickerRowTrigger
+                aria-label={intl.formatMessage(
+                  {
+                    id: "inbox.inboxMessageAgentPicker.suggestedByValue",
+                    defaultMessage: "Suggested by {value1}",
+                  },
+                  { value1: inboxAgentLine(suggestion) },
+                )}
+                label={intl.formatMessage({
+                  id: "inbox.inboxMessageAgentPicker.suggestedBy",
+                  defaultMessage: "Suggested by",
+                })}
+                value={<InboxAgentLabel presentation={suggestion} className="justify-end" />}
+              />
+            }
+          />
+        ) : null
+      }
+    />
+  );
+}
+
+const sameAgentSelection = (left: AgentSelection, right: AgentSelection): boolean =>
+  left.instanceId === right.instanceId &&
+  left.model === right.model &&
+  left.effort === right.effort;

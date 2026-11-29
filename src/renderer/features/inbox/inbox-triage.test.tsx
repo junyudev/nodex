@@ -49,6 +49,7 @@ const proposal = (overrides: Partial<InboxProposal> = {}): InboxProposal => ({
 const item = (overrides: Partial<InboxItem> = {}): InboxItem => ({
   pageId: "page:1",
   rowKind: "intake",
+  agent: null,
   snooze: null,
   turn: null,
   basis: { pageId: "page:1", contentHash: "content:1" },
@@ -305,8 +306,8 @@ describe("InboxTriage", () => {
     const commands = renderTriage({
       item: item({ proposal: grouped }),
       members: [
-        { pageId: "page:1", label: "IN-1", preview: "First" },
-        { pageId: "page:2", label: "IN-2", preview: "Second" },
+        { pageId: "page:1", label: "IN-1", preview: "First", submittedAt: "", agent: null },
+        { pageId: "page:2", label: "IN-2", preview: "Second", submittedAt: "", agent: null },
       ],
     });
     await act(async () => {

@@ -929,9 +929,19 @@ export const live: Layer.Layer<
       ),
     );
     yield* ipc.handlePlainCommand("settings:inbox:update", (event, input: unknown) =>
-      authorize(event, "Inbox settings").pipe(
+      authorize(event, "Inbox settings", true).pipe(
         Effect.andThen(
           parse("parse-inbox-settings", () => UpdateInboxSettingsInputSchema.parse(input)),
+        ),
+        // Mini's composer can make its chosen model the Inbox's own, and change nothing else.
+        Effect.filterOrFail(
+          (parsed) =>
+            !windows.hasAuxiliaryRole(event.sender.id, "mini") ||
+            Object.keys(parsed).every((key) => key === "chatAgent"),
+          () =>
+            settingsError("update-inbox-settings")(
+              new Error("Mini can set only what new chats run on"),
+            ),
         ),
         Effect.tap((parsed) =>
           parsed.dispatchMode === undefined

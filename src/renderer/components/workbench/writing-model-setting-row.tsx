@@ -55,7 +55,7 @@ export function WritingModelSettingRow() {
     >
       <div className="w-56 max-w-full">
         <AgentModelPicker
-          modelOnly
+          options="none"
           disabled={!settings.data}
           triggerStyle="settings"
           triggerButton={

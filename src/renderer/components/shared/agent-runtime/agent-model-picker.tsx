@@ -1,6 +1,13 @@
 import { useIntl } from "@/lib/i18n";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
-import { useRef, useState, type ReactElement } from "react";
+import {
+  forwardRef,
+  useRef,
+  useState,
+  type ComponentPropsWithoutRef,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { agentModelKey } from "@/lib/agent-model-selection";
 import {
   AgentInstanceIcon,
@@ -40,6 +47,7 @@ import {
   type AgentIntelligenceMenu,
   type AgentIntelligenceModelChoice,
   type AgentIntelligenceOptionChoice,
+  type AgentModelPickerOptions,
 } from "./use-agent-intelligence-menu";
 
 export type {
@@ -47,6 +55,35 @@ export type {
   AgentModelPickerEntry,
   AgentModelSetupPresentation,
 } from "./agent-model-catalog-presentation";
+
+/**
+ * A menu row that names a setting and its value and opens the setting's own menu beside it, as
+ * the effort-adjacent options do.
+ */
+export const AgentModelPickerRowTrigger = forwardRef<
+  HTMLButtonElement,
+  Omit<ComponentPropsWithoutRef<typeof NodexDropdownButtonTrigger>, "children" | "value"> & {
+    readonly label: ReactNode;
+    readonly value: ReactNode;
+  }
+>(function AgentModelPickerRowTrigger({ label, value, className, ...props }, ref) {
+  return (
+    <NodexDropdownButtonTrigger
+      ref={ref}
+      chrome="transparent"
+      showChevron={false}
+      {...props}
+      className={cn(
+        "w-full gap-3 px-[var(--padding-row-x)] hover:bg-token-list-hover-background aria-expanded:bg-token-list-hover-background",
+        className,
+      )}
+    >
+      <span className="shrink-0">{label}</span>
+      <span className="ms-auto min-w-0 truncate text-token-description-foreground">{value}</span>
+      <ChevronDownIcon className="icon-2xs text-token-input-placeholder-foreground" />
+    </NodexDropdownButtonTrigger>
+  );
+});
 
 function OptionRow({
   label,
@@ -83,19 +120,12 @@ function OptionRow({
       side="left"
       align="end"
       triggerButton={
-        <NodexDropdownButtonTrigger
-          chrome="transparent"
-          showChevron={false}
+        <AgentModelPickerRowTrigger
           disabled={disabled}
-          className="w-full gap-3 px-[var(--padding-row-x)] hover:bg-token-list-hover-background aria-expanded:bg-token-list-hover-background"
           aria-label={`${label} ${selected}`}
-        >
-          <span className="shrink-0">{label}</span>
-          <span className="ms-auto min-w-0 truncate text-token-description-foreground">
-            {selected || "—"}
-          </span>
-          <ChevronDownIcon className="icon-2xs text-token-input-placeholder-foreground" />
-        </NodexDropdownButtonTrigger>
+          label={label}
+          value={selected || "—"}
+        />
       }
     />
   );
@@ -133,13 +163,24 @@ type AgentModelPickerViewProps = AgentIntelligenceDropdownProps & {
   readonly onAdditionalChoice?: (value: string) => void;
   /** Renames the inherited choice `allowInherit` lists. */
   readonly inheritLabel?: string;
+  /** Says beside the inherited choice what it means, such as who decides. */
+  readonly inheritHint?: string;
+  /** Marks the inherited choice as the provider marks mark each model, such as Nodex's own. */
+  readonly inheritIcon?: ReactNode;
+  /** Where the menu opens; above a composer's trigger and below a settings field by default. */
+  readonly side?: "top" | "bottom" | "left" | "right";
+  /** Rows after the choice's own actions, about something beyond the choice. */
+  readonly footerEnd?: ReactNode;
+  /** Names the composer trigger when it chooses something other than the chat's model. */
+  readonly triggerLabel?: string;
+  /** What the composer trigger's choice means, shown on hover. */
+  readonly triggerTitle?: string;
 };
 
 export function AgentModelPicker(
   props: AgentModelPickerViewProps & {
     readonly catalog: AgentModelCatalogPresentation;
-    /** Chooses a model and nothing else, where Nodex decides its effort and speed. */
-    readonly modelOnly?: boolean;
+    readonly options?: AgentModelPickerOptions;
   },
 ) {
   const menu = useAgentIntelligenceMenu(props);
@@ -227,8 +268,18 @@ export function AgentModelPickerView({
         {
           value: INHERIT_OPTION_VALUE,
           // Keeps the label in line with the model names beside their provider marks.
-          leftSlot: <span aria-hidden="true" className="size-3.5" />,
-          label: inheritLabel,
+          leftSlot: props.inheritIcon ?? <span aria-hidden="true" className="size-3.5" />,
+          label: props.inheritHint ? (
+            <span className="flex min-w-0 items-baseline gap-1.5">
+              <span className="shrink-0">{inheritLabel}</span>
+              <span className="min-w-0 truncate text-xs text-token-description-foreground">
+                {props.inheritHint}
+              </span>
+            </span>
+          ) : (
+            inheritLabel
+          ),
+          searchText: inheritLabel,
         },
       ]
     : [];
@@ -369,7 +420,7 @@ export function AgentModelPickerView({
         action?.();
         return true;
       }}
-      side={props.triggerStyle === "settings" ? "bottom" : "top"}
+      side={props.side ?? (props.triggerStyle === "settings" ? "bottom" : "top")}
       align="end"
       sideOffset={INTELLIGENCE_SELECTOR_SIDE_OFFSET_PX}
       contentClassName="w-[288px]"
@@ -417,6 +468,8 @@ export function AgentModelPickerView({
             reasoningLabel={reasoningLabel}
             reasoningEffort={reasoningEffort}
             indicators={indicators}
+            aria-label={props.triggerLabel}
+            title={props.triggerTitle}
             aria-keyshortcuts={props.shortcut?.ariaKeyShortcuts}
           />
         ))
@@ -593,6 +646,12 @@ export function AgentModelPickerView({
               </NodexMenuRowContent>
             </NodexDropdownActionRow>
           ))}
+          {props.footerEnd ? (
+            <>
+              <NodexDropdownSeparator />
+              {props.footerEnd}
+            </>
+          ) : null}
           {runtimeOptions.length > 0 || models.error ? <NodexDropdownSeparator /> : null}
           {runtimeOptions.map((runtime) => (
             <NodexDropdownActionRow

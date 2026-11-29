@@ -37,6 +37,8 @@ import {
   type ProviderConfigurationResult,
 } from "../../agent-runtime/AgentRuntimeProviderConfiguration";
 
+const MINI_SENDER_ID = 8;
+
 type Handler = (
   event: IpcMainInvokeEvent,
   ...args: readonly unknown[]
@@ -136,6 +138,7 @@ it.effect("validates and persists settings with the owning window authority", ()
       appRenderers,
       has: () => true,
       hasAppRenderer: () => true,
+      hasAuxiliaryRole: (id: number, role: string) => id === MINI_SENDER_ID && role === "mini",
     } as unknown as WindowRuntime["Service"]);
     const scope = yield* Scope.make();
     yield* Layer.buildWithScope(
@@ -395,6 +398,31 @@ it.effect("validates and persists settings with the owning window authority", ()
     );
     assert.deepEqual(yield* updateMini(event, { shown: true }), { shown: true, resting: "always" });
     assert.deepEqual(yield* readMini(event), { shown: true, resting: "always" });
+
+    // Mini's composer can make its chosen model the Inbox's own and change nothing else.
+    const updateInbox = handlers.get("settings:inbox:update")!;
+    const miniEvent = {
+      sender: { getType: () => "window", id: MINI_SENDER_ID, mainFrame: frame },
+      senderFrame: frame,
+    } as unknown as IpcMainInvokeEvent;
+    const chatAgent = {
+      instanceId: "codex",
+      model: "gpt-6-luna",
+      reasoningEffort: "medium",
+      serviceTier: null,
+    };
+    assert.deepEqual(
+      ((yield* updateInbox(miniEvent, { chatAgent })) as { chatAgent: unknown }).chatAgent,
+      chatAgent,
+    );
+    assert.strictEqual(
+      (yield* Effect.result(updateInbox(miniEvent, { chatAgent, suggestions: "off" })))._tag,
+      "Failure",
+    );
+    assert.strictEqual(
+      ((yield* updateInbox(event, { suggestions: "off" })) as { suggestions: string }).suggestions,
+      "off",
+    );
 
     const readProfiles = handlers.get("settings:agent-profiles:get")!;
     const saveProfiles = handlers.get("settings:agent-profiles:update")!;

@@ -55,6 +55,7 @@ const startsAtom = persistedAtom({
           messageId: z.string().min(1),
           projectId: z.string().nullable(),
           project: z.string().nullable(),
+          worktree: z.boolean().default(false),
           draft: inboxDraftSchema,
           startedAt: z.number(),
           status: z.enum(["sending", "sent", "failed"]),
@@ -74,8 +75,15 @@ const sendStart = (start: MiniStart): Promise<{ readonly error: string | null } 
     projectId: start.projectId,
     text: start.draft.text.trim(),
     fileRefs: start.draft.images.map((image) => fileSource(image.fileId)),
-    agent: null,
-    location: "local",
+    // Nothing chosen runs on the Inbox's chat Agent, as a chat started from the phone does.
+    agent: start.draft.agent
+      ? {
+          providerInstanceId: start.draft.agent.instanceId,
+          model: start.draft.agent.model,
+          reasoningEffort: start.draft.agent.effort,
+        }
+      : null,
+    location: start.projectId !== null && start.worktree ? "worktree" : "local",
   }).then(
     () => null,
     (error: unknown) => ({ error: error instanceof MiniCompanionError ? error.message : null }),

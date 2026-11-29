@@ -18,9 +18,11 @@ import { messageTextOf } from "../../../shared/message-content";
 import { NodexButton } from "@/components/ui/button";
 import { NodexOptionPicker } from "@/components/ui/dropdown";
 import { CompactChevronDownIcon } from "@/components/shared/icons";
+import type { AgentSelection } from "../../../shared/work-graph";
 import {
   LIBRARY_INBOX,
   inboxActionSkills,
+  inboxAgentChoiceOf,
   inboxNewChatAction,
   inboxPromptWithAdditions,
   projectInbox,
@@ -319,6 +321,7 @@ export function InboxDispatchEditor({
   projects,
   agents,
   inboxProjectId = null,
+  assigned = null,
   embedded = false,
   onSubmit,
   onCancel,
@@ -332,6 +335,8 @@ export function InboxDispatchEditor({
   readonly projects: readonly Project[];
   /** The Project whose Inbox holds the messages, or null for the Library Inbox. */
   readonly inboxProjectId?: string | null;
+  /** What the messages were assigned to do their work, which a new chat starts on. */
+  readonly assigned?: AgentSelection | null;
   /** `chat` is the chosen chat when the action sends to one. */
   readonly onSubmit: (
     action: InboxDispatchAction,
@@ -343,6 +348,7 @@ export function InboxDispatchEditor({
   readonly onEditTask?: (automationId: string) => void;
 }) {
   const intl = useIntl();
+  const baseAgent = assigned ? inboxAgentChoiceOf(assigned) : agents.settings.chatAgent;
   const [draft, setDraft] = useState(() =>
     inboxProjectId !== null && initial.type === "new_chat"
       ? { ...initial, projectId: inboxProjectId }
@@ -702,16 +708,17 @@ export function InboxDispatchEditor({
             }
           />
         ) : null}
-        {draft.type === "new_chat" && (draft.agent || agents.settingsReady) ? (
-          // What the chat starts on sits beside the button that starts it, as in the composer.
-          // Until the Inbox's settings arrive its default is unknown, so it is left out rather
-          // than guessed; the chat still starts on that default. Where a chat in a Project works
-          // is chosen in the same menu, and shows on its trigger.
+        {draft.type === "new_chat" && (draft.agent || assigned || agents.settingsReady) ? (
+          // What the chat starts on sits beside the button that starts it, as in the composer:
+          // what its messages were assigned to, else the Inbox's own. Until the Inbox's settings
+          // arrive its default is unknown, so it is left out rather than guessed; the chat still
+          // starts on that default. Where a chat in a Project works is chosen in the same menu,
+          // and shows on its trigger.
           <InboxAgentPicker
             agents={agents}
             purpose="chat"
             scope="message"
-            value={draft.agent ?? agents.settings.chatAgent}
+            value={draft.agent ?? baseAgent}
             worktree={
               chatWorktree !== null
                 ? {
@@ -729,7 +736,7 @@ export function InboxDispatchEditor({
             onChange={(next) =>
               setDraft((current) => ({
                 ...current,
-                agent: sameInboxAgentChoice(next, agents.settings.chatAgent) ? null : next,
+                agent: sameInboxAgentChoice(next, baseAgent) ? null : next,
               }))
             }
           />

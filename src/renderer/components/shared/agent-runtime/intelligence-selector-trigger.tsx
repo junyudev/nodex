@@ -102,10 +102,13 @@ export const IntelligenceSelectorTrigger = forwardRef<
         {...buttonProps}
         ref={ref}
         type="button"
-        aria-label={intl.formatMessage({
-          id: "components.intelligenceSelectorTrigger.selectModel",
-          defaultMessage: "Select model",
-        })}
+        aria-label={
+          buttonProps["aria-label"] ??
+          intl.formatMessage({
+            id: "components.intelligenceSelectorTrigger.selectModel",
+            defaultMessage: "Select model",
+          })
+        }
         className={cn(COMPOSER_FOOTER_GHOST_BUTTON_CLASS_NAME, "min-w-0", className)}
         data-intelligence-selector-trigger="true"
       >

@@ -88,13 +88,16 @@ export const live = Layer.effectDiscard(
       }
       yield* Scope.close(watcher.scope, Exit.void);
     });
-    const authorize = (event: IpcMainInvokeEvent) =>
+    // Mini reads only the catalog, so its composer names the models a chat it starts can use.
+    const authorize = (event: IpcMainInvokeEvent, allowMini = false) =>
       Effect.try({
         try: () => {
           if (
             !isTrustedAppRendererIpcSender({
               developmentOrigin: config.rendererUrl,
-              hasOwnerWindow: windows.has(event.sender.id),
+              hasOwnerWindow: allowMini
+                ? windows.hasAppRenderer(event.sender.id)
+                : windows.has(event.sender.id),
               senderType: event.sender.getType(),
               senderUrl: event.senderFrame?.url ?? "",
               isMainFrame: event.senderFrame === event.sender.mainFrame,
@@ -109,8 +112,9 @@ export const live = Layer.effectDiscard(
       schema: z.ZodType<A>,
       value: unknown,
       operation: (input: A) => Effect.Effect<B, unknown>,
+      allowMini = false,
     ) =>
-      authorize(event).pipe(
+      authorize(event, allowMini).pipe(
         Effect.andThen(
           Effect.try({
             try: () => schema.parse(value),
@@ -317,7 +321,7 @@ export const live = Layer.effectDiscard(
       handle(event, Inputs.AgentRuntimeAttachmentSchema, value, application.attachment),
     );
     yield* ipc.handleQuery("agent-runtime:providers:read", (event, value) =>
-      handle(event, Inputs.AgentRuntimeCatalogSchema, value ?? {}, application.catalog),
+      handle(event, Inputs.AgentRuntimeCatalogSchema, value ?? {}, application.catalog, true),
     );
     yield* ipc.handleQuery("agent-runtime:providers:composer-skills", (event, value) =>
       handle(event, Inputs.AgentRuntimeComposerSkillsSchema, value, (input) =>

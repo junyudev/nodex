@@ -27,7 +27,8 @@ you, a Turn that is your move, and what each action does read exactly as they do
   unfolds the list, as a stack of notifications does. Unfolded, `Show less` folds it again
   and `Clear all` dismisses every card but a chat Mini is still starting or could not start.
 - **Composer.** Grows from the dock when **Open Mini** (`Shift+Option+Space`) or `New chat` asks
-  for it: the Inbox composer with images, dictation and a chip naming where a new chat works.
+  for it: the Inbox composer with images, dictation, a chip naming where a new chat works and,
+  beside the microphone, the model it runs on.
   Escape, the shortcut again or a click elsewhere give the keyboard back to the app you were in.
 - Mini follows the app's appearance, light or dark. Its surfaces are opaque, with a hairline and
   a shadow, so they read over any app.
@@ -56,20 +57,26 @@ you, a Turn that is your move, and what each action does read exactly as they do
 
 ## Starting and saving
 
-- `Enter` starts a chat right away where the chip says: the Project chosen last, or no Project.
-  It runs on the Inbox's chat Agent, as a chat started from the phone does. The composer folds
-  back into the dock and a card shows the chat starting, then working, in front of the others
-  until it settles.
+- `Enter` starts a chat right away where the chip says: the Project chosen last, or no Project,
+  in the Project's checkout or, with `Use a worktree` on in that chip's menu, a new worktree; Mini
+  keeps the switch as last set for every Project that can use one, and the chip carries its
+  glyph while it is on. The chat runs on the model beside the microphone: `Default`, the
+  Inbox's chat Agent as a chat started from the phone runs on, or a model chosen for this
+  message, at its effort and the model's own speed. A choice belongs to the message, as in the
+  Inbox composer: the next one starts from `Default` again, and `Set as Inbox default` keeps
+  it. The composer folds back into the dock and a card shows the chat starting, then working,
+  in front of the others until it settles.
 - Mini keeps the message until the Host has the chat, also across Mini closing or Nodex quitting,
   and sends it again as the same chat when it comes back. A start that fails says why on its card
   and offers `Try again` and `Edit`, which puts the message back in the composer, after anything
-  typed since, with its Project.
+  typed since, with its Project and model.
 - `Cmd/Ctrl+Enter` saves the message to that place's Inbox instead, as the Inbox composer sends
-  it, and Mini says `Saved to Inbox` for a moment, with `Open`. A save that does not go through
-  waits under the composer with its reason and `Retry`, as in the Inbox.
-- The draft, its images and the chosen Project stay until sent, also when Mini is closed. Until
-  Mini has read the Projects, the chip names none and nothing is sent, so a chat never starts
-  somewhere other than the chip says.
+  it, with any model chosen for it as what does its work, and Mini says `Saved to Inbox` for a
+  moment, with `Open`. A save that does not go through waits under the composer with its reason
+  and `Retry`, as in the Inbox.
+- The draft, its images, its model and the chosen Project stay until sent, also when Mini is
+  closed. Until Mini has read the Projects, the chip names none and nothing is sent, so a chat
+  never starts somewhere other than the chip says.
 - `Dictate` on the dock opens the composer and starts recording, as its microphone does.
 
 ## Notifications
@@ -129,7 +136,9 @@ Mini reads Projects with `projects.list` and the chat list and unread state with
 `chats.list` and `chats.unread`. It starts chats with `chats.start`, watches them with
 `chat.open` and `chat.close`, and uses `chat.send`, `chat.stop`, `chat.respond`, and
 `chat.markRead` to act in them. A chat with no Agent selected uses the Inbox's chat Agent
-and effort. Images imported into the Library attach by their Library File reference.
+and effort. Images imported into the Library attach by their Library File reference. The
+composer reads the desktop's Agent catalog for the models its chip offers, and may make one the
+Inbox's chat Agent; Mini changes no other setting.
 
 Mini reads the Library Inbox window and current Page Turns with `inbox.window` and
 `inbox.turns`. It uses `inbox.decide` to accept, start, or reply when the Page Turn is the

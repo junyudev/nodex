@@ -60,6 +60,7 @@ const start = (sessionId: string, fields: Partial<MiniStart> = {}): MiniStart =>
   messageId: `${sessionId}-message`,
   projectId: null,
   project: null,
+  worktree: false,
   draft: { title: "", text: sessionId, images: [] },
   startedAt: 4,
   status: "sending",

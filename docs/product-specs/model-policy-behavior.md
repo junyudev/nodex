@@ -53,9 +53,9 @@ counting what is off, which opens Settings → Agents, and its gear opens the sa
 scrolls with the models rather than holding a place below them. Searching also finds
 off models, dimmed and marked `Off`: choosing one turns it on and selects it, except that a
 Nodex model opens its Settings card instead, because spending credits is a deliberate choice.
-Nodex turned off as a whole returns only from Settings. Other pickers, such as Inbox,
-Automations, the writing model and a Page's agent configuration, list on models and keep a
-saved choice visible.
+Nodex turned off as a whole returns only from Settings. Other pickers, such as Inbox, the
+Inbox and Mini composers' model, Automations, the writing model and a Page's agent
+configuration, list on models and keep a saved choice visible.
 
 A chat whose model is off keeps showing it, marked `Off`, and raises a composer notice naming
 the model with **Choose model**, and **Turn on** or, for Nodex, **Manage**, which opens its
