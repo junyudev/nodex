@@ -459,7 +459,7 @@ const make = Effect.gen(function* () {
         thread.branch_pull_request_json,
         thread.active_order_key,
         thread.deleted_at,
-        projection.payload_json
+        json_set(projection.payload_json, '$.updatedAt', projection.updated_at) AS payload_json
       FROM orchestration_v2_legacy_imports AS legacy_import
       INNER JOIN projection_threads AS thread
         ON thread.thread_id = legacy_import.thread_id

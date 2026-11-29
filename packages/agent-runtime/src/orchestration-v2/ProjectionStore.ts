@@ -124,6 +124,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 import { derive } from "@nodex/provider-core/server/IdAllocator";
@@ -2188,9 +2189,8 @@ type PayloadRow = {
   readonly payload_json: string;
 };
 
-type ShellThreadRow = {
+type ShellThreadRow = ThreadPayloadRow & {
   readonly thread_id: string;
-  readonly payload_json: string;
   readonly forked_from_run_source_thread_id: string | null;
   readonly latest_run_id: string | null;
   readonly latest_run_status: string | null;
@@ -2228,6 +2228,7 @@ type SettlementThreadRow = Pick<
   ShellThreadRow,
   | "thread_id"
   | "payload_json"
+  | "updated_at"
   | "latest_run_id"
   | "latest_run_status"
   | "latest_run_requested_at"
@@ -2245,9 +2246,10 @@ type ShellRunItemCountRow = {
 
 const encodeIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 
-const encodeThreadPayload = Schema.encodeEffect(
-  Schema.fromJsonString(OrchestrationV2AppThreadJsonSchema),
+const threadPayloadCodec = Schema.fromJsonString(
+  OrchestrationV2AppThreadJsonSchema.mapFields(Struct.omit(["updatedAt"])),
 );
+const encodeThreadPayload = Schema.encodeEffect(threadPayloadCodec);
 const encodeRunPayload = Schema.encodeEffect(Schema.fromJsonString(OrchestrationV2RunJsonSchema));
 const encodeRestartCancelledBackgroundWork = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2RunJsonSchema.fields.restartCancelledBackgroundWork),
@@ -2295,9 +2297,15 @@ const encodeContextTransferPayload = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2ContextTransferJsonSchema),
 );
 
-const decodeThreadPayload = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(OrchestrationV2AppThreadJsonSchema),
-);
+type ThreadPayloadRow = PayloadRow & { readonly updated_at: string };
+const decodeThreadHead = Schema.decodeUnknownEffect(threadPayloadCodec);
+const decodeThreadPayload = (row: ThreadPayloadRow) =>
+  decodeThreadHead(row.payload_json).pipe(
+    Effect.map((head): OrchestrationV2AppThread => ({
+      ...head,
+      updatedAt: DateTime.makeUnsafe(row.updated_at),
+    })),
+  );
 const decodeHostAuthorityThread = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
     OrchestrationV2AppThreadJsonSchema.mapFields((fields) => ({
@@ -3305,7 +3313,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 ${event.payload.interactionMode},
                 ${event.payload.activeProviderThreadId},
                 ${stringField(payload, "createdAt")},
-                ${stringField(payload, "updatedAt")},
+                ${DateTime.formatIso(event.payload.updatedAt)},
                 ${nullableStringField(payload, "archivedAt")},
                 ${nullableStringField(payload, "deletedAt")},
                 ${payloadJson}
@@ -3831,30 +3839,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               event.payload.appThreadId !== null &&
               providerThreadActivatesThread(event.payload, event.payload.appThreadId)
             ) {
-              const threadRows = yield* sql<PayloadRow>`
-                SELECT payload_json
-                FROM orchestration_v2_projection_threads
+              yield* sql`
+                UPDATE orchestration_v2_projection_threads
+                SET active_provider_thread_id = ${event.payload.id},
+                    payload_json = json_set(payload_json, '$.activeProviderThreadId', ${event.payload.id})
                 WHERE thread_id = ${event.payload.appThreadId}
-                LIMIT 1
+                  AND active_provider_thread_id IS NOT ${event.payload.id}
               `;
-              const threadRow = threadRows[0];
-              if (threadRow !== undefined) {
-                const thread = yield* decodeThreadPayload(threadRow.payload_json);
-                const updatedThread = {
-                  ...thread,
-                  activeProviderThreadId: event.payload.id,
-                  updatedAt: event.payload.updatedAt,
-                };
-                const updatedThreadPayloadJson = yield* encodeThreadPayload(updatedThread);
-                yield* sql`
-                  UPDATE orchestration_v2_projection_threads
-                  SET
-                    active_provider_thread_id = ${event.payload.id},
-                    updated_at = ${stringField(parseEncodedPayload(updatedThreadPayloadJson), "updatedAt")},
-                    payload_json = ${updatedThreadPayloadJson}
-                  WHERE thread_id = ${event.payload.appThreadId}
-                `;
-              }
             }
             break;
           }
@@ -4372,25 +4363,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           event.type !== "thread.model-selection-updated" &&
           event.type !== "thread.provider-switched"
         ) {
-          const rows = yield* sql<PayloadRow>`
-            SELECT payload_json
-            FROM orchestration_v2_projection_threads
+          yield* sql`
+            UPDATE orchestration_v2_projection_threads
+            SET updated_at = ${DateTime.formatIso(event.occurredAt)}
             WHERE thread_id = ${event.threadId}
-            LIMIT 1
           `;
-          const row = rows[0];
-          if (row !== undefined) {
-            const thread = yield* decodeThreadPayload(row.payload_json);
-            const updatedThread = { ...thread, updatedAt: event.occurredAt };
-            const payloadJson = yield* encodeThreadPayload(updatedThread);
-            yield* sql`
-              UPDATE orchestration_v2_projection_threads
-              SET
-                updated_at = ${stringField(parseEncodedPayload(payloadJson), "updatedAt")},
-                payload_json = ${payloadJson}
-              WHERE thread_id = ${event.threadId}
-            `;
-          }
         }
       }).pipe(
         Effect.mapError(
@@ -4423,8 +4400,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       filter?: ProjectionRecordFilter,
     ) =>
       Effect.gen(function* () {
-        const threadRows = yield* sql<PayloadRow>`
-          SELECT payload_json
+        const threadRows = yield* sql<ThreadPayloadRow>`
+          SELECT payload_json, updated_at
           FROM orchestration_v2_projection_threads
           WHERE thread_id = ${threadId}
           LIMIT 1
@@ -4775,7 +4752,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           contextHandoffRows,
           contextTransferRows,
         ] = yield* Effect.all([
-          decodeThreadPayload(threadRow.payload_json),
+          decodeThreadPayload(threadRow),
           fields !== undefined && !fields.includes("runs")
             ? Effect.succeed([])
             : window === undefined
@@ -5494,12 +5471,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         // counting transcript items, or walking fork ancestors on scheduler ticks.
         const rows = yield* sql<{
           readonly payload_json: string;
+          readonly updated_at: string;
           readonly run_id: string;
           readonly completed_at: string | null;
           readonly failure_payload_json: string;
           readonly last_error: string | null;
         }>`
-          SELECT t.payload_json, r.run_id, r.completed_at,
+          SELECT t.payload_json, t.updated_at, r.run_id, r.completed_at,
             item.payload_json AS failure_payload_json,
             (
               SELECT json_extract(session.payload_json, '$.lastError')
@@ -5539,7 +5517,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
             AND json_extract(item.payload_json, '$.failure.class') = 'usage_limit'
             AND json_extract(item.payload_json, '$.failure.resetAt') IS NOT NULL
-            AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, json_extract(t.payload_json, '$.updatedAt')))
+            AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, t.updated_at))
             AND (
               (
                 json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
@@ -5570,7 +5548,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         `;
         const candidates: Array<ProjectionLimitRecoveryCandidate> = [];
         for (const row of rows) {
-          const thread = yield* decodeThreadPayload(row.payload_json);
+          const thread = yield* decodeThreadPayload(row);
           const item = yield* decodeTurnItemPayload(row.failure_payload_json);
           const summary = threadErrorSummary(
             item.type === "error" ? item.failure : null,
@@ -5649,7 +5627,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             name: "threads",
             id: "thread_id",
             decode: (payload: string, entityId: string) =>
-              decodeThreadPayload(payload).pipe(
+              decodeThreadHead(payload).pipe(
                 Effect.tap((thread) =>
                   Effect.sync(() => {
                     if (thread.forkedFrom?.type !== "run") return;
@@ -6257,8 +6235,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             const { threadId } = requested;
             yield* requireThread(threadId);
             const threadRows =
-              yield* sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}`;
-            const thread = yield* decodeThreadPayload(threadRows[0]!.payload_json);
+              yield* sql<ThreadPayloadRow>`SELECT payload_json, updated_at FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}`;
+            const thread = yield* decodeThreadPayload(threadRows[0]!);
             // The conversation's context begins after its latest retained clear. Nothing before
             // it, including captured fork ancestry or imported history, reaches another Agent.
             const floor = yield* sql<{ ordinal: number | null }>`
@@ -6831,8 +6809,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       threadId,
     ) =>
       Effect.gen(function* () {
-        const threadRows = yield* sql<PayloadRow>`
-            SELECT payload_json FROM orchestration_v2_projection_threads
+        const threadRows = yield* sql<ThreadPayloadRow>`
+            SELECT payload_json, updated_at FROM orchestration_v2_projection_threads
             WHERE thread_id = ${threadId}
           `;
         if (threadRows[0] === undefined) {
@@ -6851,7 +6829,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           messageRows,
           turnItemRows,
         ] = yield* Effect.all([
-          decodeThreadPayload(threadRows[0].payload_json),
+          decodeThreadPayload(threadRows[0]),
           sql<PayloadRow>`
               SELECT payload_json FROM orchestration_v2_projection_runs AS run
               WHERE run.thread_id = ${threadId}
@@ -7123,14 +7101,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
 
     const getThread: ProjectionStoreV2Shape["getThread"] = (threadId) =>
       Effect.gen(function* () {
-        const rows = yield* sql<PayloadRow>`
-          SELECT payload_json FROM orchestration_v2_projection_threads
+        const rows = yield* sql<ThreadPayloadRow>`
+          SELECT payload_json, updated_at FROM orchestration_v2_projection_threads
           WHERE thread_id = ${threadId}
         `;
         if (rows[0] === undefined) {
           return yield* new ProjectionStoreThreadNotFoundError({ threadId });
         }
-        return yield* decodeThreadPayload(rows[0].payload_json);
+        return yield* decodeThreadPayload(rows[0]);
       }).pipe(
         Effect.mapError((cause) =>
           isProjectionStoreThreadNotFoundError(cause)
@@ -8603,8 +8581,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 },
               };
             }
-            const marker = yield* sql<PayloadRow>`${lineage}
-          SELECT thread.payload_json FROM visible_sources AS source
+            const marker = yield* sql<ThreadPayloadRow>`${lineage}
+          SELECT thread.payload_json, thread.updated_at FROM visible_sources AS source
           INNER JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = source.thread_id
           WHERE ${itemId} = 'turn-item:fork:' || thread.thread_id
             AND json_extract(thread.payload_json, '$.forkedFrom.type') = 'run'
@@ -8612,7 +8590,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           LIMIT 1
         `;
             if (!marker[0]) return null;
-            const thread = yield* decodeThreadPayload(marker[0].payload_json);
+            const thread = yield* decodeThreadPayload(marker[0]);
             if (thread.forkedFrom?.type !== "run") return null;
             const item = makeForkMarkerTurnItem({
               targetProjection: { thread },
@@ -9465,6 +9443,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             SELECT
               t.thread_id,
               t.payload_json,
+              t.updated_at,
               CASE
                 WHEN json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
                   THEN json_extract(t.payload_json, '$.forkedFrom.threadId')
@@ -9783,7 +9762,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             // provider sessions or inherited fork rows. Reject parked and busy
             // threads before loading the remaining candidates' background work.
             const rows = yield* sql<SettlementThreadRow>`
-            SELECT t.thread_id, t.payload_json,
+            SELECT t.thread_id, t.payload_json, t.updated_at,
               r.run_id AS latest_run_id,
               r.status AS latest_run_status,
               r.requested_at AS latest_run_requested_at,
@@ -9836,7 +9815,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               });
             return yield* Effect.forEach(rows, (row) =>
               Effect.gen(function* () {
-                const thread = yield* decodeThreadPayload(row.payload_json);
+                const thread = yield* decodeThreadPayload(row);
                 const status = shellStatusFromStoredRunStatus(row.latest_run_status);
                 const latestRunId =
                   row.latest_run_id === null ? null : RunId.make(row.latest_run_id);
@@ -9894,8 +9873,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       threadId,
     ) =>
       Effect.gen(function* () {
-        const rows = yield* sql<PayloadRow>`
-          SELECT payload_json
+        const rows = yield* sql<ThreadPayloadRow>`
+          SELECT payload_json, updated_at
           FROM orchestration_v2_projection_threads
           WHERE deleted_at IS NULL${threadId === undefined ? sql`` : sql` AND thread_id = ${threadId}`}
             AND json_extract(payload_json, '$.archivedAt') IS NULL
@@ -9903,7 +9882,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           ORDER BY updated_at ASC, thread_id ASC
         `;
         return yield* Effect.forEach(rows, (row) =>
-          decodeThreadPayload(row.payload_json).pipe(
+          decodeThreadPayload(row).pipe(
             Effect.map((thread): ProjectionThreadPullRequests => ({
               id: thread.id,
               projectId: thread.projectId,
@@ -9937,7 +9916,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           providerThreadsByThreadId,
           pendingTurnItemsByThreadId,
         } = input;
-        const thread = yield* decodeThreadPayload(row.payload_json);
+        const thread = yield* decodeThreadPayload(row);
         const pendingRuntimeRequest =
           row.pending_request_payload_json !== null
             ? yield* decodeRuntimeRequestPayload(row.pending_request_payload_json)
