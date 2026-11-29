@@ -1,20 +1,23 @@
 import { act, fireEvent, render } from "@testing-library/react";
-import { expect, test, vi } from "vite-plus/test";
+import { afterEach, expect, test, vi } from "vite-plus/test";
+import { agentBackendRuntime } from "@/lib/agent-backend-runtime";
 import { TestQueryProvider } from "../../../../../test/query";
 import { ConversationToolOutputProvider } from "../../conversation-tool-output-context";
 import { LazyToolOutput } from "./lazy-tool-output";
 
+afterEach(() => vi.restoreAllMocks());
+
 const reference = { sessionId: "native", nativeMessageId: "result-record", toolUseId: "read-1" };
 
 test("queries native full output only when requested and retains the exact owner tuple", async () => {
-  const read = vi.fn(async () => ({
+  const read = vi.spyOn(agentBackendRuntime, "toolOutput").mockResolvedValue({
     text: "Tail beyond the resident transcript budget",
     truncated: false,
     originalBytes: 100_000,
-  }));
+  });
   const view = render(
     <TestQueryProvider>
-      <ConversationToolOutputProvider conversationId="thread" readToolOutput={read}>
+      <ConversationToolOutputProvider threadId="thread">
         <LazyToolOutput reference={reference} />
       </ConversationToolOutputProvider>
     </TestQueryProvider>,
@@ -24,7 +27,12 @@ test("queries native full output only when requested and retains the exact owner
     fireEvent.click(view.getByRole("button", { name: "Show full output" }));
   });
   await view.findByText("Tail beyond the resident transcript budget");
-  expect(read).toHaveBeenCalledExactlyOnceWith(reference);
+  expect(read).toHaveBeenCalledExactlyOnceWith({
+    threadId: "thread",
+    expectedSessionId: reference.sessionId,
+    nativeMessageId: reference.nativeMessageId,
+    toolUseId: reference.toolUseId,
+  });
   await act(async () => {
     fireEvent.click(view.getByRole("button", { name: "Hide full output" }));
   });
@@ -33,12 +41,12 @@ test("queries native full output only when requested and retains the exact owner
 
 test("reports the lazy display cap and retries failed owner reads without adding transcript data", async () => {
   const read = vi
-    .fn()
+    .spyOn(agentBackendRuntime, "toolOutput")
     .mockRejectedValueOnce(new Error("Native result unavailable"))
     .mockResolvedValue({ text: "Bounded output", truncated: true, originalBytes: 700_000 });
   const view = render(
     <TestQueryProvider>
-      <ConversationToolOutputProvider conversationId="other-thread" readToolOutput={read}>
+      <ConversationToolOutputProvider threadId="other-thread">
         <LazyToolOutput reference={reference} />
       </ConversationToolOutputProvider>
     </TestQueryProvider>,

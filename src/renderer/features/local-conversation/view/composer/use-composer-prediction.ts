@@ -1,5 +1,10 @@
 import { agentDefinition } from "../../../../../shared/agents/registry";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  skipToken,
+  useQuery,
+  useQueryClient,
+  type QueryFunctionContext,
+} from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CodexComposerPredictionResult } from "../../../../../shared/codex-composer-prediction";
 import { recordProductEvent } from "../../../../lib/product-analytics";
@@ -33,6 +38,28 @@ const reportInteraction = (
       model: analyticsModelName(prediction.model),
     },
   });
+
+const composerPredictionKey = (
+  hostId: string,
+  binding: readonly [threadId: string | null, latestTurnId: string | null] | null,
+) => ["composer_prediction", hostId, binding] as const;
+
+async function requestComposerPrediction({
+  queryKey: [, hostId, binding],
+  signal,
+}: QueryFunctionContext<ReturnType<typeof composerPredictionKey>>) {
+  const [threadId, latestTurnId] = binding ?? [];
+  if (!threadId || !latestTurnId) return null;
+  signal.throwIfAborted();
+  const result = await runConversationOperation("codex:composer-prediction:request", {
+    hostId,
+    threadId,
+    latestTurnId,
+    generationTrigger: "catch-up",
+  });
+  signal.throwIfAborted();
+  return result;
+}
 
 /** Catch-up shares the execution owner's cache with background completion. */
 export function useComposerPrediction({
@@ -80,20 +107,8 @@ export function useComposerPrediction({
     latestTurnId !== null &&
     suppressedTarget !== target;
   const request = useQuery({
-    queryKey: ["composer_prediction", hostId, activeTarget ? [threadId, latestTurnId] : null],
-    enabled: activeTarget,
-    queryFn: async ({ signal }) => {
-      if (!threadId || !latestTurnId) return null;
-      signal.throwIfAborted();
-      const result = await runConversationOperation("codex:composer-prediction:request", {
-        hostId,
-        threadId,
-        latestTurnId,
-        generationTrigger: "catch-up",
-      });
-      signal.throwIfAborted();
-      return result;
-    },
+    queryKey: composerPredictionKey(hostId, activeTarget ? [threadId, latestTurnId] : null),
+    queryFn: activeTarget ? requestComposerPrediction : skipToken,
     staleTime: Infinity,
     gcTime: 0,
     retry: false,

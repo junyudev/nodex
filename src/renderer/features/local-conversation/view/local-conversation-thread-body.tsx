@@ -61,7 +61,7 @@ interface LocalConversationThreadBodyProps {
   planSidePanelState?: ThreadPlanSidePanelState | null;
   resolveHistoryImage?: import("../thread-stage-types").ConversationProviderPresentation["resolveHistoryImage"];
   resolveRuntimeAttachment?: import("../thread-stage-types").ConversationProviderPresentation["resolveRuntimeAttachment"];
-  readToolOutput?: import("../thread-stage-types").ConversationProviderPresentation["readToolOutput"];
+  nativeToolOutputThreadId?: string;
   contentShiftX?: MotionValue<number>;
   footer?: ReactNode;
   initialUiState?: ThreadBodyUiStateOverrides;
@@ -280,10 +280,7 @@ function LocalConversationThreadBodyScopedRoot(props: LocalConversationThreadBod
               resolveHistoryImage={props.resolveHistoryImage}
               resolveRuntimeAttachment={props.resolveRuntimeAttachment}
             >
-              <ConversationToolOutputProvider
-                readToolOutput={props.readToolOutput}
-                conversationId={model.threadId}
-              >
+              <ConversationToolOutputProvider threadId={props.nativeToolOutputThreadId ?? null}>
                 <ConversationRecoveryActionsProvider
                   onContinueAfterFailure={props.actions.onContinueAfterFailure}
                   onCompactAndRetry={props.actions.onCompactAndRetry}
@@ -344,7 +341,7 @@ export const LocalConversationThreadBody = memo(
     left.onForkFromTurnIntoWorktree === right.onForkFromTurnIntoWorktree &&
     left.resolveHistoryImage === right.resolveHistoryImage &&
     left.resolveRuntimeAttachment === right.resolveRuntimeAttachment &&
-    left.readToolOutput === right.readToolOutput &&
+    left.nativeToolOutputThreadId === right.nativeToolOutputThreadId &&
     left.planSidePanelState === right.planSidePanelState &&
     left.contentShiftX === right.contentShiftX &&
     left.footer === right.footer &&

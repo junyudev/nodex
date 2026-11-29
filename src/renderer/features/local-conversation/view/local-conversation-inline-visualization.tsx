@@ -124,7 +124,6 @@ function LoadedVisualization({
       identity.occurrence,
       "inline",
     ),
-    placeholderData: () => owner.readPlaceholder(identity),
   });
   const followUp = useInlineVisualizationFollowUpHandler();
   const openNodexReference = useGuestNodexReferenceOpener();
@@ -132,17 +131,18 @@ function LoadedVisualization({
   const [anchor, setAnchor] = useState<HTMLDivElement | null>(null);
   const binding = useRef<InlineVisualizationFrameBinding | null>(null);
   const [frameId, setFrameId] = useState<string | null>(null);
-  const loaded = !query.isError && query.data?.contents != null;
+  const fragment = query.data ?? (query.isPending ? owner.readPlaceholder(identity) : undefined);
+  const loaded = !query.isError && fragment?.contents != null;
   const input: InlineVisualizationFrameInput | null =
-    loaded && query.data?.contents != null
+    loaded && fragment?.contents != null
       ? {
           identity,
-          fragment: { contents: query.data.contents, path: query.data.path },
+          fragment: { contents: fragment.contents, path: fragment.path },
           stateIdentity: resolveInlineVisualizationStateIdentity({
             hostId: identity.hostId,
             threadId: identity.threadId,
             file: identity.file,
-            resolvedPath: query.data.path,
+            resolvedPath: fragment.path,
           }),
           attempt,
           canExpand: canExpandInlineVisualization({ mode, variant: "inline" }),

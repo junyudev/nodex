@@ -246,6 +246,11 @@ async function main(): Promise<void> {
       filename: "scripts/fixtures/tooling/nodex/native-title-invalid.tsx",
     },
     {
+      code: "nodex(no-view-query-callbacks)",
+      count: 3,
+      filename: "scripts/fixtures/tooling/nodex/view-query-invalid.tsx",
+    },
+    {
       code: "nodex(no-testing-library-wait-in-act)",
       count: 17,
       filename: "scripts/fixtures/tooling/nodex/testing-library-wait-in-act-invalid.test.tsx",
@@ -256,6 +261,7 @@ async function main(): Promise<void> {
     "scripts/fixtures/tooling/nodex/webcontents-lifetime-valid.ts",
     "scripts/fixtures/tooling/renderer/hooks-valid.tsx",
     "scripts/fixtures/tooling/query-valid.tsx",
+    "scripts/fixtures/tooling/nodex/view-query-valid.tsx",
     "src/renderer/components/ui/context-menu.tsx",
     "src/renderer/components/shared/icons/generic-icons.tsx",
     "scripts/fixtures/tooling/nodex/manual-effect-runtime-valid.test.ts",

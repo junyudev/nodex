@@ -129,13 +129,7 @@ export function useNativeConversationHistoryAdapter(input: {
         nativeMessageId: reference.nativeMessageId,
         index: reference.index,
       }),
-    readToolOutput: (reference) =>
-      agentBackendRuntime.toolOutput({
-        threadId: summary.threadId,
-        expectedSessionId: reference.sessionId,
-        nativeMessageId: reference.nativeMessageId,
-        toolUseId: reference.toolUseId,
-      }),
+    nativeToolOutputThreadId: summary.threadId,
   };
   const copyMarkdown = () =>
     copyReadOnlyConversationMarkdown({

@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { useQueries, type QueryClient } from "@tanstack/react-query";
+import { useQueries, type QueryClient, type QueryFunctionContext } from "@tanstack/react-query";
 import type { WorkspacePathState } from "../../../shared/types";
 import type { CodexConversationTurn } from "../../lib/types";
 import { readWorkspacePathStates } from "../../lib/workspace-file-operations";
@@ -58,6 +58,16 @@ function readBatchedPathState(
   });
 }
 
+const workspacePathKey = (hostId: string, cwd: string | null, path: string) =>
+  ["workspace-path-states", hostId, cwd, path] as const;
+
+function readWorkspacePath({
+  client,
+  queryKey: [, hostId, cwd, path],
+}: QueryFunctionContext<ReturnType<typeof workspacePathKey>>) {
+  return readBatchedPathState(client, hostId, cwd, path);
+}
+
 function useOutputResources(input: {
   readonly candidates: readonly TurnOutputCandidate[];
   readonly hostId: string;
@@ -69,8 +79,9 @@ function useOutputResources(input: {
   ];
   return useQueries({
     queries: paths.map((path) => ({
-      queryKey: ["workspace-path-states", hostId, cwd, path],
-      queryFn: ({ client }) => readBatchedPathState(client, hostId, cwd, path),
+      queryKey: workspacePathKey(hostId, cwd, path),
+      queryFn: readWorkspacePath,
+      gcTime: 30_000,
       // Existence and Git visibility rarely change; remounting history rows should not respawn Git.
       staleTime: 30_000,
     })),

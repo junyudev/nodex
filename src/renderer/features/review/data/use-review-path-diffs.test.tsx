@@ -192,6 +192,32 @@ describe("useReviewPathDiffs", () => {
     expect(workerRequest).toHaveBeenCalledTimes(2);
   });
 
+  test("an inactive diff read cannot refresh a review that has left the window", async () => {
+    const client = createTestQueryClient();
+    const workerRequest = vi.fn(async (input: ReviewDiffRequest) => buildDiffResult(input));
+    const onStaleSnapshot = vi.fn();
+    const view = render(
+      <QueryClientProvider client={client}>
+        <ReviewPathDiffProbe
+          snapshot={buildSnapshot(1, [buildSummary("src/stable.ts")])}
+          workerRequest={workerRequest}
+          onStaleSnapshot={onStaleSnapshot}
+        />
+      </QueryClientProvider>,
+    );
+    await waitFor(() =>
+      expect(view.container.firstElementChild?.getAttribute("data-loaded-count")).toBe("1"),
+    );
+    view.unmount();
+    workerRequest.mockResolvedValueOnce({ type: "stale-snapshot", source: "unstaged" });
+
+    await client.refetchQueries({ queryKey: ["review", "initial-path-diffs"], type: "inactive" });
+
+    expect(workerRequest).toHaveBeenCalledTimes(2);
+    expect(onStaleSnapshot).not.toHaveBeenCalled();
+    client.clear();
+  });
+
   test("loads stable tracked and untracked initial groups separately", async () => {
     const client = createTestQueryClient();
     const workerRequest = vi.fn(async (input: ReviewDiffRequest) => {

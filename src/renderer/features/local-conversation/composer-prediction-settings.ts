@@ -1,5 +1,11 @@
 import { observeMainSettings } from "../../lib/observe-main-settings";
-import { queryOptions, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import {
+  queryOptions,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+  type QueryFunctionContext,
+} from "@tanstack/react-query";
 import { useLayoutEffect, useSyncExternalStore } from "react";
 import {
   ComposerPredictionSettingsSchema,
@@ -69,13 +75,17 @@ export function composerPredictionSettingsOwnerFor(queryClient: QueryClient) {
   return sharedOwner;
 }
 
+function readComposerPredictionSettings({ client }: QueryFunctionContext<typeof queryKey>) {
+  return composerPredictionSettingsOwnerFor(client).readCanonical();
+}
+
 export function useComposerPredictionSettings() {
   const queryClient = useQueryClient();
   const owner = composerPredictionSettingsOwnerFor(queryClient);
   const snapshot = useSyncExternalStore(owner.subscribe, owner.getSnapshot, owner.getSnapshot);
   const query = useQuery({
     queryKey,
-    queryFn: owner.readCanonical,
+    queryFn: readComposerPredictionSettings,
     retry: false,
     staleTime: 0,
     refetchOnMount: "always",

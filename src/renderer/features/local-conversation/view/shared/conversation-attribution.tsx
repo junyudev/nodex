@@ -172,16 +172,15 @@ export function AutomationAttribution({
   readonly onOpenAutomation?: ThreadStageActions["onOpenSummaryAutomation"];
 }) {
   const intl = useIntl();
-  const { data: name } = useQuery({
+  const { data: automations } = useQuery({
     ...automationsListQueryOptions(),
     enabled:
       automationId !== null &&
       typeof window !== "undefined" &&
       Boolean(window.api) &&
       !isRemoteSpace(),
-    select: (automations) =>
-      automations.find((automation) => automation.id === automationId)?.name.trim() || null,
   });
+  const name = automations?.find((automation) => automation.id === automationId)?.name.trim();
   return (
     <span
       className="inline-flex min-w-0 items-center gap-1"
