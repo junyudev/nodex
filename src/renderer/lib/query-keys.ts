@@ -1,3 +1,4 @@
+import { imageSourceIdentity } from "./content-image/image-source-identity";
 import { normalizeProjectSessionSummaryQuery } from "./project-session-summary-window";
 import { spaceQueryKey } from "./renderer-space";
 import { DEFAULT_CODEX_HOST_ID } from "../../shared/codex-host";
@@ -394,20 +395,26 @@ export const queryKeys = {
       ] as const),
   },
   codexConversationImageAssets: {
-    resolve: (pointer: string) => spaceQueryKey(["file", "image-src", pointer, "codex"] as const),
+    resolve: (identity: string) => spaceQueryKey(["file", "image-src", identity, "codex"] as const),
   },
   conversationImages: {
     file: (hostId: string, conversationId: string | null, sourceIdentity: string, path: string) =>
       spaceQueryKey([
-        "workspaceFiles",
-        "binary",
+        "conversationImages",
+        "file",
         hostId,
-        path,
+        imageSourceIdentity(path),
         conversationId,
         sourceIdentity,
       ] as const),
     managed: (hostId: string, conversationId: string | null, source: string) =>
-      spaceQueryKey(["conversationImages", "managed", hostId, conversationId, source] as const),
+      spaceQueryKey([
+        "conversationImages",
+        "managed",
+        hostId,
+        conversationId,
+        imageSourceIdentity(source),
+      ] as const),
     attachment: (
       hostId: string,
       conversationId: string | null,

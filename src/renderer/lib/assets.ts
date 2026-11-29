@@ -1,3 +1,4 @@
+import { LruCache } from "./lru-cache";
 import { getIntl } from "@/lib/i18n";
 import {
   MAX_MANAGED_IMAGE_BYTES,
@@ -18,7 +19,7 @@ export interface UploadedResourceAssetResponse {
 
 export type ManagedAssetPathResolver = (source: string) => string | null;
 
-const managedAssetDisplayUrlCache = new Map<string, string>();
+const managedAssetDisplayUrlCache = new LruCache<string, string>(256);
 
 const saveImageAssetCommand = defineRendererCommand({
   key: "asset.image.save",
@@ -51,14 +52,14 @@ export function resolveAssetSourceToDisplayUrl(
 ): string | null {
   if (!parseAssetSource(source)) return source;
 
-  const cached = managedAssetDisplayUrlCache.get(source);
-  if (cached) return cached;
-
+  // The resolver checks current access. Memoize URL encoding after the check.
   const localPath = resolveManagedAssetPath(source)?.trim() ?? "";
   if (!localPath || !isAbsoluteAppFilesystemPath(localPath)) return null;
 
+  const cached = managedAssetDisplayUrlCache.get(localPath);
+  if (cached) return cached;
   const displayUrl = buildAppFilesystemUrl(localPath);
-  managedAssetDisplayUrlCache.set(source, displayUrl);
+  managedAssetDisplayUrlCache.set(localPath, displayUrl);
   return displayUrl;
 }
 

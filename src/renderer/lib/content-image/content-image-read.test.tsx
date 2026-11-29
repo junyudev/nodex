@@ -190,7 +190,7 @@ describe("conversation image reads", () => {
     view.unmount();
   });
 
-  test("reclaims an unobserved read five minutes after fetching, even when reused", async () => {
+  test("reclaims an unobserved read at its inactive deadline, even when reused", async () => {
     vi.useFakeTimers();
     const client = createClient();
     const path = "/workspace/image.png";

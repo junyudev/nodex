@@ -29,20 +29,19 @@ describe("assets helpers", () => {
   test("caches only successful managed path resolutions for the renderer lifetime", () => {
     clearManagedAssetDisplayUrlCache();
     const source = getAssetSource("cached.png");
-    let calls = 0;
-    const resolver = () => {
-      calls += 1;
-      return calls === 1 ? null : "/profile/assets/cached.png";
-    };
+    let path: string | null = null;
+    const resolver = () => path;
 
-    expect(resolveAssetSourceToDisplayUrl(source, resolver)).toBe(null);
+    expect(resolveAssetSourceToDisplayUrl(source, resolver)).toBeNull();
+    path = "/profile/assets/cached.png";
     expect(resolveAssetSourceToDisplayUrl(source, resolver)).toBe(
       "app://fs/@fs/profile/assets/cached.png",
     );
-    expect(resolveAssetSourceToDisplayUrl(source, resolver)).toBe(
-      "app://fs/@fs/profile/assets/cached.png",
+    path = null;
+    expect(resolveAssetSourceToDisplayUrl(source, resolver)).toBeNull();
+    expect(resolveAssetSourceToDisplayUrl(source, () => "/another-profile/cached.png")).toBe(
+      "app://fs/@fs/another-profile/cached.png",
     );
-    expect(calls).toBe(2);
   });
 
   test("does not encode an invalid preload result as a relative app path", () => {
