@@ -143,5 +143,5 @@ entry point launches use the broker and are a later capability.
   Owner and mode.
 
 These decisions retain their existing authority. The
-[Plugins behavior specification](../product-specs/plugins-behavior.md)
+[Plugins behavior specification](../product-specs/mods-behavior.md)
 defines the release scope.

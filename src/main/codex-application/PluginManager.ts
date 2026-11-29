@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { selectorToRouteTarget } from "../../shared/codex-plugin-management-model";
 import * as Option from "effect/Option";
 import { ApplicationSettings } from "../settings/ApplicationSettings";
@@ -8,13 +9,13 @@ import {
   pluginCatalogSnapshot,
   readInstalledPlugin,
   readPluginCatalog,
+  readModCatalog,
 } from "../../host/agent-plugins/PluginCatalog";
 import type { LoadedPluginCatalog } from "../../host/agent-plugins/PluginCatalogCache";
-import {
-  FolderReviewError,
-  LOCAL_MARKETPLACE,
-  makeFolderMarketplace,
-} from "../../host/agent-plugins/FolderMarketplace";
+import { ModRegistry, type ModRegistryError } from "../../host/mods/ModRegistry";
+import { MODS_MARKETPLACE, modId, modNameFromId } from "../../shared/mods/registry";
+import { makeModPluginReconciler } from "../codex/mod-plugin-reconciler";
+import { modDetail, modRow, modsMarketplace } from "./ModPluginModel";
 import { localProjectSourceRoots } from "../../shared/project-sources";
 import { MAIN_OBSERVATION_EVENT_CAPACITY } from "../runtime-limits";
 import { matchPluginDetailSkill, projectPluginMcpServers } from "./PluginDetailModel";
@@ -43,6 +44,7 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
+import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import type {
   ClientRequestMethod,
@@ -136,7 +138,8 @@ export const live = (options: {
   readonly runtimeStateHome: string;
   readonly codexHome: string;
   readonly homeDirectory?: string;
-  readonly profileHome?: string;
+  readonly codexAvailable?: Effect.Effect<boolean>;
+  readonly codexAvailabilityChanges?: Stream.Stream<unknown>;
 }) =>
   Layer.effect(
     PluginManager,
@@ -157,36 +160,36 @@ export const live = (options: {
       const settings = Option.getOrUndefined(yield* Effect.serviceOption(ApplicationSettings));
       const scopes =
         settings?.pluginScopes?.pipe(
-          Effect.mapError(() => pluginError("service_unavailable", "Could not read plugin scope.")),
+          Effect.mapError(() => pluginError("service_unavailable", "Could not read Mod scope.")),
         ) ??
         Effect.succeed(
           {} as Readonly<
             Record<string, import("../../shared/agent-plugins/session-plugins").PluginProjectScope>
           >,
         );
-      const folderError = () =>
-        pluginError("service_unavailable", "Could not change the local folder marketplace.");
-      const folders = options.profileHome
-        ? yield* makeFolderMarketplace(options.profileHome).pipe(
-            Effect.catch((error) =>
-              Effect.logWarning("Local folder marketplace is unavailable", error).pipe(
-                Effect.as(null),
-              ),
-            ),
-          )
-        : null;
-      const localName = (row: PluginRow) =>
-        folders &&
-        row.marketplace.name === LOCAL_MARKETPLACE &&
-        row.marketplace.path === folders.catalogPath
-          ? row.selector.pluginName
-          : null;
-      const localSources =
-        folders?.sources.pipe(Effect.orElseSucceed(() => ({}))) ?? Effect.succeed({});
-      const markLocal = (row: PluginRow, sources: Readonly<Record<string, string>>) => {
-        const name = localName(row);
-        return name && Object.hasOwn(sources, name) ? { ...row, localFolder: sources[name]! } : row;
-      };
+      const registryError = (error: ModRegistryError) => pluginError(error.code, error.message);
+      const modsUnavailable = () =>
+        pluginError("service_unavailable", "The Mod registry is unavailable.");
+      const registry = Option.getOrNull(yield* Effect.serviceOption(ModRegistry));
+      const registrySelector = (selector: PluginSelector) =>
+        registry !== null &&
+        (selector.marketplacePath === registry.catalogPath ||
+          selector.remoteMarketplaceName === MODS_MARKETPLACE);
+      const modSelector = (name: string): PluginSelector => ({
+        marketplacePath: registry!.catalogPath,
+        pluginName: name,
+      });
+      const codexUnavailable = () => pluginError("codex_unavailable", "Codex is unavailable.");
+      const codexAvailable = options.codexAvailable;
+      const requireCodex = codexAvailable
+        ? Effect.gen(function* () {
+            if (!(yield* codexAvailable)) return yield* codexUnavailable();
+            const connection = yield* gateway
+              .connection("local")
+              .pipe(Effect.mapError(codexUnavailable));
+            if (connection.kind !== "ready") return yield* codexUnavailable();
+          })
+        : Effect.void;
       const policy = createPluginInventoryPolicy(options.runtimeStateHome);
       const epoch = yield* Ref.make(0);
       // Backpressure retains progress and OAuth completion; IPC fan-out does not await renderer work.
@@ -218,27 +221,14 @@ export const live = (options: {
       const skillManifestPath = (path: string) =>
         isAbsoluteAppFilesystemPath(path) && /[/\\]SKILL\.md$/u.test(path);
       let nextOperation = 0;
-      const resolve = Effect.fn("PluginManager.resolve")(function* (input: PluginContext) {
+      const resolveLocal = Effect.fn("PluginManager.resolveLocal")(function* (
+        input: PluginContext,
+        generation = 0,
+      ) {
         if (input.hostId !== "local")
           return yield* pluginError(
             "host_unavailable",
-            "Plugin management is available on the local host.",
-          );
-        yield* gateway
-          .awaitReady("local")
-          .pipe(
-            Effect.mapError((cause) =>
-              cause.reason === "codex-unavailable"
-                ? nativeFailure(cause)
-                : pluginError("host_unavailable", "The local agent is unavailable."),
-            ),
-          );
-        const version = yield* versions
-          .forHost("local")
-          .pipe(
-            Effect.mapError(() =>
-              pluginError("host_unavailable", "The local agent is unavailable."),
-            ),
+            "Mod management is available on the local host.",
           );
         const project =
           input.projectId === null
@@ -255,7 +245,7 @@ export const live = (options: {
         const context = {
           hostId: input.hostId,
           projectId: input.projectId,
-          hostGeneration: version.generation,
+          hostGeneration: generation,
           accountEpoch: yield* Ref.get(epoch),
           bindingRevision: project?.bindingRevision ?? null,
           cwds: [
@@ -268,6 +258,27 @@ export const live = (options: {
             ),
           ],
         } satisfies ResolvedPluginContext;
+        return context;
+      });
+      const resolve = Effect.fn("PluginManager.resolve")(function* (input: PluginContext) {
+        if (input.hostId !== "local") return yield* resolveLocal(input);
+        yield* gateway
+          .awaitReady("local")
+          .pipe(
+            Effect.mapError((cause) =>
+              cause.reason === "codex-unavailable"
+                ? codexUnavailable()
+                : pluginError("host_unavailable", "The local agent is unavailable."),
+            ),
+          );
+        const version = yield* versions
+          .forHost("local")
+          .pipe(
+            Effect.mapError(() =>
+              pluginError("host_unavailable", "The local agent is unavailable."),
+            ),
+          );
+        const context = yield* resolveLocal(input, version.generation);
         yield* native.observeSkillScope(context);
         return context;
       });
@@ -339,6 +350,19 @@ export const live = (options: {
         return identity;
       });
       const icon = policy.iconResolver("local", protocol.authorizeHostFile);
+      const localModRows = registry
+        ? registry.inventory.pipe(
+            Effect.map((mods) => mods.map((mod) => modRow(mod, registry.catalogPath, icon))),
+          )
+        : Effect.succeed([]);
+      const hiddenNativeMod = (id: string) => modNameFromId(id) !== null;
+      const rowPresentation = (row: PluginRow) => ({
+        pluginName: row.summary.interface?.displayName ?? row.summary.name,
+        composerIconUrl: row.composerIconUrl,
+        logoUrl: row.logoUrl,
+        logoDarkUrl: row.logoDarkUrl,
+        target: selectorToRouteTarget(row),
+      });
       const rows = (response: PluginInstalledResponse) =>
         policy.rows(
           response,
@@ -356,7 +380,7 @@ export const live = (options: {
       // Codex evaluates each Project's own source roots and configuration when listing plugins.
       // Browser, Chrome and Computer Use reach other Agents as Desktop Tools, from their own
       // verified roots, so the catalog leaves them out rather than deliver them twice.
-      const loadCatalog = Effect.fn("PluginManager.loadCatalog")(function* (
+      const loadNativeCatalog = Effect.fn("PluginManager.loadNativeCatalog")(function* (
         projectId: string | null,
       ) {
         const context = yield* resolve({ hostId: "local", projectId });
@@ -364,7 +388,7 @@ export const live = (options: {
         const packages = yield* readPluginCatalog(
           inventory.marketplaces
             .flatMap(({ plugins }) => plugins)
-            .filter(({ id }) => !policy.managed(id, "local")),
+            .filter(({ id }) => !policy.managed(id, "local") && !hiddenNativeMod(id)),
           scope,
           observePackage,
         );
@@ -394,6 +418,33 @@ export const live = (options: {
           isCurrent: Effect.forEach(packages, ({ isCurrent }) => isCurrent, {
             concurrency: 4,
           }).pipe(Effect.map((checks) => checks.every(Boolean))),
+        };
+      });
+      const loadCatalog = Effect.fn("PluginManager.loadCatalog")(function* (
+        projectId: string | null,
+      ) {
+        if (!registry) return yield* loadNativeCatalog(projectId);
+        yield* resolveLocal({ hostId: "local", projectId });
+        const nativeCatalog = requireCodex.pipe(
+          Effect.andThen(loadNativeCatalog(projectId)),
+          Effect.orElseSucceed(() => null),
+        );
+        const [local, scope, codex] = yield* Effect.all(
+          [registry.readCatalog, scopes, nativeCatalog],
+          { concurrency: 3 },
+        );
+        const localEntries = readModCatalog(local.mods, scope, (mod) =>
+          rowPresentation(modRow(mod, registry.catalogPath, icon)),
+        );
+        return {
+          snapshot: pluginCatalogSnapshot(
+            [...localEntries, ...(codex?.snapshot.entries ?? [])].sort((a, b) =>
+              a.id.localeCompare(b.id),
+            ),
+          ),
+          isCurrent: Effect.all([local.isCurrent, codex?.isCurrent ?? Effect.succeed(true)]).pipe(
+            Effect.map((checks) => checks.every(Boolean)),
+          ),
         };
       });
       // Invalidations are idempotent: a reader only needs the newest one.
@@ -437,7 +488,11 @@ export const live = (options: {
         generation: number,
       ) {
         const previous = yield* Ref.get(served);
-        if (!previous || previous.generation === generation) return;
+        if (!previous) {
+          if (registry) yield* emit("connection");
+          return;
+        }
+        if (previous.generation === generation) return;
         detailSkillGrants.clear();
         const account = yield* captureAccount.pipe(Effect.map(accountKey), Effect.option);
         if (Option.isNone(account) || account.value !== previous.account)
@@ -494,6 +549,61 @@ export const live = (options: {
         Stream.runForEach(() => emit("plugins")),
         Effect.forkScoped({ startImmediately: true }),
       );
+      if (registry) {
+        yield* registry.changes.pipe(
+          Stream.runForEach(() => emit("plugins")),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        if (options.codexAvailable) {
+          const available = options.codexAvailable;
+          const reconcile = makeModPluginReconciler(registry, options.codexHome);
+          const synchronize = Effect.gen(function* () {
+            if (!(yield* available)) return;
+            yield* gateway.awaitReady("local");
+            const connection = yield* gateway.connection("local");
+            if (connection.kind !== "ready") return;
+            yield* reconcile({
+              request: (method, params) =>
+                gateway.requestLocal(method, params, {
+                  priority: "background",
+                  expectedGeneration: connection.generation,
+                }),
+            });
+          }).pipe(
+            Effect.retry({ times: 2, schedule: Schedule.spaced("2 seconds") }),
+            Effect.catch((error) =>
+              Effect.logWarning("Could not synchronize Mods with Codex", error),
+            ),
+          );
+          const nativeChanges = gateway.events.pipe(
+            Stream.filter((event) => {
+              if (event.kind === "connection")
+                return event.value.hostId === "local" && event.value.kind === "ready";
+              if (event.hostId !== "local") return false;
+              const method: string = event.value.method;
+              return (
+                method === "account/updated" ||
+                method.startsWith("plugin/") ||
+                method.startsWith("marketplace/")
+              );
+            }),
+          );
+          yield* Stream.mergeAll(
+            [
+              Stream.succeed(undefined),
+              registry.changes,
+              nativeChanges,
+              options.codexAvailabilityChanges?.pipe(Stream.tap(() => emit("plugins"))) ??
+                Stream.never,
+            ],
+            { concurrency: "unbounded" },
+          ).pipe(
+            Stream.buffer({ capacity: 1, strategy: "sliding" }),
+            Stream.runForEach(() => synchronize),
+            Effect.forkScoped({ startImmediately: true }),
+          );
+        }
+      }
       const directoryRaw = (
         context: ResolvedPluginContext,
         forceRefetch = false,
@@ -515,7 +625,7 @@ export const live = (options: {
         );
       const protectedMarketplace = (response: PluginInstalledResponse, name?: string | null) =>
         name === policy.marketplaceName ||
-        (folders !== null && name === LOCAL_MARKETPLACE) ||
+        name === MODS_MARKETPLACE ||
         response.marketplaces.some(
           (marketplace) =>
             (name == null || marketplace.name === name) &&
@@ -857,7 +967,7 @@ export const live = (options: {
         if (previous?.readOnly || target?.readOnly)
           return yield* pluginError(
             "protected",
-            "This MCP server is managed by a plugin or another configuration layer.",
+            "This MCP server is managed by a Mod or another configuration layer.",
           );
         if (action !== "save" && !previous)
           return yield* pluginError("not_found", "The MCP server was not found.");
@@ -1130,22 +1240,19 @@ export const live = (options: {
             pluginName: input.pluginName,
           });
           const detail = response.plugin as unknown as PluginDetail;
-          if (!policy.visible(detail.summary.id, "local"))
+          if (!policy.visible(detail.summary.id, "local") || hiddenNativeMod(detail.summary.id))
             return yield* pluginError("not_found", "The plugin was not found.");
-          const row = markLocal(
-            rows({
-              marketplaces: [
-                {
-                  name: detail.marketplaceName,
-                  path: detail.marketplacePath,
-                  interface: null,
-                  plugins: [detail.summary],
-                },
-              ],
-              marketplaceLoadErrors: [],
-            })[0]!,
-            yield* localSources,
-          );
+          const row = rows({
+            marketplaces: [
+              {
+                name: detail.marketplaceName,
+                path: detail.marketplacePath,
+                interface: null,
+                plugins: [detail.summary],
+              },
+            ],
+            marketplaceLoadErrors: [],
+          })[0]!;
           const [scopeById, installedPackage] = yield* Effect.all(
             [scopes, readInstalledPlugin(options.codexHome, row.summary)],
             { concurrency: 2 },
@@ -1757,11 +1864,7 @@ export const live = (options: {
             })
             .pipe(Effect.mapError(nativeFailure)),
         );
-        if (result.status === "uninstalled") {
-          const name = localName(row);
-          if (folders && name) yield* folders.remove(name).pipe(Effect.mapError(folderError));
-          return yield* applied(context, undefined, Boolean(name));
-        }
+        if (result.status === "uninstalled") return yield* applied(context, undefined, false);
         if (result.status === "protected")
           return failed(pluginError("protected", "This desktop tool is managed by Nodex."));
         if (result.status === "outcome_unavailable") {
@@ -1778,61 +1881,132 @@ export const live = (options: {
           pluginError("inventory_unavailable", "Plugin removal could not be confirmed."),
         );
       });
-      const installFolder = Effect.fn("PluginManager.installFolder")(function* (
-        context: ResolvedPluginContext,
-        stagingId: string,
-      ) {
-        if (!folders) return yield* folderError();
-        yield* assertCurrent(context);
-        return yield* folders
-          .install(stagingId, (root, marketplacePath, pluginName) =>
-            Effect.gen(function* () {
-              const { marketplaces } = yield* directoryRaw(
-                context,
-                false,
-                "Codex couldn’t read the plugin marketplaces.",
-              );
-              const configured = marketplaces.find(({ name }) => name === LOCAL_MARKETPLACE);
-              if (configured && configured.path !== marketplacePath)
-                return yield* pluginError(
-                  "policy_denied",
-                  "The local folders marketplace name is already in use.",
-                );
-              if (!configured)
-                yield* request(
-                  context,
-                  "marketplace/add",
-                  { source: root, refName: null, sparsePaths: null },
-                  "Codex couldn’t add the Local folders marketplace.",
-                );
-              return yield* request(
-                context,
-                "plugin/install",
-                {
-                  marketplacePath,
-                  remoteMarketplaceName: null,
-                  pluginName,
-                  installAttemptId: null,
-                },
-                "Codex couldn’t install the reviewed plugin.",
-              );
-            }),
-          )
-          .pipe(
-            Effect.mapError((error) =>
-              error instanceof PluginManagementError
-                ? error
-                : error instanceof FolderReviewError
-                  ? pluginError("invalid_input", error.message)
-                  : pluginError(
-                      "service_unavailable",
-                      "Couldn’t save the reviewed plugin to Local folders.",
-                    ),
-            ),
-          );
+      const localResult = <A>(value: A): PluginMutationResult<A> => ({
+        status: "success",
+        value,
+        refreshFailures: [],
       });
+      const setScope = Effect.fn("PluginManager.setScope")(function* (
+        input: PluginCommands["set-project-scope"]["input"],
+      ) {
+        if (!settings?.setPluginScope) return yield* modsUnavailable();
+        if (input.scope.kind === "projects") {
+          const projects = yield* Effect.forEach(input.scope.projectIds, (id) =>
+            workspace
+              .getProject(id)
+              .pipe(
+                Effect.mapError(() =>
+                  pluginError("project_unavailable", "The Project is unavailable."),
+                ),
+              ),
+          );
+          if (projects.some((project) => project?.lifecycle !== "active"))
+            return yield* pluginError("project_unavailable", "The Project is unavailable.");
+        }
+        yield* settings
+          .setPluginScope(input.pluginId, input.scope)
+          .pipe(Effect.mapError(modsUnavailable));
+      });
+      const localModCommand = Effect.fn("PluginManager.modCommand")(
+        function* (
+          name: keyof PluginCommands,
+          input: PluginCommands[keyof PluginCommands]["input"],
+        ) {
+          if (!registry) return yield* modsUnavailable();
+          yield* resolveLocal(input);
+          switch (name) {
+            case "folder-prepare":
+              return localResult(
+                yield* registry.prepareFolder(
+                  (input as PluginCommands["folder-prepare"]["input"]).folder,
+                  icon,
+                ),
+              );
+            case "git-prepare":
+              return localResult(
+                yield* registry.prepareGit(input as PluginCommands["git-prepare"]["input"], icon),
+              );
+            case "folder-install": {
+              const record = yield* registry.commit(
+                (input as PluginCommands["folder-install"]["input"]).stagingId,
+              );
+              return localResult({ pluginId: record.id, selector: modSelector(record.name) });
+            }
+            case "folder-discard":
+              return yield* registry.discard(
+                (input as PluginCommands["folder-discard"]["input"]).stagingId,
+              );
+            case "develop": {
+              const result = yield* registry.develop(
+                (input as PluginCommands["develop"]["input"]).folder,
+              );
+              return localResult({
+                pluginId: result.id,
+                selector: modSelector(modNameFromId(result.id)!),
+                diagnostics: result.diagnostics,
+              });
+            }
+            case "folder-update":
+            case "update":
+              return localResult(
+                yield* registry.update((input as PluginCommands["update"]["input"]).pluginId, icon),
+              );
+            case "uninstall":
+              yield* registry.uninstall((input as PluginCommands["uninstall"]["input"]).pluginId);
+              return localResult(undefined);
+            case "set-enabled": {
+              const { pluginId, enabled } = input as PluginCommands["set-enabled"]["input"];
+              yield* registry.setEnabled(pluginId, enabled);
+              return localResult(undefined);
+            }
+            case "install": {
+              const { pluginName } = input as PluginCommands["install"]["input"];
+              const record = (yield* registry.list).find(({ name }) => name === pluginName);
+              if (!record)
+                return yield* pluginError(
+                  "not_found",
+                  "Prepare and review the Mod before installing it.",
+                );
+              return localResult({
+                authPolicy: "ON_INSTALL",
+                appsNeedingAuth: [],
+              } satisfies PluginInstallResponse);
+            }
+            case "set-project-scope": {
+              const command = input as PluginCommands["set-project-scope"]["input"];
+              if (!(yield* registry.list).some(({ id }) => id === command.pluginId))
+                return yield* pluginError("not_found", "The Mod was not found.");
+              yield* setScope(command);
+              yield* emit("plugins");
+              return localResult(undefined);
+            }
+            default:
+              return yield* pluginError("unsupported", "This action is unavailable for Mods.");
+          }
+        },
+        Effect.mapError((error) =>
+          error instanceof PluginManagementError ? error : registryError(error),
+        ),
+      );
+      const modCommandNames = [
+        "folder-prepare",
+        "folder-install",
+        "folder-discard",
+        "folder-update",
+        "git-prepare",
+        "develop",
+      ] as const;
+      const targetsRegistry = (
+        name: keyof PluginCommands,
+        input: PluginCommands[keyof PluginCommands]["input"],
+      ) =>
+        (modCommandNames as readonly string[]).includes(name) ||
+        (name === "install" && registrySelector(input as PluginCommands["install"]["input"])) ||
+        (["uninstall", "set-enabled", "set-project-scope", "update"].includes(name) &&
+          "pluginId" in input &&
+          hiddenNativeMod(input.pluginId));
       const commandHandlers: {
-        [K in keyof PluginCommands]: (
+        [K in Exclude<keyof PluginCommands, (typeof modCommandNames)[number]>]: (
           context: ResolvedPluginContext,
           input: PluginCommands[K]["input"],
         ) => Effect.Effect<PluginCommands[K]["output"], PluginManagementError>;
@@ -2297,128 +2471,25 @@ export const live = (options: {
           },
         ),
         "folder-pick": () => Effect.succeed(null),
-        "folder-prepare": Effect.fn("PluginManager.prepareFolder")(function* (context, input) {
-          if (!folders) return yield* folderError();
-          const inventory = yield* requireInventory(context);
-          const preview = yield* folders.prepare(
-            input.folder,
-            new Set(inventory.filter((row) => row.summary.installed).map((row) => row.nativeId)),
-            icon,
-          );
-          return { status: "success" as const, value: preview, refreshFailures: [] };
-        }),
-        "folder-install": Effect.fn("PluginManager.commitFolder")(function* (context, input) {
-          const receipt = yield* installFolder(context, input.stagingId);
-          return yield* applied(context, receipt);
-        }),
-        "folder-discard": (_context, input) =>
-          folders?.discard(input.stagingId).pipe(Effect.mapError(folderError)) ?? Effect.void,
-        "folder-update": Effect.fn("PluginManager.updateFolder")(function* (context, input) {
-          if (!folders) return yield* folderError();
-          const row = yield* findPlugin(context, input.pluginId, true);
-          const name = localName(row);
-          const source = name
-            ? (yield* folders.sources.pipe(Effect.mapError(folderError)))[name]
-            : undefined;
-          if (!source)
-            return yield* pluginError("not_found", "No source folder is recorded for this plugin.");
-          const review = yield* folders.prepare(source, new Set([row.nativeId]));
-          if (review.status === "rejected")
-            return yield* pluginError("invalid_input", review.reasons.join(" "));
-          const { stagingId } = review.preview;
-          yield* Effect.gen(function* () {
-            if (review.preview.name !== name)
-              return yield* pluginError(
-                "invalid_input",
-                "The source folder now declares a different plugin name.",
-              );
-            yield* installFolder(context, stagingId);
-          }).pipe(Effect.ensuring(folders.discard(stagingId).pipe(Effect.ignore)));
-          return yield* applied(context, undefined);
-        }),
+        update: () =>
+          Effect.fail(pluginError("unsupported", "Update this plugin through its marketplace.")),
         "set-project-scope": Effect.fn("PluginManager.setProjectScope")(function* (context, input) {
           const row = yield* findPlugin(context, input.pluginId, true);
-          if (!settings?.setPluginScope) return yield* folderError();
-          if (input.scope.kind === "projects") {
-            const projects = yield* Effect.forEach(input.scope.projectIds, (id) =>
-              workspace
-                .getProject(id)
-                .pipe(
-                  Effect.mapError(() =>
-                    pluginError("project_unavailable", "The Project is unavailable."),
-                  ),
-                ),
-            );
-            if (projects.some((project) => project?.lifecycle !== "active"))
-              return yield* pluginError("project_unavailable", "The Project is unavailable.");
-          }
           yield* assertCurrent(context);
-          yield* settings
-            .setPluginScope(row.nativeId, input.scope)
-            .pipe(Effect.mapError(folderError));
+          yield* setScope({ ...input, pluginId: row.nativeId });
           return yield* applied(context, undefined);
         }),
         refresh: (context) => applied(context, undefined),
       };
-      return PluginManager.of({
-        loadCatalog,
-        catalogInvalidations: Stream.fromPubSub(catalogInvalidations),
-        changes: Stream.fromPubSub(events),
-        query: Effect.fn("PluginManager.query")(function* <K extends keyof PluginQueries>(
-          name: K,
-          input: PluginQueries[K]["input"],
-        ) {
-          const lease = yield* auth.backendLease(input.hostId);
-          const context = yield* resolve(input);
-          const expected = yield* captureAccount;
-          const value = yield* queryHandlers[name](context, input).pipe(
-            Effect.flatMap((value) =>
-              [
-                "list",
-                "installed",
-                "search",
-                "public-home",
-                "category",
-                "personal",
-                "personal-page",
-              ].includes(name)
-                ? hydrateAppConnections(context, value)
-                : Effect.succeed(value),
-            ),
-            Effect.provideService(PluginServiceAccount, expected),
-            Effect.provideService(PluginOperationLease, lease),
-          );
-          yield* assertCurrent(context);
-          if (lease.aborted)
-            return yield* pluginError("account_changed", "The authenticated account changed.");
-          yield* Ref.set(served, {
-            generation: context.hostGeneration,
-            account: accountKey(expected),
-          });
-          if (name === "read") {
-            const detail = value as PluginQueries["read"]["output"];
-            const read = input as PluginQueries["read"]["input"];
-            const selector: PluginSelector =
-              read.marketplacePath !== undefined
-                ? { marketplacePath: read.marketplacePath, pluginName: read.pluginName }
-                : {
-                    remoteMarketplaceName: read.remoteMarketplaceName,
-                    pluginName: read.pluginName,
-                  };
-            const scope = skillGrantScope(context, expected);
-            const grants = detailSkillGrants.get(scope) ?? new Map();
-            grants.set(JSON.stringify(selector), {
-              selector,
-              nativeId: detail.row.nativeId,
-              paths: new Set(
-                detail.skills.flatMap((skill) =>
-                  skill.path && skillManifestPath(skill.path) ? [skill.path] : [],
-                ),
-              ),
-            });
-            detailSkillGrants.set(scope, grants);
-          }
-          if (
+      const nativeQuery = Effect.fn("PluginManager.nativeQuery")(function* <
+        K extends keyof PluginQueries,
+      >(name: K, input: PluginQueries[K]["input"]) {
+        yield* requireCodex;
+        const lease = yield* auth.backendLease(input.hostId);
+        const context = yield* resolve(input);
+        const expected = yield* captureAccount;
+        const value = yield* queryHandlers[name](context, input).pipe(
+          Effect.flatMap((value) =>
             [
               "list",
               "installed",
@@ -2428,20 +2499,148 @@ export const live = (options: {
               "personal",
               "personal-page",
             ].includes(name)
-          ) {
-            const sources = yield* localSources;
-            return mapPluginProjection(value, (row) => markLocal(row, sources)) as typeof value;
-          }
-          return value;
-        }),
+              ? hydrateAppConnections(context, value)
+              : Effect.succeed(value),
+          ),
+          Effect.provideService(PluginServiceAccount, expected),
+          Effect.provideService(PluginOperationLease, lease),
+        );
+        yield* assertCurrent(context);
+        if (lease.aborted)
+          return yield* pluginError("account_changed", "The authenticated account changed.");
+        yield* Ref.set(served, {
+          generation: context.hostGeneration,
+          account: accountKey(expected),
+        });
+        if (name === "read") {
+          const detail = value as PluginQueries["read"]["output"];
+          const read = input as PluginQueries["read"]["input"];
+          const selector: PluginSelector =
+            read.marketplacePath !== undefined
+              ? { marketplacePath: read.marketplacePath, pluginName: read.pluginName }
+              : {
+                  remoteMarketplaceName: read.remoteMarketplaceName,
+                  pluginName: read.pluginName,
+                };
+          const scope = skillGrantScope(context, expected);
+          const grants = detailSkillGrants.get(scope) ?? new Map();
+          grants.set(JSON.stringify(selector), {
+            selector,
+            nativeId: detail.row.nativeId,
+            paths: new Set(
+              detail.skills.flatMap((skill) =>
+                skill.path && skillManifestPath(skill.path) ? [skill.path] : [],
+              ),
+            ),
+          });
+          detailSkillGrants.set(scope, grants);
+        }
+        return value;
+      });
+      const unavailableInventory = (
+        context: ResolvedPluginContext,
+        error: PluginManagementError,
+      ) => ({
+        context,
+        response: { marketplaces: [], marketplaceLoadErrors: [], featuredPluginIds: [] },
+        rows: [],
+        codexError: pluginFailure(error),
+      });
+      const modInventory = Effect.fn("PluginManager.modInventory")(function* (
+        name: "installed" | "list",
+        input: PluginQueries["list"]["input"],
+      ) {
+        const localContext = yield* resolveLocal(input);
+        const [native, mods] = yield* Effect.all(
+          [
+            nativeQuery(name, input).pipe(
+              Effect.orElseSucceed((error) =>
+                unavailableInventory(
+                  localContext,
+                  error.code === "host_unavailable" ? codexUnavailable() : error,
+                ),
+              ),
+            ),
+            localModRows,
+          ],
+          { concurrency: 2 },
+        );
+        const marketplaces =
+          mods.length && registry
+            ? [...native.response.marketplaces, modsMarketplace(registry.catalogPath, mods)]
+            : native.response.marketplaces;
+        return {
+          ...native,
+          response: { ...native.response, marketplaces },
+          rows: [...mods, ...native.rows],
+        };
+      });
+      return PluginManager.of({
+        loadCatalog,
+        catalogInvalidations: Stream.fromPubSub(catalogInvalidations),
+        changes: Stream.fromPubSub(events),
+        query: <K extends keyof PluginQueries>(name: K, input: PluginQueries[K]["input"]) => {
+          const selector = input as PluginQueries["read"]["input"];
+          if (registry && name === "read" && registrySelector(selector))
+            return Effect.gen(function* () {
+              yield* resolveLocal(input);
+              const mod = yield* registry.readPackage(modId(selector.pluginName));
+              if (!mod) return yield* pluginError("not_found", "The Mod was not found.");
+              const scope = yield* scopes;
+              return modDetail(
+                mod,
+                modRow(mod, registry.catalogPath, icon),
+                scope[mod.record.id] ?? ALL_PROJECTS,
+              );
+            }) as Effect.Effect<PluginQueries[K]["output"], PluginManagementError>;
+          if (registry && (name === "installed" || name === "list"))
+            return modInventory(name, input) as Effect.Effect<
+              PluginQueries[K]["output"],
+              PluginManagementError
+            >;
+          if (
+            registry &&
+            name === "skill-contents" &&
+            "path" in input &&
+            skillManifestPath(input.path)
+          )
+            return Effect.gen(function* () {
+              yield* resolveLocal(input);
+              const mods = yield* registry.inventory;
+              const path = input.path as string;
+              if (
+                !mods.some(({ root, package: pkg }) =>
+                  pkg?.skills.some(
+                    ({ directory, valid }) => valid && join(root, directory, "SKILL.md") === path,
+                  ),
+                )
+              )
+                return yield* nativeQuery(name, input);
+              return yield* standaloneSkills
+                .contents(path)
+                .pipe(Effect.map((value) => ({ ...value, status: "success" as const })));
+            }) as Effect.Effect<PluginQueries[K]["output"], PluginManagementError>;
+          return nativeQuery(name, input);
+        },
         command: <K extends keyof PluginCommands>(name: K, input: PluginCommands[K]["input"]) => {
+          if (targetsRegistry(name, input))
+            return localModCommand(name, input).pipe(
+              Effect.catch((error) =>
+                Effect.succeed(name === "folder-discard" ? undefined : failed(error)),
+              ),
+            ) as Effect.Effect<PluginCommands[K]["output"]>;
+          const nativeName = name as Exclude<K, (typeof modCommandNames)[number]>;
           const operation = Effect.gen(function* () {
+            yield* requireCodex;
             const lease = yield* auth.backendLease(input.hostId);
             const context = yield* resolve(input);
             if (lease.aborted)
               return yield* pluginError("account_changed", "The authenticated account changed.");
             const expected = yield* captureAccount;
-            const value = yield* commandHandlers[name](context, input).pipe(
+            const value = yield* commandHandlers[nativeName](
+              context,
+              input as PluginCommands[typeof nativeName]["input"],
+            ).pipe(
               Effect.provideService(PluginServiceAccount, expected),
               Effect.provideService(PluginOperationLease, lease),
               Effect.tapError((error) =>
@@ -2454,11 +2653,7 @@ export const live = (options: {
               return yield* pluginError("account_changed", "The authenticated account changed.");
             return value;
           });
-          const changesInventory =
-            input.hostId === "local" &&
-            name !== "folder-pick" &&
-            name !== "folder-prepare" &&
-            name !== "folder-discard";
+          const changesInventory = input.hostId === "local" && name !== "folder-pick";
           // A command can change disk or account state without a native plugin write.
           return lane
             .withPermits(1)(
@@ -2467,6 +2662,7 @@ export const live = (options: {
                 : operation,
             )
             .pipe(
+              Effect.map((value) => value as PluginCommands[K]["output"]),
               Effect.catch((error) =>
                 Effect.succeed(
                   (name === "marketplace-remove"

@@ -1,3 +1,5 @@
+import type { ModManifest } from "../mods/manifest";
+
 export const NODEX_PLUGIN_NAMESPACE = "app.jyu.nodex";
 export const OPENAI_PLUGIN_NAMESPACE = "com.openai";
 
@@ -13,7 +15,8 @@ export interface AgentPluginDiagnostic {
     | "invalid-server"
     | "unsupported-version"
     | "unsafe-path"
-    | "invalid-vendor-data";
+    | "invalid-vendor-data"
+    | "invalid-mod";
   /** Package-relative source path. */
   readonly path: string;
   readonly message: string;
@@ -140,6 +143,8 @@ export interface AgentPluginPackage {
   readonly hooks: readonly AgentPluginHooks[];
   readonly apps: readonly AgentPluginHostedApp[];
   readonly extensions: Readonly<Record<string, unknown>>;
+  /** What the package adds to Nodex itself, read from its Nodex extension directory. */
+  readonly mod: ModManifest | null;
   /** Hex SHA-256 of the package's framed, sorted content. */
   readonly digest: string;
   readonly diagnostics: readonly AgentPluginDiagnostic[];

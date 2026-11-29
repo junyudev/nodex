@@ -66,7 +66,13 @@ import {
   type AgentRuntimeApplicationConnection,
 } from "../main/agent-runtime/AgentRuntimeApplication";
 import { AgentChatWorktrees } from "../main/codex-application/AgentChatWorktrees";
-import { makePluginMcpBroker, PluginMcpBroker } from "./agent-plugins/broker";
+import {
+  makePluginMcpBroker,
+  PluginMcpBroker,
+  PluginMcpFailure,
+  type PluginMcpInstallation,
+  type PluginMcpLeaseScope,
+} from "./agent-plugins/broker";
 import { makeSkillProjectionStore } from "./agent-plugins/SkillProjection";
 import { make as makeHost } from "../main/agent-runtime/AgentRuntimeHost";
 import { HostDesktopTools } from "./HostDesktopTools";
@@ -162,6 +168,8 @@ import {
   AGENT_RUNTIME_STARTUP_EVIDENCE_FILE,
   type AgentRuntimeStartupEvidence,
 } from "../shared/agent-runtime-startup-evidence";
+import { PLUGIN_CATALOG_LOAD_DEADLINE } from "./agent-plugins/PluginCatalogCache";
+import { includesProject } from "./agent-plugins/PluginCatalog";
 import { PluginCatalogSource } from "./agent-plugins/PluginCatalogSource";
 
 /** A quiet execution process with no live or pending work stops after this period. */
@@ -182,10 +190,31 @@ const pluginBroker = Layer.effect(
     // Windows environment names are case-insensitive.
     const variable = (name: string) =>
       Object.entries(environment).find(([key]) => key.toUpperCase() === name)?.[1];
+    const catalog = Option.getOrUndefined(yield* Effect.serviceOption(PluginCatalogSource));
     return yield* makePluginMcpBroker({
       executableSearchPath: variable("PATH")?.split(delimiter).filter(isAbsolute) ?? [],
       windowsSystemRoot: variable("SYSTEMROOT"),
       resolveHeaders: ({ declaredHeaders }) => Effect.succeed(declaredHeaders),
+      resolveMod: Effect.fnUntraced(function* (
+        { pluginId, project }: PluginMcpLeaseScope,
+        installation: PluginMcpInstallation,
+      ) {
+        if (!catalog) return yield* new PluginMcpFailure("server_inactive");
+        const projectId = project.projectId || null;
+        const snapshot = yield* catalog.read(projectId, {
+          maxWait: PLUGIN_CATALOG_LOAD_DEADLINE,
+          freshOnly: true,
+        });
+        const pkg = snapshot?.entries.find(
+          (plugin) =>
+            plugin.id === pluginId &&
+            plugin.root === installation.packageRoot &&
+            plugin.package?.digest === installation.generation &&
+            includesProject(plugin.scope, projectId),
+        )?.package;
+        if (!pkg) return yield* new PluginMcpFailure("server_inactive");
+        return pkg.mod;
+      }),
     });
   }).pipe(
     Effect.mapError(

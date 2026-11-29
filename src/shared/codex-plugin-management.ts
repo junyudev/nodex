@@ -15,6 +15,9 @@ import type { SkillMetadata } from "@nodex/codex-app-server-protocol/v2/SkillMet
 import type { HooksListResponse } from "@nodex/codex-app-server-protocol/v2/HooksListResponse";
 import type { PluginAgentSupport, PluginProjectScope } from "./agent-plugins/session-plugins";
 
+import type { ModDiagnostics, ModGitInput, ModSource } from "./mods/registry";
+import type { ModManifest } from "./mods/manifest";
+
 export type { PluginSummary, PluginDetail, PluginSearchScope, PluginListResponse };
 export interface PluginContext {
   readonly hostId: string;
@@ -81,9 +84,11 @@ export interface PluginRow {
   readonly isOfficial: boolean;
   /** The folder a plugin was added from, for plugins installed from a local folder. */
   readonly localFolder: string | null;
+  readonly origin?: ModSource;
 }
 export interface PluginInventory<T = PluginListResponse | PluginInstalledResponse> {
   readonly response: T;
+  readonly codexError?: PluginFailure;
   readonly rows: readonly PluginRow[];
   readonly context: ResolvedPluginContext;
 }
@@ -153,6 +158,8 @@ export interface PersonalPlugins {
   }[];
 }
 export interface PluginDetailView {
+  readonly mod?: ModManifest | null;
+  readonly modDiagnostics?: ModDiagnostics | null;
   /** What reaches Agents other than Codex. */
   readonly agentSupport: PluginAgentSupport;
   readonly projectScope: PluginProjectScope;
@@ -237,10 +244,13 @@ export interface PluginManagementChanged {
   readonly mcpOauthCompletion?: import("@nodex/codex-app-server-protocol/v2/McpServerOauthLoginCompletedNotification").McpServerOauthLoginCompletedNotification;
   readonly progress?: MarketplaceRemovalProgress;
 }
-/** A local folder copied for review before it is installed. */
+/** A package copied for review before it is installed. */
 export interface FolderPluginPreview {
   /** Identifies the reviewed copy; installing it installs exactly these bytes. */
   readonly stagingId: string;
+  readonly source?: Exclude<ModSource, { kind: "develop" }>;
+  readonly mod?: ModManifest | null;
+  readonly digest?: string;
   readonly folder: string;
   readonly name: string;
   readonly displayName: string | null;
@@ -262,6 +272,8 @@ export interface FolderPluginPreview {
 export type FolderPluginPreviewResult =
   | { readonly status: "ready"; readonly preview: FolderPluginPreview }
   | { readonly status: "rejected"; readonly folder: string; readonly reasons: readonly string[] };
+
+export type ModUpdateResult = { readonly status: "current" } | FolderPluginPreviewResult;
 
 export interface PluginQueries extends PluginSettingsQueries {
   list: {
@@ -352,10 +364,26 @@ export interface PluginCommands extends PluginSettingsCommands {
     output: PluginMutationResult<{ readonly pluginId: string; readonly selector: PluginSelector }>;
   };
   "folder-discard": { input: PluginContext & { readonly stagingId: string }; output: void };
-  /** Copies the plugin's source folder again and reinstalls it. */
+  /** Prepares the current source again. Changed content returns a new review. */
   "folder-update": {
     input: PluginContext & { readonly pluginId: string };
-    output: PluginMutationResult;
+    output: PluginMutationResult<ModUpdateResult>;
+  };
+  update: {
+    input: PluginContext & { readonly pluginId: string };
+    output: PluginMutationResult<ModUpdateResult>;
+  };
+  "git-prepare": {
+    input: PluginContext & ModGitInput;
+    output: PluginMutationResult<FolderPluginPreviewResult>;
+  };
+  develop: {
+    input: PluginContext & { readonly folder: string };
+    output: PluginMutationResult<{
+      readonly pluginId: string;
+      readonly selector: PluginSelector;
+      readonly diagnostics: ModDiagnostics;
+    }>;
   };
   "set-project-scope": {
     input: PluginContext & { readonly pluginId: string; readonly scope: PluginProjectScope };

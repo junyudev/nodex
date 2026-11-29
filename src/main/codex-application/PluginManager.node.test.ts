@@ -1,5 +1,7 @@
-import { CodexAppServerRequestError } from "@nodex/effect-codex-app-server/errors";
-import { cp, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { ModRegistry } from "../../host/mods/ModRegistry";
+import { makeModRegistryNode } from "../platform/node/ModRegistryNode";
+import { PORTABLE_1_0_MANIFEST_SCHEMA } from "../../shared/agent-plugins/portable-1.0.0";
+import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as PubSub from "effect/PubSub";
@@ -65,7 +67,7 @@ const make = (
     directoryErrors?: boolean;
     upgradePartial?: boolean;
     abortInstall?: boolean;
-    rejectFolderRequest?: (method: string) => boolean;
+    codexAvailable?: boolean;
     config?: unknown;
     mcpStatuses?: unknown[];
     configWriteOk?: boolean;
@@ -93,7 +95,6 @@ const make = (
     pluginSummary({ id: "a@custom", name: "a" }),
     pluginSummary({ id: "b@custom", name: "b" }),
   ];
-  let localMarketplace: string | null = null;
   let failUninstall = options.failUninstall;
   let interruptedInstall = false;
   let project: Pick<Project, "id" | "lifecycle" | "bindingRevision" | "sources"> | null = {
@@ -115,18 +116,8 @@ const make = (
             name: options.marketplaceName ?? "custom",
             path: "/marketplace.json",
             interface: null,
-            plugins: plugins.filter(({ id }) => !id.endsWith("@nodex-local")),
+            plugins,
           },
-          ...(localMarketplace
-            ? [
-                {
-                  name: "nodex-local",
-                  path: localMarketplace,
-                  interface: null,
-                  plugins: plugins.filter(({ id }) => id.endsWith("@nodex-local")),
-                },
-              ]
-            : []),
         ],
     marketplaceLoadErrors: [],
   });
@@ -134,20 +125,6 @@ const make = (
     Effect.suspend(() => {
       const params = raw as Record<string, unknown>;
       calls.push({ method, params });
-      if (options.rejectFolderRequest?.(method))
-        return Effect.fail(
-          codexRuntimeError({
-            operation: "gateway.request",
-            reason: "request",
-            retryable: false,
-            method,
-            cause: CodexAppServerRequestError.fromProtocolError(
-              { code: -32601, message: `Unhandled scenario request: ${method}` },
-              method,
-              "test",
-            ),
-          }),
-        );
       if (method === "plugin/installed") {
         onRead?.();
         const snapshot = inventory();
@@ -195,45 +172,7 @@ const make = (
             shareUrl: null,
           },
         });
-      if (method === "marketplace/add" && options.profileHome) {
-        localMarketplace = join(String(params.source), ".agents/plugins/marketplace.json");
-        return Effect.succeed({
-          marketplaceName: "nodex-local",
-          installedRoot: params.source,
-          alreadyAdded: false,
-        });
-      }
       if (method === "plugin/install") {
-        if (
-          localMarketplace &&
-          params.marketplacePath === localMarketplace &&
-          options.codexHome &&
-          options.profileHome
-        ) {
-          const name = String(params.pluginName);
-          const id = name + "@nodex-local";
-          const packageRoot = join(options.profileHome, "nodex-local/plugins", name);
-          const cache = join(options.codexHome, "plugins/cache/nodex-local", name, "local");
-          return Effect.tryPromise(async () => {
-            await mkdir(dirname(cache), { recursive: true });
-            const staging = await mkdtemp(join(dirname(cache), ".staged-"));
-            await cp(packageRoot, staging, { recursive: true });
-            await rm(cache, { recursive: true, force: true });
-            await rename(staging, cache);
-            plugins = [
-              ...plugins.filter((plugin) => plugin.id !== id),
-              pluginSummary({
-                id,
-                name,
-                installed: true,
-                enabled: true,
-                localVersion: null,
-                source: { type: "local", path: packageRoot },
-              }),
-            ];
-            return { authPolicy: "ON_INSTALL", appsNeedingAuth: [] };
-          }).pipe(Effect.orDie);
-        }
         if (options.abortInstall) {
           controller.abort();
           return Effect.never.pipe(
@@ -466,8 +405,15 @@ const make = (
   const layer = live({
     runtimeStateHome: home,
     codexHome: options.codexHome ?? "/native-home",
-    ...(options.profileHome ? { profileHome: options.profileHome } : {}),
+    ...(options.codexAvailable === undefined
+      ? {}
+      : { codexAvailable: Effect.succeed(options.codexAvailable) }),
   }).pipe(
+    Layer.provide(
+      options.profileHome
+        ? ModRegistry.live(options.profileHome, makeModRegistryNode(process.env, process.platform))
+        : Layer.empty,
+    ),
     Layer.provideMerge(databaseNotifierLive),
     Layer.provide(
       options.profileHome
@@ -2306,125 +2252,64 @@ it.effect("loads Project catalogs, reuses packages, and signals inventory invali
   }),
 );
 
-it.effect(
-  "reinstalls a local folder, refreshes the cached package, and cleans up after uninstall",
-  () =>
-    Effect.gen(function* () {
-      const profile = yield* Effect.acquireRelease(
-        Effect.promise(async () =>
-          realpath(await mkdtemp(join(tmpdir(), "nodex-folders-manager-"))),
-        ),
-        (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),
-      );
-      const codex = join(profile, "codex");
-      const source = join(profile, "source");
-      const manifest = join(source, ".codex-plugin/plugin.json");
-      const reader = yield* Effect.acquireRelease(
-        Effect.sync(() => vi.spyOn(pluginReader, "read")),
-        (spy) => Effect.sync(() => spy.mockRestore()),
-      );
-      const cache = join(codex, "plugins", "cache", "nodex-local", "local-plugin", "local");
-      // The review also uses the reader. Count only reads from Codex's installed copy.
-      const installedReads = () => reader.mock.calls.filter(([path]) => path === cache).length;
-      yield* Effect.promise(async () => {
-        await mkdir(dirname(manifest), { recursive: true });
-        await writeFile(
-          manifest,
-          JSON.stringify({ name: "local-plugin", description: "Original" }),
-        );
-      });
-      const harness = make({ profileHome: profile, codexHome: codex });
-      yield* withManager(harness, (manager) =>
-        Effect.gen(function* () {
-          const prepared = yield* manager.command("folder-prepare", { ...context, folder: source });
-          if (prepared.status !== "success" || prepared.value.status !== "ready")
-            throw new Error(JSON.stringify(prepared));
-          const installed = yield* manager.command("folder-install", {
-            ...context,
-            stagingId: prepared.value.preview.stagingId,
-          });
-          assert.equal(installed.status, "success");
-          const pluginId = "local-plugin@nodex-local";
-          const row = (yield* manager.query("installed", context)).rows.find(
-            (row) => row.nativeId === pluginId,
-          );
-          assert.equal(row?.localFolder, source);
-          const { snapshot: original } = yield* manager.loadCatalog(null);
-          assert.equal(installedReads(), 1);
-          assert.equal(
-            original.entries.find(({ id }) => id === pluginId)?.package?.identity.description,
-            "Original",
-          );
-          yield* Effect.promise(() =>
-            writeFile(manifest, JSON.stringify({ name: "local-plugin", description: "Updated" })),
-          );
-          const updated = yield* manager.command("folder-update", { ...context, pluginId });
-          assert.equal(updated.status, "success");
-          const { snapshot: catalog } = yield* manager.loadCatalog(null);
-          assert.equal(installedReads(), 2);
-          assert.notEqual(catalog.revision, original.revision);
-          assert.equal(
-            catalog.entries.find(({ id }) => id === pluginId)?.package?.identity.description,
-            "Updated",
-          );
-          assert.deepEqual(
-            harness.calls
-              .filter(({ method }) => ["marketplace/add", "plugin/install"].includes(method))
-              .map(({ method }) => method),
-            ["marketplace/add", "plugin/install", "plugin/install"],
-          );
-          const removed = yield* manager.command("uninstall", { ...context, pluginId });
-          assert.equal(removed.status, "success");
-          const marketplace = yield* Effect.promise(() =>
-            readFile(join(profile, "nodex-local/.agents/plugins/marketplace.json"), "utf8"),
-          );
-          assert.deepEqual(JSON.parse(marketplace).plugins, []);
-        }),
-      );
-    }).pipe(Effect.scoped),
-);
-
-it.effect("identifies the failed folder install step and allows retrying the reviewed copy", () =>
+it.effect("manages and publishes Mods while Codex is unavailable", () =>
   Effect.gen(function* () {
-    const profile = yield* Effect.acquireRelease(
-      Effect.promise(() => mkdtemp(join(tmpdir(), "nodex-folders-failure-"))),
+    const home = yield* Effect.acquireRelease(
+      Effect.promise(() => mkdtemp(join(tmpdir(), "nodex-mod-manager-"))),
       (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),
     );
-    const folder = join(profile, "source");
-    const manifest = join(folder, ".codex-plugin/plugin.json");
+    const folder = join(home, "source");
     yield* Effect.promise(async () => {
-      await mkdir(dirname(manifest), { recursive: true });
-      await writeFile(manifest, JSON.stringify({ name: "local-plugin" }));
+      await mkdir(folder);
+      await writeFile(
+        join(folder, "plugin.json"),
+        JSON.stringify({
+          $schema: PORTABLE_1_0_MANIFEST_SCHEMA,
+          name: "example",
+          description: "Original",
+        }),
+      );
+      await mkdir(join(folder, "app.jyu.nodex"));
+      await writeFile(
+        join(folder, "app.jyu.nodex/mod.json"),
+        JSON.stringify({
+          version: 1,
+          themes: [{ id: "accent", title: "Accent", accent: { light: "#106088" } }],
+        }),
+      );
     });
-    const failures = [
-      ["plugin/list", "Codex couldn’t read the plugin marketplaces."],
-      ["marketplace/add", "Codex couldn’t add the Local folders marketplace."],
-      ["plugin/install", "Codex couldn’t install the reviewed plugin."],
-    ] as const;
-    let rejectedMethod: string | undefined;
-    const harness = make({
-      profileHome: profile,
-      codexHome: join(profile, "codex"),
-      rejectFolderRequest: (method) => method === rejectedMethod,
-    });
+    const harness = make({ profileHome: home, codexAvailable: false });
     yield* withManager(harness, (manager) =>
       Effect.gen(function* () {
         const prepared = yield* manager.command("folder-prepare", { ...context, folder });
         if (prepared.status !== "success" || prepared.value.status !== "ready")
           throw new Error(JSON.stringify(prepared));
-        const input = { ...context, stagingId: prepared.value.preview.stagingId };
-        for (const [method, message] of failures) {
-          rejectedMethod = method;
-          const result = yield* manager.command("folder-install", input);
-          assert.strictEqual(result.status, "failed");
-          if (result.status === "failed") assert.strictEqual(result.error.message, message);
-        }
-        rejectedMethod = undefined;
-        assert.strictEqual((yield* manager.command("folder-install", input)).status, "success");
-        const expired = yield* manager.command("folder-install", input);
-        assert.strictEqual(expired.status, "failed");
-        if (expired.status === "failed")
-          assert.strictEqual(expired.error.message, "This folder review has expired.");
+        const installed = yield* manager.command("folder-install", {
+          ...context,
+          stagingId: prepared.value.preview.stagingId,
+        });
+        if (installed.status !== "success") throw new Error(JSON.stringify(installed));
+        const { pluginId, selector } = installed.value;
+        const inventory = yield* manager.query("installed", context);
+        assert.equal(inventory.codexError?.code, "codex_unavailable");
+        assert.deepEqual(
+          inventory.rows.map(({ nativeId }) => nativeId),
+          [pluginId],
+        );
+        assert.equal(inventory.rows[0]?.origin?.kind, "folder");
+        const detail = yield* manager.query("read", { ...context, ...selector });
+        assert.equal(detail.mod?.themes[0]?.accent.light, "#106088");
+        const { snapshot, isCurrent } = yield* manager.loadCatalog(null);
+        assert.equal(snapshot.entries[0]?.package?.identity.description, "Original");
+        assert.equal(snapshot.entries[0]?.id, pluginId);
+        assert.equal(
+          (yield* manager.command("set-enabled", { ...context, pluginId, enabled: false })).status,
+          "success",
+        );
+        assert.isFalse(yield* isCurrent);
+        assert.deepEqual((yield* manager.loadCatalog(null)).snapshot.entries, []);
+        assert.equal((yield* manager.query("installed", context)).rows[0]?.summary.enabled, false);
+        assert.deepEqual(harness.calls, []);
       }),
     );
   }).pipe(Effect.scoped),

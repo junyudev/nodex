@@ -1,8 +1,12 @@
-# Plugins behavior
+# Mods behavior
 
-Customize manages plugins and marketplaces in the active local Codex home. A plugin installed
-there works in every Agent chat: Codex loads it natively, and Nodex brings its skills and the
-MCP servers it can run to Claude Code and ACP Agents (see [Plugins in every Agent](#plugins-in-every-agent)).
+Customize manages **Mods**: plugin packages that Nodex installs into its own Mod registry, from
+a folder, a Git repository, or a folder an Agent is still writing. A Mod gives every Agent its
+skills and the MCP servers Nodex can run, and it can change Nodex itself through Nodex
+contributions (see [Nodex contributions](#nodex-contributions)). Plugins that Codex installed
+itself, for example from the ChatGPT directory, appear beside the Mods with origin Codex and stay
+managed by Codex. Customize works without Codex; only the ChatGPT directory, Codex
+marketplaces, connected apps and MCP sign-in need it.
 The local skill inventory also covers Claude Profiles and Project source folders. Native Agent
 directories and configuration remain the authority for skill files and availability.
 
@@ -74,58 +78,97 @@ Manage, Update from folder for a plugin added from a folder, Uninstall). The gea
   known about it (when it was connected, developer, version, website, privacy policy, terms).
   View details returns to the plugin's page; Uninstall removes it and returns to the list.
 
-## Plugins in every Agent
+## Mods in every Agent
 
-- **From a folder.** In the Plugins directory, **Add** › **Add plugin from folder** picks
-  a folder in the Agent Plugins layout or the Codex layout. Nodex copies the folder, then shows what the copy
-  contains before anything is installed: its name, version and developer, its skills, the
-  command or address each MCP server runs, how many hooks and connected apps it has, and
-  which Agents can use it. Install installs exactly the reviewed copy; closing the dialog
-  discards it. A folder that is not a plugin lists why. Installing a folder whose plugin is
-  already installed replaces that copy. Update from folder copies the same folder again and
-  reinstalls it, without another review. These plugins live in a marketplace named Local
-  folders that Nodex keeps in the Profile; Codex outside Nodex sees them too. If installation
-  fails, the error names the step that failed or explains why the folder needs a new review.
-- **Projects.** An installed, enabled plugin applies to every Project and to chats without a
+- **Adding a Mod.** Customize › **Add** offers **Add Mod from folder** and **Add Mod from
+  GitHub** (a repository URL with an optional branch or tag and folder inside it). Nodex copies
+  the folder or checks out the repository, then shows what the copy contains before anything is
+  installed: its name, version and developer; what it adds to Nodex (views and where they open,
+  commands, themes); what it gives Agents (skills, the command or address each MCP server runs,
+  hooks) and which Agents can use it; and that its servers run as code on this computer.
+  Install installs exactly the reviewed copy; closing the dialog discards it. A folder that is
+  not a Mod lists why. Installing a Mod whose name is already installed replaces it.
+- **Updating.** A Mod from a folder offers **Update from folder**; a Mod from GitHub offers
+  **Check for updates**, which fetches its branch or tag. An update whose content changed shows
+  the review again before it installs. A source folder that changes during review needs a new
+  review. Chats keep the copy they received while an update installs, and pick up the new one
+  at their next refresh.
+- **Developing Mods.** An Agent can load a folder as a Developing Mod for the person (see
+  [Writing Mods](#writing-mods)). It is marked Developing, is read in place, and picks up each
+  change within a second without another review. What Nodex could not read is shown on the Mod's
+  page and returned to the Agent. **Keep** turns it into a Mod installed from that folder.
+- **Projects.** An installed, enabled Mod applies to every Project and to chats without a
   Project. Installation › Projects can limit it to chosen Projects; the last chosen Project
   stays chosen, and All projects removes the limit. A Codex chat picks up a change when it next
-  starts or resumes; other Agents pick it up before their next turn.
-- **Agents.** Codex uses every part of a plugin. Claude Code, Antigravity and the other ACP
-  Agents receive its skills and the MCP servers Nodex can run itself: local command servers and
-  servers that need no sign-in. A skill arrives with the rest of its plugin's files, so the
-  scripts, references and assets it names by a path relative to its plugin work as they do in
-  Codex. Local command servers receive their declared environment and
-  plugin paths. On Windows, they also receive the system root. Servers that need a sign-in, connected
-  apps and hooks stay in Codex, because their credentials and review live there; Installation ›
-  Agents names them. Browser, Chrome and Computer Use reach every Agent once, as Desktop Tools.
-  OpenCode does not receive plugins yet. Disabling or uninstalling a plugin, or narrowing its
+  starts or resumes; other Agents pick it up before their next turn. Nodex contributions follow
+  the same scope.
+- **Agents.** Codex installs every enabled Mod from the `nodex-mods` marketplace when Codex is
+  available, and uses every part of it. Claude Code receives a Mod in the Claude layout whole,
+  so its commands, agents and hooks work as they do in Claude Code; other Mods reach it as
+  skills. Claude Code, Antigravity and the other ACP Agents receive skills and the MCP servers
+  Nodex can run itself: local command servers and servers that need no sign-in. A skill arrives
+  with the rest of its Mod's files, so the scripts, references and assets it names by a path
+  relative to its package work as they do in Codex. Local command servers receive their declared
+  environment and package paths. On Windows, they also receive the system root. Servers that
+  need a sign-in, connected apps and Codex-layout hooks stay in Codex; Installation › Agents
+  names them. Browser, Chrome and Computer Use reach every Agent once, as Desktop Tools.
+  OpenCode does not receive Mods yet. Disabling or uninstalling a Mod, or narrowing its
   Projects, cuts off its servers for other Agents as soon as Nodex reads the change; a call
   already running finishes, and its result is not returned.
-- **Plugins never hold up a reply.** Nodex keeps the plugins it last read for each Project and
-  rereads them in the background whenever they may have changed, including when Codex replaces
-  an installed plugin. A Claude Code, Antigravity or ACP reply waits at most five seconds for a
-  reread in progress, then starts with the plugins Nodex last read, or without plugins before
-  Nodex has read any. A reply can also start without plugins if a newer catalog finishes loading
-  during preparation. Claude Code and ACP chats that support reactivation pick up the available
-  plugins on a later reply. Claude Code waits for any background work to finish before adding
-  plugins to a chat that opened without them. Chats with the same plugins share one prepared
-  copy of their plugins, so opening several chats at once copies nothing again. A plugin's
-  skills or servers that cannot be prepared are left out of the reply, and the rest still
-  reach it. A Codex chat waits for the plugins instead, because Codex needs them to start.
+- **Codex-native plugins.** With Codex available, Customize also lists the plugins Codex
+  installed itself and the Codex marketplaces and ChatGPT directory to install more. Their
+  actions go to Codex. Without Codex, these sections say Codex is needed and offer to install it.
+- **Mods never hold up a reply.** Nodex keeps the Mods it last read for each Project and
+  rereads them in the background whenever they may have changed. A Claude Code, Antigravity or
+  ACP reply waits at most five seconds for a reread in progress, then starts with the Mods Nodex
+  last read, or without Mods before Nodex has read any. A reply can also start without Mods if a
+  newer catalog finishes loading during preparation. Claude Code and ACP chats that support
+  reactivation pick up the available Mods on a later reply. Claude Code waits for any background
+  work to finish before adding Mods to a chat that opened without them. Chats with the same Mods
+  share one prepared copy of them, so opening several chats at once copies nothing again. A
+  Mod's skills or servers that cannot be prepared are left out of the reply, and the rest still
+  reach it. A Codex chat waits for its plugins instead, because Codex needs them to start.
 
-### Plugin apps
+## Nodex contributions
 
-- Apps declared for global navigation appear after the built-in rail destinations for
-  the current Project. Open one to fill the Workbench. The titlebar shows the plugin
-  name and the app title when they differ.
-- Open the right panel's surface menu in a chat and choose an entry under **Apps** to
-  open it beside that chat. Follow-up messages and model context belong to that chat.
-  Chats without a Project show only apps from plugins that apply to all Projects.
-- Workspace Files offers **Open with <Plugin>** when a plugin declares support for
-  the file extension. The viewer opens in a separate tab and can read that file.
-- Disabling or removing a plugin, or changing which Projects it applies to, removes
-  its entries wherever it no longer applies. An open app shows an unavailable state
-  with **Retry** and **Open in Plugins**.
+A Mod declares what it adds to Nodex in `app.jyu.nodex/mod.json` inside its package. A
+malformed file adds nothing to Nodex and leaves the Mod's skills and servers working; each
+problem is listed on the Mod's page.
+
+- **Views** are MCP Apps drawn by a tool on one of the Mod's servers. A view can open:
+  - in the rail, after the built-in destinations for the current Project, filling the
+    Workbench; the titlebar shows the Mod name and the view title when they differ;
+  - beside a chat, from the right panel's surface menu under **Apps**; follow-up messages and
+    model context belong to that chat;
+  - beside a Page, from the Page menu under **Apps**; the view receives the Page's id, title
+    and saved Markdown when it opens. Which Mods a Page offers follows the Project of the Page's
+    location in the Space, also when another Project or chat shows that Page;
+  - as **Open with <Mod>** in Workspace Files for the file extensions it names, in a separate
+    tab that can read that file.
+
+  Chats and Pages without a Project show only views of Mods that apply to all Projects.
+  A view whose tool declares no MCP App resource is not offered. Codex-native plugins keep
+  declaring their views through their tools' app metadata.
+
+- **Commands** appear in the command palette under **Mods** as "<Command> · <Mod>", with the Mod's icon. Running one calls its
+  tool with the context it declares, and only that: the current Page (id, title and
+  Markdown), the current chat, or the current Project. The result's text appears as a
+  notification, and a command can open one of its Mod's views: beside the current Page or file
+  when that view has such a placement, else beside the chat, else in the rail. Failures and
+  timeouts name the Mod. A command's tool is for Nodex only; Agents never see it.
+- **Themes** add accent colors to Settings › Appearance, under the Mod's name. A chosen Mod
+  theme follows the Mod's updates and returns to the default accent when the Mod is removed.
+- Disabling or removing a Mod, or changing which Projects it applies to, removes its
+  contributions wherever it no longer applies. An open view shows an unavailable state with
+  **Retry** and **Open in Mods**.
+
+## Writing Mods
+
+Any Agent can write a Mod. The `mods` application tool returns the
+[authoring guide](../../src/main/mods/authoring-guide.md) and lists installed Mods and their
+diagnostics. An Agent can load or reload a folder in place as a Developing Mod, check what
+Nodex read, and remove the Mod while keeping its source folder. An Agent tells the person
+before loading a Mod because its servers run as code on this computer.
 
 ## Context and capabilities
 

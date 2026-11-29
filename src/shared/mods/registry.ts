@@ -1,0 +1,62 @@
+/**
+ * Nodex installs Mods into its own registry in the Profile. Codex reads the registry as one more
+ * marketplace and installs each Mod natively; every other Agent receives Mods from Nodex. A Mod's
+ * identity is `name@nodex-mods`, the same id Codex uses for it.
+ */
+export const MODS_MARKETPLACE = "nodex-mods";
+export const MODS_MARKETPLACE_DISPLAY_NAME = "Nodex Mods";
+
+export const modId = (name: string) => `${name}@${MODS_MARKETPLACE}`;
+export const modNameFromId = (id: string): string | null => {
+  const [name, marketplace, extra] = id.split("@");
+  return name && marketplace === MODS_MARKETPLACE && extra === undefined ? name : null;
+};
+
+/** Where an installed Mod came from, which also decides how it updates. */
+export type ModSource =
+  /** A reviewed copy of a folder. Update from folder copies it again. */
+  | { readonly kind: "folder"; readonly path: string }
+  /** A reviewed checkout of a Git repository at a branch, tag or the default branch. */
+  | {
+      readonly kind: "git";
+      readonly url: string;
+      readonly ref: string | null;
+      readonly commit: string;
+      /** Package directory inside the repository, when it is not the root. */
+      readonly subdirectory: string | null;
+    }
+  /**
+   * A folder that is still being written, usually by an Agent. Nodex reads it in place and picks
+   * up each change without another review.
+   */
+  | { readonly kind: "develop"; readonly path: string };
+
+export type ModSourceKind = ModSource["kind"];
+
+export interface ModRecord {
+  readonly id: string;
+  /** Package name; also the directory name under the registry. */
+  readonly name: string;
+  readonly version: string | null;
+  /** Hex SHA-256 of the reviewed package content. */
+  readonly digest: string;
+  readonly source: ModSource;
+  readonly enabled: boolean;
+  readonly installedAt: string;
+  readonly updatedAt: string;
+}
+
+/** The last problem Nodex found reading a developing Mod, so its author can fix it. */
+export interface ModDiagnostics {
+  readonly id: string;
+  readonly checkedAt: string;
+  readonly status: "loaded" | "rejected";
+  readonly messages: readonly { readonly path: string; readonly message: string }[];
+}
+
+/** The Git repository and package directory to prepare for review. */
+export interface ModGitInput {
+  readonly url: string;
+  readonly ref?: string;
+  readonly subdirectory?: string;
+}

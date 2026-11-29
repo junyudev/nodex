@@ -860,6 +860,10 @@ provides attribution, and removing it drops Agent authorship.
   parameters cannot enlarge scope. Widget follow-ups use the existing
   owning-thread action, while external links are bounded credential-free HTTPS
   URLs. Runtime errors expose sanitized errors without stacks.
+- Mod views use the same sandbox and require a live interface lease for their declared server.
+  Main checks a Page's current Space location before providing its Markdown to a view. Command
+  leases authorize the exact declared tool and pass only its declared, in-scope context. Agent
+  leases omit command tools from discovery and reject direct calls to them.
 - Native menu paste reads are Main-owned, bounded, materialized observations of
   one pasteboard generation; a generation change rejects the whole read. Keyboard
   paste uses only its captured event data and Files, with existing File-object
@@ -1429,4 +1433,24 @@ Plugin app views use a separate broker lease for each view, bound to the Space a
 Project and, for chat apps, the owning Session. The renderer receives a view ID.
 The Host revokes the view when its plugin is disabled, removed or leaves scope.
 The file resource bridge accepts only the opaque URI issued to that view for the
-selected file, and refuses writes.
+selected file, and refuses writes. A Page view receives that Page's id, title and Markdown when
+it opens, and nothing else from the Library.
+
+### Mods
+
+A Mod's MCP servers are local code that runs as the person, like any MCP server; Nodex's
+grants govern what a Mod can reach through Nodex, not what the operating system allows. The
+install review states this and lists every server command, hook and Nodex contribution.
+
+- Installing from a folder or Git installs exactly the reviewed copy: the approval is bound to
+  the package digest, and an update whose digest changed is reviewed again. Git checkouts are
+  read as files; Nodex never runs package code to review it.
+- A Developing Mod is approved as a folder that changes. Nodex reads it in place, never copies
+  it into the registry, and marks it Developing wherever it appears.
+- A Claude-layout Mod's hooks run in Claude Code Sessions with that Session's permissions; the
+  review lists them. Codex-layout hooks keep Codex's own trust review.
+- Tools that a Mod reserves for its commands are callable only through Nodex's own interface
+  lease. Session leases neither list nor call them, so an Agent cannot invoke a Mod's commands.
+- A command receives only the context kinds it declares, only when the person runs it.
+- Registry writes are atomic, staging is cleared at startup, and reviewed generations are
+  immutable while a Session holds them.

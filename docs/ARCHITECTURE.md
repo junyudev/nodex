@@ -51,9 +51,11 @@ context selects the Skill and a task-bound shell entrypoint for the current
 executable, Profile, and content placement. See [Agent Interface Behavior](product-specs/agent-interface-behavior.md)
 and [ADR 0064](adr/0064-native-application-mcp.md).
 
-Codex owns the Profile's plugin inventory, installation and enablement. The Host
-owns Project scope and brokered MCP leases. The Agent Runtime resolves those
-capabilities through the Session plugin contract. See [ADR 0087](adr/0087-codex-installs-plugins-nodex-extends-them.md).
+The Host's Mod registry owns installing, updating, enabling and removing Mods, Project scope
+and brokered MCP leases; Codex consumes the registry as a marketplace and stays the authority for
+Codex-native plugins. The Agent Runtime resolves both through the Session plugin contract. A
+Mod's Nodex contributions run on its own brokered MCP server and render through the MCP App
+host. See [ADR 0092](adr/0092-nodex-mods.md).
 
 The Main-owned Workspace Dependency Runtime exposes verified host document dependencies.
 Its Node Adapter validates the packaged distribution; it owns no Project content or user
@@ -492,7 +494,7 @@ entries own optional export fibers; Core's immutable export bindings retain
 version and access authority independently of Cut/Paste history. Export and
 native text enhancement never gate source LocalCommit admission.
 
-Local workspace file-name and text search use the verified Nodex ripgrep runtime and have no Agent dependency. Main owns renderer-scoped file search sessions and their authorization; local file-name indexing and ranking run in the file index worker on the Rust search kernel, which keeps one watched, bounded index per root for every session that searches it and ranks names the same way as the remote hosts’ native file search that remote fuzzy queries use. See [Files Scope](product-specs/command-palette-behavior.md#files-scope). Main owns the local skill inventory, contained file commands and watch leases. Native Agent directories and configuration remain authoritative, and watch and mutation events invalidate host-scoped Composer observations. See [Skills](product-specs/plugins-behavior.md#skills). Host-qualified assets use a scoped reader registered by the Codex runtime with the app protocol; protocol serving never guesses a local path for a remote host. See [Composer behavior](product-specs/codex-thread-transcript-behavior.md#composer-shell).
+Local workspace file-name and text search use the verified Nodex ripgrep runtime and have no Agent dependency. Main owns renderer-scoped file search sessions and their authorization; local file-name indexing and ranking run in the file index worker on the Rust search kernel, which keeps one watched, bounded index per root for every session that searches it and ranks names the same way as the remote hosts’ native file search that remote fuzzy queries use. See [Files Scope](product-specs/command-palette-behavior.md#files-scope). Main owns the local skill inventory, contained file commands and watch leases. Native Agent directories and configuration remain authoritative, and watch and mutation events invalidate host-scoped Composer observations. See [Skills](product-specs/mods-behavior.md#skills). Host-qualified assets use a scoped reader registered by the Codex runtime with the app protocol; protocol serving never guesses a local path for a remote host. See [Composer behavior](product-specs/codex-thread-transcript-behavior.md#composer-shell).
 
 Main's Workspace Text Search Module owns bounded file-content search on an Execution Host.
 Renderer request identities and IPC sender ownership delimit scoped search fibers; process adapters

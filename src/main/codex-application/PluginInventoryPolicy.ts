@@ -1,5 +1,6 @@
 import type { PluginInstalledResponse } from "@nodex/codex-app-server-protocol/v2/PluginInstalledResponse";
 import type { PluginSummary } from "@nodex/codex-app-server-protocol/v2/PluginSummary";
+import { MODS_MARKETPLACE, modNameFromId } from "../../shared/mods/registry";
 import type { PluginRow } from "../../shared/codex-plugin-management";
 import {
   isOfficialMarketplace,
@@ -20,17 +21,20 @@ export function createPluginInventoryPolicy(runtimeStateHome: string) {
   );
   const managed = (id: string, hostId: string) => hostId === "local" && managedIds.has(id);
   const visible = (id: string, hostId: string) =>
-    hostId !== "local" || !isForeignDesktopToolPlugin(id, runtimeStateHome);
+    hostId !== "local" ||
+    (modNameFromId(id) === null && !isForeignDesktopToolPlugin(id, runtimeStateHome));
   const project = <T extends PluginInstalledResponse>(response: T, hostId: string): T => ({
     ...response,
-    marketplaces: response.marketplaces.map((marketplace) => ({
-      ...marketplace,
-      plugins: marketplace.plugins
-        .filter((plugin) => visible(plugin.id, hostId))
-        .map((plugin) =>
-          managed(plugin.id, hostId) && plugin.installed ? { ...plugin, enabled: true } : plugin,
-        ),
-    })),
+    marketplaces: response.marketplaces
+      .filter(({ name }) => hostId !== "local" || name !== MODS_MARKETPLACE)
+      .map((marketplace) => ({
+        ...marketplace,
+        plugins: marketplace.plugins
+          .filter((plugin) => visible(plugin.id, hostId))
+          .map((plugin) =>
+            managed(plugin.id, hostId) && plugin.installed ? { ...plugin, enabled: true } : plugin,
+          ),
+      })),
   });
   const iconResolver =
     (

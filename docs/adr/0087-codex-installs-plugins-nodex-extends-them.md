@@ -1,6 +1,6 @@
 # ADR 0087: Codex installs plugins; Nodex extends them to every Agent
 
-- Status: Accepted
+- Status: Superseded by [ADR 0092](0092-nodex-mods.md)
 - Date: 2026-11-14
 - Owners: Nodex maintainers
 - Supersedes: [ADR 0086](0086-agent-plugins-delivery.md)

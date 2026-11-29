@@ -188,7 +188,7 @@ user authorization and a stable idempotency key for uncertain retries.
 `uninstall_plugin` resolves the current installed inventory by exact ID or name,
 returns candidates for ambiguous names, and verifies removal by reading the inventory
 again. Nodex-managed desktop plugins are protected. The tool shares its native removal
-owner with Customize and the composer; see [Plugins behavior](plugins-behavior.md).
+owner with Customize and the composer; see [Plugins behavior](mods-behavior.md).
 
 Each Nodex Profile installs its Browser, Chrome, and Computer Use peers in a separate
 marketplace namespace inside the selected native Codex home. These peers stay disabled in

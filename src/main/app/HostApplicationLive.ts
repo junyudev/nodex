@@ -1,3 +1,4 @@
+import { makeModRegistryNode } from "../platform/node/ModRegistryNode";
 import { loadMacBrowserPeer } from "../platform/electron/MacBrowserPeer";
 import { readDefaultBrowserIdentity } from "../platform/electron/SystemDefaultBrowser";
 import { HostShellEnvironment } from "../host-runtime/HostShellEnvironment";
@@ -14,6 +15,11 @@ import { WebContentsDestructionSubscriptions } from "../platform/electron/WebCon
 import { live as workspaceRuntimeLive } from "../../host/WorkspaceRuntimeLive";
 import { live as standaloneSkillsLive } from "../platform/node/StandaloneSkillsNode";
 import { PluginService, live as pluginServiceLive } from "../codex-application/PluginService";
+import { makeModRegistry, ModRegistry } from "../../host/mods/ModRegistry";
+import { MainApplicationError } from "./MainExit";
+import { live as modAuthoringLive } from "../mods/ModAuthoringLive";
+import type { ModAuthoring } from "../mods/ModAuthoring";
+import { codexComponentAvailability, readCodexComponent } from "../app-components/CodexComponent";
 import { PluginManager, live as pluginManagerLive } from "../codex-application/PluginManager";
 import { PluginCatalogSource } from "../../host/agent-plugins/PluginCatalogSource";
 import { makePluginCatalogCache } from "../../host/agent-plugins/PluginCatalogCache";
@@ -133,13 +139,41 @@ const plugins = Layer.unwrap(
   Effect.gen(function* () {
     const codex = yield* CodexPlatform;
     const config = yield* MainConfig;
+    const components = yield* AppComponents;
+    const codexAvailable = Effect.gen(function* () {
+      const component = yield* readCodexComponent(components);
+      const runtime = yield* codex.ordinaryPackageAfterStartupCheck;
+      return codexComponentAvailability(component, runtime).status === "available";
+    });
     return pluginManagerLive({
       homeDirectory: config.homeDirectory,
       runtimeStateHome: codex.runtimeStateHome,
-      profileHome: config.nodexHome,
+      codexAvailable,
+      codexAvailabilityChanges: components.changes.pipe(
+        Stream.mapEffect(() => codexAvailable),
+        Stream.changes,
+      ),
       // The effective account home links its plugin directory to the shared Codex home.
       codexHome: codex.accountHome.sharedHome,
     }).pipe(
+      Layer.provideMerge(
+        modAuthoringLive.pipe(
+          Layer.provideMerge(
+            Layer.effect(
+              ModRegistry,
+              makeModRegistry(
+                config.nodexHome,
+                makeModRegistryNode(config.environment, config.platform),
+              ).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new MainApplicationError({ phase: "startup", operation: "mods.open", cause }),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
       Layer.provide(
         standaloneSkillsLive({
           codexHome: codex.codexHome,
@@ -357,19 +391,13 @@ const workspaceRuntime = Layer.unwrap(
 ).pipe(Layer.provide(WebContentsDestructionSubscriptions.live));
 const attachments = codexAttachmentsLive.pipe(Layer.provideMerge(workspaceRuntime));
 
-/** Agent Sessions receive the plugins Codex has installed, refreshed when plugin state changes. */
+/** Agent Sessions receive installed Mods and Codex-native plugins. */
 const pluginCatalog = Layer.effect(
   PluginCatalogSource,
   Effect.gen(function* () {
     const manager = yield* PluginManager;
-    const codex = yield* CodexPlatform;
     return yield* makePluginCatalogCache({
-      load: (projectId) =>
-        codex.ordinaryPackageAfterStartupCheck.pipe(
-          Effect.flatMap((current) =>
-            current.status === "available" ? manager.loadCatalog(projectId) : Effect.succeed(null),
-          ),
-        ),
+      load: manager.loadCatalog,
       invalidations: manager.catalogInvalidations,
     });
   }),
@@ -380,6 +408,8 @@ export const live: Layer.Layer<
   | ElectronNet.ElectronNet
   | ChatGptDesktop
   | PluginManager
+  | ModRegistry
+  | ModAuthoring
   | PluginCatalogSource
   | SkillFileMutationLane
   | PluginService
@@ -404,7 +434,8 @@ export const live: Layer.Layer<
   | BrowserApplicationError
   | BrowserProfileRuntimeError
   | BrowserUseRuntimeError
-  | ExecutionHostRuntimeError,
+  | ExecutionHostRuntimeError
+  | MainApplicationError,
   | CodexGateway
   | CodexRequestScheduler
   | PluginNativeOperations
