@@ -404,6 +404,50 @@ describe("usage ledger", () => {
   );
 });
 
+describe("withdrawing access", () => {
+  const ledgerRows = Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ readonly n: number }>`
+      SELECT (SELECT count(*) FROM usage_ledger_files) + (SELECT count(*) FROM usage_ledger_requests)
+        + (SELECT count(*) FROM usage_ledger_messages) + (SELECT count(*) FROM usage_ledger_seen)
+        + (SELECT count(*) FROM usage_ledger_turns) + (SELECT count(*) FROM usage_ledger_meta) AS n
+    `;
+    return rows[0]?.n ?? -1;
+  });
+
+  it.live("stops a pass still reading, so nothing read after it is kept", () =>
+    withLedger(({ home, ledger, read, sources }) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(async () => {
+          for (let index = 0; index < 300; index += 1) {
+            await writeClaude(
+              home,
+              `${index}.jsonl`,
+              lines(claudeRequest(`${index}`, "2026-10-31T10:00:00.000Z")),
+            );
+          }
+        });
+        // Asking again starts over, and the next read starts the pass in the background.
+        yield* ledger.setAccess(false);
+        yield* ledger.setAccess(true);
+        let scan = (yield* read()).scan;
+        while (scan.state === "scanning" && scan.filesDone === 0) scan = (yield* read()).scan;
+        assert.equal(scan.state, "scanning");
+        assert.isBelow(scan.filesDone, scan.filesTotal);
+
+        yield* ledger.setAccess(false);
+        assert.equal(yield* ledgerRows, 0);
+        // oxlint-disable-next-line nodex/no-real-time-wait-in-tests -- proves no pass goes on writing; a stopped one has no event to await
+        yield* Effect.sleep("300 millis");
+        assert.equal(yield* ledgerRows, 0);
+        const after = yield* ledger.read({ timeZone: "UTC", origin: "all", sources });
+        assert.equal(after.access, "unset");
+        assert.equal(after.scan.state, "idle");
+      }),
+    ),
+  );
+});
+
 describe("recomputing during a scan", () => {
   it("waits at least a few seconds even when computing is cheap", () => {
     expect(mayRecompute(2_999, 10)).toBe(false);

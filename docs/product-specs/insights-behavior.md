@@ -13,8 +13,9 @@ Insights is a rail destination between Automations and Plugins, a command (`Go t
 a page route beside the Home sidebar.
 
 Reading Claude Code and Codex history needs one explicit grant per Profile. Before it, Insights reads
-no provider history and asks with `Read my agent history`. `Stop reading history` withdraws the grant
-and forgets everything read through it; asking again starts over.
+no provider history and asks with `Read my agent history`. `Stop reading history` withdraws the grant,
+stops a read still in progress and forgets everything read through it, so nothing that read goes on
+to find is kept; asking again starts over.
 
 ## What is counted
 

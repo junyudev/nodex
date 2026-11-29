@@ -4,9 +4,12 @@ import * as NodePath from "node:path";
 
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
-import * as Scope from "effect/Scope";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -76,6 +79,12 @@ interface KnownFile {
   readonly guard_hash: number;
   readonly state_json: string;
 }
+
+/** History access was withdrawn while a write was on its way. */
+class HistoryAccessWithdrawn extends Schema.TaggedError<HistoryAccessWithdrawn>()(
+  "HistoryAccessWithdrawn",
+  {},
+) {}
 
 const hashKey = (key: string) =>
   NodeCrypto.createHash("sha1").update(key).digest("base64url").slice(0, 16);
@@ -171,6 +180,9 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
     finishedAtMs: null,
   };
   const progress = yield* Ref.make(idle);
+  /** Withdrawing access owns the pass in flight, so starting one and withdrawing take turns. */
+  const accessLock = yield* Semaphore.make(1);
+  const scanFiber = yield* Ref.make<Fiber.Fiber<void> | undefined>(undefined);
   const revision = yield* Ref.make(0);
   const bump = Ref.update(revision, (value) => value + 1);
   const rates = yield* Ref.make<{
@@ -196,6 +208,15 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
   const readAccess = readMeta(HISTORY_ACCESS_KEY).pipe(
     Effect.map((value): InsightsHistoryAccess => (value === "granted" ? "granted" : "unset")),
   );
+  /** Whatever reaches the ledger commits only while access is still granted. */
+  const whileGranted = <A, E, R>(write: Effect.Effect<A, E, R>) =>
+    sql.withTransaction(
+      Effect.gen(function* () {
+        if ((yield* readAccess) !== "granted") return yield* new HistoryAccessWithdrawn();
+        return yield* write;
+      }),
+    );
+
   const readSources = readMeta(SOURCES_KEY).pipe(
     Effect.map((value): readonly InsightsUsageSource[] =>
       value === null ? [] : (JSON.parse(value) as readonly InsightsUsageSource[]),
@@ -290,7 +311,7 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
     result: TranscriptReadResult,
     origin: "nodex" | "external",
   ) {
-    yield* sql.withTransaction(
+    yield* whileGranted(
       Effect.gen(function* () {
         const key = candidate.key;
         if (!result.resumed) {
@@ -449,7 +470,7 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
         AND json_extract(t.payload_json, '$.completedAt') IS NOT NULL
     `;
     if (rows.length === 0) return;
-    yield* sql.withTransaction(
+    yield* whileGranted(
       Effect.forEach(
         rows,
         (row) => {
@@ -549,8 +570,11 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
         : [false, value];
     });
     if (!start) return;
-    yield* scanOnce.pipe(Effect.ignoreCause, Effect.forkIn(options.scope));
-  });
+    yield* Ref.set(
+      scanFiber,
+      yield* scanOnce.pipe(Effect.ignoreCause, Effect.forkIn(options.scope)),
+    );
+  }).pipe(accessLock.withPermit);
 
   const readUsage = Effect.fn("UsageLedger.readUsage")(function* (
     timeZone: string,
@@ -730,7 +754,9 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
   }) {
     const access = yield* readAccess;
     if (access === "granted") {
-      yield* writeMeta(SOURCES_KEY, JSON.stringify(input.sources));
+      yield* whileGranted(writeMeta(SOURCES_KEY, JSON.stringify(input.sources))).pipe(
+        Effect.catchTag("HistoryAccessWithdrawn", () => Effect.void),
+      );
       yield* ensureScan;
       yield* loadRates.pipe(Effect.ignoreCause, Effect.forkIn(options.scope));
     }
@@ -746,11 +772,13 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
     } satisfies InsightsUsageSnapshot;
   });
 
-  /** Withdrawing access forgets everything read through it. */
+  /** Withdrawing access stops the pass in flight, then forgets everything read through it. */
   const setAccess = Effect.fn("UsageLedger.setAccess")(function* (granted: boolean) {
     if (granted) {
       yield* writeMeta(HISTORY_ACCESS_KEY, "granted");
     } else {
+      const running = yield* Ref.getAndSet(scanFiber, undefined);
+      if (running !== undefined) yield* Fiber.interrupt(running);
       yield* sql.withTransaction(
         Effect.gen(function* () {
           yield* sql`DELETE FROM usage_ledger_seen`;
@@ -766,7 +794,7 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
     }
     yield* bump;
     return { access: granted ? ("granted" as const) : ("unset" as const) };
-  });
+  }, accessLock.withPermit);
 
   if (options.background !== false) {
     yield* ensureScan.pipe(
