@@ -165,16 +165,23 @@ it.effect("does not enable dictation when the default-host feature is disabled",
   }).pipe(Effect.scoped),
 );
 
-it.effect("coalesces refreshes and discards completion after account invalidation", () =>
+it.effect("coalesces refreshes and replaces invalidated account policy", () =>
   Effect.gen(function* () {
     let count = 0;
     const started = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
+    const freshStarted = yield* Deferred.make<void>();
+    const freshRelease = yield* Deferred.make<void>();
     const { policy, events } = yield* make(() =>
       Effect.gen(function* () {
         count += 1;
-        yield* Deferred.succeed(started, undefined);
-        yield* Deferred.await(release);
+        if (count === 1) {
+          yield* Deferred.succeed(started, undefined);
+          yield* Deferred.await(release);
+        } else {
+          yield* Deferred.succeed(freshStarted, undefined);
+          yield* Deferred.await(freshRelease);
+        }
         return response();
       }),
     );
@@ -191,11 +198,17 @@ it.effect("coalesces refreshes and discards completion after account invalidatio
         params: { authMode: "chatgpt", planType: "pro" },
       },
     });
-    yield* Effect.yieldNow;
+    yield* Deferred.await(freshStarted);
     yield* Deferred.succeed(release, undefined);
     assert.deepEqual(yield* Fiber.join(first), EMPTY_DICTATION_POLICY);
     assert.deepEqual(yield* Fiber.join(second), EMPTY_DICTATION_POLICY);
-    assert.strictEqual(count, 1);
+    assert.deepEqual(yield* policy.read, EMPTY_DICTATION_POLICY);
+    yield* Deferred.succeed(freshRelease, undefined);
+    yield* policy.changes.pipe(
+      Stream.filter((state) => state.streaming),
+      Stream.runHead,
+    );
+    assert.strictEqual(count, 2);
   }).pipe(Effect.scoped),
 );
 
