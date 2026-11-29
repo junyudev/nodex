@@ -1,1 +1,0 @@
-Desktop Tools and Document Tools download much faster where GitHub is slow, because Nodex now fetches them from its own download host at Cloudflare's edge. If that download is unavailable or interrupted, Nodex switches to GitHub and continues where it stopped, and both sources are verified against the same pinned checksum.

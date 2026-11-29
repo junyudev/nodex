@@ -1,1 +1,0 @@
-Sending a message no longer waits on a busy computer. Your message leaves the composer the moment you send it and appears in the chat right away; a follow-up you send while a reply is starting waits beside the composer and goes in order. When an Agent takes a moment to start, the reply says so, such as `Starting Claude Code…`, instead of leaving your message on Sending.
