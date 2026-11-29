@@ -62,21 +62,19 @@ test("allows the Sparkle signing key only in a direct protected environment job"
   ).toThrow("must not resolve protected environment secrets across a reusable workflow boundary");
 });
 
-test("resolves R2 secrets inside the called workflow's protected publication job", () => {
+test("resolves R2 secrets only in a direct protected publication job", () => {
   const filePath = path.resolve(".github/workflows/publish.yml");
   const env = { R2_ACCESS_KEY_ID: "${{ secrets.CLOUDFLARE_R2_RELEASES_ACCESS_KEY_ID }}" };
   const job = { environment: "release-r2-publish", steps: [{ env }] };
   expect(() =>
-    verifyDeclaredReferences(filePath, reusableWorkflow({ publish: job })),
+    verifyDeclaredReferences(filePath, {
+      on: { workflow_dispatch: {} },
+      jobs: { publish: job },
+    }),
   ).not.toThrow();
-  expect(() =>
-    verifyDeclaredReferences(
-      filePath,
-      reusableWorkflow({
-        publish: { ...job, environment: "landing-production" },
-      }),
-    ),
-  ).toThrow("must not resolve protected environment secrets");
+  expect(() => verifyDeclaredReferences(filePath, reusableWorkflow({ publish: job }))).toThrow(
+    "must not resolve protected environment secrets across a reusable workflow boundary",
+  );
   expect(() =>
     verifyDeclaredReferences(filePath, {
       on: {

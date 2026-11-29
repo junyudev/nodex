@@ -1,7 +1,7 @@
 import path from "node:path";
 import { expect, test } from "vite-plus/test";
 import { readWorkflow, requireRecord, workflowsDirectory } from "./github-workflow-files";
-import { verifyReleaseDistributionWorkflows } from "./verify-release-distribution-contracts";
+import { verifyReleaseDistributionWorkflows as verifyDistributions } from "./verify-release-distribution-contracts";
 
 const workflows = () =>
   new Map(
@@ -12,10 +12,14 @@ const workflows = () =>
       "release.yml",
       "nightly-release.yml",
       "release-rehearsal.yml",
-      "_promote-release.yml",
-      "_promote-nightly.yml",
       "nightly-retention.yml",
     ].map((file) => [file, structuredClone(readWorkflow(path.join(workflowsDirectory, file)))]),
+  );
+
+const verifyReleaseDistributionWorkflows = (files: ReturnType<typeof workflows>) =>
+  verifyDistributions(
+    files,
+    readWorkflow(path.resolve(workflowsDirectory, "../actions/publish-release-r2/action.yml")),
   );
 
 test("repository distributions require all native architectures before protected finalization and assembly", () => {
@@ -28,7 +32,6 @@ test.each([
   "windows-distribution",
   "mobile-distribution",
   "assemble",
-  "promote",
 ])("rejects the dispatch SHA as the Nightly %s source", (name) => {
   const files = workflows();
   const nightly = requireRecord(files.get("nightly-release.yml"), "Nightly");
@@ -209,10 +212,10 @@ test("rejects mobile builds outside their protected environment", () => {
 
 test("keeps public downloads ahead of Homebrew and serializes Nightly pruning with publication", () => {
   const files = workflows();
-  const stable = requireRecord(files.get("_promote-release.yml"), "Stable promotion");
+  const stable = requireRecord(files.get("release.yml"), "Stable release");
   const jobs = requireRecord(stable.jobs, "Stable promotion jobs");
   const homebrew = requireRecord(jobs.homebrew, "Homebrew");
-  files.set("_promote-release.yml", {
+  files.set("release.yml", {
     ...stable,
     jobs: { ...jobs, homebrew: { ...homebrew, needs: "publish" } },
   });

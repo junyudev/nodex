@@ -14,11 +14,8 @@ const MOBILE_WORKFLOW = "./.github/workflows/_mobile-distribution.yml";
 /** Only a stable release opens a build to the public TestFlight beta. */
 const TESTFLIGHT_CALLERS = new Set(["release.yml"]);
 const RELEASE_CALLERS = ["release.yml", "nightly-release.yml", "release-rehearsal.yml"];
-const R2_WORKFLOWS = [
-  "_promote-release.yml",
-  "_promote-nightly.yml",
-  "nightly-retention.yml",
-] as const;
+const R2_ACTION = "./.github/actions/publish-release-r2";
+const VERIFIED_SOURCE = "${{ needs.resolve.outputs.source_sha }}";
 const R2_COMMANDS = ["publish:r2", "publish:feeds", "verify:feeds"] as const;
 
 const names = (value: unknown): readonly string[] =>
@@ -33,7 +30,6 @@ const assertNeeds = (job: UnknownRecord, dependencies: readonly string[], label:
 };
 
 function verifyNightlySource(jobs: UnknownRecord): void {
-  const source = "${{ needs.resolve.outputs.source_sha }}";
   const resolve = requireRecord(jobs.resolve, "Nightly resolve");
   const outputs = requireRecord(resolve.outputs, "Nightly resolve outputs");
   if (outputs.source_sha !== "${{ steps.candidate.outputs.source_sha }}") {
@@ -51,11 +47,10 @@ function verifyNightlySource(jobs: UnknownRecord): void {
     "windows-distribution",
     "mobile-distribution",
     "assemble",
-    "promote",
   ]) {
     const job = requireRecord(jobs[name], `Nightly ${name}`);
     assertNeeds(job, ["resolve"], `Nightly ${name}`);
-    if (requireRecord(job.with, `Nightly ${name} inputs`).source_sha !== source) {
+    if (requireRecord(job.with, `Nightly ${name} inputs`).source_sha !== VERIFIED_SOURCE) {
       throw new Error(`Nightly ${name} must use the verified candidate source SHA.`);
     }
   }
@@ -64,6 +59,18 @@ function verifyNightlySource(jobs: UnknownRecord): void {
     ["certification"],
     "Nightly distribution",
   );
+
+  const publish = requireRecord(jobs.publish, "Nightly publication");
+  assertNeeds(publish, ["resolve", "tag"], "Nightly publication");
+  const download = jobSteps(publish).find(
+    (step) => typeof step.uses === "string" && step.uses.startsWith("actions/download-artifact@"),
+  );
+  if (
+    !isRecord(download?.with) ||
+    download.with.name !== `nodex-release-bundle-${VERIFIED_SOURCE}`
+  ) {
+    throw new Error("Nightly publication must use the verified candidate source SHA.");
+  }
 
   const finalizer = requireRecord(jobs["finalize-sparkle"], "Nightly finalizer");
   assertNeeds(finalizer, ["resolve"], "Nightly finalizer");
@@ -74,9 +81,9 @@ function verifyNightlySource(jobs: UnknownRecord): void {
   const finalize = steps.find((step) => step.uses === "./.github/actions/finalize-sparkle");
   if (
     checkouts.length === 0 ||
-    checkouts.some((step) => !isRecord(step.with) || step.with.ref !== source) ||
+    checkouts.some((step) => !isRecord(step.with) || step.with.ref !== VERIFIED_SOURCE) ||
     !isRecord(finalize?.with) ||
-    finalize.with.source_sha !== source
+    finalize.with.source_sha !== VERIFIED_SOURCE
   ) {
     throw new Error(
       "Nightly finalization must check out and use the verified candidate source SHA.",
@@ -84,9 +91,13 @@ function verifyNightlySource(jobs: UnknownRecord): void {
   }
 }
 
-function verifyR2Job(job: UnknownRecord, command: string, label: string): string {
-  const steps = Array.isArray(job.steps) ? job.steps.filter(isRecord) : [];
-  const step = steps.find((step) => typeof step.run === "string" && step.run.includes(command));
+const jobSteps = (job: UnknownRecord): UnknownRecord[] =>
+  Array.isArray(job.steps) ? job.steps.filter(isRecord) : [];
+
+function verifyRetentionCredentials(job: UnknownRecord, label: string): string {
+  const step = jobSteps(job).find(
+    (step) => typeof step.run === "string" && step.run.includes("vp run release:retain:nightlies"),
+  );
   const environment = step?.env;
   if (
     job.environment !== "release-r2-publish" ||
@@ -113,59 +124,82 @@ function verifyR2Queue(job: UnknownRecord, channel: string, label: string): void
   }
 }
 
-function verifyR2Distribution(workflows: ReadonlyMap<string, UnknownRecord>): void {
-  for (const [channel, filename, jobName, callerName] of [
-    ["stable", "_promote-release.yml", "r2", "release.yml"],
-    ["nightly", "_promote-nightly.yml", "feed", "nightly-release.yml"],
-  ] as const) {
-    const caller = requireRecord(workflows.get(callerName), callerName);
-    const promote = requireRecord(
-      requireRecord(caller.jobs, `${callerName} jobs`).promote,
-      `${callerName} promote`,
+function verifyR2Action(action: UnknownRecord): void {
+  const runs = requireRecord(action.runs, "R2 publication action runs");
+  const steps = jobSteps(runs);
+  const publication = steps.find(
+    (step) => typeof step.run === "string" && step.run.includes("vp run release:publish:r2"),
+  );
+  const environment = publication?.env;
+  if (
+    runs.using !== "composite" ||
+    !isRecord(environment) ||
+    environment.R2_ACCESS_KEY_ID !== "${{ inputs.access_key_id }}" ||
+    environment.R2_SECRET_ACCESS_KEY !== "${{ inputs.secret_access_key }}"
+  ) {
+    throw new Error("R2 publication must use credentials from its protected caller job.");
+  }
+
+  const commands = steps
+    .map((step) => step.run)
+    .filter((run): run is string => typeof run === "string")
+    .join("\n");
+  const positions = R2_COMMANDS.map((command) =>
+    commands.indexOf(`vp run release:${command} -- --bundle`),
+  );
+  if (
+    positions.some(
+      (position, index) => position < 0 || (index > 0 && position <= positions[index - 1]),
+    )
+  ) {
+    throw new Error(
+      "R2 publication must publish the bundle, publish its feeds, then verify public distribution.",
     );
-    if (promote.uses !== `./.github/workflows/${filename}`) {
-      throw new Error(`${callerName} must use the ${channel} promotion workflow.`);
-    }
-    const workflow = requireRecord(workflows.get(filename), filename);
-    const jobs = requireRecord(workflow.jobs, `${channel} promotion jobs`);
-    const job = requireRecord(jobs[jobName], `${channel} R2 publication`);
+  }
+}
+
+function verifyR2Distribution(
+  workflows: ReadonlyMap<string, UnknownRecord>,
+  action: UnknownRecord,
+): void {
+  verifyR2Action(action);
+
+  for (const [channel, filename] of [
+    ["stable", "release.yml"],
+    ["nightly", "nightly-release.yml"],
+  ] as const) {
+    const caller = requireRecord(workflows.get(filename), filename);
+    const jobs = requireRecord(caller.jobs, `${filename} jobs`);
     const label = `${channel} R2 publication`;
-    assertNeeds(job, ["publish"], label);
-    const publish = verifyR2Job(job, "vp run release:publish:r2", label);
-    if (!publish.includes("vp run release:publish:feeds")) {
-      throw new Error(`${label} must publish assets and feeds with the R2 credentials.`);
+    const job = requireRecord(jobs.r2, label);
+    assertNeeds(job, ["resolve", "publish"], label);
+    const publish = jobSteps(job).find((step) => step.uses === R2_ACTION);
+    const inputs = publish?.with;
+    if (
+      job.uses ||
+      job.environment !== "release-r2-publish" ||
+      !isRecord(inputs) ||
+      inputs.channel !== channel ||
+      inputs.source_sha !== VERIFIED_SOURCE ||
+      inputs.access_key_id !== "${{ secrets.CLOUDFLARE_R2_RELEASES_ACCESS_KEY_ID }}" ||
+      inputs.secret_access_key !== "${{ secrets.CLOUDFLARE_R2_RELEASES_SECRET_ACCESS_KEY }}"
+    ) {
+      throw new Error(
+        `${label} must resolve credentials in its direct protected release-r2-publish job.`,
+      );
     }
     verifyR2Queue(job, channel, label);
 
-    const commands = (Array.isArray(job.steps) ? job.steps.filter(isRecord) : [])
-      .map((step) => step.run)
-      .filter((run): run is string => typeof run === "string")
-      .join("\n");
-    const positions = R2_COMMANDS.map((command) =>
-      commands.indexOf(`vp run release:${command} -- --bundle`),
-    );
-    if (
-      positions.some(
-        (position, index) => position < 0 || (index > 0 && position <= positions[index - 1]),
-      )
-    ) {
-      throw new Error(
-        `${label} must publish the bundle, publish its feeds, then verify public distribution.`,
-      );
-    }
     if (channel === "stable") {
       assertNeeds(
         requireRecord(jobs.homebrew, "Homebrew publication"),
-        ["publish", jobName],
+        ["publish", "r2"],
         "Homebrew publication",
       );
-      const advance = requireRecord(
-        requireRecord(caller.jobs, "Stable jobs").advance,
-        "Stable advance",
-      );
-      const steps = Array.isArray(advance.steps) ? advance.steps.filter(isRecord) : [];
+      const advance = requireRecord(jobs.advance, "Stable advance");
+      assertNeeds(advance, ["homebrew", "skills"], "Stable advance");
       if (
-        !steps.some(
+        !jobSteps(advance).some(
           (step) =>
             typeof step.run === "string" &&
             step.run.includes("gh workflow run deploy-landing-site.yml"),
@@ -181,7 +215,7 @@ function verifyR2Distribution(workflows: ReadonlyMap<string, UnknownRecord>): vo
   for (const job of Object.values(rehearsalJobs).filter(isRecord)) {
     if (
       job.environment === "release-r2-publish" ||
-      R2_WORKFLOWS.some((name) => job.uses === `./.github/workflows/${name}`)
+      jobSteps(job).some((step) => step.uses === R2_ACTION)
     ) {
       throw new Error("Distribution Rehearsal must remain free of public distribution.");
     }
@@ -192,7 +226,7 @@ function verifyR2Distribution(workflows: ReadonlyMap<string, UnknownRecord>): vo
   for (const name of ["plan", "apply"]) {
     const label = `Nightly Retention ${name}`;
     const job = requireRecord(jobs[name], label);
-    const command = verifyR2Job(job, "vp run release:retain:nightlies", label);
+    const command = verifyRetentionCredentials(job, label);
     if (name === "plan") {
       if (!command.includes("--destructive false")) throw new Error(`${label} must be a dry run.`);
       continue;
@@ -214,8 +248,9 @@ function verifyR2Distribution(workflows: ReadonlyMap<string, UnknownRecord>): vo
 /** Architecture completeness and the protected signing boundary are release admission contracts. */
 export function verifyReleaseDistributionWorkflows(
   workflows: ReadonlyMap<string, UnknownRecord>,
+  r2Action: UnknownRecord,
 ): void {
-  verifyR2Distribution(workflows);
+  verifyR2Distribution(workflows, r2Action);
   const windows = requireRecord(
     workflows.get("_windows-distribution.yml"),
     "Windows implementation",
@@ -317,7 +352,7 @@ export function verifyReleaseDistributionWorkflows(
       const job = requireRecord(testflight, `${filename} TestFlight`);
       if (job.uses || job.environment !== "testflight" || job["runs-on"] !== "macos-26")
         throw new Error(`${filename} TestFlight must stay in a direct protected macOS job.`);
-      assertNeeds(job, ["promote"], filename);
+      assertNeeds(job, ["homebrew", "skills"], filename);
     } else if (testflight !== undefined) {
       throw new Error(`${filename} must not publish to TestFlight; only stable releases do.`);
     }
@@ -356,10 +391,11 @@ export function verifyRepositoryReleaseDistribution(): void {
     "_mobile-distribution.yml",
     "windows.yml",
     ...RELEASE_CALLERS,
-    ...R2_WORKFLOWS,
+    "nightly-retention.yml",
   ];
   verifyReleaseDistributionWorkflows(
     new Map(files.map((file) => [file, readWorkflow(path.join(workflowsDirectory, file))])),
+    readWorkflow(path.resolve(workflowsDirectory, "../actions/publish-release-r2/action.yml")),
   );
   process.stdout.write(
     "Verified complete native and mobile distributions, protected finalizers and R2 publication.\n",
