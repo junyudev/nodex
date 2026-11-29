@@ -37,9 +37,18 @@ import {
   ThreadComposer,
   __composerAddContextTestUtils,
 } from "./local-conversation-thread-composer";
-import { TestComposerScopePath } from "@/test/maitai-scope-harness";
+import { TestComposerScopePath, TestThreadRouteScopePath } from "@/test/maitai-scope-harness";
 import type { CodexAppModelContextAttachment } from "../../../../../shared/codex-untrusted-app-input";
-import { useComposerPromptDraft } from "./composer-draft-state";
+import { buildComposerShellFixture } from "@/test/composer-shell-fixture";
+import { LocalConversationComposerShell } from "./local-conversation-composer-shell";
+import { useComposerDraft } from "./composer-draft-state";
+import { useThreadTextSelectionDraft } from "../../thread-text-selection-draft";
+import { registerUserAttachmentImagePreviewOpener } from "@/lib/content-image";
+import { spaceStorageKey } from "@/lib/renderer-space";
+import {
+  COMPOSER_DRAFTS_STORAGE_KEY,
+  decodeComposerDraftMap,
+} from "../../../../../shared/saved-composer-draft";
 import {
   ComposerAppModelContextProvider,
   useComposerAppModelContextRecipient,
@@ -400,6 +409,192 @@ async function renderComposer(
   return view;
 }
 
+function persistedThreadDraft() {
+  const drafts = decodeComposerDraftMap(
+    persistedAtomState.get(spaceStorageKey(COMPOSER_DRAFTS_STORAGE_KEY)),
+  );
+  return drafts["local:thread_1"];
+}
+
+test("a restarted Composer keeps a pasted image and an open annotation, and previews before editing", async () => {
+  resetStorage();
+  installAsyncRequestAnimationFrame();
+  document.documentElement.dataset.codexWindowType = "electron";
+  const filename = "toolbar.png";
+  const managedSource = `nodex://assets/${filename}`;
+  installComposerWindowApi(async (channel) =>
+    channel === "asset:image:save" ? { source: managedSource } : undefined,
+  );
+
+  type Selection = ReturnType<typeof useThreadTextSelectionDraft>;
+  let selection: Selection | null = null;
+  function TranscriptProbe() {
+    const controller = useThreadTextSelectionDraft("local", "thread_1");
+    useLayoutEffect(() => {
+      selection = controller;
+    }, [controller]);
+    return null;
+  }
+  const currentSelection = () => {
+    if (!selection) throw new Error("Expected transcript selection owner");
+    return selection;
+  };
+  const requestShell = buildComposerShellFixture("option-picker-lane").composerShell;
+  const tree = (intent: ThreadFooterModel["composerIntent"], requestActive = false) => (
+    <AppProviders>
+      <TestThreadRouteScopePath>
+        <TranscriptProbe />
+        <LocalConversationComposerShell
+          model={buildModel({
+            composerIntent: intent,
+            ...(requestActive ? { composerShell: requestShell } : {}),
+          })}
+          actions={buildActions()}
+        />
+        <NodexModalHost />
+      </TestThreadRouteScopePath>
+    </AppProviders>
+  );
+
+  const prompt = "Why is this cut off?";
+  const file = { label: "notes.md", path: "/work/notes.md", fsPath: "/work/notes.md" };
+  const first = render(
+    tree({
+      prompt,
+      focusNonce: 447,
+      promptInput: { text: prompt, fileAttachments: [file] },
+    }),
+  );
+  await settleComposerFrame();
+  const editor = first.container.querySelector<HTMLElement>('[data-codex-composer="true"]');
+  if (!editor) throw new Error("Expected Composer editor");
+  const image = new File(["image"], filename, { type: "image/png" });
+  Object.defineProperty(image, "arrayBuffer", {
+    configurable: true,
+    value: async () => new TextEncoder().encode("image").buffer,
+  });
+  const annotation = {
+    id: "selection",
+    text: "The selected reply",
+    source: {
+      threadId: "thread_1",
+      messageId: "assistant_1",
+      startOffset: 0,
+      endOffset: 18,
+      rangeText: "The selected reply",
+    },
+  };
+  await act(async () => {
+    fireEvent.paste(editor, {
+      clipboardData: {
+        files: [image],
+        items: [{ kind: "file", type: image.type, getAsFile: () => image }],
+        getData: () => "",
+      },
+    });
+  });
+  await waitFor(() => expect(persistedThreadDraft()?.images[0]?.managedSource).toBe(managedSource));
+  // A request replaces the prompt editor, while the transcript still accepts annotations.
+  await act(async () => {
+    first.rerender(tree(null, true));
+  });
+  expect(editor.isConnected).toBe(false);
+  await act(async () => {
+    currentSelection().addAnnotation(annotation);
+    currentSelection().updateAnnotation(annotation.id, "   Which toolbar?   ");
+  });
+  await waitFor(() =>
+    expect(persistedThreadDraft()?.textSelections.responseTextAnnotations[0]?.annotation).toBe(
+      "Which toolbar?",
+    ),
+  );
+  expect(currentSelection().draft.activeAnnotationId).toBe(annotation.id);
+  first.unmount();
+  clearPersistedAtomStoreForTests();
+
+  const openEditor = vi.fn(async () => true);
+  const unregister = registerUserAttachmentImagePreviewOpener(openEditor);
+  const reopened = render(tree(null));
+  try {
+    const thumbnail = await reopened.findByRole("button", { name: filename });
+    expect(readComposerText(reopened)).toBe(prompt);
+    expect(reopened.getByText(file.label)).toBeTruthy();
+    expect(currentSelection().readSnapshot()).toEqual({
+      activeAnnotationId: null,
+      annotationMode: "create",
+      annotationDraft: "",
+      responseTextAnnotations: [{ ...annotation, annotation: "Which toolbar?" }],
+      selectedTextAttachments: [],
+    });
+    await act(async () => {
+      fireEvent.click(thumbnail);
+    });
+    const preview = await reopened.findByRole("dialog", { name: "Image preview" });
+    expect(within(preview).getByRole("img", { name: filename })).toBeTruthy();
+    expect(openEditor).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.click(within(preview).getByRole("button", { name: "Edit image" }));
+    });
+    await waitFor(() =>
+      expect(reopened.queryByRole("dialog", { name: "Image preview" })).toBeNull(),
+    );
+    expect(openEditor).toHaveBeenCalledWith(
+      expect.objectContaining({
+        managedSource,
+        openInEditor: true,
+      }),
+    );
+  } finally {
+    reopened.unmount();
+    unregister();
+  }
+});
+
+test("an open Composer does not replace another window's edit when it changes a different part", async () => {
+  resetStorage();
+  const file = { label: "notes.md", path: "/work/notes.md", fsPath: "/work/notes.md" };
+  const annotation = {
+    id: "annotation",
+    text: "Selected response",
+    annotation: "Original comment",
+    source: {
+      threadId: "thread_1",
+      messageId: "assistant_1",
+      startOffset: 0,
+      endOffset: 17,
+      rangeText: "Selected response",
+    },
+  };
+  const first = await renderComposer({
+    composerIntent: {
+      prompt: "",
+      focusNonce: 451,
+      promptInput: { text: "", fileAttachments: [file], responseTextAnnotations: [annotation] },
+    },
+  });
+  const removeFile = within(first.container).getByRole("button", { name: /^notes\.md/ });
+  const changed = { ...annotation, annotation: "Edited in another window" };
+  const second = await renderComposer({
+    composerIntent: {
+      prompt: "",
+      focusNonce: 452,
+      promptInput: { text: "", fileAttachments: [file], responseTextAnnotations: [changed] },
+    },
+  });
+  try {
+    expect(persistedThreadDraft()?.textSelections.responseTextAnnotations).toEqual([changed]);
+    await act(async () => {
+      fireEvent.click(removeFile);
+    });
+    expect(persistedThreadDraft()?.files).toEqual([]);
+    expect(persistedThreadDraft()?.textSelections.responseTextAnnotations).toEqual([changed]);
+  } finally {
+    second.unmount();
+    first.unmount();
+  }
+});
+
 test("keeps an off Nodex model visible in its own Composer and offers another choice", async () => {
   resetStorage();
   const model = catalogModel("gpt-6-luna", "GPT-6 Luna");
@@ -546,11 +741,11 @@ test("hidden app context alone cannot send a blank prompt but accompanies actual
       hostId: "local",
       threadId: "thread_1",
     });
-    const draft = useComposerPromptDraft("thread_1");
+    const { setPrompt } = useComposerDraft("thread_1");
     useLayoutEffect(() => {
       readRecipient = current;
-      writePrompt = draft.setPrompt;
-    }, [current, draft.setPrompt]);
+      writePrompt = setPrompt;
+    }, [current, setPrompt]);
     return null;
   }
   const currentRecipient = () => {
@@ -2296,15 +2491,22 @@ test("selected text can send without prose and remains intact after a rejected s
     { onSendPrompt: send },
   );
   await view.findByRole("button", { name: "1 annotation" });
+  await waitFor(() =>
+    expect(persistedThreadDraft()?.textSelections.responseTextAnnotations).toEqual([annotation]),
+  );
   await submitCurrentComposerDraft(view);
   await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
   expect(send.mock.calls[0]?.[1]?.promptInput?.responseTextAnnotations).toEqual([annotation]);
   expect(readComposerText(view)).toBe("");
   await view.findByRole("button", { name: "1 annotation" });
+  await waitFor(() =>
+    expect(persistedThreadDraft()?.textSelections.responseTextAnnotations).toEqual([annotation]),
+  );
   await submitCurrentComposerDraft(view);
   await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
   expect(send.mock.calls[1]?.[1]?.promptInput?.responseTextAnnotations).toEqual([annotation]);
   await waitFor(() => expect(view.queryByRole("button", { name: "1 annotation" })).toBeNull());
+  await waitFor(() => expect(persistedThreadDraft()).toBeUndefined());
 });
 
 test("chat intent delivery survives first-thread attachment and preserves append and replace behavior", async () => {

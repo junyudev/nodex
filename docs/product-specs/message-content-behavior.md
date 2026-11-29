@@ -67,6 +67,27 @@ exact Nodex Markdown, including escapes and directives needed to preserve the
 Blocks. Copy uses portable Markdown. A Page sent to an Agent uses exact text
 with image placeholders and typed image and Agent-config sidecars.
 
+### Unsent drafts
+
+A chat's unsent draft is one record that comes back whole after switching chats,
+reloading, or quitting and reopening Nodex: its text, the transcript text added
+to it with its comments, its code-review comments, its images and files, and
+Goal mode. Words are kept as written; images and files are kept by where they
+are already saved, never by their bytes, and come back shown and sent from
+there. A comment still being written beside the transcript is kept as written,
+and its editor stays closed when the draft comes back. Every part shares one
+draft identity, which survives the first message attaching the chat's
+conversation. Sending removes the draft; a send that fails keeps it.
+
+What belongs to a live surface keeps that surface's lifetime instead: Browser
+notes stay with their Browser tab, Page references with the Page shown beside
+the chat, app context with its app, captured app windows and pasted-text
+attachments with the window, and anything still uploading or being captured
+with the window that started it.
+
+When two windows show the same chat, each saves only the parts its person
+changed there, so a quiet window never overwrites the other's newer edit.
+
 ## Projections
 
 One written message has exactly two projections.

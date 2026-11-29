@@ -1,4 +1,5 @@
 import { migrateAcpComposerChoices } from "../../shared/agent-runtime-composer-choice-migration";
+import { migrateComposerDrafts } from "../../shared/composer-draft-migration";
 import { syncDirectory } from "../platform/node/filesystem-durability";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, open, rename, rm } from "node:fs/promises";
@@ -78,7 +79,7 @@ export class PersistedAtomStore {
   readState(): PersistedAtomState {
     if (!this.#stateCache) {
       const stored = readPersistedAtomsFile(this.#atomsPath);
-      this.#stateCache = migrateAcpComposerChoices(stored);
+      this.#stateCache = migrateComposerDrafts(migrateAcpComposerChoices(stored));
       if (this.#stateCache !== stored) {
         this.#revision += 1;
         this.#scheduleWrite();

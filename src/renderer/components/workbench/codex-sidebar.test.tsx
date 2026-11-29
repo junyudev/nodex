@@ -9,10 +9,11 @@ import { renderWithAppMaitai as render, TestMaitaiRoot } from "@/test/app-maitai
 import { render as renderWithoutRoot } from "@testing-library/react";
 import { createMaitaiStore, getConcretePersistedAtom } from "@/lib/maitai";
 import {
-  buildComposerPromptAliases,
-  composerPromptDraftsAtom,
-  updateComposerPromptDrafts,
+  buildComposerDraftAliases,
+  composerDraftsAtom,
+  writeComposerDraft,
 } from "@/features/local-conversation/view/composer/composer-draft-state";
+import { EMPTY_COMPOSER_DRAFT } from "../../../shared/saved-composer-draft";
 import type { CodexSidebarThreadItem } from "@/lib/types";
 import { chatSnoozePresetTime } from "@/lib/chat-snooze";
 import { CodexSidebarSection, CodexSidebarThreadRow } from "./codex-sidebar";
@@ -156,14 +157,11 @@ describe("codex sidebar thread hover card", () => {
     // The person starts a reply in this chat's Composer and leaves it unsent.
     const writeDraft = (prompt: string) =>
       act(async () => {
-        await store.jotaiStore.set(
-          getConcretePersistedAtom(store, composerPromptDraftsAtom),
-          (drafts) =>
-            updateComposerPromptDrafts(
-              drafts,
-              buildComposerPromptAliases("composer", null, "session-test"),
-              prompt,
-            ),
+        await store.jotaiStore.set(getConcretePersistedAtom(store, composerDraftsAtom), (drafts) =>
+          writeComposerDraft(drafts, buildComposerDraftAliases("composer", null, "session-test"), {
+            ...EMPTY_COMPOSER_DRAFT,
+            prompt,
+          }),
         );
       });
     await writeDraft("Half a reply\nmore");

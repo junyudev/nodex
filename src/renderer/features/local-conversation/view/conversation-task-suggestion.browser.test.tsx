@@ -13,9 +13,9 @@ import {
 } from "@/lib/persisted-atom-store";
 import { LocalConversationComposerShell } from "./composer/local-conversation-composer-shell";
 import {
-  COMPOSER_PROMPT_DRAFTS_STORAGE_KEY,
-  deserializeComposerPromptDraft,
-} from "./composer/composer-draft-state";
+  COMPOSER_DRAFTS_STORAGE_KEY,
+  decodeComposerDraftMap,
+} from "../../../../shared/saved-composer-draft";
 import { LocalConversationTestQueryProvider } from "./local-conversation-test-query.test-fixtures";
 import type { ThreadStageActions } from "../thread-stage-types";
 import type { CodexComposerIntent } from "../../../../shared/types";
@@ -154,13 +154,8 @@ describe("task suggestion Composer handoff", () => {
       ).toEqual([]);
       await waitFor(async () => {
         const { values } = await getPersistedAtomTransport().readSnapshot();
-        const draft = values[COMPOSER_PROMPT_DRAFTS_STORAGE_KEY];
-        if (!draft || typeof draft !== "object") throw new Error("Missing persistent draft");
-        expect(
-          Object.values(draft).flatMap((value) =>
-            typeof value === "string" ? [deserializeComposerPromptDraft(value).text] : [],
-          ),
-        ).toContain("Raw **prompt**");
+        const drafts = decodeComposerDraftMap(values[COMPOSER_DRAFTS_STORAGE_KEY]);
+        expect(Object.values(drafts).map((draft) => draft.prompt)).toContain("Raw **prompt**");
       });
       const other = view.getByRole("button", { name: "Other action" });
       await act(async () => {
@@ -180,7 +175,7 @@ describe("task suggestion Composer handoff", () => {
       expect(handoffs[1]?.prompt).toBe("");
       await waitFor(async () => {
         const { values } = await getPersistedAtomTransport().readSnapshot();
-        expect(values[COMPOSER_PROMPT_DRAFTS_STORAGE_KEY]).toEqual({});
+        expect(values[COMPOSER_DRAFTS_STORAGE_KEY]).toEqual({});
       });
       expect(send).not.toHaveBeenCalled();
     } finally {

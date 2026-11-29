@@ -5,6 +5,10 @@ import { join } from "path";
 import { tmpdir } from "os";
 import { PersistedAtomStore } from "./persisted-atoms";
 import {
+  COMPOSER_DRAFTS_STORAGE_KEY,
+  EMPTY_COMPOSER_DRAFT,
+} from "../../shared/saved-composer-draft";
+import {
   AGENT_RUNTIME_COMPOSER_CHOICES_STORAGE_KEY,
   AGENT_RUNTIME_MODEL_OPTIONS_STORAGE_KEY,
   AGENT_RUNTIME_NEW_CHAT_CHOICE_STORAGE_KEY,
@@ -84,6 +88,79 @@ describe("persisted atom local store", () => {
           expected[AGENT_RUNTIME_COMPOSER_CHOICES_STORAGE_KEY].draft,
         ).selection,
       ).toEqual(migratedSelection);
+      await store.whenDurable(snapshot.revision);
+      expect(readFile(atomsPath)).toEqual(expected);
+      expect(new PersistedAtomStore(atomsPath).readSnapshot()).toEqual({
+        revision: 0,
+        values: expected,
+      });
+    });
+  });
+
+  test("folds legacy Composer prompt and image maps by scope without replacing v2 aliases", async () => {
+    await withTempStore(async (store, atomsPath) => {
+      const promptKey = "composer-prompt-drafts-v1";
+      const imageKey = "composer-image-drafts-v1";
+      const image = {
+        id: "image",
+        filename: "chart.png",
+        mimeType: "image/png",
+        hostId: "remote",
+        managedSource: null,
+        localPath: "C:\\drafts\\chart.png",
+      };
+      const prompt = "Read this [@file](/work/file.md)";
+      const teamKey = (key: string) =>
+        spaceStorageKeyFor({ spaceId: "team", memberId: "member" }, key);
+      const otherKey = (key: string) =>
+        spaceStorageKeyFor({ spaceId: "team", memberId: null }, key);
+      const newer = { ...EMPTY_COMPOSER_DRAFT, goalMode: true };
+      const unrelated = { setting: "unchanged" };
+      writeFileSync(
+        atomsPath,
+        JSON.stringify({
+          [promptKey]: {
+            shared: JSON.stringify({ version: 1, text: prompt, links: [], mentions: [] }),
+            plain: "{plain text",
+            existing: "obsolete",
+            invalid: 42,
+          },
+          [imageKey]: {
+            shared: [image, { ...image, localPath: "relative.png" }],
+            imagesOnly: [image],
+            invalid: [null],
+          },
+          [COMPOSER_DRAFTS_STORAGE_KEY]: { existing: newer },
+          [teamKey(promptKey)]: { shared: "Team draft" },
+          [teamKey(imageKey)]: { shared: [image] },
+          [otherKey(imageKey)]: { shared: [image] },
+          unrelated,
+        }),
+      );
+      const expected = {
+        [COMPOSER_DRAFTS_STORAGE_KEY]: {
+          shared: { ...EMPTY_COMPOSER_DRAFT, prompt, images: [image] },
+          plain: {
+            ...EMPTY_COMPOSER_DRAFT,
+            prompt: "{plain text",
+          },
+          imagesOnly: { ...EMPTY_COMPOSER_DRAFT, images: [image] },
+          existing: newer,
+        },
+        [teamKey(COMPOSER_DRAFTS_STORAGE_KEY)]: {
+          shared: {
+            ...EMPTY_COMPOSER_DRAFT,
+            prompt: "Team draft",
+            images: [image],
+          },
+        },
+        [otherKey(COMPOSER_DRAFTS_STORAGE_KEY)]: {
+          shared: { ...EMPTY_COMPOSER_DRAFT, images: [image] },
+        },
+        unrelated,
+      };
+      const snapshot = store.readSnapshot();
+      expect(snapshot.values).toEqual(expected);
       await store.whenDurable(snapshot.revision);
       expect(readFile(atomsPath)).toEqual(expected);
       expect(new PersistedAtomStore(atomsPath).readSnapshot()).toEqual({
