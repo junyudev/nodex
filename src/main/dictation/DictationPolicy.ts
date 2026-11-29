@@ -368,12 +368,14 @@ export const makeDictationPolicy = Effect.gen(function* () {
         ? event.hostId === gateway.localHostId && event.value.method === "account/updated"
         : event.value.hostId === gateway.localHostId && event.value.kind !== "ready",
     ),
-    Stream.runForEach(() =>
+    Stream.runForEach((event) =>
       Effect.gen(function* () {
         yield* Ref.update(generation, (value) => value + 1);
         yield* Ref.set(inFlight, null);
         yield* closeActive;
         yield* publish(EMPTY_DICTATION_POLICY);
+        // Account switches can keep the same email and plan in the account meter.
+        if (event.kind === "notification") yield* Queue.offer(mutationRefreshes, undefined);
       }),
     ),
     Effect.forkScoped({ startImmediately: true }),

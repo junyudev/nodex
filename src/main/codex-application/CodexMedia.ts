@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -575,7 +576,10 @@ export const live: Layer.Layer<
       Effect.forkScoped({ startImmediately: true }),
     );
     yield* refreshAuth;
+    // Usage and quota snapshots are refreshed on a clock even when auth inputs are stable.
     yield* SubscriptionRef.changes(account.snapshot).pipe(
+      Stream.map(({ account, requiresOpenAiAuth }) => ({ account, requiresOpenAiAuth })),
+      Stream.changesWith(isDeepStrictEqual),
       Stream.runForEach(() => refreshAuth),
       Effect.forkScoped({ startImmediately: true }),
     );
