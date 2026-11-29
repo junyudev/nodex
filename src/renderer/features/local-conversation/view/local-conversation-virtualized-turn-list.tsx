@@ -2222,6 +2222,8 @@ function LocalConversationVirtualizedTurnListCore({
       }
       activePendingTargetRef.current?.complete();
       activePendingTargetRef.current = null;
+      const scrollElement = getScrollElement() ?? lastScrollElementRef.current;
+      lastScrollElementRef.current = null;
       const state = buildVirtualizedTurnListRestoreState({
         measuredHeightsByKey: measuredHeightsRef.current,
         renderedRange: virtualViewportStateRef.current.renderedRange,
@@ -2240,7 +2242,6 @@ function LocalConversationVirtualizedTurnListCore({
         anchorRow.entry.itemType === "transcriptSegment"
           ? anchorRow.entry.segmentIds
           : undefined;
-      const scrollElement = getScrollElement() ?? lastScrollElementRef.current;
       const residentItemIds = new Set(
         rowsRef.current.flatMap((row) =>
           row.kind === "content" &&

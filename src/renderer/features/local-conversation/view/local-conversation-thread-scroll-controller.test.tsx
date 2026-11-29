@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { act } from "@testing-library/react";
-import { useCallback, useEffect, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, type ReactNode } from "react";
 import { installAsyncRequestAnimationFrame } from "../../../test/browser-globals";
 import { render, settleAsyncRender } from "../../../test/dom";
 import {
@@ -647,6 +647,34 @@ describe("LocalConversationThreadScrollLayout", () => {
     await fixture.compensateAndSettle();
     expect(fixture.findScrolls).toHaveLength(1);
     expect(fixture.controller.getScrollElement()).toBeNull();
+  });
+
+  test("stops publishing native scroll events as soon as the viewport retires", async () => {
+    let onRetire = () => {};
+    function ViewportChild() {
+      useLayoutEffect(() => () => onRetire(), []);
+      return null;
+    }
+    const fixture = await renderNativeFindController(<ViewportChild />);
+    const notifications: number[] = [];
+    const unsubscribe = fixture.controller.addScrollListener((distance) => {
+      notifications.push(distance);
+    });
+    const dispatchScroll = () => fixture.viewport.dispatchEvent(new Event("scroll"));
+
+    try {
+      await act(async () => {
+        dispatchScroll();
+        await Promise.resolve();
+      });
+      expect(notifications).toHaveLength(2);
+      onRetire = dispatchScroll;
+      await fixture.dispose();
+      expect(notifications).toHaveLength(2);
+    } finally {
+      unsubscribe();
+      await fixture.dispose();
+    }
   });
 });
 
