@@ -283,7 +283,6 @@ export function getCodexThemeVariantStyle(
     "--foreground-secondary": "var(--app-color-text-foreground-secondary)",
     "--foreground-tertiary": "var(--app-color-text-foreground-tertiary)",
     "--codex-base-accent": prepared.theme.accent,
-    "--codex-base-contrast": String(prepared.theme.contrast),
     "--codex-base-ink": prepared.theme.ink,
     "--codex-base-surface": prepared.theme.surface,
     "--app-color-background-accent": derived.accentBackground,
@@ -583,18 +582,38 @@ function relativeLuminance(color: Rgb): number {
 
 const APP_THEME_STYLE_SELECTOR = "style[data-codex-app-themes]";
 
+/**
+ * Folds the light and dark palettes into one declaration per role. A role that differs by
+ * appearance becomes one light-dark() color, so it keeps both values through every alias that
+ * references it and paints in the color-scheme of the element that uses it: a [data-theme] scope
+ * reads its own appearance wherever the alias was declared. Values that differ must be colors.
+ */
+export function mergeCodexAppearancePalettes(
+  palettes: Readonly<Record<ThemeVariant, Readonly<Record<string, string>>>>,
+): Record<string, string> {
+  const merged: Record<string, string> = {};
+  for (const [name, light] of Object.entries(palettes.light)) {
+    const dark = palettes.dark[name];
+    if (dark === undefined) throw new Error(`Theme role ${name} has no dark value`);
+    merged[name] = light === dark ? light : `light-dark(${light}, ${dark})`;
+  }
+  const missing = Object.keys(palettes.dark).filter((name) => !(name in merged));
+  if (missing.length > 0) throw new Error(`Theme roles ${missing.join(", ")} have no light value`);
+  return merged;
+}
+
+/**
+ * The application palette for the document root and every nested appearance scope. Declaring it at
+ * each [data-theme] element keeps the runtime palette above the stylesheet's static fallbacks there.
+ */
 export function renderCodexAppThemes(
   palettes: Readonly<Record<ThemeVariant, Readonly<Record<string, string>>>>,
 ): string {
   const scope = ':where(:root:not([data-codex-window-type="extension"]))';
-  const rules = (["light", "dark"] as const).map((variant) => {
-    const selector = `[data-theme="${variant}"]`;
-    const declarations = Object.entries(palettes[variant])
-      .map(([name, value]) => `${name}:${value};`)
-      .join("\n");
-    return `${scope}${selector}, ${scope} ${selector} {${declarations}}`;
-  });
-  return `@layer theme {${rules.join("\n")}}`;
+  const declarations = Object.entries(mergeCodexAppearancePalettes(palettes))
+    .map(([name, value]) => `${name}:${value};`)
+    .join("\n");
+  return `@layer theme {${scope}[data-theme], ${scope} [data-theme] {${declarations}}}`;
 }
 
 export function applyCodexDocumentTheme(

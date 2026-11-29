@@ -547,9 +547,15 @@ generated theme artifact.
 
 The resolved default palette is owned by
 `src/renderer/lib/codex-theme-variant.ts`, which supplies the startup shell and
-writes both runtime palettes with independent accents into one document
-stylesheet before React mounts and whenever appearance preferences change.
-Each `data-theme` scope sets its CSS color scheme and receives its matching palette, including nested regions.
+writes the runtime palette, with independent light and dark accents, into one
+document stylesheet before React mounts and whenever appearance preferences
+change. A role that differs by appearance is one `light-dark()` color, and each
+`data-theme` scope sets its CSS color scheme, so a nested scope such as a
+tooltip's dark content paints every alias in its own appearance, even an alias
+declared only at the root. Write a product color that differs by appearance the
+same way, as one `light-dark()` declaration rather than a root value with a
+`.dark` override, which a nested scope would not see. Read a role through what it
+paints, such as a probe's computed `color`, rather than its custom-property string.
 That stylesheet sits in the `theme` cascade layer, so product CSS must not
 redeclare a property the palette publishes; an unlayered alias would silently
 replace the runtime value. Static palette fallbacks do not determine the

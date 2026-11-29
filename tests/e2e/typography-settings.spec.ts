@@ -387,9 +387,14 @@ test("persists typography across real conversation, Page, settings and Electron 
       await expect(menu).toHaveCount(0);
     }
     const activeBefore = await page.evaluate(() => ({
-      accent: getComputedStyle(document.documentElement)
-        .getPropertyValue("--codex-base-accent")
-        .trim(),
+      // The accent role holds both appearances; the active one is what it paints.
+      accent: (() => {
+        const probe = document.body.appendChild(document.createElement("span"));
+        probe.style.color = "var(--codex-base-accent)";
+        const painted = getComputedStyle(probe).color;
+        probe.remove();
+        return painted;
+      })(),
       content: getComputedStyle(document.documentElement).getPropertyValue("--font-content").trim(),
     }));
     await page.getByRole("button", { name: "Light accent color", exact: true }).click();
@@ -408,9 +413,13 @@ test("persists typography across real conversation, Page, settings and Electron 
         const fonts = JSON.parse(localStorage.getItem("nodex-typography-v1") ?? "{}").fonts;
         const accents = JSON.parse(localStorage.getItem("nodex-accent-color-v1") ?? "{}");
         return {
-          accent: getComputedStyle(document.documentElement)
-            .getPropertyValue("--codex-base-accent")
-            .trim(),
+          accent: (() => {
+            const probe = document.body.appendChild(document.createElement("span"));
+            probe.style.color = "var(--codex-base-accent)";
+            const painted = getComputedStyle(probe).color;
+            probe.remove();
+            return painted;
+          })(),
           content: getComputedStyle(document.documentElement)
             .getPropertyValue("--font-content")
             .trim(),

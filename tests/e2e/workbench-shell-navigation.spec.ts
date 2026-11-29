@@ -123,9 +123,15 @@ const readPaint = async (page: Page) =>
     if (!navigation || !shell || !header || !main)
       throw new Error("Missing Workbench paint surface");
     const background = getComputedStyle(main).backgroundColor;
-    const sidebarRole = getComputedStyle(shell)
+    const sidebarRoleDefined = !!getComputedStyle(shell)
       .getPropertyValue("--color-token-side-bar-background")
       .trim();
+    const sidebarProbe = document.createElement("span");
+    sidebarProbe.hidden = true;
+    sidebarProbe.style.backgroundColor = "var(--color-token-side-bar-background)";
+    shell.append(sidebarProbe);
+    const sidebarRole = getComputedStyle(sidebarProbe).backgroundColor;
+    sidebarProbe.remove();
     const alphaOf = (color: string) =>
       Number.parseFloat(
         color.startsWith("rgba(")
@@ -140,7 +146,7 @@ const readPaint = async (page: Page) =>
       railBackground: getComputedStyle(navigation).backgroundColor,
       headerBackground: getComputedStyle(header).backgroundColor,
       sidebarRole,
-      sidebarRoleDefined: sidebarRole.length > 0,
+      sidebarRoleDefined,
       mainBackground: background,
       mainOpaque: alpha === 1,
       dark: document.documentElement.classList.contains("dark"),

@@ -1,5 +1,8 @@
 import type { Plugin } from "vite";
-import { getCodexThemeVariantStyle } from "../src/renderer/lib/codex-theme-variant";
+import {
+  getCodexThemeVariantStyle,
+  mergeCodexAppearancePalettes,
+} from "../src/renderer/lib/codex-theme-variant";
 import {
   NODEX_LOGO_GEOMETRY,
   NODEX_LOGO_MASK_IMAGE,
@@ -28,14 +31,13 @@ export function createStartupShellMarkup(): string {
 }
 
 export function createStartupShellCriticalCss(): string {
-  const themeCss = (["light", "dark"] as const)
-    .map((variant) => {
-      const declarations = Object.entries(getCodexThemeVariantStyle(variant))
-        .map(([name, value]) => `${name}: ${value};`)
-        .join("\n");
-      return `${variant === "dark" ? ":root.dark" : ":root"} {\n${declarations}\n}`;
-    })
-    .join("\n");
+  const palette = mergeCodexAppearancePalettes({
+    light: getCodexThemeVariantStyle("light"),
+    dark: getCodexThemeVariantStyle("dark"),
+  });
+  const themeCss = `:root {\n${Object.entries(palette)
+    .map(([name, value]) => `${name}: ${value};`)
+    .join("\n")}\n}`;
   return `@layer startup {
 ${themeCss}
 }

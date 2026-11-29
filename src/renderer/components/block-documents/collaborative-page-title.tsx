@@ -43,6 +43,7 @@ import {
 } from "@/lib/rich-title-editor-dom";
 import {
   createRichTitleClipboardPayload,
+  readPaintedColorVariable,
   resolveRichTitleClipboardColor,
   writeRichTitleClipboardPayload,
 } from "@/lib/rich-title-clipboard";
@@ -610,14 +611,13 @@ export function CollaborativePageTitle({
     const selection = editor ? readRichTitleDomSelection(editor) : null;
     if (!editor || !selection || selection.end <= selection.start) return null;
 
-    const computedStyle = editor.ownerDocument.defaultView?.getComputedStyle(editor);
     const payload = createRichTitleClipboardPayload(
       readPortableRichTextFromYText(title),
       selection,
-      computedStyle
+      editor.ownerDocument.defaultView
         ? (color) =>
             resolveRichTitleClipboardColor(color, (property) =>
-              computedStyle.getPropertyValue(property),
+              readPaintedColorVariable(editor, property),
             )
         : undefined,
     );

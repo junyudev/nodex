@@ -499,16 +499,6 @@ function expectThemeColor(actual: string, token: `--${string}`) {
   expectColor(actual, readRendererThemeColor(token));
 }
 
-function expectSecondaryColor(actual: string) {
-  const customSecondary = getComputedStyle(document.documentElement)
-    .getPropertyValue("--app-color-text-secondary")
-    .trim();
-  const expected = customSecondary
-    ? readRendererThemeColor("--app-color-text-secondary")
-    : `color-mix(in srgb, ${readRendererThemeColor("--app-color-text-foreground")} 65%, transparent)`;
-  expectColor(actual, expected);
-}
-
 test.each(["light", "dark"] as const)(
   "keeps %s Files and Text controls on one desktop row with long folders and recalled masks",
   async (theme) => {
@@ -673,7 +663,7 @@ test.each(["light", "dark"] as const)(
         transport.emitText({ requestId: request.requestId, type: "done", limited: false });
       });
       const location = await view.findByText("result.ts");
-      expectSecondaryColor(getComputedStyle(location).color);
+      expectThemeColor(getComputedStyle(location).color, "--color-text-secondary");
       assertControlRow();
 
       // This leaves just over 700px of surface content, at the desktop layout boundary.

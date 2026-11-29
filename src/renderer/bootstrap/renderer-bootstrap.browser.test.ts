@@ -113,9 +113,7 @@ describe("startup shell", () => {
           accents: { [variant]: { kind: "custom", color: "#df5142" } },
         });
         expect(startupSurface).toBe(readRendererThemeColor("--app-color-background-surface-under"));
-        expect(
-          getComputedStyle(document.documentElement).getPropertyValue("--codex-base-accent"),
-        ).toBe("#df5142");
+        expect(readRendererThemeColor("--codex-base-accent")).toBe("rgb(223, 81, 66)");
       },
     );
 

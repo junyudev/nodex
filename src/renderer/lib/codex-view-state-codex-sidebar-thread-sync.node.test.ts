@@ -899,17 +899,15 @@ describe("codex theme variant", () => {
     });
   });
 
-  test("serializes both supplied palettes for document roots and nested appearance scopes", () => {
+  test("serializes one palette for document roots and nested appearance scopes", () => {
     expect(
       renderCodexAppThemes({
         light: { "--surface": "#ffffff", "--accent": "#365b9d" },
-        dark: { "--surface": "#111111", "--accent": "#df5142" },
+        dark: { "--surface": "#111111", "--accent": "#365b9d" },
       }),
     )
-      .toBe(`@layer theme {:where(:root:not([data-codex-window-type="extension"]))[data-theme="light"], :where(:root:not([data-codex-window-type="extension"])) [data-theme="light"] {--surface:#ffffff;
---accent:#365b9d;}
-:where(:root:not([data-codex-window-type="extension"]))[data-theme="dark"], :where(:root:not([data-codex-window-type="extension"])) [data-theme="dark"] {--surface:#111111;
---accent:#df5142;}}`);
+      .toBe(`@layer theme {:where(:root:not([data-codex-window-type="extension"]))[data-theme], :where(:root:not([data-codex-window-type="extension"])) [data-theme] {--surface:light-dark(#ffffff, #111111);
+--accent:#365b9d;}}`);
   });
 });
 

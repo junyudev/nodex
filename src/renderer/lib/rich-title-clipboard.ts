@@ -148,6 +148,28 @@ export function writeRichTitleClipboardPayload(
   return wroteClipboardData;
 }
 
+/**
+ * Reads a color variable as the element paints it, or nothing when the variable is unset. Theme
+ * colors can hold light-dark(), which the application a copy is pasted into may not understand, so
+ * a detached probe resolves the element's value in the element's own color scheme.
+ */
+export function readPaintedColorVariable(element: Element, property: string): string {
+  const view = element.ownerDocument.defaultView;
+  const style = view?.getComputedStyle(element);
+  const value = style?.getPropertyValue(property).trim();
+  if (!view || !style || !value) return "";
+  const probe = element.ownerDocument.createElement("span");
+  probe.style.colorScheme = style.colorScheme;
+  probe.style.color = value;
+  if (!probe.style.color) return value;
+  element.ownerDocument.body.append(probe);
+  try {
+    return view.getComputedStyle(probe).color;
+  } finally {
+    probe.remove();
+  }
+}
+
 export function resolveRichTitleClipboardColor(
   color: RichTextColor,
   getPropertyValue: (property: string) => string,

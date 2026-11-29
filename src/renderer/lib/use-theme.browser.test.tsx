@@ -2,10 +2,11 @@ import { act } from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { createMaitaiStore, disposeMaitaiStore, MaitaiProvider } from "./maitai";
-import { getCodexThemeVariantStyle } from "./codex-theme-variant";
+import { readRendererThemeColor } from "@/test/renderer-theme";
 import { ACCENT_COLOR_STORAGE_KEY, THEME_STORAGE_KEY } from "./theme-preferences";
 import { initializeApplicationAppearance } from "../bootstrap/application-appearance";
 import { ThemeProvider, useAppearanceAccent, useTheme } from "./use-theme";
+import "@/globals.css";
 
 const stores: ReturnType<typeof createMaitaiStore>[] = [];
 
@@ -46,6 +47,14 @@ async function click(name: string) {
   });
 }
 
+function mountDarkAccentProbe(): HTMLElement {
+  const scope = document.body.appendChild(document.createElement("div"));
+  scope.dataset.theme = "dark";
+  const probe = scope.appendChild(document.createElement("span"));
+  probe.style.color = "var(--codex-base-accent)";
+  return probe;
+}
+
 afterEach(() => {
   cleanup();
   for (const store of stores.splice(0)) disposeMaitaiStore(store);
@@ -63,36 +72,19 @@ describe("appearance preference application", () => {
   test("restores and reapplies Default as Blue while preserving the authored Default choice", async () => {
     localStorage.setItem(THEME_STORAGE_KEY, "light");
     initializeApplicationAppearance();
-    const expected = getCodexThemeVariantStyle("light", { kind: "preset", name: "blue" });
-    expect(
-      getComputedStyle(document.documentElement).getPropertyValue(
-        "--color-background-composer-primary",
-      ),
-    ).toBe(expected["--color-background-composer-primary"]);
+    expect(readRendererThemeColor("--color-background-composer-primary")).toBe("rgb(44, 103, 197)");
     mountTheme();
     expect(screen.getByLabelText("Accent").textContent).toBe("default");
     await click("Black");
-    expect(
-      getComputedStyle(document.documentElement).getPropertyValue(
-        "--color-background-composer-primary",
-      ),
-    ).toBe("#000000");
+    expect(readRendererThemeColor("--color-background-composer-primary")).toBe("rgb(0, 0, 0)");
     await click("Default");
     expect(screen.getByLabelText("Accent").textContent).toBe("default");
     expect(JSON.parse(localStorage.getItem(ACCENT_COLOR_STORAGE_KEY)!).light).toEqual({
       kind: "preset",
       name: "default",
     });
-    expect(
-      getComputedStyle(document.documentElement).getPropertyValue(
-        "--color-background-composer-primary",
-      ),
-    ).toBe(expected["--color-background-composer-primary"]);
-    expect(
-      getComputedStyle(document.documentElement).getPropertyValue(
-        "--color-background-user-message",
-      ),
-    ).toBe(expected["--color-background-user-message"]);
+    expect(readRendererThemeColor("--color-background-composer-primary")).toBe("rgb(44, 103, 197)");
+    expect(readRendererThemeColor("--color-background-user-message")).toBe("rgb(232, 243, 254)");
   });
 
   test("restores both saved accents before React mounts", () => {
@@ -104,18 +96,9 @@ describe("appearance preference application", () => {
       }),
     );
     initializeApplicationAppearance();
-    expect(
-      getComputedStyle(document.documentElement).getPropertyValue(
-        "--color-background-composer-primary",
-      ),
-    ).toBe(
-      getCodexThemeVariantStyle("light", { kind: "preset", name: "green" })[
-        "--color-background-composer-primary"
-      ],
-    );
-    const inspection = document.body.appendChild(document.createElement("div"));
-    inspection.dataset.theme = "dark";
-    expect(getComputedStyle(inspection).getPropertyValue("--codex-base-accent")).toBe("#f077af");
+    expect(readRendererThemeColor("--color-background-composer-primary")).toBe("rgb(83, 181, 89)");
+    const probe = mountDarkAccentProbe();
+    expect(getComputedStyle(probe).color).toBe("rgb(240, 119, 175)");
     expect(document.documentElement.style.getPropertyValue("--codex-base-accent")).toBe("");
     expect(document.body.style.getPropertyValue("--cursor-interaction")).toBe("pointer");
   });
@@ -155,15 +138,7 @@ describe("appearance preference application", () => {
     });
     await waitFor(() => expect(screen.getByLabelText("Accent").textContent).toBe("orange"));
     expect(screen.getByLabelText("Appearance").textContent).toBe("dark");
-    expect(
-      getComputedStyle(document.documentElement).getPropertyValue(
-        "--color-background-composer-primary",
-      ),
-    ).toBe(
-      getCodexThemeVariantStyle("dark", { kind: "preset", name: "orange" })[
-        "--color-background-composer-primary"
-      ],
-    );
+    expect(readRendererThemeColor("--color-background-composer-primary")).toBe("rgb(210, 94, 40)");
   });
 
   test("preserves another window's custom color when its storage event has not arrived", async () => {
@@ -214,28 +189,21 @@ describe("appearance preference application", () => {
       await Promise.resolve();
     });
     await waitFor(() => expect(screen.getByLabelText("Accent").textContent).toBe("#445566"));
-    expect(getComputedStyle(document.documentElement).getPropertyValue("--codex-base-accent")).toBe(
-      "#445566",
-    );
+    expect(readRendererThemeColor("--codex-base-accent")).toBe("rgb(68, 85, 102)");
     expect(localStorage.getItem(ACCENT_COLOR_STORAGE_KEY)).toBe(preferences);
   });
 
   test("editing an inactive preset updates its nested palette without changing the active theme", async () => {
     localStorage.setItem(THEME_STORAGE_KEY, "light");
     mountTheme();
-    const activeColor = getComputedStyle(document.documentElement).getPropertyValue(
-      "--codex-base-accent",
-    );
-    const inspection = document.body.appendChild(document.createElement("div"));
-    inspection.dataset.theme = "dark";
-    expect(getComputedStyle(inspection).getPropertyValue("--codex-base-accent")).toBe("#3a83f7");
+    const activeColor = readRendererThemeColor("--codex-base-accent");
+    const probe = mountDarkAccentProbe();
+    expect(getComputedStyle(probe).color).toBe("rgb(58, 131, 247)");
     await click("Dark green");
     expect(screen.getByLabelText("Appearance").textContent).toBe("light");
     expect(screen.getByLabelText("Accent").textContent).toBe("default");
-    expect(getComputedStyle(document.documentElement).getPropertyValue("--codex-base-accent")).toBe(
-      activeColor,
-    );
-    expect(getComputedStyle(inspection).getPropertyValue("--codex-base-accent")).toBe("#53b559");
+    expect(readRendererThemeColor("--codex-base-accent")).toBe(activeColor);
+    expect(getComputedStyle(probe).color).toBe("rgb(83, 181, 89)");
     await click("Dark");
     await waitFor(() => expect(screen.getByLabelText("Accent").textContent).toBe("green"));
   });

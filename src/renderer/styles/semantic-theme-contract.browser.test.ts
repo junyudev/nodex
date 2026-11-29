@@ -7,6 +7,7 @@ import {
   readRendererThemeColor,
 } from "@/test/renderer-theme";
 import { workbenchMainSurfaceClassName } from "@/components/workbench/workbench-route-host";
+import { darkAppearanceScope } from "@/lib/appearance-scope";
 import { getCodexThemeVariantStyle, resolveEffectiveCodexAccent } from "@/lib/codex-theme-variant";
 
 import "@/globals.css";
@@ -178,9 +179,8 @@ describe("semantic theme contract in the renderer build", () => {
 
   test("uses the dark primary foreground without weakening secondary text roles", () => {
     setWindowTheme("electron", "dark");
-    const rootStyle = getComputedStyle(document.documentElement);
 
-    expect(rootStyle.getPropertyValue("--app-color-text-foreground").trim()).toBe("#fcfcfc");
+    expect(readRendererThemeColor("--app-color-text-foreground")).toBe("rgb(252, 252, 252)");
     expect(getComputedStyle(mountRole("text-token-foreground")).color).toBe("rgb(252, 252, 252)");
     // Thread links are the accent tinted halfway to white, matching the desktop app.
     const link = parseComputedColor(
@@ -194,10 +194,10 @@ describe("semantic theme contract in the renderer build", () => {
     ] as const) {
       expect(Math.abs(channel - expected)).toBeLessThanOrEqual(1);
     }
-    expect(rootStyle.getPropertyValue("--app-color-text-foreground-secondary").trim()).toBe(
+    expect(readRendererThemeColor("--app-color-text-foreground-secondary")).toBe(
       "rgba(252, 252, 252, 0.71)",
     );
-    expect(rootStyle.getPropertyValue("--app-color-text-foreground-tertiary").trim()).toBe(
+    expect(readRendererThemeColor("--app-color-text-foreground-tertiary")).toBe(
       "rgba(252, 252, 252, 0.498)",
     );
   });
@@ -231,8 +231,11 @@ describe("semantic theme contract in the renderer build", () => {
 
       expect(getComputedStyle(status).color).toBe(danger);
       expect(getComputedStyle(status).backgroundColor).toBe(surface);
-      expect(getComputedStyle(status).getPropertyValue("--codex-base-accent")).toBe(
-        inner === "dark" ? "#df5142" : "#365b9d",
+      const accent = document.createElement("span");
+      accent.style.color = "var(--codex-base-accent)";
+      inspection.append(accent);
+      expect(getComputedStyle(accent).color).toBe(
+        inner === "dark" ? "rgb(223, 81, 66)" : "rgb(54, 91, 157)",
       );
     },
   );
@@ -252,20 +255,76 @@ describe("semantic theme contract in the renderer build", () => {
         [document.documentElement, outer],
         [region, inner],
       ] as const) {
-        // Resolve the expected value in the same scope so nested var() references substitute alike.
+        // Resolve both in the same scope so nested var() references and light-dark() resolve alike.
+        const actual = document.createElement("span");
         const expected = document.createElement("span");
-        scope.append(expected);
-        const actual = getComputedStyle(scope);
-        for (const [name, value] of Object.entries(
-          getCodexThemeVariantStyle(variant, resolveEffectiveCodexAccent()),
-        )) {
-          expected.style.setProperty("--expected-role", value);
-          expect(actual.getPropertyValue(name).trim(), `${variant} ${name}`).toBe(
-            getComputedStyle(expected).getPropertyValue("--expected-role").trim(),
+        scope.append(actual, expected);
+        const palettes = {
+          light: getCodexThemeVariantStyle("light", resolveEffectiveCodexAccent()),
+          dark: getCodexThemeVariantStyle("dark", resolveEffectiveCodexAccent()),
+        };
+        for (const [name, value] of Object.entries(palettes[variant])) {
+          if (value === palettes[variant === "light" ? "dark" : "light"][name]) {
+            expected.style.setProperty("--expected-role", value);
+            expect(getComputedStyle(actual).getPropertyValue(name).trim(), name).toBe(
+              getComputedStyle(expected).getPropertyValue("--expected-role").trim(),
+            );
+            continue;
+          }
+          // A role that differs by appearance is a color; compare what it paints here.
+          actual.style.color = `var(${name})`;
+          expected.style.color = value;
+          expect(getComputedStyle(actual).color, `${variant} ${name}`).toBe(
+            getComputedStyle(expected).color,
           );
         }
+        actual.remove();
         expected.remove();
       }
+    },
+  );
+
+  test.each([
+    { windowType: "electron", outer: "light", inner: "dark" },
+    { windowType: "electron", outer: "dark", inner: "light" },
+    { windowType: "browser", outer: "light", inner: "dark" },
+    { windowType: "browser", outer: "dark", inner: "light" },
+  ] as const)(
+    "resolves every theme variable in a $inner scope of a $windowType $outer window as a $inner window does",
+    ({ windowType, outer, inner }) => {
+      // Aliases resolve their var() references where they are declared, often only at the root.
+      // A scope still reads its own appearance when each role that differs is a light-dark() color
+      // its color-scheme picks, or a declaration the scope itself matches.
+      const names = new Set<string>();
+      const collect = (rules: CSSRuleList) => {
+        for (const rule of Array.from(rules)) {
+          if (rule instanceof CSSStyleRule) {
+            for (const name of Array.from(rule.style)) if (name.startsWith("--")) names.add(name);
+          }
+          if ("cssRules" in rule) collect((rule as CSSGroupingRule).cssRules);
+        }
+      };
+      for (const sheet of Array.from(document.styleSheets)) collect(sheet.cssRules);
+      expect(names.size).toBeGreaterThan(500);
+
+      const readScope = (window: "light" | "dark") => {
+        applyRendererThemeForTest(window, { windowType });
+        const scope = mountRole(inner === "dark" ? darkAppearanceScope().className : "");
+        scope.dataset.theme = inner;
+        const style = getComputedStyle(scope.appendChild(document.createElement("span")));
+        const values = new Map(
+          [...names].map((name) => [name, style.getPropertyValue(name).trim()]),
+        );
+        scope.remove();
+        return values;
+      };
+      const nested = readScope(outer);
+      const native = readScope(inner);
+      expect(
+        [...names]
+          .filter((name) => nested.get(name) !== native.get(name))
+          .map((name) => `${name}: ${nested.get(name)} instead of ${native.get(name)}`),
+      ).toEqual([]);
     },
   );
 

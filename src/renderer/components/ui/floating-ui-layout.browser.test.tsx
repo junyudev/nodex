@@ -524,30 +524,35 @@ describe("shared floating ui", () => {
       expect(tooltipZIndex).toBeGreaterThan(NFM_EDITOR_FLOATING_UI_Z_INDEX);
     });
 
-    test("reads tooltip content in the dark appearance on the light window's dark fill", async () => {
-      const view = render(
-        <NodexTooltipProvider>
-          <NodexTooltip
-            defaultOpen
-            tooltipContent={
-              <span className="flex flex-col">
-                <span className="text-token-text-primary">Summary</span>
-                <span className="text-token-description-foreground">Rationale</span>
-              </span>
-            }
-          >
-            <button type="button">Suggestion</button>
-          </NodexTooltip>
-        </NodexTooltipProvider>,
-      );
+    describe("on the runtime palette", () => {
+      // Root aliases resolve against the application palette, not the stylesheet fallbacks.
+      installRendererThemeFixture();
 
-      await act(settleFloatingSurface);
-      const tooltip = view.getByRole("tooltip");
-      const fill = getPaintedBackground(tooltip);
-      for (const text of ["Summary", "Rationale"]) {
-        const ink = parseComputedColor(getComputedStyle(view.getByText(text)).color);
-        expect(contrastRatio(ink, fill), text).toBeGreaterThanOrEqual(4.5);
-      }
+      test("reads tooltip content in the dark appearance on the light window's dark fill", async () => {
+        const view = render(
+          <NodexTooltipProvider>
+            <NodexTooltip
+              defaultOpen
+              tooltipContent={
+                <span className="flex flex-col">
+                  <span className="text-token-text-primary">Summary</span>
+                  <span className="text-token-description-foreground">Rationale</span>
+                </span>
+              }
+            >
+              <button type="button">Suggestion</button>
+            </NodexTooltip>
+          </NodexTooltipProvider>,
+        );
+
+        await act(settleFloatingSurface);
+        const tooltip = view.getByRole("tooltip");
+        const fill = getPaintedBackground(tooltip);
+        for (const text of ["Summary", "Rationale"]) {
+          const ink = parseComputedColor(getComputedStyle(view.getByText(text)).color);
+          expect(contrastRatio(ink, fill), text).toBeGreaterThanOrEqual(4.5);
+        }
+      });
     });
 
     test("keeps dropdown trigger tooltips padded around compact shortcut chips", async () => {
