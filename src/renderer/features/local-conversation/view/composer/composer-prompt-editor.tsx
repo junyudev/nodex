@@ -14,6 +14,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  type RefObject,
 } from "react";
 import {
   COMPOSER_PROMPT_SCROLL_CLASS_NAME,
@@ -793,7 +794,7 @@ export function appendComposerDictationText(current: string, transcript: string)
 }
 
 export interface ComposerPromptEditorHandle {
-  readonly dictation: ComposerDictationEditor | null;
+  readDictation: () => ComposerDictationEditor | null;
   getElement: () => HTMLElement | null;
   focus: () => void;
   focusAtEnd: () => void;
@@ -819,14 +820,13 @@ export interface ComposerPromptEditorHandle {
 }
 
 function withLiveDictation(
-  handle: Omit<ComposerPromptEditorHandle, "dictation">,
-  readDictation: () => ComposerDictationEditor | null,
+  handle: Omit<ComposerPromptEditorHandle, "readDictation">,
+  dictation: RefObject<ComposerDictationEditor | null>,
 ): ComposerPromptEditorHandle {
   return {
     ...handle,
-    get dictation() {
-      return readDictation();
-    },
+    // Keep the live reader off the handle's property descriptors.
+    readDictation: () => dictation.current,
   };
 }
 
@@ -1653,7 +1653,7 @@ export const ComposerPromptEditor = forwardRef<
               );
           },
         },
-        () => dictationRef.current,
+        dictationRef,
       ),
     [dispatchSuggestionMeta, focusAtSelection, replaceTextRange, setText],
   );

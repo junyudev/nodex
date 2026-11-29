@@ -3383,12 +3383,16 @@ function HydratedThreadComposer({
 
   const insertDictationTranscript = async (transcript: string): Promise<string | null> => {
     const editor = dictationEditorRef.current ?? promptEditorRef.current;
-    const result = await editor?.dictation?.finish(transcript, () => {
-      const currentDraft = readPrompt();
-      return currentDraft === editor.getPersistedText()
-        ? editor.dictation!.document
-        : buildPromptDoc(currentDraft);
-    });
+    const dictation = editor?.readDictation();
+    const result =
+      editor && dictation
+        ? await dictation.finish(transcript, () => {
+            const currentDraft = readPrompt();
+            return currentDraft === editor.getPersistedText()
+              ? dictation.document
+              : buildPromptDoc(currentDraft);
+          })
+        : undefined;
     if (result === "cancelled") return null;
     if (result === "finished" && editor) {
       const text = editor.getText();
@@ -3632,15 +3636,15 @@ function HydratedThreadComposer({
     transcript: {
       start: (split) => {
         dictationEditorRef.current = promptEditorRef.current;
-        dictationEditorRef.current?.dictation?.start(split);
+        dictationEditorRef.current?.readDictation()?.start(split);
       },
-      update: (text, segment) => dictationEditorRef.current?.dictation?.update(text, segment),
-      preserve: () => dictationEditorRef.current?.dictation?.preserve(),
+      update: (text, segment) => dictationEditorRef.current?.readDictation()?.update(text, segment),
+      preserve: () => dictationEditorRef.current?.readDictation()?.preserve(),
       cancel: () => {
         const editor = dictationEditorRef.current;
         if (!editor) return;
         const previous = editor.getPersistedText();
-        editor.dictation?.cancel();
+        editor.readDictation()?.cancel();
         if (!editor.getElement()?.isConnected && readPrompt() === previous) {
           setPrompt(editor.getPersistedText());
         }
