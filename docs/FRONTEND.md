@@ -498,6 +498,10 @@ work follows [Page Stage rich-editor performance](product-specs/card-stage-rich-
   `AnimatePresence initial={false}` held at its first render, including
   components mounted there later, so such a loop never starts. A CSS loop also
   runs no script per frame.
+- Do not animate a `blur()` filter's radius. Each new radius costs the GPU a
+  fresh blur pass, and a few such frames in a row stall rendering for 100 ms or
+  more while the main thread sits idle. Fade, scale or translate instead; they
+  stay on the compositor.
 - Treat rendered CSS and browser behavior as the evidence. Put reusable numeric
   or state rules in helpers with boundary tests, and preserve visual contracts
   through seeded real-app review or browser behavior tests rather than long
