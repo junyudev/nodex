@@ -122,16 +122,19 @@ export class ReleaseBucket {
   }
 
   async getMutable(key: string): Promise<MutableObject | null> {
-    const response = await this.request(`${RELEASE_BUCKET}/${key}`);
+    // Cloudflare weakens validators on compressed responses. If-Match requires the stored ETag.
+    const response = await this.request(`${RELEASE_BUCKET}/${key}`, {
+      headers: { "Accept-Encoding": "identity" },
+    });
     if (response.status === 404) {
       await response.body?.cancel();
       return null;
     }
     await requireSuccess(response, `R2 GET ${key}`);
     const etag = response.headers.get("etag");
-    if (!etag) {
+    if (!etag || !/^"[^"]*"$/u.test(etag)) {
       await response.body?.cancel();
-      throw new Error(`R2 GET ${key} did not return an ETag.`);
+      throw new Error(`R2 GET ${key} did not return a strong ETag.`);
     }
     return { bytes: new Uint8Array(await response.arrayBuffer()), etag };
   }
