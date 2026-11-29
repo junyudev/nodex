@@ -23,14 +23,20 @@ const EMPTY_DETAIL: DatabaseRowDetailSnapshot = {
 
 const listenersByKey = new Map<string, Set<Listener>>();
 const detailEntries = new Map<string, DatabaseRowDetailSnapshot>();
-interface InFlightRowDetail {
-  readonly generation: number;
-  readonly promise: Promise<DatabasePage | null>;
-  readonly token: object;
+const MAX_IDLE_ROW_DETAILS = 128;
+const idleKeys = new Set<string>();
+const inFlightSingleRequests = new Map<string, Promise<DatabasePage | null>>();
+
+function rememberIdleDetail(key: string): void {
+  if (listenersByKey.has(key) || inFlightSingleRequests.has(key)) return;
+  idleKeys.delete(key);
+  idleKeys.add(key);
+  if (idleKeys.size <= MAX_IDLE_ROW_DETAILS) return;
+  const oldest = idleKeys.values().next();
+  if (oldest.done) return;
+  idleKeys.delete(oldest.value);
+  detailEntries.delete(oldest.value);
 }
-const inFlightSingleRequests = new Map<string, InFlightRowDetail>();
-const entryGenerations = new Map<string, number>();
-let storeGeneration = 0;
 
 function detailKey(projectId: string, pageId: string): string {
   return JSON.stringify([projectId, pageId]);
@@ -54,12 +60,6 @@ function toErrorMessage(value: unknown): string {
   });
 }
 
-function advanceEntryGeneration(key: string): number {
-  const generation = (entryGenerations.get(key) ?? 0) + 1;
-  entryGenerations.set(key, generation);
-  return generation;
-}
-
 function emitKeys(keys: Iterable<string>): void {
   const listeners = new Set<Listener>();
   for (const key of keys) {
@@ -77,12 +77,13 @@ function subscribeKey(key: string, listener: Listener): () => void {
   const listeners = listenersByKey.get(key) ?? new Set<Listener>();
   listeners.add(listener);
   listenersByKey.set(key, listeners);
+  idleKeys.delete(key);
 
   return () => {
     listeners.delete(listener);
     if (listeners.size === 0) {
       listenersByKey.delete(key);
-      advanceEntryGeneration(key);
+      inFlightSingleRequests.delete(key);
       detailEntries.delete(key);
     }
   };
@@ -139,6 +140,7 @@ function setDatabaseRowDetailEntry(
   }
 
   detailEntries.set(key, nextEntry);
+  rememberIdleDetail(key);
   return key;
 }
 
@@ -163,12 +165,15 @@ export function setDatabaseRowDetails(projectId: string, cards: readonly Databas
 }
 
 export function getDatabaseRowDetail(projectId: string, pageId: string): DatabasePage | null {
-  return detailEntries.get(detailKey(projectId, pageId))?.card ?? null;
+  const key = detailKey(projectId, pageId);
+  const detail = detailEntries.get(key);
+  if (detail) rememberIdleDetail(key);
+  return detail?.card ?? null;
 }
 
 export function revokeDatabaseRowDetail(projectId: string, pageId: string): void {
   const key = detailKey(projectId, pageId);
-  advanceEntryGeneration(key);
+  inFlightSingleRequests.delete(key);
   detailEntries.set(key, {
     card: null,
     loading: false,
@@ -177,6 +182,7 @@ export function revokeDatabaseRowDetail(projectId: string, pageId: string): void
       defaultMessage: "Page not found",
     }),
   });
+  rememberIdleDetail(key);
   emitKeys([key]);
 }
 
@@ -189,19 +195,19 @@ export function fenceDatabaseRowDetailsForProject(projectId: string): void {
     ...inFlightSingleRequests.keys(),
   ])) {
     if (!keyBelongsToProject(key, projectId)) continue;
-    advanceEntryGeneration(key);
+    inFlightSingleRequests.delete(key);
     detailEntries.delete(key);
+    idleKeys.delete(key);
     affected.add(key);
   }
   emitKeys(affected);
 }
 
 export function resetDatabaseRowDetailStoreForTests(): void {
-  storeGeneration += 1;
   const subscribedKeys = [...listenersByKey.keys()];
   detailEntries.clear();
   inFlightSingleRequests.clear();
-  entryGenerations.clear();
+  idleKeys.clear();
   emitKeys(subscribedKeys);
 }
 
@@ -211,30 +217,27 @@ export async function fetchDatabaseRowDetail(
   status?: DatabasePage["status"],
 ): Promise<DatabasePage | null> {
   const key = detailKey(projectId, pageId);
-  const generation = entryGenerations.get(key) ?? 0;
   const existing = inFlightSingleRequests.get(key);
-  if (existing?.generation === generation) return existing.promise;
+  if (existing) return existing;
 
   const currentEntry = detailEntries.get(key);
+  idleKeys.delete(key);
   if (!currentEntry?.card) {
     detailEntries.set(key, {
       card: null,
       loading: true,
       error: null,
     });
-    emitKeys([key]);
   } else if (currentEntry.error) {
     detailEntries.set(key, {
       card: currentEntry.card,
       loading: false,
       error: null,
     });
-    emitKeys([key]);
   }
 
-  const requestStoreGeneration = storeGeneration;
-  const requestToken = {};
-  const request = (async () => {
+  const request = Promise.resolve().then(async () => {
+    if (inFlightSingleRequests.get(key) !== request) return null;
     try {
       const card = (await invoke(
         "database-row:get",
@@ -242,11 +245,7 @@ export async function fetchDatabaseRowDetail(
         pageId,
         status,
       )) as DatabasePage | null;
-      if (
-        requestStoreGeneration !== storeGeneration ||
-        generation !== (entryGenerations.get(key) ?? 0)
-      )
-        return null;
+      if (inFlightSingleRequests.get(key) !== request) return null;
       if (card) {
         setDatabaseRowDetail(projectId, card);
       } else {
@@ -262,11 +261,7 @@ export async function fetchDatabaseRowDetail(
       }
       return card;
     } catch (error) {
-      if (
-        requestStoreGeneration !== storeGeneration ||
-        generation !== (entryGenerations.get(key) ?? 0)
-      )
-        return null;
+      if (inFlightSingleRequests.get(key) !== request) return null;
       detailEntries.set(key, {
         card: detailEntries.get(key)?.card ?? null,
         loading: false,
@@ -275,17 +270,15 @@ export async function fetchDatabaseRowDetail(
       emitKeys([key]);
       return null;
     } finally {
-      if (inFlightSingleRequests.get(key)?.token === requestToken) {
+      if (inFlightSingleRequests.get(key) === request) {
         inFlightSingleRequests.delete(key);
+        rememberIdleDetail(key);
       }
     }
-  })();
-
-  inFlightSingleRequests.set(key, {
-    generation,
-    promise: request,
-    token: requestToken,
   });
+
+  inFlightSingleRequests.set(key, request);
+  if (!currentEntry?.card || currentEntry.error) emitKeys([key]);
   return request;
 }
 

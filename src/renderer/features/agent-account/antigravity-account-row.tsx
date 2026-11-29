@@ -20,20 +20,10 @@ import {
   useAgentAccount,
   useAgentAccountFocus,
 } from "./agent-account-controls";
-import { createAgentAccountOwner, type AgentAccountOwner } from "./agent-account-owner";
+import { createAgentAccountOwner } from "./agent-account-owner";
 
 type Provider = AgentRuntimeOperations["providers.read"]["output"][number];
 type Backend = AgentAccountBackend;
-const accounts = new Map<string, AgentAccountOwner>();
-
-function accountFor(backend: Backend): AgentAccountOwner {
-  const existing = accounts.get(backend.instanceId);
-  if (existing) return existing;
-  const owner = createAgentAccountOwner({ runtime: agentAccountsRuntime, backend });
-  accounts.set(backend.instanceId, owner);
-  return owner;
-}
-
 function useKnownProvider(instanceId: string | null) {
   const [provider, setProvider] = useState<Provider>();
   useEffect(() => {
@@ -91,7 +81,9 @@ function AntigravityAccount({
   readonly signInOnOpen: boolean;
 }) {
   const intl = useIntl();
-  const owner = accountFor(backend);
+  const [owner] = useState(() =>
+    createAgentAccountOwner({ runtime: agentAccountsRuntime, backend }),
+  );
   const view = useAgentAccount(owner);
   const { accountRef, keepFocus } = useAgentAccountFocus();
   const provider = useKnownProvider(backend.instanceId);

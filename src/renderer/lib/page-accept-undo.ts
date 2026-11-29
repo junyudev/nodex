@@ -29,6 +29,7 @@ const waiting = new Map<string, PendingAccept>();
 /** Accepts sent to Core whose result has not come back yet. */
 const sending = new Set<string>();
 const listeners = new Set<() => void>();
+/** A snapshot of pending operations, rebuilt when an Undo or Core result settles one. */
 let decided: ReadonlySet<string> = new Set();
 let flushesOnLeave = false;
 

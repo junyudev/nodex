@@ -98,7 +98,7 @@ describe("BrowserSidebarRendererWebviewManager", () => {
         hostKind: "panel",
         initialUrl,
         bounds: visibleBounds,
-        mountGeneration: manager.claimMountGeneration(identity),
+        mountGeneration: manager.claimMountGeneration(),
         onHostCreated: () => undefined,
       });
       expect(getManagerRoot()?.querySelector("webview")?.getAttribute("src")).toBe(initialUrl);
@@ -213,8 +213,8 @@ describe("BrowserSidebarRendererWebviewManager", () => {
       browserTabId,
     } as const;
 
-    const firstGeneration = manager.claimMountGeneration(firstIdentity);
-    const secondGeneration = manager.claimMountGeneration(secondIdentity);
+    const firstGeneration = manager.claimMountGeneration();
+    const secondGeneration = manager.claimMountGeneration();
     manager.syncWebview({
       ...firstIdentity,
       projectId: "alpha",
@@ -244,8 +244,6 @@ describe("BrowserSidebarRendererWebviewManager", () => {
       secondIdentity.browserConversationId,
       secondIdentity.browserViewScopeId,
     );
-    expect(firstGeneration).toBe(1);
-    expect(secondGeneration).toBe(1);
     expect(firstRoot === secondRoot).toBe(false);
     expect(
       parseBrowserSidebarHostRoutePartition(
@@ -266,7 +264,7 @@ describe("BrowserSidebarRendererWebviewManager", () => {
       browserViewScopeId: "window-session-1",
       browserTabId: "browser-use:runtime-page",
     } as const;
-    const retainedGeneration = manager.claimMountGeneration(identity);
+    const retainedGeneration = manager.claimMountGeneration();
     manager.syncWebview({
       ...identity,
       projectId: "alpha",
@@ -286,7 +284,7 @@ describe("BrowserSidebarRendererWebviewManager", () => {
     );
     const stableParent = retainedRoot?.parentElement;
 
-    const panelGeneration = manager.claimMountGeneration(identity);
+    const panelGeneration = manager.claimMountGeneration();
     manager.syncWebview({
       ...identity,
       projectId: "alpha",
@@ -319,7 +317,7 @@ describe("BrowserSidebarRendererWebviewManager", () => {
       browserViewScopeId: "window-session-1",
       browserTabId: "tab-browser",
     } as const;
-    const mountGeneration = manager.claimMountGeneration(identity);
+    const mountGeneration = manager.claimMountGeneration();
     manager.syncWebview({
       ...identity,
       projectId: null,
@@ -377,11 +375,7 @@ describe("BrowserSidebarRendererWebviewManager", () => {
     const manager = createManager();
     const destroyed: BrowserSidebarWebviewDestroyed[] = [];
 
-    const firstGeneration = manager.claimMountGeneration({
-      browserConversationId: "session-1",
-      browserViewScopeId: "window-session-1",
-      browserTabId: "tab-browser",
-    });
+    const firstGeneration = manager.claimMountGeneration();
     manager.syncWebview({
       browserConversationId: "session-1",
       browserViewScopeId: "window-session-1",
@@ -393,11 +387,7 @@ describe("BrowserSidebarRendererWebviewManager", () => {
       mountGeneration: firstGeneration,
       onHostCreated: () => undefined,
     });
-    const secondGeneration = manager.claimMountGeneration({
-      browserConversationId: "session-1",
-      browserViewScopeId: "window-session-1",
-      browserTabId: "tab-browser",
-    });
+    const secondGeneration = manager.claimMountGeneration();
     manager.syncWebview({
       browserConversationId: "session-1",
       browserViewScopeId: "window-session-1",
@@ -430,11 +420,7 @@ describe("BrowserSidebarRendererWebviewManager", () => {
   test("preserves one navigated guest across visible A to hidden B to visible A claims", () => {
     const manager = createManager();
 
-    const firstGeneration = manager.claimMountGeneration({
-      browserConversationId: "session-1",
-      browserViewScopeId: "window-session-1",
-      browserTabId: "tab-browser",
-    });
+    const firstGeneration = manager.claimMountGeneration();
     manager.syncWebview({
       browserConversationId: "session-1",
       browserViewScopeId: "window-session-1",
@@ -454,11 +440,7 @@ describe("BrowserSidebarRendererWebviewManager", () => {
     expect(webview !== null).toBe(true);
     (webview as BrowserSidebarWebviewElement).getURL = () => "https://example.com/navigated";
 
-    const secondGeneration = manager.claimMountGeneration({
-      browserConversationId: "session-1",
-      browserViewScopeId: "window-session-1",
-      browserTabId: "tab-browser",
-    });
+    const secondGeneration = manager.claimMountGeneration();
     manager.syncWebview({
       browserConversationId: "session-1",
       browserViewScopeId: "window-session-1",
@@ -477,11 +459,7 @@ describe("BrowserSidebarRendererWebviewManager", () => {
     expect(webview?.parentElement === originalParent).toBe(true);
     expect(webview?.getAttribute("src")).toBe("https://example.com/first");
 
-    const thirdGeneration = manager.claimMountGeneration({
-      browserConversationId: "session-1",
-      browserViewScopeId: "window-session-1",
-      browserTabId: "tab-browser",
-    });
+    const thirdGeneration = manager.claimMountGeneration();
     manager.syncWebview({
       browserConversationId: "session-1",
       browserViewScopeId: "window-session-1",
@@ -508,11 +486,7 @@ describe("BrowserSidebarRendererWebviewManager", () => {
     const manager = createManager();
     const created: BrowserSidebarWebviewHostCreated[] = [];
 
-    const mountGeneration = manager.claimMountGeneration({
-      browserConversationId: "session-1",
-      browserViewScopeId: "window-session-1",
-      browserTabId: "tab-browser",
-    });
+    const mountGeneration = manager.claimMountGeneration();
     manager.syncWebview({
       browserConversationId: "session-1",
       browserViewScopeId: "window-session-1",
@@ -547,7 +521,7 @@ describe("BrowserSidebarRendererWebviewManager", () => {
       browserViewScopeId: "window-session-1",
       browserTabId: "tab-browser",
     } as const;
-    const mountGeneration = manager.claimMountGeneration(identity);
+    const mountGeneration = manager.claimMountGeneration();
     manager.syncWebview({
       ...identity,
       projectId: "alpha",

@@ -1,3 +1,4 @@
+import { LruCache } from "../lru-cache";
 import { atom, createStore, type Atom, type PrimitiveAtom, type WritableAtom } from "jotai";
 import type { QueryClient } from "@tanstack/react-query";
 
@@ -262,7 +263,8 @@ export function scopedAtomFamily<Param, AtomType extends ScopedAtom<unknown>>(op
 }): ScopedAtomFamily<Param, AtomType> {
   const debugLabel = requireDebugLabel(options.debugLabel);
   const owner = Object.freeze({ debugLabel });
-  const memberCache = new Map<unknown, AtomType>();
+  // Concrete bindings keep their family identity by key even if this definition is re-created.
+  const memberCache = new LruCache<unknown, AtomType>(512);
   const resolveKey = (param: Param) =>
     normalizeFamilyParameter(
       options.key ? options.key(param) : param,
