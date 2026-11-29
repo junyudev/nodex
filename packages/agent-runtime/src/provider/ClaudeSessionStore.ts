@@ -110,14 +110,20 @@ async function read(
 }
 
 /** Instance-scoped native history for standalone SDK operations. */
+interface OwnedClaudeSessionStore extends SessionStore {
+  readonly loadRoot: (
+    key: Omit<SessionKey, "subpath">,
+  ) => Promise<{ readonly file: string; readonly entries: SessionStoreEntry[] } | null>;
+}
+
 export function createClaudeSessionStores() {
-  const stores = new Map<string, SessionStore>();
+  const stores = new Map<string, OwnedClaudeSessionStore>();
   const lanes = new Map<string, Promise<void>>();
   const retiredSessions = new Set<string>();
   const indices = new Map<string, { stamp: string; records: number; uuids: Map<string, string> }>();
   const hash = (entry: SessionStoreEntry) =>
     createHash("sha256").update(JSON.stringify(entry)).digest("hex");
-  return (home: string): SessionStore => {
+  return (home: string): OwnedClaudeSessionStore => {
     if (!path.isAbsolute(home) || path.normalize(home) !== home)
       throw new Error("Claude history requires an absolute managed path.");
     const cached = stores.get(home);
@@ -183,7 +189,13 @@ export function createClaudeSessionStores() {
         if (lanes.get(laneKey) === next) lanes.delete(laneKey);
       });
     };
-    const store: SessionStore = {
+    const store: OwnedClaudeSessionStore = {
+      loadRoot: async (key) => {
+        const file = await locate({ projectKey: key.projectKey, sessionId: key.sessionId });
+        if (file === null) return null;
+        const result = await read(file);
+        return result === null ? null : { file, entries: result.entries };
+      },
       load: async (key) => {
         const file = await locate(key);
         if (file === null) return null;

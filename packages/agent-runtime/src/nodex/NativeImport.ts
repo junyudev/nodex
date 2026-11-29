@@ -50,10 +50,13 @@ import {
   nativeHistoryPageBytes,
   nativeReadPath,
   type NativeImportBoundary,
+  type NativeImportHistoryEntry,
   type frozenNativeImportSource,
 } from "./NativeImportSource.ts";
 import { openCodexImportSource } from "./CodexImportSource.ts";
 import { openClaudeImportSource } from "./ClaudeImportSource.ts";
+import type { ImportedClaudeWorkflow } from "./ClaudeImportWorkflow.ts";
+import { importClaudeWorkflowProjection } from "./NativeImportWorkflowProjection.ts";
 import {
   AGENT_RUNTIME_NATIVE_IMPORT_MAX_TIMEOUT_MS,
   NATIVE_THREAD_IMPORT_OPERATION_PREFIX,
@@ -306,7 +309,7 @@ export const make = Effect.fn("NativeImport.make")(function* (
     };
     do {
       const nativePage = yield* source.page(boundary, cursor);
-      const entries = nativePage.data;
+      const entries: readonly NativeImportHistoryEntry[] = nativePage.data;
       const boundaryIndex = entries.findIndex(
         (entry) =>
           entry.item.id === journal.boundary_item_id && entry.turnId === journal.boundary_turn_id,
@@ -322,8 +325,23 @@ export const make = Effect.fn("NativeImport.make")(function* (
       if (page.nextCursor !== null) seen.add(page.nextCursor);
       if (nativeHistoryPageBytes(page.data, false) > NATIVE_IMPORT_HISTORY_PAGE_BYTES)
         return yield* fail("Part of this conversation is too large to import.");
-      const events: OrchestrationV2DomainEvent[] = [];
+      let events: OrchestrationV2DomainEvent[] = [];
+      const writes: (
+        | { readonly events: readonly OrchestrationV2DomainEvent[] }
+        | {
+            readonly itemId: string;
+            readonly workflow: ImportedClaudeWorkflow;
+            readonly ordinal: number;
+          }
+      )[] = [];
       for (const entry of page.data) {
+        ordinal++;
+        if (entry.workflow !== undefined) {
+          if (events.length > 0) writes.push({ events });
+          events = [];
+          writes.push({ itemId: entry.item.id, workflow: entry.workflow, ordinal });
+          continue;
+        }
         const { attachments, unavailableImages, importedImageLinks } = yield* persistImages(
           input,
           entry,
@@ -333,7 +351,7 @@ export const make = Effect.fn("NativeImport.make")(function* (
           threadId: input.threadId,
           driver: adapter.driver,
           entry,
-          ordinal: ++ordinal,
+          ordinal,
           fallbackAt: replayDate,
           attachments,
           unavailableImages,
@@ -362,12 +380,26 @@ export const make = Effect.fn("NativeImport.make")(function* (
           events.push({ ...event, payload: stripUnservedToolOutputImageBytes(payload) });
         }
       }
+      if (events.length > 0) writes.push({ events });
       const completed = page.nextCursor === null;
       if (completed) yield* source.close;
       const completedAt = yield* DateTime.now;
       yield* sql.withTransaction(
         Effect.gen(function* () {
-          if (events.length > 0) yield* sink.write({ events });
+          // The event sink assigns transcript positions in write order.
+          for (const write of writes) {
+            if ("events" in write) {
+              yield* sink.write(write);
+              continue;
+            }
+            yield* importClaudeWorkflowProjection({
+              ...write,
+              sink,
+              parent: current,
+              fallbackAt: replayDate,
+              configDir: input.sourceHome,
+            });
+          }
           yield* sql`UPDATE orchestration_v2_native_imports SET
           history_cursor = ${page.nextCursor}, item_count = ${ordinal},
           updated_at = ${DateTime.formatIso(completedAt)} WHERE thread_id = ${input.threadId}`;

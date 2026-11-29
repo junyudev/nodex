@@ -571,8 +571,9 @@ it.live(
             ),
           ).toBe(true);
           expect(settled.subagents[0]?.completionDelivery?.state).toBe("disposed");
+          // The copy ended the run; its unfinished members stopped, and say why.
           expect(settled.subagents[1]?.workflow?.agents[0]).toMatchObject({
-            state: "failed",
+            state: "stopped",
             result: IMPORT_CANCELLATION_REASON,
           });
           expect(settled.subagents[1]?.result).toBe("Retained native task output");
