@@ -1,3 +1,4 @@
+import { subscribeDocumentFontsReady } from "@/lib/document-font-readiness";
 import {
   humanizeComposerSkillName,
   inlineSkillMentionClassName,
@@ -1787,15 +1788,10 @@ export const ComposerPromptEditor = forwardRef<
     if (view) view.dispatch(view.state.tr.setMeta(composerPromptKeywordsPluginKey, promptKeywords));
   }, [promptKeywords]);
 
-  useEffect(() => {
-    let active = true;
-    void document.fonts?.ready.then(() => {
-      if (active) reportIntrinsicContentWidth();
-    });
-    return () => {
-      active = false;
-    };
-  }, [reportIntrinsicContentWidth]);
+  useEffect(
+    () => subscribeDocumentFontsReady(reportIntrinsicContentWidth),
+    [reportIntrinsicContentWidth],
+  );
 
   const activateSkill = (event: React.SyntheticEvent) => {
     if (!onOpenSkill || !(event.target instanceof Element)) return;

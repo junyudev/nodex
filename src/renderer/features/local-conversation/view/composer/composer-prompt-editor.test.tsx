@@ -1,3 +1,4 @@
+import { subscribeDocumentFontsReady } from "@/lib/document-font-readiness";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createRef, StrictMode, useEffect, useRef } from "react";
 import { describe, expect, test, vi } from "vite-plus/test";
@@ -10,6 +11,33 @@ import {
   ComposerPromptEditor,
   type ComposerPromptEditorHandle,
 } from "./composer-prompt-editor";
+
+test("a pending document font load keeps only mounted composer measurements", async () => {
+  const fonts = Object.getOwnPropertyDescriptor(document, "fonts");
+  let resolveFonts!: (fonts: FontFaceSet) => void;
+  const ready = new Promise<FontFaceSet>((resolve) => {
+    resolveFonts = resolve;
+  });
+  const subscribe = vi.spyOn(ready, "then");
+  Object.defineProperty(document, "fonts", { configurable: true, value: { ready } });
+  try {
+    const measureRetired = vi.fn();
+    const measureCurrent = vi.fn();
+    for (let index = 0; index < 40; index++) subscribeDocumentFontsReady(measureRetired)?.();
+    const unsubscribe = subscribeDocumentFontsReady(measureCurrent);
+    expect(subscribe).toHaveBeenCalledTimes(1);
+
+    await act(async () => resolveFonts(document.fonts));
+
+    expect(measureRetired).not.toHaveBeenCalled();
+    expect(measureCurrent).toHaveBeenCalledTimes(1);
+    unsubscribe?.();
+  } finally {
+    subscribe.mockRestore();
+    if (fonts) Object.defineProperty(document, "fonts", fonts);
+    else Reflect.deleteProperty(document, "fonts");
+  }
+});
 
 function renderPromptEditor({
   value,
