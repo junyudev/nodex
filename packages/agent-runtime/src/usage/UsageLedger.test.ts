@@ -489,6 +489,27 @@ describe("agent days", () => {
     assert.equal(day?.peakAgents, 1);
   });
 
+  it("counts agents still working past midnight toward the new day", () => {
+    const nextDay = (time: string) => Date.parse(`2026-11-01T${time}:00.000Z`);
+    const days = readAgentDays(
+      [
+        { startedMs: at("23:00"), completedMs: nextDay("01:00") },
+        { startedMs: at("23:10"), completedMs: nextDay("00:30") },
+        { startedMs: at("23:20"), completedMs: nextDay("00:00") },
+        { startedMs: nextDay("02:00"), completedMs: nextDay("02:30") },
+      ],
+      "UTC",
+    );
+    assert.deepEqual(
+      days.map(({ day, turns, peakAgents }) => [day, turns, peakAgents]),
+      [
+        ["2026-10-31", 3, 3],
+        // The turn ending exactly at midnight did no work on the new day.
+        ["2026-11-01", 1, 2],
+      ],
+    );
+  });
+
   it("excludes a turn that sat waiting for hours", () => {
     assert.deepEqual(
       readAgentDays(

@@ -139,13 +139,21 @@ export function readAgentDays(
   }
   // A turn that starts as another ends overlapped it for no time at all.
   edges.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const raisePeak = (day: string, agents: number) => {
+    const entry = dayEntry(day);
+    if (agents > entry.peakAgents) entry.peakAgents = agents;
+  };
   let running = 0;
+  let previousMs = Number.NEGATIVE_INFINITY;
   for (const [timeMs, delta] of edges) {
-    running += delta;
-    if (delta === 1) {
-      const entry = dayEntry(calendar.dayOf(timeMs));
-      if (running > entry.peakAgents) entry.peakAgents = running;
+    // The agents running since the previous edge count toward each day that stretch touched. No
+    // turn outlasts a day, so it touches at most the day it began and the day it ended.
+    if (running > 0 && timeMs > previousMs) {
+      raisePeak(calendar.dayOf(previousMs), running);
+      raisePeak(calendar.dayOf(timeMs - 1), running);
     }
+    running += delta;
+    previousMs = timeMs;
   }
   return [...days]
     .sort(([a], [b]) => a.localeCompare(b))

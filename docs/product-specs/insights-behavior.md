@@ -40,7 +40,9 @@ cached on disk; the request names no user, model or usage. A model without a kno
 and the page says how many there are. Without any price table the page shows no cost.
 
 **Agents at once** and **agent hours** come from Nodex's own runs, so they only cover work Nodex ran.
-A turn longer than six hours was waiting on someone, and is excluded from both. Nodex keeps its own
+A turn longer than six hours was waiting on someone, and is excluded from both. A turn counts
+toward the agent hours of the day it started, and toward agents at once on every day it ran, so work
+still going past midnight raises the new day's peak. Nodex keeps its own
 record of finished turns, so deleting a conversation does not lower a record.
 
 **Content** comes from Core's public SQL relations. A task is a Page with a `status` value, and it
