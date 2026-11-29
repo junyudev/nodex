@@ -1,5 +1,6 @@
 import { act, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { readRendererThemeColor } from "@/test/renderer-theme";
 import { applyCodexDocumentTheme } from "../codex-theme-variant";
 import {
   DEFAULT_TYPOGRAPHY_PREFERENCES,
@@ -11,6 +12,7 @@ import {
   type InlineVisualizationRuntime,
 } from "./inline-visualization-runtime";
 import type { connectMcpAppSandbox, McpAppSkybridgeApi } from "../mcp-app/mcp-app-port-rpc";
+import "@/globals.css";
 
 type ConnectInput = Parameters<typeof connectMcpAppSandbox>[0];
 const boundary = vi.hoisted(() => ({
@@ -151,13 +153,13 @@ function mount() {
   return runtime;
 }
 
-function renderedColor(value: unknown): string {
+function renderedColor(value: unknown, realm: Window = window): string {
   if (typeof value !== "string" || !value.trim()) throw new Error("Expected an applied color");
-  const probe = document.createElement("span");
+  const probe = realm.document.createElement("span");
   probe.style.color = value;
-  document.body.append(probe);
+  realm.document.body.append(probe);
   try {
-    return getComputedStyle(probe).color || value;
+    return realm.getComputedStyle(probe).color || value;
   } finally {
     probe.remove();
   }
@@ -171,10 +173,6 @@ function hostFont(variable: "--font-sans" | "--font-mono"): string {
   } finally {
     probe.remove();
   }
-}
-
-function hostColor(variable: `--${string}`): string {
-  return renderedColor(getComputedStyle(document.documentElement).getPropertyValue(variable));
 }
 
 test("actual host typography preferences reach the authored document on first execution and update the retained guest", async () => {
@@ -260,13 +258,13 @@ test("a real host appearance change updates semantic colors and accent-derived c
   await waitFor(() => expect(guest.document.documentElement.dataset.theme).toBe("dark"));
   const dark = record(guest.openai.visualizationStyleVariables);
   expect(dark).toMatchObject({
-    "--primary": hostColor("--app-color-text-accent"),
-    "--viz-series-1": hostColor("--app-color-text-accent"),
-    "--primary-foreground": hostColor("--app-color-text-on-accent"),
-    "--ring": hostColor("--app-color-border-focus"),
-    "--orange": "#fb6a22",
-    "--green": "#40c977",
-    "--red": "#ff6764",
+    "--primary": readRendererThemeColor("--app-color-text-accent"),
+    "--viz-series-1": readRendererThemeColor("--app-color-text-accent"),
+    "--primary-foreground": readRendererThemeColor("--app-color-text-on-accent"),
+    "--ring": readRendererThemeColor("--app-color-border-focus"),
+    "--orange": "rgb(251, 106, 34)",
+    "--green": "rgb(64, 201, 119)",
+    "--red": "rgb(255, 103, 100)",
   });
   expect(dark["--viz-series-2"]).not.toBe(light["--viz-series-2"]);
   expect(
@@ -287,7 +285,9 @@ test.each(["light", "dark"] as const)(
     const frame = guests[0]!;
     const guest = frame.contentWindow as GuestWindow;
     const green = record(guest.openai.visualizationStyleVariables);
-    expect(renderedColor(green["--primary"])).toBe(hostColor("--app-color-text-accent"));
+    expect(renderedColor(green["--primary"])).toBe(
+      readRendererThemeColor("--app-color-text-accent"),
+    );
     await act(async () => {
       applyCodexDocumentTheme(document, appearance, {
         [appearance]: { kind: "preset", name: "pink" },
@@ -300,16 +300,16 @@ test.each(["light", "dark"] as const)(
       ),
     );
     const pink = record(guest.openai.visualizationStyleVariables);
-    expect(renderedColor(pink["--primary"])).toBe(hostColor("--app-color-text-accent"));
-    expect(renderedColor(pink["--primary-foreground"])).toBe(
-      hostColor("--app-color-text-on-accent"),
+    expect(renderedColor(pink["--primary"])).toBe(
+      readRendererThemeColor("--app-color-text-accent"),
     );
-    expect(renderedColor(pink["--ring"])).toBe(hostColor("--app-color-border-focus"));
-    expect(
-      renderedColor(
-        guest.getComputedStyle(guest.document.documentElement).getPropertyValue("--primary"),
-      ),
-    ).toBe(hostColor("--app-color-text-accent"));
+    expect(renderedColor(pink["--primary-foreground"])).toBe(
+      readRendererThemeColor("--app-color-text-on-accent"),
+    );
+    expect(renderedColor(pink["--ring"])).toBe(readRendererThemeColor("--app-color-border-focus"));
+    expect(renderedColor("var(--primary)", guest)).toBe(
+      readRendererThemeColor("--app-color-text-accent"),
+    );
     expect(pink["--ring"]).not.toBe(green["--ring"]);
     expect(pink["--viz-series-1"]).toBe(pink["--primary"]);
     expect(pink["--orange"]).toBe(green["--orange"]);
