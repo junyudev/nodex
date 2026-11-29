@@ -1,3 +1,4 @@
+import { modGitSourceLabel } from "../model/mod-git-source";
 import { useIntl } from "@/lib/i18n";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -96,7 +97,8 @@ export function PluginInstallationSection({
 
   const scope = pendingScope ?? view.projectScope;
   const { agents, codexOnly } = describeAgentSupport(view.agentSupport, "kinds", intl);
-  const folder = view.row.localFolder;
+  const origin = view.row.origin;
+  const folder = origin?.kind === "git" ? null : (origin?.path ?? view.row.localFolder);
 
   const changeScope = async (next: PluginProjectScope) => {
     setPendingScope(next);
@@ -106,7 +108,7 @@ export function PluginInstallationSection({
       toast.danger(
         intl.formatMessage({
           id: "plugins.pluginInstallationSection.scopeFailed",
-          defaultMessage: "Couldn’t change where this plugin applies",
+          defaultMessage: "Couldn’t change where this Mod applies",
         }),
       );
   };
@@ -120,18 +122,52 @@ export function PluginInstallationSection({
       })}
     >
       <dl>
-        {folder == null ? null : (
+        {origin?.kind === "git" ? (
           <DetailProperty
             label={intl.formatMessage({
-              id: "plugins.pluginInstallationSection.folder",
-              defaultMessage: "Folder",
+              id: "mods.installation.repository",
+              defaultMessage: "Repository",
             })}
           >
-            <NodexTooltip tooltipContent={folder} side="top">
+            <NodexTooltip tooltipContent={`${origin.url} @ ${origin.commit}`} side="top">
               <span className="truncate font-mono text-sm">
-                {abbreviateHomeDirectory(folder, pathContext)}
+                {modGitSourceLabel(origin)}{" "}
+                <span className="text-token-description-foreground">
+                  {origin.commit.slice(0, 7)}
+                </span>
               </span>
             </NodexTooltip>
+          </DetailProperty>
+        ) : folder == null ? null : (
+          <DetailProperty
+            label={
+              origin?.kind === "develop"
+                ? intl.formatMessage({
+                    id: "mods.installation.developing",
+                    defaultMessage: "Developing",
+                  })
+                : intl.formatMessage({
+                    id: "plugins.pluginInstallationSection.folder",
+                    defaultMessage: "Folder",
+                  })
+            }
+            align={origin?.kind === "develop" ? "start" : "center"}
+          >
+            <div className="flex min-w-0 flex-col">
+              <NodexTooltip tooltipContent={folder} side="top">
+                <span className="truncate font-mono text-sm">
+                  {abbreviateHomeDirectory(folder, pathContext)}
+                </span>
+              </NodexTooltip>
+              {origin?.kind === "develop" ? (
+                <span className="text-sm text-token-description-foreground">
+                  {intl.formatMessage({
+                    id: "mods.installation.developingDescription",
+                    defaultMessage: "Read in place. Changes appear as the folder changes.",
+                  })}
+                </span>
+              ) : null}
+            </div>
           </DetailProperty>
         )}
         <DetailProperty

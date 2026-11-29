@@ -51,6 +51,8 @@ import { PluginLogoImage, pluginLogoSource } from "./plugin-logo";
 import { PluginWorksWith } from "./plugin-works-with";
 import { SkillInstructions } from "./skill-preview-modal";
 import { isCodexOnlyServer } from "../model/plugin-agent-support";
+import { ModContributionsSection } from "./mod-contributions";
+import { modExtendsNodex } from "../../../../shared/mods/manifest";
 
 export type PluginApp = PluginDetailView["apps"][number];
 type PluginSkill = PluginDetailView["skills"][number];
@@ -295,7 +297,7 @@ function AppsSection({
           view.summary.disabledReason,
           intl.formatMessage({
             id: "plugins.pluginIncludes.pluginDisabled",
-            defaultMessage: "This app can’t be used while the plugin is disabled",
+            defaultMessage: "This app can’t be used while the Mod is disabled",
           }),
         )
       : app.connectionState === "unavailable"
@@ -700,7 +702,7 @@ function PluginSkillRow({
           view.summary.disabledReason,
           intl.formatMessage({
             id: "plugins.pluginIncludes.skillUnavailable",
-            defaultMessage: "This skill can’t be viewed because the plugin is unavailable",
+            defaultMessage: "This skill can’t be viewed because the Mod is unavailable",
           }),
           intl,
         )}
@@ -912,7 +914,10 @@ function HooksSection({
   );
 }
 
-/** Everything a plugin brings: apps, MCP servers, the plugins it works with, skills, and hooks. */
+/**
+ * Everything a Mod brings: what it adds to Nodex, then what it gives Agents (apps, MCP servers,
+ * the plugins it works with, skills and hooks).
+ */
 export function PluginIncludes({
   view,
   context,
@@ -928,6 +933,9 @@ export function PluginIncludes({
   readonly onRetryDetail: () => void;
 }) {
   const sections = [
+    modExtendsNodex(view.mod) || view.modDiagnostics?.messages.length ? (
+      <ModContributionsSection key="nodex" mod={view.mod} diagnostics={view.modDiagnostics} />
+    ) : null,
     view.apps.length > 0 ? (
       <AppsSection
         key="apps"

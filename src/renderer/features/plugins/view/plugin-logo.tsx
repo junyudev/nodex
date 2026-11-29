@@ -1,4 +1,4 @@
-import type { PluginAppPresentation } from "../../../../shared/agent-plugins/app-entrypoints";
+import type { PluginAppPresentation } from "../../../../shared/agent-plugins/app-binding";
 import { useState, type ReactNode } from "react";
 import { PluginsIcon } from "@/components/shared/icons";
 import { cn } from "@/lib/utils";

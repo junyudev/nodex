@@ -8,6 +8,7 @@ import {
 import { startTransition, useOptimistic, useState, type ReactNode } from "react";
 import { ActivitySpinnerIcon, FolderIcon, PluginsIcon } from "@/components/shared/icons";
 import { ChevronRightMdIcon, PlusIcon20 } from "@/components/shared/icons/customize-action-icons";
+import { WebsiteGitHubIcon } from "@/components/shared/icons/website-icons";
 import { BrowseTabs } from "@/components/ui/browse-tabs";
 import { NodexButton } from "@/components/ui/button";
 import { PageSearchInput } from "@/components/ui/page-search-input";
@@ -20,7 +21,6 @@ import { pluginMutationSucceeded } from "../model/mutation-result";
 import {
   usePersonalPlugins,
   usePluginCategory,
-  selectorToRouteTarget,
   usePluginManagement,
   usePluginSearch,
   usePublicPluginSections,
@@ -33,7 +33,8 @@ import {
 import { buildPluginDirectoryPath, type PluginDirectoryTab } from "../plugins-routes";
 
 import { AddMarketplaceDialog } from "./add-marketplace-dialog";
-import { useAddPluginFromFolder } from "./folder-plugin-dialog";
+import { useModReview } from "./mod-review-dialog";
+import { CodexRequiredState, useCodexPluginsUnavailable } from "./codex-required-state";
 import { CustomizeHeaderActions } from "./customize-header-actions";
 import { usePluginHelperActions } from "./use-plugin-helper-actions";
 import {
@@ -76,12 +77,8 @@ export function PluginsDirectoryPage({
   const [addMarketplaceOpen, setAddMarketplaceOpen] = useState(false);
   const management = usePluginManagement(context);
   const helpers = usePluginHelperActions(context, navigation);
-  const fromFolder = useAddPluginFromFolder(context, ({ pluginId, selector }) =>
-    navigation.openItem(
-      { kind: "plugin", target: selectorToRouteTarget({ nativeId: pluginId, selector }) },
-      { mode: "durable" },
-    ),
-  );
+  const review = useModReview();
+  const codexUnavailable = useCodexPluginsUnavailable();
 
   const onSearchQueryChange = (value: string) =>
     startTransition(() => {
@@ -119,7 +116,7 @@ export function PluginsDirectoryPage({
           {
             id: "plugins.pluginsDirectoryPage.marketplaceRefreshFailed",
             defaultMessage:
-              "{marketplace} marketplace is configured, but failed to refresh the plugin list",
+              "{marketplace} marketplace is configured, but failed to refresh the Mod list",
           },
           { marketplace: marketplaceName },
         ),
@@ -166,7 +163,7 @@ export function PluginsDirectoryPage({
           category == null ? (
             intl.formatMessage({
               id: "plugins.pluginsDirectoryPage.plugins",
-              defaultMessage: "Plugins",
+              defaultMessage: "Mods",
             })
           ) : (
             <PluginCategoryTitle context={context} category={category} tab={tab} />
@@ -176,7 +173,7 @@ export function PluginsDirectoryPage({
           category == null ? (
             intl.formatMessage({
               id: "plugins.pluginsDirectoryPage.description",
-              defaultMessage: "Connect plugins to let Codex work across your tools",
+              defaultMessage: "Extend Nodex and every Agent with views, commands and tools",
             })
           ) : tab === "openai" ? (
             <PublicCategoryDescription context={context} category={category} />
@@ -187,11 +184,11 @@ export function PluginsDirectoryPage({
             id="plugins-store-page-search"
             label={intl.formatMessage({
               id: "plugins.pluginsDirectoryPage.search",
-              defaultMessage: "Search plugins",
+              defaultMessage: "Search Mods",
             })}
             placeholder={intl.formatMessage({
               id: "plugins.pluginsDirectoryPage.search",
-              defaultMessage: "Search plugins",
+              defaultMessage: "Search Mods",
             })}
             autoFocus
             className="min-w-0 flex-1"
@@ -211,7 +208,7 @@ export function PluginsDirectoryPage({
                 id: "plugin",
                 label: intl.formatMessage({
                   id: "plugins.pluginsDirectoryPage.create",
-                  defaultMessage: "Create plugin",
+                  defaultMessage: "Create Mod",
                 }),
                 icon: <PluginsIcon />,
                 disabled: helpers.createPlugin.disabled,
@@ -221,10 +218,19 @@ export function PluginsDirectoryPage({
                 id: "folder",
                 label: intl.formatMessage({
                   id: "plugins.folderPluginDialog.addTitle",
-                  defaultMessage: "Add plugin from folder",
+                  defaultMessage: "Add Mod from folder",
                 }),
                 icon: <FolderIcon />,
-                onSelect: fromFolder.start,
+                onSelect: () => review({ kind: "folder" }),
+              },
+              {
+                id: "github",
+                label: intl.formatMessage({
+                  id: "mods.review.githubTitle",
+                  defaultMessage: "Add Mod from GitHub",
+                }),
+                icon: <WebsiteGitHubIcon />,
+                onSelect: () => review({ kind: "github" }),
               },
               {
                 id: "marketplace",
@@ -233,6 +239,7 @@ export function PluginsDirectoryPage({
                   defaultMessage: "Add a marketplace",
                 }),
                 icon: <PlusIcon20 />,
+                disabled: codexUnavailable,
                 onSelect: () => setAddMarketplaceOpen(true),
               },
             ]}
@@ -243,7 +250,7 @@ export function PluginsDirectoryPage({
             <BrowseTabs
               ariaLabel={intl.formatMessage({
                 id: "plugins.pluginsDirectoryPage.directoryAria",
-                defaultMessage: "Plugin directory",
+                defaultMessage: "Mod directory",
               })}
               tabs={[
                 {
@@ -271,6 +278,8 @@ export function PluginsDirectoryPage({
           {overrideContent ??
             (tab === "personal" ? (
               <PersonalDirectory context={context} navigation={navigation} />
+            ) : codexUnavailable ? (
+              <CodexRequiredState navigation={navigation} />
             ) : (
               <PublicDirectory
                 context={context}
@@ -280,7 +289,6 @@ export function PluginsDirectoryPage({
             ))}
         </div>
       </SearchablePageLayout>
-      {fromFolder.dialog}
       <AddMarketplaceDialog
         open={addMarketplaceOpen}
         onOpenChange={setAddMarketplaceOpen}

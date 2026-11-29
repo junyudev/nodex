@@ -6,7 +6,7 @@ import { ToolbarButton } from "@/components/ui/toolbar-button";
 
 const LOADING_PLUGINS_MESSAGE = defineMessage({
   id: "plugins.pluginGrid.loading",
-  defaultMessage: "Loading plugins…",
+  defaultMessage: "Loading Mods…",
 });
 
 /** A directory section: a heading without a divider, then its grid. */
@@ -133,7 +133,7 @@ export function PluginsLoadError({
     <PageEmptyState
       title={intl.formatMessage({
         id: "plugins.pluginGrid.loadFailed",
-        defaultMessage: "Failed to load plugins",
+        defaultMessage: "Failed to load Mods",
       })}
       description={error.message}
       actions={
@@ -151,7 +151,7 @@ export function NoPluginsFound() {
     <PageEmptyState
       title={intl.formatMessage({
         id: "plugins.pluginGrid.empty",
-        defaultMessage: "No plugins found",
+        defaultMessage: "No Mods found",
       })}
     />
   );

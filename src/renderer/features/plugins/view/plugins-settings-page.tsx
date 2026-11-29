@@ -80,7 +80,7 @@ type SearchableTab = Exclude<ManageTab, "hooks">;
 const SEARCH_COPY: Record<SearchableTab, MessageDescriptor> = {
   plugins: defineMessage({
     id: "plugins.pluginsSettingsPage.searchPlugins",
-    defaultMessage: "Search plugins",
+    defaultMessage: "Search Mods",
   }),
   apps: defineMessage({
     id: "plugins.pluginsSettingsPage.searchApps",
@@ -202,11 +202,11 @@ function PluginSettingsRow({
             : row.summary.enabled
               ? intl.formatMessage({
                   id: "plugins.pluginsSettingsPage.disablePlugin",
-                  defaultMessage: "Disable plugin",
+                  defaultMessage: "Disable Mod",
                 })
               : intl.formatMessage({
                   id: "plugins.pluginsSettingsPage.enablePlugin",
-                  defaultMessage: "Enable plugin",
+                  defaultMessage: "Enable Mod",
                 })
         }
       >
@@ -217,7 +217,7 @@ function PluginSettingsRow({
                 ? adminLabel
                 : intl.formatMessage({
                     id: "plugins.pluginsSettingsPage.togglePlugin",
-                    defaultMessage: "Toggle plugin enabled state",
+                    defaultMessage: "Toggle Mod enabled state",
                   })
             }
             checked={row.summary.enabled}
@@ -278,7 +278,7 @@ function PluginsTab({
       <LoadingState
         label={intl.formatMessage({
           id: "plugins.pluginsSettingsPage.pluginsLoading",
-          defaultMessage: "Loading plugins…",
+          defaultMessage: "Loading Mods…",
         })}
       />
     );
@@ -288,7 +288,7 @@ function PluginsTab({
         <PageEmptyState
           title={intl.formatMessage({
             id: "plugins.pluginsSettingsPage.pluginsLoadFailed",
-            defaultMessage: "Failed to load plugins",
+            defaultMessage: "Failed to load Mods",
           })}
           description={error.message}
         />
@@ -300,7 +300,7 @@ function PluginsTab({
       <CompactEmptyState>
         {intl.formatMessage({
           id: "plugins.pluginsSettingsPage.noPlugins",
-          defaultMessage: "No plugins found",
+          defaultMessage: "No Mods found",
         })}
       </CompactEmptyState>
     );
@@ -496,7 +496,7 @@ function SkillSettingsRow({
 }
 
 /**
- * Settings › Plugins: installed plugins, MCP servers, personal skills, and added marketplaces,
+ * Settings › Mods: installed plugins, MCP servers, personal skills, and added marketplaces,
  * under counted tabs with one search. MCPs is always offered; another tab shows once it has
  * something in it.
  */
@@ -548,7 +548,7 @@ export function PluginsSettingsPage({
   const labels: Record<ManageTab, string> = {
     plugins: intl.formatMessage({
       id: "plugins.pluginsSettingsPage.plugins",
-      defaultMessage: "Plugins",
+      defaultMessage: "Mods",
     }),
     apps: intl.formatMessage({ id: "plugins.pluginsSettingsPage.apps", defaultMessage: "Apps" }),
     mcps: intl.formatMessage({ id: "plugins.pluginsSettingsPage.mcps", defaultMessage: "MCPs" }),
@@ -653,11 +653,11 @@ export function PluginsSettingsPage({
     <NodexSettingsPageSurface
       title={intl.formatMessage({
         id: "plugins.pluginsSettingsPage.title",
-        defaultMessage: "Plugins",
+        defaultMessage: "Mods",
       })}
       subtitle={intl.formatMessage({
         id: "plugins.pluginsSettingsPage.subtitle",
-        defaultMessage: "Plugins, skills, MCP servers and hooks your Agents can use.",
+        defaultMessage: "Mods, skills, MCP servers and hooks your Agents can use.",
       })}
       action={
         <div className="flex items-center gap-2">
@@ -682,7 +682,7 @@ export function PluginsSettingsPage({
                       id: "plugin",
                       label: intl.formatMessage({
                         id: "plugins.pluginsSettingsPage.create",
-                        defaultMessage: "Create plugin",
+                        defaultMessage: "Create Mod",
                       }),
                       icon: <PluginsIcon />,
                       disabled: helpers.createPlugin.disabled,

@@ -107,7 +107,7 @@ export function AddMarketplaceDialog({
             <NodexDialogTitle>
               {intl.formatMessage({
                 id: "plugins.addMarketplaceDialog.title",
-                defaultMessage: "Add plugin marketplace",
+                defaultMessage: "Add a marketplace",
               })}
             </NodexDialogTitle>
             <NodexDialogDescription>

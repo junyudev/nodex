@@ -187,12 +187,12 @@ test("installs the official Codex Component on first use and reuses it after res
     await closeWorkbenchSettings(page);
     const pid = harness.application.process().pid;
     const navigation = page.getByRole("navigation", { name: "App navigation" });
-    // Customize opens on Instructions; Plugins is its sidebar's third row.
+    // Customize opens on Instructions; Mods is its sidebar's third row.
     const openPlugins = async () => {
       await navigation.getByRole("button", { name: "Customize", exact: true }).click();
       await page
         .getByRole("navigation", { name: "Customize" })
-        .getByRole("button", { name: "Plugins", exact: true })
+        .getByRole("button", { name: "Mods", exact: true })
         .click();
     };
     const openNewChat = async () => {
@@ -200,7 +200,9 @@ test("installs the official Codex Component on first use and reuses it after res
       await page.getByRole("button", { name: "New chat", exact: true }).first().click();
     };
     await openPlugins();
-    const needsCodex = page.getByText("Plugins need Codex", { exact: true });
+    // Mods work without Codex; only the ChatGPT directory waits for it.
+    await expect(page.getByRole("textbox", { name: "Search Mods" })).toBeVisible();
+    const needsCodex = page.getByText("The ChatGPT directory needs Codex", { exact: true });
     const requirement = needsCodex.locator("xpath=../..");
     await expect(requirement.getByRole("button", { name: "Install Codex" })).toBeEnabled();
     await capture(page, requirement, "13-plugins-need-codex");
@@ -227,10 +229,7 @@ test("installs the official Codex Component on first use and reuses it after res
     await openPlugins();
     await expect(needsCodex).toBeVisible();
     // oxlint-disable-next-line nodex/no-explicit-test-timeout -- Wait for the official archive and the activated provider catalog.
-    await expect(page.getByRole("textbox", { name: "Search plugins" })).toBeVisible({
-      timeout: 600_000,
-    });
-    await expect(needsCodex).toHaveCount(0);
+    await expect(needsCodex).toHaveCount(0, { timeout: 600_000 });
     const installMs = Math.round(performance.now() - started);
     const installation = (await readCodex(page))?.installation;
     expect(installation?.status).toBe("installed");

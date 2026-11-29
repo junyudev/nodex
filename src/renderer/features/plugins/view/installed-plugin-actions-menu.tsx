@@ -1,6 +1,7 @@
 import { keepActivationKeys } from "@/lib/react-event-ownership";
 import { getIntl, useIntl, type IntlShape } from "@/lib/i18n";
 import {
+  FolderIcon,
   GearIcon,
   RefreshArrowsIcon,
   TrashIcon,
@@ -20,6 +21,7 @@ import {
   type MoreActionsVariant,
 } from "@/components/ui/toolbar-button";
 import { usePluginRowActions } from "./use-plugin-row-actions";
+import { developingModFolder, modUpdateLabel } from "../model/plugin-labels";
 
 /** Why an installed plugin cannot be uninstalled, or null when it can. */
 export function forcedInstallLabel(row: PluginRow, intl: IntlShape = getIntl()): string | null {
@@ -56,6 +58,7 @@ export function InstalledPluginActionsMenu({
   const intl = useIntl();
   const actions = usePluginRowActions(context, navigation);
   const pending = usePendingPluginActions().get(row.stableIdentity);
+  const updateLabel = modUpdateLabel(row, intl);
   const isDisabledByAdmin = row.summary.availability === "DISABLED_BY_ADMIN";
   const forcedLabel = forcedInstallLabel(row, intl);
   const canTry = row.summary.enabled && !isDisabledByAdmin;
@@ -102,16 +105,18 @@ export function InstalledPluginActionsMenu({
             defaultMessage: "Manage",
           })}
         </NodexDropdownItem>
-        {row.localFolder == null ? null : (
+        {developingModFolder(row) == null ? null : (
+          <NodexDropdownItem leftSlot={<FolderIcon />} onSelect={() => actions.keep(row)}>
+            {intl.formatMessage({ id: "mods.actions.keep", defaultMessage: "Keep" })}
+          </NodexDropdownItem>
+        )}
+        {updateLabel == null ? null : (
           <NodexDropdownItem
             leftSlot={<RefreshArrowsIcon />}
             disabled={pending != null}
-            onSelect={() => void actions.updateFromFolder(row)}
+            onSelect={() => actions.update(row)}
           >
-            {intl.formatMessage({
-              id: "plugins.installedPluginActionsMenu.updateFromFolder",
-              defaultMessage: "Update from folder",
-            })}
+            {updateLabel}
           </NodexDropdownItem>
         )}
         <NodexDropdownSeparator />

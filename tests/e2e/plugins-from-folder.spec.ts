@@ -44,19 +44,19 @@ test("adds a plugin from a folder, limits it to a Project and updates it", async
         .click();
       await page
         .getByRole("navigation", { name: "Customize" })
-        .getByRole("button", { name: "Plugins", exact: true })
+        .getByRole("button", { name: "Mods", exact: true })
         .click();
       await page.getByRole("button", { name: "Add", exact: true }).click();
-      await page.getByRole("menuitem", { name: "Add plugin from folder" }).click();
+      await page.getByRole("menuitem", { name: "Add Mod from folder" }).click();
 
-      const review = page.getByRole("dialog", { name: "Add plugin from folder" });
+      const review = page.getByRole("dialog", { name: "Add Mod from folder" });
       await expect(review.getByText("Field Notes", { exact: true })).toBeVisible();
       await expect(review.getByText("summarize-notes")).toBeVisible();
       await expect(review.getByText("node ./server.mjs")).toBeVisible();
       await expect(review.getByText("Only in Codex: notes-cloud (needs sign-in)")).toBeVisible();
       await capture("1-review");
       await review.getByRole("button", { name: "Install", exact: true }).click();
-      await page.getByText("Field Notes plugin installed", { exact: true }).waitFor();
+      await page.getByText("Field Notes Mod installed", { exact: true }).waitFor();
       await expect(page.getByRole("dialog")).toBeHidden();
       await capture("2-installed");
 
@@ -85,9 +85,10 @@ test("adds a plugin from a folder, limits it to a Project and updates it", async
         .getByRole("button", { name: "More actions", exact: true });
       await pluginActions.click();
       await page.getByRole("menuitem", { name: "Update from folder" }).click();
-      const update = page.getByRole("alert").filter({ hasNotText: "Field Notes plugin installed" });
+      // The folder has not changed, so there is nothing new to review.
+      const update = page.getByRole("alert").filter({ hasNotText: "Field Notes Mod installed" });
       await update.waitFor();
-      expect(await update.innerText()).toBe("Field Notes updated from its folder");
+      expect(await update.innerText()).toBe("Field Notes is up to date");
 
       await pluginActions.click();
       await page.getByRole("menuitem", { name: "Uninstall" }).click();

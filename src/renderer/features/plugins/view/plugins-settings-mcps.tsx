@@ -878,7 +878,7 @@ export function McpServersTab({
         <NodexSettingsSection
           title={intl.formatMessage({
             id: "plugins.pluginsSettingsMcps.fromPlugins",
-            defaultMessage: "From plugins",
+            defaultMessage: "From Mods",
           })}
         >
           {fromPlugins.map((server) => row(server, false))}

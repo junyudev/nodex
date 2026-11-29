@@ -354,7 +354,7 @@ function PluginSettingsContent({
 }
 
 /**
- * One installed plugin in Settings › Plugins: its skills with their switches and what is known
+ * One installed plugin in Settings › Mods: its skills with their switches and what is known
  * about it, with a way back to its details and to uninstall it.
  */
 export function PluginSettingsPage({
@@ -378,7 +378,7 @@ export function PluginSettingsPage({
           id: "plugin-settings",
           label: intl.formatMessage({
             id: "plugins.pluginSettingsPage.settings",
-            defaultMessage: "Plugin settings",
+            defaultMessage: "Mod settings",
           }),
           onSelect: onBack,
         },
@@ -405,7 +405,7 @@ export function PluginSettingsPage({
       <PageEmptyState
         title={intl.formatMessage({
           id: "plugins.pluginSettingsPage.loadFailed",
-          defaultMessage: "Failed to load plugin",
+          defaultMessage: "Failed to load Mod",
         })}
         description={detail.error.message}
       />
@@ -429,7 +429,7 @@ export function PluginSettingsPage({
     <NodexSettingsPageSurface
       title={intl.formatMessage({
         id: "plugins.pluginSettingsPage.settings",
-        defaultMessage: "Plugin settings",
+        defaultMessage: "Mod settings",
       })}
       backSlot={backSlot}
     >

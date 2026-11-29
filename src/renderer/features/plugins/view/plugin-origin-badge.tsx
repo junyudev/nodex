@@ -17,12 +17,22 @@ import {
 } from "@/components/shared/icons/plugin-detail-icons";
 import { NodexTooltip } from "@/components/ui/tooltip";
 import type { PluginRow } from "../plugin-management";
+import { modGitSourceLabel } from "../model/mod-git-source";
 
-type PluginOrigin = "workspace" | "user-cloud" | "local" | "git-marketplace" | "folder-marketplace";
+type PluginOrigin =
+  | "workspace"
+  | "user-cloud"
+  | "local"
+  | "git-marketplace"
+  | "folder-marketplace"
+  | "mod-folder"
+  | "mod-git"
+  | "mod-develop";
 
 /** Where a plugin comes from, when that is worth a badge: official plugins have none. */
 export function pluginOrigin(row: PluginRow): PluginOrigin | null {
   const { marketplace, summary } = row;
+  if (row.origin) return `mod-${row.origin.kind}`;
   if (marketplace.name.startsWith("workspace-")) return "workspace";
   if (marketplace.name === "created-by-me-remote") return "user-cloud";
   if (summary.source.type === "remote") return row.isPersonal ? "user-cloud" : null;
@@ -95,7 +105,7 @@ const ORIGIN_PRESENTATION: Record<
   "folder-marketplace": {
     label: defineMessage({
       id: "plugins.pluginOriginBadge.folder",
-      defaultMessage: "Folder marketplace plugin",
+      defaultMessage: "Folder marketplace Mod",
     }),
     icons: { default: FolderIcon, large: FolderIcon20 },
     tooltip: (name) =>
@@ -105,7 +115,44 @@ const ORIGIN_PRESENTATION: Record<
       ),
     showsPath: true,
   },
+  "mod-folder": {
+    label: defineMessage({ id: "mods.origin.folder", defaultMessage: "Mod from a folder" }),
+    icons: { default: FolderIcon, large: FolderIcon20 },
+    tooltip: () =>
+      getIntl().formatMessage({
+        id: "mods.origin.folderDescription",
+        defaultMessage: "Installed from a folder",
+      }),
+    showsPath: true,
+  },
+  "mod-git": {
+    label: defineMessage({ id: "mods.origin.git", defaultMessage: "Mod from a repository" }),
+    icons: { default: BranchIcon, large: BranchIcon20 },
+    tooltip: () =>
+      getIntl().formatMessage({
+        id: "mods.origin.gitDescription",
+        defaultMessage: "Installed from a repository",
+      }),
+    showsPath: true,
+  },
+  "mod-develop": {
+    label: defineMessage({ id: "mods.origin.develop", defaultMessage: "Developing Mod" }),
+    icons: { default: LaptopSmallIcon, large: LaptopIcon },
+    tooltip: () =>
+      getIntl().formatMessage({
+        id: "mods.origin.developDescription",
+        defaultMessage: "Developing: read in place from its folder",
+      }),
+    showsPath: true,
+  },
 };
+
+/** The path or repository an origin tooltip shows beneath its description. */
+function originPath(row: PluginRow): string | null {
+  if (row.origin?.kind === "git") return modGitSourceLabel(row.origin);
+  if (row.origin) return row.origin.path;
+  return row.marketplace.path;
+}
 
 /** The small origin icon after a plugin's name, explained by its tooltip. */
 export function PluginOriginBadge({
@@ -125,10 +172,10 @@ export function PluginOriginBadge({
     <NodexTooltip
       side="top"
       tooltipContent={
-        presentation.showsPath && row.marketplace.path != null ? (
+        presentation.showsPath && originPath(row) != null ? (
           <div className="flex flex-col gap-1">
             {tooltip}
-            <span className="opacity-70">{row.marketplace.path}</span>
+            <span className="opacity-70">{originPath(row)}</span>
           </div>
         ) : (
           tooltip
