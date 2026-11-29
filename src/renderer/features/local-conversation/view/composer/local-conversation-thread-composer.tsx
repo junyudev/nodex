@@ -263,31 +263,18 @@ import {
   composerAppliedIntentAtom,
   composerQueuedFollowUpEditAtom,
   composerDraftInitializedAtom,
-  composerDraftTransferFamily,
   composerFileAttachmentsAtom,
   composerGoalModeActiveAtom,
   composerImageAttachmentsAtom,
-  composerImageDraftsAtom,
-  composerPromptDraftsAtom,
-  persistComposerDraftTransfer,
   persistableComposerImages,
   restoreComposerImages,
   useComposerImageDraft,
   composerPastedTextAttachmentsAtom,
   composerReviewCommentAttachmentsFamily,
   useComposerPromptDraft,
-  type ComposerCompletedDraftSnapshot,
   type ComposerFileAttachment,
   type ComposerPastedTextAttachment,
-  type ComposerPromptDocument,
 } from "./composer-draft-state";
-import {
-  isComposerDraftCaptureLocked,
-  registerComposerDraftCapture,
-  subscribeComposerDraftCapture,
-  type ComposerDraftCaptureResult,
-} from "./composer-draft-capture";
-import { prepareComposerDraftTransferAttachments } from "./composer-draft-transfer-attachments";
 import {
   addCopiedLibraryImages,
   buildComposerImagePromptInputs,
@@ -308,15 +295,7 @@ import {
   trackImageEditSubmitOutcome,
 } from "@/lib/content-image";
 import { buildComposerImageEditAttachments } from "./image-attachments/image-edit-intent-attachments";
-import {
-  useScopedAtom,
-  useScopedAtomValue,
-  useScopeHandle,
-  useSetScopedAtom,
-  useMaitaiStore,
-  getConcretePersistedAtom,
-  type ScopeHandle,
-} from "@/lib/maitai";
+import { useScopedAtom, useScopedAtomValue, useScopeHandle, useSetScopedAtom } from "@/lib/maitai";
 import { ComposerScope, ThreadScope } from "@/lib/workbench-ui-scopes";
 import {
   useComposerIntelligenceController,
@@ -366,8 +345,6 @@ import {
 import { registerComposerImageAttachmentTarget } from "@/lib/composer-image-attachment-channel";
 import {
   restoreComposerAppModelContext,
-  restoreComposerAppModelContextSnapshot,
-  readComposerAppModelContext,
   useComposerAppModelContext,
 } from "./composer-app-model-context";
 import { ComposerAppModelContextAttachments } from "./composer-app-model-context-attachments";
@@ -1237,36 +1214,11 @@ function appendUniqueBy<Value>(
   return [...next.values()];
 }
 
-function applyCompletedDraftSnapshot(input: {
-  snapshot: ComposerCompletedDraftSnapshot;
-  composerHandle: ScopeHandle;
-  setFileAttachments: (value: readonly ComposerFileAttachment[]) => void;
-  setAddedFiles: (value: readonly ComposerFileAttachment[]) => void;
-  setImageAttachments: (value: readonly ComposerImageAttachment[]) => void;
-  setAppshotContexts: (value: readonly CodexComposerAppshotContext[]) => void;
-  setPastedTextAttachments: (value: readonly ComposerPastedTextAttachment[]) => void;
-  setGoalModeActive: (value: boolean) => void;
-  threadId: string | null;
-}): void {
-  input.setFileAttachments(input.snapshot.fileAttachments);
-  input.setAddedFiles(input.snapshot.addedFiles);
-  input.setImageAttachments(input.snapshot.imageAttachments);
-  input.setAppshotContexts(input.snapshot.appshotContexts);
-  input.setPastedTextAttachments(input.snapshot.pastedTextAttachments);
-  input.setGoalModeActive(input.snapshot.goalModeActive);
-  restoreComposerAppModelContextSnapshot(
-    input.composerHandle,
-    input.snapshot.appModelContextAttachments ?? [],
-  );
-  replaceReviewCommentAttachments(input.threadId, input.snapshot.commentAttachments);
-}
-
 interface HydratedThreadComposerProps extends ThreadComposerProps {
   readonly focusIntent: CodexComposerIntent | null;
   readonly onIntentSettled: (intent: CodexComposerIntent) => void;
   readonly prompt: string;
   readonly readPrompt: () => string;
-  readonly readPromptDocument: () => ComposerPromptDocument;
   readonly setPrompt: (prompt: string) => void;
   readonly clearSubmittedDraft: () => void;
   readonly intelligenceController: ComposerIntelligenceController;
@@ -1314,7 +1266,6 @@ function ControlledThreadComposer(
   const [imageAttachments, setImageAttachments] = useScopedAtom(composerImageAttachmentsAtom);
   const [, setAppshotContexts] = useScopedAtom(composerAppshotContextsAtom);
   const [, setPastedTextAttachments] = useScopedAtom(composerPastedTextAttachmentsAtom);
-  const [, setGoalModeActive] = useScopedAtom(composerGoalModeActiveAtom);
   const clearCompletedDraft = useSetScopedAtom(clearComposerCompletedDraftAtom);
   const submittedDraftCleanupRef = useRef({
     clearCompletedDraft,
@@ -1322,81 +1273,19 @@ function ControlledThreadComposer(
     composerThreadId,
   });
   const composerHandle = useScopeHandle(ComposerScope);
-  const threadScopePath = useScopeHandle(ThreadScope).path;
-  const transferDefinition = composerDraftTransferFamily(
-    composerThreadId ?? `inactive:${composerHandle.path}`,
-  );
-  const [transfer, setTransfer] = useScopedAtom(transferDefinition);
   const [settledIntent, setSettledIntent] = useState<CodexComposerIntent | null>(null);
   const [queuedFollowUpEdit, setQueuedFollowUpEdit] = useScopedAtom(composerQueuedFollowUpEditAtom);
-  const consumedTransferIdRef = useRef<string | null>(null);
   const intent = model.composerIntent;
 
   useLayoutEffect(() => {
     if (promptDraft.loadable.status === "loading" || imageDraft.loadable.status === "loading")
       return;
 
-    // A draft's saved images come back with its text; a transfer or intent below replaces them
-    // as it would any draft.
+    // Restore saved images before applying any incoming Composer intent.
     if (!initialized) {
       const restored = restoreComposerImages(imageDraft.images, 0);
       if (restored.length > 0)
         setImageAttachments((current) => (current.length > 0 ? current : restored));
-    }
-
-    if (
-      transfer &&
-      composerThreadId &&
-      transfer.targetConversationId === composerThreadId &&
-      consumedTransferIdRef.current !== transfer.transferId
-    ) {
-      consumedTransferIdRef.current = transfer.transferId;
-      selectionDraft.restore({
-        responseTextAnnotations: transfer.responseTextAnnotations ?? [],
-        selectedTextAttachments: transfer.selectedTextAttachments ?? [],
-        activeAnnotationId: transfer.activeAnnotationId ?? null,
-        annotationMode: transfer.annotationMode ?? "create",
-        annotationDraft: transfer.annotationDraft ?? "",
-      });
-      applyCompletedDraftSnapshot({
-        snapshot: transfer,
-        composerHandle,
-        setFileAttachments,
-        setAddedFiles,
-        setImageAttachments,
-        setAppshotContexts,
-        setPastedTextAttachments,
-        setGoalModeActive,
-        threadId: composerThreadId,
-      });
-      if (transfer.imageEditDraft) {
-        const target = resolveImageEditComposerTarget({
-          composerScopeIdentity: model.composerScopeIdentity,
-          chatKey: model.composerChatKey,
-          isSideChat: model.conversation?.source?.sideConversation === true,
-          threadScopePath,
-        });
-        replaceImageEditComposerDraft(target.channelId, transfer.imageEditDraft);
-      }
-      void promptDraft
-        .setDocument(
-          transfer.promptDocument ?? {
-            text: transfer.prompt,
-            links: [],
-            mentions: [],
-          },
-        )
-        .catch((error: unknown) => {
-          toastFailure(
-            getIntl().formatMessage({
-              id: "conversation.localConversationThreadComposer.restoreDraftFailed",
-              defaultMessage: "Couldn’t restore your draft",
-            }),
-            error,
-            { id: "composer-draft-restore" },
-          );
-        });
-      setTransfer(null);
     }
 
     if (!initialized) setInitialized(true);
@@ -1509,18 +1398,11 @@ function ControlledThreadComposer(
     setAppshotContexts,
     setAppliedIntent,
     setFileAttachments,
-    setGoalModeActive,
     setImageAttachments,
     setInitialized,
     setPastedTextAttachments,
     setQueuedFollowUpEdit,
-    setTransfer,
     selectionDraft,
-    transfer,
-    threadScopePath,
-    model.composerScopeIdentity,
-    model.composerChatKey,
-    model.conversation?.source?.sideConversation,
   ]);
 
   const setPrompt = useCallback(
@@ -1615,7 +1497,6 @@ function ControlledThreadComposer(
       onIntentSettled={onIntentSettled}
       prompt={promptDraft.prompt}
       readPrompt={promptDraft.readPrompt}
-      readPromptDocument={promptDraft.readDocument}
       setPrompt={setPrompt}
       clearSubmittedDraft={clearSubmittedDraft}
       queuedFollowUpEdit={queuedFollowUpEdit}
@@ -1700,7 +1581,6 @@ function HydratedThreadComposer({
   backgroundAgentRows,
   prompt,
   readPrompt,
-  readPromptDocument,
   setPrompt,
   clearSubmittedDraft,
   queuedFollowUpEdit,
@@ -1733,7 +1613,6 @@ function HydratedThreadComposer({
     sessionId: model.newThreadTarget?.sessionId,
     composerScope: composerHandle,
   });
-  const maitaiStore = useMaitaiStore();
   const [globalDictationTargetId] = useState(() => `composer:${crypto.randomUUID()}`);
   const threadScopePath = useScopeHandle(ThreadScope).path;
   const canStartNewThread = canStartNewThreadTarget(model);
@@ -1810,7 +1689,6 @@ function HydratedThreadComposer({
   const composerMountedRef = useRef(true);
   /** Whether the person has written a newer draft since their last message left the composer. */
   const hasDraftContentRef = useRef(false);
-  const ordinaryFileUploadsRef = useRef({ pending: 0, error: null as string | null });
   const [resumeAttemptGate] = useState(createInterruptedTurnResumeGate);
   const commandKeymapQuery = useCommandKeymapState();
   const dictationShortcutPresentation = resolveCommandShortcutPresentation(
@@ -1819,33 +1697,6 @@ function HydratedThreadComposer({
     "Ctrl+M",
   );
   const composerThreadId = model.conversation?.threadId ?? model.threadId;
-  const captureScopeIdentity = model.composerScopeIdentity?.trim() || composerScopeKey;
-  const isDraftCaptureLocked = useCallback(
-    () =>
-      Boolean(
-        composerThreadId &&
-        isComposerDraftCaptureLocked({
-          threadId: composerThreadId,
-          composerScopeIdentity: captureScopeIdentity,
-        }),
-      ),
-    [captureScopeIdentity, composerThreadId],
-  );
-  const subscribeDraftCapture = useCallback(
-    (listener: () => void) =>
-      composerThreadId
-        ? subscribeComposerDraftCapture(
-            { threadId: composerThreadId, composerScopeIdentity: captureScopeIdentity },
-            listener,
-          )
-        : () => {},
-    [captureScopeIdentity, composerThreadId],
-  );
-  const draftCaptureLocked = useSyncExternalStore(
-    subscribeDraftCapture,
-    isDraftCaptureLocked,
-    isDraftCaptureLocked,
-  );
   const imageEditComposerTarget = resolveImageEditComposerTarget({
     composerScopeIdentity: model.composerScopeIdentity,
     chatKey: model.composerChatKey,
@@ -1977,8 +1828,7 @@ function HydratedThreadComposer({
         threadId: composerThreadId,
         scopeKey: composerScopeKey,
         append: (images) => {
-          if (!imageInputSupported || !composerMountedRef.current || isDraftCaptureLocked())
-            return false;
+          if (!imageInputSupported || !composerMountedRef.current) return false;
           imageAttachmentController.addResolvedImages(images);
           return true;
         },
@@ -1990,7 +1840,6 @@ function HydratedThreadComposer({
       composerScopeKey,
       imageInputSupported,
       imageAttachmentController,
-      isDraftCaptureLocked,
     ],
   );
   useEffect(() => {
@@ -2187,7 +2036,6 @@ function HydratedThreadComposer({
 
   const handleLargeTextPaste = useCallback(
     (text: string): boolean => {
-      if (isDraftCaptureLocked()) return true;
       const id = createComposerAttachmentId("pasted_text");
       pastedTextOperationCounterRef.current += 1;
       const generation = pastedTextOperationCounterRef.current;
@@ -2213,14 +2061,13 @@ function HydratedThreadComposer({
       });
       return true;
     },
-    [isDraftCaptureLocked, runPastedTextMaterialization, setPastedTextAttachments],
+    [runPastedTextMaterialization, setPastedTextAttachments],
   );
 
   const addOrdinaryComposerFiles = useCallback(
     async (files: readonly File[], source: "paste" | "drop"): Promise<void> => {
-      if (files.length === 0 || isDraftCaptureLocked()) return;
+      if (files.length === 0) return;
 
-      ordinaryFileUploadsRef.current.pending += 1;
       const results = await Promise.allSettled(
         files.map(async (file) => {
           let localPath =
@@ -2256,7 +2103,6 @@ function HydratedThreadComposer({
           } satisfies ComposerFileAttachment;
         }),
       );
-      ordinaryFileUploadsRef.current.pending -= 1;
       if (!composerMountedRef.current) return;
 
       const completed = results.flatMap((result): ComposerFileAttachment[] =>
@@ -2275,14 +2121,6 @@ function HydratedThreadComposer({
       const failure = results.find(
         (result): result is PromiseRejectedResult => result.status === "rejected",
       );
-      ordinaryFileUploadsRef.current.error = failure
-        ? failure.reason instanceof Error
-          ? failure.reason.message
-          : getIntl().formatMessage({
-              id: "conversation.localConversationThreadComposer.addFilesDetail",
-              defaultMessage: "Could not add one or more files",
-            })
-        : null;
       if (failure)
         toastFailure(
           getIntl().formatMessage({
@@ -2292,13 +2130,12 @@ function HydratedThreadComposer({
           failure.reason,
         );
     },
-    [isDraftCaptureLocked, setFileAttachments],
+    [setFileAttachments],
   );
 
   const libraryReadAuthority = useLibraryFileReadAuthority();
   const handlePasteFiles = useCallback(
     (payload: ComposerPastedFiles): boolean => {
-      if (isDraftCaptureLocked()) return true;
       if (payload.libraryImages.length > 0) {
         if (!libraryReadAuthority) return false;
         addCopiedLibraryImages(
@@ -2316,12 +2153,7 @@ function HydratedThreadComposer({
       }
       return payload.imageFiles.length > 0 || payload.otherFiles.length > 0;
     },
-    [
-      addOrdinaryComposerFiles,
-      imageAttachmentController,
-      isDraftCaptureLocked,
-      libraryReadAuthority,
-    ],
+    [addOrdinaryComposerFiles, imageAttachmentController, libraryReadAuthority],
   );
 
   const handleRetryPastedTextAttachment = useCallback(
@@ -2457,7 +2289,6 @@ function HydratedThreadComposer({
 
   const submitThreadGoalDraft = useCallback(
     async (draft: ThreadGoalSubmissionDraft): Promise<boolean> => {
-      if (isDraftCaptureLocked()) return false;
       if (draft.hasUnsupportedAttachments) {
         toast.danger(getThreadGoalMessage("composer.threadGoal.materializeError"), {
           id: "thread-goal-materialize-failed",
@@ -2626,7 +2457,6 @@ function HydratedThreadComposer({
       clearAdmittedSubmission,
       completeSuccessfulSubmission,
       imageEditDraft,
-      isDraftCaptureLocked,
       model.conversation,
       model.hostId,
       model.composerChatKey,
@@ -2688,7 +2518,6 @@ function HydratedThreadComposer({
       );
       return false;
     }
-    if (isDraftCaptureLocked()) return false;
     if (hasPendingPastedTextAttachments) return false;
     // Nothing is chosen to send this to yet, so choosing is the next step and the message stays.
     const catalog = model.provider?.modelCatalog;
@@ -4612,9 +4441,7 @@ function HydratedThreadComposer({
                     defaultMessage: "Select a thread",
                   }));
   const isPromptEditorDisabled =
-    (model.conversation === null && !canStartNewThread) ||
-    busyAction !== null ||
-    draftCaptureLocked;
+    (model.conversation === null && !canStartNewThread) || busyAction !== null;
   useComposerIntentFocus({
     chat: model.composerChatKey,
     intent: focusIntent,
@@ -4625,169 +4452,6 @@ function HydratedThreadComposer({
     onSettled: onIntentSettled,
   });
 
-  const captureReaderRef = useRef<() => ComposerDraftCaptureResult>(() => ({
-    status: "blocked",
-    reason: "unavailable",
-    message: intl.formatMessage({
-      id: "conversation.localConversationThreadComposer.draftUnavailable",
-      defaultMessage: "This conversation's draft is unavailable.",
-    }),
-  }));
-  useLayoutEffect(() => {
-    captureReaderRef.current = () => {
-      if (
-        busyAction !== null ||
-        model.isThreadRunning ||
-        isStarting ||
-        isDictating ||
-        isTranscribing ||
-        isRealtimeVoiceActive
-      ) {
-        return {
-          status: "blocked",
-          reason: "busy",
-          message: intl.formatMessage({
-            id: "conversation.localConversationThreadComposer.waitBeforeSaving",
-            defaultMessage: "Wait for this conversation's current action to finish before saving.",
-          }),
-        };
-      }
-      const promptState = maitaiStore.jotaiStore.get(
-        getConcretePersistedAtom(maitaiStore, composerPromptDraftsAtom),
-      );
-      const imageState = maitaiStore.jotaiStore.get(
-        getConcretePersistedAtom(maitaiStore, composerImageDraftsAtom),
-      );
-      if (promptState.status === "loading" || imageState.status === "loading") {
-        return {
-          status: "blocked",
-          reason: "draft-loading",
-          message: intl.formatMessage({
-            id: "conversation.localConversationThreadComposer.waitForDraft",
-            defaultMessage: "Wait for the draft to finish loading.",
-          }),
-        };
-      }
-      if (promptState.status === "error" || imageState.status === "error") {
-        return {
-          status: "blocked",
-          reason: "draft-error",
-          message:
-            promptState.error?.message ??
-            imageState.error?.message ??
-            intl.formatMessage({
-              id: "conversation.localConversationThreadComposer.draftSaveRetry",
-              defaultMessage: "The draft could not be saved. Try again.",
-            }),
-        };
-      }
-      const images = composerHandle.get(composerImageAttachmentsAtom);
-      const pasted = composerHandle.get(composerPastedTextAttachmentsAtom);
-      if (
-        images.some(
-          (image) => image.materializationStatus === "failed" || image.uploadStatus === "failed",
-        ) ||
-        pasted.some((attachment) => attachment.status === "failed") ||
-        ordinaryFileUploadsRef.current.error
-      ) {
-        return {
-          status: "blocked",
-          reason: "attachment-error",
-          message: intl.formatMessage({
-            id: "conversation.localConversationThreadComposer.attachmentSaveRetry",
-            defaultMessage: "An attachment could not be added. Retry or remove it before saving.",
-          }),
-        };
-      }
-      if (
-        images.some(
-          (image) => image.materializationStatus !== "ready" || image.uploadStatus === "uploading",
-        ) ||
-        pasted.some((attachment) => attachment.status === "pending") ||
-        ordinaryFileUploadsRef.current.pending > 0 ||
-        getBrowserImageAttachmentsSnapshot(browserAnnotationConversationId).length > 0
-      ) {
-        return {
-          status: "blocked",
-          reason: "pending-attachments",
-          message: intl.formatMessage({
-            id: "conversation.localConversationThreadComposer.waitForAttachments",
-            defaultMessage: "Wait for attachments to finish uploading before saving.",
-          }),
-        };
-      }
-      if (persistableComposerImages(images).length !== images.length) {
-        return {
-          status: "blocked",
-          reason: "attachment-error",
-          message: intl.formatMessage({
-            id: "conversation.localConversationThreadComposer.imageSaveRetry",
-            defaultMessage: "An image cannot be saved with this draft. Add it again before saving.",
-          }),
-        };
-      }
-      const storedDocument = readPromptDocument();
-      const text = promptEditorRef.current?.getPersistedText() ?? readPrompt();
-      const promptDocument =
-        storedDocument.text === text ? storedDocument : { text, links: [], mentions: [] };
-      return {
-        status: "ready",
-        snapshot: {
-          prompt: text,
-          promptDocument,
-          fileAttachments: composerHandle.get(composerFileAttachmentsAtom),
-          addedFiles: composerHandle.get(composerAddedFilesAtom),
-          imageAttachments: images,
-          appshotContexts: composerHandle.get(composerAppshotContextsAtom),
-          pastedTextAttachments: pasted,
-          commentAttachments: getReviewDiffCommentAttachmentsSnapshot(composerThreadId),
-          browserAnnotationAttachments:
-            getBrowserAnnotationAttachmentsSnapshot(annotationDestination),
-          ...selectionDraft.readSnapshot(),
-          appModelContextAttachments: readComposerAppModelContext(composerHandle),
-          imageEditDraft: getImageEditComposerDraftSnapshot(imageEditComposerChannelId),
-          goalModeActive: composerHandle.get(composerGoalModeActiveAtom),
-        },
-      };
-    };
-  }, [
-    annotationDestination,
-    browserAnnotationConversationId,
-    busyAction,
-    composerHandle,
-    composerThreadId,
-    imageEditComposerChannelId,
-    intl,
-    isDictating,
-    isRealtimeVoiceActive,
-    isStarting,
-    isTranscribing,
-    maitaiStore,
-    model.isThreadRunning,
-    readPrompt,
-    readPromptDocument,
-    selectionDraft,
-  ]);
-  useLayoutEffect(() => {
-    if (!composerThreadId) return;
-    return registerComposerDraftCapture(
-      { threadId: composerThreadId, composerScopeIdentity: captureScopeIdentity },
-      {
-        read: () => captureReaderRef.current(),
-        prepare: (transfer) =>
-          prepareComposerDraftTransferAttachments(
-            transfer,
-            {
-              read: readPastedTextAttachment,
-              create: createPastedTextAttachment,
-              remove: removePastedTextAttachment,
-            },
-            model.hostId,
-          ),
-        persist: (transfer) => persistComposerDraftTransfer(maitaiStore, transfer),
-      },
-    );
-  }, [captureScopeIdentity, composerThreadId, maitaiStore, model.hostId]);
   const primaryShortcutKeys = resolveShortcutKeycapTokens({
     accelerator: resolveThreadComposerPrimaryShortcutAccelerator({
       enterBehavior: model.composerEnterBehavior,
@@ -5065,7 +4729,6 @@ function HydratedThreadComposer({
         />
       </ComposerContextRailSlot>
       <div
-        inert={draftCaptureLocked}
         className={cn(
           "relative",
           (browserImageDropActive || fileDropActive) && COMPOSER_DROP_TARGET_CLASS_NAME,

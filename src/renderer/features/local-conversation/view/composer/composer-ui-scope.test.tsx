@@ -13,7 +13,6 @@ import {
 import {
   MaitaiProvider,
   ScopeProvider,
-  appScope,
   createMaitaiStore,
   disposeMaitaiStore,
   useScopeHandle,
@@ -24,9 +23,6 @@ import {
   clearComposerCompletedDraftAtom,
   composerFileAttachmentsAtom,
   composerGoalModeActiveAtom,
-  consumeComposerDraftTransfer,
-  createComposerDraftTransfer,
-  publishComposerDraftTransfer,
 } from "./composer-draft-state";
 
 const THREAD: ThreadScopeDescriptor = {
@@ -107,39 +103,6 @@ describe("ComposerScope draft ownership", () => {
 
     expect(committedHandle.get(composerFileAttachmentsAtom)).toEqual([]);
     expect(committedHandle.get(composerGoalModeActiveAtom)).toBe(false);
-  });
-
-  test("publishes and consumes a conversation transfer exactly once", () => {
-    const store = createStore();
-    let appHandle: ScopeHandle | null = null;
-    function AppProbe() {
-      const handle = useScopeHandle(appScope);
-      useLayoutEffect(() => {
-        appHandle = handle;
-      }, [handle]);
-      return null;
-    }
-    render(
-      <MaitaiProvider store={store}>
-        <AppProbe />
-      </MaitaiProvider>,
-    );
-    const committedAppHandle = appHandle as ScopeHandle | null;
-    if (!committedAppHandle) throw new Error("Expected AppScope handle");
-    const transfer = createComposerDraftTransfer("thread_target", {
-      prompt: "continue in target",
-      fileAttachments: [],
-      addedFiles: [],
-      imageAttachments: [],
-      appshotContexts: [],
-      pastedTextAttachments: [],
-      commentAttachments: [],
-      goalModeActive: false,
-    });
-
-    publishComposerDraftTransfer(committedAppHandle, transfer);
-    expect(consumeComposerDraftTransfer(committedAppHandle, "thread_target")).toEqual(transfer);
-    expect(consumeComposerDraftTransfer(committedAppHandle, "thread_target")).toBeNull();
   });
 
   test("evicts the least-recent unmounted composer after the exact max-100 boundary", () => {
