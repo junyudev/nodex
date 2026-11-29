@@ -11,41 +11,18 @@ import {
 import type { UnknownRecord } from "./github-workflow-files";
 
 const secretReferencePattern = /secrets\.([A-Za-z_][A-Za-z0-9_]*)/gu;
-/**
- * Secrets bound to a protected environment. Only a job that declares the environment resolves
- * them, and no workflow passes them through `workflow_call` secrets. Signing and tagging keys also
- * stay out of reusable workflows, so only top-level release jobs hold them; the release bucket
- * credentials belong to the publication job inside the reusable promotion workflows.
- */
-const environmentSecretContracts = new Map<
-  string,
-  { readonly secrets: ReadonlySet<string>; readonly inReusableWorkflows: boolean }
->([
-  [
-    "sparkle-feed-finalization",
-    { secrets: new Set(["SPARKLE_ED25519_PRIVATE_KEY"]), inReusableWorkflows: false },
-  ],
-  [
-    "release-publish",
-    { secrets: new Set(["NODEX_RELEASE_TAG_TOKEN"]), inReusableWorkflows: false },
-  ],
+/** Only direct jobs in the owning protected environment can resolve these secrets. */
+const environmentSecretContracts = new Map<string, ReadonlySet<string>>([
+  ["sparkle-feed-finalization", new Set(["SPARKLE_ED25519_PRIVATE_KEY"])],
+  ["release-publish", new Set(["NODEX_RELEASE_TAG_TOKEN"])],
   [
     "release-r2-publish",
-    {
-      secrets: new Set([
-        "CLOUDFLARE_R2_RELEASES_ACCESS_KEY_ID",
-        "CLOUDFLARE_R2_RELEASES_SECRET_ACCESS_KEY",
-      ]),
-      inReusableWorkflows: true,
-    },
+    new Set(["CLOUDFLARE_R2_RELEASES_ACCESS_KEY_ID", "CLOUDFLARE_R2_RELEASES_SECRET_ACCESS_KEY"]),
   ],
-  [
-    "landing-production",
-    { secrets: new Set(["CLOUDFLARE_LANDING_DEPLOY_TOKEN"]), inReusableWorkflows: false },
-  ],
+  ["landing-production", new Set(["CLOUDFLARE_LANDING_DEPLOY_TOKEN"])],
 ]);
 const environmentSecretNames = new Set(
-  [...environmentSecretContracts.values()].flatMap(({ secrets }) => [...secrets]),
+  [...environmentSecretContracts.values()].flatMap((secrets) => [...secrets]),
 );
 const permissionLevels = new Map([
   ["none", 0],
@@ -198,16 +175,10 @@ export const verifyDeclaredReferences = (filePath: string, workflow: UnknownReco
   }
   for (const [jobName, rawJob] of Object.entries(jobs)) {
     const job = requireRecord(rawJob, `${jobName} job`);
-    const contract = environmentSecretContracts.get(environmentName(job) ?? "");
-    const allowed = contract?.secrets ?? new Set<string>();
+    const allowed = environmentSecretContracts.get(environmentName(job) ?? "");
     const references = [...referencedSecrets(job)];
     const reusableEnvironmentSecrets = references
-      .filter(
-        (name) =>
-          reusable &&
-          environmentSecretNames.has(name) &&
-          !(contract?.inReusableWorkflows && allowed.has(name)),
-      )
+      .filter((name) => reusable && environmentSecretNames.has(name))
       .sort();
     if (reusableEnvironmentSecrets.length > 0) {
       throw new Error(
@@ -215,7 +186,7 @@ export const verifyDeclaredReferences = (filePath: string, workflow: UnknownReco
       );
     }
     const misplacedEnvironmentSecrets = references
-      .filter((name) => environmentSecretNames.has(name) && !allowed.has(name))
+      .filter((name) => environmentSecretNames.has(name) && !allowed?.has(name))
       .sort();
     if (misplacedEnvironmentSecrets.length > 0) {
       throw new Error(
@@ -223,9 +194,7 @@ export const verifyDeclaredReferences = (filePath: string, workflow: UnknownReco
       );
     }
     if (reusable) {
-      const undeclared = references
-        .filter((name) => !Object.hasOwn(declared, name) && !allowed.has(name))
-        .sort();
+      const undeclared = references.filter((name) => !Object.hasOwn(declared, name)).sort();
       if (undeclared.length > 0) {
         throw new Error(
           `${path.relative(repositoryRoot, filePath)}:${jobName} references undeclared workflow-call secrets: ${undeclared.join(", ")}`,

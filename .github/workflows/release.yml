@@ -147,27 +147,247 @@ jobs:
           source_sha: ${{ needs.resolve.outputs.source_sha }}
           token: ${{ secrets.NODEX_RELEASE_TAG_TOKEN }}
 
-  promote:
-    name: promote verified distribution
+  publish:
+    name: publish immutable GitHub Release
     needs: [resolve, tag]
-    # A resumed promotion skips feed finalization; a skipped ancestor would otherwise skip this job.
+    # Resuming promotion can skip feed finalization.
     if: ${{ !cancelled() && needs.tag.result == 'success' }}
+    runs-on: ubuntu-latest
+    environment: release-publish
     permissions:
       attestations: read
       contents: write
-    uses: ./.github/workflows/_promote-release.yml
-    with:
-      source_sha: ${{ needs.resolve.outputs.source_sha }}
-      version: ${{ needs.resolve.outputs.version }}
-      tag: ${{ needs.resolve.outputs.tag }}
-    secrets:
-      homebrew_github_token: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
-      skills_github_token: ${{ secrets.NODEX_SKILLS_GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.workflow_sha }}
+      - uses: ./.github/actions/setup-vite-plus
+      - run: vp install --frozen-lockfile
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: nodex-release-bundle-${{ needs.resolve.outputs.source_sha }}
+          path: ${{ runner.temp }}/release-bundle
+
+      - name: Revalidate promotion identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle="${RUNNER_TEMP}/release-bundle/release-bundle.json"
+          node -e '
+            const bundle = require(process.argv[1]);
+            if (
+              bundle.sourceSha !== process.env.EXPECTED_SHA
+              || bundle.version !== process.env.EXPECTED_VERSION
+              || bundle.tag !== process.env.EXPECTED_TAG
+            ) throw new Error("Release Bundle does not match promotion inputs");
+          ' "${bundle}"
+          gh release verify --help >/dev/null
+          echo "GitHub CLI: $(gh --version | head -1)" >> "${GITHUB_STEP_SUMMARY}"
+        env:
+          EXPECTED_SHA: ${{ needs.resolve.outputs.source_sha }}
+          EXPECTED_TAG: ${{ needs.resolve.outputs.tag }}
+          EXPECTED_VERSION: ${{ needs.resolve.outputs.version }}
+
+      - name: Create or reuse exact annotated tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          vp run release:tag -- \
+            --repo "${GITHUB_REPOSITORY}" \
+            --bundle "${RUNNER_TEMP}/release-bundle/release-bundle.json"
+
+      - name: Create, resume, or verify GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          vp run release:publish:github -- \
+            --repo "${GITHUB_REPOSITORY}" \
+            --bundle "${RUNNER_TEMP}/release-bundle/release-bundle.json" \
+            --notes "${RUNNER_TEMP}/release-bundle/release-notes.md"
+          vp run release:verify:remote -- \
+            --repo "${GITHUB_REPOSITORY}" \
+            --bundle "${RUNNER_TEMP}/release-bundle/release-bundle.json"
+
+  skills:
+    name: publish official Agent Skills
+    needs: [resolve, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    runs-on: ubuntu-latest
+    environment: official-skills-publish
+    concurrency:
+      group: official-agent-skills-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.resolve.outputs.source_sha }}
+      - uses: ./.github/actions/setup-vite-plus
+      - run: vp install --frozen-lockfile
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: nodex-release-bundle-${{ needs.resolve.outputs.source_sha }}
+          path: ${{ runner.temp }}/release-bundle
+
+      - name: Regenerate and validate the verified Skill artifact
+        env:
+          NODEX_AGENT_SKILLS_SOURCE_REF: ${{ needs.resolve.outputs.tag }}
+          NODEX_AGENT_SKILLS_SOURCE_REPOSITORY: ${{ github.repository }}
+        run: |
+          vp run agent-skills:generate
+          vp run agent-skills:smoke
+
+      # Regeneration belongs to the immutable source; publishing belongs to the
+      # reviewed workflow revision so recovery can repair downstream adapters.
+      - name: Check out pinned promotion tools
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+      - run: vp install --frozen-lockfile
+        working-directory: .release-tools
+
+      - name: Publish the verified NodexApp/skills release
+        working-directory: .release-tools
+        env:
+          GH_TOKEN: ${{ secrets.NODEX_SKILLS_GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${GH_TOKEN}" ]]; then
+            echo "Missing GH_TOKEN." >&2
+            exit 1
+          fi
+          # Recovery checks out the immutable release source, whose publisher may
+          # predate the current authentication implementation. Keep the GitHub
+          # credential helper as the stable workflow-owned compatibility seam.
+          gh auth setup-git
+          bundle="${RUNNER_TEMP}/release-bundle/release-bundle.json"
+          manifest_sha="$(node -p "require('${bundle}').agentSkills.manifestSha256")"
+          tree_sha="$(node -p "require('${bundle}').agentSkills.treeSha256")"
+          vp run agent-skills:publish -- \
+            --artifact "${GITHUB_WORKSPACE}/.generated/official-agent-skills" \
+            --manifest-sha256 "${manifest_sha}" \
+            --tree-sha256 "${tree_sha}" \
+            --version "${{ needs.resolve.outputs.version }}" \
+            --source-repository "${{ github.repository }}" \
+            --source-ref "${{ needs.resolve.outputs.tag }}"
+
+  r2:
+    name: publish Stable assets and appcasts to R2
+    needs: [resolve, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    runs-on: ubuntu-latest
+    environment: release-r2-publish
+    permissions:
+      contents: read
+    concurrency:
+      group: release-r2-stable
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.workflow_sha }}
+      - uses: ./.github/actions/publish-release-r2
+        with:
+          source_sha: ${{ needs.resolve.outputs.source_sha }}
+          channel: stable
+          access_key_id: ${{ secrets.CLOUDFLARE_R2_RELEASES_ACCESS_KEY_ID }}
+          secret_access_key: ${{ secrets.CLOUDFLARE_R2_RELEASES_SECRET_ACCESS_KEY }}
+
+  homebrew:
+    name: update Homebrew tap
+    needs: [resolve, publish, r2]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.r2.result == 'success' }}
+    runs-on: macos-26
+    environment: homebrew-tap
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.workflow_sha }}
+      - uses: ./.github/actions/setup-vite-plus
+      - run: vp install --frozen-lockfile
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: nodex-release-bundle-${{ needs.resolve.outputs.source_sha }}
+          path: ${{ runner.temp }}/release-bundle
+
+      - name: Generate and publish cask
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+          HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
+          HOMEBREW_TAP: junyudev/tap
+          HOMEBREW_TAP_REPO: junyudev/homebrew-tap
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${GH_TOKEN}" ]]; then
+            echo "Missing HOMEBREW_TAP_GITHUB_TOKEN." >&2
+            exit 1
+          fi
+          generated="${RUNNER_TEMP}/nodex.rb"
+          vp run release:cask -- \
+            --bundle "${RUNNER_TEMP}/release-bundle/release-bundle.json" \
+            --output "${generated}"
+          gh auth setup-git
+          brew tap "${HOMEBREW_TAP}" "https://github.com/${HOMEBREW_TAP_REPO}.git"
+          cask="${HOMEBREW_TAP}/nodex"
+          brew trust --cask "${cask}"
+          tap="$(brew --repository "${HOMEBREW_TAP}")"
+          current="${tap}/Casks/nodex.rb"
+          previous="${RUNNER_TEMP}/previous-nodex.rb"
+          if [[ -f "${current}" ]]; then
+            cp "${current}" "${previous}"
+          fi
+          # Recovery may execute an immutable release source whose generator
+          # predates Homebrew's current canonical DSL. Normalize inside the
+          # registered tap before comparing or validating the derived cask.
+          cp "${generated}" "${current}"
+          brew style --fix --cask "${cask}"
+          brew style --cask "${cask}"
+          if [[ -f "${previous}" ]] && cmp -s "${current}" "${previous}"; then
+            echo "Homebrew tap already contains Nodex ${{ needs.resolve.outputs.version }}."
+          else
+            if [[ -f "${previous}" ]]; then
+              current_version="$(sed -n 's/^  version "\([^"]*\)"/\1/p' "${previous}")"
+              if [[ "${current_version}" == "${{ needs.resolve.outputs.version }}" ]]; then
+                echo "Homebrew already has version ${current_version} with different checksums." >&2
+                exit 1
+              fi
+            fi
+            brew audit --cask --online "${cask}"
+            git -C "${tap}" config user.name "github-actions[bot]"
+            git -C "${tap}" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git -C "${tap}" add Casks/nodex.rb
+            git -C "${tap}" commit -m "chore: update nodex cask to v${{ needs.resolve.outputs.version }}"
+            git -C "${tap}" push origin HEAD
+          fi
+
+      - name: Smoke install published cask
+        env:
+          HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew install --cask --force junyudev/tap/nodex
+          actual="$(/Applications/Nodex.app/Contents/Resources/bin/nodex --version)"
+          if [[ "${actual}" != "nodex ${{ needs.resolve.outputs.version }}" ]]; then
+            echo "Installed CLI reported ${actual}." >&2
+            exit 1
+          fi
 
   testflight:
     name: publish Nodex Mobile to TestFlight
-    needs: [resolve, promote]
-    if: ${{ !cancelled() && needs.promote.result == 'success' }}
+    needs: [resolve, homebrew, skills]
+    if: ${{ !cancelled() && needs.homebrew.result == 'success' && needs.skills.result == 'success' }}
     runs-on: macos-26
     environment: testflight
     permissions:
@@ -205,8 +425,8 @@ jobs:
 
   advance:
     name: roll release notes into main and deploy the changelog
-    needs: [resolve, promote]
-    if: ${{ !cancelled() && needs.promote.result == 'success' }}
+    needs: [resolve, homebrew, skills]
+    if: ${{ !cancelled() && needs.homebrew.result == 'success' && needs.skills.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       actions: write

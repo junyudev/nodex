@@ -275,8 +275,9 @@ Configure `CLOUDFLARE_R2_RELEASES_ACCESS_KEY_ID` and
 `CLOUDFLARE_R2_RELEASES_SECRET_ACCESS_KEY` as environment secrets on
 `release-r2-publish`, using an R2 Object Read & Write credential scoped to
 `nodex-releases`. The release and retention jobs resolve those secrets in the
-protected environment and expose them as `R2_ACCESS_KEY_ID` and
-`R2_SECRET_ACCESS_KEY` for the release commands. Configure
+protected environment. Stable and Nightly bind their publication jobs directly
+to that environment and use the same composite action to publish and verify the
+bundle. Configure
 `CLOUDFLARE_LANDING_DEPLOY_TOKEN` on `landing-production` for the website Worker
 deployment.
 
