@@ -1,3 +1,5 @@
+import type { AgentPluginLayout } from "../../shared/agent-plugins/types";
+import { nativePluginLayoutForBackend } from "../../shared/agents/claude-plugins";
 import { join, posix } from "node:path";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -149,12 +151,15 @@ export const makePluginSessions = Effect.fn("PluginSessions.make")(function* (in
     );
   });
 
-  const acquireProjection = (plugins: readonly CatalogPlugin[]) =>
+  const acquireProjection = (
+    plugins: readonly CatalogPlugin[],
+    nativeLayout: AgentPluginLayout | null,
+  ) =>
     input.skillProjections
-      .acquire(plugins)
+      .acquire(plugins, nativeLayout)
       .pipe(
         Effect.mapError(
-          () => new PluginSessionPreparationError("Could not prepare the Session’s plugin Skills."),
+          () => new PluginSessionPreparationError("Could not prepare the Session’s plugins."),
         ),
       );
 
@@ -165,9 +170,12 @@ export const makePluginSessions = Effect.fn("PluginSessions.make")(function* (in
     base: SessionPlugins,
   ) {
     const eligible = entries.filter(({ scope }) => includesProject(scope, request.projectId));
-    // Skills come from one projection shared by every Session with the same eligible plugins;
+    // Package copies are shared by Sessions with the same delivery;
     // MCP servers are leased per Session. A component that cannot be prepared is left out.
-    const projection = yield* acquireProjection(eligible);
+    const projection = yield* acquireProjection(
+      eligible,
+      nativePluginLayoutForBackend(request.backend),
+    );
     const sessionScope = yield* Effect.scope;
     const servers = yield* Effect.forEach(
       eligible,
@@ -185,8 +193,14 @@ export const makePluginSessions = Effect.fn("PluginSessions.make")(function* (in
         );
       }),
     ).pipe(Effect.map((perPlugin) => perPlugin.flat()));
-    const skillsRoot = projection?.root ?? null;
     const skills = projection ? [...projection.plugins.values()].flatMap((p) => p.skills) : [];
+    const claudePlugins = projection
+      ? [...projection.plugins].flatMap(([pluginId, { directory, claudeName }]) =>
+          claudeName === null
+            ? []
+            : [{ pluginId, name: claudeName, root: join(projection.root, directory) }],
+        )
+      : [];
     const catalogEntries = projection
       ? Array.from(
           projection.plugins,
@@ -227,8 +241,9 @@ export const makePluginSessions = Effect.fn("PluginSessions.make")(function* (in
         : null;
     return {
       ...base,
-      skillsRoot,
+      skillsRoot: projection && skills.length ? projection.root : null,
       skills,
+      claudePlugins,
       mcpServers: servers,
       pluginIds: eligible
         .filter(
@@ -253,6 +268,7 @@ export const makePluginSessions = Effect.fn("PluginSessions.make")(function* (in
     revision,
     skillsRoot: null,
     skills: [],
+    claudePlugins: [],
     mcpServers: [],
     pluginIds: [],
     codexDisabledPluginIds: [],

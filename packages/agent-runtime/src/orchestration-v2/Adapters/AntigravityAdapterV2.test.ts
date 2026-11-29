@@ -2644,6 +2644,7 @@ describe("AntigravityAdapterV2 session system prompt", () => {
                 pluginIds: [],
                 skillsRoot: null,
                 skills: [],
+                claudePlugins: [],
                 codexDisabledPluginIds: [],
                 skillCatalog: {
                   name: "nodex_plugin_skills",

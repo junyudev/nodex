@@ -96,13 +96,14 @@ function presentation(
 function summarizeHooks(
   raw: unknown,
   source: AgentPluginHooks["source"],
+  code: "invalid-component" | "invalid-vendor-data",
   diagnose: Diagnose,
 ): AgentPluginHooks | undefined {
   const config = asObject(raw);
   const events = config && asObject(config.hooks);
   if (!events && (!config || Object.keys(config).length)) {
     diagnose({
-      code: "invalid-vendor-data",
+      code,
       path: source.path,
       field: "hooks",
       message: "Expected a hook event map.",
@@ -132,43 +133,51 @@ function summarizeHooks(
 
 const readHooks = Effect.fnUntraced(function* (
   files: PackageFiles,
-  vendor: VendorManifest,
+  manifestPath: string,
+  declaration: unknown,
+  defaultPath: string,
+  /**
+   * A Claude-layout manifest adds its hooks to the default file and declares inline hooks as an
+   * event map. The OpenAI layout uses its default file only as a fallback.
+   */
+  additive: boolean,
   diagnose: Diagnose,
 ) {
-  const declaration = vendor.data.hooks;
-  const fallback =
-    vendor.source === "openai-extension"
-      ? OPENAI_PLUGIN_NAMESPACE + "/hooks/hooks.json"
-      : "hooks/hooks.json";
-  const sources = Array.isArray(declaration) ? declaration : [declaration];
+  const declared = Array.isArray(declaration) ? declaration : [declaration];
+  const sources = additive && declaration !== undefined ? [undefined, ...declared] : declared;
+  const code = additive ? "invalid-component" : "invalid-vendor-data";
   const hooks: AgentPluginHooks[] = [];
+  const readPaths = new Set<string>();
   for (const source of sources) {
     const inline = asObject(source);
     const path = inline
-      ? vendor.path
+      ? manifestPath
       : source === undefined
-        ? fallback
-        : declaredPath(source, vendor.path, "hooks", diagnose);
-    if (!path) continue;
+        ? defaultPath
+        : declaredPath(source, manifestPath, "hooks", diagnose);
+    if (!path || (!inline && additive && readPaths.has(path))) continue;
     const document = inline
-      ? { value: inline }
-      : yield* readComponentJson(
-          files,
-          path,
-          diagnose,
-          "invalid-vendor-data",
-          source === undefined,
-        );
+      ? { value: additive ? { hooks: inline } : inline }
+      : yield* readComponentJson(files, path, diagnose, code, source === undefined);
     if (!document) continue;
+    if (!inline) readPaths.add(path);
     const summary = summarizeHooks(
       document.value,
       { kind: inline ? "manifest" : "file", path },
+      code,
       diagnose,
     );
     if (summary) hooks.push(summary);
   }
   return hooks;
 });
+
+export const readClaudePluginHooks = (
+  files: PackageFiles,
+  manifestPath: string,
+  declaration: unknown,
+  diagnose: Diagnose,
+) => readHooks(files, manifestPath, declaration, "hooks/hooks.json", true, diagnose);
 
 const readApps = Effect.fnUntraced(function* (
   files: PackageFiles,
@@ -231,7 +240,16 @@ export const readOpenAiPlugin = Effect.fnUntraced(function* (
     vendorSource: vendor.source,
     presentation: presentation(files, vendor, diagnose),
     onboardingSkill,
-    hooks: yield* readHooks(files, vendor, diagnose),
+    hooks: yield* readHooks(
+      files,
+      vendor.path,
+      vendor.data.hooks,
+      vendor.source === "openai-extension"
+        ? OPENAI_PLUGIN_NAMESPACE + "/hooks/hooks.json"
+        : "hooks/hooks.json",
+      false,
+      diagnose,
+    ),
     apps: yield* readApps(files, vendor, diagnose),
   };
 });

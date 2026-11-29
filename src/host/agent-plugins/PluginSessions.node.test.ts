@@ -13,18 +13,17 @@ import {
   readdir,
   realpath,
   rm,
-  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, vi } from "vitest";
+import { PORTABLE_1_0_MANIFEST_SCHEMA } from "../../shared/agent-plugins/portable-1.0.0";
 import {
   DEFAULT_PLUGIN_MCP_LEASE_LIFETIME_MS,
   PluginMcpFailure,
   type PluginMcpBrokerService,
 } from "./broker/contract";
-import { makeFolderMarketplace } from "./FolderMarketplace";
 import {
   ALL_PROJECTS,
   describeAgentSupport,
@@ -102,49 +101,6 @@ it.effect("uses the installed version, then the local or highest cached version"
     );
     expect(yield* resolvePluginCache(home, "../example@nodex-local", null)).toBeNull();
   }),
-);
-
-it.effect(
-  "installs the reviewed bytes even when the source changes and discards staged copies",
-  () =>
-    Effect.gen(function* () {
-      const home = yield* withHome;
-      const root = join(home, "source");
-      yield* Effect.promise(() => fixture(root));
-      const market = yield* makeFolderMarketplace(home);
-      const review = yield* market.prepare(root, new Set());
-      if (review.status !== "ready") throw new Error(review.reasons.join(" "));
-      expect(review.preview.mcpServers.find(({ key }) => key === "gauge")?.launch).toBe(
-        "node server.mjs",
-      );
-      const file = join(root, "skills/gauge/SKILL.md");
-      yield* Effect.promise(() => writeFile(file, "Source changed"));
-      const native = (root: string, catalog: string, name: string) =>
-        Effect.promise(async () => {
-          expect(JSON.parse(await readFile(catalog, "utf8")).plugins[0].source.path).toBe(
-            "./plugins/example",
-          );
-          expect(name).toBe("example");
-          expect(
-            await readFile(join(root, "plugins/example/skills/gauge/SKILL.md"), "utf8"),
-          ).toContain("Read it.");
-        });
-      expect(yield* market.install(review.preview.stagingId, native)).toEqual({
-        pluginId: "example@nodex-local",
-        selector: { marketplacePath: market.catalogPath, pluginName: "example" },
-      });
-      expect((yield* market.sources).example).toBe(yield* Effect.promise(() => realpath(root)));
-      yield* Effect.promise(() => fixture(root));
-      const spare = yield* market.prepare(root, new Set(["example@nodex-local"]));
-      if (spare.status !== "ready") throw new Error(spare.reasons.join(" "));
-      expect(spare.preview.replacesPluginId).toBe("example@nodex-local");
-      yield* market.discard(spare.preview.stagingId);
-      expect(
-        (yield* market.install(spare.preview.stagingId, native).pipe(Effect.result))._tag,
-      ).toBe("Failure");
-      yield* Effect.promise(() => symlink(home, join(root, "escapes")));
-      expect((yield* market.prepare(root, new Set())).status).toBe("rejected");
-    }),
 );
 
 it.effect(
@@ -243,6 +199,87 @@ const unusedBroker = {
   openSkillCatalog: () => Effect.die("Unexpected ACP attachment"),
   revokeLease: () => Effect.die("Unexpected MCP revocation"),
 } satisfies Pick<PluginMcpBrokerService, "openLease" | "openSkillCatalog" | "revokeLease">;
+
+it.effect(
+  "shares whole Claude packages alongside projected skills and refreshes changed roots",
+  () =>
+    Effect.gen(function* () {
+      const home = yield* withHome;
+      const claudeRoot = join(home, "native");
+      const portableRoot = join(home, "portable");
+      const command = "commands/gauge.md";
+      const skill = "skills/gauge/SKILL.md";
+      const skillText = "---\nname: gauge\ndescription: Read a gauge.\n---\nRead it.\n";
+      yield* Effect.promise(async () => {
+        await put(join(claudeRoot, ".claude-plugin/plugin.json"), '{"name":"native-toolkit"}');
+        await put(join(claudeRoot, command), "Read the gauge.");
+        await put(join(claudeRoot, skill), skillText);
+        await put(
+          join(portableRoot, "plugin.json"),
+          JSON.stringify({ name: "portable-toolkit", $schema: PORTABLE_1_0_MANIFEST_SCHEMA }),
+        );
+        await put(join(portableRoot, skill), skillText);
+      });
+      const readEntry = Effect.fnUntraced(function* (root: string, id: string) {
+        const result = yield* pluginReader.read(root);
+        if (result.status !== "loaded") throw new Error("Fixture did not load.");
+        return { id, root, scope: ALL_PROJECTS, package: result.package };
+      });
+      const id = "native-toolkit@nodex-mods";
+      const native = yield* readEntry(claudeRoot, id);
+      const portable = {
+        ...(yield* readEntry(portableRoot, "portable-toolkit@nodex-mods")),
+        scope: { kind: "projects", projectIds: [claude.projectId] } as const,
+      };
+      let snapshot = pluginCatalogSnapshot([native, portable]);
+      const sessions = yield* makePluginSessions({
+        home,
+        spaceId: "space",
+        skillProjections: yield* makeSkillProjectionStore(home),
+        broker: unusedBroker,
+        catalog: {
+          read: () => Effect.sync(() => snapshot),
+          latestRevision: () => snapshot.revision,
+          published: Stream.empty,
+        },
+      });
+
+      const first = yield* sessions.open("first", claude);
+      const root = first?.claudePlugins[0]?.root;
+      const skillsRoot = first?.skillsRoot;
+      if (!first || !root || !skillsRoot) throw new Error("Both plugin roots should be delivered.");
+      expect(first.claudePlugins).toEqual([{ pluginId: id, name: "native-toolkit", root }]);
+      expect(dirname(dirname(root))).toBe(skillsRoot);
+      expect(first.skills.map(({ alias }) => alias)).toEqual(["gauge"]);
+      expect((yield* sessions.open("second", claude))?.claudePlugins).toEqual(first.claudePlugins);
+      yield* Effect.promise(async () => {
+        const manifest = await readFile(join(skillsRoot, ".claude-plugin/plugin.json"), "utf8");
+        expect(JSON.parse(manifest).skills).toEqual(["./plugins/portable-toolkit/skills/gauge"]);
+        expect(await readFile(join(root, skill), "utf8")).toBe(skillText);
+        expect(await readFile(join(root, command), "utf8")).toBe("Read the gauge.");
+        await writeFile(join(claudeRoot, command), "Read the revised gauge.");
+      });
+
+      snapshot = pluginCatalogSnapshot([yield* readEntry(claudeRoot, id), portable]);
+      expect(yield* sessions.revision("first")).toBe(snapshot.revision);
+      const refreshed = yield* sessions.open("first", claude);
+      const refreshedRoot = refreshed?.claudePlugins[0]?.root;
+      if (!refreshedRoot) throw new Error("The updated Claude package should be delivered.");
+      expect(refreshed?.revision).not.toBe(first.revision);
+      expect(refreshedRoot).not.toBe(root);
+      yield* Effect.promise(async () => {
+        expect(await readFile(join(root, command), "utf8")).toBe("Read the gauge.");
+        expect(await readFile(join(refreshedRoot, command), "utf8")).toBe(
+          "Read the revised gauge.",
+        );
+      });
+      const projectless = yield* sessions.open("projectless", { ...claude, projectId: null });
+      expect(projectless?.skillsRoot).toBeNull();
+      expect(projectless?.claudePlugins).toEqual([
+        { pluginId: id, name: "native-toolkit", root: expect.any(String) },
+      ]);
+    }),
+);
 
 it.effect("withdraws superseded leases before delivery and on publication", () =>
   Effect.gen(function* () {

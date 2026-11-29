@@ -1,5 +1,4 @@
 {
   "name": "claude-toolkit",
-  "skills": "./skills/",
-  "hooks": "./ignored.json"
+  "skills": "./skills/"
 }
