@@ -1,5 +1,6 @@
 import { isAlias, isMap, isScalar, parseDocument, visit } from "yaml";
 import type { MarkdownSourceSpan } from "../nodex-markdown";
+import { locateFrontmatter } from "../markdown/frontmatter";
 
 const keys = ["name", "description"] as const;
 type FieldName = (typeof keys)[number];
@@ -31,19 +32,13 @@ export interface SkillHeader {
 }
 
 export function readSkillHeader(text: string): SkillHeader {
-  const start = text.startsWith("\uFEFF") ? 1 : 0;
   const fields: Record<FieldName, Field> = { name: { value: null }, description: { value: null } };
-  const opener = /^---[ \t]*(?:\r\n|\r|\n|$)/.exec(text.slice(start));
-  if (!opener) return { bodyStart: start, fields };
-
-  const yamlStart = start + opener[0].length;
-  const rest = text.slice(yamlStart);
-  const closer = /(^|\r\n|\r|\n)(?:---|\.\.\.)[ \t]*(?:\r\n|\r|\n|$)/.exec(rest);
-  if (!closer)
+  const location = locateFrontmatter(text);
+  if (location.kind === "none") return { bodyStart: location.bodyStart, fields };
+  if (location.kind === "unclosed")
     return { bodyStart: text.length, fields, reason: "The frontmatter has no closing delimiter." };
 
-  const bodyStart = yamlStart + closer.index + closer[0].length;
-  const yaml = rest.slice(0, closer.index + closer[1]!.length);
+  const { yamlStart, yaml, bodyStart } = location;
   const document = parseDocument(yaml);
   const map = document.contents;
   if (document.errors.length || document.warnings.length || !isMap(map)) {

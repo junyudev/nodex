@@ -1,7 +1,7 @@
 # Page Editor Attachment Chip Behavior
 
 Status: Active
-Last Updated: 2026-11-09
+Last Updated: 2026-11-29
 
 This document describes the current pasted-attachment behavior inside the BlockNote Page editor.
 
@@ -9,6 +9,7 @@ It is the detailed source of truth for:
 
 - oversized-text paste prompting
 - native file/folder paste prompting
+- native desktop file/folder drops into a Page body
 - inline attachment chip insertion
 - attachment chip rendering, hover, opening, and actions
 - attachment-related Nodex Markdown serialization and clipboard plain-text behavior
@@ -20,6 +21,7 @@ The main product spec should stay high-level and defer to this document for exac
 Included:
 
 - paste interception for oversized text and native desktop file/folder pastes
+- desktop file/folder drops, which add content as a paste at the drop point would
 - dialog choices and when each choice is shown
 - inline Nodex Markdown syntax for attachments
 - attachment chip visual contract and interaction model
@@ -145,6 +147,26 @@ It does not trigger for:
 - file-like strings inside `text/plain`
 - browser runtime that lacks the Electron clipboard inspection surface
 
+### Native desktop file drop
+
+Files and folders dropped from the desktop into a Page body land on the line
+between Blocks that the drop cursor shows: beside the Block under the pointer,
+above or below its middle. An empty paragraph on that line is replaced. What
+the drop adds follows the paste rules:
+
+- one Markdown file (`.md` or `.markdown`) adds its Blocks, read as a Markdown
+  file as [Markdown Interchange](../references/markdown-interchange.md#reading-markdown)
+  describes
+- images become image Blocks, as an image paste does
+- any other files or folders, including several Markdown files, open the
+  native file/folder prompt, and the chips go in a new paragraph on that line
+
+A Markdown file whose text would trigger the oversized-text prompt opens the
+native file prompt for that file instead. An empty file adds nothing. Like a
+paste, the drop's target ends if its Block is deleted, its view closes or its
+Document generation is replaced before the content is ready. A drop inside a
+nested editor belongs to that editor, and a read-only body takes no drop.
+
 ## Paste Priority
 
 Paste handling order is:
@@ -230,7 +252,7 @@ The editor:
 
 ### `Keep as Link`
 
-Available only for real native file/folder paste.
+Available only for real native file/folder paste or drop.
 
 The editor:
 

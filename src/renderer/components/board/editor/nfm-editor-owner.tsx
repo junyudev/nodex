@@ -31,6 +31,7 @@ import {
 import { createNfmLinkExtension } from "./nfm-link-extension";
 import { LinkSiteIconSlots } from "./nfm-link-site-icons";
 import { NFM_DROP_CURSOR_OPTIONS } from "./nfm-drop-indicator";
+import { nfmFileDropCursorHooks } from "./nfm-desktop-file-drop";
 import {
   NfmStructuralEditingController,
   type NfmStructuralEditingSession,
@@ -125,7 +126,9 @@ export class NfmEditorOwner {
       schema: file ? (nfmFileSchema as unknown as typeof nfmSchema) : nfmSchema,
       generateBlockId: createUuidV7,
       tabBehavior: "prefer-indent" as const,
-      dropCursor: NFM_DROP_CURSOR_OPTIONS,
+      dropCursor: file
+        ? NFM_DROP_CURSOR_OPTIONS
+        : { ...NFM_DROP_CURSOR_OPTIONS, hooks: nfmFileDropCursorHooks },
       ...(file
         ? { trailingBlock: false }
         : {
@@ -139,7 +142,8 @@ export class NfmEditorOwner {
         cellTextColor: false,
         splitCells: false,
       },
-      disableExtensions: [...NFM_DISABLED_EXTENSIONS, "link"],
+      // Page bodies own desktop file drops (see nfm-desktop-file-drop); Nodex has no file Block.
+      disableExtensions: [...NFM_DISABLED_EXTENSIONS, "link", ...(file ? [] : ["dropFile"])],
       extensions: createNfmEditorExtensions({
         file,
         resolveCopiedFileReferences: (payload) =>

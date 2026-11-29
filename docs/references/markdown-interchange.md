@@ -14,8 +14,10 @@ HTML conversion and portable output. Written-message behavior belongs to
 Markdown pasted into a Page uses the boundary reader. It follows GitHub comment
 line breaks: one newline is a line break, while a blank line separates Blocks.
 Plain text that is not Markdown keeps its lines instead, as
-[Clipboard sources](#clipboard-sources) describes. A Markdown file uses document
-reading, which folds soft line breaks into spaces. Exact writes refuse malformed
+[Clipboard sources](#clipboard-sources) describes. A Markdown file, such as one
+dropped into a Page, uses document reading, which folds soft line breaks into
+spaces. YAML front matter at its top stays whole as a YAML code Block; empty
+front matter adds nothing. Exact writes refuse malformed
 Nodex forms with their line and reason. The language reference and Rust
 round-trip fixture own the grammar.
 

@@ -2,6 +2,8 @@ import { getIntl } from "@/lib/i18n";
 import { toast } from "@/components/ui/toast";
 import { createUuidV7 } from "../../../../shared/uuid-v7";
 import type { ImageSourceDimensions } from "../../../../shared/image-layout";
+import { readMarkdownFile } from "../../../../shared/markdown";
+import { markdownBlocksForEditor } from "../../../../shared/nodex-markdown/blocknote";
 import { hasTypedOwnerType } from "@/lib/typed-owner-blocks";
 import type { NfmEditorOwner } from "./nfm-editor-owner";
 import type { FilePlacementRuntime } from "./file-runtime";
@@ -37,10 +39,6 @@ export async function pasteNfmResourceAttachments({
   readonly closeDialog: () => void;
 }): Promise<void> {
   const editor = owner.editor;
-  const typedTarget = hasTypedOwnerType([
-    ...(dialog.target.selectedBlockTypes ?? []),
-    dialog.target.currentBlockType ?? null,
-  ]);
   if (mode === "materialized" && !canMaterializePasteResourceItems(dialog.items)) {
     setError(
       getIntl().formatMessage({
@@ -182,8 +180,8 @@ export async function pasteNfmResourceAttachments({
         }),
       );
     }
-    const inserted = typedTarget
-      ? (owner.getActiveStructuralSession()?.handleBlockPaste([
+    const inserted = isTypedOwnerTarget(dialog.target)
+      ? pasteTypedOwnerBlocks(owner, [
           {
             id: createUuidV7(),
             type: "paragraph",
@@ -191,7 +189,7 @@ export async function pasteNfmResourceAttachments({
             content: nextAttachments,
             children: [],
           },
-        ]) ?? false)
+        ])
       : insertAttachmentsAtPasteTarget(editor, dialog.target, nextAttachments);
     if (!inserted) {
       throw new Error(
@@ -245,10 +243,6 @@ export async function pasteNfmImages({
         };
       }),
     );
-    const typedTarget = hasTypedOwnerType([
-      ...(target.selectedBlockTypes ?? []),
-      target.currentBlockType ?? null,
-    ]);
     if (!target.selection?.restore()) {
       throw new Error(
         getIntl().formatMessage({
@@ -257,16 +251,8 @@ export async function pasteNfmImages({
         }),
       );
     }
-    const inserted = typedTarget
-      ? (owner
-          .getActiveStructuralSession()
-          ?.handleBlockPaste(
-            blocks as Parameters<
-              NonNullable<
-                ReturnType<NfmEditorOwner["getActiveStructuralSession"]>
-              >["handleBlockPaste"]
-            >[0],
-          ) ?? false)
+    const inserted = isTypedOwnerTarget(target)
+      ? pasteTypedOwnerBlocks(owner, blocks)
       : insertBlocksAtPasteTarget(editor, target, blocks);
     if (!inserted)
       throw new Error(
@@ -289,3 +275,70 @@ export async function pasteNfmImages({
     target.selection?.release();
   }
 }
+
+/**
+ * Adds a dropped Markdown file's Blocks on the drop's line once its text loads, read as a
+ * document. A file too large to paste directly is offered as an attachment instead; that offer
+ * takes over the target.
+ */
+export async function pasteNfmMarkdownFile({
+  owner,
+  file,
+  target,
+  fitsDirectly,
+  offerAsAttachment,
+}: {
+  readonly owner: PasteCommandOwner;
+  readonly file: File;
+  readonly target: PasteResourceTarget;
+  readonly fitsDirectly: (text: string) => boolean;
+  readonly offerAsAttachment: () => void;
+}): Promise<void> {
+  let offered = false;
+  try {
+    const text = await file.text();
+    if (!text.trim()) return;
+    if (!fitsDirectly(text)) {
+      offered = true;
+      offerAsAttachment();
+      return;
+    }
+    const blocks = markdownBlocksForEditor(readMarkdownFile(text));
+    if (!target.selection?.restore()) {
+      throw new Error(
+        getIntl().formatMessage({
+          id: "editor.nfmPasteCommands.dropPositionLost",
+          defaultMessage: "The place the file was dropped is no longer available.",
+        }),
+      );
+    }
+    if (!insertBlocksAtPasteTarget(owner.editor, target, blocks))
+      throw new Error(markdownFileFailure(file));
+  } catch (error) {
+    console.error("Failed to insert a dropped Markdown file", error);
+    toast.danger(markdownFileFailure(file), {
+      description: error instanceof Error ? error.message : undefined,
+    });
+  } finally {
+    if (!offered) target.selection?.release();
+  }
+}
+
+const markdownFileFailure = (file: File): string =>
+  getIntl().formatMessage(
+    { id: "editor.nfmPasteCommands.markdownFileFailed", defaultMessage: "Couldn’t add {name}" },
+    { name: file.name },
+  );
+
+const isTypedOwnerTarget = (target: PasteResourceTarget): boolean =>
+  hasTypedOwnerType([...(target.selectedBlockTypes ?? []), target.currentBlockType ?? null]);
+
+/** A typed-owner selection takes Blocks only through its structural session. */
+const pasteTypedOwnerBlocks = (owner: PasteCommandOwner, blocks: readonly unknown[]): boolean =>
+  owner
+    .getActiveStructuralSession()
+    ?.handleBlockPaste(
+      blocks as Parameters<
+        NonNullable<ReturnType<NfmEditorOwner["getActiveStructuralSession"]>>["handleBlockPaste"]
+      >[0],
+    ) ?? false;

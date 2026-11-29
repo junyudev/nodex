@@ -16,7 +16,7 @@ import { BlockNoteView } from "@blocknote/shadcn";
 import type { Node } from "@tiptap/pm/model";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
-import { act, render } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { renderWithAppMaitai } from "@/test/app-maitai";
 import {
@@ -26,6 +26,12 @@ import {
 } from "../../../../shared/clipboard-paste";
 import { createNfmPasteHandler, NfmStructuredClipboardExtension } from "./nfm-editor-extensions";
 import { nfmSchema } from "./nfm-schema";
+import { nfmPasteTargetExtension } from "./nfm-paste-target";
+import {
+  readNfmDesktopFileDrop,
+  setupNfmDesktopFileDrop,
+  type NfmDesktopFileDropPorts,
+} from "./nfm-desktop-file-drop";
 import {
   richHtmlPageMarkdown,
   richHtmlPlainText,
@@ -1154,5 +1160,124 @@ describe("nfm text paste", () => {
       expect(blocks.map((block) => block.type)).toEqual(["paragraph"]);
       expect(texts(blocks)).toEqual(["- not a list"]);
     });
+  });
+});
+
+describe("nfm desktop file drop", () => {
+  const filesTransfer = (...files: File[]) => {
+    const data = new DataTransfer();
+    for (const file of files) data.items.add(file);
+    return data;
+  };
+
+  /** Drops a Markdown file `height` down `selector`, and returns the Page once it has changed. */
+  async function dropMarkdownFile(
+    initialContent: NonNullable<Parameters<typeof BlockNoteEditor.create>[0]>["initialContent"],
+    selector: string,
+    markdown: string,
+    height = 0.5,
+  ) {
+    const editor = BlockNoteEditor.create({
+      schema: nfmSchema,
+      initialContent,
+      pasteHandler: createNfmPasteHandler(),
+      extensions: [nfmPasteTargetExtension()],
+      disableExtensions: ["dropFile"],
+    });
+    const offered: unknown[] = [];
+    const ports: NfmDesktopFileDropPorts = {
+      fitsDirectly: () => true,
+      pasteImages: (files) => offered.push(files),
+      offerAttachments: (items) => offered.push(items),
+    };
+    const view = renderWithAppMaitai(
+      <div className="nfm-editor">
+        <BlockNoteView editor={editor} formattingToolbar={false} sideMenu={false} />
+      </div>,
+    );
+    const container = view.container.querySelector<HTMLElement>(".nfm-editor")!;
+    const stop = setupNfmDesktopFileDrop(
+      container,
+      { editor: editor as never, getActiveStructuralSession: () => null },
+      () => ports,
+    );
+    try {
+      await act(settleEditor);
+      const before = writeMarkdown(editor.document as unknown as MarkdownBlock[]);
+      const landing = container.querySelector<HTMLElement>(selector)!;
+      const rect = landing.getBoundingClientRect();
+      await act(async () => {
+        landing.dispatchEvent(
+          new DragEvent("drop", {
+            bubbles: true,
+            cancelable: true,
+            clientX: rect.left + rect.width / 2,
+            clientY: rect.top + rect.height * height,
+            dataTransfer: filesTransfer(new File([markdown], "note.md")),
+          }),
+        );
+        await settleEditor();
+      });
+      await waitFor(() =>
+        expect(writeMarkdown(editor.document as unknown as MarkdownBlock[])).not.toBe(before),
+      );
+      expect(offered).toEqual([]);
+      return editor.document as unknown as MarkdownBlock[];
+    } finally {
+      stop();
+      view.unmount();
+      editor._tiptapEditor.destroy();
+    }
+  }
+
+  const settleEditor = async () => {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    await Promise.resolve();
+  };
+
+  test("a dropped Markdown file adds its Blocks where it lands", async () => {
+    const blocks = await dropMarkdownFile(
+      [
+        { id: "first", type: "paragraph", content: "First" },
+        { id: "landing", type: "paragraph" },
+        { id: "last", type: "paragraph", content: "Last" },
+      ],
+      '[data-id="landing"] .bn-inline-content',
+      "---\ntags: [meeting]\n---\n# Standup\n\nline one\nline two\n",
+    );
+    // Front matter stays whole as YAML, and a file's single newlines read as spaces.
+    expect(writeMarkdown(blocks)).toBe(
+      "First\n\n```yaml\ntags: [meeting]\n```\n\n# Standup\n\nline one line two\n\nLast",
+    );
+  });
+
+  test("a file is added as whole Blocks on the line it is dropped on", async () => {
+    const content = [
+      { id: "image", type: "image", props: { url: "data:image/png;base64,YQ==" } },
+      { id: "after", type: "paragraph", content: "After" },
+    ] as const;
+    // Over the lower half of an image, the line is below it; the image stays.
+    const belowImage = await dropMarkdownFile([...content], '[data-id="image"]', "# Dropped", 0.75);
+    expect(belowImage.map((block) => block.type)).toEqual(["image", "heading", "paragraph"]);
+    // Over text, the file's Blocks go beside the paragraph instead of splitting it.
+    const aboveText = await dropMarkdownFile([...content], '[data-id="after"]', "# Dropped", 0.25);
+    expect(writeMarkdown(aboveText.slice(1))).toBe("# Dropped\n\nAfter");
+  });
+
+  test("other dropped files go where a paste of them would", () => {
+    const image = new File(["png"], "chart.png", { type: "image/png" });
+    const pdf = new File(["pdf"], "report.pdf", { type: "application/pdf" });
+    const note = new File(["# Note"], "note.markdown");
+    expect(readNfmDesktopFileDrop(filesTransfer(note))).toMatchObject({
+      kind: "markdown",
+      item: { kind: "file", name: "note.markdown" },
+    });
+    expect(readNfmDesktopFileDrop(filesTransfer(image))).toMatchObject({ kind: "images" });
+    // Several Markdown files, or any other file, are offered as attachments.
+    expect(readNfmDesktopFileDrop(filesTransfer(pdf, note))).toMatchObject({
+      kind: "attachments",
+      items: [{ name: "report.pdf" }, { name: "note.markdown" }],
+    });
+    expect(readNfmDesktopFileDrop(new DataTransfer())).toBeNull();
   });
 });

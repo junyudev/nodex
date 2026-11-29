@@ -144,10 +144,12 @@ import { reportNfmChatSendFailure } from "./nfm-chat-send-feedback";
 import { resolveSendBlockSelection } from "./send-block-selection";
 import { PasteResourceDialog } from "./paste-resource-dialog";
 import { pasteNfmImages, pasteNfmResourceAttachments } from "./nfm-paste-commands";
+import { setupNfmDesktopFileDrop, type NfmDesktopFileDropPorts } from "./nfm-desktop-file-drop";
 import {
   clipboardFilesFromDataTransfer,
   continueInlinePaste,
   capturePasteResourceTarget,
+  fileAttachmentDialog,
   normalizeClipboardFileDraftItems,
   shouldPromptForOversizedText,
   type PasteResourceDialogState,
@@ -1081,12 +1083,9 @@ function NfmEditorInstance({
       }
 
       if (clipboardFiles.length > 0) {
-        const fileDraftItems = normalizeClipboardFileDraftItems(clipboardFiles);
-        setPasteResourceDialog({
-          target,
-          items: fileDraftItems,
-          allowLink: fileDraftItems.every((item) => Boolean(item.path)),
-        });
+        setPasteResourceDialog(
+          fileAttachmentDialog(target, normalizeClipboardFileDraftItems(clipboardFiles)),
+        );
         return;
       }
 
@@ -1111,6 +1110,28 @@ function NfmEditorInstance({
       container.removeEventListener("paste", handlePasteCapture, true);
     };
   }, [editor, pasteResourceDialog, pasteResourceSettings, serializeEditorToNfm]);
+
+  // Files dropped from the desktop paste on the drop's line; an open paste prompt refuses them.
+  const readDesktopFileDropPorts = useEffectEvent((): NfmDesktopFileDropPorts | null =>
+    pasteResourceDialog
+      ? null
+      : {
+          fitsDirectly: (text) =>
+            !shouldPromptForOversizedText(
+              text,
+              serializeEditorToNfm().length,
+              pasteResourceSettings,
+            ),
+          pasteImages: (files, target) => void handleImagePaste([...files], target),
+          offerAttachments: (items, target) =>
+            setPasteResourceDialog(fileAttachmentDialog(target, items)),
+        },
+  );
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    return setupNfmDesktopFileDrop(container, owner, () => readDesktopFileDropPorts());
+  }, [owner]);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const selectionObservationRef = useRef<ReturnType<

@@ -3,7 +3,11 @@ import { DEFAULT_PASTE_RESOURCE_SETTINGS } from "../../../lib/paste-resource-set
 import { readNodexClipboardFragment } from "../../../../shared/clipboard-paste";
 import { readPageTextPaste } from "../../../../shared/markdown";
 import { pasteNfmBlocks, type NfmBlocksPasteEditor } from "./nfm-paste-blocks";
-import { captureNfmPasteTarget, type NfmPasteTarget } from "./nfm-paste-target";
+import {
+  captureNfmBlockTarget,
+  captureNfmPasteTarget,
+  type NfmPasteTarget,
+} from "./nfm-paste-target";
 import { isEmptyParagraphBlock } from "./nfm-empty-paragraph";
 
 export interface PasteResourceTarget {
@@ -14,6 +18,8 @@ export interface PasteResourceTarget {
   currentBlockType?: string | null;
   canInsertInline: boolean;
   replaceCurrentEmptyParagraph: boolean;
+  /** The side of the current Block new Blocks go: after it unless a drop's line is above it. */
+  readonly placement?: "before" | "after";
 }
 
 export interface PasteResourceDraftItem {
@@ -52,6 +58,14 @@ export function clipboardFilesFromDataTransfer(source: ClipboardFileSource): Fil
     const file = item.getAsFile();
     return file ? [file] : [];
   });
+}
+
+/** Asks how to add files and folders; only items with an original path can stay as links. */
+export function fileAttachmentDialog(
+  target: PasteResourceTarget,
+  items: readonly PasteResourceDraftItem[],
+): PasteResourceDialogState {
+  return { target, items: [...items], allowLink: items.every((item) => Boolean(item.path)) };
 }
 
 export function canMaterializePasteResourceItems(items: PasteResourceDraftItem[]): boolean {
@@ -122,7 +136,7 @@ export function insertBlocksAtPasteTarget(
   }
 
   if (target.currentBlockId) {
-    insertBlocks.call(editor, blocks, target.currentBlockId, "after");
+    insertBlocks.call(editor, blocks, target.currentBlockId, target.placement ?? "after");
     return true;
   }
 
@@ -182,6 +196,27 @@ export function capturePasteResourceTarget(
       replaceCurrentEmptyParagraph: false,
     };
   }
+}
+
+/**
+ * A target on the line beside a Block, where a drop adds whole Blocks. An empty paragraph there is
+ * replaced, as a paste into it would be.
+ */
+export function captureBlockLineTarget(
+  editor: Pick<PasteTargetSelectionEditor, "prosemirrorView"> & {
+    getBlock: (blockId: string) => SelectionBlockLike | undefined;
+  },
+  blockId: string,
+  placement: "before" | "after",
+): PasteResourceTarget {
+  return {
+    selection: captureNfmBlockTarget(editor.prosemirrorView, blockId),
+    selectedBlockIds: [],
+    currentBlockId: blockId,
+    canInsertInline: false,
+    replaceCurrentEmptyParagraph: isEmptyParagraphBlock(editor.getBlock(blockId)),
+    placement,
+  };
 }
 
 function createAttachmentInlineSequence(attachments: PasteAttachmentInlineContent[]): unknown[] {

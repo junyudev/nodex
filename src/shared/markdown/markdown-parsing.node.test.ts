@@ -1,6 +1,11 @@
 import { describe, expect, test } from "vite-plus/test";
-import { htmlToBlocks } from "./index";
-import { writePortableMarkdown, markdownBlockLines, readMarkdown } from "../nodex-markdown";
+import { htmlToBlocks, readMarkdownFile } from "./index";
+import {
+  writeMarkdown,
+  writePortableMarkdown,
+  markdownBlockLines,
+  readMarkdown,
+} from "../nodex-markdown";
 import {
   richHtmlPageMarkdown,
   richHtmlSpacerFixtures,
@@ -388,5 +393,22 @@ describe("markdown paste", () => {
         ),
       ).toEqual([]);
     });
+  });
+});
+
+describe("Markdown file reading", () => {
+  const read = (text: string) => writeMarkdown(readMarkdownFile(text));
+
+  test("reads a file as a document, keeping its front matter as YAML", () => {
+    expect(read('\uFEFF---\ntitle: Notes\ncode: "```"\n---\n# Notes\nfirst\nsecond\n')).toBe(
+      '````yaml\ntitle: Notes\ncode: "```"\n````\n\n# Notes\n\nfirst second',
+    );
+    // Empty front matter adds nothing.
+    expect(read("---\n---\nBody")).toBe("Body");
+  });
+
+  test("leaves rules that only look like front matter as the document's own", () => {
+    for (const text of ["---\nJust prose\n---\nAfter", "---\nkey: value\nno closing rule"])
+      expect(readMarkdownFile(text)).toEqual(readMarkdown(text, "document"));
   });
 });
