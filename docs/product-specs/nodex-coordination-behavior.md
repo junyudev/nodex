@@ -200,7 +200,10 @@ and effort. A Page in a Project's Database can start its Agent work:
 Handing an unassigned Page to an Agent chat assigns that chat's Agent instance,
 model and effort in the same transaction. This applies to Inbox dispatch, plan
 step starts, Page starts and explicit handoffs. It never replaces an existing
-Member or Agent Assignee and never grants automatic-start consent.
+Member or Agent Assignee and never grants automatic-start consent. The other way
+round, a new chat started for a Page assigned to an Agent runs on that Assignee
+unless the person chooses another for it; an Inbox message sent with a model
+chosen beside Send is assigned to it from the start.
 
 - **Start automatically** lets an Agent Assignee start once its Prerequisites are
   satisfied. It is a switch in the Assignee menu, and the Assignee row then reads

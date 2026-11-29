@@ -17,7 +17,10 @@ const provider: Provider = {
   version: "test",
   auth: { status: "authenticated" },
   checkedAt: "2026-11-03T00:00:00.000Z",
-  models: [{ slug: "model", name: "Model", isDefault: true, isCustom: false, capabilities: {} }],
+  models: [
+    { slug: "model", name: "Model", isDefault: true, isCustom: false, capabilities: {} },
+    { slug: "assigned-model", name: "Assigned model", isCustom: false, capabilities: {} },
+  ],
   skills: [],
   slashCommands: [],
 };
@@ -33,7 +36,11 @@ it.effect.each(["suggest", "act_on_requests"] as const)(
           () => current,
         );
         yield* writeRoutingConsent(core, mode === "act_on_requests");
-        const captured = yield* captureInbox(inbox, "Fix the README typo");
+        const captured = yield* captureInbox(inbox, "Fix the README typo", LIBRARY_INBOX, {
+          instanceId: "codex",
+          model: "assigned-model",
+          effort: null,
+        });
         const original = (yield* inbox.entry(captured.pageId))!;
         yield* inbox.requestSuggestion({
           requestId: createUuidV7(),
@@ -115,6 +122,10 @@ it.effect.each(["suggest", "act_on_requests"] as const)(
         assert.equal(entry.proposal?.state, "dispatching");
         const [work] = yield* inbox.outbox(16);
         assert.isDefined(work);
+        assert.deepEqual(work?.execution_selection?.model_selection, {
+          instanceId: "codex",
+          model: "assigned-model",
+        });
         assert.isEmpty(work!.skill_invocations ?? []);
         assert.isEmpty("skills" in work!.action ? (work!.action.skills ?? []) : []);
         assert.notInclude(work!.final_text!, "Optional extra lookup");

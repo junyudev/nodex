@@ -2642,6 +2642,7 @@ export interface components {
         readonly CollectionWindow_ProjectWorkspaceInboxItem: {
             readonly authority: components["schemas"]["CollectionWindowAuthority"];
             readonly items: readonly {
+                readonly agent?: components["schemas"]["AgentWorkSelection"] | null;
                 readonly automation_decision?: components["schemas"]["AutomationInboxDecision"] | null;
                 readonly basis: components["schemas"]["ProjectWorkspaceInboxPageBasis"];
                 /**
@@ -9161,6 +9162,7 @@ export interface components {
                 /** Format: int64 */
                 readonly run_started_at_ms: number;
             } | {
+                readonly agent?: components["schemas"]["AgentWorkSelection"] | null;
                 readonly body: string;
                 readonly document_id: string;
                 readonly expected_store_epoch?: string | null;
@@ -11716,6 +11718,7 @@ export interface components {
         /** @enum {string} */
         readonly ProjectWorkspaceInboxInteractionMode: "default" | "plan";
         readonly ProjectWorkspaceInboxItem: {
+            readonly agent?: components["schemas"]["AgentWorkSelection"] | null;
             readonly automation_decision?: components["schemas"]["AutomationInboxDecision"] | null;
             readonly basis: components["schemas"]["ProjectWorkspaceInboxPageBasis"];
             /**
@@ -11816,6 +11819,7 @@ export interface components {
         readonly ProjectWorkspaceInboxProposal: {
             readonly action: components["schemas"]["ProjectWorkspaceInboxDispatchAction"];
             readonly answered_question: boolean;
+            readonly assigned_agent?: components["schemas"]["AgentWorkSelection"] | null;
             /** @description Current member fingerprints, fenced when the user confirms. */
             readonly basis: readonly components["schemas"]["ProjectWorkspaceInboxPageBasis"][];
             readonly chat?: components["schemas"]["ProjectWorkspaceInboxChat"] | null;
@@ -11929,6 +11933,7 @@ export interface components {
         };
         /** @description One entry the suggestion Agent should consider, with bounded content. */
         readonly ProjectWorkspaceInboxSuggestionInput: {
+            readonly agent?: components["schemas"]["AgentWorkSelection"] | null;
             readonly basis: components["schemas"]["ProjectWorkspaceInboxPageBasis"];
             /** @description Exact body Markdown with numbered Library image markers. */
             readonly body: string;
@@ -12631,6 +12636,7 @@ export interface components {
             /** Format: int64 */
             readonly run_started_at_ms: number;
         } | {
+            readonly agent?: components["schemas"]["AgentWorkSelection"] | null;
             readonly body: string;
             readonly document_id: string;
             readonly expected_store_epoch?: string | null;

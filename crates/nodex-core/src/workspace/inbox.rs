@@ -42,6 +42,7 @@ use nodex_core_contracts::inbox::{
     ProjectWorkspaceInboxEntryKind, ProjectWorkspaceInboxPageBasis,
     ProjectWorkspaceInboxProposalOrigin, ProjectWorkspaceInboxStartRequest,
 };
+use nodex_core_contracts::library::AgentWorkSelection;
 use nodex_core_contracts::workspace::ProjectWorkspaceAgentRuntimeTurnKind;
 use nodex_core_contracts::{AdapterKind, BoundModuleContext};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -740,9 +741,15 @@ pub(super) fn send_message(
     title: Option<&str>,
     project_id: Option<&str>,
     reply_to_page_id: Option<&str>,
+    agent: Option<&AgentWorkSelection>,
     start_request: Option<&ProjectWorkspaceInboxStartRequest>,
     assets_root: &std::path::Path,
 ) -> Result<ProjectWorkspaceApplyOutcome, StoreError> {
+    if agent.is_some() && reply_to_page_id.is_some() {
+        return Err(invalid(
+            "Only a new Inbox message can name its Agent Assignee",
+        ));
+    }
     validate_id("page_id", page_id)?;
     validate_id("document_id", document_id)?;
     let message = message_page(body, title)?;
@@ -799,6 +806,11 @@ pub(super) fn send_message(
                 inbox_project.as_deref(),
                 &now,
             )?;
+            if let Some(agent) = agent {
+                crate::library::initialize_agent_work(
+                    connection, context, page_id, agent, false, &now,
+                )?;
+            }
             if let Some(request) = start_request
                 && let Some(mut decision) = start::admit(
                     connection,

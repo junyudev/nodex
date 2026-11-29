@@ -254,6 +254,7 @@ fn send_to(module: &ProjectWorkspaceModule, id: &str, text: &str, project_id: Op
         module,
         &format!("send:{id}"),
         ProjectWorkspaceIntent::SendInboxMessage {
+            agent: None,
             start: None,
             reply_to_page_id: None,
             expected_store_epoch: None,
@@ -264,6 +265,85 @@ fn send_to(module: &ProjectWorkspaceModule, id: &str, text: &str, project_id: Op
             project_id: project_id.map(str::to_owned),
         },
     );
+}
+
+#[test]
+fn captured_message_assigns_its_page_to_an_agent_without_auto_start() {
+    use nodex_core_contracts::library::{AgentWorkSelection, PageWork};
+
+    let workspace = seeded_workspace();
+    let module = &workspace.module;
+    let agent = AgentWorkSelection {
+        instance_id: "codex".into(),
+        model: "deep-model".into(),
+        effort: Some("high".into()),
+    };
+    let capture =
+        |id: &str, reply_to_page_id: Option<String>| ProjectWorkspaceIntent::SendInboxMessage {
+            agent: Some(agent.clone()),
+            start: None,
+            reply_to_page_id,
+            expected_store_epoch: None,
+            page_id: format!("page:{id}"),
+            document_id: format!("document:{id}"),
+            body: "Review the design.".into(),
+            title: None,
+            project_id: None,
+        };
+    let page_id = "page:assigned";
+    apply_host(module, "send:assigned", capture("assigned", None));
+    let encoded: String = workspace
+        .kernel
+        .readers()
+        .read_default(move |connection| {
+            Ok(connection.query_row(
+                "SELECT value_json FROM block_properties WHERE block_id=?1 AND property_key='work'",
+                [page_id],
+                |row| row.get(0),
+            )?)
+        })
+        .unwrap();
+    let work: PageWork = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(
+        work.assignee
+            .and_then(|assignee| assignee.agent_selection()),
+        Some(agent.clone())
+    );
+    assert!(!work.auto_start);
+    assert_eq!(item(module, page_id).agent, Some(agent.clone()));
+    let ProjectWorkspaceReadValue::InboxDispatchContext { context } = read_host(
+        module,
+        ProjectWorkspaceRead::InboxDispatchContext {
+            page_ids: vec![page_id.into()],
+        },
+    ) else {
+        panic!("Inbox dispatch context");
+    };
+    assert_eq!(context.entries[0].agent, Some(agent.clone()));
+
+    let error = module
+        .apply(
+            &host(),
+            request("send:reply", capture("reply", Some(page_id.into()))),
+        )
+        .expect_err("a reply cannot carry an Agent Assignee");
+    assert_eq!(error.code, CoreErrorCode::InvalidInput);
+    assert_eq!(
+        error.message,
+        "Only a new Inbox message can name its Agent Assignee"
+    );
+    let page_created: bool = workspace
+        .kernel
+        .readers()
+        .read_default(|connection| {
+            Ok(connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pages WHERE block_id='page:reply')",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+        .unwrap();
+    assert!(!page_created);
 }
 
 fn window(
@@ -455,6 +535,7 @@ fn project_selection_preserves_the_profile_inbox() {
             request(
                 "project-send",
                 ProjectWorkspaceIntent::SendInboxMessage {
+                    agent: None,
                     start: None,
                     reply_to_page_id: None,
                     expected_store_epoch: None,
@@ -715,6 +796,7 @@ fn inbox_fork_confirm_creates_the_destination_once_and_freezes_the_handoff() {
                 m,
                 &format!("capture:{id}"),
                 ProjectWorkspaceIntent::SendInboxMessage {
+                    agent: None,
                     start: None,
                     reply_to_page_id: None,
                     expected_store_epoch: None,
@@ -1513,6 +1595,7 @@ fn agents_capture_authenticated_provenance_with_a_replay_safe_turn_cap() {
             },
         }),
         intent: Box::new(ProjectWorkspaceIntent::SendInboxMessage {
+            agent: None,
             start: None,
             reply_to_page_id: None,
             expected_store_epoch: None,
@@ -1601,6 +1684,7 @@ fn command_line_sends_are_labeled_with_their_project() {
         ..context()
     };
     let intent = |id: &str| ProjectWorkspaceIntent::SendInboxMessage {
+        agent: None,
         start: None,
         reply_to_page_id: None,
         expected_store_epoch: None,
@@ -2003,6 +2087,7 @@ fn agent_send(
             ProjectWorkspaceIntent::AgentCommand {
                 provenance: Box::new(provenance.clone()),
                 intent: Box::new(ProjectWorkspaceIntent::SendInboxMessage {
+                    agent: None,
                     start: None,
                     reply_to_page_id: None,
                     expected_store_epoch: None,
@@ -2175,6 +2260,7 @@ fn session_follow_ups_track_the_agents_messages_after_routing() {
             request(
                 "cli:follow-ups",
                 ProjectWorkspaceIntent::SendInboxMessage {
+                    agent: None,
                     start: None,
                     reply_to_page_id: None,
                     expected_store_epoch: None,
@@ -2614,6 +2700,7 @@ fn only_the_desktop_app_chooses_a_project_inbox() {
                 request(
                     "cli:choose",
                     ProjectWorkspaceIntent::SendInboxMessage {
+                        agent: None,
                         start: None,
                         reply_to_page_id: None,
                         expected_store_epoch: None,
@@ -2634,6 +2721,7 @@ fn only_the_desktop_app_chooses_a_project_inbox() {
             module,
             "send:missing",
             ProjectWorkspaceIntent::SendInboxMessage {
+                agent: None,
                 start: None,
                 reply_to_page_id: None,
                 expected_store_epoch: None,
@@ -3971,6 +4059,7 @@ fn unchanged_suggestion_titles_settle_without_document_edits() {
             module,
             "send:titled",
             ProjectWorkspaceIntent::SendInboxMessage {
+                agent: None,
                 start: None,
                 reply_to_page_id: None,
                 expected_store_epoch: None,
@@ -4249,6 +4338,7 @@ fn deleting_a_lost_reply_capture_never_resurrects_its_page_on_replay() {
     let workspace = seeded_workspace();
     let module = &workspace.module;
     let intent = ProjectWorkspaceIntent::SendInboxMessage {
+        agent: None,
         start: None,
         reply_to_page_id: None,
         expected_store_epoch: Some("epoch-1".into()),
@@ -5293,6 +5383,7 @@ fn send_error(module: &ProjectWorkspaceModule, id: &str, body: &str) -> CoreErro
         module,
         &format!("send:{id}"),
         ProjectWorkspaceIntent::SendInboxMessage {
+            agent: None,
             start: None,
             reply_to_page_id: None,
             expected_store_epoch: None,
@@ -7504,6 +7595,7 @@ mod scheduled {
                     },
                 }),
                 intent: Box::new(ProjectWorkspaceIntent::SendInboxMessage {
+                    agent: None,
                     start: None,
                     reply_to_page_id: None,
                     expected_store_epoch: None,
@@ -9787,6 +9879,7 @@ mod start_requests {
         body: &str,
     ) -> ProjectWorkspaceIntent {
         ProjectWorkspaceIntent::SendInboxMessage {
+            agent: None,
             start: Some(Box::new(start)),
             reply_to_page_id: None,
             expected_store_epoch: Some("epoch-1".into()),

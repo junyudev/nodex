@@ -70,7 +70,7 @@ export type InboxDispatchAction =
       readonly type: "new_chat";
       readonly projectId: string | null;
       readonly prompt: string;
-      /** What the chat runs on when chosen for this decision; the Inbox's own when null. */
+      /** This decision's choice. Null uses the messages' assigned Agent or the Inbox default. */
       readonly agent: InboxAgentChoice | null;
       /** Whether the chat runs in its Page's worktree; the Inbox's setting when unset. */
       readonly worktree?: boolean | null;
@@ -280,6 +280,8 @@ export interface InboxProposal {
   readonly origin: InboxProposalOrigin;
   readonly state: InboxProposalState;
   readonly pageIds: readonly string[];
+  /** For a new chat with no Agent choice, the group's assignment or confirmed selection. */
+  readonly assignedAgent?: AgentSelection | null;
   /** Each member's content as it is now, which a confirmation fences. */
   readonly basis: readonly InboxPageBasis[];
   /**
@@ -362,6 +364,11 @@ export interface InboxItem {
   readonly proposal: InboxProposal | null;
   /** Present for an Automation decision’s intake message. */
   readonly automationDecision: InboxAutomationDecision | null;
+  /**
+   * The message Page's Agent Assignee: what its sender chose to do the work, or the Agent the Page
+   * was later assigned to. A new chat for it runs on this unless its decision chooses another.
+   */
+  readonly agent: AgentSelection | null;
   readonly revision: number;
   readonly basis: InboxPageBasis;
 }
@@ -496,6 +503,11 @@ export interface InboxSendInput {
   readonly body: string;
   /** Present when the sender asked for the work to start now instead of waiting in the Inbox. */
   readonly start?: InboxStartRequest;
+  /**
+   * What the sender chose to do this message's work: the new Page's Agent Assignee. A new chat for
+   * the message runs on it unless its decision chooses another; a reply never carries one.
+   */
+  readonly agent?: AgentSelection;
 }
 
 /** The sender's request to start a message's work now, given when the message is sent. */
@@ -537,7 +549,7 @@ export interface InboxDispatchInput {
 
 /**
  * Frozen by Main before the first confirmation is submitted. A new chat runs on its action's
- * Agent, or else the Inbox's own, and in its Page's worktree or the Project's checkout as chosen.
+ * Agent, the messages' assigned Agent, or the Inbox default, in that order.
  */
 export interface InboxExecutionSelection {
   readonly modelSelection: AgentRuntimeLaunch["modelSelection"];
@@ -788,6 +800,47 @@ export const DEFAULT_INBOX_AGENT_CHOICE: InboxAgentChoice = {
 /** Whether Nodex picks the choice's Agent, rather than the person having named one. */
 export const isAutomaticInboxAgentChoice = (choice: Pick<InboxAgentChoice, "instanceId">) =>
   choice.instanceId === AUTOMATIC_INBOX_AGENT;
+
+/** An Agent assignment as the Inbox runs it, at the model's own speed. */
+export const inboxAgentChoiceOf = (selection: AgentSelection): InboxAgentChoice => ({
+  instanceId: selection.instanceId,
+  model: selection.model,
+  reasoningEffort: selection.effort,
+  serviceTier: null,
+});
+
+/**
+ * A choice as an Agent assignment, which names an exact Agent and model; null for a choice that
+ * leaves either to Nodex. An assignment carries no speed, so its chat runs at the model's own.
+ */
+export const agentSelectionOfInboxChoice = (choice: InboxAgentChoice): AgentSelection | null =>
+  isAutomaticInboxAgentChoice(choice) || !choice.instanceId || !choice.model
+    ? null
+    : { instanceId: choice.instanceId, model: choice.model, effort: choice.reasoningEffort };
+
+/**
+ * What the messages of one decision were assigned to do their work: the newest assigned
+ * message's Agent, so a group follows the latest choice its sender made. Null when none is.
+ */
+export const inboxAssignedAgent = (
+  messages: readonly {
+    readonly pageId: string;
+    readonly submittedAt: string;
+    readonly agent: AgentSelection | null;
+  }[],
+): AgentSelection | null => {
+  let newest: (typeof messages)[number] | null = null;
+  for (const message of messages) {
+    if (!message.agent) continue;
+    if (
+      !newest ||
+      message.submittedAt > newest.submittedAt ||
+      (message.submittedAt === newest.submittedAt && message.pageId > newest.pageId)
+    )
+      newest = message;
+  }
+  return newest?.agent ?? null;
+};
 
 export function resolveInboxAgentChoice(
   providers: readonly InboxProvider[],

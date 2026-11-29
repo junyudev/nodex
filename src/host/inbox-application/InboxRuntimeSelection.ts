@@ -1,7 +1,13 @@
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import type { AgentRuntimeLaunch } from "../../shared/agent-runtime-api";
-import { resolveInboxModel as resolveFromCatalog, type InboxAgentChoice } from "../../shared/inbox";
+import {
+  inboxAgentChoiceOf,
+  resolveInboxModel as resolveFromCatalog,
+  type InboxAgentChoice,
+} from "../../shared/inbox";
+import { agentRuntimeWorkSelection } from "../../shared/agent-runtime-provider";
+import type { AgentSelection } from "../../shared/work-graph";
 import type { AgentRuntimeApplication } from "../../main/agent-runtime/AgentRuntimeApplication";
 import { InboxRuntimeError } from "./InboxRuntimeError";
 
@@ -45,3 +51,21 @@ export const resolveInboxModel = Effect.fn("InboxRuntimeSelection.resolve")(func
     });
   return selection;
 });
+
+/** Assignments keep their exact model and any named effort as the catalog changes. */
+export const resolveAssignedInboxModel = Effect.fn("InboxRuntimeSelection.resolveAssigned")(
+  function* (
+    runtime: Pick<AgentRuntimeApplication["Service"], "catalog">,
+    assigned: AgentSelection,
+  ): Effect.fn.Return<AgentRuntimeLaunch["modelSelection"], InboxRuntimeError> {
+    const selection = yield* resolveInboxModel(runtime, inboxAgentChoiceOf(assigned));
+    const resolved = agentRuntimeWorkSelection(selection);
+    if (resolved.instanceId !== assigned.instanceId || resolved.model !== assigned.model)
+      return yield* new InboxRuntimeError({
+        message: "The assigned Agent or model is unavailable",
+      });
+    if (assigned.effort !== null && resolved.effort !== assigned.effort)
+      return yield* new InboxRuntimeError({ message: "The assigned model effort is unavailable" });
+    return selection;
+  },
+);

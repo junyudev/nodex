@@ -10788,6 +10788,17 @@
                 "revision"
               ],
               "properties": {
+                "agent": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AgentWorkSelection",
+                      "description": "The Page's Agent Assignee, if it has one."
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "automation_decision": {
                   "oneOf": [
                     {
@@ -37952,6 +37963,17 @@
                   "kind"
                 ],
                 "properties": {
+                  "agent": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/components/schemas/AgentWorkSelection",
+                        "description": "The Agent Assignee of this new message Page."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "body": {
                     "type": "string"
                   },
@@ -48284,7 +48306,7 @@
                 "oneOf": [
                   {
                     "$ref": "#/components/schemas/ProjectWorkspaceInboxChatAgent",
-                    "description": "What the chat runs on when chosen for this decision; the Inbox's own otherwise."
+                    "description": "This decision's choice. None uses the messages' assigned Agent or the Inbox default."
                   },
                   {
                     "type": "null"
@@ -48724,6 +48746,17 @@
           "revision"
         ],
         "properties": {
+          "agent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentWorkSelection",
+                "description": "The Page's Agent Assignee, if it has one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "automation_decision": {
             "oneOf": [
               {
@@ -49106,6 +49139,17 @@
           },
           "answered_question": {
             "type": "boolean"
+          },
+          "assigned_agent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentWorkSelection",
+                "description": "For a new chat with no Agent choice, the newest assigned member's Agent while open\nand the confirmed selection after dispatch."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "basis": {
             "type": "array",
@@ -49622,6 +49666,17 @@
           "title_provisional"
         ],
         "properties": {
+          "agent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentWorkSelection",
+                "description": "The Page's Agent Assignee when this routing input was read."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "basis": {
             "$ref": "#/components/schemas/ProjectWorkspaceInboxPageBasis"
           },
@@ -52740,6 +52795,17 @@
               "kind"
             ],
             "properties": {
+              "agent": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AgentWorkSelection",
+                    "description": "The Agent Assignee of this new message Page."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "body": {
                 "type": "string"
               },

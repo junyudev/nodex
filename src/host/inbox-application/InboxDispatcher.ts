@@ -205,6 +205,7 @@ export const make = Effect.gen(function* () {
                   correction: request.correction,
                 },
                 agents: context.agents,
+                assignedAgentLabel: context.assignedAgentLabel,
                 skillOffers: delivery.skill_offers ?? [],
                 attachedImageMarkers: loaded.attachedMarkers,
               }),

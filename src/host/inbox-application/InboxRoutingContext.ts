@@ -1,9 +1,14 @@
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import type { InboxSettings } from "../../shared/inbox";
+import type { AgentSelection } from "../../shared/work-graph";
 import type { CoreInboxDispatchContext } from "../../main/core-client/inbox-adapter";
 import { AgentRuntimeApplication } from "../../main/agent-runtime/AgentRuntimeApplication";
-import { inboxAgentCandidates, inboxDefaultChatCandidate } from "./inbox-agent-candidates";
+import {
+  inboxAgentCandidates,
+  inboxAssignedAgentLabel,
+  inboxDefaultChatCandidate,
+} from "./inbox-agent-candidates";
 import { resolveInboxModel } from "./InboxRuntimeSelection";
 
 export interface InboxRoutingOriginChat {
@@ -77,6 +82,8 @@ export const make = Effect.gen(function* () {
       modelSelection,
       defaultChat,
       agents,
+      assignedAgentLabel: (selection: AgentSelection) =>
+        inboxAssignedAgentLabel(providers, selection),
       producedBy: [
         provider?.displayName ?? modelSelection.instanceId,
         provider?.models.find((model) => model.slug === modelSelection.model)?.name ??

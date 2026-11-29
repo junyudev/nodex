@@ -3,6 +3,7 @@ import {
   projectAutomationHeartbeatExcerpt,
 } from "../../shared/automation-heartbeat";
 import type { components } from "@nodex/core-protocol";
+import { inboxAssignedAgent } from "../../shared/inbox";
 import type {
   ActivityWindow,
   InboxChat,
@@ -46,6 +47,15 @@ type CoreInboxSummary = Schemas["ProjectWorkspaceInboxSummary"];
 type CoreInboxCounts = Schemas["ProjectWorkspaceInboxCounts"];
 export type CoreInboxScope = Schemas["ProjectWorkspaceInboxScope"];
 type CoreThreadStatus = Schemas["ProjectWorkspaceThreadStatus"];
+
+export const inboxAssignedAgentFromCore = (entries: readonly CoreInboxSuggestionInput[]) =>
+  inboxAssignedAgent(
+    entries.map(({ page_id, submitted_at, agent }) => ({
+      pageId: page_id,
+      submittedAt: submitted_at,
+      agent: agent ?? null,
+    })),
+  );
 
 export const inboxDispatchActionFromCore = (
   action: CoreInboxDispatchAction,
@@ -336,6 +346,7 @@ const proposalFromCore = (proposal: CoreInboxProposal): InboxProposal => ({
   origin: proposal.origin,
   state: proposal.state,
   pageIds: [...proposal.page_ids],
+  assignedAgent: proposal.assigned_agent ?? null,
   basis: proposal.basis.map(inboxPageBasisFromCore),
   outdated: proposal.outdated,
   explicitRequest: proposal.explicit_request,
@@ -370,6 +381,7 @@ export const inboxItemFromCore = (item: CoreInboxItem): InboxItem => ({
   problem: item.problem ?? null,
   turn: item.turn ?? null,
   pageId: item.page_id,
+  agent: item.agent ?? null,
   pageKey: item.page_key ?? null,
   pageStatus: item.page_status ? { id: item.page_status.id, label: item.page_status.label } : null,
   title: item.title,

@@ -8,6 +8,7 @@ import { encodeBoundedOperationId, isBoundedOperationId } from "../../shared/ope
 import { isUuidV7 } from "../../shared/uuid-v7";
 import {
   inboxDispatchRetryable,
+  inboxAgentChoiceOf,
   inboxNewChatAction,
   type InboxAgentChoice,
   type InboxItem,
@@ -45,7 +46,7 @@ export const mobileAgentChoice = (
 });
 
 const projectAction = (
-  { action, targetProjectName, chat }: InboxProposal,
+  { action, assignedAgent, targetProjectName, chat }: InboxProposal,
   item: InboxItem,
 ): InboxProposalAction => {
   switch (action.type) {
@@ -55,7 +56,8 @@ const projectAction = (
       return { type: "keep" };
     case "save_to_notes":
       return { type: "save_to_notes", parentPageId: action.parentPageId };
-    case "new_chat":
+    case "new_chat": {
+      const agent = action.agent ?? (assignedAgent ? inboxAgentChoiceOf(assignedAgent) : null);
       return {
         type: action.type,
         projectId: action.projectId,
@@ -63,14 +65,15 @@ const projectAction = (
         prompt: action.prompt,
         additions: [...action.additions],
         skills: [...(action.skills ?? [])],
-        agent: action.agent?.model
+        agent: agent?.model
           ? {
-              providerInstanceId: action.agent.instanceId,
-              model: action.agent.model,
-              reasoningEffort: action.agent.reasoningEffort,
+              providerInstanceId: agent.instanceId,
+              model: agent.model,
+              reasoningEffort: agent.reasoningEffort,
             }
           : null,
       };
+    }
     case "fork_chat":
     case "send_to_chat":
       return {

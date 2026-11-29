@@ -201,6 +201,7 @@ pub(super) fn item(
             InboxRowKind::Answer
         },
         turn,
+        agent: super::inbox_read::read_assigned_agent(connection, library, page)?,
         page_id: page.into(),
         page_key: crate::database::current_page_key_for_page(connection, library, page)?,
         page_status: None,

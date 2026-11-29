@@ -159,6 +159,7 @@ pub(super) fn inbox_item(
         problem: Some(problem.clone()),
         handback: None,
         row_kind: InboxRowKind::Problem,
+        agent: None,
         turn: None,
         page_id: page.into(),
         page_key: None,

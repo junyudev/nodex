@@ -8,6 +8,7 @@ import {
   type InboxAgentChoice,
 } from "../../shared/inbox";
 import { inboxModelGuideNote } from "../../shared/inbox-model-guide";
+import type { AgentSelection } from "../../shared/work-graph";
 import { inboxUsageReading, type InboxBudgetPace } from "../../shared/inbox-suggestion-policy";
 
 type Provider = AgentRuntimeOperations["providers.read"]["output"][number];
@@ -107,6 +108,20 @@ export function inboxAgentCandidates(
         candidateModel(model, options.useModelGuide),
       ),
     }));
+}
+
+/** Name an assignment even when its Agent or model is unavailable or excluded from suggestions. */
+export function inboxAssignedAgentLabel(
+  providers: readonly Provider[],
+  selection: AgentSelection,
+): string {
+  const provider = providers.find(({ instanceId }) => instanceId === selection.instanceId);
+  const model = provider?.models.find(({ slug }) => slug === selection.model);
+  return [
+    provider?.displayName ?? selection.instanceId,
+    model?.name ?? selection.model,
+    selection.effort ?? "default effort",
+  ].join(" · ");
 }
 
 /** The Inbox's own choice as the suggestion reads it, so null visibly means something. */

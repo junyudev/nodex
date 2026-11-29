@@ -2,10 +2,12 @@ import { InboxSkillAvailabilityInputSchema } from "../../shared/schemas/inbox";
 import { inboxSkillTokens, makeInboxSkills, type InboxSkillOffer } from "./inbox-skills";
 import {
   inboxActionSkills,
+  inboxAgentChoiceOf,
   type InboxSkillAvailabilityInput,
   type InboxSkillAvailability,
 } from "../../shared/inbox";
 import type { ActivityWindowInput, ActivityWindow, RetryProblemInput } from "../../shared/inbox";
+import type { AgentSelection } from "../../shared/work-graph";
 import { ActivityWindowInputSchema, RetryProblemInputSchema } from "../../shared/schemas/inbox";
 import { effectiveHolds, scopeHeld, spaceHeld } from "../work-application/execution-holds";
 import { inboxRoutingDeadline, inboxRoutingIdentity } from "./inbox-suggestions";
@@ -77,6 +79,7 @@ import {
 import { writeInlineMarkdown } from "../../shared/nodex-markdown";
 import { createUuidV7 } from "../../shared/uuid-v7";
 import {
+  inboxAssignedAgentFromCore,
   inboxChatFromCore,
   inboxCountsFromCore,
   inboxDecisionFromCore,
@@ -110,7 +113,7 @@ import type { ProjectWorkspaceCommandResult } from "../../main/project-applicati
 import { AgentRuntimeApplication } from "../../main/agent-runtime/AgentRuntimeApplication";
 import { ApplicationSettings } from "../../main/settings/ApplicationSettings";
 import { readRoutingConsent } from "./InboxRoutingConsent";
-import { resolveInboxModel } from "./InboxRuntimeSelection";
+import { resolveAssignedInboxModel, resolveInboxModel } from "./InboxRuntimeSelection";
 import { InboxRuntimeError } from "./InboxRuntimeError";
 import { createOperationId } from "../../main/core-runtime/operation-identity";
 import { automationDecisionCapture, automationDecisionTitle } from "./automation-decision";
@@ -544,21 +547,30 @@ export const make = Effect.gen(function* () {
 
   const resolveNewChatSelection = (
     inbox: InboxSettings,
-    agent: InboxAgentChoice | null | undefined,
-    worktree: boolean | null | undefined,
     operation: string,
-  ) =>
-    resolveInboxModel(runtime, agent ?? inbox.chatAgent).pipe(
+    choices: {
+      readonly agent?: InboxAgentChoice | null;
+      readonly assigned?: AgentSelection | null;
+      readonly worktree?: boolean | null;
+    },
+  ) => {
+    const model =
+      !choices.agent && choices.assigned
+        ? resolveAssignedInboxModel(runtime, choices.assigned)
+        : resolveInboxModel(runtime, choices.agent ?? inbox.chatAgent);
+    return model.pipe(
       Effect.map((modelSelection) => ({
         modelSelection,
         interactionMode: "default" as const,
-        worktree: worktree ?? inbox.newChatsUseWorktrees,
+        worktree: choices.worktree ?? inbox.newChatsUseWorktrees,
       })),
       Effect.mapError(fail(operation)),
     );
+  };
 
   const captureStart = Effect.fn("InboxApplication.captureStart")(function* (
     request: InboxSendInput["start"],
+    agent: AgentSelection | undefined,
   ) {
     if (!request) return undefined;
     const current = yield* settings.snapshot().pipe(Effect.result);
@@ -566,7 +578,9 @@ export const make = Effect.gen(function* () {
     const suggestionsOff = inbox?.suggestions === "off";
     const selection =
       inbox && (request.kind === "new_chat" || suggestionsOff)
-        ? yield* resolveNewChatSelection(inbox, null, null, "send").pipe(Effect.result)
+        ? yield* resolveNewChatSelection(inbox, "send", { assigned: agent ?? null }).pipe(
+            Effect.result,
+          )
         : null;
     // Core saves a failed start with the message and replays the original outcome on retry.
     const executionSelection = inboxExecutionSelectionToCore(
@@ -627,12 +641,13 @@ export const make = Effect.gen(function* () {
         });
     }
     const replyTarget = parsed.replyToPageId ? yield* entry(parsed.replyToPageId) : null;
-    const start = yield* captureStart(parsed.start);
+    const start = yield* captureStart(parsed.start, parsed.agent);
     const applied = yield* apply(
       "send",
       {
         kind: "send_inbox_message",
         ...(start ? { start } : {}),
+        ...(parsed.agent ? { agent: parsed.agent } : {}),
         page_id: parsed.pageId,
         document_id: parsed.documentId,
         body: parsed.body,
@@ -706,10 +721,10 @@ export const make = Effect.gen(function* () {
     if (input.target.type === "new_chat" && instanceId === null) {
       const current = (yield* settings.snapshot().pipe(Effect.mapError(fail("skill-availability"))))
         .inbox;
-      const selection = yield* resolveInboxModel(runtime, current.chatAgent).pipe(
-        Effect.catch(() => Effect.succeed(null)),
-      );
-      instanceId = selection?.instanceId ?? null;
+      const selection = yield* resolveNewChatSelection(current, "skill-availability", {
+        assigned: proposal?.assignedAgent ?? null,
+      }).pipe(Effect.catch(() => Effect.succeed(null)));
+      instanceId = selection?.modelSelection.instanceId ?? null;
     }
     const resolved = yield* skillInventory.resolve(
       input.target,
@@ -747,27 +762,22 @@ export const make = Effect.gen(function* () {
     if (action.type === "plan") {
       for (const step of action.steps) {
         if (!step.agent) continue;
-        yield* resolveInboxModel(runtime, {
-          instanceId: step.agent.instanceId,
-          model: step.agent.model,
-          reasoningEffort: step.agent.effort,
-          serviceTier: null,
-        }).pipe(Effect.mapError(fail("prepare-confirmation")));
+        yield* resolveInboxModel(runtime, inboxAgentChoiceOf(step.agent)).pipe(
+          Effect.mapError(fail("prepare-confirmation")),
+        );
       }
     }
     const needsDefault = action.type === "plan" && action.steps.some((step) => step.agent === null);
-    // Freeze the Inbox defaults for null plan selections as well as new chats.
+    // The same selection fills any unassigned steps in the plan and a new chat.
     const inbox = (yield* settings.snapshot().pipe(Effect.mapError(fail("prepare-confirmation"))))
       .inbox;
-    // A decision's own Agent and worktree choices win over the Inbox defaults.
     const executionSelection =
       action.type === "new_chat" || needsDefault
-        ? yield* resolveNewChatSelection(
-            inbox,
-            action.type === "new_chat" ? action.agent : null,
-            action.type === "new_chat" ? action.worktree : null,
-            "prepare-confirmation",
-          )
+        ? yield* resolveNewChatSelection(inbox, "prepare-confirmation", {
+            agent: action.type === "new_chat" ? action.agent : null,
+            assigned: inboxAssignedAgentFromCore(context.entries),
+            worktree: action.type === "new_chat" ? (action.worktree ?? null) : null,
+          })
         : null;
     const proposedSkills = inboxActionSkills(storedAction);
     const droppedNames = new Set(draft.kind === "proposal" ? (draft.droppedSkillNames ?? []) : []);

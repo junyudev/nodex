@@ -71,6 +71,13 @@ export const InboxSnoozedUntilSchema = z.iso.datetime({ offset: true }).max(64);
 
 const choiceValue = z.string().trim().min(1).max(256).nullable();
 
+/** An exact Agent assignment: the Agent, its model and, when chosen, its effort. */
+const AgentSelectionSchema = z.strictObject({
+  instanceId: id,
+  model: id,
+  effort: z.string().trim().min(1).max(128).nullable(),
+});
+
 export const InboxAgentChoiceSchema = z
   .object({
     instanceId: id,
@@ -123,13 +130,7 @@ export const InboxDispatchActionSchema = z.discriminatedUnion("type", [
           projectId: id,
           title: z.string().trim().min(1).max(120),
           body: z.string().max(4000),
-          agent: z
-            .strictObject({
-              instanceId: id,
-              model: id,
-              effort: z.string().trim().min(1).max(128).nullable(),
-            })
-            .nullable(),
+          agent: AgentSelectionSchema.nullable(),
           blockedBy: z.array(id).max(7),
         }),
       )
@@ -259,11 +260,16 @@ export const InboxSendInputSchema = z
       .optional(),
     body: messageBody,
     start: InboxStartRequestSchema.optional(),
+    agent: AgentSelectionSchema.optional(),
   })
   .strict()
   .refine(
     (input) => !input.start || (!input.replyToPageId && !input.turnEpisode),
     "Only a new message can request a start",
+  )
+  .refine(
+    (input) => !input.agent || (!input.replyToPageId && !input.turnEpisode),
+    "Only a new message can choose what does its work",
   ) satisfies z.ZodType<InboxSendInput>;
 
 export const InboxEditInputSchema = z

@@ -128,7 +128,7 @@ export const InboxProposalActionSchema = z.discriminatedUnion("type", [
       .array(z.object({ name: z.string(), reason: z.string() }))
       .max(3)
       .default([]),
-    /** What the chat runs on when the suggestion chose it; the Inbox's own when null. */
+    /** The decision's choice or the messages' assigned Agent. Null uses the Inbox default. */
     agent: AgentChoiceSchema.nullable().default(null),
   }),
   z.looseObject({

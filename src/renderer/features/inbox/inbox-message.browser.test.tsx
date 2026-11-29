@@ -32,6 +32,7 @@ describe("inbox message", () => {
   const waiting: InboxItem = {
     pageId: "page:1",
     rowKind: "intake",
+    agent: null,
     snooze: null,
     turn: null,
     basis: { pageId: "page:1", contentHash: "content:1" },

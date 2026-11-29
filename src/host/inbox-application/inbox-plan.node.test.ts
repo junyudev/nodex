@@ -61,7 +61,11 @@ it.effect(
           () => ({ ...DEFAULT_INBOX_SETTINGS, dispatchMode: "act_on_requests" }),
         );
         const scope = { kind: "project" as const, projectId };
-        yield* captureInbox(inbox, "Prepare a brief, then implement it", scope);
+        yield* captureInbox(inbox, "Prepare a brief, then implement it", scope, {
+          instanceId: "codex",
+          model: "default-model",
+          effort: "high",
+        });
         const window = yield* inbox.window({ scope, filter: "inbox" });
         const item = window.items[0]!;
         const action: import("../../shared/inbox").InboxDispatchAction = {
@@ -206,7 +210,11 @@ it.effect(
         assert.deepEqual(new Set(launches.map((launch) => launch.page_id)), new Set([a, b]));
         const dependent = launches.find((launch) => launch.page_id === b)!;
         assert.include(dependent.brief, "The brief is ready.");
-        assert.equal(dependent.selection.model, "default-model");
+        assert.deepEqual(dependent.selection, {
+          instanceId: "codex",
+          model: "default-model",
+          effort: "high",
+        });
         yield* scheduler.sweep;
         assert.equal((yield* outbox()).length, 2);
         const history = (yield* inbox.window({ scope, filter: "processed" })).items.find(

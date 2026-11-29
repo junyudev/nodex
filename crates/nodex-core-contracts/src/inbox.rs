@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::collection::CollectionWindow;
+use crate::library::AgentWorkSelection;
 use crate::workspace::{ProjectWorkspaceSessionExecutionRef, ProjectWorkspaceThreadStatus};
 
 /// A message the Session's Agent sent to the Inbox, as its Page stands now.
@@ -184,7 +185,7 @@ pub enum ProjectWorkspaceInboxDispatchAction {
         additions: Vec<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         skills: Vec<InboxSuggestedSkill>,
-        /// What the chat runs on when chosen for this decision; the Inbox's own otherwise.
+        /// This decision's choice. None uses the messages' assigned Agent or the Inbox default.
         #[serde(default)]
         agent: Option<ProjectWorkspaceInboxChatAgent>,
     },
@@ -442,6 +443,10 @@ pub struct ProjectWorkspaceInboxProposal {
     pub origin: ProjectWorkspaceInboxProposalOrigin,
     pub state: ProjectWorkspaceInboxProposalState,
     pub page_ids: Vec<String>,
+    /// For a new chat with no Agent choice, the newest assigned member's Agent while open
+    /// and the confirmed selection after dispatch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assigned_agent: Option<AgentWorkSelection>,
     pub action: ProjectWorkspaceInboxDispatchAction,
     pub kind: Option<ProjectWorkspaceInboxEntryKind>,
     pub summary: String,
@@ -488,6 +493,9 @@ pub struct ProjectWorkspaceInboxItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<crate::sources::SourceProblem>,
     pub row_kind: InboxRowKind,
+    /// The Page's Agent Assignee, if it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<AgentWorkSelection>,
     pub turn: Option<InboxTurn>,
     pub page_id: String,
     pub page_key: Option<String>,
@@ -595,6 +603,9 @@ pub struct ProjectWorkspaceInboxMessageImage {
 /// One entry the suggestion Agent should consider, with bounded content.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 pub struct ProjectWorkspaceInboxSuggestionInput {
+    /// The Page's Agent Assignee when this routing input was read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<AgentWorkSelection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handback: Option<InboxHandback>,
     pub page_id: String,

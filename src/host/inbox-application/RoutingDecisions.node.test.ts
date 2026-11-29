@@ -139,6 +139,74 @@ it.effect(
     }),
 );
 
+it.effect("corrects a model choice for assigned work and accepts a choice for other work", () =>
+  Effect.gen(function* () {
+    const assigned = routingRequest();
+    const unassigned = routingRequest("two");
+    const request = {
+      ...assigned,
+      page_ids: [...assigned.page_ids, ...unassigned.page_ids],
+      basis: [...assigned.basis, ...unassigned.basis],
+      context: {
+        ...assigned.context,
+        entries: [
+          {
+            ...assigned.context.entries[0]!,
+            agent: { instanceId: "codex", model: "model", effort: null },
+          },
+          ...unassigned.context.entries,
+        ],
+      },
+    };
+    const f = yield* routingFixture([request]);
+    f.setChooseModels(true);
+    f.setOnSend(({ message }) =>
+      Effect.gen(function* () {
+        const payload = JSON.parse(message.text.split("JSON data:\n")[1]!);
+        assert.deepEqual(payload.messages[0].assigned_agent, {
+          instance_id: "codex",
+          label: "Codex · Model · default effort",
+        });
+        assert.notProperty(payload.messages[1], "assigned_agent");
+
+        const output = keepOutput(request);
+        const [first, second] = output.suggestions;
+        const chat = { action: "new_chat", prompt: "Fix the README" };
+        const choice = { chat_instance_id: "codex", chat_model: "model" };
+        const forUnassigned = { ...second, ...chat, ...choice };
+        const refusal = yield* f.tool(
+          invocation({
+            ...output,
+            suggestions: [{ ...first, ...chat, ...choice }, forUnassigned],
+          }),
+        );
+        assert.isTrue(refusal.isError);
+        assert.include(
+          f.pending.get(request.request_id)!.delivery!.last_refusal!,
+          "already has an Agent Assignee",
+        );
+
+        const accepted = yield* f.tool(
+          invocation(
+            {
+              ...output,
+              suggestions: [{ ...first, ...chat }, forUnassigned],
+            },
+            "inbox_suggest",
+            "assigned-correction",
+          ),
+        );
+        assert.deepEqual(accepted.structuredContent, { recorded: true });
+      }),
+    );
+    yield* (yield* f.worker).drain;
+    assert.deepEqual(
+      f.settlements[0]!.suggestions.map(({ action }) => action.type === "new_chat" && action.agent),
+      [null, { instance_id: "codex", model: "model", reasoning_effort: null, service_tier: null }],
+    );
+  }),
+);
+
 it.effect("only the bound routing decision can settle the request", () =>
   Effect.gen(function* () {
     const f = yield* routingFixture();

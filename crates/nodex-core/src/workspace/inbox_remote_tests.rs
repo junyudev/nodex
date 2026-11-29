@@ -698,6 +698,7 @@ fn queued_member_withdrawal(withdrawal: &'static str) {
                 &bob,
                 "queued-after-revoke",
                 ProjectWorkspaceIntent::SendInboxMessage {
+                    agent: None,
                     start: None,
                     page_id: "019d0000-0000-7000-8000-000000000099".into(),
                     document_id: "019d0000-0000-7000-8000-000000000098".into(),
@@ -752,6 +753,7 @@ fn a_member_starts_a_chat_from_the_inbox_and_the_host_keeps_delivery() {
         &bob,
         "bob:capture",
         ProjectWorkspaceIntent::SendInboxMessage {
+            agent: None,
             start: None,
             reply_to_page_id: None,
             expected_store_epoch: None,

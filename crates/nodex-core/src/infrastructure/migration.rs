@@ -10577,6 +10577,7 @@ mod tests {
                     operation_id: format!("send:waiting:{}", random_uuid_v7().unwrap()),
                     store_epoch: StoreEpoch(epoch.clone()),
                     intent: ProjectWorkspaceIntent::SendInboxMessage {
+                        agent: None,
                         start: None,
                         reply_to_page_id: None,
                         expected_store_epoch: Some(epoch),
@@ -10811,6 +10812,7 @@ mod tests {
             apply(
                 &format!("send:{id}"),
                 ProjectWorkspaceIntent::SendInboxMessage {
+                    agent: None,
                     start: None,
                     reply_to_page_id: None,
                     expected_store_epoch: Some(epoch.clone()),
@@ -11136,6 +11138,7 @@ mod tests {
             apply(
                 &format!("send:{id}"),
                 ProjectWorkspaceIntent::SendInboxMessage {
+                    agent: None,
                     start: None,
                     reply_to_page_id: None,
                     expected_store_epoch: None,
@@ -11193,6 +11196,7 @@ mod tests {
             apply(
                 "send:erased",
                 ProjectWorkspaceIntent::SendInboxMessage {
+                    agent: None,
                     start: None,
                     reply_to_page_id: None,
                     expected_store_epoch: None,

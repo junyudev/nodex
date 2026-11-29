@@ -666,6 +666,27 @@ describe("plan suggestions", () => {
       blocked_by: ["a"],
     },
   ];
+  it("leaves every plan step open when any member's work is assigned", () => {
+    const entries = [
+      entry("1", "Plan the work"),
+      {
+        ...entry("2", "Include verification"),
+        agent: { instanceId: "codex", model: "offered", effort: "high" },
+      },
+    ];
+    const plan = raw({ action: "plan", page_ids: ["1", "2"], steps: steps() });
+    const validatePlan = (proposal: unknown) =>
+      validateInboxSuggestions(output([proposal]), context(entries), entries, request, candidates);
+    const named = steps().map((step) => ({
+      ...step,
+      agent: { instance_id: "codex", model: "offered", effort: "high" },
+    }));
+    expect(() => validatePlan({ ...plan, steps: named })).toThrow(/every plan step agent/);
+    expect(validatePlan(plan).suggestions[0]?.action).toMatchObject({
+      type: "plan",
+      steps: [{ agent: null }, { agent: null }],
+    });
+  });
   const validate = (patch: Record<string, unknown> = {}, projectScope = false) => {
     const entries = [entry("1", "Plan the work"), entry("2", "Include verification")];
     const data = context(

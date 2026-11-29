@@ -20,8 +20,8 @@ use nodex_core_contracts::inbox::{
     ProjectWorkspaceInboxContextProposal, ProjectWorkspaceInboxContextSession,
     ProjectWorkspaceInboxCounts, ProjectWorkspaceInboxDispatchAction,
     ProjectWorkspaceInboxDispatchContext, ProjectWorkspaceInboxDispatchWork,
-    ProjectWorkspaceInboxImportantMessage, ProjectWorkspaceInboxItem,
-    ProjectWorkspaceInboxLocation, ProjectWorkspaceInboxMessageEdit,
+    ProjectWorkspaceInboxExecutionSelection, ProjectWorkspaceInboxImportantMessage,
+    ProjectWorkspaceInboxItem, ProjectWorkspaceInboxLocation, ProjectWorkspaceInboxMessageEdit,
     ProjectWorkspaceInboxPageBasis, ProjectWorkspaceInboxPageStatus,
     ProjectWorkspaceInboxProjectCount, ProjectWorkspaceInboxProposal,
     ProjectWorkspaceInboxProposalOrigin, ProjectWorkspaceInboxProposalState,
@@ -30,6 +30,7 @@ use nodex_core_contracts::inbox::{
     ProjectWorkspaceInboxWaiting, ProjectWorkspaceInboxWindowFilter, SessionFollowUp,
     SessionFollowUpState,
 };
+use nodex_core_contracts::library::{AgentWorkSelection, PageAssignee};
 use nodex_core_contracts::workspace::{
     CodexThreadActiveFlag, CodexThreadStatusType, ProjectWorkspaceSessionExecutionRef,
     ProjectWorkspaceThreadStatus,
@@ -737,6 +738,35 @@ fn project_member_item(
     Ok(item)
 }
 
+fn agent_selection_from_json(
+    assignee: Option<String>,
+) -> Result<Option<AgentWorkSelection>, StoreError> {
+    let Some(assignee) = assignee else {
+        return Ok(None);
+    };
+    let assignee: PageAssignee =
+        serde_json::from_str(&assignee).map_err(|_| corrupt("Invalid Page Assignee"))?;
+    Ok(assignee.agent_selection())
+}
+
+pub(super) fn read_assigned_agent(
+    connection: &Connection,
+    library: &str,
+    page_id: &str,
+) -> Result<Option<AgentWorkSelection>, StoreError> {
+    agent_selection_from_json(
+        connection
+            .query_row(
+                "SELECT json_extract(value_json,'$.assignee') FROM block_properties \
+                 WHERE block_id=?1 AND library_id=?2 AND property_key='work'",
+                params![page_id, library],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten(),
+    )
+}
+
 /// Current-schema Inbox/History projection; content migrations use `read_entry` instead.
 /// `home` is the Database of the Inbox the message belongs to.
 fn read_item(
@@ -770,6 +800,7 @@ fn read_item(
             basis: cache.basis(connection, page_id)?,
             handback: super::inbox::handback::context(connection, library_id, page_id)?,
             row_kind: InboxRowKind::Intake,
+            agent: read_assigned_agent(connection, library_id, page_id)?,
             turn: None,
             page_id: page_id.to_owned(),
             page_key: crate::database::current_page_key_for_page(connection, library_id, page_id)?,
@@ -986,6 +1017,30 @@ fn read_proposal(
         .map(|page| cache.basis(connection, page))
         .collect::<Result<Vec<_>, _>>()?;
     let outdated = basis.iter().any(|current| !written.basis.contains(current));
+    let assigned_agent = match &action {
+        ProjectWorkspaceInboxDispatchAction::NewChat { agent: None, .. }
+            if state == ProjectWorkspaceInboxProposalState::Open =>
+        {
+            agent_selection_from_json(connection.query_row(
+                "SELECT json_extract(work.value_json,'$.assignee') \
+                 FROM inbox_proposal_pages member JOIN inbox_entries entry ON entry.page_id=member.page_id \
+                 JOIN block_properties work ON work.block_id=entry.page_id AND work.library_id=entry.library_id \
+                     AND work.property_key='work' \
+                 WHERE member.proposal_id=?1 AND entry.library_id=?2 \
+                   AND json_extract(work.value_json,'$.assignee.kind')='agent' \
+                 ORDER BY entry.submitted_at DESC, entry.page_id DESC LIMIT 1",
+                params![proposal_id, library_id],
+                |r| r.get(0),
+            ).optional()?)?
+        }
+        ProjectWorkspaceInboxDispatchAction::NewChat { agent: None, .. } => {
+            super::inbox::reliable::read_handoff_json::<ProjectWorkspaceInboxExecutionSelection>(
+                connection, proposal_id, "execution_selection_json",
+            )?
+            .map(|selection| selection.model_selection.agent_selection())
+        }
+        _ => None,
+    };
     Ok(Some(ProjectWorkspaceInboxProposal {
         unavailable_skill_names: super::inbox::reliable::read_handoff_json(
             connection,
@@ -1050,7 +1105,8 @@ fn read_proposal(
             ProjectWorkspaceInboxProposalOrigin::Agent
         },
         state,
-        page_ids: proposal_page_ids(connection, proposal_id)?,
+        page_ids: written.page_ids,
+        assigned_agent,
         action,
         kind: parse_kind(kind.as_deref())?,
         summary,
@@ -1198,6 +1254,7 @@ pub(crate) fn frozen_input_for_content(
         })
         .transpose()?;
     let input = ProjectWorkspaceInboxSuggestionInput {
+        agent: read_assigned_agent(connection, library_id, page_id)?,
         handback: super::inbox::handback::context(connection, library_id, page_id)?,
         reply_to,
         page_id: page_id.to_owned(),
@@ -1944,6 +2001,7 @@ mod tests {
             &workspace.module,
             "large-capture",
             ProjectWorkspaceIntent::SendInboxMessage {
+                agent: None,
                 start: None,
                 reply_to_page_id: None,
                 expected_store_epoch: None,

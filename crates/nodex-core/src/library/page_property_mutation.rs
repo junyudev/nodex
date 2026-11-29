@@ -1917,6 +1917,7 @@ pub(crate) fn initialize_agent_work(
     context: &BoundModuleContext,
     page_id: &str,
     selection: &nodex_core_contracts::library::AgentWorkSelection,
+    auto_start: bool,
     now: &str,
 ) -> Result<(), StoreError> {
     validate_agent_selection(selection)?;
@@ -1934,7 +1935,7 @@ pub(crate) fn initialize_agent_work(
         model: selection.model.clone(),
         effort: selection.effort.clone(),
     });
-    work.auto_start = true;
+    work.auto_start = auto_start;
     let value = serde_json::to_value(work).map_err(|_| internal("Page work cannot be encoded"))?;
     require_work_launch_consent(context, &Value::Null, &value)?;
     connection.execute("UPDATE block_properties SET value_json=?2,revision=revision+1,updated_at=?3 WHERE block_id=?1 AND property_key='work'",params![page_id,value.to_string(),now])?;

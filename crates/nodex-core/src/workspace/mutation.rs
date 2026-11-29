@@ -377,6 +377,7 @@ pub(super) fn apply(
                 }
                 intent @ (ProjectWorkspaceIntent::AnswerInboxQuestion { .. } | ProjectWorkspaceIntent::ReplyToPageTurn { .. } | ProjectWorkspaceIntent::ClaimTurnNotification { .. }) => super::inbox::nodex::apply(transaction, &library_id, &context, &store_epoch, &request.operation_id, &request_hash, agent_provenance, intent),
                 ProjectWorkspaceIntent::SendInboxMessage {
+                    agent,
                     start,
                     reply_to_page_id,
                     expected_store_epoch,
@@ -407,6 +408,7 @@ pub(super) fn apply(
                         title.as_deref(),
                         project_id.as_deref(),
                         reply_to_page_id.as_deref(),
+                        agent.as_ref(),
                         start.as_deref(),
                         &assets_root,
                     )
@@ -3182,6 +3184,7 @@ mod tests {
                 request(
                     "fresh-inbox-message",
                     ProjectWorkspaceIntent::SendInboxMessage {
+                        agent: None,
                         start: None,
                         reply_to_page_id: None,
                         expected_store_epoch: None,

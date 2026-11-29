@@ -156,7 +156,7 @@ pub(super) fn confirm(
             page_id,
             members.first().map(String::as_str),
         )?;
-        crate::library::initialize_agent_work(connection, context, page_id, &selection, now)?;
+        crate::library::initialize_agent_work(connection, context, page_id, &selection, true, now)?;
         for member in members {
             let threads = connection
                 .prepare("SELECT external_thread_id FROM github_intakes WHERE page_id=?1")?

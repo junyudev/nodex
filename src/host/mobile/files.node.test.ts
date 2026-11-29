@@ -658,6 +658,7 @@ describe("inbox-files", () => {
     turn: null,
     replyToPageId: null,
     pageId: "page",
+    agent: null,
     pageKey: "P-1",
     pageStatus: null,
     title: "Title",

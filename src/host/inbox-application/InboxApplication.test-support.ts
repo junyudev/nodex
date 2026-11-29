@@ -23,6 +23,7 @@ import {
   LIBRARY_INBOX,
   type InboxScope,
   type InboxSettings,
+  type InboxSendInput,
 } from "../../shared/inbox";
 import { createBoundedOperationId } from "../../shared/operation-identity";
 import { createUuidV7 } from "../../shared/uuid-v7";
@@ -33,12 +34,14 @@ export const captureInbox = (
   inbox: InboxApplication["Service"],
   body: string,
   scope: InboxScope = LIBRARY_INBOX,
+  agent?: InboxSendInput["agent"],
 ) =>
   Effect.gen(function* () {
     const summary = yield* inbox.summary({ scope });
     return (yield* inbox.send({
       scope,
       body,
+      ...(agent ? { agent } : {}),
       operationId: createBoundedOperationId("test.inbox.send"),
       pageId: createUuidV7(),
       documentId: createUuidV7(),

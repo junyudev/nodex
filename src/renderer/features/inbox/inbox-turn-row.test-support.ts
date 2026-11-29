@@ -4,6 +4,7 @@ import type { TurnReason } from "../../../shared/page-turn";
 
 export const turnRow = (reason: TurnReason, options: string[] = []): InboxItem => ({
   rowKind: "turn",
+  agent: null,
   snooze: null,
   pageId: "page",
   pageKey: "NODEX-1",

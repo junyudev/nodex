@@ -123,6 +123,10 @@ export const makeInboxSkills = Effect.gen(function* () {
       ),
     );
     for (const session of context.sessions) sessionIds.add(session.session_id);
+    const namedInstances = new Set([
+      ...context.entries.flatMap(({ agent }) => (agent ? [agent.instanceId] : [])),
+      ...otherInstances,
+    ]);
     const choices = [
       ...projects
         .slice(0, 4)
@@ -131,7 +135,7 @@ export const makeInboxSkills = Effect.gen(function* () {
         .slice(0, 4)
         .map((sessionId) => ({ projectId: null, instanceId: null, sessionId })),
       ...projects.flatMap((projectId) =>
-        otherInstances.map((instanceId) => ({ projectId, instanceId, sessionId: null })),
+        [...namedInstances].map((instanceId) => ({ projectId, instanceId, sessionId: null })),
       ),
       ...projects.slice(4).map((projectId) => ({ projectId, instanceId: null, sessionId: null })),
     ].slice(0, 12);

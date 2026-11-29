@@ -13,7 +13,14 @@ import {
   type InboxDispatchAction,
 } from "../../shared/inbox";
 import { InboxPreparedConfirmationSchema } from "../../shared/schemas/inbox";
-import { bindTestRouting, captureInbox, inboxOverRealCore } from "./InboxApplication.test-support";
+import { inboxPageBasisToCore } from "../../main/core-client/inbox-adapter";
+import { projectInboxEntry } from "../mobile/inbox";
+import {
+  bindTestRouting,
+  captureInbox,
+  inboxOverRealCore,
+  settleTestRouting,
+} from "./InboxApplication.test-support";
 
 type Provider = Effect.Success<ReturnType<AgentRuntimeApplication["Service"]["catalog"]>>[number];
 
@@ -103,65 +110,150 @@ it.effect("freezes a new chat on the Agent its decision chose, or else on the In
   ),
 );
 
-it.effect("freezes Inbox Start defaults and replays the dispatch after settings change", () =>
+it.effect("uses the newest assigned member unless the person chooses another Agent", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      let settings: InboxSettings = {
-        ...DEFAULT_INBOX_SETTINGS,
-        suggestions: "off",
-        chatAgent: deep,
-        newChatsUseWorktrees: true,
-      };
-      let catalog = [codex];
-      const { inbox, projectId } = yield* inboxOverRealCore(
-        Effect.void,
-        () => Effect.succeed(catalog),
-        () => settings,
+      const { inbox, client } = yield* inboxOverRealCore(Effect.void, () =>
+        Effect.succeed([codex]),
       );
-      const scope = { kind: "project" as const, projectId };
-      const { storeEpoch } = yield* inbox.summary({ scope });
-      const input = {
-        scope,
-        body: "Compare both homepage drafts",
-        pageId: createUuidV7(),
-        documentId: createUuidV7(),
-        issuedAt: Date.now(),
-        operationId: createBoundedOperationId("test.inbox.capture-start"),
-        storeEpoch,
-        start: { kind: "routed" as const },
-      };
-      yield* inbox.send(input);
-      const [work] = yield* inbox.outbox(16);
-      assert.equal(work?.project_id, projectId);
-      assert.deepEqual(work?.execution_selection, {
-        model_selection: {
-          instanceId: "codex",
-          model: "deep-model",
-          options: [{ id: "reasoningEffort", value: "high" }],
-        },
-        interaction_mode: "default",
-        worktree: true,
+      const first = yield* captureInbox(inbox, "Compare the homepage copy", LIBRARY, {
+        instanceId: "codex",
+        model: "default-model",
+        effort: "low",
       });
-      assert.deepEqual(yield* inbox.suggestionRequests(16), []);
+      const assignedAgent = { instanceId: "codex", model: "deep-model", effort: "high" };
+      const second = yield* captureInbox(inbox, "Check accessibility", LIBRARY, assignedAgent);
+      const last = yield* captureInbox(inbox, "Include mobile", LIBRARY);
+      const { items, storeEpoch } = yield* inbox.window({ scope: LIBRARY, filter: "inbox" });
+      const pageIds = [first.pageId, last.pageId, second.pageId];
+      const basis = pageIds.map((id) => items.find((item) => item.pageId === id)!.basis);
+      const action = inboxNewChatAction(null, "Review the homepage");
+      const proposalId = createUuidV7();
+      yield* settleTestRouting(
+        { inbox, client },
+        {
+          proposalId,
+          pageIds,
+          basis: basis.map(inboxPageBasisToCore),
+          action,
+          kind: "todo",
+          summary: "Review the homepage",
+          rationale: null,
+          producedBy: "Nodex",
+        },
+      );
+      const assigned = {
+        instanceId: "codex",
+        model: "deep-model",
+        options: [{ id: "reasoningEffort", value: "high" }],
+      };
+      const current = (yield* inbox.message(last.pageId)).item;
+      const phone = projectInboxEntry(current);
+      if (phone.rowKind !== "intake" || phone.proposal?.action.type !== "new_chat")
+        return assert.fail("Expected a chat suggestion on the phone");
+      assert.deepEqual(phone.proposal.action.agent, {
+        providerInstanceId: "codex",
+        model: "deep-model",
+        reasoningEffort: "high",
+      });
+      const draft = {
+        kind: "proposal" as const,
+        storeEpoch,
+        proposalId,
+        expectedRevision: current.proposal!.revision,
+        basis,
+      };
+      const followingAssignment = yield* inbox.prepareConfirmation(draft);
+      assert.deepEqual(followingAssignment.executionSelection?.modelSelection, assigned);
 
-      // A retry must return the original decision even if the same request would route now.
-      settings = { ...settings, suggestions: "on_request", newChatsUseWorktrees: false };
-      catalog = [];
-      yield* inbox.send(input);
-      assert.deepEqual(yield* inbox.outbox(16), [work]);
-      assert.deepEqual(yield* inbox.suggestionRequests(16), []);
+      const direct = yield* inbox.prepareConfirmation({
+        kind: "direct",
+        action,
+        storeEpoch,
+        pageIds,
+        basis,
+      });
+      assert.deepEqual(direct.executionSelection?.modelSelection, assigned);
+
+      const edited = yield* inbox.prepareConfirmation({
+        ...draft,
+        action: {
+          ...action,
+          agent: { ...deep, model: "default-model", reasoningEffort: "medium" },
+        },
+      });
+      assert.deepEqual(edited.executionSelection?.modelSelection, {
+        instanceId: "codex",
+        model: "default-model",
+        options: [{ id: "reasoningEffort", value: "medium" }],
+      });
     }),
   ),
 );
 
 it.effect.each(["new_chat", "routed"] as const)(
-  "shows a failed %s start on its saved Inbox row when the Agent is unavailable",
+  "starts %s on the saved Agent Assignee and replays the dispatch after settings change",
+  (kind) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let settings: InboxSettings = {
+          ...DEFAULT_INBOX_SETTINGS,
+          suggestions: "off",
+          chatAgent: { ...deep, model: "default-model" },
+          newChatsUseWorktrees: true,
+        };
+        let catalog = [codex];
+        const { inbox, projectId } = yield* inboxOverRealCore(
+          Effect.void,
+          () => Effect.succeed(catalog),
+          () => settings,
+        );
+        const scope = { kind: "project" as const, projectId };
+        const { storeEpoch } = yield* inbox.summary({ scope });
+        const input = {
+          scope,
+          body: "Compare both homepage drafts",
+          pageId: createUuidV7(),
+          documentId: createUuidV7(),
+          issuedAt: Date.now(),
+          operationId: createBoundedOperationId("test.inbox.capture-start"),
+          storeEpoch,
+          start: { kind },
+          agent: { instanceId: "codex", model: "deep-model", effort: "high" },
+        };
+        yield* inbox.send(input);
+        assert.deepEqual((yield* inbox.entry(input.pageId))?.agent, input.agent);
+        const [work] = yield* inbox.outbox(16);
+        assert.equal(work?.project_id, projectId);
+        assert.deepEqual(work?.execution_selection, {
+          model_selection: {
+            instanceId: "codex",
+            model: "deep-model",
+            options: [{ id: "reasoningEffort", value: "high" }],
+          },
+          interaction_mode: "default",
+          worktree: true,
+        });
+        assert.deepEqual(yield* inbox.suggestionRequests(16), []);
+
+        // A retry must return the original decision even if the same request would route now.
+        settings = { ...settings, suggestions: "on_request", newChatsUseWorktrees: false };
+        catalog = [];
+        yield* inbox.send(input);
+        assert.deepEqual(yield* inbox.outbox(16), [work]);
+        assert.deepEqual(yield* inbox.suggestionRequests(16), []);
+      }),
+    ),
+);
+
+it.effect.each(["new_chat", "routed"] as const)(
+  "shows a failed %s start on its saved Inbox row when the assigned model is unavailable",
   (kind) =>
     Effect.scoped(
       Effect.gen(function* () {
         const { inbox, projectId } = yield* inboxOverRealCore(
           Effect.void,
-          () => Effect.succeed([]),
+          () => Effect.succeed([codex]),
           () => ({ ...DEFAULT_INBOX_SETTINGS, suggestions: "off", chatAgent: deep }),
         );
         const scope = { kind: "project" as const, projectId };
@@ -177,6 +269,7 @@ it.effect.each(["new_chat", "routed"] as const)(
           operationId: createBoundedOperationId("test.inbox.capture-start"),
           storeEpoch,
           start: { kind },
+          agent: { instanceId: "codex", model: "retired-model", effort: null },
         });
         assert.equal(sent.value.state, "saved");
         const { items } = yield* inbox.window({ scope, filter: "inbox" });
@@ -184,7 +277,8 @@ it.effect.each(["new_chat", "routed"] as const)(
         assert.equal(entry?.body, body);
         assert.isTrue(entry?.waiting);
         assert.equal(entry?.suggestionState, "failed");
-        assert.equal(entry?.suggestionError, "The configured Agent is unavailable");
+        assert.equal(entry?.suggestionError, "The selected model is unavailable");
+        assert.equal(entry?.agent?.model, "retired-model");
         assert.isEmpty(yield* inbox.outbox(16));
       }),
     ),
