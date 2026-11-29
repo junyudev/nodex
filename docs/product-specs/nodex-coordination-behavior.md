@@ -155,8 +155,9 @@ waiting on the person produces no unreported-turn update.
 Nodex reads each chat's current state, without its transcript, when the chat changes, whenever
 chats are invalidated, and every two minutes. Each observation records the state, pending requests,
 queue, terminal outcome, stall and person-stop facts, and a short excerpt of the chat's last reply.
-After a restart the saved observation stands until a fresh one replaces it. The stall clock starts
-fresh after a restart; time with the app closed is never a stall. A chat Nodex cannot reach is
+After a restart the saved observation stands until fresh state changes it. A working Run starts
+with a fresh stall clock. An ended Run keeps its final progress sample when observed again.
+Time with the app closed is never a stall. A chat Nodex cannot reach is
 never taken to have failed, and a stall never changes the chat's status. A Run the person stopped
 asks nothing of them: it produces neither a failure nor a reply Turn.
 

@@ -54,3 +54,19 @@ test("keeps the stall clock only while the same Run makes no progress", () => {
   });
   expect(resumed).toMatchObject({ stalled: false, progressSince: MANAGED_CHAT_STALL_MS });
 });
+
+test("keeps a completed Run quiet across observer restarts", () => {
+  const completed: ManagedChatFacts = { ...working, state: "idle", terminalStatus: "completed" };
+  const previous = observeManagedChat({ previous: null, facts: completed, now: 1 });
+  const afterRestart = observeManagedChat({
+    previous,
+    facts: { ...completed, progressFingerprint: "recovered-provider-revision" },
+    now: 2,
+    restartStallClock: true,
+  });
+  expect(afterRestart).toEqual(previous);
+  expect(observeManagedChat({ previous: afterRestart, facts: working, now: 3 })).toMatchObject({
+    state: "working",
+    progressSince: 3,
+  });
+});
