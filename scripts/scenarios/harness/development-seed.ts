@@ -8,6 +8,7 @@ import { CoreClientSeedAdapter, profileHasWork } from "../adapters/core-client-s
 import type { ScenarioManifest } from "../contracts";
 import { waitForCoreRuntimeRemoval } from "../profile/isolated-profile";
 import { materializeScenario } from "../seed/scenario-seed";
+import { getScenario } from "../registry";
 import { materializeSeededSourceFolder } from "../seed/source-folder";
 import { RELEASE_CAPTURE_SCENARIO_ID } from "../scenarios/nodex-coordination";
 import { CLAUDE_WORKFLOW_SCENARIO_ID } from "../scenarios/agent-claude-workflow-run";
@@ -38,6 +39,10 @@ export const materializeDevelopmentSeed = async (input: {
       new CoreClientSeedAdapter(runtime),
       workspace,
     );
+    await getScenario(input.scenarioId).materializeProfile?.({
+      nodexHome: input.nodexHome,
+      workspace,
+    });
   } catch (error) {
     operationError = error;
   }
