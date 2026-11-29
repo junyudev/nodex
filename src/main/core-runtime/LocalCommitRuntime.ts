@@ -112,8 +112,63 @@ interface DocumentDelivery {
 
 interface RememberedCommit {
   readonly manifestHash: string;
-  readonly resources: ReadonlyMap<string, RememberedResource>;
+  readonly resources: Map<string, RememberedResource>;
+  pending: number;
+  eviction?: EvictionEntry;
 }
+
+interface EvictionEntry {
+  readonly key: string;
+  previous: EvictionEntry | undefined;
+  next: EvictionEntry | undefined;
+}
+
+/**
+ * In-flight commits cannot be evicted. A completed commit enters the replay window when its
+ * last claim settles, and replaying it refreshes its position. Enrichment removes it until its
+ * new claims settle. A linked order keeps both arbitrary removal and oldest eviction constant
+ * time, even when a long run has left deleted slots in the lookup Map.
+ */
+const makeRememberedCommits = (maximum: number) => {
+  const commits = new Map<string, RememberedCommit>();
+  let oldest: EvictionEntry | undefined;
+  let newest: EvictionEntry | undefined;
+
+  const unlink = (commit: RememberedCommit) => {
+    const entry = commit.eviction;
+    if (!entry) return;
+    if (entry.previous) entry.previous.next = entry.next;
+    else oldest = entry.next;
+    if (entry.next) entry.next.previous = entry.previous;
+    else newest = entry.previous;
+    delete commit.eviction;
+  };
+
+  const updateOrder = (key: string, commit: RememberedCommit) => {
+    unlink(commit);
+    if (commit.pending === 0) {
+      const entry = { key, previous: newest, next: undefined };
+      if (newest) newest.next = entry;
+      else oldest = entry;
+      newest = entry;
+      commit.eviction = entry;
+    }
+    while (commits.size > maximum) {
+      const first = oldest;
+      if (!first) return;
+      const evicted = commits.get(first.key)!;
+      commits.delete(first.key);
+      unlink(evicted);
+    }
+  };
+
+  const clear = () => {
+    commits.clear();
+    oldest = undefined;
+    newest = undefined;
+  };
+  return { commits, unlink, updateOrder, clear };
+};
 
 interface DeliveryTask {
   readonly claims: readonly AdmittedClaim[];
@@ -135,7 +190,7 @@ interface DeliveryLane {
   readonly token: number;
 }
 
-type DeliveryLanes = Readonly<Record<LocalCommitLaneKind, ReadonlyMap<string, DeliveryLane>>>;
+type DeliveryLanes = Readonly<Record<LocalCommitLaneKind, Map<string, DeliveryLane>>>;
 
 interface LocalCommitState {
   readonly checkpoint: CoreStreamCheckpoint | null;
@@ -145,14 +200,14 @@ interface LocalCommitState {
   readonly nextLaneToken: number;
   readonly nextResourceToken: number;
   readonly pendingDeliveries: number;
-  readonly remembered: ReadonlyMap<string, RememberedCommit>;
 }
 
 interface PlannedAdmission {
   readonly admission: LocalCommitAdmission;
   readonly completions: readonly Deferred.Deferred<void, LocalCommitRuntimeError>[];
   readonly nextResourceToken: number;
-  readonly remembered: ReadonlyMap<string, RememberedCommit>;
+  readonly rememberedCommit: RememberedCommit;
+  readonly claims: ReadonlyMap<string, AdmittedClaim>;
   readonly tasks: readonly DeliveryTask[];
 }
 
@@ -161,7 +216,6 @@ interface AdmissionAnalysis {
   readonly identity: ReturnType<typeof identityOf>;
   readonly newClaims: readonly ResourceClaim[];
   readonly rememberedCommit: RememberedCommit | undefined;
-  readonly resources: ReadonlyMap<string, RememberedResource>;
 }
 
 const emptyLanes = (): DeliveryLanes => ({
@@ -170,15 +224,13 @@ const emptyLanes = (): DeliveryLanes => ({
   notification: new Map(),
 });
 
-const initialState: LocalCommitState = {
+const initialState: Omit<LocalCommitState, "lanes"> = {
   checkpoint: null,
   closed: false,
-  lanes: emptyLanes(),
   lastResetReason: null,
   nextLaneToken: 1,
   nextResourceToken: 1,
   pendingDeliveries: 0,
-  remembered: new Map(),
 };
 
 const runtimeError = (operation: string, cause: unknown): LocalCommitRuntimeError =>
@@ -363,31 +415,8 @@ const documentDeliveries = (
     .map(([documentId, claims]) => ({ documentId, claims }));
 };
 
-const trimRemembered = (
-  remembered: ReadonlyMap<string, RememberedCommit>,
-  maximum: number,
-): ReadonlyMap<string, RememberedCommit> => {
-  const next = new Map(remembered);
-  while (next.size > maximum) {
-    const removable = [...next].find(([, commit]) =>
-      [...commit.resources.values()].every((resource) => resource.status === "completed"),
-    );
-    if (!removable) return next;
-    next.delete(removable[0]);
-  }
-  return next;
-};
-
-const cloneLanes = (
-  lanes: DeliveryLanes,
-): Record<LocalCommitLaneKind, Map<string, DeliveryLane>> => ({
-  document: new Map(lanes.document),
-  projection: new Map(lanes.projection),
-  notification: new Map(lanes.notification),
-});
-
 const analyzeAdmission = (
-  state: LocalCommitState,
+  remembered: ReadonlyMap<string, RememberedCommit>,
   packet: CoreAuthorizedDeliveryPacket,
   options: LocalCommitRuntimeOptions,
 ): AdmissionAnalysis => {
@@ -399,15 +428,14 @@ const analyzeAdmission = (
     throw new Error("Commit delivery belongs to another Library");
   }
 
-  const rememberedCommit = state.remembered.get(identity.key);
+  const rememberedCommit = remembered.get(identity.key);
   if (rememberedCommit && rememberedCommit.manifestHash !== identity.manifestHash) {
     throw new Error(`Commit manifest identity collision for ${identity.key}`);
   }
-  const resources = new Map(rememberedCommit?.resources ?? []);
   const existingCompletions = new Set<Deferred.Deferred<void, LocalCommitRuntimeError>>();
   const newClaims = new Map<string, ResourceClaim>();
   for (const claim of resourceClaims(packet)) {
-    const known = resources.get(claim.key);
+    const known = rememberedCommit?.resources.get(claim.key);
     const pending = newClaims.get(claim.key);
     if (
       (known && known.fingerprint !== claim.fingerprint) ||
@@ -427,7 +455,6 @@ const analyzeAdmission = (
     identity,
     newClaims: [...newClaims.values()],
     rememberedCommit,
-    resources,
   };
 };
 
@@ -482,48 +509,26 @@ const deliveryTasks = (
 };
 
 const planAdmission = (
-  state: LocalCommitState,
+  remembered: ReadonlyMap<string, RememberedCommit>,
+  resourceToken: number,
   packet: CoreAuthorizedDeliveryPacket,
   ingress: LocalCommitIngress,
   options: LocalCommitRuntimeOptions,
 ): Effect.Effect<PlannedAdmission, LocalCommitRuntimeError> =>
   Effect.gen(function* () {
     const analysis = yield* Effect.try({
-      try: () => analyzeAdmission(state, packet, options),
+      try: () => analyzeAdmission(remembered, packet, options),
       catch: (cause) => runtimeError("admit", cause),
     });
-    const resources = new Map(analysis.resources);
     const admittedByKey = new Map<string, AdmittedClaim>();
     const completions = new Set(analysis.existingCompletions);
-    let nextResourceToken = state.nextResourceToken;
+    let nextResourceToken = resourceToken;
     for (const claim of analysis.newClaims) {
       const completion = yield* Deferred.make<void, LocalCommitRuntimeError>();
       const admitted = { ...claim, completion, token: nextResourceToken };
       nextResourceToken += 1;
-      resources.set(claim.key, {
-        completion,
-        fingerprint: claim.fingerprint,
-        status: "in_flight",
-        token: admitted.token,
-      });
       admittedByKey.set(claim.key, admitted);
       completions.add(completion);
-    }
-
-    const remembered = new Map(state.remembered);
-    remembered.delete(analysis.identity.key);
-    remembered.set(analysis.identity.key, {
-      manifestHash: analysis.identity.manifestHash,
-      resources,
-    });
-    if (admittedByKey.size === 0) {
-      return {
-        admission: { kind: "duplicate", key: analysis.identity.key },
-        completions: [...completions],
-        nextResourceToken,
-        remembered,
-        tasks: [],
-      };
     }
 
     const tasks = yield* Effect.try({
@@ -533,12 +538,22 @@ const planAdmission = (
 
     return {
       admission: {
-        kind: analysis.rememberedCommit ? "enriched" : "accepted",
+        kind:
+          admittedByKey.size === 0
+            ? "duplicate"
+            : analysis.rememberedCommit
+              ? "enriched"
+              : "accepted",
         key: analysis.identity.key,
       },
       completions: [...completions],
       nextResourceToken,
-      remembered,
+      rememberedCommit: analysis.rememberedCommit ?? {
+        manifestHash: analysis.identity.manifestHash,
+        resources: new Map(),
+        pending: 0,
+      },
+      claims: admittedByKey,
       tasks,
     };
   });
@@ -555,7 +570,9 @@ export const make = (
     const maxRememberedCommits = Math.max(1, Math.floor(options.maxRememberedCommits ?? 100_000));
     const maxDeliveryAttempts = Math.max(1, Math.floor(options.maxDeliveryAttempts ?? 3));
     const maxPendingDeliveries = Math.max(1, Math.floor(options.maxPendingDeliveries ?? 10_000));
-    const state = yield* Ref.make(initialState);
+    const remembered = makeRememberedCommits(maxRememberedCommits);
+    // Index and lane edits belong exclusively to the serialized transitions below.
+    const state = yield* Ref.make<LocalCommitState>({ ...initialState, lanes: emptyLanes() });
     const transitions = yield* Semaphore.make(1);
     const workers = yield* FiberSet.make<void, never>();
 
@@ -573,34 +590,33 @@ export const make = (
             const lane = laneMap.get(delivery.task.laneKey);
             if (!lane || lane.token !== delivery.laneToken) return true;
 
-            const remembered = new Map(current.remembered);
-            const commit = remembered.get(delivery.task.commitKey);
-            const resources = new Map(commit?.resources ?? []);
+            const key = delivery.task.commitKey;
+            const commit = remembered.commits.get(key);
             const completions: Deferred.Deferred<void, LocalCommitRuntimeError>[] = [];
-            for (const claim of delivery.task.claims) {
-              const resource = resources.get(claim.key);
-              if (!resource || resource.token !== claim.token) continue;
-              completions.push(resource.completion);
-              if (failure) {
-                resources.delete(claim.key);
+            if (commit) {
+              for (const claim of delivery.task.claims) {
+                const resource = commit.resources.get(claim.key);
+                if (!resource || resource.status === "completed" || resource.token !== claim.token)
+                  continue;
+                completions.push(resource.completion);
+                commit.pending -= 1;
+                if (failure) commit.resources.delete(claim.key);
+                else commit.resources.set(claim.key, { ...resource, status: "completed" });
+              }
+              if (commit.resources.size === 0) {
+                remembered.unlink(commit);
+                remembered.commits.delete(key);
               } else {
-                resources.set(claim.key, { ...resource, status: "completed" });
+                remembered.updateOrder(key, commit);
               }
             }
-            if (commit) {
-              if (resources.size === 0) remembered.delete(delivery.task.commitKey);
-              else remembered.set(delivery.task.commitKey, { ...commit, resources });
-            }
 
-            const lanes = cloneLanes(current.lanes);
             const pending = lane.pending - 1;
-            if (pending === 0) lanes[delivery.task.kind].delete(delivery.task.laneKey);
-            else lanes[delivery.task.kind].set(delivery.task.laneKey, { ...lane, pending });
+            if (pending === 0) laneMap.delete(delivery.task.laneKey);
+            else laneMap.set(delivery.task.laneKey, { ...lane, pending });
             yield* Ref.set(state, {
               ...current,
-              lanes,
               pendingDeliveries: current.pendingDeliveries - 1,
-              remembered: trimRemembered(remembered, maxRememberedCommits),
             });
             yield* beforeCompletion;
             for (const completion of completions) {
@@ -662,7 +678,13 @@ export const make = (
             if (current.closed) {
               return yield* runtimeError("admit", new Error("LocalCommit runtime is closed"));
             }
-            const planned = yield* planAdmission(current, packet, ingress, options);
+            const planned = yield* planAdmission(
+              remembered.commits,
+              current.nextResourceToken,
+              packet,
+              ingress,
+              options,
+            );
             if (current.pendingDeliveries + planned.tasks.length > maxPendingDeliveries) {
               return yield* runtimeError(
                 "admit.capacity",
@@ -670,7 +692,7 @@ export const make = (
               );
             }
 
-            const lanes = cloneLanes(current.lanes);
+            const lanes = current.lanes;
             const created: DeliveryLane[] = [];
             const scheduled: { readonly delivery: QueuedDelivery; readonly lane: DeliveryLane }[] =
               [];
@@ -690,13 +712,24 @@ export const make = (
               scheduled.push({ delivery: { laneToken: lane.token, task }, lane });
             }
 
+            const key = planned.admission.key;
+            const commit = planned.rememberedCommit;
+            for (const claim of planned.claims.values()) {
+              commit.resources.set(claim.key, {
+                completion: claim.completion,
+                fingerprint: claim.fingerprint,
+                status: "in_flight",
+                token: claim.token,
+              });
+            }
+            commit.pending += planned.claims.size;
+            remembered.commits.set(key, commit);
+            remembered.updateOrder(key, commit);
             yield* Ref.set(state, {
               ...current,
-              lanes,
               nextLaneToken,
               nextResourceToken: planned.nextResourceToken,
               pendingDeliveries: current.pendingDeliveries + planned.tasks.length,
-              remembered: trimRemembered(planned.remembered, maxRememberedCommits),
             });
             for (const item of scheduled) {
               if (!(yield* Queue.offer(item.lane.queue, item.delivery))) {
@@ -770,11 +803,14 @@ export const make = (
             const current = yield* Ref.get(state);
             if (current.closed) return;
             const closure = runtimeError("close", new Error("LocalCommit runtime closed"));
-            const completions = [...current.remembered.values()].flatMap((commit) =>
-              [...commit.resources.values()]
-                .filter((resource) => resource.status === "in_flight")
-                .map((resource) => resource.completion),
+            const completions = [...remembered.commits.values()].flatMap((commit) =>
+              commit.pending === 0
+                ? []
+                : [...commit.resources.values()]
+                    .filter((resource) => resource.status === "in_flight")
+                    .map((resource) => resource.completion),
             );
+            remembered.clear();
             const queues = (Object.keys(current.lanes) as LocalCommitLaneKind[]).flatMap((kind) =>
               [...current.lanes[kind].values()].map((lane) => lane.queue),
             );
@@ -783,7 +819,6 @@ export const make = (
               closed: true,
               lanes: emptyLanes(),
               pendingDeliveries: 0,
-              remembered: new Map(),
             });
             for (const completion of completions) {
               yield* Deferred.done(completion, Exit.fail(closure));
@@ -799,7 +834,7 @@ export const make = (
       admitAndWait,
       diagnostics: Ref.get(state).pipe(
         Effect.map((current) => ({
-          rememberedCommits: current.remembered.size,
+          rememberedCommits: remembered.commits.size,
           activeLanes: {
             document: current.lanes.document.size,
             projection: current.lanes.projection.size,

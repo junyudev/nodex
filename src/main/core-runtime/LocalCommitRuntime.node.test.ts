@@ -504,6 +504,50 @@ describe("LocalCommitRuntime", () => {
     }),
   );
 
+  it.effect("admission and settlement never traverse the remembered history", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ maxRememberedCommits: 128 });
+      for (let sequence = 1; sequence <= 128; sequence += 1) {
+        yield* harness.runtime.admitAndWait(commit(sequence), "tailer");
+      }
+
+      let visits = 0;
+      const observe = <T>(read: (this: Map<unknown, unknown>) => MapIterator<T>) =>
+        function (this: Map<unknown, unknown>) {
+          const iterator = read.call(this);
+          if (this.size < 128) return iterator;
+          const next = iterator.next.bind(iterator);
+          iterator.next = () => {
+            const item = next();
+            if (!item.done) visits += 1;
+            return item;
+          };
+          return iterator;
+        };
+      const { entries, keys, values, [Symbol.iterator]: iterate } = Map.prototype;
+      try {
+        Object.assign(Map.prototype, {
+          [Symbol.iterator]: observe(iterate),
+          entries: observe(entries),
+          keys: observe(keys),
+          values: observe(values),
+        });
+        assert.strictEqual(
+          (yield* harness.runtime.admitAndWait(commit(129), "tailer")).kind,
+          "accepted",
+        );
+        assert.strictEqual(
+          (yield* harness.runtime.admitAndWait(commit(128), "tailer")).kind,
+          "duplicate",
+        );
+        assert.strictEqual(visits, 0);
+      } finally {
+        Object.assign(Map.prototype, { [Symbol.iterator]: iterate, entries, keys, values });
+        yield* closeHarness(harness);
+      }
+    }),
+  );
+
   it.effect("bounds completed commit memory and validates monotonic checkpoints", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ maxRememberedCommits: 2 });
