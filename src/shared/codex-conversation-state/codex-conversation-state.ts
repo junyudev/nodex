@@ -405,6 +405,8 @@ export type CodexRuntimeNotice =
       readonly childThreadId: string | null;
       /** Every delegated task the report concerns, in report order; empty for other sources. */
       readonly taskIds: readonly string[];
+      /** A workflow run reporting how it ended, with its plan as it stood. */
+      readonly workflow?: import("@nodex/agent-runtime/contracts").AgentWorkflowRunSummary;
     }
   /** A Run stopped before finishing; it ends that Run's visible history. */
   | { readonly kind: "stopped" }
@@ -458,7 +460,8 @@ export interface CodexCanonicalDelegatedTaskItem {
   readonly taskId: string;
   /** The parent Run that owns the task; stopping addresses this exact owner. */
   readonly ownerRunId: string | null;
-  /** The task's own conversation. Provider-native observations have none. */
+  readonly origin?: "app_owned" | "provider_native";
+  /** The task's own conversation, when the runtime can open it. */
   readonly childThreadId: string | null;
   readonly title: string;
   /** Native task identity retained as detail, separate from its readable title. */
@@ -475,6 +478,8 @@ export interface CodexCanonicalDelegatedTaskItem {
   readonly recovery?: ConversationRecovery;
   /** When this task's turn started; a subagent's later turns each carry their own. */
   readonly startedAtMs?: number | null;
+  /** Present when the task is a workflow run: its plan and how far it has come. */
+  readonly workflow?: import("@nodex/agent-runtime/contracts").AgentWorkflowRunSummary;
 }
 
 /** Who sent user-role input that the user did not type. */

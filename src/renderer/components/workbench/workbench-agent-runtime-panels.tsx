@@ -53,6 +53,8 @@ export function AgentRuntimeChildPanel(input: {
   readonly project: Project | null;
   readonly canInteract: boolean;
   readonly onBackToSubagents?: () => void;
+  /** The workflow run this subagent works for; Back returns to it. */
+  readonly workflowParent?: { readonly displayName: string } | null;
   readonly composerEnterBehavior: ComposerEnterBehavior;
   readonly queueingEnabled: boolean;
   readonly onRefresh: (projectId: string) => Promise<unknown>;
@@ -98,6 +100,7 @@ export function AgentRuntimeChildPanel(input: {
           <SubagentsPanelDetailHeader
             threadId={input.threadId}
             displayName={input.title}
+            parent={input.workflowParent ?? null}
             agent={
               observedSelection
                 ? {

@@ -1,6 +1,6 @@
 import { projectAutomationPromptPreview } from "../../shared/automation-heartbeat";
 import { queryOptions } from "@tanstack/react-query";
-import { isAgentExecutionThreadId } from "../../shared/agent-runtime-api";
+import { isNativeCodexThreadId } from "../../shared/agent-runtime-api";
 import type { ConversationIdentity } from "../../shared/conversation-identity";
 import type { CodexExecutionHostSettings, CodexThreadSummary } from "../../shared/types";
 import { DEFAULT_CODEX_HOST_ID } from "../../shared/codex-host";
@@ -8,6 +8,7 @@ import { agentRuntimeRuntime } from "./agent-runtime-runtime";
 import { readCodexThreadSummary } from "./codex-thread-summary";
 import { managedWorktreeSettingsService } from "./managed-worktree-runtime";
 import { queryKeys } from "./query-keys";
+import { workflowRunDisplayName } from "./workflow-run-name";
 
 /**
  * A native Codex conversation, named as the sidebar names it. A conversation on an SSH
@@ -48,7 +49,13 @@ export function nativeConversationIdentity(
 }
 
 async function readConversationIdentity(threadId: string): Promise<ConversationIdentity | null> {
-  if (isAgentExecutionThreadId(threadId)) return agentRuntimeRuntime.identify(threadId);
+  if (!isNativeCodexThreadId(threadId)) {
+    const identity = await agentRuntimeRuntime.identify(threadId);
+    // A run is named the way its own view names it.
+    return identity?.workflowRun
+      ? { ...identity, title: workflowRunDisplayName({ name: identity.title }, identity.title) }
+      : identity;
+  }
   const summary = await readCodexThreadSummary(threadId);
   if (!summary) return null;
   const remote = (summary.executionHostId ?? DEFAULT_CODEX_HOST_ID) !== DEFAULT_CODEX_HOST_ID;

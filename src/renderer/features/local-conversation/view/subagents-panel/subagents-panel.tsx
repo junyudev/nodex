@@ -1,5 +1,10 @@
 import { getIntl, useIntl, type IntlShape } from "@/lib/i18n";
-import { BackIcon, DelegationMapIcon, ListLayoutIcon } from "@/components/shared/icons";
+import {
+  BackIcon,
+  DelegationMapIcon,
+  ListLayoutIcon,
+  WorkflowRunIcon,
+} from "@/components/shared/icons";
 import { NodexTooltip } from "@/components/ui/tooltip";
 import { IntelligenceModeIndicatorIcon } from "@/components/shared/agent-runtime/intelligence-controls";
 import { subscribeCodexEvents } from "@/lib/api";
@@ -31,6 +36,9 @@ import type { ConversationAgent } from "../../../../../shared/conversation-ident
 import type { CodexSpeed } from "../../../../../shared/codex-service-tier";
 import { AgentIdentity } from "../shared/agent-identity";
 import { SubagentAvatar, SubagentGlyphIcon } from "../shared/subagent-avatar";
+import { WorkflowPhaseRail } from "../shared/workflow-run-glyphs";
+import { WorkflowAgentTally } from "../shared/workflow-run-activity";
+import { workflowRunTotals } from "../../workflow-run-presentation";
 import { DelegationMap, type DelegationMapMore } from "./delegation-map";
 import { summarizeDelegation } from "./delegation-map-model";
 import {
@@ -157,9 +165,14 @@ function SubagentOverviewRowView({
   const preview = resolveRowPreview(intl, row);
   const className =
     "flex min-h-10 min-w-0 flex-1 items-start gap-3 rounded-lg px-2 py-2 text-left hover:bg-token-bg-secondary focus-visible:bg-token-bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2";
+  const workflow = row.workflow;
   const content = (
     <>
-      {row.identityThreadId === null ? (
+      {workflow ? (
+        <span className="flex size-6 shrink-0 items-center justify-center text-token-text-tertiary">
+          <WorkflowRunIcon className="size-4.5" />
+        </span>
+      ) : row.identityThreadId === null ? (
         <SubagentGlyphIcon className="size-6 shrink-0" />
       ) : (
         <SubagentAvatar seed={row.identityThreadId} className="size-6 shrink-0" />
@@ -175,7 +188,19 @@ function SubagentOverviewRowView({
           </span>
           <SubagentOverviewTrailing row={row} nowMs={nowMs} doneClockMs={doneClockMs} />
         </span>
-        {preview ? (
+        {workflow ? (
+          <span className="mt-1 flex min-w-0 items-center gap-2 text-sm leading-5 text-token-text-secondary">
+            <WorkflowPhaseRail
+              phases={workflow.phases}
+              runLive={row.status !== "done"}
+              className="w-24 shrink-0"
+            />
+            <WorkflowAgentTally
+              totals={workflowRunTotals(workflow.phases)}
+              className="min-w-0 truncate"
+            />
+          </span>
+        ) : preview ? (
           <span
             className={cn(
               "block text-sm leading-5 text-token-text-secondary",
@@ -765,7 +790,8 @@ export function SubagentsPanelOverviewContent({
 
 /**
  * The selected subagent's own header: back, its identity, then the Agent that runs it with the
- * model, effort and speed it was given.
+ * model, effort and speed it was given. A workflow's member names its run first, and Back
+ * returns to that run.
  */
 export function SubagentsPanelDetailHeader({
   agent,
@@ -773,6 +799,9 @@ export function SubagentsPanelDetailHeader({
   speed = null,
   onBack,
   threadId,
+  leading,
+  parent,
+  actions,
 }: {
   agent?: ConversationAgent | null;
   displayName: string;
@@ -780,22 +809,49 @@ export function SubagentsPanelDetailHeader({
   speed?: CodexSpeed | null;
   onBack: () => void;
   threadId: string;
+  /** A mark of the subagent's own in place of its avatar, such as a workflow run's. */
+  leading?: ReactNode;
+  /** The run this subagent works for; Back returns to it. */
+  parent?: { readonly displayName: string } | null;
+  actions?: ReactNode;
 }) {
   const intl = useIntl();
   return (
     <div className="flex h-12 shrink-0 items-center gap-2 border-b border-token-border-heavy px-4">
       <button
         type="button"
-        aria-label={intl.formatMessage({
-          id: "conversation.subagentsPanel.back",
-          defaultMessage: "Back to subagents",
-        })}
-        className="flex size-6 cursor-interaction items-center justify-center rounded-md text-token-text-secondary hover:bg-token-bg-secondary hover:text-token-foreground focus-visible:outline-2 focus-visible:outline-offset-2"
+        aria-label={
+          parent
+            ? intl.formatMessage(
+                { id: "conversation.subagentsPanel.backTo", defaultMessage: "Back to {name}" },
+                { name: parent.displayName },
+              )
+            : intl.formatMessage({
+                id: "conversation.subagentsPanel.back",
+                defaultMessage: "Back to subagents",
+              })
+        }
+        className="flex size-6 shrink-0 cursor-interaction items-center justify-center rounded-md text-token-text-secondary hover:bg-token-bg-secondary hover:text-token-foreground focus-visible:outline-2 focus-visible:outline-offset-2"
         onClick={onBack}
       >
         <BackIcon className="icon-xs" />
       </button>
-      <SubagentAvatar seed={threadId} className="size-6" />
+      {parent ? (
+        <button
+          type="button"
+          tabIndex={-1}
+          className="max-w-[40%] min-w-0 shrink cursor-interaction truncate text-sm text-token-text-tertiary hover:text-token-foreground"
+          onClick={onBack}
+        >
+          {parent.displayName}
+        </button>
+      ) : null}
+      {parent ? (
+        <span aria-hidden="true" className="shrink-0 text-sm text-token-text-tertiary">
+          ›
+        </span>
+      ) : null}
+      {leading ?? <SubagentAvatar seed={threadId} className="size-6" />}
       <div className="min-w-0 flex-1 truncate text-sm font-medium text-token-foreground">
         {displayName}
       </div>
@@ -823,6 +879,7 @@ export function SubagentsPanelDetailHeader({
           <AgentIdentity agent={agent} detail="settings" />
         </span>
       ) : null}
+      {actions}
     </div>
   );
 }

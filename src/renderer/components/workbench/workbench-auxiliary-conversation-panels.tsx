@@ -1,6 +1,7 @@
 import { NativeChildWorkDetail } from "@/features/local-conversation/view/subagents-panel/native-child-work-detail";
+
 import { useIntl } from "@/lib/i18n";
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { ActivitySpinnerIcon, NodexLogoMarkIcon } from "@/components/shared/icons";
 import { toast } from "@/components/ui/toast";
 import { ConversationContentFrame } from "@/components/ui/conversation-content-frame";
@@ -47,6 +48,12 @@ import {
 } from "./workbench-agent-runtime-panels";
 import type { ConversationAgent } from "../../../shared/conversation-identity";
 import { codexSpeed } from "../../../shared/codex-service-tier";
+
+// The run view loads when a run is first opened, not with the workbench.
+const WorkflowRunView = lazy(async () => ({
+  default: (await import("@/features/local-conversation/view/subagents-panel/workflow-run-view"))
+    .WorkflowRunView,
+}));
 
 export function BackgroundAgentSessionTab(
   props: Parameters<typeof NativeBackgroundAgentSessionTab>[0],
@@ -218,6 +225,21 @@ export function SubagentsPanelSessionTab(
       defaultMessage: "Subagent",
     });
   const pending = props.tab.selectedHydration?.status !== "ready";
+  const workflowParent = props.tab.selectedWorkflowParent ?? null;
+  const back = () =>
+    void props.onRouteSubagent(
+      workflowParent
+        ? {
+            conversationId: workflowParent.threadId,
+            displayName: workflowParent.displayName,
+            agentRole: null,
+            spawnModel: null,
+            status: "active",
+            statusSummary: null,
+            diffStats: null,
+          }
+        : null,
+    );
   return (
     <div
       className="flex h-full min-h-0 flex-col bg-token-main-surface-primary"
@@ -229,12 +251,35 @@ export function SubagentsPanelSessionTab(
           <SubagentsPanelDetailHeader
             threadId={props.tab.selectedThreadId}
             displayName={displayName}
-            onBack={() => void props.onRouteSubagent(null)}
+            parent={workflowParent}
+            onBack={back}
           />
           <div className="min-h-0 flex-1">
             <BackgroundAgentLoadingPanel title={displayName} />
           </div>
         </>
+      ) : props.tab.selectedWorkflowRun ? (
+        <Suspense fallback={null}>
+          <WorkflowRunView
+            sessionId={props.activeSession.id}
+            rootThreadId={props.tab.rootThreadId}
+            threadId={props.tab.selectedThreadId}
+            displayName={displayName}
+            onBack={back}
+            onOpenAgent={(member) =>
+              void props.onRouteSubagent({
+                conversationId: member.threadId,
+                displayName: member.label,
+                agentRole: null,
+                spawnModel: member.model,
+                status: member.live ? "active" : "done",
+                statusSummary: null,
+                diffStats: null,
+                workflowRun: member.run,
+              })
+            }
+          />
+        </Suspense>
       ) : props.tab.selectedNativeWork ? (
         <>
           <SubagentsPanelDetailHeader
@@ -255,7 +300,8 @@ export function SubagentsPanelSessionTab(
           title={displayName}
           project={props.projects.find((value) => value.id === props.tab.projectId) ?? null}
           canInteract={props.tab.selectedCanInteract === true}
-          onBackToSubagents={() => void props.onRouteSubagent(null)}
+          workflowParent={workflowParent}
+          onBackToSubagents={back}
           composerEnterBehavior={props.composerEnterBehavior}
           queueingEnabled={props.threadQueueFollowUpsEnabled}
           onRefresh={props.onRefreshSessions}

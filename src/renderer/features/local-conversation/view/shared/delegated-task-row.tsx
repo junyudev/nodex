@@ -37,6 +37,7 @@ import type { ThreadStageActions } from "../../thread-stage-types";
 import { SubagentAvatar, SubagentGlyphIcon } from "./subagent-avatar";
 import { SubagentActivityDetails, SubagentActivityInline } from "./subagent-activity-inline";
 import { useRecoveryNow } from "./use-recovery-now";
+import { WorkflowRunReport } from "./workflow-run-activity";
 
 const noSubscription = () => () => {};
 const actionClassName =
@@ -461,6 +462,18 @@ export function RuntimeNoticeRow({
   onOpenSubagentsPanel?: ThreadStageActions["onOpenSubagentsPanel"];
 }) {
   const intl = useIntl();
+  if (notice?.kind === "report" && notice.workflow) {
+    return (
+      <div data-runtime-notice="report">
+        <WorkflowRunReport
+          workflow={notice.workflow}
+          outcome={notice.outcome}
+          childThreadId={notice.childThreadId}
+          onOpenThread={onOpenThread}
+        />
+      </div>
+    );
+  }
   const reported =
     notice?.kind === "report" && notice.source === "subagent"
       ? reportedSubagents(notice, childMemberships)

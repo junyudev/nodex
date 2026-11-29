@@ -1052,6 +1052,7 @@ describe("Runtime delegated task rows", () => {
       id: "item",
       taskId: "task",
       ownerRunId: "parent-run",
+      origin: "app_owned",
       childThreadId: "child",
       title: "Review the auth module",
       providerInstanceId: "claude",
@@ -1188,6 +1189,31 @@ describe("Runtime message attribution and notices", () => {
         summary: "Nodex restarted and resumed this turn",
       }),
     ).toMatchObject({ notice: { kind: "report", source: "system", childThreadId: null } });
+  });
+
+  test("opens the workflow named by a runtime-encoded completion report", () => {
+    const workflow = { name: "release-readiness-audit", phases: [], durationMs: 1250 };
+    expect(
+      projectAgentRuntimeItem({
+        ...base,
+        type: "notification",
+        source: {
+          kind: "background_task",
+          work: "subagent",
+          childThreadId: "workflow-thread",
+          workflow,
+        },
+        outcome: "completed",
+        summary: 'Subagent "release-readiness-audit" finished',
+      }),
+    ).toMatchObject({
+      notice: {
+        kind: "report",
+        source: "subagent",
+        childThreadId: "workflow-thread",
+        workflow,
+      },
+    });
   });
 
   test("a stopped Run ends with one marker; the request bookkeeping stays hidden", () => {

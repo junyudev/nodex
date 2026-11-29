@@ -1,6 +1,7 @@
 import { NEW_CHAT_TITLE } from "../../shared/session-title";
 import { getIntl } from "@/lib/i18n";
 import { runWithCleanup } from "./run-with-cleanup";
+import { workflowRunDisplayName } from "./workflow-run-name";
 import { composerDraftIntents, requestComposerFocus } from "./composer-draft-intents";
 import { requestTerminalFocus } from "./terminal-focus";
 import { collectCodexSubagentThreadIds } from "../../shared/codex-subagent-metadata";
@@ -1054,6 +1055,8 @@ export function useWorkbenchSessionCommands({
         selectedDisplayName: string | null;
         selectedCanInteract: boolean;
         selectedNativeWork?: SubagentsPanelTab["selectedNativeWork"];
+        selectedWorkflowRun?: SubagentsPanelTab["selectedWorkflowRun"];
+        selectedWorkflowParent?: SubagentsPanelTab["selectedWorkflowParent"];
         selectedHydration: SubagentsPanelTab["selectedHydration"];
       }): SubagentsPanelTab => ({
         subagentsPanel: true,
@@ -1141,6 +1144,27 @@ export function useWorkbenchSessionCommands({
               selectedThreadId,
               normalizedRootThreadId,
             );
+            // A workflow's member opened from anywhere still returns to its run.
+            const parentThreadId = inspected.thread.lineage.parentThreadId;
+            const workflowParent =
+              subagent?.workflowRun ??
+              (parentThreadId && parentThreadId !== normalizedRootThreadId
+                ? await agentRuntimeRuntime
+                    .inspect({ sessionId: sourceSession.id, threadId: parentThreadId })
+                    .then((parent) =>
+                      parent.thread.workflowRun === true
+                        ? {
+                            threadId: parentThreadId,
+                            displayName: workflowRunDisplayName(
+                              { name: parent.thread.title },
+                              parent.thread.title,
+                            ),
+                          }
+                        : undefined,
+                    )
+                    .catch(() => undefined)
+                : undefined);
+            if (requestSequence !== subagentSelectionRequestRef.current) return true;
             settlePendingRoute(
               routeTab({
                 selectedThreadId,
@@ -1161,6 +1185,10 @@ export function useWorkbenchSessionCommands({
                       },
                     }
                   : {}),
+                ...(inspected.thread.workflowRun === true
+                  ? { selectedWorkflowRun: true as const }
+                  : {}),
+                ...(workflowParent ? { selectedWorkflowParent: workflowParent } : {}),
                 selectedHydration: {
                   status: "ready",
                   revision: 0,
