@@ -119,5 +119,13 @@ export const make = Effect.gen(function* () {
     } while (cursor);
     return { status: "resumed" as const };
   });
-  return { pause, resume };
+  const read = Effect.fn("SessionPause.read")(function* (threadId: string) {
+    const thread = yield* projections.getThreadShell(ThreadId.make(threadId));
+    if (!thread || thread.archivedAt || thread.deletedAt) return null;
+    const root = thread.lineage.rootThreadId;
+    const rows =
+      yield* sql`SELECT 1 FROM orchestration_v2_execution_pauses WHERE root_thread_id=${root}`;
+    return { fenced: rows.length > 0 };
+  });
+  return { pause, resume, read };
 });

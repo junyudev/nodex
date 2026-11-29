@@ -22,6 +22,10 @@ import { HostInvocation } from "../../host/HostInvocation";
 import { make as makeChatMessageDelivery } from "./ChatMessageDelivery";
 import { HostWorkspace } from "../../host/HostWorkspace";
 import { effectiveHolds, spaceHeld } from "../../host/work-application/execution-holds";
+import {
+  makeExecutionHoldReconciler,
+  type ExecutionHoldInvalidation,
+} from "../../host/work-application/reconcile-execution-holds";
 import type { InsightsOrigin, InsightsUsageSource } from "../../shared/insights";
 import {
   automaticModelCatalog,
@@ -204,6 +208,7 @@ export interface AgentRuntimeApplicationOptions {
   /** Transient cleanup may use a live generation but must never start a cold Runtime. */
   readonly currentConnection: Effect.Effect<AgentRuntimeApplicationConnection | null, unknown>;
   readonly defaultRuntimeMode?: Effect.Effect<RuntimeMode, unknown>;
+  readonly notifyExecutionHoldTarget?: (sessionId: string) => Effect.Effect<void>;
   /** Current history identity for the source on this physical Runtime lease. */
   readonly nativeImportSourceHome?: (
     connection: AgentRuntimeApplicationConnection,
@@ -1027,12 +1032,15 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
               commandId: createOperationId("agent-runtime.placement"),
             });
           }
-          if ((thread.archivedAt !== null) !== archived)
-            yield* dispatch(connection, {
-              type: archived ? "thread.archive" : "thread.unarchive",
-              threadId: thread.id,
-              commandId: createOperationId("agent-runtime.archive"),
-            });
+          if ((thread.archivedAt !== null) === archived) return;
+          yield* dispatch(connection, {
+            type: archived ? "thread.archive" : "thread.unarchive",
+            threadId: thread.id,
+            commandId: createOperationId("agent-runtime.archive"),
+          });
+          // Core's scope event can arrive before the Runtime dispatch has finished.
+          if (!archived)
+            yield* options.notifyExecutionHoldTarget?.(binding.session_id) ?? Effect.void;
         });
         yield* options.writing ? options.writing(repair) : repair;
       }
@@ -4841,6 +4849,8 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     ),
   );
 
+  const reconcileExecutionHolds = makeExecutionHoldReconciler();
+
   return {
     reconcileSessionActivity: sessionOrdering.reconcile,
     clearPredictions: (threadId?: string) =>
@@ -5003,45 +5013,60 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
           });
         }),
       ),
-    reconcileExecutionHolds: ownedWrite(
-      "execution-holds",
-      Effect.gen(function* () {
-        const connection = yield* options.connect;
-        let after: string | null = null;
-        let requested = false;
-        do {
-          const read: import("../core-client/types").ProjectWorkspaceReadSnapshot = yield* host(
-            core.workspace.read({
-              kind: "agent_runtime_session_binding_window",
-              runtime_id: connection.identity.runtimeId,
-              scope: { kind: "all" },
-              window: { first: 100, after },
-            }),
-          );
-          if (read.value.kind !== "agent_runtime_session_binding_window")
-            return yield* failure("execution-holds", "Session metadata is unavailable");
-          for (const binding of read.value.bindings.items) {
-            const holds = yield* effectiveHolds(core, {
-              kind: "session",
-              session_id: binding.session_id,
-            });
-            const shell = yield* connection.request("thread.read", {
-              threadId: binding.runtime_thread_id,
-            });
-            if (!shell || shell.archivedAt || shell.deletedAt) continue;
-            const result = holds.length
-              ? yield* connection.request("thread.pause", {
-                  threadId: binding.runtime_thread_id,
-                  revision: holds.map((h) => h.revision).join(":"),
-                })
-              : yield* connection.request("thread.resume", { threadId: binding.runtime_thread_id });
-            if (result.status === "requested") requested = true;
-          }
-          after = read.value.bindings.next_cursor ?? null;
-        } while (after);
-        return { requested };
-      }),
-    ),
+    reconcileExecutionHolds: (target: ExecutionHoldInvalidation) =>
+      ownedWrite(
+        "execution-holds",
+        Effect.gen(function* () {
+          const connection = yield* options.currentConnection;
+          if (!connection) return [];
+          const runtimeId = connection.identity.runtimeId;
+          return yield* reconcileExecutionHolds(target, {
+            generation: connection.identity.runtimeGeneration,
+            listBindings: (after) =>
+              Effect.gen(function* () {
+                const read = yield* host(
+                  core.workspace.read({
+                    kind: "agent_runtime_session_binding_window",
+                    runtime_id: runtimeId,
+                    scope: { kind: "all" },
+                    window: { first: 100, after },
+                  }),
+                );
+                if (read.value.kind !== "agent_runtime_session_binding_window")
+                  return yield* failure("execution-holds", "Session metadata is unavailable");
+                return {
+                  bindings: read.value.bindings.items,
+                  next: read.value.bindings.next_cursor ?? null,
+                };
+              }),
+            readBinding: (sessionId) =>
+              lookupDestinationBinding(sessionId).pipe(
+                Effect.map((binding) => (binding?.runtime_id === runtimeId ? binding : null)),
+              ),
+            holdRevision: (sessionId) =>
+              effectiveHolds(core, { kind: "session", session_id: sessionId }).pipe(
+                Effect.map((holds) =>
+                  holds.length ? holds.map(({ revision }) => revision).join(":") : null,
+                ),
+                Effect.catch((error) =>
+                  error.cause instanceof CoreModuleResponseError &&
+                  error.cause.coreError.code === "not_found"
+                    ? Effect.succeed(undefined)
+                    : Effect.fail(error),
+                ),
+              ),
+            readFence: (threadId) => connection.request("thread.execution-hold", { threadId }),
+            applyFence: (threadId, revision) =>
+              Effect.gen(function* () {
+                const result =
+                  revision === null
+                    ? yield* connection.request("thread.resume", { threadId })
+                    : yield* connection.request("thread.pause", { threadId, revision });
+                return result.status !== "requested";
+              }),
+          });
+        }),
+      ),
     stopSession: (
       input: AgentRuntimeSessionTarget & {
         readonly requestId: string;

@@ -290,6 +290,12 @@ Page-key renaming does not change the
 blocking Page's identity. Changing applicable pause holds also begins a new episode. Hold changes invalidate every Page in their scope. Input changes and reverse Prerequisites invalidate
 Turn through their LocalCommit.
 
+Core identifies the bound chats affected by Pause, Resume, and changes to the
+placements that inherit those policies. The Host reconciles those chats and
+rechecks all bindings when the Agent Runtime comes back or during periodic
+repair. Overlapping holds keep the same execution fence in place until the last
+applicable hold clears.
+
 **Starting.** `Start` on a card, in its Page's Status, on its Inbox Turn row, or an Agent's `start_work` hands
 the Page to a new managed chat in its Project, on its Agent Assignee, moving
 it from Triage or Todo to In Progress through the guarded transition. The chat receives a brief: the Page's key,

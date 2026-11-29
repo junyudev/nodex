@@ -294,6 +294,7 @@ const setup = (
     stopSettles: true,
     executionHolds: [] as import("../../shared/work-application").ExecutionHold[],
     pauseRequested: true,
+    executionFences: new Set<string>(),
     archived: false,
     lifecycle: "active",
     mode: "auto",
@@ -1068,13 +1069,21 @@ const setup = (
           recentRuns: [],
           nextOrdinal: null,
         } as unknown as AgentRuntimeOperations[M]["output"];
-      if (method === "thread.pause")
+      if (method === "thread.execution-hold")
+        return {
+          fenced: state.executionFences.has((input as { threadId: string }).threadId),
+        } as AgentRuntimeOperations[M]["output"];
+      if (method === "thread.pause") {
+        state.executionFences.add((input as { threadId: string }).threadId);
         return {
           status: state.pauseRequested ? "requested" : "stopped",
         } as AgentRuntimeOperations[M]["output"];
+      }
       if (method === "thread.prewarm") return null as AgentRuntimeOperations[M]["output"];
-      if (method === "thread.resume")
+      if (method === "thread.resume") {
+        state.executionFences.delete((input as { threadId: string }).threadId);
         return { status: "resumed" } as AgentRuntimeOperations[M]["output"];
+      }
       if (method === "thread.read") {
         const value = snapshots.get((input as { threadId: string }).threadId);
         if (!value) return null as AgentRuntimeOperations[M]["output"];
@@ -9066,7 +9075,7 @@ it.effect("reconciles durable parent holds after Main restart and blocks Compose
       f.calls.filter((call) => call.method === "thread.prewarm").map((call) => call.input),
       [{ rootThreadId: created.threadId, threadId: created.threadId, interactionMode: "plan" }],
     );
-    assert.isTrue((yield* owner.reconcileExecutionHolds).requested);
+    assert.deepEqual(yield* owner.reconcileExecutionHolds({ kind: "all" }), [created.sessionId]);
     const send = yield* owner
       .sendMessage({
         sessionId: created.sessionId,
@@ -9079,13 +9088,16 @@ it.effect("reconciles durable parent holds after Main restart and blocks Compose
     f.state.executionHolds = [parent];
     f.state.pauseRequested = false;
     const restarted = yield* f.owner;
-    assert.isFalse((yield* restarted.reconcileExecutionHolds).requested);
+    assert.isEmpty(yield* restarted.reconcileExecutionHolds({ kind: "all" }));
     assert.equal(f.calls.filter((call) => call.method === "thread.resume").length, 0);
     const pauses = f.calls.filter((call) => call.method === "thread.pause");
     assert.isAtLeast(pauses.length, 2);
     assert.deepInclude(pauses.at(-1)!.input, { threadId: created.threadId, revision: "2" });
     f.state.executionHolds = [];
-    yield* restarted.reconcileExecutionHolds;
+    yield* restarted.reconcileExecutionHolds({
+      kind: "sessions",
+      session_ids: [created.sessionId],
+    });
     assert.equal(f.calls.filter((call) => call.method === "thread.resume").length, 1);
   }),
 );

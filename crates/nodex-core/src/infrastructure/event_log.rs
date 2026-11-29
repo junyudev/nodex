@@ -1167,6 +1167,7 @@ fn reconstruct_event(
                 thread_ids: metadata.thread_ids,
                 session_summary_scopes,
                 session_detail_ids,
+                execution_hold_invalidation: None,
             })
         }
         "automation.changed" => {

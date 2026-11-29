@@ -769,7 +769,11 @@ impl StoreWriter {
                 // the writer. The shared cancellation makes that later dequeue
                 // a no-op instead of executing an expired domain operation.
                 let result =
-                    with_query_deadline(connection, deadline, &job_cancellation, operation);
+                    with_query_deadline(connection, deadline, &job_cancellation, |connection| {
+                        // Some owning Modules write their effects before allocating a LocalCommit.
+                        crate::workspace::execution_holds::begin_invalidations(connection)?;
+                        operation(connection)
+                    });
                 let execution = operation_started_at.elapsed();
                 runtime_metrics.writer_execution.record(execution);
                 let duration_ms = u64::try_from(execution.as_millis()).unwrap_or(u64::MAX);

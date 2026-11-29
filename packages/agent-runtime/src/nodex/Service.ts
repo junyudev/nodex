@@ -238,6 +238,7 @@ const AgentRequest = Schema.Union([
   request("antigravity.history.verify", AntigravityHistory.VerifyInput),
   request("thread.import-native", NativeImport.NativeImportInput),
   request("native-imports.find", NativeImport.NativeImportsFindInput),
+  request("thread.execution-hold", Schema.Struct({ threadId: ThreadId })),
   request("thread.pause", Schema.Struct({ threadId: ThreadId, revision: Schema.String })),
   request("thread.resume", Schema.Struct({ threadId: ThreadId })),
   request("thread.queue-control", SessionQueue.SessionQueueInput),
@@ -1353,6 +1354,8 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
         return yield* sessionQueue(input.input);
       case "session-control.receipt":
         return yield* sessionControlReceipt(input.input);
+      case "thread.execution-hold":
+        return yield* sessionPause.read(input.input.threadId);
       case "thread.pause":
         return yield* sessionPause.pause(input.input);
       case "thread.resume":

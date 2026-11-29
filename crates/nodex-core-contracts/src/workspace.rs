@@ -3104,6 +3104,16 @@ pub struct ProjectWorkspaceEvent {
     pub thread_ids: Vec<String>,
     pub session_summary_scopes: Vec<ProjectSessionInvalidationScope>,
     pub session_detail_ids: Vec<String>,
+    /// Core-owned changes to execution policy or placement, independent of chat summaries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_hold_invalidation: Option<ExecutionHoldInvalidation>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ExecutionHoldInvalidation {
+    All,
+    Sessions { session_ids: Vec<String> },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]

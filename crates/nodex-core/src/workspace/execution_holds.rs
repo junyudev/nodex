@@ -8,6 +8,9 @@ use crate::infrastructure::sqlite::{StoreError, StoreErrorCode};
 use nodex_core_contracts::{AdapterKind, BoundModuleContext, workspace::*};
 use rusqlite::{Connection, params};
 
+mod invalidations;
+pub(crate) use invalidations::{begin_invalidations, take_invalidations};
+
 fn invalid(message: &str) -> StoreError {
     StoreError::new(StoreErrorCode::InvalidInput, message, false)
 }

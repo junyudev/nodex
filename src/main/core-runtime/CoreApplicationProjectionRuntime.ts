@@ -107,6 +107,16 @@ export const live: Layer.Layer<
         return;
       }
 
+      // Execution policy placement is Core-owned and does not invalidate the chat catalog.
+      if (
+        atom.payload.module === "project_workspace" &&
+        atom.payload.event.execution_hold_invalidation
+      ) {
+        yield* notifications.notifyExecutionHoldInvalidation(
+          atom.payload.event.execution_hold_invalidation,
+        );
+        return;
+      }
       const workspaceEvent = projected.value;
       const planned = planCoreWorkspaceNotifications(workspaceEvent);
       if (planned.project) {
@@ -159,6 +169,7 @@ export const live: Layer.Layer<
         });
         yield* notifications.notifyProjectsChanged("update");
         yield* notifications.notifyProjectSessionInvalidation(allProjectSessionInvalidation());
+        yield* notifications.notifyExecutionHoldInvalidation({ kind: "all" });
         codexEvents.publish({ kind: "sessionOrganizationChanged", value: null });
         yield* notifications.notifyInboxChanged({ reason: "inbox" });
       },

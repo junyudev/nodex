@@ -1008,6 +1008,8 @@ describe("RemoteSpaceProjection", () => {
               Effect.sync(() => {
                 inboxChanges.push(event);
               }),
+            notifyExecutionHoldInvalidation: () => Effect.void,
+            executionHoldInvalidations: Stream.empty,
             projectSessionInvalidations: Stream.empty,
             inboxInvalidations: Stream.empty,
             workInvalidations: Stream.empty,
@@ -1072,6 +1074,8 @@ describe("RemoteSpaceProjection", () => {
             Effect.sync(() => {
               inboxChanges.push(event);
             }),
+          notifyExecutionHoldInvalidation: () => Effect.void,
+          executionHoldInvalidations: Stream.empty,
           projectSessionInvalidations: Stream.empty,
           inboxInvalidations: Stream.empty,
           workInvalidations: Stream.empty,
@@ -1137,6 +1141,8 @@ describe("RemoteSpaceProjection", () => {
           notifyProjectsChanged: () => Effect.void,
           notifyProjectSessionInvalidation: () => Effect.void,
           notifyInboxChanged: () => Effect.void,
+          notifyExecutionHoldInvalidation: () => Effect.void,
+          executionHoldInvalidations: Stream.empty,
           projectSessionInvalidations: Stream.empty,
           inboxInvalidations: Stream.empty,
           workInvalidations: Stream.empty,

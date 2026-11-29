@@ -20976,6 +20976,45 @@
           }
         }
       },
+      "ExecutionHoldInvalidation": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "all"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "session_ids",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "sessions"
+                ]
+              },
+              "session_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ]
+      },
       "ExecutionHoldScope": {
         "oneOf": [
           {
@@ -47898,6 +47937,17 @@
           "session_detail_ids"
         ],
         "properties": {
+          "execution_hold_invalidation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ExecutionHoldInvalidation",
+                "description": "Core-owned changes to execution policy or placement, independent of chat summaries."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "inbox_changed": {
             "type": "boolean",
             "description": "The committed mutation changed Inbox entries or dispatch proposals."
