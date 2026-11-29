@@ -8,6 +8,7 @@ import {
   MINI_COMPANION_EVENT_CHANNEL,
   MINI_PRESENTATION_CHANNEL,
   MINI_PREVIEWS_CHANNEL,
+  MINI_SEEN_CHANNEL,
   type MiniCompanionEvent,
   type MiniCompanionMethod,
   type MiniContentLayout,
@@ -17,6 +18,7 @@ import {
   type MiniPresentationEvent,
   type MiniPreviews,
   type MiniPreviewVisibility,
+  type MiniSeen,
 } from "../../../shared/mini";
 
 const ignore = (): void => undefined;
@@ -58,6 +60,10 @@ export const miniHost = {
   onPreviews: (listener: (previews: MiniPreviews) => void): (() => void) =>
     window.api?.on(MINI_PREVIEWS_CHANNEL, (payload) => {
       if (isPreviews(payload)) listener(payload);
+    }) ?? ignore,
+  onSeen: (listener: (seen: MiniSeen) => void): (() => void) =>
+    window.api?.on(MINI_SEEN_CHANNEL, (payload) => {
+      if (isSeen(payload)) listener(payload);
     }) ?? ignore,
   onPresentation: (listener: (event: MiniPresentationEvent) => void): (() => void) =>
     window.api?.on(MINI_PRESENTATION_CHANNEL, (event) => {
@@ -102,6 +108,15 @@ function isCompanionEvent(value: unknown): value is MiniCompanionEvent {
     value !== null &&
     typeof (value as { event?: unknown }).event === "string" &&
     "data" in value
+  );
+}
+
+function isSeen(value: unknown): value is MiniSeen {
+  if (typeof value !== "object" || value === null) return false;
+  const { sessionIds } = value as { sessionIds?: unknown };
+  return (
+    Array.isArray(sessionIds) &&
+    sessionIds.every((id: unknown) => typeof id === "string" && id.length > 0)
   );
 }
 

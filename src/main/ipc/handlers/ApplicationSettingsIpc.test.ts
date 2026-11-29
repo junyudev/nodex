@@ -178,7 +178,7 @@ it.effect("validates and persists settings with the owning window authority", ()
               panel: null,
               requestPreviewDock: Effect.void,
               setPreviewsDocked: () => Effect.void,
-              restingCoverage: () => ({ chats: [], turns: [], notice: false }),
+              restingCoverage: () => ({ chats: [], turns: [], showing: false }),
               syncCommandKeymap: () => Effect.sync(() => miniRegistrationIssue),
               restoreCommandKeymap: () => Effect.void,
               decorateKeymap: (state) => state,

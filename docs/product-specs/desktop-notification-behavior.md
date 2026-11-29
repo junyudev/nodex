@@ -77,11 +77,14 @@ record; replacement is lifecycle behavior, not producer deduplication.
 
 While [Mini](mini-behavior.md) is resting on screen, Main skips the desktop banner
 for a chat's completion, failure, interruption, approval or question when Mini
-shows a card for that chat, and for a personal Space Page Turn when Mini shows that
-Turn's episode. Resolving a request still withdraws its existing banner. Snooze
-notifications, Team Space Page Turns and anything Mini does not show follow their
-usual rules. When Mini is focused, hidden, or the screen is locked, the usual
+lists that chat, whose news it tells with a card, and for a personal Space Page Turn
+when Mini lists that Turn's episode. Resolving a request still withdraws its existing
+banner. Snooze notifications, Team Space Page Turns and anything Mini does not list
+follow their usual rules. When Mini is focused, hidden, or the screen is locked, the usual
 desktop rules apply. Phone delivery follows its own presence and notification rules.
+Mini's cards follow the same [presence](#presence): a chat seen on this desktop has
+no card, and what a seen chat asked or how its Run ended stays off Mini until the
+chat asks or ends again; see [Mini cards](mini-behavior.md#cards).
 
 ## Presence
 

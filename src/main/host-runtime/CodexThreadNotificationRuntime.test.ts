@@ -95,7 +95,7 @@ it.effect(
               } as never),
               Layer.succeed(ApplicationSettings, settings),
               stubService(MiniRuntime, {
-                restingCoverage: () => ({ chats: ["covered-session"], turns: [], notice: false }),
+                restingCoverage: () => ({ chats: ["covered-session"], turns: [], showing: false }),
               }),
               stubService(CodexRendererPresentationRegistry, {
                 hasForegroundClient: () => false,

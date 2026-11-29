@@ -124,6 +124,10 @@ export class CodexRendererViewRegistry {
     return false;
   }
 
+  foregroundConversationIds(): string[] {
+    return this.hasForegroundClient() ? this.conversationsPresentedBy(this.focusedClientIds) : [];
+  }
+
   hasForegroundClient(): boolean {
     return !this.screenLocked && this.focusedClientIds.size > 0;
   }

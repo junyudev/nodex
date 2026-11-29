@@ -1,12 +1,13 @@
-import type { ChatActivity, ChatList, ChatSummary } from "@nodex/mobile-protocol";
+import type { ChatActivity, ChatList, ChatSummary, InboxEntry } from "@nodex/mobile-protocol";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
 import { persistedAtom, usePersistedAtomValue, useSetPersistedAtom } from "@/lib/maitai";
 import { fileSource } from "../../../shared/file-resources";
 import { inboxDraftSchema } from "../inbox/inbox-capture-state";
 import { companion, miniHost, MiniCompanionError } from "./mini-host";
 import {
+  miniActivityIsNews,
   miniCards,
   miniStartSettled,
   type MiniCard,
@@ -17,7 +18,9 @@ import {
 const CHATS_KEY = ["mini", "chats"] as const;
 const INBOX_KEY = ["mini", "inbox"] as const;
 const PROJECTS_KEY = ["mini", "projects"] as const;
-const RUNNING = new Set<ChatSummary["status"]>(["running", "background"]);
+const NOTHING_SEEN: ReadonlySet<string> = new Set();
+const NO_CHATS: readonly ChatSummary[] = [];
+const NO_INBOX: readonly InboxEntry[] = [];
 /** Bounded so a long-lived Profile never grows the set without end. */
 const DISMISSED_LIMIT = 200;
 
@@ -101,6 +104,8 @@ export function useMiniActivity() {
     queryFn: () => companion("projects.list", {}),
     staleTime: 60_000,
   });
+  const [seen, setSeen] = useState(NOTHING_SEEN);
+  useEffect(() => miniHost.onSeen(({ sessionIds }) => setSeen(new Set(sessionIds))), []);
   const dismissed = usePersistedAtomValue(dismissedAtom).value;
   const writeDismissed = useSetPersistedAtom(dismissedAtom);
   const starts = usePersistedAtomValue(startsAtom);
@@ -149,10 +154,11 @@ export function useMiniActivity() {
               items: current.items.map((chat): ChatSummary => {
                 if (chat.sessionId !== activity.sessionId) return chat;
                 reread = chat.status !== activity.status;
-                // A Run that just ended is unseen until the read says otherwise, so its card
-                // turns to finished instead of leaving for a moment.
-                const finished = RUNNING.has(chat.status) && activity.status === "idle";
-                return { ...chat, ...activity, unread: chat.unread || finished };
+                return {
+                  ...chat,
+                  ...activity,
+                  unread: chat.unread || miniActivityIsNews(chat, activity),
+                };
               }),
             };
           });
@@ -195,18 +201,22 @@ export function useMiniActivity() {
   const cards = useMemo(
     () =>
       miniCards({
-        chats: chats.data?.items ?? [],
+        chats: chats.data?.items ?? NO_CHATS,
         chatsReadAt: chats.dataUpdatedAt,
-        inbox: inbox.data?.items ?? [],
+        inbox: inbox.data?.items ?? NO_INBOX,
         starts: starts.value,
         dismissed,
+        seen,
         projectName: (projectId) => projectNames.get(projectId) ?? null,
       }),
-    [chats.data, chats.dataUpdatedAt, inbox.data, starts.value, dismissed, projectNames],
+    [chats.data, chats.dataUpdatedAt, inbox.data, starts.value, dismissed, seen, projectNames],
   );
 
   return {
     cards,
+    /** The chats and Inbox rows Mini follows, as last read. */
+    chats: chats.data?.items ?? NO_CHATS,
+    inbox: inbox.data?.items ?? NO_INBOX,
     /** Null until read, so a stored Project is never taken for one that is gone. */
     projects: projects.data?.projects ?? null,
     loaded: chats.isSuccess && inbox.isSuccess,
@@ -217,14 +227,31 @@ export function useMiniActivity() {
         ).catch(() => undefined);
         return;
       }
+      if (card.kind === "chat" && card.tone !== "working") {
+        // What a chat asked or how it ended is news until it is seen. Dismissing it is seeing it,
+        // as opening the chat would be, so it stays away everywhere until the chat asks or ends
+        // again; a read the Host refused brings it back.
+        queryClient.setQueryData<ChatList>(CHATS_KEY, (current) =>
+          current
+            ? {
+                ...current,
+                items: current.items.map((chat) =>
+                  chat.sessionId === card.sessionId ? { ...chat, unread: false } : chat,
+                ),
+              }
+            : current,
+        );
+        void companion("chat.markRead", { sessionId: card.sessionId }).catch(
+          () => void queryClient.invalidateQueries({ queryKey: CHATS_KEY }),
+        );
+        return;
+      }
+      // Work under way and Page Turns are not news; their card stays away until it changes.
       void writeDismissed((current) =>
         [...current.filter((entry) => entry.key !== card.key), card]
           .slice(-DISMISSED_LIMIT)
           .map(({ key, version }) => ({ key, version })),
       ).catch(() => undefined);
-      // Seeing a finished chat is reading it, as opening it would be.
-      if (card.kind === "chat" && card.tone === "done")
-        void companion("chat.markRead", { sessionId: card.sessionId }).catch(() => undefined);
     },
     /**
      * Starts a chat: the start is stored first, so the caller may clear its draft once this

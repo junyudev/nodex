@@ -21,10 +21,10 @@ you, a Turn that is your move, and what each action does read exactly as they do
   the last of the two.
 - **Cards.** One card per chat or Page Turn that is your concern. A chat you just started from
   Mini comes first until it is under way, so you see it take; then, most urgent first: what needs
-  your answer, approval, review or reply; what failed; a chat that finished and you have not seen;
-  what is working. Newest first within each. A Page Turn about a chat stands in for that chat's
-  own card. Collapsed, the front card shows with the next ones as plates behind it; clicking the
-  stack unfolds the list, as a stack of notifications does. Unfolded, `Show less` folds it again
+  your answer, approval, review or reply; what failed; a chat that finished; what is working.
+  Newest first within each. A Page Turn about a chat stands in for that chat's own card.
+  Collapsed, the front card shows with the next ones as plates behind it; clicking the stack
+  unfolds the list, as a stack of notifications does. Unfolded, `Show less` folds it again
   and `Clear all` dismisses every card but a chat Mini is still starting or could not start.
 - **Composer.** Grows from the dock when **Open Mini** (`Shift+Option+Space`) or `New chat` asks
   for it: the Inbox composer with images, dictation and a chip naming where a new chat works.
@@ -34,6 +34,13 @@ you, a Turn that is your move, and what each action does read exactly as they do
 
 ## Cards
 
+- Mini never repeats the chat in front of you. While a focused Nodex window shows a chat, the card
+  for it, or for a Page Turn about it, steps aside.
+- What a chat asked, and how its Run ended, is news until you have seen it: in Nodex, on your
+  phone, or by dismissing its card, as the chat list's unread state tells. Once seen, its card
+  stays away until the chat asks or ends again, even while its question still waits in the chat.
+  Work under way is not news: its card comes back when you look away while the chat still works.
+  A Page Turn's card comes back too, until the Turn moves on, since it is your move in the Inbox.
 - A card names its chat or Page, its Project, and one line: the question or approval it waits on;
   else what the chat is doing now; else the start of its last reply.
 - The front cards follow their chat live. A question whose answer is one of its options, and an
@@ -42,8 +49,8 @@ you, a Turn that is your move, and what each action does read exactly as they do
 - Hovering a card offers `Reply` (a follow-up to the chat, waiting behind a Run that is working,
   or a reply to the Turn), `Show preview` or `Hide preview` while its agent has a live preview of
   this computer, `Stop` while its Run works and you may stop it, and `Dismiss`.
-  Dismissing a finished chat marks it read, as opening it would. A dismissed card returns when
-  its chat or Turn changes again.
+  Dismissing what a chat asked or how it ended marks the chat read, as opening it would. A
+  dismissed card returns when its chat or Turn changes again.
 - Clicking a card on its own, or one in the unfolded list, opens it in Nodex; its buttons act
   in place either way.
 
@@ -67,12 +74,16 @@ you, a Turn that is your move, and what each action does read exactly as they do
 
 ## Notifications
 
-While Mini rests on screen, a chat card replaces system notifications for that chat finishing,
-failing, stopping, or asking for approval or an answer. A Page Turn card replaces the system
-notification for its exact Page and Turn episode. Other chats and episodes, including Team Space
-Turns, follow the usual [Desktop notification rules](desktop-notification-behavior.md). A passing
-notice such as `Saved to Inbox` can keep Mini visible. Request resolution still withdraws any
-system notification already shown, and chat snooze notifications follow their usual rules.
+While Mini rests on screen, it tells a chat's news with a card instead of a system
+notification: any chat it lists finishing, failing, stopping, or asking for approval or an
+answer, also one whose card has stepped aside for now, since that news brings the card back. A
+Page Turn card replaces the system notification for its exact Page and Turn episode. Cards follow
+the same presence as those notifications: a chat in front of you has neither, and seeing a chat
+retires its card as it withdraws its notifications. Other chats and episodes, including Team Space
+Turns, follow the usual [Desktop notification rules](desktop-notification-behavior.md). With
+`When active`, a card or a passing notice such as `Saved to Inbox` keeps Mini on screen.
+Request resolution still withdraws any system notification already shown, and chat snooze
+notifications follow their usual rules.
 
 ## Panel presence
 

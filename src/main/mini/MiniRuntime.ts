@@ -10,13 +10,21 @@ import {
   miniVisibility,
   NO_MINI_PREVIEWS,
   type MiniCoverage,
+  type MiniSeen,
 } from "../../shared/mini";
+import { isAgentExecutionThreadId } from "../../shared/agent-runtime-api";
 import { APP_RENDERER_URL } from "../../shared/app-renderer-policy";
+import { DEFAULT_CODEX_HOST_ID } from "../../shared/codex-host";
+import type { CodexUserInputAutoResolutionConversation as Conversation } from "../../shared/codex-user-input-auto-resolution";
 import type {
   CommandKeybindingRejection,
   CommandKeymapState,
 } from "../../shared/command-keybindings";
 import { MainConfig } from "../app/MainConfig";
+import { readCodexLinkedRootSession } from "../codex-application/CodexLinkedRootSession";
+import { CodexRendererPresentationRegistry } from "../codex-application/CodexRendererPresentationRegistry";
+import { CoreModuleResponseError } from "../core-client/core-client";
+import { CoreModules } from "../core-runtime/CoreModules";
 import type { RemoteHostedPipHostLayout } from "../../shared/remote-hosted-pip";
 import { RemoteHostedPipRuntime } from "../host-runtime/RemoteHostedPipRuntime";
 import { ElectronDesktop } from "../platform/electron/ElectronDesktop";
@@ -37,6 +45,7 @@ export class MiniRuntimeError extends Schema.TaggedError<MiniRuntimeError>()("Mi
 }) {}
 
 export interface MiniRuntimeService {
+  /** What Mini stands in for while it rests on the unlocked desktop. */
   readonly restingCoverage: () => MiniCoverage;
   readonly panel: MiniWindowController | null;
   readonly requestPreviewDock: Effect.Effect<
@@ -59,6 +68,44 @@ export interface MiniRuntimeService {
 export class MiniRuntime extends Context.Service<MiniRuntime, MiniRuntimeService>()(
   "nodex/main/mini/MiniRuntime",
 ) {}
+
+const readSeenSession = Effect.fn("MiniRuntime.readSeenSession")(
+  function* (core: CoreModules["Service"], { hostId, conversationId }: Conversation) {
+    if (!isAgentExecutionThreadId(conversationId)) {
+      const session = yield* readCodexLinkedRootSession(core, { hostId, threadId: conversationId });
+      return session && !session.decisionRun ? session.id : null;
+    }
+
+    // Runtime conversations use the desktop's local presentation namespace.
+    if (hostId !== DEFAULT_CODEX_HOST_ID) return null;
+    const { value } = yield* core.workspace.read({
+      kind: "agent_runtime_session_binding_by_thread",
+      runtime_thread_id: conversationId,
+    });
+    if (value.kind !== "agent_runtime_session_binding" || !value.binding) return null;
+    const binding = value.binding;
+    if (binding.side_chat_source_session_id) return null;
+
+    const { value: current } = yield* core.workspace.read(
+      { kind: "session", session_id: binding.session_id },
+      undefined,
+      binding.project_id ?? null,
+    );
+    if (current.kind !== "session" || current.session.decision_run_kind) return null;
+    const execution = current.session.execution_ref;
+    return execution?.thread_id === conversationId && execution.runtime_id === binding.runtime_id
+      ? current.session.id
+      : null;
+  },
+  Effect.catch((error) =>
+    error.cause instanceof CoreModuleResponseError &&
+    (error.cause.coreError.code === "conflict" || error.cause.coreError.code === "not_found")
+      ? Effect.succeed(null)
+      : Effect.logWarning("Could not resolve a chat seen on this desktop", error).pipe(
+          Effect.as(null),
+        ),
+  ),
+);
 
 export const live = (preloadPath: string) =>
   Layer.effect(
@@ -84,6 +131,9 @@ export const live = (preloadPath: string) =>
       const initial = yield* settings.snapshot().pipe(Effect.orDie);
       const desktop = yield* ElectronDesktop;
       const previews = yield* RemoteHostedPipRuntime;
+      const presentation = yield* CodexRendererPresentationRegistry;
+      const core = yield* CoreModules;
+      let resolvedSeen: { foreground: readonly Conversation[]; seen: MiniSeen } | null = null;
       let screenLocked = false;
       for (const locked of [true, false]) {
         yield* desktop.onPowerEvent(
@@ -127,6 +177,11 @@ export const live = (preloadPath: string) =>
               preloadPath,
               rendererUrl: config.rendererUrl ?? APP_RENDERER_URL,
               miniFocusProbe,
+              // A renderer that arrives during a lookup waits for the current snapshot.
+              seenChats: () =>
+                resolvedSeen && resolvedSeen.foreground === presentation.foregroundConversations()
+                  ? resolvedSeen.seen
+                  : null,
               visibility: miniVisibility(initial.mini),
               placement: initial.miniPlacement,
               onHostLayout: (webContentsId, layout) => {
@@ -147,6 +202,27 @@ export const live = (preloadPath: string) =>
             }),
         ),
         (controller) => Effect.sync(() => controller.dispose()),
+      );
+      yield* presentation.foregroundConversationChanges.pipe(
+        Stream.filter((foreground) => foreground === presentation.foregroundConversations()),
+        Stream.switchMap((foreground) =>
+          Stream.fromEffect(
+            Effect.forEach(foreground, (conversation) => readSeenSession(core, conversation), {
+              concurrency: 4,
+            }).pipe(Effect.map((ids) => ({ foreground, ids }))),
+          ),
+        ),
+        Stream.runForEach(({ foreground, ids }) =>
+          Effect.sync(() => {
+            // A presentation can change before the Stream sees its next snapshot.
+            if (foreground !== presentation.foregroundConversations()) return;
+            const sessionIds = [...new Set(ids.filter((id) => id !== null))].sort();
+            resolvedSeen = { foreground, seen: { sessionIds } };
+            panel.refreshSeenChats();
+          }),
+        ),
+        Effect.interruptible,
+        Effect.forkScoped({ startImmediately: true }),
       );
       yield* settings.miniVisibilityChanges.pipe(
         Stream.runForEach((visibility) =>

@@ -124,7 +124,11 @@ export function MiniPanel() {
   }, []);
   useEffect(() => miniHost.ready(), []);
   const showingNotice = notice !== null;
-  useEffect(() => miniHost.activity(miniCoverage(cards, showingNotice)), [cards, showingNotice]);
+  const { chats, inbox } = activity;
+  useEffect(
+    () => miniHost.activity(miniCoverage({ chats, inbox, cards, notice: showingNotice })),
+    [chats, inbox, cards, showingNotice],
+  );
 
   useEffect(() => {
     const report = (over: boolean) => {
