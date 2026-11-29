@@ -11,28 +11,44 @@ import { DatabaseNotifierRuntime, headless } from "../../main/host-runtime/Datab
 import { live } from "./ExecutionHoldRuntime";
 import { makeExecutionHoldReconciler } from "./reconcile-execution-holds";
 
-it.effect("checks only policy targets, keeps settled fences, and repairs after reconnect", () =>
+it.effect("keeps a 600-binding Runtime idle after hold changes", () =>
   Effect.gen(function* () {
     const state = yield* SubscriptionRef.make<AgentRuntimeConnectionState>({
       status: "ready",
       generation: "first",
     });
-    const bindings = Array.from({ length: 4 }, (_, i) => ({
+    const bindings = Array.from({ length: 600 }, (_, i) => ({
       session_id: `chat-${i}`,
       runtime_thread_id: `thread-${i}`,
     }));
     const bySession = new Map(bindings.map((binding) => [binding.session_id, binding]));
+    const sessionByThread = new Map(
+      bindings.map((binding) => [binding.runtime_thread_id, binding.session_id]),
+    );
     const policy = new Map<string, string>();
     const read: string[] = [];
     const applied: [string, string | null][] = [];
     const fences = new Set<string>();
+    let rounds = 0;
     let sweeps = 0;
+    let pages = 0;
     let pendingPause = false;
     const reconcile = makeExecutionHoldReconciler();
     const scope = yield* Effect.scope;
     const notifications = yield* Layer.buildWithScope(headless, scope).pipe(
       Effect.map(Context.get(DatabaseNotifierRuntime)),
     );
+    const sessionChanged = (sessionId: string) =>
+      notifications.notifyProjectSessionInvalidation({
+        changeType: "update",
+        summaryScopes: [{ kind: "project", projectId: "project-a" }],
+        detailInvalidation: { kind: "sessions", sessionIds: [sessionId] },
+      });
+    const assertIdleMinute = Effect.gen(function* () {
+      const previous = { rounds, pages, targets: read.length, commands: applied.length };
+      yield* TestClock.adjust("1 minute");
+      assert.deepEqual({ rounds, pages, targets: read.length, commands: applied.length }, previous);
+    });
     yield* Layer.buildWithScope(
       live.pipe(
         Layer.provide(
@@ -50,14 +66,21 @@ it.effect("checks only policy targets, keeps settled fences, and repairs after r
               },
               reconcileExecutionHolds: (target) =>
                 Effect.gen(function* () {
+                  rounds += 1;
+                  if (target.kind === "all") sweeps += 1;
                   const connection = yield* SubscriptionRef.get(state);
                   if (connection.status !== "ready") return [];
                   return yield* reconcile(target, {
                     generation: connection.generation,
-                    listBindings: () =>
+                    listBindings: (after) =>
                       Effect.sync(() => {
-                        sweeps += 1;
-                        return { bindings, next: null };
+                        pages += 1;
+                        const start = Number(after ?? 0);
+                        const end = start + 100;
+                        return {
+                          bindings: bindings.slice(start, end),
+                          next: end < bindings.length ? String(end) : null,
+                        };
                       }),
                     readBinding: (sessionId) => Effect.sync(() => bySession.get(sessionId) ?? null),
                     holdRevision: (sessionId) =>
@@ -67,10 +90,13 @@ it.effect("checks only policy targets, keeps settled fences, and repairs after r
                       }),
                     readFence: (threadId) => Effect.sync(() => ({ fenced: fences.has(threadId) })),
                     applyFence: (threadId, revision) =>
-                      Effect.sync(() => {
+                      Effect.gen(function* () {
                         applied.push([threadId, revision]);
                         if (revision === null) fences.delete(threadId);
                         else fences.add(threadId);
+                        // A command can change execution-derived Session details downstream.
+                        const sessionId = sessionByThread.get(threadId);
+                        if (sessionId) yield* sessionChanged(sessionId);
                         if (!pendingPause) return true;
                         pendingPause = false;
                         return false;
@@ -87,16 +113,14 @@ it.effect("checks only policy targets, keeps settled fences, and repairs after r
     yield* TestClock.adjust("1 millis");
     yield* TestClock.adjust("100 millis");
     assert.strictEqual(sweeps, 1);
-    assert.lengthOf(read, 4);
+    assert.strictEqual(pages, 6);
+    assert.lengthOf(read, 600);
     assert.isEmpty(applied);
 
     read.length = 0;
-    yield* notifications.notifyProjectSessionInvalidation({
-      changeType: "update",
-      summaryScopes: [{ kind: "project", projectId: "project-a" }],
-      detailInvalidation: { kind: "sessions", sessionIds: ["chat-0"] },
-    });
-    yield* TestClock.adjust("1 second");
+    yield* sessionChanged("chat-0");
+    yield* assertIdleMinute;
+    yield* assertIdleMinute;
     assert.isEmpty(read);
     assert.strictEqual(sweeps, 1);
 
@@ -129,7 +153,10 @@ it.effect("checks only policy targets, keeps settled fences, and repairs after r
     yield* changed;
     yield* TestClock.adjust("1 millis");
     yield* TestClock.adjust("100 millis");
+    assert.lengthOf(applied, 3);
     assert.deepEqual(applied.at(-1), ["thread-2", null]);
+    yield* assertIdleMinute;
+    yield* assertIdleMinute;
 
     fences.add("thread-1"); // Simulate an admission racing a policy release.
     yield* SubscriptionRef.set(state, { status: "unresponsive", generation: "first" });
@@ -138,6 +165,15 @@ it.effect("checks only policy targets, keeps settled fences, and repairs after r
     yield* TestClock.adjust("1 millis");
     yield* TestClock.adjust("100 millis");
     assert.strictEqual(sweeps, 2);
+    assert.strictEqual(pages, 12);
     assert.deepEqual(applied.at(-1), ["thread-1", null]);
+
+    const beforeRepair = read.length;
+    yield* TestClock.adjust("6 minutes");
+    assert.strictEqual(sweeps, 3);
+    assert.strictEqual(pages, 18);
+    assert.lengthOf(read, beforeRepair + 600);
+    assert.lengthOf(applied, 4);
+    yield* assertIdleMinute;
   }),
 );
