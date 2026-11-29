@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from "vite-plus/test";
+import { describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { act } from "react";
 import { fireEvent, waitFor } from "@testing-library/react";
 import { NodexHoverCardProvider } from "@/components/ui/hover-card";
@@ -193,6 +193,13 @@ describe("codex sidebar thread hover card", () => {
   });
 
   test("snoozes an open chat in one click from its card, and wakes a snoozed one", async () => {
+    // From 6 AM on a Sunday, Tomorrow and Next week land on the same Monday morning and the strip
+    // offers only one of them; a weekday morning offers every preset.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 25, 10, 0));
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const snoozed: [string, string][] = [];
     const woken: string[] = [];
     const openChanges: boolean[] = [];
