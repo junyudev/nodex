@@ -187,6 +187,9 @@ Member attention changes invalidate the same Core-projected stream.
   only recent chats has none at all. A new chat open on a desktop joins the list once its first
   message starts it.
 - Live status updates in place without reordering; order changes on the next read.
+- A quiet chat shows a failure when its latest Run failed. A completed, interrupted, or
+  cancelled Run leaves the chat idle. Live work or a request for attention takes over the
+  indicator when it begins.
 - A row previews its chat by the opening message of the chat's current history: after an edit
   rewinds past that message, the row shows the message written in its place.
 - Pressing and holding a chat you may manage offers `Archive`: in a team Space, a chat you started or
