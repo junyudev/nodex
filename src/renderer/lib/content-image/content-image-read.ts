@@ -9,13 +9,19 @@ import {
 import { parseAssetSource } from "../../../shared/assets";
 import { readManagedImageDataUrl } from "../assets";
 import { queryKeys } from "../query-keys";
-import { workspaceFileBinaryQueryOptions } from "../query-options";
+import { invokeRendererQuery } from "../renderer-command";
 import { conversationMediaDataUrl } from "./media-target";
 import { classifyImageAssetSource } from "./image-source";
 import { isHostedChat } from "../hosted-chat";
 import type { ContentImageScope } from "./content-image-scope";
 
-export const CONTENT_IMAGE_GC_TIME_MS = 5 * 60_000;
+import {
+  CONTENT_IMAGE_CACHE_META,
+  CONTENT_IMAGE_GC_TIME_MS,
+  fetchContentImage,
+} from "./content-image-cache";
+
+export { CONTENT_IMAGE_GC_TIME_MS };
 
 export function requiresContentImageRead(source: string): boolean {
   const kind = classifyImageAssetSource(source).kind;
@@ -32,6 +38,23 @@ function admit(scope: ContentImageScope, kind: "image" | "audio"): void {
   if (!scope.isResourceCurrent()) throw new Error(`The ${kind}'s source has moved on`);
 }
 
+function attachmentRead(
+  resolve: NonNullable<ContentImageScope["resolveRuntimeAttachment"]>,
+  reference: AgentRuntimeAttachmentReference,
+) {
+  // Imperative attachment reads get a fresh resolver on each fetch. A settled
+  // Query must not keep its conversation presentation alive through that port.
+  let read: typeof resolve | null = resolve;
+  return async () => {
+    if (!read) throw new Error("Conversation attachment is unavailable");
+    try {
+      return await read(reference);
+    } finally {
+      read = null;
+    }
+  };
+}
+
 function resolveRuntimeAttachment(
   queryClient: QueryClient,
   reference: AgentRuntimeAttachmentReference,
@@ -40,14 +63,15 @@ function resolveRuntimeAttachment(
 ): Promise<string> {
   const resolve = context.resolveRuntimeAttachment;
   if (!resolve) throw new Error("Conversation attachment is unavailable");
-  return queryClient.fetchQuery({
+  return fetchContentImage(queryClient, {
     queryKey: queryKeys.conversationImages.attachment(
       context.hostId,
       context.conversationId,
       context.sourceIdentity,
       reference,
     ),
-    queryFn: () => resolve(reference),
+    queryFn: attachmentRead(resolve, reference),
+    meta: CONTENT_IMAGE_CACHE_META,
     retry: false,
     staleTime: force ? 0 : Infinity,
     gcTime: CONTENT_IMAGE_GC_TIME_MS,
@@ -110,13 +134,14 @@ async function readAdmittedContentImage(
   const classified = classifyImageAssetSource(source);
   if (classified.kind === "data") return classified.source;
   if (classified.kind === "managed")
-    return queryClient.fetchQuery({
+    return fetchContentImage(queryClient, {
       queryKey: queryKeys.conversationImages.managed(
         context.hostId,
         context.conversationId,
         classified.source,
       ),
-      queryFn: () => readManagedImageDataUrl(classified.source),
+      queryFn: managedImageRead(classified.source),
+      meta: CONTENT_IMAGE_CACHE_META,
       retry: false,
       staleTime: force ? 0 : Infinity,
       gcTime: CONTENT_IMAGE_GC_TIME_MS,
@@ -127,15 +152,29 @@ async function readAdmittedContentImage(
   if (isHostedChat()) throw new Error("Image file is unavailable");
 
   const path = classified.localPath.replaceAll("\\", "/");
-  const result = await queryClient.fetchQuery({
-    ...workspaceFileBinaryQueryOptions(
-      { hostId: context.hostId, path },
-      { conversationId: context.conversationId, sourceIdentity: context.sourceIdentity },
+  return fetchContentImage(queryClient, {
+    queryKey: queryKeys.conversationImages.file(
+      context.hostId,
+      context.conversationId,
+      context.sourceIdentity,
+      path,
     ),
+    queryFn: workspaceImageRead({ hostId: context.hostId, path }),
+    meta: CONTENT_IMAGE_CACHE_META,
     retry: false,
     staleTime: force ? 0 : Infinity,
     gcTime: CONTENT_IMAGE_GC_TIME_MS,
   });
-  if (!result.contentsBase64) throw new Error("Image file is unavailable");
-  return conversationMediaDataUrl(result.contentsBase64, result.mimeType, path);
+}
+
+function managedImageRead(source: string) {
+  return () => readManagedImageDataUrl(source);
+}
+
+function workspaceImageRead(input: { hostId: string; path: string }) {
+  return async () => {
+    const result = await invokeRendererQuery("read-file-binary", input);
+    if (!result.contentsBase64) throw new Error("Image file is unavailable");
+    return conversationMediaDataUrl(result.contentsBase64, result.mimeType, input.path);
+  };
 }

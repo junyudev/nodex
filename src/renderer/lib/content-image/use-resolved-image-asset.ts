@@ -1,10 +1,23 @@
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
 import { DEFAULT_CODEX_HOST_ID } from "../../../shared/codex-host";
 import { readManagedImageDataUrl } from "../assets";
-import { codexConversationImageAssetQueryOptions } from "./codex-image-pointers";
-import { workspaceFileBinaryQueryOptions } from "../query-options";
+import { queryKeys } from "../query-keys";
+import { invokeRendererQuery } from "../renderer-command";
+import { spaceQueryKey } from "../renderer-space";
+import {
+  CONTENT_IMAGE_CACHE_META,
+  CONTENT_IMAGE_GC_TIME_MS,
+  fetchContentImage,
+  trackContentImageCache,
+} from "./content-image-cache";
+import {
+  codexImageAssetRetryOptions,
+  readCodexConversationImageAsset,
+} from "./codex-image-pointers";
 import { buildImageDataUrl, fetchImageSourceAsDataUrl } from "./image-bytes";
 import { classifyImageAssetSource, resolveImageDisplaySource } from "./image-source";
+import { imageSourceIdentity } from "./image-source-identity";
 
 export interface ResolvedImageAsset {
   previewSrc: string | null;
@@ -29,139 +42,112 @@ export interface UseResolvedImageAssetOptions {
   materialize?: boolean;
 }
 
-function asError(error: unknown): Error | null {
-  if (error instanceof Error) return error;
-  if (error == null) return null;
-  return new Error(String(error));
+interface MaterializedImage {
+  readonly dataUrl: string;
+  readonly objectUrl?: string | null;
+}
+
+function requestImage(source: string, allowLocalPath: boolean, isLocalHost: boolean) {
+  const { kind, localPath, source: value } = classifyImageAssetSource(source);
+  if (kind === "data" || kind === "invalid") return null;
+  if (kind === "pointer" && !isLocalHost) return null;
+  if (kind === "local" && (!allowLocalPath || !localPath)) return null;
+
+  const identity = imageSourceIdentity(localPath ?? value);
+  // oxlint-disable-next-line @tanstack/query/exhaustive-deps -- The key contains a digest of the source so it never retains the request URL.
+  const options = queryOptions<MaterializedImage>({
+    queryKey:
+      kind === "pointer"
+        ? queryKeys.codexConversationImageAssets.resolve(identity)
+        : spaceQueryKey(["imageAsset", kind, identity] as const),
+    async queryFn(context) {
+      if (kind === "pointer") return readCodexConversationImageAsset(value, context);
+      trackContentImageCache(context.client);
+      if (kind === "local" && localPath) {
+        const result = await invokeRendererQuery("read-file-binary", {
+          hostId: DEFAULT_CODEX_HOST_ID,
+          path: localPath,
+        });
+        if (!result.contentsBase64) throw new Error("Local image could not be read");
+        return { dataUrl: buildImageDataUrl(result.contentsBase64, result.mimeType) };
+      }
+      if (kind === "managed") return { dataUrl: await readManagedImageDataUrl(value) };
+      return {
+        dataUrl: await fetchImageSourceAsDataUrl(value, undefined, { signal: context.signal }),
+      };
+    },
+    meta: CONTENT_IMAGE_CACHE_META,
+    ...(kind === "pointer"
+      ? codexImageAssetRetryOptions
+      : {
+          retry: false,
+          staleTime: Infinity,
+          gcTime: CONTENT_IMAGE_GC_TIME_MS,
+        }),
+  });
+  return { identity: `${kind}:${identity}`, options };
 }
 
 export function useResolvedImageAsset(
   rawSource: string,
   options: UseResolvedImageAssetOptions = {},
 ): ResolvedImageAsset {
-  const source = classifyImageAssetSource(rawSource);
+  const client = useQueryClient();
+  const { kind, source, localPath } = useMemo(
+    () => classifyImageAssetSource(rawSource),
+    [rawSource],
+  );
   const isLocalHost = (options.hostId ?? DEFAULT_CODEX_HOST_ID) === DEFAULT_CODEX_HOST_ID;
   const allowLocalPath = options.allowLocalPath === true && isLocalHost;
-  const shouldMaterialize = options.materialize === true;
-
-  const pointerQuery = useQuery({
-    ...codexConversationImageAssetQueryOptions(source.kind === "pointer" ? source.source : ""),
-    enabled: source.kind === "pointer" && isLocalHost,
-  });
-  const localFileQuery = useQuery({
-    ...workspaceFileBinaryQueryOptions({
-      hostId: "local",
-      path: source.localPath ?? "",
-    }),
-    enabled: source.kind === "local" && allowLocalPath && shouldMaterialize,
-    retry: false,
-    staleTime: Infinity,
-    gcTime: Infinity,
-  });
-  const managedAssetQuery = useQuery({
-    queryKey: ["imageAsset", "managed", source.source] as const,
-    queryFn: () => readManagedImageDataUrl(source.source),
-    enabled: source.kind === "managed" && shouldMaterialize,
-    retry: false,
-    staleTime: Infinity,
-    gcTime: Infinity,
-  });
-  const remoteAssetQuery = useQuery({
-    queryKey: ["imageAsset", "remote", source.source] as const,
-    queryFn: () => fetchImageSourceAsDataUrl(source.source),
-    enabled: (source.kind === "remote" || source.kind === "direct") && shouldMaterialize,
-    retry: false,
-    staleTime: Infinity,
-    gcTime: Infinity,
-  });
-  const localDataUrl = localFileQuery.data?.contentsBase64
-    ? buildImageDataUrl(localFileQuery.data.contentsBase64, localFileQuery.data.mimeType)
-    : null;
-  const directDataUrl = source.kind === "data" ? source.source : null;
-  const dataUrl =
-    directDataUrl ??
-    pointerQuery.data?.dataUrl ??
-    localDataUrl ??
-    managedAssetQuery.data ??
-    remoteAssetQuery.data ??
-    null;
-  const previewSrc =
-    pointerQuery.data?.objectUrl ??
-    pointerQuery.data?.dataUrl ??
-    localDataUrl ??
-    managedAssetQuery.data ??
-    remoteAssetQuery.data ??
-    resolveImageDisplaySource(source.source, { allowLocalPath });
-  const downloadSrc =
-    dataUrl ??
-    (source.kind === "managed" ? source.source : null) ??
-    (source.kind === "remote" || source.kind === "direct" ? source.source : previewSrc);
-  const isUnsupportedPointer = source.kind === "pointer" && !isLocalHost;
-  const isUnavailableLocal = source.kind === "local" && !allowLocalPath;
-  const error = asError(
-    pointerQuery.error ?? localFileQuery.error ?? managedAssetQuery.error ?? remoteAssetQuery.error,
+  const request = useMemo(
+    () => requestImage(source, allowLocalPath, isLocalHost),
+    [source, allowLocalPath, isLocalHost],
   );
-  const isLoading =
-    (pointerQuery.isPending && pointerQuery.fetchStatus !== "idle") ||
-    (localFileQuery.isPending && localFileQuery.fetchStatus !== "idle") ||
-    (managedAssetQuery.isPending && managedAssetQuery.fetchStatus !== "idle") ||
-    (remoteAssetQuery.isPending && remoteAssetQuery.fetchStatus !== "idle");
-
-  const refetch = async () => {
-    if (source.kind === "pointer" && isLocalHost) {
-      await pointerQuery.refetch();
-      return;
-    }
-    if (source.kind === "local" && allowLocalPath) {
-      await localFileQuery.refetch();
-      return;
-    }
-    if (source.kind === "managed") {
-      await managedAssetQuery.refetch();
-      return;
-    }
-    if (source.kind === "remote" || source.kind === "direct") {
-      await remoteAssetQuery.refetch();
-    }
+  const [requestedIdentity, setRequestedIdentity] = useState<string>();
+  const eager = kind === "pointer" || options.materialize === true;
+  const observe = request && (eager || requestedIdentity === request.identity);
+  const query = useQuery<MaterializedImage>(
+    observe
+      ? { ...request.options, retryOnMount: eager }
+      : {
+          queryKey: ["imageAsset", "unrequested"],
+          queryFn: skipToken,
+          gcTime: CONTENT_IMAGE_GC_TIME_MS,
+        },
+  );
+  const dataUrl = kind === "data" ? source : (query.data?.dataUrl ?? null);
+  const previewSrc =
+    query.data?.objectUrl ?? dataUrl ?? resolveImageDisplaySource(source, { allowLocalPath });
+  const downloadSrc =
+    dataUrl ?? (kind === "managed" || kind === "remote" || kind === "direct" ? source : previewSrc);
+  const read = (force: boolean) => {
+    if (!request) throw new Error("Image data is unavailable");
+    setRequestedIdentity(request.identity);
+    const options = request.options;
+    return fetchContentImage(client, {
+      ...options,
+      staleTime: force ? 0 : options.staleTime,
+    });
   };
-
-  const materialize = async (): Promise<string> => {
-    if (dataUrl) return dataUrl;
-    if (source.kind === "pointer" && isLocalHost) {
-      const result = await pointerQuery.refetch();
-      if (result.data?.dataUrl) return result.data.dataUrl;
-      throw result.error ?? new Error("Image pointer could not be resolved");
-    }
-    if (source.kind === "local" && allowLocalPath) {
-      const result = await localFileQuery.refetch();
-      if (result.data?.contentsBase64) {
-        return buildImageDataUrl(result.data.contentsBase64, result.data.mimeType);
-      }
-      throw result.error ?? new Error("Local image could not be read");
-    }
-    if (source.kind === "managed") {
-      const result = await managedAssetQuery.refetch();
-      if (result.data) return result.data;
-      throw result.error ?? new Error("Managed image could not be read");
-    }
-    if (source.kind === "remote" || source.kind === "direct") {
-      const result = await remoteAssetQuery.refetch();
-      if (result.data) return result.data;
-      throw result.error ?? new Error("Image could not be downloaded");
-    }
-    throw new Error("Image data is unavailable");
-  };
+  const error = query.error;
 
   return {
     previewSrc,
     downloadSrc,
     dataUrl,
-    localPath: allowLocalPath ? source.localPath : null,
-    isLoading,
+    localPath: allowLocalPath ? localPath : null,
+    isLoading: query.isPending && query.fetchStatus !== "idle",
     isError:
-      source.kind === "invalid" || isUnsupportedPointer || isUnavailableLocal || error !== null,
+      kind === "invalid" ||
+      (kind === "pointer" && !isLocalHost) ||
+      (kind === "local" && !allowLocalPath) ||
+      error !== null,
     error,
-    refetch,
-    materialize,
+    async refetch() {
+      if (request) await read(true).catch(() => undefined);
+    },
+    async materialize() {
+      return dataUrl ?? (await read(false)).dataUrl;
+    },
   };
 }

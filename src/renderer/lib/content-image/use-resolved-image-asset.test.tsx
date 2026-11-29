@@ -193,3 +193,71 @@ describe("useResolvedImageAsset", () => {
     ]);
   });
 });
+
+test("releases unused image keys, bytes, and preview URLs across distinct batches", async () => {
+  vi.useFakeTimers();
+  const client = createTestQueryClient();
+  const base64 = Buffer.alloc(840 * 1024, 17).toString("base64");
+  const createObjectUrl = vi.spyOn(URL, "createObjectURL");
+  let nextUrl = 0;
+  createObjectUrl.mockImplementation(() => `blob:retention-probe-${nextUrl++}`);
+  const revokeObjectUrl = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+  installWindowApi({
+    invoke: async (channel: string) => {
+      if (channel !== "codex:conversation-image-asset:resolve")
+        throw new Error(`Unexpected channel: ${channel}`);
+      return { ok: true, dataBase64: base64, mimeType: "image/png" };
+    },
+    on: () => () => undefined,
+  });
+
+  const cacheUsage = () => {
+    const queries = client.getQueryCache().getAll();
+    const keyBytes = queries.reduce((sum, query) => sum + query.queryHash.length, 0);
+    const bytes = queries.reduce((sum, query) => {
+      const data = query.state.data as { dataUrl?: string; blob?: Blob } | undefined;
+      return sum + (data?.dataUrl?.length ?? 0) * 2 + (data?.blob?.size ?? 0);
+    }, 0);
+    return { count: queries.length, keyBytes, bytes };
+  };
+
+  try {
+    for (let cohort = 0; cohort < 2; cohort++) {
+      const mounted = render(
+        <TestQueryProvider client={client}>
+          {Array.from({ length: 6 }, (_, offset) => {
+            const id = cohort * 6 + offset;
+            return (
+              <div key={id}>
+                <AssetProbe source={`file-service://image-retention-${id}`} />
+                <AssetProbe source={`data:image/png;base64,${base64.slice(id)}`} />
+              </div>
+            );
+          })}
+        </TestQueryProvider>,
+      );
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(mounted.queryAllByText(/^blob:retention-probe-/u)).toHaveLength(6);
+      mounted.unmount();
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+    }
+
+    const usage = cacheUsage();
+    expect(usage.bytes).toBeGreaterThan(0);
+    expect(usage.bytes).toBeLessThanOrEqual(32 * 1024 * 1024);
+    expect(usage.keyBytes).toBeLessThan(2048);
+    expect(usage.count).toBeLessThanOrEqual(12);
+    expect(revokeObjectUrl.mock.calls).toEqual([
+      ["blob:retention-probe-0"],
+      ["blob:retention-probe-1"],
+    ]);
+
+    await act(async () => vi.advanceTimersByTimeAsync(5 * 60_000));
+    expect(cacheUsage()).toEqual({ count: 0, keyBytes: 0, bytes: 0 });
+    expect(revokeObjectUrl).toHaveBeenCalledTimes(12);
+  } finally {
+    client.clear();
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    vi.useRealTimers();
+  }
+});

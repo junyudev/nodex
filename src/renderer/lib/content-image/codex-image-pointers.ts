@@ -1,8 +1,15 @@
-import { queryOptions, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import {
+  queryOptions,
+  type QueryClient,
+  type QueryFunctionContext,
+  type QueryKey,
+} from "@tanstack/react-query";
 import { DEFAULT_CODEX_HOST_ID } from "../../../shared/codex-host";
 import type { CodexConversationImageAssetResolveResult } from "../../../shared/types";
 import { invokeRendererQuery as invoke } from "../renderer-command";
 import { queryKeys } from "../query-keys";
+import { CONTENT_IMAGE_CACHE_META, trackContentImageCache } from "./content-image-cache";
+import { imageSourceIdentity } from "./image-source-identity";
 
 export const CODEX_IMAGE_ASSET_STALE_TIME_MS = 5 * 60_000;
 
@@ -118,25 +125,36 @@ export function shouldRetryCodexImageAssetQuery(failureCount: number, error: Err
   );
 }
 
+export async function readCodexConversationImageAsset(
+  pointer: string,
+  { client, queryKey, signal }: QueryFunctionContext,
+): Promise<CodexConversationImageAssetData> {
+  trackContentImageCache(client);
+  const asset = materializeAsset(
+    await invoke("codex:conversation-image-asset:resolve", {
+      hostId: DEFAULT_CODEX_HOST_ID,
+      pointer,
+    }),
+  );
+  signal.throwIfAborted();
+  return {
+    ...asset,
+    objectUrl: createCachedObjectUrl(client, queryKey, asset.blob, signal),
+  };
+}
+
+export const codexImageAssetRetryOptions = {
+  staleTime: CODEX_IMAGE_ASSET_STALE_TIME_MS,
+  gcTime: CODEX_IMAGE_ASSET_STALE_TIME_MS,
+  retry: shouldRetryCodexImageAssetQuery,
+  retryDelay: (attemptIndex: number) => Math.min(1_000 * 2 ** attemptIndex, 4_000),
+};
+
 export function codexConversationImageAssetQueryOptions(pointer: string) {
   return queryOptions({
-    queryKey: queryKeys.codexConversationImageAssets.resolve(pointer),
-    queryFn: async ({ client, queryKey, signal }) => {
-      const asset = materializeAsset(
-        await invoke("codex:conversation-image-asset:resolve", {
-          hostId: DEFAULT_CODEX_HOST_ID,
-          pointer,
-        }),
-      );
-      signal.throwIfAborted();
-      return {
-        ...asset,
-        objectUrl: createCachedObjectUrl(client, queryKey, asset.blob, signal),
-      };
-    },
-    staleTime: CODEX_IMAGE_ASSET_STALE_TIME_MS,
-    gcTime: CODEX_IMAGE_ASSET_STALE_TIME_MS,
-    retry: shouldRetryCodexImageAssetQuery,
-    retryDelay: (attemptIndex) => Math.min(1_000 * 2 ** attemptIndex, 4_000),
+    queryKey: queryKeys.codexConversationImageAssets.resolve(imageSourceIdentity(pointer)),
+    queryFn: (context) => readCodexConversationImageAsset(pointer, context),
+    meta: CONTENT_IMAGE_CACHE_META,
+    ...codexImageAssetRetryOptions,
   });
 }
