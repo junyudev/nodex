@@ -280,6 +280,7 @@ export default defineConfig({
       "nodex/no-native-title-tooltip": "error",
       "nodex/no-cast-runtime-snapshot-fixtures": "error",
       "nodex/no-testing-library-wait-in-act": "error",
+      "nodex/no-view-query-callbacks": "error",
       "nodex/no-explicit-test-timeout": "warn",
       "nodex/no-real-time-wait-in-tests": "warn",
       "nodex/no-polling-loop-in-tests": "warn",

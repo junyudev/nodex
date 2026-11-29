@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type QueryFunctionContext } from "@tanstack/react-query";
 import { FormattedMessage } from "@/lib/i18n";
 import { agentRuntimeRuntime } from "@/lib/agent-runtime-runtime";
 import { spaceQueryKey } from "@/lib/renderer-space";
@@ -56,11 +56,21 @@ function NativeChildSteps({ child }: { readonly child: Child }) {
   );
 }
 
+const nativeChildWorkKey = (sessionId: string, threadId: string) =>
+  spaceQueryKey(["agent-runtime", "native-child-work", sessionId, threadId]);
+
+function readNativeChildWork({
+  queryKey: [, , , , sessionId, threadId],
+}: QueryFunctionContext<ReturnType<typeof nativeChildWorkKey>>) {
+  return agentRuntimeRuntime.nativeChildWork({ sessionId, threadId });
+}
+
 /** The selected provider-owned batch is a read-only detail view in the Subagents tab. */
 export function NativeChildWorkDetail({ sessionId, threadId }: AgentRuntimeNativeChildWorkTarget) {
   const work = useQuery({
-    queryKey: spaceQueryKey(["agent-runtime", "native-child-work", sessionId, threadId]),
-    queryFn: () => agentRuntimeRuntime.nativeChildWork({ sessionId, threadId }),
+    queryKey: nativeChildWorkKey(sessionId, threadId),
+    queryFn: readNativeChildWork,
+    gcTime: 30_000,
     refetchOnMount: "always",
   });
   return (

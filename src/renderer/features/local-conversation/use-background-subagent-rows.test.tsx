@@ -1,3 +1,5 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import { createTestQueryClient } from "../../test/query";
 import { act, render, waitFor } from "@testing-library/react";
 import { StrictMode, useEffect } from "react";
 import { expect, test, vi } from "vite-plus/test";
@@ -18,8 +20,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock("./local-conversation-store", () => ({
   useCodexAppServerManagerForConversationId: () => ({
     getHostId: () => "local",
-    readSubagentOverview: mocks.readOverview,
   }),
+  readCodexConversationSubagentOverview: mocks.readOverview,
 }));
 vi.mock("@/lib/api", () => ({ subscribeCodexEvents: mocks.subscribeEvents }));
 
@@ -212,6 +214,27 @@ test("background tasks observe child-only publications with stable parent and me
   view.unmount();
 });
 
+test("runtime chats share one disabled legacy query across distinct transcript mounts", () => {
+  const client = createTestQueryClient();
+  const source = fixture();
+  function RuntimeTranscript({ threadId }: { readonly threadId: string }) {
+    useBackgroundSubagentRows(threadId);
+    return null;
+  }
+  for (let index = 0; index < 40; index++) {
+    const view = render(
+      <QueryClientProvider client={client}>
+        <ConversationRuntimeContext value={source.runtime}>
+          <RuntimeTranscript threadId={`runtime-chat-${index}`} />
+        </ConversationRuntimeContext>
+      </QueryClientProvider>,
+    );
+    view.unmount();
+  }
+  expect(client.getQueryCache().getAll()).toHaveLength(1);
+  client.clear();
+});
+
 test("background observation subscriptions release removed children and fence late callbacks", async () => {
   const source = fixture();
   const view = mount(source.runtime);
@@ -244,10 +267,7 @@ test("Codex background rows retain the host overview query without native observ
   const source = fixture("codex");
   const view = mount(source.runtime);
   await waitFor(() =>
-    expect(mocks.readOverview).toHaveBeenCalledExactlyOnceWith({
-      rootThreadId: "parent",
-      mode: "expanded",
-    }),
+    expect(mocks.readOverview).toHaveBeenCalledExactlyOnceWith("local", "parent"),
   );
   expect(source.read).not.toHaveBeenCalled();
   expect(source.children).not.toHaveBeenCalled();

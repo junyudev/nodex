@@ -377,9 +377,7 @@ export interface ConversationProviderPresentation {
   readonly resolveRuntimeAttachment?: (
     reference: import("../../../shared/agent-runtime-attachments").AgentRuntimeAttachmentReference,
   ) => Promise<string>;
-  readonly readToolOutput?: (
-    reference: import("../../../shared/agent-tool-output").AgentToolOutputReference,
-  ) => Promise<import("../../../shared/agent-tool-output").AgentToolOutput>;
+  readonly nativeToolOutputThreadId?: string;
   readonly controls?: {
     readonly steer?: boolean;
 

@@ -635,7 +635,7 @@
   "src/renderer/features/local-conversation/use-background-subagent-rows.ts": {
     "reason": "Retained composer, catalog, or conversation integration with provider-specific controls.",
     "literals": {
-      "codex": 3
+      "codex": 2
     }
   },
   "src/renderer/features/local-conversation/view/blocks/local-conversation-block-leaves.tsx": {

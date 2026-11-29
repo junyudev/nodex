@@ -9155,6 +9155,13 @@ function getConversationCoordinationHost(): Promise<ConversationCoordinationHost
   return getConversationCoordinationConnection().ready;
 }
 
+export function readCodexConversationSubagentOverview(hostId: string, rootThreadId: string) {
+  return codexAppServerRegistry.getForHostId(hostId).readSubagentOverview({
+    rootThreadId,
+    mode: "expanded",
+  });
+}
+
 function getDefaultLocalConversationManager(): CodexAppServerManager {
   return codexAppServerRegistry.getDefault();
 }

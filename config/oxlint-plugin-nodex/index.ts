@@ -1,3 +1,4 @@
+import noViewQueryCallbacks from "./rules/no-view-query-callbacks.ts";
 import requireTestSkipReason from "./rules/require-test-skip-reason.ts";
 import noTestRetries from "./rules/no-test-retries.ts";
 import noWallClockInTests from "./rules/no-wall-clock-in-tests.ts";
@@ -29,5 +30,6 @@ export default definePlugin({
     "no-manual-effect-runtime-in-tests": noManualEffectRuntimeInTests,
     "no-native-title-tooltip": noNativeTitleTooltip,
     "no-testing-library-wait-in-act": noTestingLibraryWaitInAct,
+    "no-view-query-callbacks": noViewQueryCallbacks,
   },
 });

@@ -29,7 +29,12 @@ import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { isHostedChat, isLocalPath, separateHostedChatUploads } from "@/lib/hosted-chat";
 import { useChatCapabilities } from "@/lib/use-chat-capabilities";
 import { SPACE_ACTION_REASON_MESSAGES } from "../../../shared/space-connection";
-import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  skipToken,
+  useQuery,
+  useQueryClient,
+  type QueryFunctionContext,
+} from "@tanstack/react-query";
 import { DEFAULT_AGENT_RUNTIME_SETTINGS } from "../../../shared/agent-runtime-settings";
 import { resolveAgentRuntimeMode } from "@/lib/agent-runtime-mode";
 import { agentRuntimeSettingsQueryOptions } from "@/lib/agent-runtime-settings";
@@ -1178,6 +1183,16 @@ export function createAgentRuntimeStageActions(input: {
   ]);
 }
 
+const composerSkillsKey = (instanceId: string | null, cwd: string | null) =>
+  spaceQueryKey(["agent-runtime", "composer-skills", instanceId, cwd]);
+
+function readComposerSkills({
+  queryKey: [, , , , instanceId, cwd],
+}: QueryFunctionContext<ReturnType<typeof composerSkillsKey>>) {
+  if (instanceId === null) throw new Error("Missing composer skill instance");
+  return agentRuntimeRuntime.composerSkills({ instanceId, cwd });
+}
+
 export function useAgentRuntimeConversationAdapter(input: {
   readonly sessionId: string;
   readonly sessionTitle?: string;
@@ -1690,15 +1705,9 @@ export function useAgentRuntimeConversationAdapter(input: {
   const skillCwd = observed?.executionLocation?.cwd ?? input.workspaceRoot ?? null;
   const localSkills = !hosted && selection.binding.driver !== "codex" && skillInstance !== null;
   const composerSkills = useQuery({
-    queryKey: spaceQueryKey([
-      "agent-runtime",
-      "composer-skills",
-      localSkills ? skillInstance : null,
-      skillCwd,
-    ]),
-    queryFn: localSkills
-      ? () => agentRuntimeRuntime.composerSkills({ instanceId: skillInstance, cwd: skillCwd })
-      : skipToken,
+    queryKey: composerSkillsKey(localSkills ? skillInstance : null, localSkills ? skillCwd : null),
+    queryFn: localSkills ? readComposerSkills : skipToken,
+    gcTime: 30_000,
     // A capability can appear or disappear while this composer stays open.
     refetchInterval: 15_000,
     refetchOnWindowFocus: "always",

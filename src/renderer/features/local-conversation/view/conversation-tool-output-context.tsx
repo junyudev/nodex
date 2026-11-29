@@ -1,28 +1,19 @@
-import { createContext, useContext, useMemo, type ReactNode } from "react";
-import type { ConversationProviderPresentation } from "../thread-stage-types";
+import { createContext, useContext, type ReactNode } from "react";
 
-const ConversationToolOutputContext = createContext<{
-  conversationId: string | null;
-  readToolOutput: ConversationProviderPresentation["readToolOutput"];
-}>({ conversationId: null, readToolOutput: undefined });
+const NativeToolOutputThreadContext = createContext<string | null>(null);
 
 export function ConversationToolOutputProvider({
   children,
-  readToolOutput,
-  conversationId,
+  threadId,
 }: {
   children: ReactNode;
-  conversationId: string | null;
-  readToolOutput: ConversationProviderPresentation["readToolOutput"];
+  threadId: string | null;
 }) {
-  const value = useMemo(
-    () => ({ readToolOutput, conversationId }),
-    [readToolOutput, conversationId],
-  );
   return (
-    <ConversationToolOutputContext.Provider value={value}>
+    <NativeToolOutputThreadContext.Provider value={threadId}>
       {children}
-    </ConversationToolOutputContext.Provider>
+    </NativeToolOutputThreadContext.Provider>
   );
 }
-export const useConversationToolOutputReader = () => useContext(ConversationToolOutputContext);
+
+export const useNativeToolOutputThreadId = () => useContext(NativeToolOutputThreadContext);

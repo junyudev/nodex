@@ -617,7 +617,7 @@ function ConnectedThreadStageBody({
           footer={footer}
           resolveHistoryImage={input.provider?.resolveHistoryImage}
           resolveRuntimeAttachment={input.provider?.resolveRuntimeAttachment}
-          readToolOutput={input.provider?.readToolOutput}
+          nativeToolOutputThreadId={input.provider?.nativeToolOutputThreadId}
           initialUiState={initialUiState}
           transcriptVisible={transcriptVisible}
           planSidePanelState={input.planSidePanelState ?? null}

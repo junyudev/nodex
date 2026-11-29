@@ -1,34 +1,52 @@
 import { useIntl } from "@/lib/i18n";
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { skipToken, useQuery, type QueryFunctionContext } from "@tanstack/react-query";
+import { agentBackendRuntime } from "@/lib/agent-backend-runtime";
+import { spaceQueryKey } from "@/lib/renderer-space";
 import type { AgentToolOutputReference } from "../../../../../../shared/agent-tool-output";
-import { useConversationToolOutputReader } from "../../conversation-tool-output-context";
+import { useNativeToolOutputThreadId } from "../../conversation-tool-output-context";
+
+const toolOutputKey = (threadId: string | null, reference: AgentToolOutputReference | null) =>
+  spaceQueryKey([
+    "agent-tool-output",
+    threadId,
+    reference?.sessionId ?? null,
+    reference?.nativeMessageId ?? null,
+    reference?.toolUseId ?? null,
+  ]);
+
+function readNativeToolOutput({
+  queryKey: [, , , threadId, expectedSessionId, nativeMessageId, toolUseId],
+}: QueryFunctionContext<ReturnType<typeof toolOutputKey>>) {
+  if (
+    threadId === null ||
+    expectedSessionId === null ||
+    nativeMessageId === null ||
+    toolUseId === null
+  )
+    throw new Error("Tool output is unavailable");
+  return agentBackendRuntime.toolOutput({
+    threadId,
+    expectedSessionId,
+    nativeMessageId,
+    toolUseId,
+  });
+}
 
 /** Full output is an explicit owner query, never another resident transcript copy. */
 export function LazyToolOutput({ reference }: { reference: AgentToolOutputReference }) {
   const intl = useIntl();
-  const { readToolOutput: read, conversationId } = useConversationToolOutputReader();
+  const threadId = useNativeToolOutputThreadId();
   const [expanded, setExpanded] = useState(false);
-  // The owner function is authority; the conversation and exact native tuple are content identity.
-  // eslint-disable-next-line @tanstack/query/exhaustive-deps
+  const requested = expanded && threadId !== null;
   const query = useQuery({
-    queryKey: [
-      "agent-tool-output",
-      conversationId,
-      reference.sessionId,
-      reference.nativeMessageId,
-      reference.toolUseId,
-    ],
-    enabled: expanded && Boolean(read),
+    queryKey: toolOutputKey(requested ? threadId : null, requested ? reference : null),
+    queryFn: requested ? readNativeToolOutput : skipToken,
     staleTime: Infinity,
     gcTime: 30_000,
     retry: false,
-    queryFn: () => {
-      if (!read) throw new Error("Tool output is unavailable");
-      return read(reference);
-    },
   });
-  if (!read) return null;
+  if (threadId === null) return null;
   return (
     <div className="px-3 py-1 text-xs">
       <button

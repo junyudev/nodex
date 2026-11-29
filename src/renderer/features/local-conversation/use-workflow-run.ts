@@ -1,4 +1,9 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  queryOptions,
+  useQuery,
+  useQueryClient,
+  type QueryFunctionContext,
+} from "@tanstack/react-query";
 import { useEffect, useEffectEvent } from "react";
 import { agentRuntimeRuntime } from "@/lib/agent-runtime-runtime";
 import { useAgentRuntimeConnectionState } from "@/lib/agent-runtime-session-activity";
@@ -11,6 +16,26 @@ const REPORT_POLL_MS = 2_000;
 
 const workflowRunQueryKey = (sessionId: string, threadId: string) =>
   spaceQueryKey(["agent-runtime", "workflow-run", sessionId, threadId]);
+
+function readWorkflowRun({
+  queryKey: [, , , , sessionId, threadId],
+}: QueryFunctionContext<ReturnType<typeof workflowRunQueryKey>>) {
+  return agentRuntimeRuntime.workflowRun({ sessionId, threadId });
+}
+
+const workflowRunOptions = (sessionId: string, threadId: string) =>
+  queryOptions({
+    queryKey: workflowRunQueryKey(sessionId, threadId),
+    queryFn: readWorkflowRun,
+    refetchOnMount: "always",
+    // Claude Code saves a run's report as the run ends, sometimes after its last report; a run
+    // that ended without one is read again for a little while, until the report is in.
+    refetchInterval: (query) => {
+      const ended = query.state.data;
+      if (!ended || ended.completedAt === null || ended.returned !== undefined) return false;
+      return Date.now() - ended.completedAt < REPORT_WAIT_MS ? REPORT_POLL_MS : false;
+    },
+  });
 
 /**
  * A workflow run as its own view reads it, kept current: the conversation that holds the run
@@ -25,18 +50,7 @@ export function useWorkflowRun(input: {
 }) {
   const { sessionId, rootThreadId, threadId } = input;
   const queryClient = useQueryClient();
-  const run = useQuery({
-    queryKey: workflowRunQueryKey(sessionId, threadId),
-    queryFn: () => agentRuntimeRuntime.workflowRun({ sessionId, threadId }),
-    refetchOnMount: "always",
-    // Claude Code saves a run's report as the run ends, sometimes after its last report; a run
-    // that ended without one is read again for a little while, until the report is in.
-    refetchInterval: (query) => {
-      const ended = query.state.data;
-      if (!ended || ended.completedAt === null || ended.returned !== undefined) return false;
-      return Date.now() - ended.completedAt < REPORT_WAIT_MS ? REPORT_POLL_MS : false;
-    },
-  });
+  const run = useQuery(workflowRunOptions(sessionId, threadId));
   const connection = useAgentRuntimeConnectionState();
   // A replacement Runtime process has no memory of earlier subscriptions; attach again.
   const readyGeneration = connection.status === "ready" ? connection.generation : null;

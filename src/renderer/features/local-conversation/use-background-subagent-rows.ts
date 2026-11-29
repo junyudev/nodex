@@ -1,12 +1,21 @@
 import { useIntl } from "@/lib/i18n";
 import { useConversationRuntimeOverride } from "./conversation-runtime";
-import { useCallback, useEffect, useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { projectNativeTaskRows } from "./native-task-presentation";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  skipToken,
+  useQuery,
+  useQueryClient,
+  type QueryFunctionContext,
+} from "@tanstack/react-query";
 import { subscribeCodexEvents } from "@/lib/api";
 import type { CodexSubagentRow } from "../../../shared/codex-subagent-row-model";
 import type { CodexSubagentOverviewRow } from "../../../shared/types";
-import { useCodexAppServerManagerForConversationId } from "./local-conversation-store";
+import {
+  readCodexConversationSubagentOverview,
+  useCodexAppServerManagerForConversationId,
+} from "./local-conversation-store";
+import { spaceQueryKey } from "@/lib/renderer-space";
 import { useConversationRuntimeTaskObservations } from "./conversation-runtime-hooks";
 
 const EMPTY_ROWS: readonly CodexSubagentRow[] = [];
@@ -35,6 +44,20 @@ function toBackgroundRow(row: CodexSubagentOverviewRow): CodexSubagentRow | null
     canInteract: row.canInteract,
     role: "backgroundChild",
   };
+}
+
+const backgroundSubagentRowsKey = (hostId: string | null, rootThreadId: string | null) =>
+  spaceQueryKey(["codex", "background-subagent-rows", hostId, rootThreadId]);
+
+async function readBackgroundSubagentRows({
+  queryKey: [, , , , hostId, rootThreadId],
+}: QueryFunctionContext<ReturnType<typeof backgroundSubagentRowsKey>>) {
+  if (!hostId || !rootThreadId) return EMPTY_ROWS;
+  const overview = await readCodexConversationSubagentOverview(hostId, rootThreadId);
+  return (overview.rows ?? [...overview.active.rows, ...overview.done.rows]).flatMap((row) => {
+    const projected = toBackgroundRow(row);
+    return projected ? [projected] : [];
+  });
 }
 
 /** All descendant consumers share the same host-scoped overview. */
@@ -66,23 +89,17 @@ export function useBackgroundSubagentRows(
         : { ...row, canInteract: true, showInlineActivity: true },
     );
   }, [intl, nativeObservations, runtime?.sessionId]);
-  const manager = useCodexAppServerManagerForConversationId(rootThreadId, preferredHostId);
+  const manager = useCodexAppServerManagerForConversationId(
+    enabled ? rootThreadId : null,
+    enabled ? preferredHostId : null,
+  );
   const client = useQueryClient();
   const hostId = manager.getHostId();
-  const queryKey = ["codex", "background-subagent-rows", hostId, rootThreadId] as const;
-  const loadRows = useCallback(async () => {
-    if (!rootThreadId) return EMPTY_ROWS;
-    const overview = await manager.readSubagentOverview({ rootThreadId, mode: "expanded" });
-    return (overview.rows ?? [...overview.active.rows, ...overview.done.rows]).flatMap((row) => {
-      const projected = toBackgroundRow(row);
-      return projected ? [projected] : [];
-    });
-  }, [manager, rootThreadId]);
   const query = useQuery({
-    queryKey,
-    enabled: enabled && rootThreadId !== null,
+    queryKey: backgroundSubagentRowsKey(enabled ? hostId : null, enabled ? rootThreadId : null),
+    queryFn: enabled && rootThreadId ? readBackgroundSubagentRows : skipToken,
     staleTime: Infinity,
-    queryFn: loadRows,
+    gcTime: 30_000,
   });
   useEffect(() => {
     if (!rootThreadId || !enabled) return;
@@ -90,7 +107,7 @@ export function useBackgroundSubagentRows(
       if (event.type !== "subagentOverviewInvalidated" || event.rootThreadId !== rootThreadId)
         return;
       void client.invalidateQueries({
-        queryKey: ["codex", "background-subagent-rows", hostId, rootThreadId],
+        queryKey: backgroundSubagentRowsKey(hostId, rootThreadId),
       });
     });
   }, [client, enabled, hostId, rootThreadId]);
