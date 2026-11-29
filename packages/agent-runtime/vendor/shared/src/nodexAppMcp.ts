@@ -67,6 +67,9 @@ export const appToolsHostCallTimeoutMs = (
   name: string,
   args: Readonly<Record<string, unknown>>,
 ): number => {
+  // Loading a Mod can wait for the person to review it, for as long as the longest wait.
+  if (name === "mods" && args.operation === "develop")
+    return SESSION_SINGLE_WAIT_MAX_MS + APP_TOOLS_WAIT_REPLY_GRACE_MS;
   if (name !== "wait_sessions" || !Array.isArray(args.targets)) return APP_TOOLS_CALL_TIMEOUT_MS;
   if (args.targets.length < 1 || args.targets.length > 8) return APP_TOOLS_CALL_TIMEOUT_MS;
   const limits = sessionWaitLimits(args.targets.length);

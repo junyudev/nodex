@@ -94,6 +94,8 @@ it.each(["acceptEdits", "auto", "bypassPermissions"] as const)(
     expect(prompt).toContain("The admitted CLI context is ready.");
     expect(prompt).toContain("running in Nodex through the Claude Code harness");
     // Automations and heartbeats are not a Codex feature: every Agent learns them here.
+    // Claude Code has mods of its own, whose interface Nodex cannot draw.
+    expect(prompt).toContain("write a Nodex Mod with `mods`");
     expect(prompt).toContain(AUTOMATION_INSTRUCTIONS);
     expect(prompt).toContain(HEARTBEAT_INSTRUCTIONS);
   },

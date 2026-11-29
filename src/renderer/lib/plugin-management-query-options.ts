@@ -53,6 +53,7 @@ const freshness = {
   personal: MINUTE,
   "personal-page": MINUTE,
   "marketplace-removal-preview": 0,
+  "develop-reviews": Infinity,
 } satisfies Record<keyof PluginQueries, number>;
 export function pluginQueryOptions<K extends keyof PluginQueries>(
   context: PluginContext,
