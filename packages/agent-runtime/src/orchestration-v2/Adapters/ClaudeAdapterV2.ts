@@ -1528,18 +1528,23 @@ export function withClaudePluginQueryOptions(
   plugins: SessionPlugins | null,
 ): ReturnType<typeof claudeMcpQueryOverrides> {
   if (plugins === null) return base;
+  const roots = [
+    ...(plugins.skillsRoot === null ? [] : [plugins.skillsRoot]),
+    ...plugins.claudePlugins.map(({ root }) => root),
+  ];
   return {
     ...base,
-    ...(plugins.skillsRoot === null
+    ...(roots.length === 0
       ? {}
       : {
+          // Initialize delivery requires Claude Code 2.1.261, and configured binaries may be older.
           plugins: [
             ...(base.plugins ?? []),
-            {
+            ...roots.map((path) => ({
               type: "local" as const,
-              path: plugins.skillsRoot,
+              path,
               skipMcpDiscovery: true,
-            },
+            })),
           ],
         }),
     ...(plugins.mcpServers.length === 0
@@ -10631,8 +10636,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   )
               : null;
           const plugins = attachment?.plugins ?? null;
+          const manifestNames = new Map(
+            plugins?.claudePlugins.map(({ pluginId, name }) => [pluginId, name]),
+          );
           const sdkSettings = yield* nativePluginSettings(
-            plugins?.pluginIds.map((id) => id.split("@")[0]!) ?? [],
+            plugins?.pluginIds.map((id) => manifestNames.get(id) ?? id.split("@")[0]!) ?? [],
             turnInput.runtimePolicy.cwd,
             environment,
           ).pipe(Effect.onError(() => releasePlugins));

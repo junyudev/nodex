@@ -697,10 +697,10 @@
       "codex": 1
     }
   },
-  "src/renderer/features/plugins/view/plugins-route.tsx": {
+  "src/renderer/features/plugins/view/codex-required-state.tsx": {
     "reason": "Existing host or renderer contract exposes a provider-specific action or integration.",
     "literals": {
-      "codex": 3
+      "codex": 2
     }
   },
   "src/renderer/features/skills/skill-presentation.ts": {

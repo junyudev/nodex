@@ -479,6 +479,7 @@ it.effect("an ACP Agent's Session receives its plugins whatever its driver", () 
         revision: catalog.revision,
         skillsRoot: null,
         skills: [],
+        claudePlugins: [],
         mcpServers: [],
         pluginIds: [],
         codexDisabledPluginIds: [],

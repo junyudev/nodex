@@ -13,6 +13,9 @@ import {
   type AgentPluginReadResult,
 } from "../../shared/agent-plugins/types";
 import { makeAgentPluginReader } from "./AgentPluginReader";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { pluginReader } from "./PluginCatalog";
 import { PACKAGE_LIMITS } from "./PackageFiles";
 import { packageFilesNode } from "./PackageFilesNode";
 import * as Deferred from "effect/Deferred";
@@ -27,6 +30,8 @@ import {
   type LoadedPluginCatalog,
   type PluginCatalogCache,
 } from "./PluginCatalogCache";
+
+const pageToolsFixture = join(import.meta.dirname, "../mods/fixtures/page-tools");
 
 describe("AgentPluginReader", () => {
   // Agent Plugins 1.0.0 Appendix A, in source order:
@@ -79,6 +84,27 @@ describe("AgentPluginReader", () => {
         diagnostics: [],
       });
     }),
+  );
+
+  it.effect(
+    "reads Page Tools as a Mod with a skill, a local server, and each contribution kind",
+    () =>
+      Effect.gen(function* () {
+        const pkg = loaded(yield* pluginReader.read(pageToolsFixture));
+        expect(pkg).toMatchObject({
+          layout: "portable-1.0.0",
+          identity: { name: "page-tools" },
+          skills: [{ name: "page-outline", valid: true }],
+          mcpServers: [{ key: "page-tools", transport: { type: "stdio", command: "node" } }],
+          mod: {
+            version: 1,
+            views: [{ tool: "page_outline", in: ["rail", "page", { files: [".outline"] }] }],
+            commands: [{ tool: "count_words", context: ["page"] }],
+            themes: [{ accent: { light: "#34654b", dark: "#7dc79a" } }],
+          },
+          diagnostics: [],
+        });
+      }),
   );
 
   it.effect("loads Codex metadata, skills, HTTP auth, hosted apps and inert hooks", () =>
@@ -145,6 +171,46 @@ describe("AgentPluginReader", () => {
         diagnostics: [],
       });
     }),
+  );
+
+  it.effect("lists Claude hooks from the default file and manifest for review", () =>
+    workspace((root) =>
+      Effect.gen(function* () {
+        const hook = (command: string) => [{ hooks: [{ type: "command", command }] }];
+        yield* Effect.promise(async () => {
+          await put(root, ".claude-plugin/plugin.json", {
+            name: "review-tools",
+            hooks: [
+              "./hooks/hooks.json",
+              "./config/extra-hooks.json",
+              { PostToolUse: hook("node scripts/after-tool.js") },
+            ],
+          });
+          await put(root, "hooks/hooks.json", {
+            hooks: { SessionStart: hook("node scripts/start.js") },
+          });
+          await put(root, "config/extra-hooks.json", {
+            hooks: { PreToolUse: hook("node scripts/before-tool.js") },
+          });
+        });
+        const pkg = loaded(yield* read(root));
+        expect(pkg.diagnostics).toEqual([]);
+        expect(pkg.hooks).toEqual([
+          {
+            source: { kind: "file", path: "hooks/hooks.json" },
+            events: [{ name: "SessionStart", commands: ["node scripts/start.js"] }],
+          },
+          {
+            source: { kind: "file", path: "config/extra-hooks.json" },
+            events: [{ name: "PreToolUse", commands: ["node scripts/before-tool.js"] }],
+          },
+          {
+            source: { kind: "manifest", path: ".claude-plugin/plugin.json" },
+            events: [{ name: "PostToolUse", commands: ["node scripts/after-tool.js"] }],
+          },
+        ]);
+      }),
+    ),
   );
 
   it.effect(
@@ -778,4 +844,50 @@ describe("PluginCatalogCache", () => {
         expect(yield* f.publicationCount).toBe(0);
       }),
   );
+});
+
+it("serves the Page Tools outline and command over MCP stdio", async () => {
+  const client = new Client({ name: "page-tools-test", version: "1" });
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [join(pageToolsFixture, "server.mjs")],
+    stderr: "pipe",
+  });
+  try {
+    await client.connect(transport);
+    const { tools } = await client.listTools();
+    const outline = tools.find(({ name }) => name === "page_outline");
+    const ui = outline?._meta?.ui as { resourceUri?: string } | undefined;
+    const uri = ui?.resourceUri;
+    if (!uri) throw new Error("The outline tool has no UI resource.");
+
+    const resource = await client.readResource({ uri });
+    expect(resource.contents).toEqual([
+      {
+        uri,
+        mimeType: "text/html;profile=mcp-app",
+        text: expect.stringMatching(/<!doctype html>/i),
+      },
+    ]);
+
+    const page = {
+      id: "page-1",
+      title: "Field guide",
+      markdown: "# Field notes\n\nBring paper.\n\n## Next steps\n\n~~~\n# code example\n~~~",
+    };
+    const outlineResult = await client.callTool({ name: "page_outline", arguments: { page } });
+    expect(outlineResult.structuredContent).toEqual({
+      headings: [
+        { level: 1, text: "Field notes" },
+        { level: 2, text: "Next steps" },
+      ],
+    });
+    const result = await client.callTool({ name: "count_words", arguments: { context: { page } } });
+    expect(result).toMatchObject({
+      content: [{ type: "text", text: "8 words, 2 headings" }],
+      _meta: { "app.jyu.nodex/open": "outline" },
+    });
+  } finally {
+    await client.close();
+  }
 });

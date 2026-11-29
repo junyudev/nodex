@@ -2,10 +2,11 @@
  * The plugins one Agent Session may use, resolved by the Host when the Session
  * opens. Codex loads installed plugins natively from its own home, so a Codex
  * Session only needs the plugins that are out of scope for its Project. Every
- * other backend receives the in-scope skills and plugin MCP servers through Nodex.
+ * other backend receives in-scope plugin capabilities through Nodex, including
+ * whole Claude-layout packages for Claude Code.
  *
- * Plugins are installed once, through Codex's plugin system. A plugin's identity is
- * Codex's plugin id, `name@marketplace`.
+ * Nodex installs Mods under `name@nodex-mods`. Codex-native plugins keep their
+ * `name@marketplace` identity.
  */
 
 export const SESSION_SKILLS_PLUGIN_NAME = "nodex-session-skills";
@@ -45,18 +46,27 @@ export interface SessionPluginServer {
   readonly bearerToken: string;
 }
 
+export interface SessionClaudePlugin {
+  readonly pluginId: string;
+  /** The plugin's native manifest name, used to suppress duplicate installations. */
+  readonly name: string;
+  /** The package's root in the shared immutable Session plugin copy. */
+  readonly root: string;
+}
+
 export interface SessionPlugins {
   /** Changes whenever the resolved set changes. Backends refresh at their next safe point. */
   readonly revision: string;
   /**
-   * Shared, immutable plugin directory for the delivered Skills: a copy of each plugin's package
-   * under `plugins/<name>/`, and a `.claude-plugin/plugin.json` that lists each Skill's
-   * directory. Null when no Skills are delivered.
+   * Shared, immutable directory whose `.claude-plugin/plugin.json` lists the projected Skills.
+   * Their packages are copied under `plugins/<name>/`. Null when there are no projected Skills.
    */
   readonly skillsRoot: string | null;
   readonly skills: readonly SessionPluginSkill[];
+  /** Claude Code only: packages delivered in their native layout, including their Skills. */
+  readonly claudePlugins: readonly SessionClaudePlugin[];
   readonly mcpServers: readonly SessionPluginServer[];
-  /** In-scope Codex plugin IDs, used to suppress duplicates in Claude Code. */
+  /** In-scope delivered plugin IDs, used to suppress duplicates in Claude Code. */
   readonly pluginIds: readonly string[];
   /** ACP only: the scoped skill catalog transport. */
   readonly skillCatalog?: Pick<SessionPluginServer, "name" | "url" | "bearerToken">;
@@ -65,8 +75,7 @@ export interface SessionPlugins {
 }
 
 /**
- * What an installed plugin can do outside Codex. Codex supports every component
- * natively; other Agents receive skills and the MCP servers Nodex can run itself.
+ * Components that have limited availability outside an installed plugin's native Agent.
  */
 export type PluginOutsideCodexLimitation =
   | { readonly kind: "mcp-server-needs-sign-in"; readonly serverKey: string }
@@ -74,9 +83,11 @@ export type PluginOutsideCodexLimitation =
   | { readonly kind: "hooks" };
 
 export interface PluginAgentSupport {
-  /** "full" when every component reaches other Agents, "none" when nothing does. */
+  /** Default support outside Codex. `full` when every component is available. */
   readonly outsideCodex: "full" | "partial" | "none";
   readonly limitations: readonly PluginOutsideCodexLimitation[];
+  /** When present, Claude Code loads the package natively with only these limitations. */
+  readonly claudeCode?: { readonly limitations: readonly PluginOutsideCodexLimitation[] };
 }
 
 /** Which Projects a plugin applies to. Installed plugins apply everywhere by default. */

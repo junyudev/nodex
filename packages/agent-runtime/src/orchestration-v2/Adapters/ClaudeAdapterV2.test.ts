@@ -2195,7 +2195,7 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
     }),
   );
 
-  it.effect("keeps Desktop Tool roots and nodex_app when registering a plugin lease", () =>
+  it.effect("loads plugin roots alongside brokered MCP servers", () =>
     Effect.gen(function* () {
       const threadId = ThreadId.make("thread-claude-plugin-options");
       const base = ClaudeAdapterV2.claudeMcpQueryOverrides({
@@ -2217,6 +2217,13 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
       const plugin = {
         skillsRoot: "/managed/plugin-sessions/skills",
         skills: [],
+        claudePlugins: [
+          {
+            pluginId: "native@nodex-mods",
+            name: "native",
+            root: "/managed/plugin-sessions/skills/plugins/native",
+          },
+        ],
         mcpServers: [
           {
             pluginId: "fixture@local",
@@ -2226,7 +2233,7 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
             bearerToken: "plugin-credential",
           },
         ],
-        pluginIds: ["fixture@local"],
+        pluginIds: ["fixture@local", "native@nodex-mods"],
         revision: "fixture-revision",
         codexDisabledPluginIds: [],
       };
@@ -2251,10 +2258,15 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
           },
         });
         assert.isDefined(options.mcpServers?.nodex_app);
+        const roots =
+          plugins === null
+            ? ["/managed/desktop-tools"]
+            : ["/managed/desktop-tools", plugin.skillsRoot, plugin.claudePlugins[0]!.root];
+        assert.deepEqual(
+          cli.spawns[0]!.args.filter((arg) => arg.startsWith("--plugin-dir")),
+          roots.map((root) => "--plugin-dir-no-mcp=" + root),
+        );
         const spawned = JSON.stringify(cli.spawns);
-        assert.include(spawned, "/managed/desktop-tools");
-        if (plugins !== null) assert.include(spawned, plugin.skillsRoot);
-        else assert.notInclude(spawned, plugin.skillsRoot);
         assert.notInclude(spawned, "plugin-credential");
         assert.notInclude(spawned, "application-credential");
       }
@@ -3135,6 +3147,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     revision,
     skillsRoot: "/plugins/" + revision,
     skills: [],
+    claudePlugins: [],
     mcpServers: [],
     pluginIds: [],
     codexDisabledPluginIds: [],
@@ -3143,8 +3156,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     openPlugins: (
       request: ExecutionHost.OpenSessionPluginsRequest,
     ) => Effect.Effect<ExecutionHost.SessionPluginAttachment, never, Scope.Scope>,
+    options?: Parameters<typeof makeWakeHarnessWithOptions>[0],
   ) {
-    const harness = yield* makeWakeHarnessWithOptions({ freshQueueOnReopen: true }).pipe(
+    const harness = yield* makeWakeHarnessWithOptions({
+      ...options,
+      freshQueueOnReopen: true,
+    }).pipe(
       Effect.provideService(ExecutionHost.ExecutionHost, {
         prepareTurn: () => Effect.succeed({}),
         openPlugins,
@@ -3191,20 +3208,87 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     return { harness, turn };
   });
 
+  it.effect("suppresses a native duplicate by manifest name", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const installPath = path.join(home, "plugins", "duplicate");
+      const manifestDir = path.join(installPath, ".claude-plugin");
+      yield* fs.makeDirectory(manifestDir, { recursive: true });
+      yield* fs.writeFileString(path.join(manifestDir, "plugin.json"), '{"name":"formatter"}');
+      yield* fs.writeFileString(
+        path.join(home, "plugins", "installed_plugins.json"),
+        JSON.stringify({ plugins: { "market-listing@existing": [{ installPath }] } }),
+      );
+      yield* fs.writeFileString(
+        path.join(home, "settings.json"),
+        JSON.stringify({
+          enabledPlugins: { "market-listing@existing": true, "different@existing": true },
+        }),
+      );
+      const pluginId = "registered-alias@nodex-mods";
+      const root = "/managed/session/plugins/formatter";
+      const { harness, turn } = yield* pluginTurns(
+        () =>
+          Effect.succeed({
+            revision: Effect.succeed("one"),
+            plugins: {
+              ...sessionPlugins("one"),
+              claudePlugins: [{ pluginId, name: "formatter", root }],
+              pluginIds: [pluginId],
+            },
+          }),
+        { environment: { CLAUDE_CONFIG_DIR: home } },
+      );
+      yield* turn(1);
+      const options = harness.getOpenedOptions();
+      assert.deepInclude(options?.plugins ?? [], {
+        type: "local",
+        path: root,
+        skipMcpDiscovery: true,
+      });
+      assert.deepInclude(options?.settings, {
+        enabledPlugins: { "market-listing@existing": false },
+      });
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
+      ),
+    ),
+  );
+
   it.effect("resumes in a fresh Claude query after the Host plugin revision changes", () =>
     Effect.gen(function* () {
       let revision = "one";
       const closed: string[] = [];
-      const { harness, turn } = yield* pluginTurns(() =>
-        Effect.gen(function* () {
-          const opened = revision;
-          yield* Effect.addFinalizer(() =>
-            Effect.sync(() => {
-              closed.push(opened);
-            }),
-          );
-          return { revision: Effect.sync(() => revision), plugins: sessionPlugins(opened) };
-        }),
+      const fs = yield* FileSystem.FileSystem;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const { harness, turn } = yield* pluginTurns(
+        () =>
+          Effect.gen(function* () {
+            const opened = revision;
+            yield* Effect.addFinalizer(() =>
+              Effect.sync(() => {
+                closed.push(opened);
+              }),
+            );
+            return {
+              revision: Effect.sync(() => revision),
+              plugins: {
+                ...sessionPlugins(opened),
+                claudePlugins: [
+                  {
+                    pluginId: "native@nodex-mods",
+                    name: "native",
+                    root: `/plugins/${opened}/native`,
+                  },
+                ],
+                pluginIds: ["native@nodex-mods"],
+              },
+            };
+          }),
+        { environment: { CLAUDE_CONFIG_DIR: home } },
       );
       yield* turn(1);
       yield* turn(2);
@@ -3217,11 +3301,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         harness.getOpenedOptions()?.resume,
         harness.providerThread.nativeThreadRef?.nativeId,
       );
-      assert.deepInclude(harness.getOpenedOptions()?.plugins ?? [], {
-        type: "local",
-        path: "/plugins/two",
-        skipMcpDiscovery: true,
-      });
+      assert.deepEqual(harness.getOpenedOptions()?.plugins, [
+        { type: "local", path: "/plugins/two", skipMcpDiscovery: true },
+        { type: "local", path: "/plugins/two/native", skipMcpDiscovery: true },
+      ]);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
