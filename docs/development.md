@@ -304,6 +304,13 @@ Set `NODEX_CHANGELOG_FEED_URL` to test What's new against a different endpoint i
 an unpackaged Desktop process. The URL must use HTTPS or loopback HTTP and must
 omit credentials. Packaged builds use `https://nodex.jyu.app/changelog.json`.
 
+Set `NODEX_MINI_PET_CATALOG_URL` to offer Mini Pets from another catalog in an
+unpackaged Desktop process: an HTTPS URL, a `file:` URL or a plain path, such as
+a local `catalog.json` beside the `.nodexpet` files it lists. Packaged builds use
+`https://nodex.jyu.app/mini-pets/catalog.json`. `scripts/mini-pet-pack.mjs` builds
+a Pet file from a directory of layers and prints the size and SHA-256 a catalog
+entry needs.
+
 The launcher's no-argument default remains `<worktree>/runs.local/default`, and
 relative `--home` paths resolve from the worktree root. Agent launches pass an
 absolute `--home`, using the shared-directory convention for new environments

@@ -1,4 +1,5 @@
 import type { CommandKeybindingRejection } from "../../../shared/command-keybindings";
+import { MiniPetLibrary, makeMiniPetLibrary } from "../../mini/MiniPetLibrary";
 import { MiniRuntime } from "../../mini/MiniRuntime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -85,6 +86,11 @@ it.effect("validates and persists settings with the owning window authority", ()
       hostHomeDirectory: settingsRoot,
       settingsPath,
     });
+    const pets = yield* makeMiniPetLibrary({
+      profileHome: settingsRoot,
+      fetch: () => Effect.die("Unused catalog"),
+      settings,
+    });
     const ipc = makeTestElectronIpc({
       handle: (channel, handler) =>
         Effect.acquireRelease(
@@ -165,6 +171,7 @@ it.effect("validates and persists settings with the owning window authority", ()
             } as unknown as CoreModules["Service"]),
             Layer.succeed(ApplicationMenuRuntime, menus),
             Layer.succeed(ApplicationSettings, settings),
+            Layer.succeed(MiniPetLibrary, pets),
             Layer.succeed(AgentRuntimeProviderConfiguration, {
               refresh: Effect.suspend(() => {
                 providerRefreshes += 1;
@@ -384,7 +391,12 @@ it.effect("validates and persists settings with the owning window authority", ()
     assert.strictEqual(providerRefreshes, 1);
     const readMini = handlers.get("settings:mini:get")!;
     const updateMini = handlers.get("settings:mini:update")!;
-    assert.deepEqual(yield* readMini(event), { shown: false, resting: "always" });
+    assert.deepEqual(yield* readMini(event), {
+      shown: false,
+      resting: "always",
+      look: "dock",
+      petId: null,
+    });
     assert.strictEqual(
       (yield* Effect.result(updateMini(untrustedEvent, { shown: true })))._tag,
       "Failure",
@@ -393,8 +405,22 @@ it.effect("validates and persists settings with the owning window authority", ()
       (yield* Effect.result(updateMini(event, { resting: "on-demand" })))._tag,
       "Failure",
     );
-    assert.deepEqual(yield* updateMini(event, { shown: true }), { shown: true, resting: "always" });
-    assert.deepEqual(yield* readMini(event), { shown: true, resting: "always" });
+    assert.deepEqual(yield* updateMini(event, { shown: true }), {
+      shown: true,
+      resting: "always",
+      look: "dock",
+      petId: null,
+    });
+    assert.strictEqual(
+      (yield* Effect.result(updateMini(event, { petId: "missing-pet" })))._tag,
+      "Failure",
+    );
+    assert.deepEqual(yield* readMini(event), {
+      shown: true,
+      resting: "always",
+      look: "dock",
+      petId: null,
+    });
 
     const readProfiles = handlers.get("settings:agent-profiles:get")!;
     const saveProfiles = handlers.get("settings:agent-profiles:update")!;

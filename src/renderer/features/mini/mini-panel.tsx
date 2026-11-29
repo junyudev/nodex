@@ -3,8 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { CheckmarkIcon } from "@/components/shared/icons";
 import { cn } from "@/lib/utils";
 import {
-  MINI_DOCK_HEIGHT,
-  miniDockWidth,
+  miniDockSize,
   NO_MINI_PREVIEWS,
   type MiniAnchor,
   type MiniPreviews,
@@ -12,6 +11,7 @@ import {
   type MiniPresentationEvent,
 } from "../../../shared/mini";
 import type { InboxScope } from "../../../shared/inbox";
+import { MINI_PET_SIZE, type MiniBase } from "../../../shared/mini-pet";
 import { useComposerDictationCapabilityState } from "../dictation/use-composer-dictation-capability-state";
 import { supportsComposerDictation } from "../local-conversation/view/composer/use-composer-dictation";
 import { MiniCard, MINI_SURFACE_CLASS } from "./mini-card";
@@ -28,6 +28,7 @@ import {
 import { useMiniDockLayout } from "./use-mini-dock-layout";
 import { useMiniActivity } from "./use-mini-activity";
 import { startMiniDrag } from "./mini-drag";
+import { MiniPet } from "./pet/mini-pet";
 
 /** Pointer targets Mini draws; everywhere else the pointer reaches the app beneath. */
 const DRAWN_SELECTOR = [
@@ -79,6 +80,9 @@ export function MiniPanel() {
   const frameRef = useRef<HTMLDivElement>(null);
   const [previews, setPreviews] = useState<MiniPreviews>(NO_MINI_PREVIEWS);
   useEffect(() => miniHost.onPreviews(setPreviews), []);
+  // Main sends what stands at the base when the panel reports ready, so listen before that.
+  const [base, setBase] = useState<MiniBase>({ look: "dock" });
+  useEffect(() => miniHost.onBase(setBase), []);
   const dictation = useComposerDictationCapabilityState(supportsComposerDictation());
   const canDictate = dictation?.isEnabled === true && dictation.capabilities.composer;
 
@@ -190,16 +194,19 @@ export function MiniPanel() {
   const replyKey =
     presentation.kind === "focused" && focusTarget.kind === "reply" ? focusTarget.key : null;
   const showCards = cardsShown && cards.length > 0 && presentation.kind !== "hidden";
-  useMiniDockLayout(frameRef, presentation.kind !== "hidden", miniDockWidth(canDictate));
+  const pet = base.look === "pet" ? base.pet : null;
+  const baseSize = pet ? MINI_PET_SIZE : miniDockSize(canDictate);
+  useMiniDockLayout(frameRef, presentation.kind !== "hidden", baseSize);
+  const finished = useFinishedCount(cards);
   const visibleCards = expanded ? cards : cards.slice(0, 1);
   const stacked = !expanded && cards.length > 1;
   // Clearing never discards a chat Mini is still starting or could not start: those hold a message.
   const clearable = cards.filter((card) => card.kind !== "starting");
   const bottom = vertical === "bottom";
-  const halfDock = MINI_DOCK_HEIGHT / 2;
+  const halfBase = baseSize.height / 2;
   const outerInset = bottom
-    ? `calc(100vh - var(--mini-dock-y) - ${halfDock}px)`
-    : `calc(var(--mini-dock-y) - ${halfDock}px)`;
+    ? `calc(100vh - var(--mini-dock-y) - ${halfBase}px)`
+    : `calc(var(--mini-dock-y) - ${halfBase}px)`;
 
   return (
     <div
@@ -249,22 +256,44 @@ export function MiniPanel() {
         {composing ? null : (
           // Main already clamps the pill to the work area's 12 px margin.
           <div className="relative left-(--mini-dock-x) shrink-0 -translate-x-1/2">
-            <MiniDock
-              canDictate={canDictate}
-              cardCount={cards.length}
-              attentionCount={miniAttentionCount(cards)}
-              cardsShown={cardsShown}
-              status={miniStatus(cards)}
-              onNewChat={() => requestFocus({ kind: "composer" })}
-              onDictate={() => {
-                setDictateToken((token) => token + 1);
-                requestFocus({ kind: "composer" });
-              }}
-              onToggleCards={() => {
-                setCardsShown((shown) => !shown);
-                setExpanded(false);
-              }}
-            />
+            {pet ? (
+              <MiniPet
+                pet={pet}
+                onScreen={presentation.kind !== "hidden"}
+                status={miniStatus(cards)}
+                finished={finished}
+                canDictate={canDictate}
+                cardCount={cards.length}
+                attentionCount={miniAttentionCount(cards)}
+                cardsShown={cardsShown}
+                onNewChat={() => requestFocus({ kind: "composer" })}
+                onDictate={() => {
+                  setDictateToken((token) => token + 1);
+                  requestFocus({ kind: "composer" });
+                }}
+                onToggleCards={() => {
+                  setCardsShown((shown) => !shown);
+                  setExpanded(false);
+                }}
+              />
+            ) : (
+              <MiniDock
+                canDictate={canDictate}
+                cardCount={cards.length}
+                attentionCount={miniAttentionCount(cards)}
+                cardsShown={cardsShown}
+                status={miniStatus(cards)}
+                onNewChat={() => requestFocus({ kind: "composer" })}
+                onDictate={() => {
+                  setDictateToken((token) => token + 1);
+                  requestFocus({ kind: "composer" });
+                }}
+                onToggleCards={() => {
+                  setCardsShown((shown) => !shown);
+                  setExpanded(false);
+                }}
+              />
+            )}
           </div>
         )}
         {notice ? (
@@ -305,7 +334,7 @@ export function MiniPanel() {
               style={
                 expanded
                   ? {
-                      maxHeight: `min(504px, max(0px, calc(100vh - ${outerInset} - 16px - var(--mini-base-height, ${MINI_DOCK_HEIGHT}px))))`,
+                      maxHeight: `min(504px, max(0px, calc(100vh - ${outerInset} - 16px - var(--mini-base-height, ${baseSize.height}px))))`,
                     }
                   : undefined
               }
@@ -382,6 +411,24 @@ export function MiniPanel() {
       </div>
     </div>
   );
+}
+
+/** How many chats have finished while Mini watched, counting each once. */
+function useFinishedCount(cards: readonly MiniCardModel[]): number {
+  const seen = useRef<Set<string> | null>(null);
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    const done = cards.filter((card) => card.tone === "done").map((card) => card.key);
+    // What was already finished when Mini opened is not news.
+    if (seen.current === null) {
+      seen.current = new Set(done);
+      return;
+    }
+    const fresh = done.filter((key) => !seen.current?.has(key));
+    for (const key of fresh) seen.current.add(key);
+    if (fresh.length > 0) setCount((value) => value + 1);
+  }, [cards]);
+  return count;
 }
 
 function StackControl({

@@ -561,6 +561,11 @@ export const settingsMessages = defineMessages({
     id: "settings.mini.description",
     defaultMessage: "Show your chats over other apps.",
   },
+  generalMiniLook: { id: "settings.mini.look.label", defaultMessage: "Look" },
+  generalMiniLookDescription: {
+    id: "settings.mini.look.description",
+    defaultMessage: "Show the dock, or a Pet that tells how your chats stand by how it behaves.",
+  },
   generalShowTips: { id: "settings.general.tips.label", defaultMessage: "Show tips" },
   generalShowTipsDescription: {
     id: "settings.general.tips.description",
@@ -1794,6 +1799,14 @@ export const SETTINGS_SEARCH_PANELS = {
             "overlay",
             "shortcut",
             "quick chat",
+          ]),
+          entry(settingsMessages.generalMiniLook, settingsMessages.generalMiniLookDescription, [
+            "Mini",
+            "pet",
+            "desktop pet",
+            "character",
+            "mascot",
+            "桌宠",
           ]),
           entry(settingsMessages.generalShowTips, settingsMessages.generalShowTipsDescription, [
             "tips",

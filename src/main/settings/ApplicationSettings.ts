@@ -1,9 +1,4 @@
-import {
-  DEFAULT_MINI_SETTINGS,
-  miniVisibility as visibilityOf,
-  type MiniSettings,
-  type MiniVisibility,
-} from "../../shared/mini";
+import { DEFAULT_MINI_SETTINGS, type MiniSettings } from "../../shared/mini";
 import type { AgentProfile, AgentProfilesUpdate } from "../../shared/agents/profiles";
 import type { ProfileAgentDriver } from "../../shared/agents/registry";
 import type { CodexExecutablePreference } from "../../shared/codex-executable-settings";
@@ -256,8 +251,8 @@ export class ApplicationSettingsConflictError extends Schema.TaggedError<Applica
 export class ApplicationSettings extends Context.Service<
   ApplicationSettings,
   {
-    /** When Mini rests on screen, from the Profile's Mini settings, and later saved changes. */
-    readonly miniVisibilityChanges: Stream.Stream<MiniVisibility>;
+    /** The Profile's current Mini preferences and subsequent changes. */
+    readonly miniSettingsChanges: Stream.Stream<MiniSettings>;
     readonly terminalShellSettingsChanges: Stream.Stream<TerminalShellSettings>;
     readonly linkOpeningSettingsChanges: Stream.Stream<LinkOpeningSettings>;
     readonly fetchLinkFavicons: Effect.Effect<boolean>;
@@ -519,7 +514,7 @@ export const make = Effect.fn("ApplicationSettings.make")(function* (input: {
   };
   const writes = yield* Semaphore.make(1);
   const terminalShell = yield* SubscriptionRef.make(DEFAULT_TERMINAL_SHELL_SETTINGS);
-  const miniVisibility = yield* SubscriptionRef.make(visibilityOf(DEFAULT_MINI_SETTINGS));
+  const mini = yield* SubscriptionRef.make(DEFAULT_MINI_SETTINGS);
   const modelPolicy = yield* SubscriptionRef.make(DEFAULT_MODEL_POLICY);
   const usageMeters = yield* SubscriptionRef.make(DEFAULT_USAGE_METER_SETTINGS);
   const linkOpening = yield* SubscriptionRef.make(DEFAULT_LINK_OPENING_SETTINGS);
@@ -556,9 +551,15 @@ export const make = Effect.fn("ApplicationSettings.make")(function* (input: {
   const fetchLinkFavicons = yield* SubscriptionRef.make(initialFetchLinkFavicons);
   const readUnlocked = Effect.fn("ApplicationSettings.readUnlocked")(function* () {
     const snapshot = yield* attempt("read", () => makeSnapshot(source));
-    const visibility: MiniVisibility = visibilityOf(snapshot.mini);
-    if ((yield* SubscriptionRef.get(miniVisibility)) !== visibility) {
-      yield* SubscriptionRef.set(miniVisibility, visibility);
+    const previousMini = yield* SubscriptionRef.get(mini);
+    const nextMini = snapshot.mini;
+    if (
+      previousMini.shown !== nextMini.shown ||
+      previousMini.resting !== nextMini.resting ||
+      previousMini.look !== nextMini.look ||
+      previousMini.petId !== nextMini.petId
+    ) {
+      yield* SubscriptionRef.set(mini, nextMini);
     }
     if (!sameModelPolicy(yield* SubscriptionRef.get(modelPolicy), snapshot.modelPolicy)) {
       yield* SubscriptionRef.set(modelPolicy, snapshot.modelPolicy);
@@ -614,7 +615,7 @@ export const make = Effect.fn("ApplicationSettings.make")(function* (input: {
     linkOpeningSettingsChanges: SubscriptionRef.changes(linkOpening),
     fetchLinkFavicons: SubscriptionRef.get(fetchLinkFavicons),
     linkFaviconSettingsChanges: SubscriptionRef.changes(fetchLinkFavicons),
-    miniVisibilityChanges: SubscriptionRef.changes(miniVisibility),
+    miniSettingsChanges: SubscriptionRef.changes(mini),
     composerPredictionSettingsChanges: Stream.fromPubSub(composerPredictionChanges),
     inboxSettingsChanges: Stream.fromPubSub(inboxChanges),
     threadNotificationSettingsChanges: Stream.fromPubSub(threadNotificationChanges),

@@ -6,13 +6,19 @@ import {
   MINI_PREVIEWS_CHANNEL,
   MINI_ROUTE,
   NO_MINI_PREVIEWS,
-  miniDockWidth,
+  miniDockSize,
   type MiniPoint,
   type MiniContentLayout,
   type MiniPreviews,
   type MiniCoverage,
   type MiniVisibility,
 } from "../../shared/mini";
+import {
+  MINI_BASE_CHANNEL,
+  MINI_CURSOR_CHANNEL,
+  type MiniBase,
+  type MiniBaseSize,
+} from "../../shared/mini-pet";
 import type {
   RemoteHostedPipAnchorAlignment,
   RemoteHostedPipHostLayout,
@@ -28,7 +34,7 @@ import type { WindowRuntimeService } from "../window-runtime/WindowRuntime";
 import {
   clampMiniDock,
   miniAnchorForDock,
-  miniDockAtAnchor,
+  restoreMiniDock,
   miniPreviewHostLayout,
   miniRelativeDock,
   miniWindowBounds,
@@ -42,6 +48,7 @@ import {
 
 const logger = getLogger({ component: "mini" });
 const dragFrameMs = 16;
+const cursorFrameMs = 34; // At most 30 cursor events per second.
 // Give the renderer's pointerup time to carry Option before falling back to a free drop.
 const releaseGraceMs = 64;
 
@@ -65,7 +72,9 @@ export class MiniWindowController {
   #displayId: number | null;
   #lastPlacement: MiniPlacementSettings;
   #screenDock: MiniPoint | null = null;
-  #dockWidth = miniDockWidth(false);
+  #baseSize: MiniBaseSize = miniDockSize(false);
+  #base: MiniBase = { look: "dock" };
+  #cursorTimer: ReturnType<typeof setInterval> | null = null;
   #drag: MiniDragState | null = null;
   #blurHolds = new Map<symbol, number>();
 
@@ -148,10 +157,13 @@ export class MiniWindowController {
       if (!details.isMainFrame || details.isSameDocument) return;
       const wasReady = this.#rendererReady;
       this.#rendererReady = false;
+      this.#stopCursorFeed();
       this.reportLayout(null);
       if (wasReady) this.apply({ kind: "renderer-lost" });
     });
     window.on("move", () => this.#syncPreviewHost());
+    window.on("show", () => this.#syncCursorFeed());
+    window.on("hide", () => this.#stopCursorFeed());
     window.on("blur", () => {
       if (this.#window !== window || this.#shownGeneration !== this.generation) return;
       this.apply({ kind: "blur", dialogOpen: this.#isHoldingBlur() });
@@ -163,6 +175,7 @@ export class MiniWindowController {
       if (this.#window !== window) return;
       this.#window = null;
       this.#rendererReady = false;
+      this.#stopCursorFeed();
       this.#contentLayout = null;
       this.#lastPreviewHost = null;
       this.#blurHolds.clear();
@@ -185,6 +198,7 @@ export class MiniWindowController {
 
   ready(): void {
     this.#rendererReady = true;
+    this.#sendBase();
     if (this.#shownGeneration === this.generation) {
       this.#sendPresentation();
       this.#syncPreviewHost();
@@ -192,9 +206,53 @@ export class MiniWindowController {
       this.#present(this.#state.event.kind !== "hidden");
     }
     this.#sendPreviews();
+    this.#syncCursorFeed();
   }
 
-  reportLayout(layout: MiniContentLayout | null, dockWidth = this.#dockWidth): void {
+  setBase(base: MiniBase): void {
+    this.#base = base;
+    this.#sendBase();
+    this.#syncCursorFeed();
+  }
+
+  #sendBase(): void {
+    if (this.#rendererReady) safeSendToWindow(this.#window, MINI_BASE_CHANNEL, [this.#base]);
+  }
+
+  #stopCursorFeed(): void {
+    if (this.#cursorTimer !== null) clearInterval(this.#cursorTimer);
+    this.#cursorTimer = null;
+  }
+
+  #syncCursorFeed(): void {
+    const window = this.#window;
+    if (
+      !window ||
+      window.isDestroyed() ||
+      !window.isVisible() ||
+      !this.#rendererReady ||
+      this.#state.event.kind === "hidden" ||
+      this.#base.look !== "pet"
+    ) {
+      this.#stopCursorFeed();
+      return;
+    }
+    if (this.#cursorTimer !== null) return;
+    let previous = screen.getCursorScreenPoint();
+    this.#cursorTimer = setInterval(() => {
+      if (window.isDestroyed() || !window.isVisible()) {
+        this.#stopCursorFeed();
+        return;
+      }
+      const current = screen.getCursorScreenPoint();
+      if (current.x === previous.x && current.y === previous.y) return;
+      previous = current;
+      const cursor = miniRelativeDock(current, window.getContentBounds());
+      safeSendToWindow(window, MINI_CURSOR_CHANNEL, [cursor]);
+    }, cursorFrameMs);
+  }
+
+  reportLayout(layout: MiniContentLayout | null, baseSize = this.#baseSize): void {
     const window = this.#window;
     if (layout && window && !window.isDestroyed()) {
       const { width, height } = window.getContentBounds();
@@ -206,11 +264,9 @@ export class MiniWindowController {
         return;
     }
     this.#contentLayout = layout;
-    if (dockWidth !== this.#dockWidth) {
-      this.#dockWidth = dockWidth;
-      if (window?.isVisible() && this.#screenDock) {
-        this.#moveDock(window, this.#display(), this.#screenDock);
-      }
+    if (baseSize.width !== this.#baseSize.width || baseSize.height !== this.#baseSize.height) {
+      this.#baseSize = baseSize;
+      this.#reposition();
     }
     this.#syncPreviewHost();
   }
@@ -378,13 +434,7 @@ export class MiniWindowController {
   #restoredDock({ id, workArea }: Display): MiniPoint {
     const { lastDisplayId, docks } = this.#lastPlacement;
     const saved = docks[id] ?? (lastDisplayId === null ? undefined : docks[lastDisplayId]);
-    return saved
-      ? clampMiniDock(
-          workArea,
-          { x: workArea.x + saved.x, y: workArea.y + saved.y },
-          this.#dockWidth,
-        )
-      : miniDockAtAnchor(workArea, this.#dockWidth);
+    return restoreMiniDock(workArea, saved, this.#baseSize);
   }
 
   #place(window: BrowserWindow): void {
@@ -415,7 +465,7 @@ export class MiniWindowController {
 
   #moveDock(window: BrowserWindow, display: Display, dock: MiniPoint): void {
     const previous = this.#state.event;
-    this.#position(window, display, clampMiniDock(display.workArea, dock, this.#dockWidth));
+    this.#position(window, display, clampMiniDock(display.workArea, dock, this.#baseSize));
     if (this.#state.event !== previous) this.#sendPresentation();
     this.#syncPreviewHost();
   }
@@ -463,7 +513,7 @@ export class MiniWindowController {
     this.#moveDock(
       window,
       display,
-      snap ? snapMiniDock(display.workArea, dock, this.#dockWidth) : dock,
+      snap ? snapMiniDock(display.workArea, dock, this.#baseSize) : dock,
     );
   }
 
@@ -476,7 +526,13 @@ export class MiniWindowController {
     this.#cancelDrag();
     if (!this.#screenDock) return;
     const { id, workArea } = this.#display();
-    const dock = miniRelativeDock(this.#screenDock, workArea);
+    const dock = {
+      ...miniRelativeDock(this.#screenDock, workArea),
+      basis: {
+        workArea: { width: workArea.width, height: workArea.height },
+        base: this.#baseSize,
+      },
+    };
     this.#lastPlacement = {
       lastDisplayId: id,
       docks: { ...this.#lastPlacement.docks, [id]: dock },
@@ -519,6 +575,7 @@ export class MiniWindowController {
     const { kind } = this.#state.event;
     if (kind === "hidden") {
       this.#cancelDrag();
+      this.#stopCursorFeed();
       this.#orderOut(window);
     } else {
       if (!this.#rendererReady) return;
@@ -552,12 +609,14 @@ export class MiniWindowController {
     }
     this.#sendPresentation();
     this.#syncPreviewHost();
+    this.#syncCursorFeed();
   }
 
   dispose(): void {
     this.#disposed = true;
     if (this.#recreate) clearTimeout(this.#recreate);
     this.#cancelDrag();
+    this.#stopCursorFeed();
     screen.off("display-added", this.#reposition);
     screen.off("display-removed", this.#reposition);
     screen.off("display-metrics-changed", this.#reposition);

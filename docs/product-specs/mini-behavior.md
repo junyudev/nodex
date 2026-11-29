@@ -32,6 +32,35 @@ you, a Turn that is your move, and what each action does read exactly as they do
 - Mini follows the app's appearance, light or dark. Its surfaces are opaque, with a hairline and
   a shadow, so they read over any app.
 
+## Pet
+
+- **Look.** Settings → General → **Look** under Mini chooses what stands at Mini's base: the
+  dock, or a Pet. A Pet is a character that shows how your chats stand by how it behaves.
+  Nodex ships none. Settings lists Pets to download, each with a still, its size and a credit
+  line naming who made the character, where it comes from and the terms it is shared under;
+  **Install from a file…** takes a `.nodexpet` file. A Pet can be used, replaced by a newer
+  version from the list, or removed. Removing the Pet in use shows the dock until another is
+  chosen; choosing **Pet** with none installed also shows the dock.
+- **Standing in for the dock.** The Pet stands where the dock sits, in a footprint Main keeps
+  inside the work area as it does the dock, and cards, the composer and docked previews grow
+  from it exactly as they do from the dock. Clicking her shows or hides the cards, as the Nodex
+  mark does, and with the cards hidden she carries the number of things waiting on you. Hovering
+  her brings `New chat` and `Dictate` to her side. Dragging her moves Mini, with Option to snap,
+  and she dangles from the pointer while carried.
+- **How she behaves.** Quiet, she breathes, blinks and follows the pointer anywhere on screen
+  with her eyes and head. While work is under way she is busy; when something needs you she
+  looks at you expectantly; when something failed she is upset. A chat finishing earns a small
+  celebration, once. She never loops a performance to get attention, never speaks for a chat,
+  and falls asleep when nothing has happened for a while; moving the pointer near her wakes her.
+  Stroking her head, a double click and her tail have their own small reactions.
+- **Cost.** She draws at full rate only while something is happening and a fraction of it at
+  rest, and the drawing engine loads only for people who chose a Pet. If a Pet cannot be drawn,
+  its name stands in its place.
+- **Pet files.** A Pet is data, never code: one file holding its drawn layers as images and the
+  measurements Nodex's built-in puppet reads. Nodex validates every file before installing or
+  drawing it, and downloads are checked against the catalog's SHA-256 before anything is
+  written. Installed Pets live in the Profile's `mini-pets` folder.
+
 ## Cards
 
 - A card names its chat or Page, its Project, and one line: the question or approval it waits on;

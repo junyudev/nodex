@@ -1,4 +1,5 @@
 import type { MobileEventData } from "@nodex/mobile-protocol";
+import type { MiniBaseSize, MiniLook } from "./mini-pet";
 
 /**
  * Mini is Nodex's one presence over other apps: a dock that shows what your chats are doing,
@@ -27,6 +28,11 @@ export const MINI_DOCK_HEIGHT = 40;
 /** Width of the pill with its optional dictation button, in DIP. */
 export const miniDockWidth = (canDictate: boolean): number => (canDictate ? 115 : 81);
 
+export const miniDockSize = (canDictate: boolean): MiniBaseSize => ({
+  width: miniDockWidth(canDictate),
+  height: MINI_DOCK_HEIGHT,
+});
+
 export interface MiniPoint {
   readonly x: number;
   readonly y: number;
@@ -39,9 +45,9 @@ export interface MiniRect extends MiniPoint {
 
 /** What Mini draws, in its window's coordinates, so previews can dock beside it. */
 export interface MiniContentLayout {
-  /** Everything Mini draws now: its dock or composer, its cards, a passing notice. */
+  /** Everything Mini draws now: its base or composer, its cards, a passing notice. */
   readonly content: MiniRect;
-  /** The dock, or the composer while it is open: the edge docked previews line up with. */
+  /** The dock, Pet, or open composer that docked previews line up with. */
   readonly base: MiniRect;
 }
 
@@ -61,7 +67,7 @@ export interface MiniPreviews {
 export const NO_MINI_PREVIEWS: MiniPreviews = { chats: {}, docked: false };
 
 /**
- * The region of the display containing Mini's dock. Cards grow away from the nearer
+ * The region of the display containing Mini's base. Cards grow away from the nearer
  * vertical edge, and the region also determines which side hosts live previews.
  */
 export interface MiniAnchor {
@@ -84,9 +90,16 @@ export type MiniResting = (typeof MINI_RESTING_MODES)[number];
 export interface MiniSettings {
   readonly shown: boolean;
   readonly resting: MiniResting;
+  readonly look: MiniLook;
+  readonly petId: string | null;
 }
 
-export const DEFAULT_MINI_SETTINGS: MiniSettings = { shown: false, resting: "always" };
+export const DEFAULT_MINI_SETTINGS: MiniSettings = {
+  shown: false,
+  resting: "always",
+  look: "dock",
+  petId: null,
+};
 
 /**
  * When Mini is on screen without being asked for: `always`; `active` while any chat works or
@@ -96,8 +109,10 @@ export const MINI_VISIBILITIES = ["always", "active", "on-demand"] as const;
 
 export type MiniVisibility = (typeof MINI_VISIBILITIES)[number];
 
-export const miniVisibility = ({ shown, resting }: MiniSettings): MiniVisibility =>
-  shown ? resting : "on-demand";
+export const miniVisibility = ({
+  shown,
+  resting,
+}: Pick<MiniSettings, "shown" | "resting">): MiniVisibility => (shown ? resting : "on-demand");
 
 export type MiniHideReason =
   /** Escape, or the renderer released the keyboard with nothing to show. */
@@ -113,7 +128,7 @@ export type MiniHideReason =
 
 export interface MiniGeometry {
   readonly anchor: MiniAnchor;
-  /** The dock center in window coordinates. */
+  /** The base center in window coordinates. */
   readonly dock: MiniPoint;
 }
 
@@ -124,7 +139,7 @@ export type MiniPresentationEvent =
       readonly generation: number;
     } & MiniGeometry)
   | ({
-      /** On screen without the keyboard: the dock and its cards. */
+      /** On screen without the keyboard: the base and its cards. */
       readonly kind: "resting";
       readonly generation: number;
     } & MiniGeometry)
@@ -206,7 +221,7 @@ export type MiniCompanionResult =
 /** IPC channels the panel renderer invokes; only the Mini panel window may call them. */
 export interface MiniIpcApi {
   /** Where Mini's drawn content sits now; null while nothing is drawn. */
-  "mini:layout": { args: [layout: MiniContentLayout | null, dockWidth: number]; result: void };
+  "mini:layout": { args: [layout: MiniContentLayout | null, baseSize: MiniBaseSize]; result: void };
   /** Show or hide one chat's live preview, as its own preview controls would. */
   "mini:preview-visibility": {
     args: [sessionId: string, visibility: MiniPreviewVisibility];

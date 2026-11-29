@@ -2,9 +2,10 @@ import { describe, expect, test } from "vitest";
 import {
   DEFAULT_MINI_ANCHOR,
   EMPTY_MINI_COVERAGE,
-  miniDockWidth,
+  miniDockSize,
   MINI_VISIBILITIES,
 } from "../../shared/mini";
+import { MINI_PET_SIZE } from "../../shared/mini-pet";
 import {
   clampMiniDock,
   miniAnchorForDock,
@@ -13,6 +14,7 @@ import {
   miniRelativeDock,
   miniWindowBounds,
   snapMiniDock,
+  restoreMiniDock,
 } from "./mini-geometry";
 import {
   initialMiniPresentation,
@@ -188,10 +190,10 @@ describe("Mini presentation", () => {
 describe("Mini placement", () => {
   const workArea = { x: -1600, y: 32, width: 1600, height: 940 };
   const display = { workArea, bounds: { x: -1600, y: 0, width: 1600, height: 1000 } };
-  const dockWidth = miniDockWidth(true);
+  const dockSize = miniDockSize(true);
 
   test("starts at bottom center, with the dock 12 DIP above the work area's edge", () => {
-    const dock = miniDockAtAnchor(workArea, dockWidth);
+    const dock = miniDockAtAnchor(workArea, dockSize);
     expect(dock).toEqual({ x: -800, y: 940 });
     expect(miniWindowBounds(display, dock)).toEqual({ x: -1100, y: 32, width: 600, height: 940 });
   });
@@ -199,8 +201,8 @@ describe("Mini placement", () => {
   test("preserves a free position and flips growth direction without moving the window vertically", () => {
     const topDock = { x: -1228.5, y: 501 };
     const bottomDock = { ...topDock, y: 502 };
-    expect(clampMiniDock(workArea, topDock, dockWidth)).toEqual(topDock);
-    expect(clampMiniDock(workArea, bottomDock, dockWidth)).toEqual(bottomDock);
+    expect(clampMiniDock(workArea, topDock, dockSize)).toEqual(topDock);
+    expect(clampMiniDock(workArea, bottomDock, dockSize)).toEqual(bottomDock);
     expect(miniAnchorForDock(workArea, topDock)).toEqual({ vertical: "top", horizontal: "left" });
     expect(miniAnchorForDock(workArea, bottomDock)).toEqual({
       vertical: "bottom",
@@ -214,7 +216,7 @@ describe("Mini placement", () => {
 
   test("reclamps a saved point after the work area shrinks, keeping the window on its display", () => {
     const smaller = { x: 40, y: 28, width: 460, height: 680 };
-    const dock = clampMiniDock(smaller, { x: 500, y: 900 }, dockWidth);
+    const dock = clampMiniDock(smaller, { x: 500, y: 900 }, dockSize);
     expect(dock).toEqual({ x: 430.5, y: 676 });
     const bounds = miniWindowBounds(
       {
@@ -228,6 +230,20 @@ describe("Mini placement", () => {
     expect(miniRelativeDock(dock, smaller)).toEqual({ x: 390.5, y: 648 });
   });
 
+  test("keeps the same right and bottom margins when a Pet replaces a saved dock", () => {
+    const anchor = { horizontal: "right", vertical: "bottom" } as const;
+    const point = miniDockAtAnchor(workArea, dockSize, anchor);
+    const saved = {
+      ...miniRelativeDock(point, workArea),
+      basis: { workArea, base: dockSize },
+    };
+    const moved = { x: 200, y: 80, width: 1300, height: 830 };
+    const pet = restoreMiniDock(moved, saved, MINI_PET_SIZE);
+    expect(pet).toEqual({ x: 1422, y: 820 });
+    expect(snapMiniDock(moved, pet, MINI_PET_SIZE)).toEqual(pet);
+    expect(restoreMiniDock(workArea, saved, dockSize)).toEqual(point);
+  });
+
   test.each([
     [-1400, 300, -1530.5, 64],
     [-800, 300, -800, 64],
@@ -236,7 +252,7 @@ describe("Mini placement", () => {
     [-800, 700, -800, 940],
     [-300, 700, -69.5, 940],
   ])("snaps Option-drops in each of the six regions (%i, %i)", (x, y, snappedX, snappedY) => {
-    expect(snapMiniDock(workArea, { x, y }, dockWidth)).toEqual({ x: snappedX, y: snappedY });
+    expect(snapMiniDock(workArea, { x, y }, dockSize)).toEqual({ x: snappedX, y: snappedY });
   });
 });
 
@@ -264,6 +280,17 @@ describe("Mini preview placement", () => {
       anchors: [{ alignment, point: { x, y } }],
       animated: false,
     });
+  });
+
+  test("aligns previews with the bottom of a Pet-sized base", () => {
+    const pet = { x: 75, y: 500, ...MINI_PET_SIZE };
+    const layout = miniPreviewHostLayout(
+      { content, base: pet },
+      DEFAULT_MINI_ANCHOR,
+      undefined,
+      false,
+    );
+    expect(layout.anchors[0]?.point).toEqual({ x: 360, y: 656 });
   });
 
   test("only changes of stack alignment use the spring, respecting reduced motion", () => {
