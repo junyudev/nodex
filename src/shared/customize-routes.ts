@@ -94,7 +94,7 @@ export function buildPluginDetailPath(
   return withQuery(`${PLUGINS_ROOT_PATH}/${encodeURIComponent(target.pluginId)}`, searchParams);
 }
 
-/** Settings › Plugins, or one installed plugin's settings within it. */
+/** Settings › Mods, or one installed plugin's settings within it. */
 export const PLUGINS_SETTINGS_PATH = "/settings/plugins-settings";
 
 function readTarget(pathname: string, searchParams: URLSearchParams, prefix: string) {
@@ -128,7 +128,7 @@ function setTargetParams(searchParams: URLSearchParams, target: PluginRouteTarge
   searchParams.set("pluginName", target.pluginName);
 }
 
-/** An installed plugin's page in Settings › Plugins. */
+/** An installed plugin's page in Settings › Mods. */
 export function buildPluginSettingsPath(target: PluginRouteTarget): string {
   const searchParams = new URLSearchParams();
   setTargetParams(searchParams, target);
@@ -138,7 +138,7 @@ export function buildPluginSettingsPath(target: PluginRouteTarget): string {
   );
 }
 
-/** The plugin a Settings › Plugins path shows, or null for the plugin list. */
+/** The plugin a Settings › Mods path shows, or null for the plugin list. */
 export function resolvePluginSettingsTarget(path: string): PluginRouteTarget | null {
   const { pathname, searchParams } = splitPath(path);
   return readTarget(pathname, searchParams, `${PLUGINS_SETTINGS_PATH}/plugins/`);

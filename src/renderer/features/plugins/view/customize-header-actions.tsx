@@ -106,7 +106,7 @@ export function CustomizeHeaderActions({
   readonly context: PluginContext;
   readonly addActions: readonly CustomizeAddAction[];
   readonly trailingAction?: CustomizeAddAction;
-  /** Opens Settings › Plugins. */
+  /** Opens Settings › Mods. */
   readonly onManage: () => void;
 }) {
   const intl = useIntl();

@@ -163,7 +163,7 @@ export function resolveSettingsShellState(
     activeSectionId = "browser";
     browserAnchor = parseBrowserAnchor(path);
   } else if (requestedSlug?.startsWith("plugins-settings/")) {
-    // An installed plugin's settings and the Hooks tab belong to Settings › Plugins.
+    // An installed plugin's settings and the Hooks tab belong to Settings › Mods.
     activeSectionId = "plugins-settings";
   } else if (requestedSlug?.startsWith("browser/")) {
     const detail = parseBrowserDetail(requestedSlug.slice("browser/".length));

@@ -20,6 +20,13 @@ const context = {
   projectId: Schema.NullOr(Schema.NonEmptyString),
 };
 const ContextInput = Schema.Struct(context);
+const folderInput = Schema.Struct({
+  ...context,
+  folder: Schema.String.check(
+    Schema.makeFilter((path) => isAbsolute(path) && !path.includes("\0")),
+  ),
+});
+const updateInput = Schema.Struct({ ...context, pluginId: Schema.NonEmptyString });
 const localSelector = {
   ...context,
   marketplacePath: Schema.NonEmptyString,
@@ -70,6 +77,7 @@ export const pluginQuerySchemas = {
   "plugin-hooks": selector,
   list: Schema.Struct({ ...context, forceRefetch: Schema.optionalKey(Schema.Boolean) }),
   installed: ContextInput,
+  "develop-reviews": ContextInput,
   read: Schema.Union([
     Schema.Struct({ ...localSelector, forceRefreshApps: Schema.optionalKey(Schema.Boolean) }),
     Schema.Struct({ ...remoteSelector, forceRefreshApps: Schema.optionalKey(Schema.Boolean) }),
@@ -220,15 +228,22 @@ export const pluginCommandSchemas = {
   }),
   refresh: ContextInput,
   "folder-pick": ContextInput,
-  "folder-prepare": Schema.Struct({
+  "folder-prepare": folderInput,
+  "git-prepare": Schema.Struct({
     ...context,
-    folder: Schema.String.check(
-      Schema.makeFilter((path) => isAbsolute(path) && !path.includes("\0")),
-    ),
+    url: Schema.NonEmptyString,
+    ref: Schema.optionalKey(Schema.NonEmptyString),
+    subdirectory: Schema.optionalKey(Schema.NonEmptyString),
+  }),
+  "develop-answer": Schema.Struct({
+    ...context,
+    reviewId: Schema.String.check(Schema.isUUID()),
+    approved: Schema.Boolean,
   }),
   "folder-install": Schema.Struct({ ...context, stagingId: Schema.String.check(Schema.isUUID()) }),
   "folder-discard": Schema.Struct({ ...context, stagingId: Schema.String.check(Schema.isUUID()) }),
-  "folder-update": Schema.Struct({ ...context, pluginId: Schema.NonEmptyString }),
+  "folder-update": updateInput,
+  update: updateInput,
   "set-project-scope": Schema.Struct({
     ...context,
     pluginId: Schema.NonEmptyString,
@@ -257,7 +272,7 @@ export const live = Layer.effectDiscard(
         desktop.chooseFiles(owner, {
           title: getMainIntl().formatMessage({
             id: "main.filePicker.plugin.title",
-            defaultMessage: "Choose plugin folder",
+            defaultMessage: "Choose Mod folder",
           }),
           properties: ["openDirectory"],
         }),
@@ -274,14 +289,14 @@ export const live = Layer.effectDiscard(
           requireTrustedAppRendererSender(event, "Plugin management", config.rendererUrl);
         },
         catch: () =>
-          pluginError("policy_denied", "Plugin management requires a trusted Nodex window."),
+          pluginError("policy_denied", "Mod management requires a trusted Nodex window."),
       });
     const registerQuery = <K extends keyof PluginQueries>(name: K) =>
       ipc.handleQuery(`codex:plugins:${name}`, (event, raw) =>
         authorize(event).pipe(
           Effect.andThen(
             Schema.decodeUnknownEffect(pluginQuerySchemas[name])(raw).pipe(
-              Effect.mapError(() => pluginError("invalid_input", "Invalid plugin request.")),
+              Effect.mapError(() => pluginError("invalid_input", "Invalid Mod request.")),
             ),
           ),
           Effect.flatMap((input) => manager.query(name, input as PluginQueries[K]["input"])),
@@ -292,7 +307,7 @@ export const live = Layer.effectDiscard(
         authorize(event).pipe(
           Effect.andThen(
             Schema.decodeUnknownEffect(pluginCommandSchemas[name])(raw).pipe(
-              Effect.mapError(() => pluginError("invalid_input", "Invalid plugin request.")),
+              Effect.mapError(() => pluginError("invalid_input", "Invalid Mod request.")),
             ),
           ),
           Effect.flatMap((input) =>
