@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createAgentRuntimeFrameDecoder } from "./agent-runtime-framing";
+import { decodeAgentRuntimeTransportFrame } from "./AgentRuntimeProcess";
 
 const encode = (value: string) => new TextEncoder().encode(value);
 
@@ -19,6 +20,16 @@ describe("Agent Runtime frame decoding", () => {
     expect(() => decoder.finish()).not.toThrow();
   });
 
+  it("accepts a whole UTF-8 payload whose newline arrives separately", () => {
+    const wireBytes: number[] = [];
+    const decoder = createAgentRuntimeFrameDecoder(32, (_, bytes) => wireBytes.push(bytes));
+    const payload = encode('{"output":"界"}');
+    expect(decoder.push(payload)).toEqual([]);
+    expect(decoder.push(encode("\n"))).toEqual([{ output: "界" }]);
+    expect(wireBytes).toEqual([payload.byteLength + 1]);
+    expect(() => decoder.finish()).not.toThrow();
+  });
+
   it("rejects an over-budget frame before a producer supplies its newline", () => {
     const decoder = createAgentRuntimeFrameDecoder(12);
     decoder.push(encode('{"text":"'));
@@ -35,5 +46,24 @@ describe("Agent Runtime frame decoding", () => {
     const decoder = createAgentRuntimeFrameDecoder(10);
     expect(decoder.push(encode('{"id":1}\n{"id":2}\n'))).toEqual([{ id: 1 }, { id: 2 }]);
     expect(() => decoder.push(encode("invalid\n"))).toThrow();
+  });
+});
+
+describe("Agent Runtime transport frame admission", () => {
+  it("routes replies, notifications and startup failures by their wire shape", () => {
+    const notifications = [
+      { type: "event.error", subscriptionId: "obs", message: "reset" },
+      { type: "runtime-home-busy", pid: null, startedAt: null },
+    ];
+    for (const frame of notifications)
+      expect(decodeAgentRuntimeTransportFrame(frame)).toEqual({ success: true, data: frame });
+    const reply = { id: "reply", success: true, output: { count: 1 } };
+    expect(decodeAgentRuntimeTransportFrame(reply)).toEqual({ success: true, data: reply });
+    expect(decodeAgentRuntimeTransportFrame({ ...reply, type: "unknown-frame" }).success).toBe(
+      false,
+    );
+    expect(decodeAgentRuntimeTransportFrame({ ...notifications[0], message: 1 }).success).toBe(
+      false,
+    );
   });
 });

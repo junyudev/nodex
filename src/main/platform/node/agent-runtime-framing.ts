@@ -8,7 +8,7 @@ export function createAgentRuntimeFrameDecoder(
   maximumBytes: number,
   observeFrame?: (frame: unknown, wireBytes: number) => void,
 ) {
-  let segments: Uint8Array[] = [];
+  const segments: Uint8Array[] = [];
   let retainedBytes = 0;
 
   const append = (bytes: Uint8Array) => {
@@ -25,14 +25,20 @@ export function createAgentRuntimeFrameDecoder(
       let offset = 0;
       for (let index = 0; index < chunk.byteLength; index += 1) {
         if (chunk[index] !== 10) continue;
-        append(chunk.subarray(offset, index));
-        const bytes = new Uint8Array(retainedBytes);
-        let position = 0;
-        for (const segment of segments) {
-          bytes.set(segment, position);
-          position += segment.byteLength;
+        const last = chunk.subarray(offset, index);
+        if (retainedBytes + last.byteLength > maximumBytes)
+          throw new Error("Agent Runtime frame exceeds the transport budget");
+        let bytes = segments.length === 1 && last.byteLength === 0 ? segments[0]! : last;
+        if (segments.length > 0 && bytes === last) {
+          bytes = new Uint8Array(retainedBytes + last.byteLength);
+          let position = 0;
+          for (const segment of segments) {
+            bytes.set(segment, position);
+            position += segment.byteLength;
+          }
+          bytes.set(last, position);
         }
-        segments = [];
+        segments.length = 0;
         retainedBytes = 0;
         offset = index + 1;
         const line = decoder.decode(bytes).trim();

@@ -261,7 +261,9 @@ const nativeSourceSchema = z.object({
   providerThreadId: z.string(),
   nativeThreadId: z.string(),
 });
-const notificationSchema = z.discriminatedUnion("type", [
+const typedFrameSchema = z.discriminatedUnion("type", [
+  runtimeHomeBusyFrame,
+  startupFailureFrame,
   z.object({
     type: z.literal("host.cancel"),
     id: z.string().min(1),
@@ -324,6 +326,13 @@ const notificationSchema = z.discriminatedUnion("type", [
   hostRequestSchema,
 ]);
 
+/** Replies have no type field. Typed frames select their validator using the wire discriminator. */
+export function decodeAgentRuntimeTransportFrame(value: unknown) {
+  return typeof value === "object" && value !== null && "type" in value
+    ? typedFrameSchema.safeParse(value)
+    : replySchema.safeParse(value);
+}
+
 export class AgentRuntimeProcessError extends Schema.TaggedError<AgentRuntimeProcessError>()(
   "AgentRuntimeProcessError",
   {
@@ -349,6 +358,12 @@ export class AgentRuntimeProcessError extends Schema.TaggedError<AgentRuntimePro
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}
+
+const invalidTransportFrame = () =>
+  new AgentRuntimeProcessError({
+    reason: "protocol",
+    message: "Agent Runtime returned an invalid transport frame",
+  });
 
 export interface AgentRuntimeProcessOptions {
   readonly executable: string;
@@ -642,39 +657,37 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
   if (providerCatalogChanged) yield* runSideEffect(catalog, () => providerCatalogChanged);
 
   const accept = Effect.fn("AgentRuntimeProcess.accept")(function* (value: unknown) {
-    const reply = replySchema.safeParse(value);
-    if (reply.success) {
+    const decoded = decodeAgentRuntimeTransportFrame(value);
+    if (!decoded.success) return yield* invalidTransportFrame();
+    const frame = decoded.data;
+    if (!("type" in frame)) {
       const waiter = yield* Ref.get(state).pipe(
-        Effect.map((current) => current.pending.get(reply.data.id)),
+        Effect.map((current) => current.pending.get(frame.id)),
       );
       if (!waiter) return;
-      yield* release(reply.data.id);
+      yield* release(frame.id);
       yield* recheckLiveness;
-      if (reply.data.success) {
-        yield* Deferred.succeed(waiter.reply, reply.data.output);
+      if (frame.success) {
+        yield* Deferred.succeed(waiter.reply, frame.output);
         return;
       }
       yield* Deferred.fail(
         waiter.reply,
         new AgentRuntimeProcessError({
           reason: "rejected",
-          message: reply.data.error.message,
-          ...(reply.data.error.code === undefined ? {} : { code: reply.data.error.code }),
-          ...(reply.data.error.retryable === undefined
-            ? {}
-            : { retryable: reply.data.error.retryable }),
-          ...(reply.data.error.tag === undefined ? {} : { engineTag: reply.data.error.tag }),
-          ...(reply.data.error.reason === undefined
-            ? {}
-            : { engineReason: reply.data.error.reason }),
-          ...(reply.data.error.acp === undefined ? {} : { acp: reply.data.error.acp }),
+          message: frame.error.message,
+          ...(frame.error.code === undefined ? {} : { code: frame.error.code }),
+          ...(frame.error.retryable === undefined ? {} : { retryable: frame.error.retryable }),
+          ...(frame.error.tag === undefined ? {} : { engineTag: frame.error.tag }),
+          ...(frame.error.reason === undefined ? {} : { engineReason: frame.error.reason }),
+          ...(frame.error.acp === undefined ? {} : { acp: frame.error.acp }),
         }),
       );
       return;
     }
-    const busy = runtimeHomeBusyFrame.safeParse(value);
-    if (busy.success && !receivedReady) {
-      const { pid, startedAt } = busy.data;
+    if (frame.type === RUNTIME_HOME_BUSY) {
+      if (receivedReady) return yield* invalidTransportFrame();
+      const { pid, startedAt } = frame;
       const owner = [pid === null ? null : `pid ${pid}`, startedAt ? `started ${startedAt}` : null]
         .filter(Boolean)
         .join(", ");
@@ -687,26 +700,18 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
       );
       return;
     }
-    if (!receivedReady) {
-      const failure = startupFailureFrame.safeParse(value);
-      if (failure.success) {
-        yield* close(
-          new AgentRuntimeProcessError({
-            reason: "start",
-            code: failure.data.reason,
-            message: "Agent Runtime failed before readiness",
-          }),
-        );
-        return;
-      }
+    if (frame.type === "startup-failed") {
+      if (receivedReady) return yield* invalidTransportFrame();
+      yield* close(
+        new AgentRuntimeProcessError({
+          reason: "start",
+          code: frame.reason,
+          message: "Agent Runtime failed before readiness",
+        }),
+      );
+      return;
     }
-    const decoded = notificationSchema.safeParse(value);
-    if (!decoded.success)
-      return yield* new AgentRuntimeProcessError({
-        reason: "protocol",
-        message: "Agent Runtime returned an invalid transport frame",
-      });
-    const notification = decoded.data as AgentRuntimeNotification;
+    const notification = frame as AgentRuntimeNotification;
     if (notification.type === "ready") {
       receivedReady = true;
       yield* Deferred.succeed(ready, notification.identity);
