@@ -314,6 +314,7 @@ export const settle = Effect.fn("ImportedExecutionSettlement.settle")(function* 
           updatedAt: now,
         },
       }),
+    "json_set(payload_json, '$.updatedAt', updated_at)",
   );
 
   // These are canonical records, not event projections; no scheduler/preparation
