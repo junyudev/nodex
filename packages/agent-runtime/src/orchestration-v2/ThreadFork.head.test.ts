@@ -336,7 +336,7 @@ it.effect.each(providers)(
         type: "assistant_message" as const,
         messageId: MessageId.make("partial-message"),
         streaming: true,
-        text: `CAPTURED_PARTIAL ${"detailed context ".repeat(60)}`,
+        text: "CAPTURED_PARTIAL ",
         attachments: [],
       };
       yield* sink.write({
@@ -356,6 +356,26 @@ it.effect.each(providers)(
             runId,
             occurredAt: now,
             payload: partial,
+          },
+        ],
+      });
+      const suffix = "detailed context ".repeat(60);
+      const completePartial = partial.text + suffix;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("partial-before-append"),
+            type: "turn-item.text-appended",
+            threadId: source,
+            runId,
+            occurredAt: now,
+            payload: {
+              itemId: partial.id,
+              revision: 1,
+              offset: partial.text.length,
+              text: suffix,
+              updatedAt: now,
+            },
           },
         ],
       });
@@ -399,11 +419,17 @@ it.effect.each(providers)(
         events: [
           {
             id: EventId.make("partial-after"),
-            type: "turn-item.updated",
+            type: "turn-item.text-appended",
             threadId: source,
             runId,
             occurredAt: now,
-            payload: { ...partial, text: `${partial.text} LATE_PARENT_TEXT` },
+            payload: {
+              itemId: partial.id,
+              revision: 2,
+              offset: completePartial.length,
+              text: " LATE_PARENT_TEXT",
+              updatedAt: now,
+            },
           },
         ],
       });

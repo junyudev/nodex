@@ -171,3 +171,33 @@ it("holds a streamed section heading until its content has a boundary", () => {
     rest: "Next",
   });
 });
+
+it("continues a native suffix through a split list marker and clears the base after a rewrite", () => {
+  const filter = makeAssistantStreamingFilter("paragraph");
+  const offered = (text: string, offset: number, suffix: string) => ({
+    ...turnItem(text, true, "reasoning"),
+    textAppend: { offset, text: suffix },
+  });
+  const first = "1. First\n";
+  expect(filter.accept(offered(first, 0, first), 0)).toBeNull();
+  expect(filter.accept(offered(first + "2. ", first.length, "2. "), 1)).toBeNull();
+  expect(filter.accept(offered(first + "2. Next", first.length + 3, "Next"), 2)).toMatchObject({
+    turnItem: { text: first },
+  });
+  const second = first + "2. Next\n\n";
+  expect(filter.accept(offered(second, first.length + 7, "\n\n"), 500)).toMatchObject({
+    textAppend: { offset: first.length, text: "2. Next\n\n" },
+    turnItem: { text: second },
+  });
+  const rewritten = filter.accept(
+    turnItem("Rewritten and still incomplete", true, "reasoning"),
+    1_000,
+  );
+  expect(rewritten).toMatchObject({ turnItem: { text: "" } });
+  expect(rewritten).not.toHaveProperty("textAppend");
+  expect(
+    filter.accept(turnItem("Rewritten and still incomplete\n\n", true, "reasoning"), 1_500),
+  ).toMatchObject({
+    textAppend: { offset: 0, text: "Rewritten and still incomplete\n\n" },
+  });
+});

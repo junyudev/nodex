@@ -234,7 +234,7 @@ function scenarioCommands(scenario: OrchestratorV2Scenario): ReadonlyArray<Orche
 const findPendingRuntimeRequest = (projection: OrchestrationV2ThreadProjection) =>
   projection.runtimeRequests.find((request) => request.status === "pending");
 
-const hasActiveRun = (projection: OrchestrationV2ThreadProjection) =>
+const hasActiveRun = (projection: Pick<OrchestrationV2ThreadProjection, "runs">) =>
   projection.runs.some((run) =>
     ["preparing", "queued", "starting", "running", "waiting"].includes(run.status),
   );
@@ -355,7 +355,8 @@ export function runOrchestratorV2Scenario(
               Duration.toMillis(Duration.fromInputUnsafe(step.tick)),
           );
           for (let tick = 0; tick < ticks; tick += 1) {
-            if (!hasActiveRun(yield* orchestrator.getThreadProjection(step.threadId))) return;
+            if (!hasActiveRun(yield* orchestrator.getThreadRecords(step.threadId, ["runs"])))
+              return;
             yield* TestClock.adjust(step.tick);
             yield* yieldToRuntime;
           }

@@ -143,8 +143,10 @@ const suites: Readonly<Record<SuiteId, TestSuite>> = {
       "packages/agent-runtime/vendor/*/src/**/*.test.ts",
     ],
     exclude: [],
-    // Upstream-derived suites keep upstream's file layout and run on every change; see the package README.
-    nightly: [],
+    // Upstream-derived suites keep their source layout and stay in the default tier.
+    nightly: [
+      "packages/agent-runtime/src/orchestration-v2/testkit/StreamSteadyWork.nightly.integration.test.ts",
+    ],
     stress: [],
     // OpenCode 2 needs OPENCODE2_BIN; orchestrator probes also need explicit fixture/auth setup.
     live: [

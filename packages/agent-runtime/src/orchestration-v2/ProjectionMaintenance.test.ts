@@ -1,7 +1,14 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as FileSystem from "effect/FileSystem";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   EventId,
+  MessageId,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,
@@ -10,6 +17,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@nodex/runtime-contracts";
+import * as NodeSqliteClient from "@nodex/runtime-shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -20,7 +28,9 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
+import { makeObservedEventDelivery } from "../nodex/ObservedEvents.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { runMigrations } from "../persistence/Migrations.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
@@ -37,6 +47,12 @@ const layerTest = Layer.mergeAll(
   EventSink.layer.pipe(Layer.provide(stores)),
   ProjectionMaintenance.layer.pipe(Layer.provide(stores)),
 );
+
+const unmigratedDatabase = NodeSqliteClient.layer({ filename: ":memory:" });
+const unmigratedProjections = Layer.mergeAll(EventStore.layer, ProjectionStore.layer).pipe(
+  Layer.provideMerge(unmigratedDatabase),
+);
+const unmigratedStores = EventSink.layer.pipe(Layer.provideMerge(unmigratedProjections));
 
 const providerInstanceId = ProviderInstanceId.make("codex");
 
@@ -322,4 +338,246 @@ it.effect("makes a client whose cursor predates pruning reload instead of skippi
       .pipe(Stream.take(1), Stream.runCollect);
     assert.lengthOf(Array.from(captured), 1);
   }).pipe(Effect.provide(Layer.fresh(layerTest))),
+);
+
+it.effect("replays a live child's text, repairs a cold observer, and fences a pruned base", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const now = yield* DateTime.now;
+    const parentId = ThreadId.make("thread:live-text");
+    const threadId = ThreadId.make("thread:live-text:child");
+    const itemId = TurnItemId.make("item:live-text");
+    const child = {
+      ...makeThread(threadId, now),
+      lineage: {
+        rootThreadId: parentId,
+        parentThreadId: parentId,
+        relationshipToParent: "subagent" as const,
+      },
+    };
+    const [_, created] = yield* sink.write({
+      events: [threadCreated(makeThread(parentId, now), now), threadCreated(child, now)],
+    });
+    const item = {
+      id: itemId,
+      threadId,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 10,
+      status: "running",
+      title: null,
+      startedAt: now,
+      completedAt: null,
+      updatedAt: now,
+      type: "reasoning",
+      text: "One 🧠",
+      streaming: true,
+    } as const;
+    const full = (id: string, payload: OrchestrationV2TurnItem) =>
+      ({
+        id: EventId.make(id),
+        threadId,
+        occurredAt: now,
+        type: "turn-item.updated",
+        payload,
+      }) satisfies OrchestrationV2DomainEvent;
+    const append = (id: string, revision: number, offset: number, text: string) =>
+      ({
+        id: EventId.make(id),
+        threadId,
+        occurredAt: now,
+        type: "turn-item.text-appended",
+        payload: { itemId, revision, offset, text, updatedAt: now },
+      }) satisfies OrchestrationV2DomainEvent;
+    const [base] = yield* sink.write({ events: [full("text-base", item)] });
+    const left = makeObservedEventDelivery("left", "transcript", projections.getTurnItemAtSequence);
+    const right = makeObservedEventDelivery(
+      "right",
+      "transcript",
+      projections.getTurnItemAtSequence,
+    );
+    yield* left(base!);
+    yield* right(base!);
+    const [delta] = yield* sink.write({
+      events: [append("text-append", 1, item.text.length, ' \nTwo "quoted"')],
+    });
+    for (const observe of [left, right]) {
+      const sent = yield* observe(delta!);
+      assert.equal(sent?.type, "event.item-patch");
+      if (sent?.type !== "event.item-patch") return;
+      assert.deepEqual(sent.patch.append, {
+        field: "text",
+        offset: 6,
+        text: ' \nTwo "quoted"',
+      });
+    }
+    const active = yield* projections.getTurnItemAtSequence(threadId, itemId);
+    assert.deepInclude(active, { sequence: delta!.sequence });
+    assert.deepInclude(active?.item, { text: 'One 🧠 \nTwo "quoted"', streaming: true });
+    assert.isNull(yield* projections.getTurnItem({ threadId: parentId, itemId }));
+    const page = yield* projections.getTimelinePage(threadId, { limit: 1, view: "activity" });
+    assert.deepInclude(page.items[0]?.item, { text: 'One 🧠 \nTwo "quoted"' });
+
+    const [advanced] = yield* sink.write({
+      events: [append("text-advanced", 2, 'One 🧠 \nTwo "quoted"'.length, "\nThree")],
+    });
+    const cold = makeObservedEventDelivery("cold", "transcript", projections.getTurnItemAtSequence);
+    const repaired = yield* cold(delta!);
+    assert.equal(repaired?.type, "event");
+    if (repaired?.type !== "event") return;
+    assert.deepInclude(repaired.event.event.payload, { text: 'One 🧠 \nTwo "quoted"\nThree' });
+    assert.isNull(yield* cold(advanced!));
+
+    yield* maintenance.pruneEventStore();
+    yield* sink.write({ events: [full("text-rewrite", { ...item, text: "Rewritten" })] });
+    yield* TestClock.adjust("1 day");
+    yield* maintenance.pruneEventStore();
+    assert.isTrue(
+      Exit.isFailure(
+        yield* sink
+          .stream({ threadId, afterSequence: created!.sequence })
+          .pipe(Stream.take(1), Stream.runCollect, Effect.exit),
+      ),
+    );
+    assert.deepInclude(yield* projections.getTurnItem({ threadId, itemId }), { text: "Rewritten" });
+
+    // Replacing the base invalidates outstanding deltas even if their offsets could match.
+    const invalid = yield* sink
+      .write({ events: [append("text-stale", 3, 9, "ignored")] })
+      .pipe(Effect.exit);
+    assert.isTrue(Exit.isFailure(invalid));
+    yield* sink.write({ events: [full("text-truncate", { ...item, text: "Re" })] });
+    const head = yield* projections.getTurnItemTextHead(threadId, itemId);
+    assert.equal(head?.offset, 2);
+    yield* sink.write({ events: [append("text-new-suffix", head!.revision + 1, 2, "ply")] });
+    yield* sink.write({
+      events: [
+        full("text-promote", {
+          ...item,
+          type: "assistant_message",
+          messageId: MessageId.make("message:live-text"),
+          status: "completed",
+          streaming: false,
+          completedAt: now,
+          text: "Reply",
+        }),
+      ],
+    });
+    assert.isNull(yield* projections.getTurnItemTextHead(threadId, itemId));
+    assert.deepInclude(yield* projections.getTurnItem({ threadId, itemId }), {
+      type: "assistant_message",
+      text: "Reply",
+      streaming: false,
+    });
+    const sql = yield* SqlClient.SqlClient;
+    const chunks = yield* sql`SELECT revision FROM orchestration_v2_projection_turn_item_text_chunks
+      WHERE thread_id = ${threadId}`;
+    assert.isEmpty(chunks);
+  }).pipe(Effect.provide(Layer.fresh(layerTest))),
+);
+
+it.live("reopens the last committed streamed item after the writer is killed", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "runtime-stream-crash-" });
+    const dbPath = join(directory, "runtime.sqlite");
+    const sequence = yield* Effect.promise(async () => {
+      const fixture = fileURLToPath(
+        new URL("./testkit/StreamingTextCrashFixture.ts", import.meta.url),
+      );
+      const child = spawn(process.execPath, ["--import", "tsx", fixture, dbPath], {
+        stdio: ["ignore", "ignore", "inherit", "ipc"],
+      });
+      const exited = once(child, "exit");
+      try {
+        const result = await Promise.race([
+          once(child, "message").then(([message]) => message as { sequence: number }),
+          exited.then(([code, signal]) => {
+            throw new Error(`Stream writer exited before commit (${code}, ${signal}).`);
+          }),
+        ]);
+        child.kill("SIGKILL");
+        const [, signal] = await exited;
+        assert.equal(signal, "SIGKILL");
+        return result.sequence;
+      } finally {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      }
+    });
+    const database = SqlitePersistence.layerFromPath(dbPath);
+    const store = ProjectionStore.layer.pipe(Layer.provide(database));
+    const restored = yield* Effect.flatMap(ProjectionStore.ProjectionStoreV2, (projection) =>
+      projection.getTurnItemAtSequence(
+        ThreadId.make("thread:stream-crash"),
+        TurnItemId.make("item:stream-crash"),
+      ),
+    ).pipe(Effect.provide(store));
+    assert.equal(restored?.sequence, sequence);
+    assert.deepInclude(restored?.item, {
+      text: "Before crash 🧠\nLast committed paragraph.\n",
+      streaming: true,
+    });
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("uses the pre-upgrade text as the base for a later append", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const sink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    yield* runMigrations({ toMigrationInclusive: 104 });
+    const now = yield* DateTime.now;
+    const time = DateTime.formatIso(now);
+    const itemId = TurnItemId.make("item:upgrade-base");
+    const threadId = ThreadId.make("thread:upgrade-base");
+    const text = 'Before upgrade 🧠\n"And quoted."';
+    const prior = JSON.stringify({
+      id: itemId,
+      threadId,
+      type: "reasoning",
+      text,
+      streaming: true,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "running",
+      title: null,
+      startedAt: time,
+      completedAt: null,
+      updatedAt: time,
+    });
+    yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+      (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json)
+      VALUES (${itemId}, ${threadId}, 1, 'reasoning', 'running', ${time}, ${prior})`;
+    yield* runMigrations();
+    assert.deepEqual(yield* projections.getTurnItemTextHead(threadId, itemId), {
+      offset: text.length,
+      revision: 0,
+    });
+    const suffix = "\nAfter upgrade.";
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("upgraded-append"),
+          type: "turn-item.text-appended",
+          threadId,
+          occurredAt: now,
+          payload: { itemId, revision: 1, offset: text.length, text: suffix, updatedAt: now },
+        },
+      ],
+    });
+    assert.deepInclude(yield* projections.getTurnItem({ threadId, itemId }), {
+      text: text + suffix,
+    });
+  }).pipe(Effect.provide(Layer.fresh(unmigratedStores))),
 );
