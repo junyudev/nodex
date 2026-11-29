@@ -61,7 +61,6 @@ function frame({
         }}
         chrome={{
           bottomPanelGlobalHeaderControls: null,
-          setRightPanelComposerOverlayTarget: vi.fn(),
           resizeRightPanel: vi.fn(),
           resizeBottomPanel: vi.fn(),
         }}

@@ -1,3 +1,4 @@
+import { LruCache } from "@/lib/lru-cache";
 import { componentReadinessLabel } from "../app-components/provider-component-setup";
 import { CODEX_AGENT_BACKEND_BINDING } from "../../../shared/agent-backend";
 import { agentDefinition } from "../../../shared/agents/registry";
@@ -271,7 +272,10 @@ export function projectAgentRuntimeConnection(
   return view;
 }
 const emptyChildren = [] as const;
-const runtimePorts = new WeakMap<AgentRuntimeConversationOwner, Map<string, ConversationRuntime>>();
+const runtimePorts = new WeakMap<
+  AgentRuntimeConversationOwner,
+  LruCache<string, ConversationRuntime>
+>();
 
 /**
  * Which of a shared chat's Runs this reader may stop the work of, as Core answered for the Runs
@@ -290,7 +294,9 @@ export function createAgentRuntimeConversationRuntime(
   /** Absent for a chat on this computer, whose only Member stops all of its work. */
   stops?: AgentRuntimeRunStops,
 ): ConversationRuntime {
-  const ports = owner ? (runtimePorts.get(owner) ?? new Map<string, ConversationRuntime>()) : null;
+  const ports = owner
+    ? (runtimePorts.get(owner) ?? new LruCache<string, ConversationRuntime>(8))
+    : null;
   const portKey = JSON.stringify([kind, stops ? [stops.canManage, stops.runIds] : null]);
   const previous = ports?.get(portKey);
   if (previous) return previous;
@@ -1342,13 +1348,16 @@ export function useAgentRuntimeConversationAdapter(input: {
   const [createdTarget, setCreatedTarget] = useState<
     (AgentRuntimeSessionTarget & { threadId: string }) | null
   >(null);
-  const target = input.executionRef
-    ? { sessionId: input.sessionId, threadId: input.threadId ?? input.executionRef.threadId }
-    : createdTarget?.sessionId === input.sessionId
-      ? createdTarget
+  const pendingThreadId =
+    createdTarget?.sessionId === input.sessionId ? createdTarget.threadId : null;
+  const targetThreadId = input.executionRef
+    ? (input.threadId ?? input.executionRef.threadId)
+    : pendingThreadId;
+  const targetSessionId = targetThreadId === null ? null : input.sessionId;
+  const target =
+    targetSessionId !== null && targetThreadId !== null
+      ? { sessionId: targetSessionId, threadId: targetThreadId }
       : null;
-  const targetSessionId = target?.sessionId ?? null;
-  const targetThreadId = target?.threadId ?? null;
   const acquired = useMemo(
     () =>
       targetSessionId && targetThreadId
@@ -2571,10 +2580,7 @@ export function useAgentRuntimeConversationAdapter(input: {
       ? {
           admissionQueue: {
             runId: admissionRunId,
-            read: async () =>
-              (await agentRuntimeRuntime.control(target)).waitingAdmissions?.find(
-                (entry) => entry.runId === admissionRunId,
-              ) ?? null,
+            target: { sessionId: target.sessionId, threadId: target.threadId },
           },
         }
       : {}),

@@ -2,10 +2,8 @@ import { WorkbenchThreadAppMenu } from "./workbench-thread-app-menu";
 import type { PluginAppBinding } from "../../../shared/agent-plugins/app-entrypoints";
 import {
   type ComponentProps,
-  type Dispatch,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
-  type SetStateAction,
   useMemo,
 } from "react";
 import { type MotionValue } from "motion/react";
@@ -107,7 +105,6 @@ interface WorkbenchSessionSceneProps {
     readonly commandKeymapState: ComponentProps<typeof WorkbenchPanelHost>["commandKeymapState"];
     readonly rightPanelHeaderAfterList: ReactNode;
     readonly bottomPanelGlobalHeaderControls: ReactNode;
-    readonly setRightPanelComposerOverlayTarget: Dispatch<SetStateAction<HTMLElement | null>>;
     readonly resizeRightPanel: (event: ReactPointerEvent<HTMLDivElement>) => void;
     readonly resizeBottomPanel: (event: ReactPointerEvent<HTMLDivElement>) => void;
   };

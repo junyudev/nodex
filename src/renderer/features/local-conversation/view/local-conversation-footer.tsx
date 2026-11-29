@@ -1,3 +1,4 @@
+import { useRightPanelOverlayTarget } from "@/features/floating-composer/right-panel-overlay-host";
 import { useIntl } from "@/lib/i18n";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import {
@@ -47,7 +48,8 @@ interface LocalConversationFooterProps {
   variant?: "thread" | "newThreadHome";
   rightPanelComposerOverlay?: {
     enabled: boolean;
-    target: HTMLElement | null;
+    target?: HTMLElement | null;
+    portalOnly?: boolean;
     placement?: FloatingComposerPlacement;
     leadingContent?: ReactNode;
     /** The chat shown when the floating composer expands; without one it stays compact. */
@@ -98,7 +100,11 @@ function LocalConversationFooterComponent({
   // The owner whose floating composer shows its conversation; any other owner starts compact.
   // Held here so switching between floating and docked presentations keeps it.
   const [expandedOwnerKey, setExpandedOwnerKey] = useState<string | null>(null);
-  const floating = rightPanelComposerOverlay?.enabled === true;
+  const sceneTarget = useRightPanelOverlayTarget(rightPanelComposerOverlay?.enabled === true);
+  const target = rightPanelComposerOverlay?.target ?? sceneTarget;
+  const floating =
+    rightPanelComposerOverlay?.enabled === true &&
+    (target !== null || rightPanelComposerOverlay.portalOnly === true);
   const owner = props.model.composerScopeIdentity ?? props.model.threadId;
   const previousPresentationRef = useRef({ floating, owner });
   const transferRef = useRef<ComposerFocusTransfer | null>(null);
@@ -122,6 +128,7 @@ function LocalConversationFooterComponent({
       <FloatingLocalConversationFooter
         {...props}
         overlay={rightPanelComposerOverlay}
+        target={target}
         captureUnmountedPromptFocus={captureUnmountedPromptFocus}
         expandedOwnerKey={expandedOwnerKey}
         onExpandedOwnerKeyChange={setExpandedOwnerKey}
@@ -152,11 +159,13 @@ function FloatingLocalConversationFooter({
   normalizedPreview = null,
   onMarkConversationRead,
   overlay,
+  target,
   captureUnmountedPromptFocus,
   expandedOwnerKey,
   onExpandedOwnerKeyChange,
 }: LocalConversationFooterBranchProps & {
   overlay: NonNullable<LocalConversationFooterProps["rightPanelComposerOverlay"]>;
+  target: HTMLElement | null;
   expandedOwnerKey: string | null;
   onExpandedOwnerKeyChange: (ownerKey: string | null) => void;
 }) {
@@ -228,7 +237,7 @@ function FloatingLocalConversationFooter({
   ]);
   return (
     <FloatingComposer
-      target={overlay.target}
+      target={target}
       {...overlay.placement}
       attention={model.isThreadRunning ? "activity" : "none"}
       transcript={hasTranscript ? overlay.transcript : null}

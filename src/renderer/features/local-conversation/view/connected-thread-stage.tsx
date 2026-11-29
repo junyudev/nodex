@@ -222,7 +222,6 @@ interface ConnectedThreadStageProps extends ConnectedThreadStageInput {
   backgroundAgentDetail?: boolean;
   backgroundAgentCanInteract?: boolean;
   rightPanelComposerOverlayEnabled?: boolean;
-  rightPanelComposerOverlayTarget?: HTMLElement | null;
   rightPanelComposerOverlayPlacement?: FloatingComposerPlacement;
   turnDiffHoverPreviewDisabled?: boolean;
   summaryPanelMounted?: boolean;
@@ -690,7 +689,7 @@ export function ConnectedThreadStageFooter({
   composerScopeIdentity,
   variant = "thread",
   rightPanelComposerOverlayEnabled = false,
-  rightPanelComposerOverlayTarget = null,
+  composerDock = false,
   rightPanelComposerOverlayPlacement,
   rightPanelComposerLeadingContent,
   floatingTranscript,
@@ -705,7 +704,7 @@ export function ConnectedThreadStageFooter({
   forkDestinations?: readonly SessionForkDestination[];
   variant?: "thread" | "newThreadHome";
   rightPanelComposerOverlayEnabled?: boolean;
-  rightPanelComposerOverlayTarget?: HTMLElement | null;
+  composerDock?: boolean;
   rightPanelComposerOverlayPlacement?: FloatingComposerPlacement;
   rightPanelComposerLeadingContent?: ReactNode;
   /** The chat an expanded floating composer shows, once it exists or is being started. */
@@ -1240,7 +1239,7 @@ export function ConnectedThreadStageFooter({
         variant={variant}
         rightPanelComposerOverlay={{
           enabled: rightPanelComposerOverlayEnabled,
-          target: rightPanelComposerOverlayTarget,
+          portalOnly: composerDock,
           placement: rightPanelComposerOverlayPlacement,
           leadingContent: rightPanelComposerLeadingContent,
           transcript: floatingTranscript,
@@ -1255,7 +1254,6 @@ export interface ConnectedThreadComposerDockProps extends ConnectedThreadStageIn
   readonly composerScopeIdentity?: string | null;
   readonly routeActive: boolean;
   readonly visible: boolean;
-  readonly overlayTarget: HTMLElement | null;
   readonly overlayPlacement?: FloatingComposerPlacement;
   readonly leadingContent: ReactNode;
 }
@@ -1269,7 +1267,6 @@ export function ConnectedThreadComposerDock({
   composerScopeIdentity = null,
   routeActive,
   visible,
-  overlayTarget,
   overlayPlacement,
   leadingContent,
   ...input
@@ -1381,7 +1378,7 @@ export function ConnectedThreadComposerDock({
         actions={actions}
         composerScopeIdentity={composerScopeIdentity}
         rightPanelComposerOverlayEnabled
-        rightPanelComposerOverlayTarget={overlayTarget}
+        composerDock
         rightPanelComposerOverlayPlacement={overlayPlacement}
         rightPanelComposerLeadingContent={leadingContent}
         floatingTranscript={
@@ -1433,7 +1430,6 @@ function ConnectedThreadStageContent({
   executionAvailable: executionOwnerAvailable = true,
   decisionRecord = false,
   rightPanelComposerOverlayEnabled = false,
-  rightPanelComposerOverlayTarget = null,
   rightPanelComposerOverlayPlacement,
   turnDiffHoverPreviewDisabled = false,
   summaryPanelMounted = false,
@@ -1836,7 +1832,6 @@ function ConnectedThreadStageContent({
               composerScopeIdentity={composerScopeIdentity}
               variant="newThreadHome"
               rightPanelComposerOverlayEnabled={false}
-              rightPanelComposerOverlayTarget={null}
               worktreeSendGate={worktreeSendGate}
             />
           }
@@ -1915,7 +1910,6 @@ function ConnectedThreadStageContent({
                   composerScopeIdentity={composerScopeIdentity}
                   forkDestinations={forkDestinations}
                   rightPanelComposerOverlayEnabled={rightPanelComposerOverlayEnabled && !isSideChat}
-                  rightPanelComposerOverlayTarget={rightPanelComposerOverlayTarget}
                   rightPanelComposerOverlayPlacement={rightPanelComposerOverlayPlacement}
                   floatingTranscript={
                     activeThreadId !== null || hasLaunch ? (

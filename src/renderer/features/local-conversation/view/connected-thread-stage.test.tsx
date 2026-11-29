@@ -40,6 +40,7 @@ import type { FloatingComposerPlacement } from "@/features/floating-composer/flo
 import { outgoingMessageOwner } from "../../conversation-launch/outgoing-message-owner";
 // Load the fixed stage graph during collection, before any test owns an async act scope.
 import { ConnectedThreadStage } from "./connected-thread-stage";
+import { QueuedRunStatus } from "./queued-run-label";
 
 let invokeCalls: Array<{
   channel: string;
@@ -554,7 +555,6 @@ async function renderStage(
     decisionRecord?: boolean;
     routeActive?: boolean;
     rightPanelComposerOverlayEnabled?: boolean;
-    rightPanelComposerOverlayTarget?: HTMLElement;
     rightPanelComposerOverlayPlacement?: FloatingComposerPlacement;
     threadBodyVisible?: boolean;
     runtime?: ConversationRuntime;
@@ -603,7 +603,6 @@ async function renderStage(
                 decisionRecord={options.decisionRecord}
                 routeActive={options.routeActive}
                 rightPanelComposerOverlayEnabled={options.rightPanelComposerOverlayEnabled}
-                rightPanelComposerOverlayTarget={options.rightPanelComposerOverlayTarget}
                 rightPanelComposerOverlayPlacement={options.rightPanelComposerOverlayPlacement}
                 threadBodyVisible={options.threadBodyVisible}
                 provider={options.provider}
@@ -1321,3 +1320,45 @@ describe("ConnectedThreadStage new-chat home", () => {
 vi.mock("@/components/ui/toast", () => ({
   toast: { danger: vi.fn(), success: vi.fn(), info: vi.fn(), warning: vi.fn() },
 }));
+
+test("shares admission polling and releases the result once its last label leaves", async () => {
+  vi.useFakeTimers();
+  const client = createTestQueryClient();
+  const previousApi = window.api;
+  const target = { sessionId: "queued-session", threadId: "queued-thread" };
+  const queue = { target, runId: "waiting-run" };
+  let waiting = true;
+  const check = vi.fn(() => ({
+    waitingAdmissions: waiting
+      ? [{ runId: queue.runId, position: 2, waitingSince: "2026-11-28T00:00:00Z" }]
+      : [],
+  }));
+  installWindowApi({
+    ...previousApi,
+    invoke: async (channel: string, ...args: unknown[]) => {
+      if (channel === "agent-runtime:session:control") return check();
+      return await previousApi?.invoke(channel, ...args);
+    },
+  });
+  const view = render(
+    <TestQueryProvider client={client}>
+      <QueuedRunStatus queue={queue} />
+      <QueuedRunStatus queue={queue} />
+    </TestQueryProvider>,
+  );
+  try {
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(view.getAllByRole("status", { name: "" })).toHaveLength(2);
+    expect(check).toHaveBeenCalledTimes(1);
+    waiting = false;
+    await act(async () => vi.advanceTimersByTimeAsync(1_001));
+    expect(view.queryAllByRole("status")).toHaveLength(0);
+    view.unmount();
+    await act(async () => vi.advanceTimersByTimeAsync(5_000));
+    expect(client.getQueryCache().getAll()).toHaveLength(0);
+  } finally {
+    view.unmount();
+    client.clear();
+    vi.useRealTimers();
+  }
+});

@@ -1,3 +1,4 @@
+import { createRightPanelOverlayHost } from "@/features/floating-composer/right-panel-overlay-host";
 import { GitHubSettingsNavigationProvider } from "@/lib/github-settings-navigation";
 import { WorkbenchGitHubThreadSurface } from "./workbench-github-thread-tab";
 import { presentSessionTitle } from "@/lib/session-title-presentation";
@@ -1228,10 +1229,7 @@ export function WorkbenchRuntime({
   const [threadScopeIdentityRegistry] = useState(createThreadScopeIdentityRegistry);
   const [projectAgentDockMaterializer] = useState(createProjectAgentDockMaterializer);
   const [projectAgentDockQuery, setProjectAgentDockQuery] = useState("");
-  const [rightPanelComposerOverlayTarget, setRightPanelComposerOverlayTarget] =
-    useState<HTMLElement | null>(null);
-  const [projectAgentDockGroupTarget, setProjectAgentDockGroupTarget] =
-    useState<HTMLDivElement | null>(null);
+  const [projectAgentDockGroupHost] = useState(createRightPanelOverlayHost);
   const terminalSessionVersion = useTerminalSessionStoreVersion();
   const {
     threadSummaryPanelPinnedOpen,
@@ -1945,7 +1943,6 @@ export function WorkbenchRuntime({
     activeSession &&
     sidePanelOpen &&
     rightPanelFullWidth &&
-    rightPanelComposerOverlayTarget &&
     (activeImageEditorOwnsRootComposer || hasSessionConversation(activeSession)) &&
     isRootThreadRightPanelComposerOverlayEligibleTab(rightActiveRenderableTab),
   );
@@ -6055,9 +6052,6 @@ export function WorkbenchRuntime({
         presentedProjectScene.primary?.kind === "inbox" ? presentedProjectScene.primary.id : null,
       )
     : "stack";
-  const projectAgentDockTarget =
-    (projectAgentDockAnchor === "active-group" ? projectAgentDockGroupTarget : null) ??
-    rightPanelComposerOverlayTarget;
   const projectScenePanels =
     projectScenePresentation && activeProject && panelController.sceneDurable
       ? buildWorkbenchScenePanels({
@@ -6098,7 +6092,9 @@ export function WorkbenchRuntime({
           rightPanelHeaderStartInsetWidth,
           bottomPanelGlobalHeaderInsetWidth,
           rightPanelActiveLeafRef:
-            projectAgentDockAnchor === "active-group" ? setProjectAgentDockGroupTarget : undefined,
+            projectAgentDockAnchor === "active-group"
+              ? projectAgentDockGroupHost.attach
+              : undefined,
           renderSurface: renderProjectSceneSurface,
           onFocusGroup: (panelId, leafId) => {
             panelCommands.rememberFocusedPanelGroup(panelId, leafId);
@@ -6314,7 +6310,6 @@ export function WorkbenchRuntime({
             projects={projects}
             composerDock={{
               visible: activeProjectScene.composerOverlay.visible,
-              target: projectAgentDockTarget,
               placement: projectAgentDockPlacement,
               leadingContent: projectAgentDockLeadingContent,
             }}
@@ -6355,7 +6350,6 @@ export function WorkbenchRuntime({
         </WorkbenchSessionScopePath>
       ) : (
         <ProjectAgentDockUnavailableOverlay
-          target={projectAgentDockTarget}
           placement={projectAgentDockPlacement}
           leadingContent={projectAgentDockLeadingContent}
           message={
@@ -6374,39 +6368,39 @@ export function WorkbenchRuntime({
     ) : null;
   const projectSceneRoute =
     selectedProjectSceneId && projectSceneKey && activeProjectScene && activeProject ? (
-      <>
-        <WorkbenchSceneFrame
-          ownerKey={projectSceneKey}
-          primary={null}
-          primaryTestId="project-scene-surface"
-          primaryHidden
-          rightPanelTestId="project-right-panel"
-          bottomPanelTestId="project-bottom-panel"
-          layout={{
-            appShellMainContentLayout: "default",
-            rightPanelTargetWidth,
-            bottomPanelHeight,
-            rightPanel: {
-              ...rightPanelMotion,
-              open: sidePanelOpen,
-              fullWidth: rightPanelFullWidth,
-              content: projectScenePanels?.right ?? null,
-            },
-            bottomPanel: {
-              ...bottomPanelMotion,
-              open: bottomPanelOpen,
-              content: projectScenePanels?.bottom ?? null,
-            },
-          }}
-          chrome={{
-            bottomPanelGlobalHeaderControls,
-            setRightPanelComposerOverlayTarget,
-            resizeRightPanel,
-            resizeBottomPanel,
-          }}
-        />
-        {projectAgentDock}
-      </>
+      <WorkbenchSceneFrame
+        ownerKey={projectSceneKey}
+        overlay={projectAgentDock}
+        preferredOverlayHost={
+          projectAgentDockAnchor === "active-group" ? projectAgentDockGroupHost : undefined
+        }
+        primary={null}
+        primaryTestId="project-scene-surface"
+        primaryHidden
+        rightPanelTestId="project-right-panel"
+        bottomPanelTestId="project-bottom-panel"
+        layout={{
+          appShellMainContentLayout: "default",
+          rightPanelTargetWidth,
+          bottomPanelHeight,
+          rightPanel: {
+            ...rightPanelMotion,
+            open: sidePanelOpen,
+            fullWidth: rightPanelFullWidth,
+            content: projectScenePanels?.right ?? null,
+          },
+          bottomPanel: {
+            ...bottomPanelMotion,
+            open: bottomPanelOpen,
+            content: projectScenePanels?.bottom ?? null,
+          },
+        }}
+        chrome={{
+          bottomPanelGlobalHeaderControls,
+          resizeRightPanel,
+          resizeBottomPanel,
+        }}
+      />
     ) : null;
   const librarySceneRoute =
     librarySceneKey && activeLibraryScene && libraryScenePresentation ? (
@@ -6446,7 +6440,6 @@ export function WorkbenchRuntime({
           }}
           chrome={{
             bottomPanelGlobalHeaderControls,
-            setRightPanelComposerOverlayTarget,
             resizeRightPanel,
             resizeBottomPanel,
           }}
@@ -6520,7 +6513,6 @@ export function WorkbenchRuntime({
           commandKeymapState,
           rightPanelHeaderAfterList,
           bottomPanelGlobalHeaderControls,
-          setRightPanelComposerOverlayTarget,
           resizeRightPanel,
           resizeBottomPanel,
         }}
@@ -6571,7 +6563,6 @@ export function WorkbenchRuntime({
           onOpenBackgroundTerminalOutput: openSummaryBackgroundTerminalOutput,
           onToggleSummaryComputerUsePip: threadSummary.onToggleSummaryComputerUsePip,
           rightPanelComposerOverlayEnabled,
-          rightPanelComposerOverlayTarget,
           rightPanelComposerOverlayPlacement,
           onOpenSideChat: activeSessionCanOpenSideChat
             ? (input) =>
