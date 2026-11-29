@@ -46,6 +46,7 @@ import { getScenario } from "./scenarios/registry";
 import { INBOX_TRIAGE_SCENARIO_ID } from "./scenarios/scenarios/inbox-triage";
 import { materializeDevelopmentSeed } from "./scenarios/harness/development-seed";
 import { RELEASE_CAPTURE_SCENARIO_ID } from "./scenarios/scenarios/nodex-coordination";
+import { CLAUDE_WORKFLOW_SCENARIO_ID } from "./scenarios/scenarios/agent-claude-workflow-run";
 import { CROSS_PROVIDER_SCENARIO_ID } from "./scenarios/scenarios/agent-cross-provider-delegation";
 import { assertSeededSourceFolder } from "./scenarios/seed/source-folder";
 import { isolatedElectronArguments } from "./isolated-run/electron-arguments";
@@ -343,7 +344,9 @@ export const createDevLaunchPlan = (input: {
   const scenarioId = input.arguments.seed ?? input.home.manifest.seed?.id;
   const usesSkillsSeed = scenarioId === SKILLS_PAGES_SCENARIO_ID;
   const usesScriptedRuntime =
-    scenarioId === CROSS_PROVIDER_SCENARIO_ID || scenarioId === RELEASE_CAPTURE_SCENARIO_ID;
+    scenarioId === CROSS_PROVIDER_SCENARIO_ID ||
+    scenarioId === CLAUDE_WORKFLOW_SCENARIO_ID ||
+    scenarioId === RELEASE_CAPTURE_SCENARIO_ID;
   const environment: NodeJS.ProcessEnv = {
     ...electronApplicationEnvironment(withoutAgentShell(input.environment)),
     ...developmentFeatureEnvironment(enabledFeatures),

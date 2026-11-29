@@ -87,7 +87,11 @@ const plan = () =>
     ? JSON.parse(fs.readFileSync(path.join(home, "plan.json"), "utf8"))
     : {};
 const passkeys = () => plan().scenario === "passkeys";
-if (kind === "claude" && passkeys() && argument("--output-format") === "json") {
+const workflow = () => plan().scenario === "workflow";
+const opusFixture = () => passkeys() || workflow();
+const docsWorkflow = path.basename(process.argv[1]) === "claude-docs";
+let workflowRun;
+if (kind === "claude" && opusFixture() && argument("--output-format") === "json") {
   // The title generator uses Claude's one-shot JSON contract, not stream-json.
   for await (const _chunk of process.stdin) {
     /* consume the utility prompt */
@@ -96,7 +100,11 @@ if (kind === "claude" && passkeys() && argument("--output-format") === "json") {
     { type: "system", subtype: "init", model: argument("--model") },
     {
       type: "result",
-      structured_output: { title: "Passkey sign-in", description: "Add passkey sign-in to Lumen." },
+      structured_output: workflow()
+        ? docsWorkflow
+          ? { title: "Docs refresh", description: "Refresh Lumen’s onboarding instructions." }
+          : { title: "Release readiness", description: "Audit Lumen’s release readiness." }
+        : { title: "Passkey sign-in", description: "Add passkey sign-in to Lumen." },
     },
   ]);
   process.exit(0);
@@ -116,7 +124,7 @@ if (
   );
   process.exit(0);
 }
-let model = argument("--model") ?? (passkeys() ? "claude-opus-5-5" : "claude-sonnet-5-5");
+let model = argument("--model") ?? (opusFixture() ? "claude-opus-5-5" : "claude-sonnet-5-5");
 const notify = (method, params) => emit({ method, params });
 const nativeThread = (id, cwd) => ({
   id,
@@ -386,12 +394,16 @@ async function say(text) {
 function claudeActivity(name, input, output) {
   const id = randomUUID();
   claudeAssistant([{ type: "tool_use", id, name, input }]);
+  claudeToolResult(id, output);
+}
+function claudeToolResult(id, output, structuredOutput) {
   emit({
     type: "user",
     session_id: nativeSessionId,
     uuid: randomUUID(),
     parent_tool_use_id: null,
     message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: output }] },
+    ...(structuredOutput === undefined ? {} : { tool_use_result: structuredOutput }),
   });
 }
 function codexActivity(native, item) {
@@ -900,7 +912,7 @@ function claudeResult(text, interrupted = false) {
     session_id: nativeSessionId,
     uuid: randomUUID(),
     is_error: false,
-    result: text ?? "Stopped",
+    result: text ?? (interrupted ? "Stopped" : ""),
     duration_ms: 20,
     duration_api_ms: 20,
     num_turns: 1,
@@ -1302,9 +1314,9 @@ async function handleClaude(message) {
             commands: [],
             models: [
               {
-                value: passkeys() ? "claude-opus-5-5" : "sonnet",
-                resolvedModel: passkeys() ? "claude-opus-5-5" : "claude-sonnet-5-5",
-                displayName: passkeys() ? "Claude Opus 5.5" : "Sonnet",
+                value: opusFixture() ? "claude-opus-5-5" : "sonnet",
+                resolvedModel: opusFixture() ? "claude-opus-5-5" : "claude-sonnet-5-5",
+                displayName: opusFixture() ? "Claude Opus 5.5" : "Sonnet",
                 description: "Native fixture",
                 supportsEffort: true,
                 supportedEffortLevels: ["medium", "high"],
@@ -1334,6 +1346,9 @@ async function handleClaude(message) {
       type: "control_response",
       response: { subtype: "success", request_id: message.request_id, response },
     });
+    if (request.subtype === "stop_task" && request.task_id === workflowRun?.taskId) {
+      workflowRun.stop();
+    }
     if (request.subtype === "interrupt") claudeResult(null, true);
     return;
   }
@@ -1366,6 +1381,30 @@ async function handleClaude(message) {
     output_style: "default",
     fast_mode_state: "off",
   });
+  if (workflow()) {
+    // The coordinator can continue after the lead's result and receive stop_task on the same stream.
+    if (workflowRun || argument("--resume") !== undefined) {
+      claudeResult("The workflow’s findings are in Subagents.");
+      return;
+    }
+    const { createWorkflowRun } = await import("./claude-workflow-peer.mjs");
+    workflowRun = createWorkflowRun({
+      home,
+      configDir: process.env.CLAUDE_CONFIG_DIR,
+      sessionId: nativeSessionId,
+      clock: plan().clock,
+      quick: docsWorkflow,
+      emit,
+      assistant: claudeAssistant,
+      toolResult: claudeToolResult,
+      record,
+    });
+    await say(workflowRun.introduction);
+    const playback = workflowRun.play();
+    claudeResult();
+    await playback;
+    return;
+  }
   if (prompt.startsWith("Hold child")) return;
   if (prompt.startsWith("Hold async")) {
     const timer = setInterval(() => {

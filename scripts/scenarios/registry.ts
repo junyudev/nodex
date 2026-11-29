@@ -4,6 +4,7 @@ import {
   structuralInteractionsScenario,
   structuralInteractionsPressureScenario,
 } from "./scenarios/structural-interactions";
+import { agentClaudeWorkflowRunScenario } from "./scenarios/agent-claude-workflow-run";
 import { agentCliWorkflowScenario } from "./scenarios/agent-cli-workflow";
 import { agentCrossProviderDelegationScenario } from "./scenarios/agent-cross-provider-delegation";
 import { landingSharedPagesScenario, landingShowcaseScenario } from "./scenarios/landing-showcase";
@@ -42,6 +43,7 @@ const scenarios = new Map<string, ScenarioDomainRecipe>([
   [structuralInteractionsPressureScenario.id, structuralInteractionsPressureScenario],
   [landingShowcaseScenario.id, landingShowcaseScenario],
   [landingSharedPagesScenario.id, landingSharedPagesScenario],
+  [agentClaudeWorkflowRunScenario.id, agentClaudeWorkflowRunScenario],
   [agentCliWorkflowScenario.id, agentCliWorkflowScenario],
   [agentCrossProviderDelegationScenario.id, agentCrossProviderDelegationScenario],
   [documentSyncRecoveryScenario.id, documentSyncRecoveryScenario],
