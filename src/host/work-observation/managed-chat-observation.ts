@@ -65,22 +65,20 @@ export function observeManagedChat(input: {
   const pendingRequestIds = available
     ? [...new Set(facts.pendingRequests.map((r) => r.id))].sort()
     : [];
-  const continuous =
-    !input.restartStallClock &&
-    !facts.interruptRequested &&
-    previous?.state === "working" &&
-    facts.state === "working" &&
-    previous.runId === facts.runId &&
-    previous.progressFingerprint === facts.progressFingerprint &&
-    previous.pendingRequestIds.length === 0 &&
-    pendingRequestIds.length === 0;
+  const working = facts.state === "working";
+  const sameRunState = previous?.state === facts.state && previous.runId === facts.runId;
+  const sameRequests =
+    previous?.pendingRequestIds.length === pendingRequestIds.length &&
+    previous.pendingRequestIds.every((id, index) => id === pendingRequestIds[index]);
+  // Reopening an observer can change Runtime bookkeeping even for settled Runs.
+  // Keep their final progress sample until there is another state, Run, or request.
   const sameProgress =
-    previous &&
-    !input.restartStallClock &&
-    previous.state === facts.state &&
-    previous.runId === facts.runId &&
-    previous.progressFingerprint === facts.progressFingerprint &&
-    JSON.stringify(previous.pendingRequestIds) === JSON.stringify(pendingRequestIds);
+    sameRunState &&
+    sameRequests &&
+    (!working ||
+      (!input.restartStallClock && previous.progressFingerprint === facts.progressFingerprint));
+  const continuous =
+    working && sameProgress && !facts.interruptRequested && pendingRequestIds.length === 0;
   if (!available && previous?.state === "idle" && previous.terminalStatus === "completed")
     return previous;
   if (!available && previous)
@@ -123,7 +121,7 @@ export function observeManagedChat(input: {
       facts.interruptRequested ??
       (previous?.runId === facts.runId && previous?.personStopped) ??
       false,
-    progressFingerprint: facts.progressFingerprint,
+    progressFingerprint: sameProgress ? previous.progressFingerprint : facts.progressFingerprint,
     progressSince: sameProgress ? previous.progressSince : now,
     terminalStatus: facts.terminalStatus,
     ...(facts.failureReason ? { failureReason: facts.failureReason } : {}),
