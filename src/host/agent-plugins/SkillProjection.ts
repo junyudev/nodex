@@ -11,13 +11,13 @@ import {
   SESSION_SKILLS_PLUGIN_NAME,
   type SessionPluginSkill,
 } from "../../shared/agent-plugins/session-plugins";
-import type { AgentPluginSkill } from "../../shared/agent-plugins/types";
+import type { AgentPluginSkill, AgentPluginLayout } from "../../shared/agent-plugins/types";
 import { asciiSlug } from "../../shared/ascii-name";
 import { readSkillHeader } from "../../shared/skill-document/frontmatter";
 import { pluginRevision, type CatalogPlugin } from "./PluginCatalog";
 import { copyPackageSubtrees } from "./PackageFilesNode";
 
-const formatVersion = 2;
+const formatVersion = 3;
 export const SKILL_PROJECTION_IDLE_TTL = "30 seconds";
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -26,6 +26,7 @@ type ProjectionPlugin = {
   readonly id: string;
   readonly root: string;
   readonly digest: string;
+  readonly claudeName: string | null;
   readonly skills: readonly ProjectableSkill[];
 };
 
@@ -35,10 +36,11 @@ class ProjectionKey implements Equal.Equal {
   constructor(readonly plugins: readonly ProjectionPlugin[]) {
     this.digest = pluginRevision([
       formatVersion,
-      plugins.map(({ id, root, digest, skills }) => [
+      plugins.map(({ id, root, digest, claudeName, skills }) => [
         id,
         root,
         digest,
+        claudeName,
         skills.map(({ name, directory }) => [name, directory]),
       ]),
     ]);
@@ -56,6 +58,8 @@ class ProjectionKey implements Equal.Equal {
 export interface ProjectedPlugin {
   /** The copy of the plugin's package, relative to the projection root. */
   readonly directory: string;
+  /** Manifest name when the package is delivered whole to Claude Code. */
+  readonly claudeName: string | null;
   readonly skills: readonly SessionPluginSkill[];
 }
 
@@ -130,7 +134,7 @@ const populatePlugins = Effect.fnUntraced(function* (
   const delivered = new Map<string, ProjectedPlugin>();
   const usedSkills = new Set<string>();
   const usedPackages = new Set<string>();
-  for (const [index, { id, root: source, skills }] of plugins.entries()) {
+  for (const [index, { id, root: source, claudeName, skills }] of plugins.entries()) {
     // Each plugin keeps its package layout, so Skills reach the files beside them by path.
     const directory = posix.join(
       "plugins",
@@ -154,14 +158,14 @@ const populatePlugins = Effect.fnUntraced(function* (
       ),
       Effect.catch(() =>
         removeDirectory(target).pipe(
-          Effect.andThen(Effect.logWarning("Skipped a plugin while projecting Session Skills")),
+          Effect.andThen(Effect.logWarning("Skipped a plugin while preparing Session plugins")),
           Effect.annotateLogs({ pluginId: id }),
           Effect.as(null),
         ),
       ),
     );
     if (!projected) continue;
-    delivered.set(id, { directory, skills: projected });
+    delivered.set(id, { directory, claudeName, skills: projected });
     for (const { alias } of entries) usedSkills.add(alias);
   }
   return delivered;
@@ -185,16 +189,18 @@ const materialize = Effect.fn("SkillProjection.materialize")(function* (
       if (!plugins.size) return null;
       yield* Effect.acquireRelease(
         Effect.tryPromise(async () => {
-          const manifest = join(staging, ".claude-plugin");
-          await mkdir(manifest, { mode: 0o700 });
           const skills = [...plugins.values()].flatMap((plugin) =>
             plugin.skills.map(({ directory }) => "./" + directory),
           );
-          await writeFile(
-            join(manifest, "plugin.json"),
-            JSON.stringify({ name: SESSION_SKILLS_PLUGIN_NAME, skills }),
-            { mode: 0o600 },
-          );
+          if (skills.length) {
+            const manifest = join(staging, ".claude-plugin");
+            await mkdir(manifest, { mode: 0o700 });
+            await writeFile(
+              join(manifest, "plugin.json"),
+              JSON.stringify({ name: SESSION_SKILLS_PLUGIN_NAME, skills }),
+              { mode: 0o600 },
+            );
+          }
           await rename(staging, root);
         }),
         () => removeDirectory(root).pipe(Effect.ignore),
@@ -228,13 +234,19 @@ export const makeSkillProjectionStore = Effect.fn("SkillProjectionStore.make")(f
       return yield* Fiber.join(worker);
     }),
   });
-  const acquire = Effect.fnUntraced(function* (plugins: readonly CatalogPlugin[]) {
+  const acquire = Effect.fnUntraced(function* (
+    plugins: readonly CatalogPlugin[],
+    /** The layout the Session's Agent loads whole, or null to project every package's Skills. */
+    nativeLayout: AgentPluginLayout | null,
+  ) {
     const selected = plugins.flatMap(({ id, root, package: pkg }): ProjectionPlugin[] => {
       if (!root || !pkg) return [];
+      if (nativeLayout !== null && pkg.layout === nativeLayout)
+        return [{ id, root, digest: pkg.digest, claudeName: pkg.identity.name, skills: [] }];
       const skills = pkg.skills
         .filter(({ valid }) => valid)
         .toSorted((a, b) => compare(a.directory, b.directory) || compare(a.name, b.name));
-      return skills.length ? [{ id, root, digest: pkg.digest, skills }] : [];
+      return skills.length ? [{ id, root, digest: pkg.digest, claudeName: null, skills }] : [];
     });
     if (!selected.length) return null;
     selected.sort((a, b) => compare(a.id, b.id));

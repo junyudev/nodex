@@ -6633,6 +6633,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               revision: "revision",
               skillsRoot: null,
               skills: [],
+              claudePlugins: [],
               mcpServers: [],
               pluginIds: [],
               codexDisabledPluginIds: ["example.local@market"],
