@@ -1,13 +1,5 @@
 import { z } from "zod";
-import {
-  INBOX_SUGGESTION_MODES,
-  MAX_INBOX_ADDITION_CHARS,
-  MAX_INBOX_ADDITIONS,
-  MAX_INBOX_INSTRUCTIONS_CHARS,
-  MAX_INBOX_SUGGESTION_CONCURRENCY,
-  type InboxAgentChoice,
-  type UpdateInboxSettingsInput,
-} from "../inbox";
+import { MAX_INBOX_ADDITION_CHARS, MAX_INBOX_ADDITIONS } from "../inbox";
 import type {
   ActivityWindowInput,
   InboxConfirmInput,
@@ -35,6 +27,7 @@ import type {
 import { isBoundedOperationId } from "../operation-identity";
 import { AgentRuntimeModelSelectionSchema } from "./agent-runtime-api";
 import { InboxScopeSchema } from "./inbox-scope";
+import { InboxAgentChoiceSchema } from "./inbox-settings";
 
 export const MAX_INBOX_MESSAGE_BYTES = 64 * 1024;
 /** A sender's title is a short label; Core enforces the same bound for every sender. */
@@ -69,23 +62,12 @@ export const InboxEntryKindSchema = z.enum(["note", "todo", "question"]);
 export const InboxWindowFilterSchema = z.enum(["inbox", "processed", "snoozed"]);
 export const InboxSnoozedUntilSchema = z.iso.datetime({ offset: true }).max(64);
 
-const choiceValue = z.string().trim().min(1).max(256).nullable();
-
 /** An exact Agent assignment: the Agent, its model and, when chosen, its effort. */
 const AgentSelectionSchema = z.strictObject({
   instanceId: id,
   model: id,
   effort: z.string().trim().min(1).max(128).nullable(),
 });
-
-export const InboxAgentChoiceSchema = z
-  .object({
-    instanceId: id,
-    model: choiceValue,
-    reasoningEffort: choiceValue,
-    serviceTier: choiceValue,
-  })
-  .strict() satisfies z.ZodType<InboxAgentChoice>;
 
 const additions = z
   .array(z.string().trim().min(1).max(MAX_INBOX_ADDITION_CHARS))
@@ -409,21 +391,6 @@ export const InboxSetKindInputSchema = z
 export const InboxSetImportantInputSchema = z
   .object({ pageId: id, important: z.boolean() })
   .strict() satisfies z.ZodType<InboxSetImportantInput>;
-
-export const UpdateInboxSettingsInputSchema = z
-  .object({
-    suggestions: z.enum(INBOX_SUGGESTION_MODES).optional(),
-    dispatchMode: z.enum(["suggest", "act_on_requests"]).optional(),
-    suggestionAgent: InboxAgentChoiceSchema.optional(),
-    suggestionConcurrency: z.number().int().min(1).max(MAX_INBOX_SUGGESTION_CONCURRENCY).optional(),
-    instructions: z.string().max(MAX_INBOX_INSTRUCTIONS_CHARS).optional(),
-    chatAgent: InboxAgentChoiceSchema.optional(),
-    suggestionsChooseModels: z.boolean().optional(),
-    useModelGuide: z.boolean().optional(),
-    showPageBesideNewChats: z.boolean().optional(),
-    newChatsUseWorktrees: z.boolean().optional(),
-  })
-  .strict() satisfies z.ZodType<UpdateInboxSettingsInput>;
 
 export const InboxProposalInputSchema = z
   .object({ proposalId: id })

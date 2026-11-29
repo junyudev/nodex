@@ -8,8 +8,8 @@ import {
   InboxSendInputSchema,
   InboxSuggestionRequestInputSchema,
   MAX_INBOX_TITLE_LENGTH,
-  UpdateInboxSettingsInputSchema,
 } from "./inbox";
+import { UpdateInboxSettingsInputSchema } from "./inbox-settings";
 import { parseWorkbenchProjectionTabConfig } from "./project-sessions";
 import {
   ProjectCreateInputSchema,
