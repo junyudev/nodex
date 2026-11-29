@@ -9,6 +9,12 @@ import { toolReadImagePath } from "@nodex/runtime-shared/filePreview";
 import { field } from "../orchestration-v2/unknownField.ts";
 import { createHash } from "node:crypto";
 
+import type { ImportedClaudeWorkflow } from "./ClaudeImportWorkflow.ts";
+
+export type NativeImportHistoryEntry = ThreadItemEntry & {
+  readonly workflow?: ImportedClaudeWorkflow;
+};
+
 /** Frozen source boundary; copies never acquire the source's native execution identity. */
 export interface NativeImportBoundary {
   readonly boundaryItemId: string | null;
@@ -26,7 +32,7 @@ export function nativeReadPath(item: ThreadItemEntry["item"]): string | undefine
 
 /** Tool images use the same byte limits as live results, separately from the history text budget. */
 export function nativeHistoryPageBytes(
-  entries: readonly ThreadItemEntry[],
+  entries: readonly NativeImportHistoryEntry[],
   includeToolImages: boolean,
 ): number {
   const metadata = includeToolImages
@@ -63,11 +69,11 @@ export function nativeHistoryPageBytes(
 
 /** A restarted reader can continue only when the captured prefix is unchanged. */
 export function frozenNativeImportSource(
-  entries: readonly ThreadItemEntry[],
+  entries: readonly NativeImportHistoryEntry[],
   sourceCwd: string,
   historyMode: "claude" | "antigravity",
 ) {
-  const revision = (prefix: readonly ThreadItemEntry[]) =>
+  const revision = (prefix: readonly NativeImportHistoryEntry[]) =>
     createHash("sha256").update(JSON.stringify(prefix)).digest("hex");
   const last = entries.at(-1);
   const indices = new Map(entries.map((entry, index) => [entry.item.id, index]));
@@ -102,7 +108,7 @@ export function frozenNativeImportSource(
           const after = cursor === null ? -1 : indices.get(cursor);
           if (after === undefined || after > end) throw changed();
           const start = after + 1;
-          const data: ThreadItemEntry[] = [];
+          const data: NativeImportHistoryEntry[] = [];
           let bytes = 0;
           for (const entry of entries.slice(start, Math.min(start + 25, end + 1))) {
             const size = nativeHistoryPageBytes([entry], true);

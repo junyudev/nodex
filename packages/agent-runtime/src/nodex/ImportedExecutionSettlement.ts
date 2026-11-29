@@ -1,4 +1,8 @@
 import {
+  stopUnfinishedWorkflowMembers,
+  stopUnfinishedWorkflowSummary,
+} from "@nodex/provider-core/server/workflowRunState";
+import {
   CommandId,
   EventId,
   OrchestrationV2AppThread,
@@ -110,6 +114,12 @@ export const settle = Effect.fn("ImportedExecutionSettlement.settle")(function* 
       reason: IMPORT_CANCELLATION_REASON,
     });
 
+  const workflowThreads = new Set(
+    (yield* sql<{ readonly thread_id: string }>`
+      SELECT thread_id FROM orchestration_v2_projection_threads
+      WHERE json_extract(payload_json, '$.workflowRun') = 1
+    `).map(({ thread_id }) => thread_id),
+  );
   yield* forEachCopied(
     "orchestration_v2_projection_subagents",
     `${activeWork} OR (origin = 'app_owned' AND COALESCE(json_extract(payload_json, '$.completionDelivery.state'), 'pending') IN ('pending', 'claimed'))`,
@@ -123,7 +133,10 @@ export const settle = Effect.fn("ImportedExecutionSettlement.settle")(function* 
           ...task,
           ...(active
             ? {
-                status: "cancelled",
+                status:
+                  workflowThreads.has(threadId) && task.origin === "provider_native"
+                    ? "interrupted"
+                    : "cancelled",
                 result: task.result ?? IMPORT_CANCELLATION_REASON,
                 completedAt: now,
               }
@@ -135,18 +148,7 @@ export const settle = Effect.fn("ImportedExecutionSettlement.settle")(function* 
           ...(task.workflow === undefined
             ? {}
             : {
-                workflow: {
-                  ...task.workflow,
-                  agents: task.workflow.agents.map((agent) =>
-                    agent.state === "queued" || agent.state === "running"
-                      ? {
-                          ...agent,
-                          state: "failed" as const,
-                          result: agent.result ?? IMPORT_CANCELLATION_REASON,
-                        }
-                      : agent,
-                  ),
-                },
+                workflow: stopUnfinishedWorkflowMembers(task.workflow, IMPORT_CANCELLATION_REASON),
               }),
           updatedAt: now,
         },
@@ -274,6 +276,9 @@ export const settle = Effect.fn("ImportedExecutionSettlement.settle")(function* 
         payload: {
           ...item,
           ...(item.type === "secret_request" ? { secretStatus: "cancelled" } : {}),
+          ...(item.type !== "subagent" || item.workflow === undefined
+            ? {}
+            : { workflow: stopUnfinishedWorkflowSummary(item.workflow) }),
           ...("streaming" in item ? { streaming: false } : {}),
           status: "cancelled",
           completedAt: now,

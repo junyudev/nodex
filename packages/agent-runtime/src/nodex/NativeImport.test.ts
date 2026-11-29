@@ -42,6 +42,7 @@ import { localMarkdownImagePaths } from "./MarkdownImages.ts";
 import * as ExecutionLocation from "./ExecutionLocation.ts";
 import * as Attachment from "./Attachment.ts";
 import { turnItemText } from "../mcp/OrchestratorMcpService.ts";
+import { buildWorkflowRunPhases } from "../orchestration-v2/workflowRunPresentation.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const codexSourceId = "43947d2e-5d5d-4ea8-8507-5d092b7c7e08";
@@ -966,6 +967,403 @@ const claudeFixture = Effect.fn("NativeImportTest.claudeFixture")(function* (
     }),
   };
 });
+
+const workflowScript =
+  'export const meta = {name: "review-draft", phases: [{title: "Review", detail: "Check drafts"}, {title: "Publish"}]};';
+const workflowRunId = "wf_fixture";
+const workflowTaskId = "workflow-task";
+const workflowImportFixture = Effect.fn("NativeImportTest.workflowImportFixture")(function* (
+  name: string,
+  options: {
+    readonly script?: string | null;
+    readonly notice?: boolean;
+    readonly compacted?: boolean;
+  } = {},
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const source = yield* claudeFixture(name);
+  const sessionDir = source.file.slice(0, -".jsonl".length);
+  const reportDir = path.join(sessionDir, "workflows");
+  const transcriptDir = path.join(sessionDir, "subagents", "workflows", workflowRunId);
+  const scriptPath = path.join(reportDir, "scripts", `review-draft-${workflowRunId}.js`);
+  yield* fs.makeDirectory(path.dirname(scriptPath), { recursive: true });
+  yield* fs.makeDirectory(transcriptDir, { recursive: true });
+  const writeJson = (file: string, data: unknown) => fs.writeFileString(file, JSON.stringify(data));
+  const reportPath = path.join(reportDir, `${workflowRunId}.json`);
+  const append = (
+    index: number,
+    content: unknown,
+    metadata: Record<string, unknown> = {},
+  ): Record<string, unknown> => {
+    const role = index % 2 === 0 ? "user" : "assistant";
+    return {
+      ...source.entries[0],
+      ...metadata,
+      type: role,
+      uuid: `message-${index}`,
+      parentUuid: `message-${index - 1}`,
+      timestamp: new Date(1_700_000_000_000 + index * 1000).toISOString(),
+      message: { role, content },
+    };
+  };
+  const toolUse = (id: string, script: string | null) => ({
+    type: "tool_use",
+    name: "Workflow",
+    id,
+    input: script === null ? {} : { script },
+  });
+  const lines = [
+    append(2, "Check the draft."),
+    append(3, [
+      toolUse("workflow-call", options.script === undefined ? workflowScript : options.script),
+    ]),
+    append(
+      4,
+      [{ type: "tool_result", tool_use_id: "workflow-call", content: "Workflow started." }],
+      {
+        toolUseResult: {
+          status: "async_launched",
+          taskType: "local_workflow",
+          taskId: workflowTaskId,
+          runId: workflowRunId,
+          workflowName: "review-draft",
+          scriptPath,
+          transcriptDir,
+        },
+      },
+    ),
+  ];
+  const failureOffset = options.compacted ? 2 : 0;
+  if (options.compacted) {
+    lines.push(
+      {
+        ...append(5, "Conversation compacted."),
+        type: "system",
+        subtype: "compact_boundary",
+        parentUuid: null,
+        logicalParentUuid: "message-4",
+        compactMetadata: { trigger: "auto", preTokens: 100_000 },
+      },
+      append(6, "Continue the review."),
+    );
+  }
+  lines.push(
+    append(5 + failureOffset, [toolUse("failed-launch", "bad script")]),
+    append(6 + failureOffset, [
+      {
+        type: "tool_result",
+        tool_use_id: "failed-launch",
+        content: "Invalid workflow script.",
+        is_error: true,
+      },
+    ]),
+  );
+  if (options.notice) {
+    lines.push(
+      append(7, "Waiting for the workflow."),
+      append(
+        8,
+        [
+          "<task-notification>",
+          `<task-id>${workflowTaskId}</task-id>`,
+          "<tool-use-id>workflow-call</tool-use-id>",
+          "<status>completed</status>",
+          "<summary>Completed from the notification.</summary>",
+          "</task-notification>",
+        ].join("\n"),
+        { origin: { kind: "task-notification", producer: "session-task" } },
+      ),
+    );
+  }
+  yield* fs.writeFileString(
+    source.file,
+    source.sourceText + lines.map((entry) => JSON.stringify(entry)).join("\n") + "\n",
+  );
+
+  const transcript = (dir: string, agentId: string) =>
+    fs.writeFileString(
+      path.join(dir, `agent-${agentId}.jsonl`),
+      [
+        { uuid: "brief", type: "user", message: { content: "Read the full member brief." } },
+        {
+          uuid: "tool",
+          type: "assistant",
+          message: {
+            stop_reason: "tool_use",
+            content: [
+              { type: "thinking", thinking: "Reason through the draft." },
+              { type: "tool_use", id: "read-1", name: "Read", input: { file_path: "draft.md" } },
+            ],
+          },
+        },
+        {
+          uuid: "output",
+          type: "user",
+          message: {
+            content: [{ type: "tool_result", tool_use_id: "read-1", content: "Draft text." }],
+          },
+        },
+        {
+          uuid: "answer",
+          type: "assistant",
+          effort: "high",
+          message: {
+            stop_reason: "end_turn",
+            content: [{ type: "text", text: "Full member answer." }],
+          },
+        },
+      ]
+        .map((line) => JSON.stringify(line))
+        .join("\n") + "\n",
+    );
+  return {
+    target: source.target,
+    sessionDir,
+    transcriptDir,
+    scriptPath,
+    reportPath,
+    writeJson,
+    transcript,
+  };
+});
+
+const importedWorkflow = Effect.fn("NativeImportTest.importedWorkflow")(function* (
+  threadId: ThreadId,
+) {
+  const store = yield* ProjectionStoreV2;
+  const root = yield* store.getThreadProjection(threadId);
+  const rows = root.turnItems.filter((item) => item.type === "subagent");
+  assert.lengthOf(rows, 1);
+  const row = rows[0]!;
+  const task = root.subagents.find((task) => task.id === row.subagentId);
+  if (!row.childThreadId || !task?.workflow) return assert.fail("Missing imported workflow");
+  const coordinator = yield* store.getThreadProjection(row.childThreadId);
+  return { root, row, task, workflow: task.workflow, coordinator };
+});
+
+it.effect(
+  "imports a finished Claude Workflow, with a failed member and a retried member transcript",
+  () =>
+    Effect.gen(function* () {
+      const source = yield* workflowImportFixture("claude-workflow", { compacted: true });
+      yield* source.transcript(source.transcriptDir, "retry-2");
+      yield* source.writeJson(source.reportPath, {
+        runId: workflowRunId,
+        taskId: workflowTaskId,
+        status: "completed",
+        script: workflowScript,
+        scriptPath: source.scriptPath,
+        result: { accepted: false },
+        summary: "Prepared the draft for review.",
+        startTime: 1_700_000_003_000,
+        timestamp: "2023-11-14T22:13:30.000Z",
+        defaultModel: "claude-sonnet-4-6",
+        durationMs: 7_000,
+        totalTokens: 105,
+        totalToolCalls: 2,
+        workflowProgress: [
+          { type: "workflow_phase", index: 0, title: "Review" },
+          {
+            type: "workflow_agent",
+            index: 0,
+            label: "Check sources",
+            phaseIndex: 0,
+            state: "error",
+            resultPreview: "Source unavailable.",
+            attempt: 1,
+          },
+          {
+            type: "workflow_agent",
+            index: 1,
+            label: "Review draft",
+            phaseIndex: 0,
+            state: "done",
+            agentId: "retry-2",
+            resultPreview: "Short preview",
+            attempt: 2,
+          },
+        ],
+      });
+      const copy = yield* make();
+      yield* copy(source.target);
+      const { root, row, task, workflow, coordinator } = yield* importedWorkflow(
+        source.target.threadId,
+      );
+      const compaction = root.turnItems.find((item) => item.type === "compaction");
+      if (compaction === undefined) return assert.fail("Missing compaction marker");
+      assert.isBelow(row.ordinal, compaction.ordinal);
+      assert.deepInclude(row.workflow, {
+        name: "review-draft",
+        totalTokens: 105,
+        toolCalls: 2,
+        durationMs: 7_000,
+      });
+      assert.deepEqual(row.workflow?.phases[0]?.agents, {
+        queued: 0,
+        running: 0,
+        completed: 1,
+        failed: 1,
+        stopped: 0,
+      });
+      const raw = root.turnItems.flatMap((item) => (item.type === "dynamic_tool" ? [item] : []));
+      assert.isFalse(raw.some((item) => JSON.stringify(item.output)?.includes("workflow-call")));
+      assert.isTrue(
+        root.turnItems.some((item) => turnItemText(item)?.includes("Invalid workflow script.")),
+      );
+      assert.isFalse(
+        root.turnItems.some((item) => turnItemText(item)?.includes("Workflow started.")),
+      );
+      assert.equal(task.prompt, workflowScript);
+      assert.equal(task.result, "Prepared the draft for review.");
+      assert.equal(task.status, "completed");
+      assert.equal(task.runId, null);
+      assert.equal(workflow.runHandles?.scriptPath, source.scriptPath);
+      assert.isTrue(coordinator.thread.workflowRun);
+      assert.equal(coordinator.thread.lineage.parentThreadId, source.target.threadId);
+      assert.equal(coordinator.thread.executionHandoff, null);
+      const [review, publish] = buildWorkflowRunPhases(workflow);
+      assert.deepInclude(review, { title: "Review", detail: "Check drafts", reached: true });
+      assert.deepInclude(review?.agents[0], { state: "failed", result: "Source unavailable." });
+      assert.deepInclude(review?.agents[1], { state: "completed", attempt: 2 });
+      assert.deepEqual(publish, { title: "Publish", reached: false, agents: [] });
+
+      const childId = review?.agents[1]?.childThreadId;
+      if (childId === undefined) return assert.fail("Missing retried member thread");
+      const store = yield* ProjectionStoreV2;
+      const member = yield* store.getThreadProjection(childId);
+      assert.equal(member.thread.lineage.parentThreadId, coordinator.thread.id);
+      assert.deepEqual(
+        member.turnItems.flatMap((item) =>
+          item.type === "user_message" || item.type === "assistant_message" ? [item.text] : [],
+        ),
+        ["Read the full member brief.", "Full member answer."],
+      );
+      assert.isTrue(member.turnItems.some((item) => item.type === "reasoning"));
+      assert.isTrue(
+        member.turnItems.some(
+          (item) =>
+            item.type === "dynamic_tool" &&
+            item.status === "completed" &&
+            turnItemText(item)?.includes("Draft text."),
+        ),
+      );
+      const overview = yield* store.getThreadSubagentOverview({ threadId: source.target.threadId });
+      assert.deepEqual(
+        overview.terminal.items.map(({ id }) => id),
+        [task.id],
+      );
+
+      yield* copy(source.target);
+      assert.deepEqual(yield* importedWorkflow(source.target.threadId), {
+        root,
+        row,
+        task,
+        workflow,
+        coordinator,
+      });
+      assert.deepEqual(yield* store.getThreadProjection(childId), member);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect("recovers a Claude Workflow without a saved report and uses only proven outcomes", () =>
+  Effect.gen(function* () {
+    for (const notice of [false, true]) {
+      const source = yield* workflowImportFixture(`claude-workflow-notice-${notice}`, { notice });
+      const path = yield* Path.Path;
+      yield* source.transcript(source.transcriptDir, "review-1");
+      yield* source.writeJson(path.join(source.transcriptDir, "agent-review-1.meta.json"), {
+        description: "Review draft",
+        workflowPhase: "Review",
+      });
+      yield* (yield* make())(source.target);
+      const { root, workflow, task } = yield* importedWorkflow(source.target.threadId);
+      assert.equal(task.status, notice ? "completed" : "interrupted");
+      assert.equal(task.result, notice ? "Completed from the notification." : null);
+      assert.equal(task.prompt, workflowScript);
+      assert.lengthOf(
+        root.turnItems.filter(
+          (item) => item.type === "dynamic_tool" && item.toolName === "Workflow",
+        ),
+        1, // The rejected launch is still inspectable.
+      );
+      assert.isFalse(
+        root.turnItems.some((item) => turnItemText(item)?.includes("Workflow started.")),
+      );
+      assert.equal(workflow.runHandles?.transcriptDir, source.transcriptDir);
+      assert.isFalse(root.messages.some(({ text }) => text.includes("<task-notification>")));
+      const [review] = buildWorkflowRunPhases(workflow);
+      const member = review?.agents[0];
+      assert.deepInclude(member, { label: "Review draft", state: "stopped" });
+      if (member?.childThreadId === undefined) return assert.fail("Missing recovered transcript");
+      const child = yield* (yield* ProjectionStoreV2).getThreadProjection(member.childThreadId);
+      assert.isTrue(child.messages.some(({ text }) => text === "Full member answer."));
+    }
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("rejects Workflow artifacts linked to another Claude session in the same account", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const source = yield* workflowImportFixture("claude-workflow-containment", { script: null });
+    const unrelated = path.join(path.dirname(source.sessionDir), "unrelated");
+    yield* fs.makeDirectory(unrelated);
+    const report = path.join(unrelated, `${workflowRunId}.json`);
+    const script = path.join(unrelated, "outside.js");
+    yield* source.writeJson(report, {
+      runId: workflowRunId,
+      taskId: workflowTaskId,
+      status: "completed",
+      summary: "Outside summary",
+    });
+    yield* fs.writeFileString(script, "Outside script");
+    yield* source.transcript(unrelated, "foreign");
+    yield* fs.symlink(report, source.reportPath);
+    yield* fs.symlink(script, source.scriptPath);
+    yield* fs.symlink(
+      path.join(unrelated, "agent-foreign.jsonl"),
+      path.join(source.transcriptDir, "agent-foreign.jsonl"),
+    );
+
+    const copy = yield* make();
+    yield* copy(source.target);
+    const { task, workflow } = yield* importedWorkflow(source.target.threadId);
+    assert.equal(task.status, "interrupted");
+    assert.equal(task.result, null);
+    assert.equal(task.prompt, "");
+    assert.deepEqual(workflow.agents, []);
+
+    // Even a real report naming a linked file cannot give access to another session.
+    yield* fs.remove(source.reportPath);
+    yield* source.writeJson(source.reportPath, {
+      runId: workflowRunId,
+      taskId: workflowTaskId,
+      status: "completed",
+      workflowProgress: [
+        {
+          type: "workflow_agent",
+          index: 0,
+          label: "Reported member",
+          state: "done",
+          agentId: "foreign",
+        },
+      ],
+    });
+    const next = {
+      ...source.target,
+      commandId: CommandId.make("import:second"),
+      threadId: ThreadId.make("thread:second"),
+    };
+    yield* copy(next);
+    const verified = yield* importedWorkflow(next.threadId);
+    const childThreadId = verified.workflow.agents[0]?.childThreadId;
+    if (childThreadId === undefined) return assert.fail("Missing reported member");
+    assert.notEqual(verified.coordinator.thread.id, task.childThreadId);
+    const child = yield* (yield* ProjectionStoreV2).getThreadProjection(childThreadId);
+    assert.isFalse(child.messages.some(({ text }) => text === "Full member answer."));
+  }).pipe(Effect.provide(layer)),
+);
 
 it.effect(
   "copies real Claude SDK history from its captured home, owns images, and starts fresh after source deletion",

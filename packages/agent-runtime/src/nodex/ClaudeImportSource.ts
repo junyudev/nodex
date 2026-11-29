@@ -1,8 +1,4 @@
-import type {
-  SessionMessage,
-  SessionStore,
-  SessionStoreEntry,
-} from "@anthropic-ai/claude-agent-sdk";
+import type { SessionStore, SessionStoreEntry } from "@anthropic-ai/claude-agent-sdk";
 import type { ThreadItem, ThreadItemEntry, UserInput } from "@nodex/codex-app-server-protocol/v2";
 import * as nodePath from "node:path";
 import * as Effect from "effect/Effect";
@@ -16,7 +12,17 @@ import { toolReadImagePath } from "@nodex/runtime-shared/filePreview";
 import { normalizeMcpToolCall } from "@nodex/provider-core/server/mcpToolCall";
 import { claudeMcpToolIdentity } from "../orchestration-v2/Adapters/ClaudeMcpToolCall.ts";
 import { viewedToolOutputImage } from "../orchestration-v2/viewedImageCopy.ts";
-import { frozenNativeImportSource, nativeReadContent } from "./NativeImportSource.ts";
+import {
+  frozenNativeImportSource,
+  nativeReadContent,
+  type NativeImportHistoryEntry,
+} from "./NativeImportSource.ts";
+import {
+  compactedClaudeWorkflowMessages,
+  readClaudeImportWorkflows,
+  type ClaudeImportMessage,
+  type ImportedClaudeWorkflow,
+} from "./ClaudeImportWorkflow.ts";
 
 const failure = (cause: unknown): Error =>
   cause instanceof Error ? cause : new Error(String(cause));
@@ -26,16 +32,17 @@ export const openClaudeImportSource = Effect.fn("ClaudeImportSource.open")(funct
   input: typeof NativeImportInput.Type,
 ) {
   const sdk = yield* Effect.tryPromise({ try: loadClaudeAgentSdk, catch: failure });
-  const records = yield* Effect.tryPromise({
+  const source = yield* Effect.tryPromise({
     try: () =>
-      createClaudeSessionStores()(input.sourceHome).load({
+      createClaudeSessionStores()(input.sourceHome).loadRoot({
         projectKey: "native-import",
         sessionId: input.sourceNativeThreadId,
       }),
     catch: failure,
   });
-  if (!records?.length)
+  if (!source?.entries.length)
     return yield* Effect.fail(new Error("The original conversation is no longer available."));
+  const { file, entries: records } = source;
   const store: SessionStore = {
     load: (key) => Promise.resolve(key.sessionId === input.sourceNativeThreadId ? records : null),
     append: () => Promise.reject(new Error("Import cannot write source history.")),
@@ -57,8 +64,34 @@ export const openClaudeImportSource = Effect.fn("ClaudeImportSource.open")(funct
       }),
     catch: failure,
   });
+  const raw = new Map(
+    records.flatMap((entry) => (entry.uuid ? [[entry.uuid, entry] as const] : [])),
+  );
+  const compacted = compactedClaudeWorkflowMessages(messages[0], raw);
+  const { workflows, noticeIds } = yield* readClaudeImportWorkflows({
+    messages: [...compacted, ...messages],
+    raw,
+    configDir: input.sourceHome,
+    sessionDir: file.slice(0, -".jsonl".length),
+  });
   const entries = yield* Effect.try({
-    try: () => normalizeMessages(messages, records),
+    try: () => [
+      ...compacted.flatMap((message) => {
+        const blocks = field(message.message, "content");
+        if (!Array.isArray(blocks) || message.type !== "assistant") return [];
+        return blocks.flatMap((block, index) => {
+          const entry = workflowEntry(
+            message,
+            block,
+            index,
+            messageTime(raw.get(message.uuid)),
+            workflows,
+          );
+          return entry === undefined ? [] : [entry];
+        });
+      }),
+      ...normalizeMessages(messages, raw, workflows, noticeIds),
+    ],
     catch: failure,
   });
   return frozenNativeImportSource(entries, metadata.cwd, "claude");
@@ -154,20 +187,50 @@ function trackedClaudeTool(input: {
   };
 }
 
+function messageTime(record: SessionStoreEntry | undefined): number | null {
+  const timestamp = typeof record?.timestamp === "string" ? Date.parse(record.timestamp) : NaN;
+  return Number.isFinite(timestamp) ? timestamp : null;
+}
+
+function workflowEntry(
+  message: ClaudeImportMessage,
+  block: unknown,
+  index: number,
+  at: number | null,
+  workflows: ReadonlyMap<string, ImportedClaudeWorkflow>,
+): NativeImportHistoryEntry | undefined {
+  if (field(block, "type") !== "tool_use" || field(block, "name") !== "Workflow") return;
+  const toolUseId = text(field(block, "id"));
+  const workflow = toolUseId === undefined ? undefined : workflows.get(toolUseId);
+  if (workflow === undefined) return;
+  return {
+    turnId: message.uuid,
+    item: {
+      type: "functionCallOutput",
+      id: `${message.uuid}:${index}`,
+      name: "Workflow",
+      namespace: null,
+      output: "",
+    },
+    startedAtMs: at,
+    completedAtMs: at,
+    workflow,
+  };
+}
+
 /** The import vocabulary reuses the protocol's stored item shapes; driver identity stays Claude. */
 function normalizeMessages(
-  messages: readonly SessionMessage[],
-  records: readonly SessionStoreEntry[],
-): ThreadItemEntry[] {
-  const raw = new Map(
-    records.flatMap((entry) => (entry.uuid ? [[entry.uuid, entry] as const] : [])),
-  );
+  messages: readonly ClaudeImportMessage[],
+  raw: ReadonlyMap<string, SessionStoreEntry>,
+  workflows: ReadonlyMap<string, ImportedClaudeWorkflow>,
+  noticeIds: ReadonlySet<string>,
+): NativeImportHistoryEntry[] {
   const webSearches = new Map<string, ThreadItemEntry>();
   const tools = new Map<string, TrackedTool>();
   return messages.flatMap((message) => {
+    if (noticeIds.has(message.uuid)) return [];
     const record = raw.get(message.uuid);
-    const timestamp = typeof record?.timestamp === "string" ? Date.parse(record.timestamp) : NaN;
-    const at = Number.isFinite(timestamp) ? timestamp : null;
+    const at = messageTime(record);
     const wrap = (item: ThreadItem): ThreadItemEntry => ({
       turnId: message.uuid,
       item,
@@ -192,7 +255,7 @@ function normalizeMessages(
       throw new Error("A message in this conversation has no readable content.");
     const blocks: readonly unknown[] =
       typeof content === "string" ? [{ type: "text", text: content }] : content;
-    const result: ThreadItemEntry[] = [];
+    const result: NativeImportHistoryEntry[] = [];
     const structuredResult =
       blocks.filter((part) => field(part, "type") === "tool_result").length === 1
         ? record?.toolUseResult
@@ -235,11 +298,16 @@ function normalizeMessages(
         continue;
       }
       const toolName = field(block, "name");
+      const toolId = text(field(block, "id"));
+      const workflow = workflowEntry(message, block, index, at, workflows);
+      if (workflow !== undefined) {
+        result.push(workflow);
+        continue;
+      }
       if (
         (type === "tool_use" || type === "server_tool_use") &&
         (toolName === "WebSearch" || toolName === "web_search")
       ) {
-        const toolId = field(block, "id");
         const query = text(field(field(block, "input"), "query")) ?? "";
         const entry = wrap({
           type: "webSearch",
@@ -253,6 +321,8 @@ function normalizeMessages(
         continue;
       }
       const toolUseId = field(block, "tool_use_id");
+      if (type === "tool_result" && typeof toolUseId === "string" && workflows.has(toolUseId))
+        continue;
       const search = typeof toolUseId === "string" ? webSearches.get(toolUseId) : undefined;
       if (
         search?.item.type === "webSearch" &&
@@ -268,7 +338,6 @@ function normalizeMessages(
         }
       }
       if (type === "tool_use" && typeof toolName === "string") {
-        const toolId = field(block, "id");
         if (typeof toolId === "string") {
           const tool = trackedClaudeTool({
             id,
