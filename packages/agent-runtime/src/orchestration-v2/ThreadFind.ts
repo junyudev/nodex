@@ -5,7 +5,7 @@ import {
   type OrchestrationV2SearchThreadResult,
   type OrchestrationV2TurnItem,
   ThreadId,
-  TurnItemId,
+  type TurnItemId,
 } from "@nodex/runtime-contracts";
 import {
   searchableMessageSegments,
@@ -34,6 +34,13 @@ interface FindPayload extends FindRow {
   readonly payload: string;
   readonly entryId: string;
   readonly type: OrchestrationV2TurnItem["type"];
+}
+interface FindPayloadRow {
+  readonly thread_id: string;
+  readonly turn_item_id: string;
+  readonly payload_json: string;
+  readonly entry_id: string;
+  readonly item_type: OrchestrationV2TurnItem["type"];
 }
 interface FindDocument extends FindRow {
   readonly entryId: string;
@@ -204,6 +211,10 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
     })[],
     ProjectionStoreV2Error
   >,
+  readPayloads: (
+    threadId: ThreadId,
+    sources: ReadonlyArray<Pick<FindRow, "sourceThreadId" | "sourceItemId">>,
+  ) => Effect.Effect<ReadonlyArray<FindPayloadRow>, ProjectionStoreV2Error>,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const encodeCacheKey = Schema.encodeEffect(
@@ -217,9 +228,6 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
     ),
   );
   const encodeThreadIds = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(ThreadId)));
-  const encodeSources = Schema.encodeEffect(
-    Schema.fromJsonString(Schema.Array(Schema.Struct({ threadId: ThreadId, id: TurnItemId }))),
-  );
   const decodeItem = Schema.decodeUnknownEffect(Schema.fromJsonString(OrchestrationV2TurnItemJson));
   const isSnapshotError = Schema.is(
     Schema.Union([ProjectionStoreReadError, ProjectionStoreThreadNotFoundError]),
@@ -229,24 +237,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
     rows: readonly FindRow[],
   ) {
     if (rows.length === 0) return [];
-    const sources = yield* encodeSources(
-      rows.map((row) => ({ threadId: row.sourceThreadId, id: row.sourceItemId })),
-    ).pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
-    const payloads = yield* sql<{
-      thread_id: string;
-      turn_item_id: string;
-      payload_json: string;
-      entry_id: string;
-      item_type: OrchestrationV2TurnItem["type"];
-    }>`
-      SELECT item.thread_id, item.turn_item_id, item.payload_json,
-        COALESCE(json_extract(item.payload_json, '$.messageId'), item.turn_item_id) AS entry_id,
-        json_extract(item.payload_json, '$.type') AS item_type
-      FROM orchestration_v2_projection_turn_items AS item
-      JOIN json_each(${sources}) AS wanted
-        ON item.thread_id = json_extract(wanted.value, '$.threadId')
-          AND item.turn_item_id = json_extract(wanted.value, '$.id')
-    `.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
+    const payloads = yield* readPayloads(threadId, rows);
     const byThread = new Map<string, Map<string, (typeof payloads)[number]>>();
     for (const row of payloads) {
       let items = byThread.get(row.thread_id);

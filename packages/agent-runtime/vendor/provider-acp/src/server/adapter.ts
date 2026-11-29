@@ -1848,6 +1848,7 @@ interface ActiveTextSegment {
   readonly startedAt: DateTime.Utc;
   sourceMessageId: string | null;
   text: string;
+  pendingText: string | null;
   // The running node and first text have been emitted.
   emitted: boolean;
   // Text changed since the last emission; a delayed flush is scheduled.
@@ -2105,7 +2106,12 @@ interface ActiveAcpSubagent {
   readonly parentProviderThreadId: ProviderThreadId;
   childSessionId: string | null;
   assistantText: string;
-  readonly assistantMessages: Map<string, string>;
+  readonly assistantMessages: Map<string, {
+    readonly text: string;
+    readonly startedAt: DateTime.Utc;
+    pending: string | null;
+    sealed: boolean;
+  }>;
   // Messages whose latest text waits for a delayed flush.
   readonly pendingAssistantMessages: Set<string>;
   readonly childItemOrdinals: Map<string, number>;
@@ -2500,7 +2506,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ProviderAdapter.ProviderAdapterEventStreamError
         >({
           label: "ACP provider events",
-          sizeOf: BoundedQueue.encodedBytes,
+          sizeOf: ProviderAdapter.providerEventBytes,
           mapOverflow: (cause) =>
             new ProviderAdapter.ProviderAdapterEventStreamError({
               driver,
@@ -3538,6 +3544,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           // appending while this emission yields; each one marks the segment
           // dirty again and reaches the next flush or the close.
           const text = segment.text;
+          const pending = segment.pendingText;
+          segment.pendingText = "";
+          const textAppend = completed || pending === null
+            ? undefined
+            : { offset: text.length - pending.length, text: pending };
           const now = yield* DateTime.now;
           const ordinal = yield* resolveItemOrdinal(context, segment.nativeItemId);
           const nodeId = providerNodeId(segment.nativeItemId);
@@ -3621,6 +3632,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 : {
                     type: "turn_item.updated",
                     driver,
+                    ...(textAppend === undefined ? {} : { textAppend }),
                     turnItem: {
                       id: turnItemId,
                       threadId: context.input.threadId,
@@ -3663,13 +3675,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 }
               }
             }
-            yield* emitProviderEvent(messageEvent);
+            if (kind === "user" || completed) yield* emitProviderEvent(messageEvent);
             yield* emitProviderEvent(itemEvent);
             return;
           }
           yield* emitProviderEvent({
             type: "turn_item.updated",
             driver,
+            ...(textAppend === undefined ? {} : { textAppend }),
             turnItem: {
               id: turnItemId,
               threadId: context.input.threadId,
@@ -3754,6 +3767,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   text: "",
                   emitted: false,
                   dirty: false,
+                  pendingText: "",
                 }
               : { ...closed, emitted: false, dirty: false };
           if (closed === undefined) stream.nextSegment += 1;
@@ -3789,6 +3803,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             segment.sourceMessageId = sourceMessageId;
           }
           segment.text += text;
+          if (segment.pendingText !== null) segment.pendingText += text;
           yield* publishTextSegment(context, kind);
         });
 
@@ -3807,6 +3822,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             segment = yield* openTextSegment(context, kind, messageId);
           }
           segment.text = text;
+          segment.pendingText = null;
           yield* publishTextSegment(context, kind);
         });
 
@@ -3819,52 +3835,53 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (text.length === 0 && mode === "append") return;
           const nativeItemId = `${subagent.task.nativeTaskRef?.nativeId ?? subagent.task.id}:message:${messageId ?? "result"}`;
           const previous = subagent.assistantMessages.get(nativeItemId);
-          const messageText = mode === "replace" ? text : `${previous ?? ""}${text}`;
-          subagent.assistantMessages.set(nativeItemId, messageText);
+          const messageText = mode === "replace" ? text : (previous?.text ?? "") + text;
+          subagent.assistantMessages.set(nativeItemId, {
+            text: messageText,
+            startedAt: previous?.startedAt ?? (yield* DateTime.now),
+            pending: mode === "replace" || previous?.pending === null
+              ? null
+              : (previous?.pending ?? "") + text,
+            sealed: false,
+          });
           subagent.assistantText = messageText;
-          if (mode === "append" && previous !== undefined) {
+          if (mode === "append" && previous !== undefined && !previous.sealed) {
             if (subagent.pendingAssistantMessages.has(nativeItemId)) return;
             subagent.pendingAssistantMessages.add(nativeItemId);
-            yield* writeSubagentAssistant(subagent, nativeItemId, true).pipe(
-              Effect.delay(ACP_SUBAGENT_TEXT_FLUSH_INTERVAL),
-              Effect.forkIn(sessionScope),
-            );
+            yield* textEmissionPermit.withPermit(
+              writeSubagentAssistantUnlocked(subagent, nativeItemId, false, true),
+            ).pipe(Effect.delay(ACP_SUBAGENT_TEXT_FLUSH_INTERVAL), Effect.forkIn(sessionScope));
             return;
           }
-          subagent.pendingAssistantMessages.delete(nativeItemId);
-          yield* writeSubagentAssistant(subagent, nativeItemId, false);
+          yield* textEmissionPermit.withPermit(
+            writeSubagentAssistantUnlocked(subagent, nativeItemId, mode === "replace"),
+          );
         });
 
-        // Reads the pending set under the permit, so it also waits for a write in progress.
-        const flushPendingSubagentAssistant = (subagent: ActiveAcpSubagent) =>
-          Effect.suspend(() =>
+        // A terminal child seals each reply before its terminal task update. The
+        // same permit orders a delayed flush against that seal.
+        const flushSubagentAssistant = (subagent: ActiveAcpSubagent, completed = false) =>
+          textEmissionPermit.withPermit(Effect.suspend(() =>
             Effect.forEach(
-              [...subagent.pendingAssistantMessages],
-              (nativeItemId) => writeSubagentAssistantUnlocked(subagent, nativeItemId, true),
+              completed ? subagent.assistantMessages.keys() : subagent.pendingAssistantMessages,
+              (nativeItemId) => writeSubagentAssistantUnlocked(subagent, nativeItemId, completed),
               { discard: true },
             ),
-          );
-
-        const flushSubagentAssistant = (subagent: ActiveAcpSubagent) =>
-          textEmissionPermit.withPermit(flushPendingSubagentAssistant(subagent));
-
-        const writeSubagentAssistant = (
-          subagent: ActiveAcpSubagent,
-          nativeItemId: string,
-          onlyIfPending: boolean,
-        ) =>
-          textEmissionPermit.withPermit(
-            writeSubagentAssistantUnlocked(subagent, nativeItemId, onlyIfPending),
-          );
+          ));
 
         const writeSubagentAssistantUnlocked = Effect.fnUntraced(function* (
           subagent: ActiveAcpSubagent,
           nativeItemId: string,
-          onlyIfPending: boolean,
+          completed: boolean,
+          onlyIfPending = false,
         ) {
-          if (onlyIfPending && !subagent.pendingAssistantMessages.delete(nativeItemId)) return;
-          const text = subagent.assistantMessages.get(nativeItemId);
-          if (text === undefined) return;
+          const wasPending = subagent.pendingAssistantMessages.delete(nativeItemId);
+          if (onlyIfPending && !wasPending) return;
+          const entry = subagent.assistantMessages.get(nativeItemId);
+          if (entry === undefined || entry.sealed) return;
+          const { text, pending, startedAt } = entry;
+          entry.pending = "";
+          entry.sealed = completed;
           const now = yield* DateTime.now;
           const ordinal = resolveSubagentChildOrdinal(subagent, nativeItemId);
           const artifacts = makeSubagentConversationArtifacts({
@@ -3880,11 +3897,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ordinal,
             now,
           });
-          yield* emitProviderEvent({ type: "message.updated", driver, message: artifacts.message });
+          if (artifacts.turnItem.type !== "assistant_message") return;
+          if (completed)
+            yield* emitProviderEvent({
+              type: "message.updated", driver, message: { ...artifacts.message, createdAt: startedAt },
+            });
           yield* emitProviderEvent({
             type: "turn_item.updated",
             driver,
-            turnItem: artifacts.turnItem,
+            ...(completed || pending === null ? {} : {
+              textAppend: { offset: text.length - pending.length, text: pending },
+            }),
+            turnItem: {
+              ...artifacts.turnItem,
+              startedAt,
+              streaming: !completed,
+              status: completed ? "completed" : "running",
+              completedAt: completed ? now : null,
+            },
           });
         });
 
@@ -4258,7 +4288,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             );
           }
 
-          yield* flushSubagentAssistant(subagent);
           // A failed child's result explains the failure; it is not the child's reply.
           if (
             taskStatus !== "running" &&
@@ -4266,8 +4295,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             subagent.assistantText.length === 0 &&
             update.result !== null
           ) {
-            yield* emitSubagentAssistant(subagent, update.result);
+            yield* emitSubagentAssistant(subagent, update.result, "replace");
           }
+          yield* flushSubagentAssistant(subagent, acpSubagentStatusIsTerminal(taskStatus));
           const result = update.result ?? subagent.task.result ?? (subagent.assistantText || null);
           subagent.task = {
             ...subagent.task,
@@ -4377,7 +4407,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           result: string | null,
         ) {
           if (child.status !== "running" && status === "running" && child.subagent !== undefined) {
-            yield* flushSubagentAssistant(child.subagent);
+            yield* flushSubagentAssistant(child.subagent, true);
             // A new execution replaces its result; live ownership transfers keep their progress.
             child.subagent.task = { ...child.subagent.task, result: null };
             child.subagent.assistantText = "";
@@ -7262,7 +7292,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           status: OrchestrationV2Subagent["status"],
           resultOverride?: string | null,
         ) {
-          yield* flushSubagentAssistant(subagent);
+          yield* flushSubagentAssistant(subagent, acpSubagentStatusIsTerminal(status));
           yield* mutateCarryoverSubagentStatus(subagent, status, resultOverride);
           const now = subagent.task.updatedAt;
           const nativeTaskId = subagent.task.nativeTaskRef?.nativeId ?? subagent.task.id;
@@ -9134,10 +9164,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
           yield* closeTextStreams(context);
           // Ingestion may stop at turn.terminal, before a delayed flush would run.
-          yield* textEmissionPermit.withPermit(
-            Effect.forEach(context.subagents.values(), flushPendingSubagentAssistant, {
-              discard: true,
-            }),
+          yield* Effect.forEach(
+            context.subagents.values(),
+            (subagent) => flushSubagentAssistant(subagent),
+            { discard: true },
           );
           if (settledStatus !== "failed") {
             yield* emitProviderRetry(context, settledStatus);

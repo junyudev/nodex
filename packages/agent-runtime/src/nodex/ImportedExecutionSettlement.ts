@@ -13,7 +13,6 @@ import {
   OrchestrationV2RunAttempt,
   OrchestrationV2RuntimeRequest,
   OrchestrationV2Subagent,
-  OrchestrationV2TurnItem,
   ThreadId,
   TurnItemId,
   type OrchestrationV2DomainEvent,
@@ -22,9 +21,10 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 import type { SqlError } from "effect/sql/SqlError";
 
-import { turnItemPayloadSql } from "../orchestration-v2/commandOutputStorage.ts";
+import { streamImportedOpenTurnItems } from "../orchestration-v2/ProjectionStore.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import { EventSinkV2, type EventSinkV2Error } from "../orchestration-v2/EventSink.ts";
 import { withoutRunRecovery } from "../orchestration-v2/RunRecovery.ts";
@@ -265,11 +265,8 @@ export const settle = Effect.fn("ImportedExecutionSettlement.settle")(function* 
         },
       }),
   );
-  yield* forEachCopied(
-    "orchestration_v2_projection_turn_items",
-    `${activeWork} OR (type = 'secret_request' AND json_extract(payload_json, '$.secretStatus') = 'pending')`,
-    Schema.toCodecJson(OrchestrationV2TurnItem).pipe(Schema.fromJsonString),
-    (item, threadId) =>
+  yield* (yield* streamImportedOpenTurnItems).pipe(
+    Stream.runForEach(({ threadId, item }) =>
       emit({
         type: "turn-item.updated",
         threadId,
@@ -285,7 +282,7 @@ export const settle = Effect.fn("ImportedExecutionSettlement.settle")(function* 
           updatedAt: now,
         },
       }),
-    turnItemPayloadSql("orchestration_v2_projection_turn_items"),
+    ),
   );
   yield* forEachCopied(
     "orchestration_v2_projection_messages",

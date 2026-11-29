@@ -1,5 +1,5 @@
 import type { ProviderThreadId, ThreadId } from "@nodex/runtime-contracts";
-import type * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
 import * as BoundedQueue from "@nodex/runtime-shared/BoundedQueue";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -137,7 +137,7 @@ export const makeProviderEventBuffer = Effect.fnUntraced(function* (options: {
         if (lane?.lost) return;
         let bytes: number;
         try {
-          bytes = BoundedQueue.encodedBytes(event);
+          bytes = ProviderAdapter.providerEventBytes(event);
         } catch {
           bytes = Infinity;
         }

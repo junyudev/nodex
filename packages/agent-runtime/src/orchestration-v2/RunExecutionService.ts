@@ -1778,6 +1778,7 @@ export const layer: Layer.Layer<
                     threadId: input.run.threadId,
                     runId: input.run.id,
                     nodeId: input.rootNode.id,
+                    paragraphText: true,
                     event,
                   }),
                 );
@@ -1847,6 +1848,7 @@ export const layer: Layer.Layer<
                         threadId: input.run.threadId,
                         runId: input.run.id,
                         nodeId: input.rootNode.id,
+                        paragraphText: true,
                         event: deliveredEvent,
                         ...(isRootProviderThreadUpdate
                           ? rootTerminalAlreadySeen

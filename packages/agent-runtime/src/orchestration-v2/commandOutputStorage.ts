@@ -57,8 +57,3 @@ export function splitCommandOutput(item: OrchestrationV2TurnItem): {
   const { output, ...rest } = item;
   return { item: rest satisfies CommandExecutionItem, output: compressCommandOutput(output) };
 }
-
-/** SQL for an item's complete JSON; `alias` names a row of the turn item projection. */
-export const turnItemPayloadSql = (alias: string) =>
-  `CASE WHEN ${alias}.output_zstd IS NULL THEN ${alias}.payload_json
-    ELSE json_set(${alias}.payload_json, '$.output', zstd_text(${alias}.output_zstd)) END`;

@@ -4404,6 +4404,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               yield* emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CODEX_PROVIDER,
+                ...(update.textAppend === undefined ? {} : { textAppend: update.textAppend }),
                 turnItem: {
                   ...item,
                   type: "reasoning",
@@ -4534,6 +4535,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               yield* emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CODEX_PROVIDER,
+                ...(update.textAppend === undefined ? {} : { textAppend: update.textAppend }),
                 turnItem: {
                   ...artifacts.turnItem,
                   ...(responseKind === undefined ? {} : { responseKind }),

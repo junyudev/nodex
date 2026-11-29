@@ -294,6 +294,11 @@ const typedFrameSchema = z.discriminatedUnion("type", [
     event: z.object({ sequence: z.number().int().nonnegative(), event: z.unknown() }).passthrough(),
   }),
   z.object({
+    type: z.literal("event.invalidation"),
+    subscriptionId: z.string(),
+    sequence: z.number().int().nonnegative(),
+  }),
+  z.object({
     type: z.literal("event.item-patch"),
     subscriptionId: z.string(),
     sequence: z.number().int().nonnegative(),

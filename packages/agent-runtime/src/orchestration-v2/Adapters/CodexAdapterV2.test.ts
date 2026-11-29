@@ -243,6 +243,7 @@ describe("CodexAdapterV2 assistant message streaming", () => {
           readonly itemId: string;
           readonly text: string;
           readonly completed: boolean;
+          readonly textAppend?: { readonly offset: number; readonly text: string };
         }>
       >([]);
       const coalescer = yield* makeProviderTextDeltaCoalescer({
@@ -262,6 +263,7 @@ describe("CodexAdapterV2 assistant message streaming", () => {
           itemId: "message-1",
           text: "partial",
           completed: false,
+          textAppend: { offset: 0, text: "partial" },
         },
       ]);
     }),
@@ -288,6 +290,7 @@ describe("CodexAdapterV2 assistant message streaming", () => {
           itemId: "message-1",
           text: "one two three",
           completed: false,
+          textAppend: { offset: 0, text: "one two three" },
         },
       ]);
     }),

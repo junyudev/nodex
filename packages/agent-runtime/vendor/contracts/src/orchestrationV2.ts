@@ -2378,6 +2378,15 @@ const OrchestrationV2EventBase = Schema.Struct({
   occurredAt: Schema.DateTimeUtc,
 });
 
+const TurnItemTextAppend = Schema.Struct({
+  itemId: TurnItemId,
+  revision: NonNegativeInt,
+  offset: NonNegativeInt,
+  text: Schema.NonEmptyString,
+  updatedAt: Schema.DateTimeUtc,
+});
+export type TurnItemTextAppend = typeof TurnItemTextAppend.Type;
+
 export const OrchestrationV2DomainEvent = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
@@ -2496,6 +2505,11 @@ export const OrchestrationV2DomainEvent = Schema.Union([
     ...OrchestrationV2EventBase.fields,
     type: Schema.Literal("message.delivery.updated"),
     payload: OrchestrationV2MessageDeliveryReceipt,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2EventBase.fields,
+    type: Schema.Literal("turn-item.text-appended"),
+    payload: TurnItemTextAppend,
   }),
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
@@ -3398,6 +3412,11 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
     ...OrchestrationV2JsonEventBaseFields,
     type: Schema.Literal("message.delivery.updated"),
     payload: OrchestrationV2MessageDeliveryReceipt,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2JsonEventBaseFields,
+    type: Schema.Literal("turn-item.text-appended"),
+    payload: TurnItemTextAppend.mapFields((fields) => ({ ...fields, updatedAt: Schema.DateTimeUtcFromString })),
   }),
   Schema.Struct({
     ...OrchestrationV2JsonEventBaseFields,

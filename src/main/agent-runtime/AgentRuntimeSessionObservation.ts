@@ -1,12 +1,11 @@
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import type { AgentEvent } from "@nodex/agent-runtime/contracts";
 import { AgentRuntimeApplication } from "./AgentRuntimeApplication";
 import { AgentRuntimeSupervisor } from "./AgentRuntimeSupervisor";
 
 export type SessionObservationSignal =
-  | { readonly kind: "event"; readonly event: AgentEvent }
+  | { readonly kind: "invalidation"; readonly sequence: number }
   | { readonly kind: "reset" };
 
 class SessionObservationUnavailable extends Data.TaggedError("SessionObservationUnavailable") {}
@@ -27,7 +26,11 @@ export const makeSessionObservation = Effect.gen(function* () {
         // observer abandoned that way, and an unanswered release does not hold the watcher back.
         const admitted = yield* Effect.acquireRelease(
           connection
-            .request("events.observe", { threadId: target.threadId, afterSequence })
+            .request("events.observe", {
+              threadId: target.threadId,
+              afterSequence,
+              delivery: "invalidation",
+            })
             .pipe(Effect.interruptible),
           ({ subscriptionId }) =>
             connection
@@ -41,9 +44,11 @@ export const makeSessionObservation = Effect.gen(function* () {
             previous = delivery.delivery;
             if (gap) return { kind: "reset" };
             const event = delivery.notification;
-            if (event.type !== "event" && event.type !== "event.error") return null;
+            if (event.type !== "event.invalidation" && event.type !== "event.error") return null;
             if (event.subscriptionId !== admitted.subscriptionId) return null;
-            return event.type === "event" ? { kind: "event", event: event.event } : "ended";
+            return event.type === "event.invalidation"
+              ? { kind: "invalidation", sequence: event.sequence }
+              : "ended";
           }),
           Stream.filter((signal) => signal !== null),
           // A failed observer delivers nothing more, so the watch ends with a reset and the
