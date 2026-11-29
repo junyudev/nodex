@@ -1,4 +1,3 @@
-import { getIntl } from "@/lib/i18n";
 import { useCallback, useLayoutEffect, useMemo } from "react";
 import { atom, useAtomValue, type Atom } from "jotai";
 import type {
@@ -6,7 +5,6 @@ import type {
   CodexComposerIntent,
   CodexLiveFileAttachment,
   CodexPastedTextAttachment,
-  CodexReviewDiffCommentAttachment,
 } from "@/lib/types";
 import {
   getReviewDiffCommentAttachmentsSnapshot,
@@ -14,7 +12,6 @@ import {
 } from "@/lib/review-diff-comment-attachment-store";
 import { ComposerScope, RouteScope } from "@/lib/workbench-ui-scopes";
 import {
-  appScope,
   atomWithExternalStore,
   persistedAtom,
   scopedAtom,
@@ -23,12 +20,9 @@ import {
   usePersistedAtomValue,
   useMaitaiStore,
   getConcretePersistedAtom,
-  preloadPersistedAtom,
   useScopeHandle,
   useSetPersistedAtom,
   type PersistedLoadable,
-  type MaitaiStore,
-  type ScopeHandle,
 } from "@/lib/maitai";
 import {
   createResolvedComposerImageAttachment,
@@ -36,9 +30,6 @@ import {
   isManagedComposerImageSource,
   type ComposerImageAttachment,
 } from "./image-attachments/composer-image-attachment-model";
-import type { CodexAppModelContextAttachment } from "../../../../../shared/codex-untrusted-app-input";
-import type { BrowserAnnotationAttachment } from "../../../../../shared/browser-annotation";
-import type { ImageEditComposerDraftSnapshot } from "@/lib/image-edit-composer-channel";
 
 export type { ComposerImageAttachment } from "./image-attachments/composer-image-attachment-model";
 
@@ -67,28 +58,6 @@ export type ComposerPastedTextAttachment =
       readonly generation: number;
       readonly error: string;
     });
-
-export interface ComposerCompletedDraftSnapshot extends Partial<
-  import("../../thread-text-selection-draft").ThreadTextSelectionDraftSnapshot
-> {
-  readonly prompt: string;
-  readonly promptDocument?: ComposerPromptDocument;
-  readonly fileAttachments: readonly ComposerFileAttachment[];
-  readonly addedFiles: readonly ComposerFileAttachment[];
-  readonly imageAttachments: readonly ComposerImageAttachment[];
-  readonly appshotContexts: readonly CodexComposerAppshotContext[];
-  readonly pastedTextAttachments: readonly ComposerPastedTextAttachment[];
-  readonly commentAttachments: readonly CodexReviewDiffCommentAttachment[];
-  readonly appModelContextAttachments?: readonly CodexAppModelContextAttachment[];
-  readonly browserAnnotationAttachments?: readonly BrowserAnnotationAttachment[];
-  readonly imageEditDraft?: ImageEditComposerDraftSnapshot;
-  readonly goalModeActive: boolean;
-}
-
-export interface ComposerDraftTransfer extends ComposerCompletedDraftSnapshot {
-  readonly transferId: string;
-  readonly targetConversationId: string;
-}
 
 export type ComposerPromptDraftMap = Record<string, string>;
 
@@ -324,16 +293,6 @@ export const clearComposerCompletedDraftAtom = scopedWritableAtom(
   { debugLabel: "clear-composer-completed-draft" },
 );
 
-export const composerDraftTransferFamily = scopedAtomFamily({
-  scope: appScope,
-  debugLabel: "composer-draft-transfer",
-  key: (conversationId: string) => conversationId.trim(),
-  create: () =>
-    scopedAtom<ComposerDraftTransfer | null>(appScope, null, {
-      debugLabel: "composer-draft-transfer-value",
-    }),
-});
-
 export const composerReviewCommentAttachmentsFamily = scopedAtomFamily({
   scope: ComposerScope,
   debugLabel: "composer-review-comment-attachments",
@@ -345,149 +304,6 @@ export const composerReviewCommentAttachmentsFamily = scopedAtomFamily({
       subscribe: subscribeReviewDiffCommentAttachments,
     }),
 });
-
-export function createComposerDraftTransfer(
-  targetConversationId: string,
-  snapshot: ComposerCompletedDraftSnapshot,
-): ComposerDraftTransfer {
-  const normalizedConversationId = targetConversationId.trim();
-  if (!normalizedConversationId)
-    throw new Error("Composer transfer requires a target conversation id");
-  assertComposerDraftTransferReady(snapshot);
-  return {
-    ...snapshot,
-    transferId: createTransferId(),
-    targetConversationId: normalizedConversationId,
-  };
-}
-
-function assertComposerDraftTransferReady(snapshot: ComposerCompletedDraftSnapshot): void {
-  if (snapshot.pastedTextAttachments.some((attachment) => attachment.status !== "ready")) {
-    throw new Error(
-      getIntl().formatMessage({
-        id: "conversation.composerDraftState.finishPastedText",
-        defaultMessage: "Finish or remove pasted text attachments before saving this draft",
-      }),
-    );
-  }
-  if (
-    snapshot.imageAttachments.some(
-      (attachment) =>
-        attachment.materializationStatus !== "ready" ||
-        attachment.materialization === null ||
-        attachment.uploadStatus !== "idle",
-    )
-  ) {
-    throw new Error(
-      getIntl().formatMessage({
-        id: "conversation.composerDraftState.finishImages",
-        defaultMessage: "Finish or remove image attachments before saving this draft",
-      }),
-    );
-  }
-}
-
-/** Saves the target's restart-safe draft before its conversation is mounted. */
-export async function persistComposerDraftTransfer(
-  store: MaitaiStore,
-  transfer: ComposerDraftTransfer,
-): Promise<void> {
-  const targetConversationId = transfer.targetConversationId.trim();
-  if (!targetConversationId) throw new Error("Composer transfer requires a target conversation id");
-  assertComposerDraftTransferReady(transfer);
-  const images = persistableComposerImages(transfer.imageAttachments);
-  if (
-    images.length !== transfer.imageAttachments.length ||
-    images.some((image) => decodePersistedComposerImage(image).length !== 1)
-  ) {
-    throw new Error(
-      getIntl().formatMessage({
-        id: "conversation.composerDraftState.saveImagesLocally",
-        defaultMessage: "Image attachments must be saved locally before saving this draft",
-      }),
-    );
-  }
-  await Promise.all([
-    preloadPersistedAtom(store, composerPromptDraftsAtom),
-    preloadPersistedAtom(store, composerImageDraftsAtom),
-  ]);
-  const promptAtom = getConcretePersistedAtom(store, composerPromptDraftsAtom);
-  const imageAtom = getConcretePersistedAtom(store, composerImageDraftsAtom);
-  for (const loadable of [store.jotaiStore.get(promptAtom), store.jotaiStore.get(imageAtom)]) {
-    if (loadable.status !== "ready") {
-      throw (
-        loadable.error ??
-        new Error(
-          getIntl().formatMessage({
-            id: "conversation.composerDraftState.storageUnavailable",
-            defaultMessage: "Composer draft storage is not ready",
-          }),
-        )
-      );
-    }
-  }
-  const aliases = [`local:${targetConversationId}`];
-  const document = transfer.promptDocument ?? { text: transfer.prompt, links: [], mentions: [] };
-  const expectedDocument = JSON.stringify(
-    deserializeComposerPromptDraft(serializeComposerPromptDraft(document)),
-  );
-  const expectedImages = JSON.stringify(images.flatMap(decodePersistedComposerImage));
-  const assertPromptUnchanged = (drafts: ComposerPromptDraftMap): void => {
-    const existing = readComposerPromptDocument(drafts, aliases);
-    if (existing.text.length > 0 && JSON.stringify(existing) !== expectedDocument) {
-      throw new Error(
-        getIntl().formatMessage({
-          id: "conversation.composerDraftState.draftChanged",
-          defaultMessage: "The saved conversation's draft changed. Keep this side chat open.",
-        }),
-      );
-    }
-  };
-  const assertImagesUnchanged = (drafts: ComposerImageDraftMap): void => {
-    const existing = drafts[aliases[0]!] ?? [];
-    if (existing.length > 0 && JSON.stringify(existing) !== expectedImages) {
-      throw new Error(
-        getIntl().formatMessage({
-          id: "conversation.composerDraftState.imagesChanged",
-          defaultMessage: "The saved conversation's images changed. Keep this side chat open.",
-        }),
-      );
-    }
-  };
-  assertPromptUnchanged(store.jotaiStore.get(promptAtom).value);
-  assertImagesUnchanged(store.jotaiStore.get(imageAtom).value);
-  const writes = await Promise.allSettled([
-    store.jotaiStore.set(promptAtom, (drafts) => {
-      assertPromptUnchanged(drafts);
-      return updateComposerPromptDocumentDrafts(drafts, aliases, document);
-    }),
-    store.jotaiStore.set(imageAtom, (drafts) => {
-      assertImagesUnchanged(drafts);
-      return updateComposerImageDrafts(drafts, aliases, images);
-    }),
-  ]);
-  for (const write of writes) {
-    if (write.status === "rejected") throw write.reason;
-  }
-}
-
-export function publishComposerDraftTransfer(
-  appHandle: ScopeHandle,
-  transfer: ComposerDraftTransfer,
-): void {
-  appHandle.set(composerDraftTransferFamily(transfer.targetConversationId), transfer);
-}
-
-export function consumeComposerDraftTransfer(
-  appHandle: ScopeHandle,
-  targetConversationId: string,
-): ComposerDraftTransfer | null {
-  const definition = composerDraftTransferFamily(targetConversationId);
-  const transfer = appHandle.get(definition);
-  if (!transfer) return null;
-  appHandle.set(definition, null);
-  return transfer;
-}
 
 /** The alias a root Session's Composer also saves its prompt under, so the chat's row can see it. */
 export function sessionComposerPromptAlias(sessionId: string): string {
@@ -728,12 +544,6 @@ export function useComposerImageDraft(
     [aliases, setDrafts],
   );
   return useMemo(() => ({ loadable, images, setImages }), [images, loadable, setImages]);
-}
-
-function createTransferId(): string {
-  return typeof crypto?.randomUUID === "function"
-    ? crypto.randomUUID()
-    : `composer-transfer:${Date.now()}:${Math.random()}`;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
