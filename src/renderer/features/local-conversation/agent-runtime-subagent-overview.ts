@@ -11,6 +11,7 @@ import {
 } from "../../../shared/agent-runtime-subagent-display";
 import { agentRuntimeTime } from "./agent-runtime-transcript-projection";
 import { recoveryStatusLabel } from "./projection/conversation-recovery-presentation";
+import { workflowRunDisplayName } from "@/lib/workflow-run-name";
 
 export type SubagentAttentionKind = NonNullable<AgentSubagentOverviewItem["attention"]>;
 
@@ -28,6 +29,8 @@ export interface SubagentOverviewRow extends CodexSubagentOverviewRow {
    * but never the subagent's place among its siblings.
    */
   readonly delegatedAtMs?: number | null;
+  /** Present when the subagent is a workflow run: its plan and how far it has come. */
+  readonly workflow?: AgentSubagentOverviewItem["workflow"];
 }
 
 const ATTENTION_MESSAGES = defineMessages({
@@ -128,7 +131,16 @@ export const projectAgentRuntimeSubagent = (
   canStopRun: (runId: string | null) => boolean = () => true,
   rootThreadId = subagent.threadId,
 ): SubagentOverviewRow => {
-  const { displayName } = projectAgentRuntimeSubagentDisplay(subagent);
+  const display = projectAgentRuntimeSubagentDisplay(subagent).displayName;
+  const fallbackName =
+    display ??
+    getIntl().formatMessage({
+      id: "conversation.agentRuntimeSubagentOverview.subagent",
+      defaultMessage: "Subagent",
+    });
+  const displayName = subagent.workflow
+    ? workflowRunDisplayName(subagent.workflow, fallbackName)
+    : display;
   const outcome = outcomeOf(subagent.status);
   return {
     threadId: agentRuntimeSubagentKey(subagent),
@@ -138,13 +150,9 @@ export const projectAgentRuntimeSubagent = (
         ? rootThreadId
         : (subagent.parentTaskChildThreadId ?? subagent.parentTaskId),
     parentTurnKey: subagent.runId,
-    displayName:
-      displayName ??
-      getIntl().formatMessage({
-        id: "conversation.agentRuntimeSubagentOverview.subagent",
-        defaultMessage: "Subagent",
-      }),
+    displayName: displayName ?? fallbackName,
     actorName: displayName,
+    ...(subagent.workflow ? { workflow: subagent.workflow } : {}),
     agentRole: null,
     agent: agentRuntimeSubagentAgent(subagent),
     spawnModel: subagent.modelSelection?.model ?? subagent.model,
@@ -203,7 +211,9 @@ export const projectAgentRuntimeSubagent = (
     // Either answers for the Run that owns its current turn.
     canStop:
       isLive(subagent.status) &&
-      (subagent.childThreadId !== null || subagent.runId !== null) &&
+      (subagent.origin === "app_owned"
+        ? subagent.childThreadId !== null
+        : subagent.runId !== null) &&
       canStopRun(subagent.runId),
     canInteract: subagent.origin === "app_owned" && subagent.childThreadId !== null,
     showInlineActivity:

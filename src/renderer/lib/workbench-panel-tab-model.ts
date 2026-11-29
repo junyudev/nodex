@@ -159,6 +159,10 @@ export interface SubagentsPanelTab {
   selectedCanInteract?: boolean;
   /** This provider-owned batch has detail records in place of a child transcript. */
   selectedNativeWork?: ConversationAgent;
+  /** The selected thread holds a workflow run, which shows as its plan, never as a chat. */
+  selectedWorkflowRun?: true;
+  /** The run the selected subagent works for; Back returns to it. */
+  selectedWorkflowParent?: { readonly threadId: string; readonly displayName: string };
   selectedHydration: SelectedSubagentHydrationState | null;
   title: "Subagents";
   stateKey: number;

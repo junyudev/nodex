@@ -733,6 +733,12 @@ generated text. When dynamic workflows are off for the Claude account, the toggl
 visible but disabled with that reason and no request is sent; if Claude Code still runs a
 chat without Ultracode, the chat says so.
 
+A workflow member has a read-only conversation that updates while it runs. It shows the
+member's prompt, thinking, tool calls and their results, and assistant replies. Retries
+continue in the same conversation. Calls with no recorded result are interrupted when the
+member stops, and the conversation labels the progress excerpt as a partial answer when
+Claude Code hasn't recorded a final reply.
+
 A Claude chat changes model, effort, Fast and Ultracode on its running Claude Code process
 before the next message, so background agents, shells and workflows keep running. An
 unconfirmed change prevents that message from being sent. Before every new turn,
@@ -962,7 +968,8 @@ runs on an SSH execution host. An archived conversation stays named but no longe
 Nodex cannot find, because it was deleted or never existed here, reads as another agent.
 
 Product surfaces call delegated children subagents. Consecutive subagent items in the same
-parent Run form a compact activity row: stable avatars, readable names and current status.
+parent Run form a compact activity row: stable avatars, readable names and current status. A
+workflow run, described below, always stands as its own row.
 Messages and other raw items break groups, including hidden items; a group retains its first
 anchor and first-seen task order when metadata changes. A task appears once within its group.
 Up to three names appear; larger groups show the first two and an overflow count, with at
@@ -1043,6 +1050,50 @@ delegator. Already-settled turns keep their results. Stop from inside the subage
 holds its queued follow-ups for the person to resume. Held follow-ups count as work again
 when the queue resumes.
 
+A Claude Code workflow, the multi-agent plan Ultracode runs, is one delegation with a plan of its
+own, so it reads as a run rather than as a conversation. Its script names it: a script named
+`promo-film-foundation` reads as Promo film foundation, and a name already written as words stays
+as written. The script's description says more wherever there is room.
+
+In the transcript the launch is one row, never a tool call beside a subagent; a launch that fails
+before a run starts keeps its tool error instead. The row shows the run's mark and name, then the
+phase it is working through and how long it has run, or once it ends how it ended and how long it
+took. Beneath them a rail has one segment per phase that fills as that phase's agents finish, red
+where they failed, beside how many of its agents are done and how many failed. Hovering the name
+shows the description, the Agent and, while the run works, Stop; clicking it opens the run beside
+the conversation.
+
+The Subagents overview shows the run as one subagent, on the map and in the list, with the same
+rail and agent count in place of a model or preview, and the lead counts it once. Its agents are
+not drawn there; the run lists them.
+
+The run's own view names the run, its Agent and, while it works, Stop. Beneath them come the
+description and one line saying how the run stands, how many of its agents are done and failed, how
+long it has run and the tokens and tool calls it used. The plan follows in order: every phase the
+script declares, listed from the moment it launches with its description, then any phase the run
+reached without declaring, then the agents that ran outside every phase. A phase shows how it
+stands, how many of its agents have finished and failed, and how long it took. A phase that is
+working or failed opens to its agents, a finished one folds to its line, and once the run ends a
+phase without agents says whether the run reached it. Each agent shows how it stands, its name, the
+error it failed with, the answer it gave or the brief it is working on, its retry attempt, its
+tokens and tool calls when the view is wide enough, and its time. A long phase shows its first ten
+agents and every failure; Show more brings the rest. When the run ends its result follows the plan:
+its closing summary and, once Claude Code has saved the run's report, the value its script
+returned, shown as JSON up to 64 KB, and the lines it logged, up to 100. The script it ran is one
+fold away, its path on hover. Nothing in the view is a message, and the run takes none.
+
+Each agent opens its own read-only conversation: its computed brief, its thinking, the tools it
+used with their results, and its answer, live while it works. A structured answer appears as JSON.
+An agent whose transcript has no answer can show an excerpt from the run's progress. The brief
+names the run as its sender. The header names the run first, and Back returns to the run.
+Members open as soon as they appear in the plan, including after the launching turn ends.
+Stop ends the whole run even after the turn that launched it ends. Unfinished agents read
+Stopped. Agents of a run have no Stop of their own.
+
+Imported Claude Code conversations show workflow runs and their available member transcripts.
+When the saved history has no outcome for a launch, the run shows as Stopped and still opens its
+script, plan, and any saved member conversations.
+
 An Antigravity subagent batch appears in the transcript and the Subagents tab. Opening
 it loads the children Antigravity can identify and their recent steps in the same
 read-only detail view, without a composer. Each child's transcript can be unavailable
@@ -1056,7 +1107,8 @@ Messages Nodex sends itself say so. Queued input waits in the queue above the Co
 delivered it appears, like steering, as an ordinary user message without a delivery label.
 Subagents reporting back read like the row that started them: the same avatars and names
 with the same details on hover, then how they ended — finished, failed or stopped — and each
-name opens its own subagent. A report whose subagents the parent no longer lists keeps the
+name opens its own subagent. A workflow report shows the run's name, outcome and final phase
+counts, and opens the run. A report whose subagents the parent no longer lists keeps the
 Runtime's message and opens the one subagent it names. Other reported work — finished
 background work or a restart continuation — appears as a compact row. When
 a report starts an automatic Run, that row opens the Run's response, so the reason the

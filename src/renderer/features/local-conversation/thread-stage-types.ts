@@ -229,6 +229,8 @@ export interface ThreadOpenSubagentPayload {
   canInteract?: boolean;
   showInlineActivity?: boolean;
   diffStats: ThreadSubagentDiffStats | null;
+  /** The workflow run this subagent works for, when it was opened from that run. */
+  workflowRun?: { readonly threadId: string; readonly displayName: string };
 }
 
 export interface ThreadOpenThreadContext {

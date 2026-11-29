@@ -22,7 +22,10 @@ import {
   snoozeTimeSlots,
 } from "./custom-snooze-time";
 import type { CodexThreadSummary, ProjectSession } from "../../shared/types";
-import { nativeConversationIdentity } from "./conversation-identity";
+import {
+  conversationIdentityQueryOptions,
+  nativeConversationIdentity,
+} from "./conversation-identity";
 import { prepareCreatedThreadNavigation } from "./created-thread-navigation";
 import type { CodexCreatedThreadResolution } from "../../shared/codex-child-thread-summary";
 import type { AgentTurnItem } from "@nodex/agent-runtime/contracts";
@@ -408,6 +411,39 @@ describe("conversation identity", () => {
     linkedAt: "2026-11-01T00:00:00.000Z",
     executionProfile: { modelId: "gpt-6.1-sol", reasoningEffort: "high", serviceTier: null },
     ...overrides,
+  });
+
+  test("resolves a provider-derived workflow sender alongside a native Codex thread", async () => {
+    const threadId = "thread:provider:claudeAgent:native-thread:task-workflow";
+    const workflow = {
+      threadId,
+      sessionId: "session",
+      title: "passkey-rollout",
+      role: "subagent",
+      workflowRun: true,
+      agent: { kind: "claudeAgent", providerInstanceId: "claudeAgent", model: null, effort: null },
+      archived: false,
+      host: null,
+    };
+    const native = summary();
+    const replies = new Map<string, unknown>([
+      ["agent-runtime:thread:identity", workflow],
+      ["codex:thread:summary:get", native],
+    ]);
+    vi.stubGlobal("window", { api: { invoke: async (channel: string) => replies.get(channel) } });
+    try {
+      const queries = new QueryClient();
+      // A run is named the way its own view names it.
+      expect(await queries.fetchQuery(conversationIdentityQueryOptions(threadId))).toEqual({
+        ...workflow,
+        title: "Passkey rollout",
+      });
+      expect(await queries.fetchQuery(conversationIdentityQueryOptions(native.threadId))).toEqual(
+        nativeConversationIdentity(native, null),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   describe("native conversation identity", () => {

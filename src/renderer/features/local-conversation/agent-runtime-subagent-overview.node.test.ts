@@ -230,7 +230,7 @@ describe("Runtime subagent overview", () => {
       projectAgentRuntimeSubagent({
         ...task,
         origin: "provider_native",
-        childThreadId: null,
+        childThreadId: "workflow-member",
         runId: null,
       }),
     ).toMatchObject({ canStop: false });

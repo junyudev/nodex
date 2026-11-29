@@ -319,6 +319,10 @@ const AERIAL_VIEW_PATHS = lineGlyphPaths(
   "M6.75 4.75h6.5M4.75 6.75v5.5a3 3 0 0 0 3 3h5.5",
 );
 
+// A run's phases as staggered bars: each starts where the one before it is under way, so the
+// mark reads as a plan worked through in order rather than as one task.
+const WORKFLOW_RUN_PATHS = lineGlyphPaths("M3.25 5h6.5", "M6.75 10h6.5", "M10.25 15h6.5");
+
 // Five points on round joins, so the star reads softly at the house line weight.
 const STAR =
   "M10 3.55 11.79 8.18 16.75 8.46 12.9 11.59 14.17 16.39 10 13.7 5.83 16.39 7.1 11.59 3.25 8.46 8.21 8.18z";
@@ -379,6 +383,11 @@ export function DelegationMapIcon(props: CanonicalIconProps) {
 /** Every chat's work seen from above: leads and the subagents their work went to. */
 export function AerialViewIcon(props: CanonicalIconProps) {
   return <CanonicalGlyph {...props} paths={AERIAL_VIEW_PATHS} />;
+}
+
+/** A workflow run: a plan of phases, each worked by its own agents. */
+export function WorkflowRunIcon(props: CanonicalIconProps) {
+  return <CanonicalGlyph {...props} paths={WORKFLOW_RUN_PATHS} />;
 }
 
 export function SunIcon(props: CanonicalIconProps) {

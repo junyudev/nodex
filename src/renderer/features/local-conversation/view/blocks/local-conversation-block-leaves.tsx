@@ -22,6 +22,7 @@ import { useConversationVisualizationContext } from "../inline-visualization-con
 import { AutomaticApprovalReviewSurface } from "../shared/automatic-approval-review-surface";
 import { MultiAgentActionSurface } from "../shared/multi-agent-action-surface";
 import { DelegatedTaskGroup, RuntimeNoticeRow } from "../shared/delegated-task-row";
+import { WorkflowRunActivity } from "../shared/workflow-run-activity";
 import { AnswerModerationNotice } from "../shared/answer-moderation-notice";
 import { codexAnswerModerationWithholdsText } from "../../../../../shared/codex-answer-moderation";
 import {
@@ -882,6 +883,18 @@ export function ThreadDelegatedTaskBlock({
   );
   if (block.type !== "delegatedTask") return null;
   const tasks = entries.flatMap((entry) => (entry.delegatedTask ? [entry.delegatedTask] : []));
+  const workflow = tasks.length === 1 && tasks[0]?.workflow ? tasks[0] : null;
+  if (workflow)
+    return (
+      <WorkflowRunActivity
+        task={workflow}
+        parentThreadId={block.entry.threadId}
+        membership={childMemberships?.find(
+          (child) => child.threadId === (workflow.childThreadId ?? workflow.taskId),
+        )}
+        onOpenThread={onOpenThread}
+      />
+    );
   return (
     <DelegatedTaskGroup
       tasks={tasks}

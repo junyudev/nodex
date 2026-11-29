@@ -18,6 +18,10 @@ import {
 } from "../../agent-runtime-subagent-overview";
 import { useAgentIdentity } from "../shared/agent-identity";
 import { SubagentAvatar, SubagentGlyphIcon } from "../shared/subagent-avatar";
+import { WorkflowRunIcon } from "@/components/shared/icons";
+import { WorkflowPhaseRail } from "../shared/workflow-run-glyphs";
+import { WorkflowAgentTally } from "../shared/workflow-run-activity";
+import { workflowRunTotals } from "../../workflow-run-presentation";
 import { DiffStats } from "../shared/tools/diff-file-shared";
 import {
   DELEGATION_MAP_GEOMETRY,
@@ -519,12 +523,15 @@ function DelegationNodeCard({
       {status.text}
     </span>
   );
-  const avatar =
-    row.identityThreadId === null ? (
-      <SubagentGlyphIcon className="size-4.5 shrink-0 text-token-text-tertiary" />
-    ) : (
-      <SubagentAvatar seed={row.identityThreadId} className="size-4.5 shrink-0" />
-    );
+  const workflow = row.workflow;
+  const avatar = workflow ? (
+    <WorkflowRunIcon className="size-4.5 shrink-0 text-token-text-tertiary" />
+  ) : row.identityThreadId === null ? (
+    <SubagentGlyphIcon className="size-4.5 shrink-0 text-token-text-tertiary" />
+  ) : (
+    <SubagentAvatar seed={row.identityThreadId} className="size-4.5 shrink-0" />
+  );
+  const workflowTotals = workflow ? workflowRunTotals(workflow.phases) : null;
   const agentName =
     identity?.agentName ??
     intl.formatMessage({
@@ -544,16 +551,24 @@ function DelegationNodeCard({
           {avatar}
           <span className="truncate">{row.displayName}</span>
         </span>
-        <span className="flex min-w-0 items-center gap-1.5 pl-6 text-xs/4 text-token-text-secondary">
-          <span className="truncate">{settings}</span>
-          {row.diffStats ? (
-            <DiffStats
-              additions={row.diffStats.linesAdded}
-              deletions={row.diffStats.linesRemoved}
-              className="ml-auto shrink-0 pl-2"
-            />
-          ) : null}
-        </span>
+        {workflow && workflowTotals ? (
+          // A run's progress says more on its card than the model it runs on.
+          <span className="flex min-w-0 items-center gap-2 pl-6 text-xs/4 text-token-text-secondary">
+            <WorkflowPhaseRail phases={workflow.phases} runLive={live} className="w-20 shrink-0" />
+            <WorkflowAgentTally totals={workflowTotals} className="min-w-0 truncate" />
+          </span>
+        ) : (
+          <span className="flex min-w-0 items-center gap-1.5 pl-6 text-xs/4 text-token-text-secondary">
+            <span className="truncate">{settings}</span>
+            {row.diffStats ? (
+              <DiffStats
+                additions={row.diffStats.linesAdded}
+                deletions={row.diffStats.linesRemoved}
+                className="ml-auto shrink-0 pl-2"
+              />
+            ) : null}
+          </span>
+        )}
       </>
     ) : (
       // A folded card is one that reported back: its solid edge says so, and its line keeps
@@ -562,7 +577,12 @@ function DelegationNodeCard({
         <HarnessMark agent={row.agent} identity={identity} />
         {avatar}
         <span className="min-w-0 truncate text-token-foreground">{row.displayName}</span>
-        {identity?.modelName ? (
+        {workflowTotals ? (
+          <WorkflowAgentTally
+            totals={workflowTotals}
+            className="min-w-0 shrink-[4] truncate text-xs/4"
+          />
+        ) : identity?.modelName ? (
           <span className="min-w-0 shrink-[4] truncate text-xs/4">{identity.modelName}</span>
         ) : null}
         {status.tone === "settled" && (row.outcome ?? "completed") === "completed"

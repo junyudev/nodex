@@ -243,8 +243,11 @@ function groupDelegatedTasks(
     }
     const previous = groups.at(-1)?.block;
     if (
+      // A workflow run is one delegation with a plan of its own; it stands as its own row.
+      task.workflow ||
       previous?.type !== "delegatedTask" ||
       !previous.entry.delegatedTask ||
+      previous.entry.delegatedTask.workflow ||
       previous.turnId !== block.turnId ||
       previous.entry.threadId !== block.entry.threadId
     ) {

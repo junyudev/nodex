@@ -546,20 +546,25 @@ function notificationNotice(
   source: Extract<AgentTurnItem, { type: "notification" }>["source"],
   outcome: Extract<AgentTurnItem, { type: "notification" }>["outcome"],
 ): CodexRuntimeNotice {
-  switch (source.kind) {
+  const report =
+    source.kind === "background_task" && "work" in source && source.work === "subagent"
+      ? { ...source, kind: "subagent" as const }
+      : source;
+  switch (report.kind) {
     case "delegated_task":
     case "subagent":
       return {
         kind: "report",
         source: "subagent",
         outcome,
-        childThreadId: source.childThreadId ?? null,
-        taskIds: source.kind === "delegated_task" ? source.taskIds : [],
+        childThreadId: report.childThreadId ?? null,
+        taskIds: report.kind === "delegated_task" ? report.taskIds : [],
+        ...(report.kind === "subagent" && report.workflow ? { workflow: report.workflow } : {}),
       };
     case "command":
     case "monitor":
     case "system":
-      return { kind: "report", source: source.kind, outcome, childThreadId: null, taskIds: [] };
+      return { kind: "report", source: report.kind, outcome, childThreadId: null, taskIds: [] };
     default:
       return { kind: "report", source: "background", outcome, childThreadId: null, taskIds: [] };
   }
@@ -944,6 +949,7 @@ export function projectAgentRuntimeItem(
         id,
         taskId: item.subagentId,
         ownerRunId: item.runId,
+        origin: item.origin,
         childThreadId: item.childThreadId,
         title: display.displayName || firstLine(item.prompt) || "Subagent",
         ...(display.agentPath ? { agentPath: display.agentPath } : {}),
@@ -957,6 +963,7 @@ export function projectAgentRuntimeItem(
             : agentRuntimeDelegatedTaskStatus(item.status),
         prompt: item.prompt,
         startedAtMs: agentRuntimeTime(item.startedAt),
+        ...(item.workflow ? { workflow: item.workflow } : {}),
         summary:
           (isLive(item.status)
             ? (item.progress ?? item.result)
