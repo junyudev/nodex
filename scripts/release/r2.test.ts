@@ -61,9 +61,10 @@ function fakeBucket() {
         : new Response(null, { status: 404 });
     }
     if (request.method === "GET") {
-      return current
-        ? new Response(current, { headers: { etag: etag! } })
-        : new Response(null, { status: 404 });
+      if (!current) return new Response(null, { status: 404 });
+      const responseTag =
+        request.headers.get("accept-encoding") === "identity" ? etag : `W/${etag}`;
+      return new Response(current, { headers: { etag: responseTag! } });
     }
     expect(request.method).toBe("PUT");
     const headers = request.headers;
@@ -269,14 +270,18 @@ test.each(["stable", "nightly"] as const)(
     const sibling = channel === "stable" ? "nightly" : "stable";
     const siblingKey = `updates/${sibling}/arm64/appcast.xml`;
     objects.set(siblingKey, new TextEncoder().encode("untouched"));
+    const existingFeed = (buildVersion: string) =>
+      new TextEncoder().encode(
+        `<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><item><sparkle:version>${buildVersion}</sparkle:version></item></channel></rss>`,
+      );
     for (const buildVersion of ["2.0.0", bundle.releaseIdentity.buildVersion]) {
-      const conflictingFeed = `<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><item><sparkle:version>${buildVersion}</sparkle:version></item></channel></rss>`;
-      objects.set(feedKey("windows-x64"), new TextEncoder().encode(conflictingFeed));
+      objects.set(feedKey("windows-x64"), existingFeed(buildVersion));
       await expect(publishAppcastsToR2({ ...fixture, bucket })).rejects.toThrow(
         buildVersion === "2.0.0" ? "cannot move" : "different bytes",
       );
       expect(objects.has(feedKey("arm64"))).toBe(false);
     }
+    objects.set(feedKey("arm64"), existingFeed("0.1.0"));
     objects.set(feedKey("windows-x64"), expectedFeed("windows-x64"));
     const published = await publishAppcastsToR2({ ...fixture, bucket });
     expect(published.feeds.map(({ path }) => path)).toEqual(RELEASE_ARCHITECTURES.map(feedKey));
