@@ -1,12 +1,24 @@
 import { useIntl } from "@/lib/i18n";
-import type { Dispatch, PointerEvent as ReactPointerEvent, ReactNode, SetStateAction } from "react";
+import {
+  useCallback,
+  useMemo,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
 import { motion, type MotionStyle, type MotionValue } from "motion/react";
 import { APP_SHELL_RIGHT_PANEL_LAYER_CLASS } from "@/lib/app-shell-layers";
 import type { AppShellMainContentLayout } from "@/lib/codex-panel-motion";
 import { cn } from "@/lib/utils";
 import { ConversationContentFrame } from "@/components/ui/conversation-content-frame";
+import {
+  createRightPanelOverlayHost,
+  RightPanelOverlayHostContext,
+} from "@/features/floating-composer/right-panel-overlay-host";
 
 export interface WorkbenchSceneFrameProps {
+  readonly overlay?: ReactNode;
+  readonly preferredOverlayHost?: ReturnType<typeof createRightPanelOverlayHost>;
   readonly ownerKey: string;
   readonly primary: ReactNode;
   readonly primaryTestId: string;
@@ -42,7 +54,6 @@ export interface WorkbenchSceneFrameProps {
   };
   readonly chrome: {
     readonly bottomPanelGlobalHeaderControls: ReactNode;
-    readonly setRightPanelComposerOverlayTarget: Dispatch<SetStateAction<HTMLElement | null>>;
     readonly resizeRightPanel: (event: ReactPointerEvent<HTMLDivElement>) => void;
     readonly resizeBottomPanel: (event: ReactPointerEvent<HTMLDivElement>) => void;
   };
@@ -54,6 +65,8 @@ export interface WorkbenchSceneFrameProps {
  */
 export function WorkbenchSceneFrame({
   ownerKey,
+  overlay,
+  preferredOverlayHost,
   primary,
   primaryTestId,
   primaryHidden,
@@ -63,10 +76,18 @@ export function WorkbenchSceneFrame({
   chrome,
 }: WorkbenchSceneFrameProps) {
   const intl = useIntl();
-  const { setRightPanelComposerOverlayTarget } = chrome;
+  const [panel] = useState(createRightPanelOverlayHost);
+  const attachPanel = useCallback(
+    (element: HTMLDivElement | null) => panel.attach(element),
+    [panel],
+  );
+  const overlayHosts = useMemo(
+    () => ({ panel, preferred: preferredOverlayHost }),
+    [panel, preferredOverlayHost],
+  );
   const rightPanelOnLeft = layout.rightPanel.side === "left";
   const rightPanelConcealed = layout.rightPanel.concealed === true;
-  return (
+  const scene = (
     <div
       className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
       data-workbench-scene-owner={ownerKey}
@@ -139,7 +160,7 @@ export function WorkbenchSceneFrame({
 
             <div className="absolute inset-0 min-h-0 min-w-0 overflow-hidden">
               <motion.div
-                ref={setRightPanelComposerOverlayTarget}
+                ref={attachPanel}
                 data-right-panel-composer-overlay-host="true"
                 className={cn(
                   "absolute top-0 bottom-0 min-w-0 bg-token-main-surface-primary",
@@ -211,5 +232,11 @@ export function WorkbenchSceneFrame({
         </motion.section>
       ) : null}
     </div>
+  );
+  return (
+    <RightPanelOverlayHostContext.Provider value={overlayHosts}>
+      {scene}
+      {overlay}
+    </RightPanelOverlayHostContext.Provider>
   );
 }

@@ -234,6 +234,38 @@ export function useLocalConversationThreadScrollController() {
   return context;
 }
 
+type ThreadSearchScrollCommands = Pick<
+  LocalConversationThreadScrollControllerValue,
+  "getScrollElement" | "holdViewport" | "setScrollMode" | "scrollElementIntoView"
+>;
+
+/** A registered search source borrows its viewport only while that source is bound. */
+export function createThreadSearchScrollAdapter() {
+  let commands: ThreadSearchScrollCommands | null = null;
+  return {
+    bind(next: ThreadSearchScrollCommands) {
+      commands = next;
+      return () => {
+        commands = null;
+      };
+    },
+    reveal(
+      target: HTMLElement,
+      behavior: ScrollBehavior,
+      navigation: NonNullable<Parameters<ThreadSearchScrollCommands["scrollElementIntoView"]>[3]>,
+    ) {
+      if (!commands?.getScrollElement()?.contains(target)) return;
+      // Resident results still retire latest-turn following before moving the viewport.
+      commands.holdViewport();
+      commands.setScrollMode("programmaticFind");
+      commands.scrollElementIntoView(target, behavior, "center", navigation);
+    },
+    returnFocus() {
+      focusThreadScrollRegion(commands?.getScrollElement());
+    },
+  };
+}
+
 /** Creates an independent viewport owner even inside another thread body or portal. */
 export function LocalConversationThreadScrollControllerProvider({
   children,

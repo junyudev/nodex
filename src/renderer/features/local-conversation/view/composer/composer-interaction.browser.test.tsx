@@ -1,3 +1,7 @@
+import {
+  createRightPanelOverlayHost,
+  RightPanelOverlayHostContext,
+} from "@/features/floating-composer/right-panel-overlay-host";
 import { act, render, waitFor, fireEvent } from "@testing-library/react";
 import { createRef } from "react";
 import { expect, test, vi, describe, afterEach, beforeEach } from "vite-plus/test";
@@ -413,10 +417,8 @@ describe("local conversation thread composer", () => {
     const chat = { kind: "session", sessionId: "dock-focus-browser" } as const;
     const model = composerModel(false);
     const actions = buildComposerActions();
-    const target = document.createElement("div");
-    target.style.height = "360px";
-    document.body.append(target);
-    function Surface({ floating }: { floating: boolean }) {
+    const panel = createRightPanelOverlayHost();
+    function Surface() {
       const intent = useComposerDraftIntent(chat);
       return (
         <LocalConversationThreadScrollLayout
@@ -424,7 +426,7 @@ describe("local conversation thread composer", () => {
             <LocalConversationFooter
               model={{ ...model, composerChatKey: chat, composerIntent: intent }}
               actions={actions}
-              rightPanelComposerOverlay={{ enabled: floating, target }}
+              rightPanelComposerOverlay={{ enabled: true }}
             />
           }
         >
@@ -435,9 +437,12 @@ describe("local conversation thread composer", () => {
     const tree = (floating: boolean) => (
       <AppProviders>
         <TestThreadRouteScopePath>
-          <EnsureLocalConversationThreadScrollController>
-            <Surface floating={floating} />
-          </EnsureLocalConversationThreadScrollController>
+          <RightPanelOverlayHostContext.Provider value={{ panel }}>
+            {floating ? <div ref={panel.attach} style={{ height: "360px" }} /> : null}
+            <EnsureLocalConversationThreadScrollController>
+              <Surface />
+            </EnsureLocalConversationThreadScrollController>
+          </RightPanelOverlayHostContext.Provider>
         </TestThreadRouteScopePath>
       </AppProviders>
     );
@@ -478,7 +483,6 @@ describe("local conversation thread composer", () => {
       expect(document.activeElement).toBe(view.getByRole("region", { name: "Conversation" }));
     } finally {
       view.unmount();
-      target.remove();
     }
   });
 

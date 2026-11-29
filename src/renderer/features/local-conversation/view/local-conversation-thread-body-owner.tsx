@@ -96,7 +96,7 @@ import type {
 } from "../thread-stage-types";
 import { LocalConversationForkFromTurnDialog } from "./local-conversation-fork-from-turn-dialog";
 import {
-  focusThreadScrollRegion,
+  createThreadSearchScrollAdapter,
   useLocalConversationThreadScrollController,
 } from "./local-conversation-thread-scroll-controller";
 import {
@@ -268,7 +268,7 @@ async function revealChatHistoryItem(input: {
   readonly turnKey: string;
   readonly unitKey?: string;
   readonly scrollAdapter: ReturnType<typeof createLocalConversationSearchSource>["scrollAdapter"];
-  readonly readScroll: () => ReturnType<typeof useLocalConversationThreadScrollController>;
+  readonly viewport: ReturnType<typeof createThreadSearchScrollAdapter>;
   readonly signal: AbortSignal;
 }): Promise<void> {
   await input.scrollAdapter.scrollToTurn(input.turnKey, { signal: input.signal });
@@ -292,12 +292,9 @@ async function revealChatHistoryItem(input: {
 
   const item = scope.querySelector<HTMLElement>(itemSelector);
   const target = unit || (item && !item.closest("[inert]") ? item : group) || scope;
-  const scroll = input.readScroll();
-  scroll.holdViewport();
-  scroll.setScrollMode("programmaticFind");
   if (target !== scope && group?.contains(target))
     target.scrollIntoView({ block: "nearest", behavior: "instant" });
-  scroll.scrollElementIntoView(target, "instant", "center", {
+  input.viewport.reveal(target, "instant", {
     turnKey: input.turnKey,
     signal: input.signal,
     readTarget: () => (target.isConnected ? target : null),
@@ -788,12 +785,15 @@ export function LocalConversationThreadBodyOwner({
     const viewer = transcriptViewer.current;
     return () => transcriptOwner?.setHistoryViewport(viewer, undefined);
   }, [transcriptOwner]);
-  const threadScrollController = useLocalConversationThreadScrollController();
-  const { scrollElement } = threadScrollController;
-  const searchScrollControllerRef = useRef(threadScrollController);
-  useInsertionEffect(() => {
-    searchScrollControllerRef.current = threadScrollController;
-  }, [threadScrollController]);
+  const {
+    scrollElement,
+    getScrollElement,
+    holdViewport,
+    setScrollMode,
+    scrollElementIntoView,
+    prepareLatestTurnSubmitPlacement,
+    clearPendingLatestTurnSubmitPlacement,
+  } = useLocalConversationThreadScrollController();
   const appHandle = useScopeHandle(appScope);
   const setupProgressLogRef = useRef<HTMLDivElement>(null);
   const [forkDialogState, setForkDialogState] = useState<{
@@ -1147,8 +1147,9 @@ export function LocalConversationThreadBodyOwner({
     (attachmentState === undefined || attachmentState.status === "attached") &&
     !body.showThreadStartProgressPanel;
 
-  const contentSearchSource = useMemo<ContentSearchLocalSource>(() => {
-    return {
+  const { contentSearchSource, searchViewport } = useMemo(() => {
+    const searchViewport = createThreadSearchScrollAdapter();
+    const contentSearchSource: ContentSearchLocalSource = {
       domain: "conversation",
       contextId: searchSource.routeContextId,
       readyForChatReveal,
@@ -1189,7 +1190,7 @@ export function LocalConversationThreadBodyOwner({
               turnKey: target.turnKey,
               unitKey: target.unitKey,
               scrollAdapter: searchSource.scrollAdapter,
-              readScroll: () => searchScrollControllerRef.current,
+              viewport: searchViewport,
               signal,
             });
             return { ...resident, preferredMatchId: null };
@@ -1307,11 +1308,7 @@ export function LocalConversationThreadBodyOwner({
           signal: options?.signal,
           readMatch: () => searchHighlights.readActiveMatch(match.id),
           scroll: (activeElement) => {
-            const scroll = searchScrollControllerRef.current;
-            // A resident mark skips row placement, but still retires latest-turn following.
-            scroll.holdViewport();
-            scroll.setScrollMode("programmaticFind");
-            scroll.scrollElementIntoView(activeElement, "smooth", "center", {
+            searchViewport.reveal(activeElement, "smooth", {
               turnKey: target.turnKey,
               signal: options?.signal,
               readTarget: () => searchHighlights.readActiveMatch(match.id),
@@ -1320,12 +1317,13 @@ export function LocalConversationThreadBodyOwner({
         });
       },
       returnFocus() {
-        focusThreadScrollRegion(searchScrollControllerRef.current.getScrollElement());
+        searchViewport.returnFocus();
       },
       clear() {
         searchHighlights.clear();
       },
     };
+    return { contentSearchSource, searchViewport };
   }, [
     body.threadId,
     persistedSearchTargets,
@@ -1335,16 +1333,20 @@ export function LocalConversationThreadBodyOwner({
     searchHighlights,
     searchReads,
   ]);
+  useInsertionEffect(
+    () =>
+      searchViewport.bind({ getScrollElement, holdViewport, setScrollMode, scrollElementIntoView }),
+    [getScrollElement, holdViewport, scrollElementIntoView, searchViewport, setScrollMode],
+  );
   useRegisterContentSearchSource(contentSearchSource);
 
   const handleEditUserTurn = useCallback(
     async (input: UserTurnEdit) => {
-      if (presentation === "main")
-        threadScrollController.prepareLatestTurnSubmitPlacement({ placeLatestTurn: true });
+      if (presentation === "main") prepareLatestTurnSubmitPlacement({ placeLatestTurn: true });
       try {
         await actions.onEditUserTurn(input);
       } catch (error) {
-        threadScrollController.clearPendingLatestTurnSubmitPlacement();
+        clearPendingLatestTurnSubmitPlacement();
         toastFailure(
           getIntl().formatMessage({
             id: "conversation.threadBodyOwner.editFailed",
@@ -1355,7 +1357,12 @@ export function LocalConversationThreadBodyOwner({
         throw error;
       }
     },
-    [actions, presentation, threadScrollController],
+    [
+      actions,
+      clearPendingLatestTurnSubmitPlacement,
+      prepareLatestTurnSubmitPlacement,
+      presentation,
+    ],
   );
 
   const runForkChoice = useCallback(

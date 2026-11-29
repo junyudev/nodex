@@ -116,7 +116,6 @@ function SharedConnectedSessionThread({
   onOpenBackgroundTerminalOutput,
   onToggleSummaryComputerUsePip,
   rightPanelComposerOverlayEnabled,
-  rightPanelComposerOverlayTarget,
   rightPanelComposerOverlayPlacement,
   onOpenMcpAppSidePanel,
   onOpenSideChat,
@@ -205,7 +204,6 @@ function SharedConnectedSessionThread({
   onOpenBackgroundTerminalOutput?: ThreadStageActions["onOpenBackgroundTerminalOutput"];
   onToggleSummaryComputerUsePip: NonNullable<ThreadStageActions["onToggleSummaryComputerUsePip"]>;
   rightPanelComposerOverlayEnabled: boolean;
-  rightPanelComposerOverlayTarget: HTMLElement | null;
   rightPanelComposerOverlayPlacement?: FloatingComposerPlacement;
   onOpenSideChat?: (
     input?: ThreadOpenSideChatInput & {
@@ -225,7 +223,6 @@ function SharedConnectedSessionThread({
   presentation?: "primary" | "panel";
   composerDock?: {
     readonly visible: boolean;
-    readonly target: HTMLElement | null;
     readonly placement?: FloatingComposerPlacement;
     readonly leadingContent: React.ReactNode;
   };
@@ -605,7 +602,6 @@ function SharedConnectedSessionThread({
           {...connectedStageProps}
           routeActive={routeActive}
           visible={composerDock.visible}
-          overlayTarget={composerDock.target}
           overlayPlacement={composerDock.placement}
           leadingContent={composerDock.leadingContent}
           composerScopeIdentity={composerScopeIdentity}
@@ -639,7 +635,6 @@ function SharedConnectedSessionThread({
           summaryPanelHideImmediately={summaryPanelHideImmediately}
           summaryPanelContentShift={summaryPanelContentShift}
           rightPanelComposerOverlayEnabled={rightPanelComposerOverlayEnabled}
-          rightPanelComposerOverlayTarget={rightPanelComposerOverlayTarget}
           rightPanelComposerOverlayPlacement={rightPanelComposerOverlayPlacement}
           turnDiffHoverPreviewDisabled={turnDiffHoverPreviewDisabled}
           routeActive={routeActive}
@@ -1014,7 +1009,6 @@ export function ProjectSessionThreadComposerDock({
       onOpenSummaryAutomation={noOp}
       onToggleSummaryComputerUsePip={noOp}
       rightPanelComposerOverlayEnabled={false}
-      rightPanelComposerOverlayTarget={null}
       onOpenMcpAppSidePanel={undefined}
       onOpenPlanInSidePanel={undefined}
       onClosePlanSidePanel={undefined}

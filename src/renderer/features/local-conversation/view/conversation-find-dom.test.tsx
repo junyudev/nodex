@@ -3,6 +3,7 @@ import {
   resolveConversationContentAnchor,
   type ConversationContentAnchor,
 } from "./local-conversation-content-anchor";
+import { createThreadSearchScrollAdapter } from "./local-conversation-thread-scroll-controller";
 import { createLocalConversationNativeFindScroll } from "./local-conversation-native-find-scroll";
 import type { ContentSearchLocalResult } from "../../content-search/content-search-model";
 import { createLocalConversationSearchHighlightOwner } from "./local-conversation-search-highlight-owner";
@@ -68,6 +69,40 @@ describe("conversation content anchor identity", () => {
     element.remove();
     expect(resolveConversationContentAnchor([anchor], root)).toBeNull();
   });
+});
+
+test("a released transcript search cannot focus a reused scroll controller", () => {
+  const first = document.createElement("div");
+  const second = document.createElement("div");
+  const outside = document.createElement("button");
+  first.tabIndex = -1;
+  second.tabIndex = -1;
+  document.body.append(first, second, outside);
+  try {
+    const viewport = createThreadSearchScrollAdapter();
+    let current = first;
+    const release = viewport.bind({
+      getScrollElement: () => current,
+      holdViewport: () => {},
+      setScrollMode: () => {},
+      scrollElementIntoView: () => {},
+    });
+    viewport.returnFocus();
+    expect(document.activeElement).toBe(first);
+
+    current = second;
+    viewport.returnFocus();
+    expect(document.activeElement).toBe(second);
+
+    release();
+    outside.focus();
+    viewport.returnFocus();
+    expect(document.activeElement).toBe(outside);
+  } finally {
+    first.remove();
+    second.remove();
+    outside.remove();
+  }
 });
 
 describe("local conversation native find scroll", () => {

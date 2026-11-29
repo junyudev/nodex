@@ -1,3 +1,4 @@
+import type { AgentRuntimeSessionTarget } from "../../../shared/agent-runtime-api";
 import type { ComposerChatKey } from "@/lib/composer-draft-intents";
 import type { HookStats } from "./projection/hook-stats";
 import type { ThreadSummaryPanelOutputRow } from "./projection/thread-summary-panel-output-model";
@@ -351,10 +352,7 @@ export type StoppableBackgroundTasks = ConversationBackgroundTasks &
 export interface ConversationProviderPresentation {
   readonly admissionQueue?: {
     readonly runId: string;
-    readonly read: () => Promise<{
-      readonly position: number;
-      readonly waitingSince: string;
-    } | null>;
+    readonly target: AgentRuntimeSessionTarget;
   };
   readonly runtimeMode?: import("@nodex/agent-runtime/contracts").RuntimeMode | null;
   readonly supportedRuntimeModes?: readonly import("@nodex/agent-runtime/contracts").RuntimeMode[];

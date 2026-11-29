@@ -1,3 +1,4 @@
+import { useRightPanelOverlayTarget } from "@/features/floating-composer/right-panel-overlay-host";
 import { useIntl } from "@/lib/i18n";
 import { OpenExternalIcon } from "@/components/shared/icons";
 import type {
@@ -101,16 +102,15 @@ export function ProjectAgentDockLeadingRow({
 }
 
 export function ProjectAgentDockUnavailableOverlay({
-  target,
   placement,
   leadingContent,
   message,
 }: {
-  readonly target: HTMLElement | null;
   readonly placement?: FloatingComposerPlacement;
   readonly leadingContent: React.ReactNode;
   readonly message: string;
 }) {
+  const target = useRightPanelOverlayTarget();
   return (
     <FloatingComposer target={target} {...placement} headerPinned>
       <ComposerContextRailSlot visible>
