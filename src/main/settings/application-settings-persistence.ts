@@ -162,7 +162,7 @@ import {
   type InboxSuggestionMode,
   type UpdateInboxSettingsInput,
 } from "../../shared/inbox";
-import { UpdateInboxSettingsInputSchema } from "../../shared/schemas/inbox";
+import { UpdateInboxSettingsInputSchema } from "../../shared/schemas/inbox-settings";
 import { parseAppLocalePreference, type AppLocalePreference } from "../../shared/i18n/locales";
 import {
   readSettingsTomlDocument,

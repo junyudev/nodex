@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { DEFAULT_INBOX_SETTINGS, type InboxSettings } from "../../shared/inbox";
 import { isBoundedOperationId } from "../../shared/operation-identity";
-import { UpdateInboxSettingsInputSchema } from "../../shared/schemas/inbox";
+import { UpdateInboxSettingsInputSchema } from "../../shared/schemas/inbox-settings";
 import { ProjectSessionPlaceCommandSchema } from "../../shared/schemas/session-order";
 import { rendererLocalCommitApply } from "../core-client/types";
 import { CoreModules } from "../core-runtime/CoreModules";

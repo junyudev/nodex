@@ -37,7 +37,7 @@ import {
   activateElectronLanguagePreference,
   broadcastLanguageSettings,
 } from "../../i18n/electron-language-settings";
-import { UpdateInboxSettingsInputSchema } from "../../../shared/schemas/inbox";
+import { UpdateInboxSettingsInputSchema } from "../../../shared/schemas/inbox-settings";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
