@@ -633,6 +633,12 @@ const VERSION_SURFACES: readonly Surface[] = [
     "reject peer requests whose method version is not accepted",
   ],
   [
+    "src/shared/mods/manifest.ts:MOD_MANIFEST_VERSION",
+    "durableFormat",
+    "Mod manifest",
+    "reject mod.json versions Nodex cannot read",
+  ],
+  [
     "src/shared/block-documents/additional-document-bearing-blocks.ts:REUSABLE_TEMPLATE_DOCUMENT_SCHEMA_VERSION",
     "durableFormat",
     "Reusable Template Document",

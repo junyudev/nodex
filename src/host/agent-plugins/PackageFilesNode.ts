@@ -206,16 +206,22 @@ async function openPackage(directory: string, signal: AbortSignal): Promise<Pack
     children: (directory) => children.get(directory) ?? [],
     read,
     digest: io(async (signal) => {
-      const hash = createHash("sha256").update("nodex-agent-plugin-v1\0");
+      const hash = createHash("sha256").update("nodex-agent-plugin-v2\0");
       for (const key of [...entries.keys()].sort()) {
         signal.throwIfAborted();
         const entry = entries.get(key)!;
-        if (entry.kind !== "file" && entry.kind !== "link") continue;
+        if (entry.kind !== "file" && entry.kind !== "link") {
+          if (entry.kind === "directory") hash.update(JSON.stringify([key, entry.kind]) + "\0");
+          continue;
+        }
+        const executable = entry.kind === "file" ? Number(entry.stat.mode) & 0o111 : 0;
         const bytes =
           entry.kind === "file"
             ? await readFile(root, key, entry.stat, signal)
             : Buffer.from(entry.target);
-        hash.update(JSON.stringify([key, entry.kind, bytes.length]) + "\0").update(bytes);
+        hash
+          .update(JSON.stringify([key, entry.kind, executable, bytes.length]) + "\0")
+          .update(bytes);
       }
       return hash.digest("hex");
     }),

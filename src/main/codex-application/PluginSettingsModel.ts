@@ -1,3 +1,4 @@
+import { MODS_MARKETPLACE } from "../../shared/mods/registry";
 import type { ConfigReadResponse } from "@nodex/codex-app-server-protocol/v2/ConfigReadResponse";
 import type { PluginListResponse } from "@nodex/codex-app-server-protocol/v2/PluginListResponse";
 import type { McpServerStatus } from "@nodex/codex-app-server-protocol/v2/McpServerStatus";
@@ -65,7 +66,8 @@ export function projectMarketplaces(
         : [{ name, path: null, interface: null, plugins: [] }];
       return identities.map((m) => {
         const identity = { name, path: m.path, displayName: m.interface?.displayName ?? null };
-        const builtIn = name === managedName || isOfficialMarketplace(identity);
+        const builtIn =
+          name === managedName || name === MODS_MARKETPLACE || isOfficialMarketplace(identity);
         const configured = Object.hasOwn(declarations, name);
         const userConfigured = Object.hasOwn(userDeclarations, name);
         const sourceType =

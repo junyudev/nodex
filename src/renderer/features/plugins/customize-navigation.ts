@@ -88,7 +88,7 @@ export interface CustomizeNavigation {
    * a system prompt already chosen.
    */
   readonly onStartChat: (prompt: string, options?: { readonly systemPromptId?: string }) => void;
-  /** Opens Settings › Plugins, or one installed plugin's settings there. */
+  /** Opens Settings › Mods, or one installed plugin's settings there. */
   readonly onOpenSettings: (target?: PluginRouteTarget) => void;
   readonly onOpenAgentsSettings: () => void;
   /** Opens Settings › Hooks, where hooks are reviewed and trusted. */

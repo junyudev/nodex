@@ -1,6 +1,6 @@
 import type { HookSource } from "@nodex/codex-app-server-protocol/v2/HookSource";
 
-/** Settings › Plugins › Hooks. */
+/** Settings › Mods › Hooks. */
 export const CODEX_HOOKS_SETTINGS_PATH = "/settings/plugins-settings/hooks";
 export const CODEX_HOOKS_UNKNOWN_PLUGIN_ID = "__unknown__";
 

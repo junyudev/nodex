@@ -44,7 +44,7 @@ The Instructions page reads top to bottom:
 - **From Nodex**: Nodex guidance, read only.
 
 Every row opens its instruction, file or preview beside the page, as Customize opens every item
-([Plugins behavior](plugins-behavior.md#customize-pages)): the next row replaces the preview until
+([Mods behavior](mods-behavior.md#customize-pages)): the next row replaces the preview until
 the person works in it, and the row of the active tab is marked. **Add** offers a hand-off or an
 independent review for any Agent that can run now, the person's own instruction, or a system
 prompt, and opens it beside the page as a tab that stays. The header's Agent picker shows the page as one

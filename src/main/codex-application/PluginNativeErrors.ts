@@ -7,7 +7,7 @@ export function pluginNativeFailure(
   failedAction?: string,
 ) {
   if (cause.reason === "codex-unavailable")
-    return pluginError("codex_unavailable", "Plugins require Codex.");
+    return pluginError("codex_unavailable", "Mods require Codex.");
   if (
     cause.reason === "outcome-unknown" ||
     cause.reason === "timeout" ||
@@ -15,10 +15,10 @@ export function pluginNativeFailure(
   )
     return pluginError(
       "mutation_outcome_unknown",
-      "The plugin operation could not be confirmed. Refresh before trying again.",
+      "The Mod operation could not be confirmed. Refresh before trying again.",
     );
   if (failedAction) return pluginError("service_unavailable", failedAction, true);
   if (Schema.is(CodexAppServerRequestError)(cause.cause) && cause.cause.code === -32601)
     return pluginError("unsupported", "This operation is unavailable on this agent.");
-  return pluginError("service_unavailable", "The plugin operation could not be completed.", true);
+  return pluginError("service_unavailable", "The Mod operation could not be completed.", true);
 }

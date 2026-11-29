@@ -1,6 +1,7 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { compatibilityManifest } from "../../shared/agent-plugins/compatibility";
+import { CLAUDE_PLUGIN_LAYOUT } from "../../shared/agents/claude-plugins";
 import {
   PORTABLE_1_0_MANIFEST_SCHEMA,
   portableManifest,
@@ -9,6 +10,7 @@ import {
 import {
   OPENAI_PLUGIN_NAMESPACE,
   type AgentPluginDiagnostic,
+  type AgentPluginPresentation,
   type AgentPluginLayout,
   type AgentPluginReadResult,
   type AgentPluginRejectionReason,
@@ -21,8 +23,15 @@ import {
 } from "../../shared/agent-plugins/validation";
 import type { PackageFiles, PackageFilesPort } from "./PackageFiles";
 import { readPluginMcp } from "./PluginMcp";
-import { legacyVendor, readOpenAiPlugin, type VendorManifest } from "./PluginOpenAi";
+import {
+  legacyVendor,
+  readClaudePluginHooks,
+  readOpenAiPlugin,
+  type VendorManifest,
+} from "./PluginOpenAi";
 import { readPluginSkills } from "./PluginSkills";
+import { readPluginMod } from "./PluginMod";
+import type { ModManifest } from "../../shared/mods/manifest";
 import { parseJson, readComponentJson, readDocument, type Diagnose } from "./package-documents";
 
 const MANIFESTS = [
@@ -93,6 +102,21 @@ const readVendor = Effect.fnUntraced(function* (
   });
   return undefined;
 });
+
+/** A Mod names itself and shows its icon through `mod.json` when its manifest does not. */
+function withModPresentation(
+  presentation: AgentPluginPresentation | undefined,
+  mod: ModManifest | null,
+): { presentation?: AgentPluginPresentation } {
+  if (!mod?.displayName && !mod?.icon) return presentation ? { presentation } : {};
+  return {
+    presentation: {
+      ...presentation,
+      ...(presentation?.displayName || !mod.displayName ? {} : { displayName: mod.displayName }),
+      ...(presentation?.logo || !mod.icon ? {} : { logo: mod.icon }),
+    },
+  };
+}
 
 const rejected = (...reasons: AgentPluginRejectionReason[]): AgentPluginReadResult => ({
   status: "rejected",
@@ -182,6 +206,10 @@ export function makeAgentPluginReader(port: PackageFilesPort): AgentPluginReader
       const extensions = readExtensions(raw, path, diagnose);
       const vendor = yield* readVendor(files, layout, path, raw, extensions, diagnose);
       const openAi = yield* readOpenAiPlugin(files, vendor, diagnose);
+      const hooks =
+        layout === CLAUDE_PLUGIN_LAYOUT
+          ? yield* readClaudePluginHooks(files, path, own(raw, "hooks"), diagnose)
+          : openAi.hooks;
       const skills = yield* readPluginSkills(files, layout, path, own(raw, "skills"), diagnose);
       const mcpServers = yield* readPluginMcp(
         files,
@@ -190,6 +218,7 @@ export function makeAgentPluginReader(port: PackageFilesPort): AgentPluginReader
         own(raw, "mcpServers"),
         diagnose,
       );
+      const mod = yield* readPluginMod(files, diagnose);
       const digest = yield* files.digest;
       return {
         status: "loaded",
@@ -197,8 +226,11 @@ export function makeAgentPluginReader(port: PackageFilesPort): AgentPluginReader
           identity: identity.data,
           layout,
           ...openAi,
+          ...withModPresentation(openAi.presentation, mod),
+          hooks,
           skills,
           mcpServers,
+          mod,
           extensions: Object.fromEntries(
             Object.entries(extensions).filter(
               ([key]) => key !== OPENAI_PLUGIN_NAMESPACE || layout === "claude",
