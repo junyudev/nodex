@@ -92,7 +92,6 @@ export function usePageChatSendPort({
       );
       // Launch links the Page in its binding transaction, so a rejected launch leaves no link.
       const submission = outgoingMessageOwner.begin({
-        backend: "codex",
         originProjectId: input.projectId,
         originSessionId: targetSessionId,
         prompt: input.prompt,
@@ -109,8 +108,6 @@ export function usePageChatSendPort({
           title: input.threadName,
           initialPageIds: [pageId],
           workPage: { pageId, onlyIfAgentWork: true },
-          onSelectionResolved: (backend) =>
-            outgoingMessageOwner.update(submission.launchId, { backend }),
           presentationTicket,
           launchIdentity: {
             launchId: submission.launchId,

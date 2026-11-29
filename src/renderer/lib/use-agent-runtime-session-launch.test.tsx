@@ -88,13 +88,11 @@ it("waits for the draft's persisted Agent choice before launching and retains it
     [{ ...provider, instanceId: "codex", driver: "codex" }, provider],
   );
   const options = [{ id: "variant", value: "high" }];
-  const onSelectionResolved = vi.fn();
   await act(async () => {
     const pending = result.current({
       sessionId: "draft",
       projectId: "project",
       prompt: "Page task",
-      onSelectionResolved,
     });
     await Promise.resolve();
     expect(launch).not.toHaveBeenCalled();
@@ -114,7 +112,6 @@ it("waits for the draft's persisted Agent choice before launching and retains it
       interactionMode: "plan",
     }),
   );
-  expect(onSelectionResolved).toHaveBeenCalledWith("opencode");
 });
 
 it("reads the target Session and Project choice instead of another draft's choice", async () => {

@@ -454,7 +454,7 @@ describe("buildComposerShellModel", () => {
 
     expect(model.activeRequest?.request.requestId).toBe("user_input_active");
     expect(model.backgroundRequest?.request.requestId).toBe("question_background");
-    expect(model.pendingSteerRows.length).toBe(0);
+    expect(model.outgoingFollowUpRows.length).toBe(0);
     expect(model.queuedFollowUpRows.length).toBe(1);
     expect(model.queuedFollowUpRows[0]?.displayText).toBe("Run validation next.");
     expect(model.backgroundAgentRows.length).toBe(1);

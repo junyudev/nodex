@@ -23,6 +23,7 @@ import {
 import { supportsConversationProviderControl } from "../conversation-provider-controls";
 import { isLocalConversationWriterConflict } from "../conversation-attachment-state";
 import { CHAT_RECONNECTING_NOTICE_DELAY_MS, chatConnectionSendGate } from "../composer-send-gate";
+import { ConversationAgentLabelContext } from "../conversation-agent-label";
 import { resolveWorkspaceSearchContext } from "@/lib/workspace-search-context";
 import { DEFAULT_CODEX_HOST_ID } from "../../../../shared/codex-host";
 import {
@@ -131,9 +132,14 @@ import {
 } from "@/lib/query-options";
 import {
   useAcknowledgeOutgoingMessage,
+  useOutgoingFollowUps,
   useOutgoingMessage,
   useOutgoingMessageTurns,
 } from "../../conversation-launch/use-outgoing-message";
+import {
+  hasCanonicalClientMessage,
+  outgoingMessageOwner,
+} from "../../conversation-launch/outgoing-message-owner";
 import type { CodexConversationTurn } from "../../../lib/types";
 import { useRuntimeExecutionLocation } from "@/lib/use-session-execution";
 
@@ -602,22 +608,24 @@ function ConnectedThreadStageBody({
 
   return (
     <ConversationImageInputContext value={imageInput}>
-      <LocalConversationThreadBody
-        model={model}
-        actions={actionsWithAttachmentRetry}
-        isWorktreeThread={isWorktreeThread}
-        onForkFromTurnIntoWorktree={onForkFromTurnIntoWorktree}
-        contentShiftX={contentShiftX}
-        footer={footer}
-        resolveHistoryImage={input.provider?.resolveHistoryImage}
-        resolveRuntimeAttachment={input.provider?.resolveRuntimeAttachment}
-        readToolOutput={input.provider?.readToolOutput}
-        initialUiState={initialUiState}
-        transcriptVisible={transcriptVisible}
-        planSidePanelState={input.planSidePanelState ?? null}
-        turnDiffHoverPreviewDisabled={turnDiffHoverPreviewDisabled}
-        presentation={presentation}
-      />
+      <ConversationAgentLabelContext value={input.provider?.label ?? null}>
+        <LocalConversationThreadBody
+          model={model}
+          actions={actionsWithAttachmentRetry}
+          isWorktreeThread={isWorktreeThread}
+          onForkFromTurnIntoWorktree={onForkFromTurnIntoWorktree}
+          contentShiftX={contentShiftX}
+          footer={footer}
+          resolveHistoryImage={input.provider?.resolveHistoryImage}
+          resolveRuntimeAttachment={input.provider?.resolveRuntimeAttachment}
+          readToolOutput={input.provider?.readToolOutput}
+          initialUiState={initialUiState}
+          transcriptVisible={transcriptVisible}
+          planSidePanelState={input.planSidePanelState ?? null}
+          turnDiffHoverPreviewDisabled={turnDiffHoverPreviewDisabled}
+          presentation={presentation}
+        />
+      </ConversationAgentLabelContext>
     </ConversationImageInputContext>
   );
 }
@@ -643,7 +651,7 @@ type ConnectedFloatingThreadTranscriptProps = Omit<
 function ConnectedFloatingThreadTranscript(props: ConnectedFloatingThreadTranscriptProps) {
   const { activeThreadId, input } = props;
   const { turns } = useConversationBodyPresentation(activeThreadId);
-  const firstSubmission = useOutgoingMessageTurns(
+  const outgoing = useOutgoingMessageTurns(
     {
       projectId: input.projectId,
       sessionId: input.sessionId ?? input.newThreadTarget?.sessionId ?? null,
@@ -667,9 +675,9 @@ function ConnectedFloatingThreadTranscript(props: ConnectedFloatingThreadTranscr
         {...props}
         presentation="floating"
         turnDiffHoverPreviewDisabled={true}
-        presentedTurns={firstSubmission.turns}
-        outgoingMessageTurn={firstSubmission.presentationTurn}
-        firstMessageLaunching={firstSubmission.submission !== null}
+        presentedTurns={outgoing.turns}
+        outgoingMessageTurn={outgoing.presentationTurn}
+        firstMessageLaunching={outgoing.submission?.launch === true}
       />
     </div>
   );
@@ -714,7 +722,13 @@ export function ConnectedThreadStageFooter({
     preferredHostId,
   ).getHostId();
   const bodyPresentation = useConversationBodyPresentation(activeThreadId);
-  const turns = bodyPresentation.turns;
+  // A message on its way counts as the chat's reply in progress: Stop applies to it and a
+  // follow-up waits behind it.
+  const outgoingMessage = useOutgoingMessageTurns(
+    { projectId: input.projectId, sessionId: input.sessionId ?? null, threadId: activeThreadId },
+    bodyPresentation.turns,
+  );
+  const turns = activeThreadId === null ? bodyPresentation.turns : outgoingMessage.turns;
   const conversationSnapshot = useConversation(activeThreadId);
   const requests = bodyPresentation.requests;
   const cwd = useConversationCwd(activeThreadId);
@@ -878,6 +892,18 @@ export function ConnectedThreadStageFooter({
   );
   const knownConversationsById = useConversationSubset(childThreadIds);
 
+  const outgoingFollowUps = useOutgoingFollowUps(activeThreadId);
+  // A follow-up hands over to its own row once the chat's queue or reply holds it.
+  useEffect(() => {
+    for (const followUp of outgoingFollowUps)
+      if (
+        queuedFollowUps.some(
+          (entry) => entry.clientUserMessageId === followUp.clientUserMessageId,
+        ) ||
+        hasCanonicalClientMessage(bodyPresentation.turns, followUp.clientUserMessageId)
+      )
+        outgoingMessageOwner.retire(followUp.clientUserMessageId);
+  }, [bodyPresentation.turns, outgoingFollowUps, queuedFollowUps]);
   const composerShell = useMemo(
     () =>
       buildComposerShellModel(
@@ -886,7 +912,7 @@ export function ConnectedThreadStageFooter({
           turns,
           requests,
           canonicalRequests: bodyPresentation.canonicalRequests,
-          pendingSteers,
+          outgoingFollowUps,
           queuedFollowUps: [...queuedFollowUps],
           backgroundAgentRows,
           childMemberships,
@@ -904,7 +930,7 @@ export function ConnectedThreadStageFooter({
       childMemberships,
       bodyPresentation.canonicalRequests,
       knownConversationsById,
-      pendingSteers,
+      outgoingFollowUps,
       primaryRequest,
       queuedFollowUps,
       requests,
@@ -1252,11 +1278,13 @@ export function ConnectedThreadComposerDock({
   const preferredHostId = input.activeThreadSummary?.executionHostId ?? null;
   const runtime = useConversationRuntime(activeThreadId, preferredHostId);
   const connection = useLocalConversationConnection(activeThreadId);
-  const firstSubmission = useOutgoingMessage({
+  const outgoingMessage = useOutgoingMessage({
     projectId: input.projectId,
     sessionId: input.sessionId ?? input.newThreadTarget?.sessionId ?? null,
     threadId: activeThreadId,
   });
+  // A chat being started has nothing to reconnect to until its launch adopts it.
+  const launch = outgoingMessage?.launch ? outgoingMessage : null;
   const resumeState = useConversationResumeState(activeThreadId);
   const attachmentState = useConversationAttachmentState(activeThreadId);
   const streamRole = useConversationStreamRole(activeThreadId);
@@ -1316,7 +1344,7 @@ export function ConnectedThreadComposerDock({
   useReconnectWhenShown({
     threadId: input.isNewThreadTab ? null : (input.activeThreadId ?? null),
     shown: routeActive && visible,
-    canConnect: connection.status === "connected" && !archived && !firstSubmission,
+    canConnect: connection.status === "connected" && !archived && !launch,
     connectionFailed:
       attachmentState.status === "failed" && !isLocalConversationWriterConflict(attachmentState),
     reconnect: (threadId) => runtime.resume(threadId),
@@ -1325,7 +1353,7 @@ export function ConnectedThreadComposerDock({
   useEffect(() => {
     if (!input.activeThreadId || input.isNewThreadTab || archived) return;
     if (connection.status !== "connected") return;
-    if (firstSubmission) return;
+    if (launch) return;
     if (!lifecycleActive || attachmentState.status === "attaching") return;
     if (attachmentState.status === "failed") return;
     if (resumeState === "resumed" && (streamRole === "owner" || streamRole === "follower")) {
@@ -1336,7 +1364,7 @@ export function ConnectedThreadComposerDock({
     archived,
     connection.status,
     attachmentState,
-    firstSubmission,
+    launch,
     input.activeThreadId,
     input.isNewThreadTab,
     lifecycleActive,
@@ -1357,7 +1385,7 @@ export function ConnectedThreadComposerDock({
         rightPanelComposerOverlayPlacement={overlayPlacement}
         rightPanelComposerLeadingContent={leadingContent}
         floatingTranscript={
-          activeThreadId !== null || firstSubmission !== null ? (
+          activeThreadId !== null || launch !== null ? (
             <ConnectedFloatingThreadTranscript
               activeThreadId={activeThreadId}
               input={input}
@@ -1490,7 +1518,7 @@ function ConnectedThreadStageContent({
   const statusActiveFlags = useConversationStatusActiveFlags(activeThreadId);
   const primaryRequest = useConversationPrimaryRequest(activeThreadId);
   const { turns } = useConversationBodyPresentation(activeThreadId);
-  const firstSubmissionProjection = useOutgoingMessageTurns(
+  const outgoingProjection = useOutgoingMessageTurns(
     {
       projectId: input.projectId,
       sessionId: input.sessionId ?? input.newThreadTarget?.sessionId ?? null,
@@ -1498,18 +1526,18 @@ function ConnectedThreadStageContent({
     },
     turns,
   );
-  const presentedTurns = firstSubmissionProjection.turns;
-  const hasFirstSubmission = firstSubmissionProjection.submission !== null;
-  const firstSubmissionRouteId = firstSubmissionProjection.submission?.launchId ?? null;
-  const markFirstSubmissionPageVisible = useCallback(() => {
-    if (firstSubmissionRouteId === null) return;
-    codexTurnFirstResponseTracker.markNewThreadPageVisible(firstSubmissionRouteId);
-  }, [firstSubmissionRouteId]);
+  const presentedTurns = outgoingProjection.turns;
+  const hasLaunch = outgoingProjection.submission?.launch === true;
+  const launchRouteId = hasLaunch ? (outgoingProjection.submission?.launchId ?? null) : null;
+  const markLaunchPageVisible = useCallback(() => {
+    if (launchRouteId === null) return;
+    codexTurnFirstResponseTracker.markNewThreadPageVisible(launchRouteId);
+  }, [launchRouteId]);
   const hasThreadStartProgress = Boolean(
     input.threadStartProgress &&
     resolveThreadStartProgressPresentation(input.threadStartProgress) === "panel",
   );
-  const showNewThreadHome = isNewThreadRoute && !hasFirstSubmission && !hasThreadStartProgress;
+  const showNewThreadHome = isNewThreadRoute && !hasLaunch && !hasThreadStartProgress;
   const residentParentThreadId = useConversationParentThreadId(activeThreadId);
   const parentThreadId =
     residentParentThreadId ?? input.activeThreadSummary?.source?.parentThreadId ?? null;
@@ -1709,7 +1737,7 @@ function ConnectedThreadStageContent({
     shown: routeActive,
     canConnect:
       connection.status === "connected" &&
-      !hasFirstSubmission &&
+      !hasLaunch &&
       !childControlsUnavailable &&
       worktreeRuntimeAvailable,
     connectionFailed: attachmentState.status === "failed" && !writerConflict,
@@ -1720,7 +1748,7 @@ function ConnectedThreadStageContent({
     if (!input.activeThreadId || input.isNewThreadTab) {
       return;
     }
-    if (hasFirstSubmission || childControlsUnavailable) return;
+    if (hasLaunch || childControlsUnavailable) return;
     if (connection.status !== "connected") return;
     if (isActiveThreadArchived) {
       return;
@@ -1743,7 +1771,7 @@ function ConnectedThreadStageContent({
     isActiveThreadArchived,
     connection.status,
     attachmentState,
-    hasFirstSubmission,
+    hasLaunch,
     childControlsUnavailable,
     resumeState,
     streamRole,
@@ -1849,11 +1877,8 @@ function ConnectedThreadStageContent({
 
   return (
     <>
-      {firstSubmissionRouteId === null ? null : (
-        <CodexAfterPaintMarker
-          key={firstSubmissionRouteId}
-          onPaint={markFirstSubmissionPageVisible}
-        />
+      {launchRouteId === null ? null : (
+        <CodexAfterPaintMarker key={launchRouteId} onPaint={markLaunchPageVisible} />
       )}
       {ownsRemoteHostedPipHost ? (
         <RemoteHostedPipHostLayoutReporter isCodexHomeAvailable={summaryPanelMounted} />
@@ -1893,7 +1918,7 @@ function ConnectedThreadStageContent({
                   rightPanelComposerOverlayTarget={rightPanelComposerOverlayTarget}
                   rightPanelComposerOverlayPlacement={rightPanelComposerOverlayPlacement}
                   floatingTranscript={
-                    activeThreadId !== null || hasFirstSubmission ? (
+                    activeThreadId !== null || hasLaunch ? (
                       <ConnectedFloatingThreadTranscript
                         activeThreadId={activeThreadId}
                         input={input}
@@ -1912,8 +1937,8 @@ function ConnectedThreadStageContent({
             transcriptVisible={threadBodyVisible}
             turnDiffHoverPreviewDisabled={turnDiffHoverPreviewDisabled}
             presentedTurns={presentedTurns}
-            outgoingMessageTurn={firstSubmissionProjection.presentationTurn}
-            firstMessageLaunching={hasFirstSubmission}
+            outgoingMessageTurn={outgoingProjection.presentationTurn}
+            firstMessageLaunching={hasLaunch}
             readOnly={childControlsUnavailable || writerConflict}
           />
         }

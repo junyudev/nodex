@@ -2708,7 +2708,7 @@ export interface CodexProjectlessWorkspace {
 }
 
 /** Renderer-allocated identity for one user-visible pre-Thread submission attempt. */
-export interface ConversationOutgoingMessageIdentity {
+export interface ConversationFirstSubmissionIdentity {
   readonly launchId: string;
   readonly clientUserMessageId: string;
 }

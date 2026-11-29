@@ -44,20 +44,26 @@ export function createRemoteCodexStageActions(input: {
       });
     },
     onSendPrompt: async (prompt, options) => {
+      const { ready, submissionIdentity, ...turn }: NonNullable<typeof options> = options ?? {};
+      await ready;
       const first = input.onSideChatTitle && control.readConversationTurnCount(threadId) === 0;
+      // The native owner's optimistic turn keeps the composer's identity, so they show as one.
       await control.startTurn(
         threadId,
         prompt,
-        { ...project, ...options },
-        options?.submittedPresentation,
+        { ...project, ...turn },
+        turn.submittedPresentation,
+        submissionIdentity,
       );
       if (!first) return;
-      const text = options?.promptInput?.text ?? splitCodexPromptAgentConfigLines(prompt).text;
+      const text = turn.promptInput?.text ?? splitCodexPromptAgentConfigLines(prompt).text;
       const title = sideChatRequestTitle(text);
       if (title !== null) input.onSideChatTitle?.(title);
     },
     onSteerPrompt: async (request) => {
-      await control.steerTurn({ ...request, threadId });
+      // A native steer takes its identity from Main.
+      const { submissionIdentity: _submission, ...steer } = request;
+      await control.steerTurn({ ...steer, threadId });
     },
     onInterruptTurn: async (turnId) => {
       await control.interruptTurn(threadId, turnId);
@@ -85,9 +91,12 @@ export function createRemoteCodexStageActions(input: {
       await control.removePlanImplementationRequest(requireThread(requested), turnId);
     },
     onEnqueueQueuedFollowUp: async (requested, prompt, options) => {
+      // A native queued message takes its identity from Main.
+      const { submissionIdentity: _submission, ...queued }: NonNullable<typeof options> =
+        options ?? {};
       await control.enqueueQueuedFollowUp(requireThread(requested), prompt, {
         ...project,
-        ...options,
+        ...queued,
       });
     },
     onSendCapturedFollowUp: async (requested, prompt, options) => {

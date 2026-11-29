@@ -223,7 +223,7 @@ describe("LocalConversationComposerShell", () => {
         ...base,
         composerShell: {
           ...base.composerShell,
-          pendingSteerRows: [],
+          outgoingFollowUpRows: [],
           queuedFollowUpRows: rows.slice(page * 25, page * 25 + 25),
           queuedFollowUpHasPreviousPage: page > 0,
           queuedFollowUpHasNextPage: page === 0,

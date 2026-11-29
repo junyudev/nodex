@@ -5,6 +5,7 @@ import type { CodexTranscriptStructure } from "../local-conversation/normalized-
 import {
   hasDurableCanonicalOutgoingMessage,
   projectOutgoingMessageTurns,
+  selectOutgoingFollowUps,
   selectOutgoingMessage,
   outgoingMessageOwner,
   buildOutgoingMessagePresentationTurn,
@@ -25,6 +26,11 @@ export function useOutgoingMessage(
 ): OutgoingMessage | null {
   const snapshot = useOutgoingMessagesSnapshot();
   return selectOutgoingMessage(snapshot, target);
+}
+
+/** The chat's follow-ups still on their way, shown beside its composer until its queue has them. */
+export function useOutgoingFollowUps(threadId: string | null): readonly OutgoingMessage[] {
+  return selectOutgoingFollowUps(useOutgoingMessagesSnapshot(), threadId);
 }
 
 export function useOutgoingMessageTurns(

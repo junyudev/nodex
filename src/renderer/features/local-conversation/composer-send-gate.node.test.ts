@@ -17,13 +17,13 @@ describe("chatConnectionSendGate", () => {
     expect(gate({ resumeState: null, attachmentState: { status: "idle" } })).toBeNull();
   });
 
-  test("holds sending quietly while a chat reconnects, then says so", () => {
+  test("lets a message wait quietly while a chat reconnects, then says so", () => {
     for (const reconnecting of [
       { resumeState: "needs_resume" as const, attachmentState: { status: "idle" as const } },
       { resumeState: "resuming" as const, attachmentState: { status: "attaching" as const } },
       { resumeState: "resumed" as const, attachmentState: { status: "attaching" as const } },
     ]) {
-      expect(gate(reconnecting)).toMatchObject({ notice: null });
+      expect(gate(reconnecting)).toMatchObject({ notice: null, waits: true });
       expect(gate({ ...reconnecting, reconnectingLong: true })?.notice).toMatchObject({
         tone: "warning",
         title: "Reconnecting to this chat…",
@@ -48,6 +48,8 @@ describe("chatConnectionSendGate", () => {
       attachmentState: { status: "failed", message: "socket closed" },
       retry,
     });
+    // A failed connection refuses a message instead of letting it wait.
+    expect(failed?.waits).toBeUndefined();
     expect(failed?.notice).toMatchObject({
       tone: "danger",
       title: "Couldn’t connect to this chat",

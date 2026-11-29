@@ -136,12 +136,17 @@ describe("remote codex stage actions", () => {
       "attached remote owner",
     );
     const actions = createRemoteCodexStageActions(input);
-    await actions.onSendPrompt("Continue", { promptInput: { text: "Exact input" } });
+    const submissionIdentity = { clientUserMessageId: "outgoing-1", startedAtMs: 10 };
+    await actions.onSendPrompt("Continue", {
+      promptInput: { text: "Exact input" },
+      submissionIdentity,
+    });
     expect(startTurn).toHaveBeenCalledWith(
       "remote-thread",
       "Continue",
       { projectId: "project", promptInput: { text: "Exact input" } },
       undefined,
+      submissionIdentity,
     );
     const images = [{ source: "file-service://kept" }, { source: "nodex://assets/new.png" }];
     await actions.onEditUserTurn({

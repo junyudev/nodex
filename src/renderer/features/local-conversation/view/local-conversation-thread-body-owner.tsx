@@ -873,13 +873,14 @@ export function LocalConversationThreadBodyOwner({
     ],
   );
   const canForkFromTurn = capabilityFlags.canForkFromTurn;
-  const [firstSubmissionPresentation, setFirstSubmissionPresentation] =
-    useState<CodexConversationTurn | null>(outgoingMessageTurn ?? null);
-  const submittedTurnPresentation = outgoingMessageTurn ?? firstSubmissionPresentation;
+  const [retainedPresentation, setRetainedPresentation] = useState<CodexConversationTurn | null>(
+    outgoingMessageTurn ?? null,
+  );
+  const submittedTurnPresentation = outgoingMessageTurn ?? retainedPresentation;
   const presentationClientId = submittedTurnPresentation
     ? readCanonicalClientUserMessageId(submittedTurnPresentation)
     : null;
-  const shouldRetireFirstSubmission = Boolean(
+  const shouldRetireOutgoingMessage = Boolean(
     submittedTurnPresentation &&
     ((submittedTurnPresentation.threadId !== threadId && !outgoingMessageTurn) ||
       transcriptStructure?.turns.some(
@@ -888,9 +889,9 @@ export function LocalConversationThreadBodyOwner({
   );
   // The launch owner may acknowledge its legacy canonical projection before this
   // subscription has committed a multipart reset. Only the read owner retires this row.
-  const retainedFirstSubmission = shouldRetireFirstSubmission ? null : submittedTurnPresentation;
-  if (retainedFirstSubmission !== firstSubmissionPresentation)
-    setFirstSubmissionPresentation(retainedFirstSubmission);
+  const retainedOutgoingMessage = shouldRetireOutgoingMessage ? null : submittedTurnPresentation;
+  if (retainedOutgoingMessage !== retainedPresentation)
+    setRetainedPresentation(retainedOutgoingMessage);
   const turnEntries = useMemo(
     () =>
       transcriptOwner && parentTurns.length === 0
@@ -898,13 +899,13 @@ export function LocalConversationThreadBodyOwner({
             owner: transcriptOwner,
             structure: transcriptStructure,
             conversation,
-            outgoingMessageTurn: retainedFirstSubmission,
+            outgoingMessageTurn: retainedOutgoingMessage,
           })
         : selectVisibleConversationTurnEntries({
             conversation,
             parentTurns,
           }),
-    [conversation, parentTurns, transcriptOwner, transcriptStructure, retainedFirstSubmission],
+    [conversation, parentTurns, transcriptOwner, transcriptStructure, retainedOutgoingMessage],
   );
   const showSubagentActivity = useShowSubagentActivity();
   const timelineProjection = useMemo(

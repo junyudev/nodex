@@ -3117,7 +3117,6 @@ describe("local-conversation-store", () => {
     resetLocalConversationStoreTestHarness(__resetLocalConversationStoreForTests);
     const manager = trackNativeTestManager(new CodexAppServerManager("local"));
     const active = outgoingMessageOwner.begin({
-      backend: "codex",
       originProjectId: "project-1",
       originSessionId: "session-1",
       prompt: "Newest attempt",

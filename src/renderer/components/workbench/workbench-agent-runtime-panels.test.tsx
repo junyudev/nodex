@@ -113,7 +113,10 @@ it.each(["accepted", "rejected"] as const)(
       view = render(<AgentRuntimeSideChatPanel {...settledProps} />);
       expect(send).toHaveBeenCalledExactlyOnceWith(props.initialPrompt.prompt, {
         promptInput: undefined,
-        submissionIdentity: props.initialSubmission,
+        submissionIdentity: {
+          clientUserMessageId: props.initialSubmission.clientUserMessageId,
+          startedAtMs: props.initialSubmission.acceptedAt,
+        },
         presentationTicket: undefined,
       });
       expect(props.onInitialSubmissionSettled).toHaveBeenCalledOnce();

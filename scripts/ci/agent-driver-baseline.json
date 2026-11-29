@@ -491,12 +491,6 @@
       "codex": 1
     }
   },
-  "src/renderer/components/workbench/use-page-chat-send-port.ts": {
-    "reason": "Existing host or renderer contract exposes a provider-specific action or integration.",
-    "literals": {
-      "codex": 1
-    }
-  },
   "src/renderer/components/workbench/workbench-auxiliary-conversation-panels.tsx": {
     "reason": "Retained composer, catalog, or conversation integration with provider-specific controls.",
     "literals": {

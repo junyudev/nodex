@@ -1214,7 +1214,6 @@ describe("ConnectedThreadStage new-chat home", () => {
     installAsyncRequestAnimationFrame();
     outgoingMessageOwner.dispose();
     const submission = outgoingMessageOwner.begin({
-      backend: "codex",
       originProjectId: "project_1",
       originSessionId: "session_1",
       prompt: "Keep one row through canonical handoff.",

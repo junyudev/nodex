@@ -4,6 +4,8 @@ import type { ComposerEnterBehavior } from "@/lib/composer-enter-behavior";
 
 export type StageThreadsBusyAction =
   | "send"
+  /** A first message has left the composer; sending waits until its chat exists. */
+  | "launch"
   | "interrupt"
   | "resume"
   | "login"

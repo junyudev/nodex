@@ -1,12 +1,9 @@
 import { defineMessages, getIntl, type IntlShape, type MessageDescriptor } from "@/lib/i18n";
 import { RUNTIME_QUEUE_HOLD_MESSAGES } from "../queue-hold-copy";
+import type { CodexPromptInput, CodexQueuedFollowUpProjection } from "../../../lib/types";
+import type { OutgoingMessage } from "../../conversation-launch/outgoing-message-owner";
 import type {
-  CodexPendingSteer,
-  CodexPromptInput,
-  CodexQueuedFollowUpProjection,
-} from "../../../lib/types";
-import type {
-  ThreadComposerShellPendingSteerRowModel,
+  ThreadComposerShellOutgoingFollowUpRowModel,
   ThreadComposerShellQueuedFollowUpRowModel,
 } from "../thread-stage-types";
 
@@ -102,11 +99,27 @@ function resolveComposerFollowUpDisplayText(
       });
 }
 
-export function buildComposerPendingSteerRows(
-  pendingSteers: CodexPendingSteer[],
-): ThreadComposerShellPendingSteerRowModel[] {
-  void pendingSteers;
-  return [];
+export function buildComposerOutgoingFollowUpRows(
+  followUps: readonly OutgoingMessage[],
+  intl: IntlShape = getIntl(),
+): ThreadComposerShellOutgoingFollowUpRowModel[] {
+  return followUps.flatMap((followUp) =>
+    followUp.followUp === null
+      ? []
+      : [
+          {
+            launchId: followUp.launchId,
+            clientUserMessageId: followUp.clientUserMessageId,
+            intent: followUp.followUp,
+            displayText: resolveComposerFollowUpDisplayText(
+              followUp.prompt,
+              followUp.promptInput ?? { text: followUp.prompt },
+              intl,
+            ),
+            failure: followUp.failure?.message ?? null,
+          },
+        ],
+  );
 }
 
 // The ledger keeps its original reason so its identity is independent of display language.

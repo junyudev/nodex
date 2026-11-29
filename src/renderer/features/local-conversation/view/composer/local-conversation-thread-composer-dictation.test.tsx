@@ -249,7 +249,7 @@ function buildModel(overrides?: Partial<ThreadFooterModel>): ThreadFooterModel {
     composerShell: {
       activeRequest: null,
       backgroundRequest: null,
-      pendingSteerRows: [],
+      outgoingFollowUpRows: [],
       queuedFollowUpRows: [],
       backgroundAgentRows: [],
       showRequestCards: false,

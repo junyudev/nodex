@@ -221,7 +221,10 @@ export function AgentRuntimeSideChatPanel(input: {
       async () => {
         await agent.actions.onSendPrompt?.(input.initialPrompt?.prompt ?? "", {
           promptInput: input.initialPrompt?.promptInput,
-          submissionIdentity: input.initialSubmission,
+          submissionIdentity: input.initialSubmission && {
+            clientUserMessageId: input.initialSubmission.clientUserMessageId,
+            startedAtMs: input.initialSubmission.acceptedAt,
+          },
           presentationTicket: input.initialSubmission?.presentationTicket,
         });
         settleInitialSubmission(true);

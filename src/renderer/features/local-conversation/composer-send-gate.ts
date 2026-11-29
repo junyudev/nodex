@@ -85,6 +85,7 @@ export function chatConnectionSendGate(
     (input.resumeState !== null && input.resumeState !== "resumed")
   ) {
     return {
+      waits: true,
       unsentReason: intl.formatMessage({
         id: "conversation.composerSendGate.stillReconnecting",
         defaultMessage: "Still reconnecting to this chat",

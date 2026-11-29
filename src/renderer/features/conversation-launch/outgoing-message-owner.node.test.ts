@@ -4,6 +4,7 @@ import type { CodexConversationTurn } from "../../lib/types";
 import {
   createOutgoingMessageOwner,
   hasDurableCanonicalOutgoingMessage,
+  selectOutgoingFollowUps,
 } from "./outgoing-message-owner";
 
 const LAUNCH_ID = "01991e60-b800-7000-8000-000000000001";
@@ -48,7 +49,6 @@ describe("OutgoingMessageOwner", () => {
       now: () => 500,
     });
     const input = {
-      backend: "codex" as const,
       originProjectId: "project_1",
       originSessionId: "side_session",
       prompt: "Answer separately",
@@ -79,7 +79,6 @@ describe("OutgoingMessageOwner", () => {
     });
 
     const handle = owner.begin({
-      backend: "codex",
       originProjectId: "project_1",
       originSessionId: "session_1",
       prompt: "Trace the launch.",
@@ -140,7 +139,6 @@ describe("OutgoingMessageOwner", () => {
       now: () => 10,
     });
     const handle = owner.begin({
-      backend: "codex",
       originProjectId: "project_1",
       originSessionId: "session_1",
       prompt: "Move once.",
@@ -167,7 +165,6 @@ describe("OutgoingMessageOwner", () => {
       now: () => 10,
     });
     const handle = owner.begin({
-      backend: "codex",
       originProjectId: "project_1",
       originSessionId: "session_1",
       prompt: "Keep the failure visible.",
@@ -207,7 +204,6 @@ describe("OutgoingMessageOwner", () => {
       now: () => 10,
     });
     const failed = owner.begin({
-      backend: "codex",
       originProjectId: "project_1",
       originSessionId: "session_1",
       prompt: "Retry me.",
@@ -222,7 +218,6 @@ describe("OutgoingMessageOwner", () => {
     });
 
     const retry = owner.begin({
-      backend: "codex",
       originProjectId: "project_1",
       originSessionId: "session_2",
       prompt: "Retry me.",
@@ -251,14 +246,12 @@ describe("OutgoingMessageOwner", () => {
       notifications += 1;
     });
     owner.begin({
-      backend: "codex",
       originProjectId: "project_1",
       originSessionId: "session_1",
       prompt: "Dispose me.",
     });
     owner.dispose();
     owner.begin({
-      backend: "codex",
       originProjectId: "project_2",
       originSessionId: "session_2",
       prompt: "No stale subscriber.",
@@ -266,5 +259,115 @@ describe("OutgoingMessageOwner", () => {
 
     expect(notifications).toBe(1);
     expect(owner.getSnapshot().submissions).toHaveLength(1);
+  });
+
+  test("a message to an existing chat stands only in that chat until its own row appears", () => {
+    let next = 0;
+    const owner = createOutgoingMessageOwner({ createId: () => `id_${++next}`, now: () => 10 });
+    const launch = owner.begin({
+      originProjectId: "project_1",
+      originSessionId: "session_new",
+      prompt: "Start a chat.",
+    });
+    const sent = owner.begin({
+      originProjectId: "project_1",
+      originSessionId: "session_1",
+      threadId: "thread_root",
+      prompt: "Continue here.",
+    });
+
+    expect(owner.getSnapshot().submissions.map((entry) => entry.launchId)).toEqual([
+      launch.launchId,
+      sent.launchId,
+    ]);
+    const root = { projectId: "project_1", sessionId: "session_1", threadId: "thread_root" };
+    const [presented] = owner.projectTurns(root, []);
+    expect(presented?.items[0]).toMatchObject({
+      markdownText: "Continue here.",
+      deliveryStatus: "pending",
+    });
+    // A side chat of the same Session never shows its sibling's message.
+    expect(owner.projectTurns({ ...root, threadId: "thread_side" }, [])).toEqual([]);
+    // Its own row takes over, by the person's message identity.
+    expect(owner.projectTurns(root, [canonicalTurn(sent.clientUserMessageId)])).toEqual([
+      canonicalTurn(sent.clientUserMessageId),
+    ]);
+
+    const resent = owner.begin({
+      originProjectId: "project_1",
+      originSessionId: "session_1",
+      threadId: "thread_root",
+      prompt: "Replace the failed one.",
+    });
+    expect(owner.getSnapshot().submissions.map((entry) => entry.launchId)).toEqual([
+      launch.launchId,
+      resent.launchId,
+    ]);
+  });
+
+  test("follow-ups wait beside the composer in order and leave once the chat holds them", () => {
+    let next = 0;
+    const owner = createOutgoingMessageOwner({ createId: () => `id_${++next}`, now: () => 10 });
+    const begin = (prompt: string, followUp: "queue" | "steer") =>
+      owner.begin({
+        originProjectId: null,
+        originSessionId: "session_1",
+        threadId: "thread_1",
+        followUp,
+        prompt,
+      });
+    const reply = owner.begin({
+      originProjectId: null,
+      originSessionId: "session_1",
+      threadId: "thread_1",
+      prompt: "Start the reply.",
+    });
+    const queued = begin("Then this.", "queue");
+    const steered = begin("And adjust.", "steer");
+
+    const target = { projectId: null, sessionId: "session_1", threadId: "thread_1" };
+    expect(owner.projectTurns(target, []).map((turn) => turn.items[0]?.markdownText)).toEqual([
+      "Start the reply.",
+    ]);
+    expect(
+      selectOutgoingFollowUps(owner.getSnapshot(), "thread_1").map((entry) => entry.prompt),
+    ).toEqual(["Then this.", "And adjust."]);
+    expect(selectOutgoingFollowUps(owner.getSnapshot(), "thread_2")).toEqual([]);
+
+    owner.retire(queued.clientUserMessageId);
+    expect(
+      selectOutgoingFollowUps(owner.getSnapshot(), "thread_1").map((entry) => entry.launchId),
+    ).toEqual([steered.launchId]);
+    expect(owner.getSnapshot().submissions.some((entry) => entry.launchId === reply.launchId)).toBe(
+      true,
+    );
+  });
+
+  test("delivers one chat's messages in the order sent, past a failed one", async () => {
+    const owner = createOutgoingMessageOwner();
+    const order: string[] = [];
+    let failFirst!: (error: Error) => void;
+    const first = owner.deliver(
+      "thread_1",
+      () =>
+        new Promise<void>((_, reject) => {
+          failFirst = reject;
+        }),
+    );
+    const second = owner.deliver("thread_1", async () => {
+      order.push("second");
+      return "stopped";
+    });
+    const other = owner.deliver("thread_2", async () => {
+      order.push("other chat");
+    });
+
+    await other;
+    expect(order).toEqual(["other chat"]);
+    order.push("first");
+    failFirst(new Error("Couldn't reach the Agent"));
+    await expect(first).rejects.toThrow("Couldn't reach the Agent");
+    await expect(second).resolves.toBe("stopped");
+    expect(order).toEqual(["other chat", "first", "second"]);
   });
 });
