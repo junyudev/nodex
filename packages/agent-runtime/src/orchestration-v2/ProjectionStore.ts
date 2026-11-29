@@ -1,3 +1,4 @@
+import { summarizeWorkflowRun } from "./workflowRunPresentation.ts";
 import { SUBAGENT_OVERVIEW_BATCH_LIMIT } from "../nodex/ActivityLimits.ts";
 import { currentSubagentTurn } from "../nodex/SubagentTurns.ts";
 import { projectRunReadback, recordRunReadback } from "./RunReadback.ts";
@@ -98,6 +99,8 @@ import {
   orchestrationV2RunWorkStartedAt,
   isOrchestrationV2WorkActive,
   OrchestrationV2Subagent as SubagentSchema,
+  OrchestrationV2SubagentWorkflow,
+  OrchestrationV2WorkflowRunSummary,
   RunId,
   ProviderSessionId,
   ProviderThreadId,
@@ -644,6 +647,8 @@ export const SubagentOverviewItem = Schema.Struct({
   providerThreadId: subagentFields.providerThreadId,
   model: subagentFields.model,
   modelSelection: subagentFields.modelSelection,
+  /** Present when the subagent is a workflow run; its members are listed by the run, not here. */
+  workflow: Schema.optional(OrchestrationV2WorkflowRunSummary),
 });
 export type ProjectionSubagentOverviewItem = typeof SubagentOverviewItem.Type;
 export interface ProjectionSubagentOverviewPage {
@@ -2360,6 +2365,9 @@ const decodeHostAuthorityChild = Schema.decodeUnknownEffect(
 const decodeSubagentOverview = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.toCodecJson(SubagentOverviewItem)),
 );
+const decodeSubagentWorkflow = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(OrchestrationV2SubagentWorkflow),
+);
 const decodeRunPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2RunJsonSchema),
 );
@@ -2781,6 +2789,7 @@ export function threadShellFromProjection(
       ? {}
       : { activeOrderKey: projection.thread.activeOrderKey }),
     lineage: projection.thread.lineage,
+    ...(projection.thread.workflowRun === true ? { workflowRun: true } : {}),
     forkedFrom: projection.thread.forkedFrom,
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     ...(projection.thread.historyOrigin === undefined
@@ -3067,6 +3076,7 @@ function shellFromState(input: {
       ? {}
       : { activeOrderKey: input.state.thread.activeOrderKey }),
     lineage: input.state.thread.lineage,
+    ...(input.state.thread.workflowRun === true ? { workflowRun: true } : {}),
     forkedFrom: input.state.thread.forkedFrom,
     activeProviderThreadId: input.state.thread.activeProviderThreadId,
     ...(input.state.thread.historyOrigin === undefined
@@ -7756,7 +7766,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   ON task.thread_id = addressed.thread_id
                     AND (task.child_thread_id = addressed.child_thread_id
                       OR (addressed.child_thread_id IS NULL AND task.subagent_id = addressed.subagent_id))
-                  WHERE addressed.subagent_id = ${detail.taskId}`;
+                  AND addressed.subagent_id = ${detail.taskId}`;
           const afterAnchor = (anchor: { updatedAt: string; id: string } | null) =>
             anchor === null
               ? sql``
@@ -7786,6 +7796,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                     ELSE 1
                   END AS rank
                 ${scopedTasks}
+                JOIN orchestration_v2_projection_threads AS task_owner ON task_owner.thread_id = task.thread_id
+                LEFT JOIN orchestration_v2_projection_subagents AS spawn
+                  ON spawn.subagent_id = json_extract(task_owner.payload_json, '$.forkedFrom.nodeId')
+                    AND spawn.child_thread_id = task_owner.thread_id
+                WHERE json_extract(task_owner.payload_json, '$.workflowRun') IS NOT TRUE
+                  AND json_type(spawn.payload_json, '$.workflow') IS NOT 'object'
               ),
               ranked AS (
                 SELECT root_id, subagent_id AS task_id, rank,
@@ -7828,7 +7844,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           const payloads =
             admitted.length === 0
               ? []
-              : yield* sql<PayloadRow>`SELECT json_patch(json_object(
+              : yield* sql<
+                  PayloadRow & { workflow_json: string | null }
+                >`SELECT json_patch(json_object(
             'id', identity.subagent_id, 'taskId', task.subagent_id, 'delegatedAt', identity.started_at,
             'threadId', identity.thread_id, 'runId', task.run_id,
             'origin', identity.origin, 'driver', task.driver,
@@ -7858,7 +7876,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               'instanceId', json_extract(task.payload_json, '$.modelSelection.instanceId'),
               'model', substr(json_extract(task.payload_json, '$.modelSelection.model'), 1, 256)),
               CASE WHEN json_type(task.payload_json, '$.modelSelection.options') = 'array'
-                THEN json_object('options', json_extract(task.payload_json, '$.modelSelection.options')) ELSE '{}' END)) ELSE '{}' END) AS payload_json
+                THEN json_object('options', json_extract(task.payload_json, '$.modelSelection.options')) ELSE '{}' END)) ELSE '{}' END) AS payload_json,
+            task.payload_json -> '$.workflow' AS workflow_json
             FROM json_each(${JSON.stringify(admitted)}) AS admitted
             CROSS JOIN orchestration_v2_projection_subagents AS task
               ON task.subagent_id = (admitted.value ->> '$.task_id')
@@ -7880,7 +7899,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                     spawn.subagent_id)
                 ORDER BY spawn.subagent_id LIMIT 1))
             ORDER BY admitted.key`;
-          const items = yield* decodeRows(decodeSubagentOverview, threadIds[0]!)(payloads);
+          const items = yield* Effect.forEach(payloads, ({ payload_json, workflow_json }) =>
+            Effect.gen(function* () {
+              const item = yield* decodeSubagentOverview(payload_json);
+              if (workflow_json === null) return item;
+              const workflow = yield* decodeSubagentWorkflow(workflow_json);
+              return { ...item, workflow: summarizeWorkflowRun(workflow) };
+            }),
+          ).pipe(
+            Effect.mapError(
+              (cause) => new ProjectionStoreReadError({ threadId: threadIds[0]!, cause }),
+            ),
+          );
           const itemOf = new Map(admitted.map((row, index) => [row, items[index]!]));
           const rowsByRoot = new Map<ThreadId, PageRow[]>();
           for (const row of pageRows) {
@@ -12178,7 +12208,24 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
           for (const threadId of threads) {
             for (const child of childrenByParent.get(threadId) ?? []) threads.add(child);
           }
-          const tasks = [...threads].flatMap((threadId) => projections.get(threadId)!.subagents);
+          const tasks = [...threads].flatMap((threadId) => {
+            const { thread, subagents } = projections.get(threadId)!;
+            if (thread.workflowRun === true) return [];
+            const origin = thread.forkedFrom;
+            const parentThreadId = thread.lineage.parentThreadId;
+            const workflowOwner =
+              parentThreadId !== null &&
+              origin?.type === "node" &&
+              projections
+                .get(parentThreadId)
+                ?.subagents.some(
+                  (task) =>
+                    task.id === origin.nodeId &&
+                    task.childThreadId === thread.id &&
+                    task.workflow !== undefined,
+                );
+            return workflowOwner ? [] : subagents;
+          });
           const tasksById = new Map(tasks.map((task) => [task.id, task]));
           const parentOf = (task: OrchestrationV2Subagent) => {
             const local = tasksById.get(task.parentNodeId);
@@ -12335,6 +12382,9 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
                           },
                         }),
                     recovery: task.recovery ?? null,
+                    ...(task.workflow === undefined
+                      ? {}
+                      : { workflow: summarizeWorkflowRun(task.workflow) }),
                     status: task.status,
                     startedAt: task.startedAt,
                     completedAt: task.completedAt,

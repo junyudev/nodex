@@ -1,4 +1,5 @@
 import { MessageDeliveryTiming } from "./MessageDeliveryTiming.ts";
+import { stopUnfinishedWorkflowSummary } from "@nodex/provider-core/server/workflowRunState";
 import { NODEX_FAILURE_CODES } from "@nodex/provider-core/failureCause";
 import { questionNoticeId, pendingTaskQuestions } from "./DelegatedTaskQuestions.ts";
 import * as ExecutionHost from "@nodex/provider-core/server/ExecutionHost";
@@ -10431,6 +10432,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           occurredAt: input.now,
           payload: {
             ...item,
+            ...(item.type !== "subagent" || item.workflow === undefined
+              ? {}
+              : { workflow: stopUnfinishedWorkflowSummary(item.workflow) }),
             status: "interrupted",
             completedAt: input.now,
             updatedAt: input.now,
@@ -14767,11 +14771,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   // A Run can end before its delegated work or native background tasks do.
   // Recheck when that work changes, even if the child never runs another turn.
+  // Runless native records carry imported history or Workflow member state.
   for (const eventType of ["subagent.updated", "provider-thread.updated"] as const) {
     yield* eventSink.stream({ afterSequence: recoveryEventsAfterSequence, eventType }).pipe(
       Stream.filter(({ event }) =>
         event.type === "subagent.updated"
-          ? isTerminalDelegatedTaskStatus(event.payload.status) || event.payload.status === "idle"
+          ? (event.payload.origin === "app_owned" || event.payload.runId !== null) &&
+            (isTerminalDelegatedTaskStatus(event.payload.status) || event.payload.status === "idle")
           : event.type === "provider-thread.updated" && event.backgroundTasksOnly === true,
       ),
       Stream.runForEach((stored) =>

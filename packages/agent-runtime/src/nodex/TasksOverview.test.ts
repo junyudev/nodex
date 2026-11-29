@@ -15,6 +15,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Application from "./Application.ts";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -138,7 +139,16 @@ it.live("routes live and replayed task metadata to delegation ancestors only", (
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const home = yield* fs.makeTempDirectoryScoped({ prefix: "nodex-task-tree-observe-" });
-    const configuration = { home, cwd: home, providers: {} };
+    const path = yield* Path.Path;
+    const claudeHome = path.join(home, "claude-history");
+    const claudeInstanceId = ProviderInstanceId.make("workflow-claude");
+    const configuration = {
+      home,
+      cwd: home,
+      providers: {
+        [claudeInstanceId]: { driver: "claudeAgent" as const, config: { homePath: claudeHome } },
+      },
+    };
     const updates = yield* Queue.unbounded<Extract<AgentRuntimeNotification, { type: "event" }>>();
     const notify = (notification: AgentRuntimeNotification) =>
       notification.type === "event"
@@ -491,6 +501,207 @@ it.live("routes live and replayed task metadata to delegation ancestors only", (
           });
         }
       }
+
+      const nativeWorkflowTaskId = "native-workflow-task";
+      const workflowRunId = "wf_fixture";
+      const sourceSession = path.join(
+        claudeHome,
+        "projects",
+        "fixture",
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      );
+      const transcriptDir = path.join(sourceSession, "subagents", "workflows", workflowRunId);
+      const reportsDir = path.join(sourceSession, "workflows");
+      const reportPath = path.join(reportsDir, workflowRunId + ".json");
+      yield* fs.makeDirectory(transcriptDir, { recursive: true });
+      yield* fs.makeDirectory(reportsDir, { recursive: true });
+      const workflowThread = { ...spawn(root, "workflow"), workflowRun: true as const };
+      const memberThread = spawn(workflowThread, "member");
+      const script = "a".repeat(256 * 1024 - 1) + "😀 end";
+      const launch = task(rootId, "workflow", workflowThread.id);
+      const workflow = {
+        ...launch.payload,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        providerInstanceId: claudeInstanceId,
+        nativeTaskRef: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          nativeId: nativeWorkflowTaskId,
+          strength: "strong" as const,
+        },
+        prompt: script,
+        workflow: {
+          name: "Run the checks",
+          plan: [{ title: "Check" }, { title: "Review", detail: "Read the results" }],
+          phases: [{ index: 1, title: "Check" }],
+          agents: [
+            {
+              index: 1,
+              label: "Files",
+              state: "running" as const,
+              phaseIndex: 1,
+              childThreadId: memberThread.id,
+              prompt: "Private member prompt",
+            },
+          ],
+          runHandles: { runId: workflowRunId, transcriptDir, scriptPath: "/workflow.js" },
+        },
+      };
+      yield* sink.write({
+        events: [
+          threadCreated(workflowThread),
+          { ...launch, payload: workflow },
+          threadCreated(memberThread),
+          task(workflowThread.id, "member", memberThread.id),
+          {
+            ...task(workflowThread.id, "finished"),
+            payload: {
+              ...task(workflowThread.id, "finished").payload,
+              status: "completed",
+              completedAt: now,
+            },
+          },
+        ],
+      });
+      const running = yield* Queue.takeN(updates, 2);
+      for (const event of running) {
+        expect(event.event.overviewSubagent).toMatchObject({
+          id: workflow.id,
+          workflow: {
+            phases: [
+              { title: "Check", reached: true, agents: { running: 1 } },
+              { title: "Review", reached: false, agents: { running: 0 } },
+            ],
+          },
+        });
+        expect(JSON.stringify(event)).not.toContain("Private member prompt");
+      }
+      const overviewWithRun = yield* projections.getThreadSubagentOverview({ threadId: rootId });
+      expect(overviewWithRun.active.totalCount + overviewWithRun.terminal.totalCount).toBe(5);
+      const hiddenMember = yield* projections.getThreadSubagentOverview({
+        threadId: rootId,
+        taskId: NodeId.make("member:task"),
+      });
+      expect(hiddenMember.active.totalCount).toBe(0);
+      const ownMembers = yield* projections.getThreadSubagentOverview({
+        threadId: workflowThread.id,
+      });
+      expect([ownMembers.active.totalCount, ownMembers.terminal.totalCount]).toEqual([0, 0]);
+
+      yield* sink.write({
+        events: [
+          {
+            ...launch,
+            id: EventId.make("workflow:completed"),
+            occurredAt: at(9),
+            payload: {
+              ...workflow,
+              status: "completed",
+              result: "Checks complete.",
+              completedAt: at(9),
+              updatedAt: at(9),
+              workflow: {
+                ...workflow.workflow,
+                agents: workflow.workflow.agents.map((agent) => ({
+                  ...agent,
+                  state: "completed" as const,
+                })),
+              },
+            },
+          },
+        ],
+      });
+      const done = yield* Queue.takeN(updates, 2);
+      for (const event of done) {
+        expect(event.event.overviewSubagent).toMatchObject({
+          id: workflow.id,
+          status: "completed",
+          workflow: { phases: [{ agents: { completed: 1 } }, { agents: { completed: 0 } }] },
+        });
+      }
+
+      const readWorkflow = (threadId: ThreadId) =>
+        runtime.handle({
+          id: "workflow-read",
+          method: "workflow-run.read",
+          input: { threadId },
+        });
+      const absentReport = yield* readWorkflow(workflowThread.id);
+      expect(absentReport).toMatchObject({
+        taskId: workflow.id,
+        parentThreadId: rootId,
+        threadId: workflowThread.id,
+        status: "completed",
+        result: "Checks complete.",
+        completedAt: DateTime.toEpochMillis(at(9)),
+        script: { source: script.slice(0, 256 * 1024 - 1), path: "/workflow.js", truncated: true },
+        phases: [
+          {
+            title: "Check",
+            reached: true,
+            agents: [{ childThreadId: memberThread.id, state: "completed" }],
+          },
+          { title: "Review", reached: false, detail: "Read the results", agents: [] },
+        ],
+      });
+      expect(absentReport).not.toHaveProperty("returned");
+      expect(absentReport).not.toHaveProperty("logs");
+
+      const scriptReturn = { files: ["draft.md"], publish: false };
+      const report = {
+        runId: workflowRunId,
+        taskId: nativeWorkflowTaskId,
+        result: scriptReturn,
+        logs: [
+          "Checking files",
+          "😀".repeat(501),
+          ...Array.from({ length: 101 }, (_, i) => String(i)),
+        ],
+      };
+      yield* fs.writeFileString(reportPath, JSON.stringify(report));
+      const reported = yield* readWorkflow(workflowThread.id);
+      expect(reported).toMatchObject({
+        result: "Checks complete.",
+        returned: { json: JSON.stringify(scriptReturn, null, 2), truncated: false },
+      });
+      expect(reported).toHaveProperty("logs", [
+        "Checking files",
+        "😀".repeat(500),
+        ...Array.from({ length: 98 }, (_, i) => String(i)),
+      ]);
+
+      const prefix = '{\n  "output": "';
+      const content = "a".repeat(64 * 1024 - prefix.length - 1);
+      yield* fs.writeFileString(
+        reportPath,
+        JSON.stringify({ ...report, result: { output: content + "😀" } }),
+      );
+      expect(yield* readWorkflow(workflowThread.id)).toMatchObject({
+        returned: { json: prefix + content, truncated: true },
+      });
+
+      const sibling = path.join(
+        path.dirname(sourceSession),
+        "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "workflows",
+      );
+      yield* fs.makeDirectory(sibling, { recursive: true });
+      const foreignReport = path.join(sibling, workflowRunId + ".json");
+      yield* fs.writeFileString(foreignReport, JSON.stringify(report));
+      yield* fs.remove(reportPath);
+      yield* fs.symlink(foreignReport, reportPath);
+      const linked = yield* readWorkflow(workflowThread.id);
+      expect(linked).not.toHaveProperty("returned");
+      expect(linked).not.toHaveProperty("logs");
+
+      const readThreadShell = (threadId: ThreadId) =>
+        runtime.handle({ id: "shell-read", method: "thread.read", input: { threadId } });
+      expect(yield* readThreadShell(workflowThread.id)).toMatchObject({ workflowRun: true });
+      expect(yield* readThreadShell(memberThread.id)).not.toHaveProperty("workflowRun");
+      const member = yield* projections.getThread(memberThread.id);
+      expect(member.workflowRun).toBeUndefined();
+      expect(yield* readWorkflow(memberThread.id)).toBeNull();
+      expect(yield* readWorkflow(rootId)).toBeNull();
+      expect(yield* readWorkflow(ThreadId.make("missing-workflow"))).toBeNull();
     }).pipe(Effect.provide(application));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

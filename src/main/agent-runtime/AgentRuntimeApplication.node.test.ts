@@ -1291,6 +1291,7 @@ const setup = (
       }
       if (method === "native-child-work.read")
         return { children: [] } as AgentRuntimeOperations[M]["output"];
+      if (method === "workflow-run.read") return null as AgentRuntimeOperations[M]["output"];
       if (method === "thread.history")
         return {
           snapshotSequence: 9,
@@ -3847,7 +3848,18 @@ it.effect(
       const fixture = setup();
       const owner = yield* fixture.owner;
       const result = yield* owner.launch(launch);
-      fixture.snapshots.set("child", snapshot("child", result.threadId));
+      const child = snapshot("child", result.threadId);
+      fixture.snapshots.set("child", {
+        ...child,
+        projection: {
+          ...child.projection,
+          thread: { ...child.projection.thread, workflowRun: true },
+        },
+      });
+      assert.isTrue(
+        (yield* owner.inspect({ sessionId: launch.sessionId, threadId: "child" })).thread
+          .workflowRun,
+      );
       assert.equal(
         (yield* owner.read({ sessionId: launch.sessionId, threadId: "child" })).threadId,
         "child",
@@ -3862,6 +3874,11 @@ it.effect(
         method: "native-child-work.read",
         input: { threadId: "child" },
       });
+      assert.isNull(yield* owner.workflowRun({ sessionId: launch.sessionId, threadId: "child" }));
+      assert.deepEqual(fixture.calls.at(-1), {
+        method: "workflow-run.read",
+        input: { threadId: "child" },
+      });
       const beforeRefusal = fixture.calls.length;
       assert.equal(
         (yield* owner
@@ -3873,6 +3890,15 @@ it.effect(
         fixture.calls
           .slice(beforeRefusal)
           .some(({ method }) => method === "native-child-work.read"),
+      );
+      assert.equal(
+        (yield* owner
+          .workflowRun({ sessionId: launch.sessionId, threadId: "unrelated" })
+          .pipe(Effect.result))._tag,
+        "Failure",
+      );
+      assert.isFalse(
+        fixture.calls.slice(beforeRefusal).some(({ method }) => method === "workflow-run.read"),
       );
       assert.equal(
         (yield* owner.read({ sessionId: launch.sessionId, threadId: "foreign" })).threadId,
@@ -6382,6 +6408,41 @@ it.effect("names a chat by its Session and a subagent by its own title, each wit
       title: "WebAuthn routes",
       role: "subagent",
       agent: { kind: "codex", providerInstanceId: "codex", model: "gpt-6.1-sol", effort: "xhigh" },
+      archived: false,
+      host: null,
+    });
+    const workflowThreadId = "thread:provider:claudeAgent:native-thread:task-workflow";
+    const child = fixture.snapshots.get("child")!;
+    fixture.snapshots.set(workflowThreadId, {
+      ...child,
+      projection: {
+        ...child.projection,
+        thread: {
+          ...child.projection.thread,
+          id: workflowThreadId,
+          title: "passkey-rollout",
+          workflowRun: true,
+          providerDriver: "claudeAgent",
+          modelSelection: {
+            instanceId: "claudeAgent",
+            model: "claude-opus-5",
+            options: [{ id: "effort", value: "high" }],
+          },
+        } as never,
+      },
+    });
+    assert.deepEqual(yield* owner.identify(workflowThreadId), {
+      threadId: workflowThreadId,
+      sessionId: launched.sessionId,
+      title: "passkey-rollout",
+      role: "subagent",
+      workflowRun: true,
+      agent: {
+        kind: "claudeAgent",
+        providerInstanceId: "claudeAgent",
+        model: "claude-opus-5",
+        effort: "high",
+      },
       archived: false,
       host: null,
     });

@@ -5545,7 +5545,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
       ),
     /**
      * How another conversation is named where work is attributed to it: a chat by its Session
-     * title, a subagent by its own name, each with the Agent that runs it now.
+     * title and a subagent or workflow run by its own name, each with its Agent.
      */
     identify: (threadId: string) =>
       owned(
@@ -5565,6 +5565,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
             sessionId: bound.sessionId,
             title: (chat ? session.display_title : thread.title).trim() || session.display_title,
             role: chat ? "chat" : "subagent",
+            ...(thread.workflowRun === true ? { workflowRun: true } : {}),
             agent: {
               kind: thread.providerDriver ?? null,
               providerInstanceId: thread.modelSelection.instanceId,
@@ -6156,6 +6157,15 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
           const connection = yield* options.connect;
           const { threadId } = yield* targetInfo(connection, input);
           return yield* connection.request("native-child-work.read", { threadId });
+        }),
+      ),
+    workflowRun: (input: import("../../shared/agent-runtime-api").AgentRuntimeWorkflowRunTarget) =>
+      owned(
+        "workflow-run",
+        Effect.gen(function* () {
+          const connection = yield* options.connect;
+          const { threadId } = yield* targetInfo(connection, input);
+          return yield* connection.request("workflow-run.read", { threadId });
         }),
       ),
     history: (

@@ -1303,7 +1303,7 @@ it.effect(
 );
 
 it.effect(
-  "terminalizes the linked subagent and node for a stale subagent item on a settled run",
+  "settles a workflow and its transcript summary when the provider process of a completed Run is gone",
   () => {
     const threadId = ThreadId.make("thread_recovery_subagent");
     const settledRunId = RunId.make("run_recovery_subagent_settled");
@@ -1344,6 +1344,11 @@ it.effect(
           driver: ProviderDriverKind.make("claude"),
           providerInstanceId: claudeInstanceId,
           status: "running",
+          workflow: {
+            name: "Check",
+            phases: [],
+            agents: [{ index: 1, label: "Member", state: "running" }],
+          },
         },
         {
           // Already finished with a real result: must never be overwritten.
@@ -1367,6 +1372,16 @@ it.effect(
           status: "running",
           subagentId: staleSubagentNodeId,
           providerInstanceId: claudeInstanceId,
+          workflow: {
+            name: "Check",
+            phases: [
+              {
+                title: null,
+                reached: true,
+                agents: { queued: 0, running: 1, completed: 0, failed: 0, stopped: 0 },
+              },
+            ],
+          },
         },
         {
           id: doneItemId,
@@ -1416,6 +1431,13 @@ it.effect(
         (event) => event.type === "turn-item.updated" && event.payload.status === "cancelled",
       );
       assert.equal(turnItemCancels.length, 1);
+      const cancelledItem = turnItemCancels[0];
+      assert.equal(
+        cancelledItem?.type === "turn-item.updated" && cancelledItem.payload.type === "subagent"
+          ? cancelledItem.payload.workflow?.phases[0]?.agents.stopped
+          : null,
+        1,
+      );
 
       // The linked subagent entity is terminalized alongside its turn item.
       const subagentCancels = events.filter((event) => event.type === "subagent.updated");
@@ -1428,6 +1450,12 @@ it.effect(
       assert.equal(
         subagentCancel?.type === "subagent.updated" ? subagentCancel.payload.status : null,
         "cancelled",
+      );
+      assert.equal(
+        subagentCancel?.type === "subagent.updated"
+          ? subagentCancel.payload.workflow?.agents[0]?.state
+          : null,
+        "stopped",
       );
 
       // So is its execution node, which no live process can terminalize.

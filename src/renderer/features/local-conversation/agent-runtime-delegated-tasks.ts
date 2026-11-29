@@ -9,8 +9,7 @@ export interface AgentRuntimeTaskStopTarget {
   /** The parent conversation that owns the task. */
   readonly parentThreadId: string;
   readonly ownerRunId: string | null;
-  /** An application-owned child conversation; provider-native observations have none. */
-  readonly childThreadId: string | null;
+  readonly origin: "app_owned" | "provider_native";
 }
 
 export type AgentRuntimeTaskStopTransport = Pick<
@@ -28,7 +27,7 @@ export async function stopAgentRuntimeTask(
   task: AgentRuntimeTaskStopTarget,
   transport: AgentRuntimeTaskStopTransport,
 ): Promise<void> {
-  if (task.childThreadId !== null) {
+  if (task.origin === "app_owned") {
     await transport.cancelTask({
       sessionId,
       threadId: task.parentThreadId,
@@ -156,7 +155,18 @@ export function createAgentRuntimeDelegatedTaskPort(
     subscribe: store.subscribe,
     isStopping: (taskId) => store.isStopping(sessionId, taskId),
     settle: (taskId) => store.settle(sessionId, taskId),
-    stop: (parentThreadId, task) =>
-      requestAgentRuntimeTaskStop(sessionId, { ...task, parentThreadId }, transport, store),
+    stop: (parentThreadId, { taskId, ownerRunId, origin, childThreadId }) =>
+      requestAgentRuntimeTaskStop(
+        sessionId,
+        {
+          taskId,
+          ownerRunId,
+          parentThreadId,
+          // Older delegated-task rows inferred ownership from the child conversation.
+          origin: origin ?? (childThreadId === null ? "provider_native" : "app_owned"),
+        },
+        transport,
+        store,
+      ),
   };
 }

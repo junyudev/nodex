@@ -31,6 +31,7 @@ export const AgentRuntimeTargetSchema = z
 export const AgentRuntimeNativeChildWorkSchema = AgentRuntimeTargetSchema.required({
   threadId: true,
 });
+export const AgentRuntimeWorkflowRunSchema = AgentRuntimeTargetSchema.required({ threadId: true });
 export const AgentRuntimeThreadIdentitySchema = z.object({ threadId: id }).strict();
 export const AgentRuntimePromptTurnsSchema = z
   .object({

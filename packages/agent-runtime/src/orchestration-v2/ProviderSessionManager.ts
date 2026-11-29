@@ -2777,6 +2777,10 @@ export const layerWithOptions = (
               event.subagent.childThreadId !== null
             )
               entry.observedChildParents.set(event.subagent.childThreadId, event.subagent.threadId);
+            if (event.type === "subagent.updated" && event.subagent.childThreadId !== null) {
+              for (const thread of ProviderAdapter.workflowMemberThreads(event))
+                entry.observedChildParents.set(thread.id, event.subagent.childThreadId);
+            }
             if (shutdownSignal.received) return Effect.void;
             if (
               event.type === "provider_session.updated" &&

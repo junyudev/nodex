@@ -1,3 +1,4 @@
+import { stopUnfinishedWorkflowMembers } from "@nodex/provider-core/server/workflowRunState";
 import type {
   OrchestrationV2SubagentWorkflow,
   OrchestrationV2WorkflowAgent,
@@ -5,6 +6,7 @@ import type {
   OrchestrationV2WorkflowRunHandles,
 } from "@nodex/runtime-contracts";
 
+import type { ClaudeWorkflowMeta } from "./claudeWorkflowMeta.ts";
 import { field, text } from "../unknownField.ts";
 
 export const CLAUDE_WORKFLOW_TASK_TYPE = "local_workflow";
@@ -130,6 +132,9 @@ function parseClaudeWorkflowProgress(message: unknown): {
 export function mergeClaudeWorkflowProgress(input: {
   readonly previous: OrchestrationV2SubagentWorkflow | undefined;
   readonly name?: string | undefined;
+  readonly meta?: ClaudeWorkflowMeta | undefined;
+  readonly settled?: boolean;
+  readonly observedAt?: number;
   readonly runHandles?: OrchestrationV2WorkflowRunHandles | undefined;
   readonly message: unknown;
 }): OrchestrationV2SubagentWorkflow | undefined {
@@ -138,6 +143,8 @@ export function mergeClaudeWorkflowProgress(input: {
   if (
     previous === undefined &&
     input.name === undefined &&
+    input.meta === undefined &&
+    field(input.message, "task_type") !== CLAUDE_WORKFLOW_TASK_TYPE &&
     input.runHandles === undefined &&
     snapshot === null
   ) {
@@ -153,6 +160,7 @@ export function mergeClaudeWorkflowProgress(input: {
   );
   for (const agent of snapshot?.agents ?? []) {
     const prior = agentsByIndex.get(agent.index);
+    if (prior?.state === "stopped") continue;
     const attempt = agent.attempt ?? prior?.attempt ?? 1;
     if (prior !== undefined && attempt < (prior.attempt ?? 1)) continue;
     const restarted = prior !== undefined && attempt > (prior.attempt ?? 1);
@@ -161,27 +169,35 @@ export function mergeClaudeWorkflowProgress(input: {
       (((prior?.state === "completed" || prior?.state === "failed") &&
         agent.state !== prior.state) ||
         (prior?.state === "running" && agent.state === "queued"));
+    const updated = regressed
+      ? { ...agent, ...prior }
+      : {
+          ...(restarted
+            ? {
+                ...optional("phaseIndex", prior.phaseIndex),
+                ...optional("phaseTitle", prior.phaseTitle),
+              }
+            : prior),
+          ...agent,
+        };
+    // A coalesced frame may be the only evidence that a member started.
     agentsByIndex.set(
       agent.index,
-      regressed
-        ? { ...agent, ...prior }
-        : {
-            ...(restarted
-              ? {
-                  ...optional("phaseIndex", prior.phaseIndex),
-                  ...optional("phaseTitle", prior.phaseTitle),
-                }
-              : prior),
-            ...agent,
-          },
+      updated.state === "running" &&
+        updated.startedAt === undefined &&
+        input.observedAt !== undefined
+        ? { ...updated, startedAt: input.observedAt }
+        : updated,
     );
   }
   const runHandles =
     input.runHandles === undefined
       ? previous?.runHandles
       : { ...previous?.runHandles, ...input.runHandles };
-  return {
-    ...optional("name", input.name ?? previous?.name),
+  const workflow: OrchestrationV2SubagentWorkflow = {
+    ...optional("name", input.meta?.name ?? previous?.name ?? input.name),
+    ...optional("description", input.meta?.description ?? previous?.description),
+    ...optional("plan", input.meta?.plan ?? previous?.plan),
     ...optional("runHandles", runHandles),
     phases: Array.from(phasesByIndex.values()).sort((left, right) => left.index - right.index),
     agents: Array.from(agentsByIndex.values()).sort((left, right) => left.index - right.index),
@@ -189,4 +205,5 @@ export function mergeClaudeWorkflowProgress(input: {
     ...optional("toolCalls", count(field(reported, "tool_uses")) ?? previous?.toolCalls),
     ...optional("durationMs", count(field(reported, "duration_ms")) ?? previous?.durationMs),
   };
+  return input.settled === true ? stopUnfinishedWorkflowMembers(workflow) : workflow;
 }

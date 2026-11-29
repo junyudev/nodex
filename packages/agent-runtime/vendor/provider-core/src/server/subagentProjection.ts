@@ -1,3 +1,4 @@
+import { stopUnfinishedWorkflowMembers, stopUnfinishedWorkflowSummary } from "./workflowRunState.ts";
 import type {
   EventId,
   MessageId,
@@ -53,10 +54,11 @@ export function makeSubagentChildThread(input: {
   readonly createdBy: OrchestrationV2Actor;
   readonly creationSource: OrchestrationV2CreationSource;
 }): OrchestrationV2AppThread {
-  // A conversation's delegation choice stays on its lead, and a delegator's limit is per task.
+  // A child gets its own delegation policy and identity, even inside a Workflow run.
   const {
     subagentsMayDelegate: _subagentsMayDelegate,
     mayDelegate: _mayDelegate,
+    workflowRun: _workflowRun,
     ...parentThread
   } = input.parentThread;
   return {
@@ -260,7 +262,15 @@ export const endOrphanedNativeSubagent = <E>(input: {
         id: yield* input.allocateEventId(),
         type: "subagent.updated",
         driver: subagent.driver,
-        payload: { ...subagent, status, completedAt: now, updatedAt: now },
+        payload: {
+          ...subagent,
+          ...(subagent.workflow === undefined ? {} : {
+            workflow: stopUnfinishedWorkflowMembers(subagent.workflow),
+          }),
+          status,
+          completedAt: now,
+          updatedAt: now,
+        },
       });
     }
     if (
@@ -284,7 +294,15 @@ export const endOrphanedNativeSubagent = <E>(input: {
         ...scope,
         id: yield* input.allocateEventId(),
         type: "turn-item.updated",
-        payload: { ...item, status, completedAt: now, updatedAt: now },
+        payload: {
+          ...item,
+          ...(item.type !== "subagent" || item.workflow === undefined ? {} : {
+            workflow: stopUnfinishedWorkflowSummary(item.workflow),
+          }),
+          status,
+          completedAt: now,
+          updatedAt: now,
+        },
       });
     }
     return events;

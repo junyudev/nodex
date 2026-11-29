@@ -283,6 +283,9 @@ export const live = Layer.effectDiscard(
     yield* ipc.handlePlainCommand("agent-runtime:session:move", (event, value) =>
       handle(event, Inputs.AgentRuntimeSessionMoveSchema, value, application.moveSession),
     );
+    yield* ipc.handleQuery("agent-runtime:session:workflow-run", (event, value) =>
+      handle(event, Inputs.AgentRuntimeWorkflowRunSchema, value, application.workflowRun),
+    );
     yield* ipc.handleQuery("agent-runtime:session:native-child-work", (event, value) =>
       handle(event, Inputs.AgentRuntimeNativeChildWorkSchema, value, application.nativeChildWork),
     );

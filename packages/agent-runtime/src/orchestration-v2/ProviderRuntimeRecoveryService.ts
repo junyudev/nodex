@@ -1,3 +1,4 @@
+import { stopUnfinishedWorkflowSummary } from "@nodex/provider-core/server/workflowRunState";
 import { RuntimeModelPolicy } from "../nodex/ModelPolicy.ts";
 import { hasPendingRunRecovery, withoutRunRecovery } from "./RunRecovery.ts";
 import { runRanAfter } from "@nodex/runtime-shared/orchestrationV2ThreadError";
@@ -159,7 +160,15 @@ const cancelledItem = (
 ): OrchestrationV2ThreadProjection["turnItems"][number] =>
   item.type === "secret_request" && item.secretStatus === "pending"
     ? { ...item, status: "cancelled", secretStatus: "cancelled", completedAt: now, updatedAt: now }
-    : { ...item, status: "cancelled", completedAt: now, updatedAt: now };
+    : {
+        ...item,
+        ...(item.type !== "subagent" || item.workflow === undefined
+          ? {}
+          : { workflow: stopUnfinishedWorkflowSummary(item.workflow) }),
+        status: "cancelled",
+        completedAt: now,
+        updatedAt: now,
+      };
 
 /**
  * A provider thread's latest started run: the last turn that provider saw.
@@ -560,7 +569,7 @@ export const make = Effect.gen(function* () {
           ...(yield* endOrphanedNativeSubagent({
             projection,
             subagentId: subagent.id,
-            status: "cancelled",
+            status: projection.thread.workflowRun === true ? "interrupted" : "cancelled",
             now,
             emitted: events,
             allocateEventId,

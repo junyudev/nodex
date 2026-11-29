@@ -660,6 +660,33 @@ describe("orchestration V2 wire projection", () => {
     });
   });
 
+  it("preserves workflow phase counts without including the script or result in the timeline", () => {
+    const workflow = {
+      name: "Verify",
+      phases: [
+        {
+          title: "Checks",
+          reached: true,
+          agents: { queued: 0, running: 1, completed: 0, failed: 0, stopped: 0 },
+        },
+      ],
+    };
+    const item = {
+      ...base,
+      type: "subagent" as const,
+      subagentId: NodeId.make("workflow-task"),
+      origin: "provider_native" as const,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+      childThreadId: ThreadId.make("workflow-run"),
+      prompt: "private script",
+      result: "private workflow result",
+      workflow,
+    };
+    const projected = decodeTurnItemJson(encodeTurnItemJson(projectTurnItemForWire(item)));
+    expect(projected).toMatchObject({ workflow, prompt: "", result: null });
+  });
+
   it("withholds task bodies from activity and bounds explicit detail at a UTF-8 boundary", () => {
     const progress = "a".repeat(262_143) + "😀" + "x".repeat(100_000);
     const item = {

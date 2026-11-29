@@ -4,6 +4,7 @@ import type {
   OrchestrationV2NotificationSource,
   OrchestrationV2Subagent,
   OrchestrationV2TurnItem,
+  OrchestrationV2WorkflowRunSummary,
   ThreadId,
 } from "@nodex/runtime-contracts";
 
@@ -11,10 +12,14 @@ type NotificationOutcome = OrchestrationV2Notification["outcome"];
 
 /** A piece of background work an adapter can name, by kind. */
 export type BackgroundWork = {
-  /** Subagent title, command, or monitor description. */
+  /** Subagent title, workflow run name, command, or monitor description. */
   readonly label?: string | undefined;
 } & (
-  | { readonly kind: "subagent"; readonly childThreadId?: ThreadId | undefined }
+  | {
+      readonly kind: "subagent";
+      readonly childThreadId?: ThreadId | undefined;
+      readonly workflow?: OrchestrationV2WorkflowRunSummary;
+    }
   | { readonly kind: "command"; readonly exitCode?: number | undefined }
   | { readonly kind: "monitor" }
   | { readonly kind: "background_task" }
@@ -116,9 +121,12 @@ function reportsSource(
   switch (first.kind) {
     case "subagent":
       // One subagent is the thing the row opens; several open nothing.
-      return rest.length === 0 && first.childThreadId !== undefined
-        ? { kind: "subagent", childThreadId: first.childThreadId }
-        : { kind: "subagent" };
+      if (rest.length > 0) return { kind: "subagent" };
+      return {
+        kind: "subagent",
+        ...(first.childThreadId === undefined ? {} : { childThreadId: first.childThreadId }),
+        ...(first.workflow === undefined ? {} : { workflow: first.workflow }),
+      };
     case "command":
     case "monitor":
     case "background_task":
