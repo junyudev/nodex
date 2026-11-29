@@ -27,6 +27,8 @@ export interface NativeMiniPanelBridge {
   readonly isPrimaryMouseDown: () => boolean;
   readonly makeMiniPanelKey: (handle: Buffer) => boolean;
   readonly orderMiniPanelOut: (handle: Buffer) => void;
+  /** Gives the keyboard back while the panel stays on screen; false if it still holds it. */
+  readonly releaseMiniPanelKey: (handle: Buffer) => boolean;
 }
 
 const require = createRequire(import.meta.url);

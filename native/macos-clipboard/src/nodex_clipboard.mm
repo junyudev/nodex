@@ -5,6 +5,16 @@
 #import <AppKit/AppKit.h>
 #import <objc/message.h>
 
+// Never seen: a transparent point that can take the keyboard without activating Nodex.
+@interface NodexKeyHandoffPanel : NSPanel
+@end
+
+@implementation NodexKeyHandoffPanel
+- (BOOL)canBecomeKeyWindow {
+  return YES;
+}
+@end
+
 namespace {
 constexpr NSUInteger kFormatLimit = 8 * 1024 * 1024;
 constexpr NSUInteger kTotalLimit = 16 * 1024 * 1024;
@@ -192,6 +202,47 @@ napi_value MakeMiniPanelKey(napi_env env, napi_callback_info info) {
   return result;
 }
 
+NSPanel *KeyHandoffPanel() {
+  static NodexKeyHandoffPanel *panel = nil;
+  if (panel) return panel;
+  panel = [[NodexKeyHandoffPanel alloc]
+      initWithContentRect:NSMakeRect(0, 0, 1, 1)
+                styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                  backing:NSBackingStoreBuffered
+                    defer:YES];
+  panel.releasedWhenClosed = NO;
+  panel.opaque = NO;
+  panel.alphaValue = 0;
+  panel.hasShadow = NO;
+  panel.ignoresMouseEvents = YES;
+  panel.hidesOnDeactivate = NO;
+  panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
+                             NSWindowCollectionBehaviorFullScreenAuxiliary |
+                             NSWindowCollectionBehaviorTransient |
+                             NSWindowCollectionBehaviorIgnoresCycle;
+  SEL prevents = NSSelectorFromString(@"_setPreventsActivation:");
+  if ([panel respondsToSelector:prevents])
+    ((void (*)(id, SEL, BOOL))objc_msgSend)(panel, prevents, YES);
+  return panel;
+}
+
+// Gives the keyboard back to the app that had it while Mini stays on screen. Ordering a key window
+// out is what returns the keyboard, so an invisible panel takes it from Mini through AppKit's own
+// key change and is ordered out in its place; Mini itself never leaves the screen, which would
+// cost it its frame for a moment and its forwarded pointer moves for a while.
+napi_value ReleaseMiniPanelKey(napi_env env, napi_callback_info info) {
+  NSWindow *window = MiniPanel(env, info);
+  if (!window) return Fail(env, "Expected a nonactivating window");
+  if (window.isKeyWindow) {
+    NSPanel *handoff = KeyHandoffPanel();
+    [handoff makeKeyAndOrderFront:nil];
+    [handoff orderOut:nil];
+  }
+  napi_value result;
+  NAPI_CHECK(napi_get_boolean(env, !window.isKeyWindow, &result));
+  return result;
+}
+
 napi_value OrderMiniPanelOut(napi_env env, napi_callback_info info) {
   NSWindow *window = MiniPanel(env, info);
   if (!window) return Fail(env, "Expected a nonactivating window");
@@ -213,6 +264,7 @@ napi_value Init(napi_env env, napi_value exports) {
     {"isPrimaryMouseDown", nullptr, IsPrimaryMouseDown, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"makeMiniPanelKey", nullptr, MakeMiniPanelKey, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"orderMiniPanelOut", nullptr, OrderMiniPanelOut, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"releaseMiniPanelKey", nullptr, ReleaseMiniPanelKey, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"read", nullptr, Read, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"update", nullptr, Update, nullptr, nullptr, nullptr, napi_default, nullptr},
   };
