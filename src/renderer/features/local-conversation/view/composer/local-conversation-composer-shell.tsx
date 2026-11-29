@@ -1080,24 +1080,22 @@ function ScopedLocalConversationComposerShell({
         <AsyncQuestionComposer threadId={model.threadId} model={model} />
       ) : null}
       {replacementOwner === "requestStack" ? (
-        <>
-          <RequestCardStack
-            model={model}
-            actions={actions}
-            intelligenceController={intelligenceController}
-          />
-        </>
-      ) : (
-        <ThreadComposer
-          onReleasePromptFocus={onReleasePromptFocus}
-          captureUnmountedPromptFocus={captureUnmountedPromptFocus}
-          backgroundAgentRows={model.composerShell.backgroundAgentRows}
+        <RequestCardStack
           model={model}
           actions={actions}
-          contextRailLeadingContent={contextRailLeadingContent}
           intelligenceController={intelligenceController}
         />
-      )}
+      ) : null}
+      <ThreadComposer
+        editorReplaced={replacementOwner === "requestStack"}
+        onReleasePromptFocus={onReleasePromptFocus}
+        captureUnmountedPromptFocus={captureUnmountedPromptFocus}
+        backgroundAgentRows={model.composerShell.backgroundAgentRows}
+        model={model}
+        actions={actions}
+        contextRailLeadingContent={contextRailLeadingContent}
+        intelligenceController={intelligenceController}
+      />
     </div>
   );
 }

@@ -2996,7 +2996,6 @@
   "conversation.localConversationThreadComposer.retry": "重试",
   "conversation.localConversationThreadComposer.retryDictation": "重试听写",
   "conversation.localConversationThreadComposer.saveDraftFailed": "无法保存草稿",
-  "conversation.localConversationThreadComposer.saveDraftImagesFailed": "无法保存草稿中的图片",
   "conversation.localConversationThreadComposer.selectCardOrSession": "请选择卡片或会话，再开始新对话",
   "conversation.localConversationThreadComposer.selectChatLocation": "请选择新聊天的启动位置，然后重新发送。",
   "conversation.localConversationThreadComposer.selectFiles": "选择文件",

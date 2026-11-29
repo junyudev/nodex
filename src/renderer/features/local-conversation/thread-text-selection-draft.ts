@@ -7,6 +7,7 @@ import {
 } from "@/lib/maitai";
 import {
   EMPTY_THREAD_TEXT_SELECTION_CONTEXT,
+  hasThreadTextSelections,
   type ResponseTextAnnotation,
   type ThreadTextSelectionContext,
 } from "../../../shared/thread-text-selection";
@@ -61,8 +62,11 @@ export function useThreadTextSelectionDraft(
         annotationDraft: current.annotationDraft,
       };
     },
-    restore(snapshot: ThreadTextSelectionDraftSnapshot) {
-      setDraft({ ...snapshot, focusNonce: 0, submitNonce: 0 });
+    restoreSaved(context: ThreadTextSelectionContext) {
+      if (!conversationId || !hasThreadTextSelections(context)) return;
+      setDraft((current) =>
+        hasThreadTextSelections(current) ? current : { ...emptyDraft, ...context },
+      );
     },
     addAnnotation(annotation: ResponseTextAnnotation) {
       if (!conversationId) return;

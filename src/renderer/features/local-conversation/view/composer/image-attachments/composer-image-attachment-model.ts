@@ -6,7 +6,12 @@ import {
   codexImageFileIdFromSource,
   codexImageInputSource,
 } from "../../../../../../shared/codex-image-input";
-import { parseAssetSource } from "../../../../../../shared/assets";
+import {
+  isAbsoluteComposerImagePath,
+  isManagedComposerImageSource,
+} from "../../../../../../shared/composer-image-reference";
+
+export { isAbsoluteComposerImagePath, isManagedComposerImageSource };
 
 export type ComposerImageAttachmentMaterialization = {
   readonly hostId: string;
@@ -71,19 +76,6 @@ export function isPortableComposerImagePromptSource(source: string): boolean {
     normalized.startsWith("http://") ||
     normalized.startsWith("https://")
   );
-}
-
-export function isAbsoluteComposerImagePath(source: string): boolean {
-  const normalized = source.trim();
-  return (
-    normalized.startsWith("/") ||
-    /^[a-zA-Z]:[\\/]/u.test(normalized) ||
-    /^\\\\[^\\]+\\[^\\]+/u.test(normalized)
-  );
-}
-
-export function isManagedComposerImageSource(source: string): boolean {
-  return parseAssetSource(source.trim()) !== null;
 }
 
 export function selectComposerImagePromptSource(

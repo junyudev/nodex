@@ -266,15 +266,19 @@ import {
   composerFileAttachmentsAtom,
   composerGoalModeActiveAtom,
   composerImageAttachmentsAtom,
-  persistableComposerImages,
-  restoreComposerImages,
-  useComposerImageDraft,
+  changedComposerDraftParts,
+  projectComposerDraftParts,
+  restoreComposerDraftParts,
   composerPastedTextAttachmentsAtom,
   composerReviewCommentAttachmentsFamily,
-  useComposerPromptDraft,
+  useComposerDraft,
   type ComposerFileAttachment,
   type ComposerPastedTextAttachment,
 } from "./composer-draft-state";
+import {
+  EMPTY_COMPOSER_DRAFT,
+  type SavedComposerDraftParts,
+} from "../../../../../shared/saved-composer-draft";
 import {
   addCopiedLibraryImages,
   buildComposerImagePromptInputs,
@@ -380,6 +384,7 @@ interface ThreadComposerProps {
   contextRailLeadingContent?: ReactNode;
   backgroundAgentRows?: readonly ThreadComposerShellBackgroundAgentRowModel[];
   intelligenceController?: ComposerIntelligenceController;
+  editorReplaced?: boolean;
   onReleasePromptFocus?: (editor: HTMLElement | null | undefined) => boolean;
   captureUnmountedPromptFocus?: (transfer: ComposerFocusTransfer) => void;
 }
@@ -1247,49 +1252,72 @@ function ControlledThreadComposer(
   },
 ) {
   const { model } = props;
-  const { intelligenceController } = props;
+  const { editorReplaced, intelligenceController } = props;
   const { floating: isFloatingComposer, visible: composerVisible } =
     useRightPanelComposerPresentation();
   const composerThreadId = model.conversation?.threadId ?? model.threadId;
   const browserAnnotationConversationId =
     composerThreadId ?? model.newThreadTarget?.sessionId ?? null;
   const selectionDraft = useThreadTextSelectionDraft(model.hostId, browserAnnotationConversationId);
-  // A root Session's prompt is also saved under the Session, so its sidebar row shows the draft.
+  // The Session keeps its draft identity before and after the first Turn attaches a Thread.
   const rootSessionId =
     model.composerChatKey?.kind === "session" ? model.composerChatKey.sessionId : null;
-  const promptDraft = useComposerPromptDraft(composerThreadId, rootSessionId);
-  const imageDraft = useComposerImageDraft(composerThreadId, rootSessionId);
+  const draft = useComposerDraft(composerThreadId, rootSessionId);
   const [initialized, setInitialized] = useScopedAtom(composerDraftInitializedAtom);
   const [appliedIntent, setAppliedIntent] = useScopedAtom(composerAppliedIntentAtom);
-  const [, setFileAttachments] = useScopedAtom(composerFileAttachmentsAtom);
-  const [, setAddedFiles] = useScopedAtom(composerAddedFilesAtom);
-  const [imageAttachments, setImageAttachments] = useScopedAtom(composerImageAttachmentsAtom);
+  const [files, setFileAttachments] = useScopedAtom(composerFileAttachmentsAtom);
+  const [addedFiles, setAddedFiles] = useScopedAtom(composerAddedFilesAtom);
+  const [images, setImageAttachments] = useScopedAtom(composerImageAttachmentsAtom);
   const [, setAppshotContexts] = useScopedAtom(composerAppshotContextsAtom);
   const [, setPastedTextAttachments] = useScopedAtom(composerPastedTextAttachmentsAtom);
+  const goalMode = useScopedAtomValue(composerGoalModeActiveAtom);
+  const reviewComments = useScopedAtomValue(
+    composerReviewCommentAttachmentsFamily(composerThreadId),
+  );
   const clearCompletedDraft = useSetScopedAtom(clearComposerCompletedDraftAtom);
   const submittedDraftCleanupRef = useRef({
     clearCompletedDraft,
-    clearPromptDraft: promptDraft.clear,
+    clearSavedDraft: draft.clear,
     composerThreadId,
   });
   const composerHandle = useScopeHandle(ComposerScope);
+  const lastLocalDraftRef = useRef<{ path: string; parts: SavedComposerDraftParts } | null>(null);
   const [settledIntent, setSettledIntent] = useState<CodexComposerIntent | null>(null);
   const [queuedFollowUpEdit, setQueuedFollowUpEdit] = useScopedAtom(composerQueuedFollowUpEditAtom);
   const intent = model.composerIntent;
 
   useLayoutEffect(() => {
-    if (promptDraft.loadable.status === "loading" || imageDraft.loadable.status === "loading")
-      return;
+    if (draft.status === "loading") return;
 
-    // Restore saved images before applying any incoming Composer intent.
-    if (!initialized) {
-      const restored = restoreComposerImages(imageDraft.images, 0);
-      if (restored.length > 0)
-        setImageAttachments((current) => (current.length > 0 ? current : restored));
+    // Take the baseline after restoring, so incoming storage events never echo back as edits.
+    if (!initialized || lastLocalDraftRef.current?.path !== composerHandle.path) {
+      if (!initialized) {
+        restoreComposerDraftParts(
+          draft.saved,
+          composerHandle,
+          composerThreadId,
+          selectionDraft.restoreSaved,
+        );
+        setInitialized(true);
+      }
+      lastLocalDraftRef.current = {
+        path: composerHandle.path,
+        parts: projectComposerDraftParts({
+          images: composerHandle.get(composerImageAttachmentsAtom),
+          files: composerHandle.get(composerFileAttachmentsAtom),
+          addedFiles: composerHandle.get(composerAddedFilesAtom),
+          reviewComments: getReviewDiffCommentAttachmentsSnapshot(composerThreadId),
+          textSelections: selectionDraft.readSnapshot(),
+          goalMode: composerHandle.get(composerGoalModeActiveAtom),
+        }),
+      };
     }
-
-    if (!initialized) setInitialized(true);
-    if (!intent || composerHandle.get(composerAppliedIntentAtom)?.deref() === intent) return;
+    if (
+      editorReplaced ||
+      !intent ||
+      composerHandle.get(composerAppliedIntentAtom)?.deref() === intent
+    )
+      return;
 
     setAppliedIntent(new WeakRef(intent));
     if (intent.queuedFollowUpEdit) setQueuedFollowUpEdit(intent.queuedFollowUpEdit);
@@ -1367,15 +1395,15 @@ function ControlledThreadComposer(
           ? ""
           : documentPrompt !== null
             ? append
-              ? appendPersistedPromptDocument(promptDraft.prompt, documentPrompt)
+              ? appendPersistedPromptDocument(draft.saved.prompt, documentPrompt)
               : documentPrompt
             : mergePersistedMentionPrompt(
                 append
-                  ? intent.prompt || promptDraft.prompt
-                  : removePersistedMentionPrompt(intent.prompt || promptDraft.prompt),
+                  ? intent.prompt || draft.saved.prompt
+                  : removePersistedMentionPrompt(intent.prompt || draft.saved.prompt),
                 mentionPrompt,
               );
-      void promptDraft.setPrompt(nextPrompt).catch((error: unknown) => {
+      void draft.setPrompt(nextPrompt).catch((error: unknown) => {
         toastFailure(
           getIntl().formatMessage({
             id: "conversation.localConversationThreadComposer.addToMessageFailed",
@@ -1388,12 +1416,11 @@ function ControlledThreadComposer(
   }, [
     composerThreadId,
     composerHandle,
-    imageDraft.images,
-    imageDraft.loadable.status,
+    draft,
+    editorReplaced,
     initialized,
     intent,
     model.hostId,
-    promptDraft,
     setAddedFiles,
     setAppshotContexts,
     setAppliedIntent,
@@ -1405,9 +1432,10 @@ function ControlledThreadComposer(
     selectionDraft,
   ]);
 
+  const { patch, setPrompt: saveDraftPrompt } = draft;
   const setPrompt = useCallback(
     (nextPrompt: string) => {
-      void promptDraft.setPrompt(nextPrompt).catch((error: unknown) => {
+      void saveDraftPrompt(nextPrompt).catch((error: unknown) => {
         toastFailure(
           getIntl().formatMessage({
             id: "conversation.localConversationThreadComposer.saveDraftFailed",
@@ -1418,38 +1446,53 @@ function ControlledThreadComposer(
         );
       });
     },
-    [promptDraft],
+    [saveDraftPrompt],
   );
-  // Saved images follow the draft once it is restored, so a reload brings them back with its text.
-  useEffect(() => {
-    if (!initialized || imageDraft.loadable.status !== "ready") return;
-    const saved = persistableComposerImages(imageAttachments);
-    if (JSON.stringify(saved) === JSON.stringify(imageDraft.images)) return;
-    void imageDraft.setImages(saved).catch((error: unknown) => {
+
+  const parts = useMemo(
+    () =>
+      projectComposerDraftParts({
+        files,
+        addedFiles,
+        images,
+        reviewComments,
+        textSelections: selectionDraft.draft,
+        goalMode,
+      }),
+    [files, addedFiles, images, reviewComments, selectionDraft.draft, goalMode],
+  );
+  useLayoutEffect(() => {
+    const baseline = lastLocalDraftRef.current;
+    if (!initialized || !baseline || baseline.path !== composerHandle.path) return;
+    const fields = changedComposerDraftParts(baseline.parts, parts);
+    lastLocalDraftRef.current = { path: composerHandle.path, parts };
+    if (Object.keys(fields).length === 0) return;
+    void patch(fields).catch((error: unknown) => {
       toastFailure(
         getIntl().formatMessage({
-          id: "conversation.localConversationThreadComposer.saveDraftImagesFailed",
-          defaultMessage: "Couldn’t save your draft’s images",
+          id: "conversation.localConversationThreadComposer.saveDraftFailed",
+          defaultMessage: "Couldn’t save your draft",
         }),
         error,
-        {
-          id: "composer-draft-images-save",
-        },
+        { id: "composer-draft-save" },
       );
     });
-  }, [imageAttachments, imageDraft, initialized]);
+  }, [composerHandle.path, initialized, parts, patch]);
+
   useLayoutEffect(() => {
     submittedDraftCleanupRef.current = {
       clearCompletedDraft,
-      clearPromptDraft: promptDraft.clear,
+      clearSavedDraft: draft.clear,
       composerThreadId,
     };
-  }, [clearCompletedDraft, composerThreadId, promptDraft.clear]);
+  }, [clearCompletedDraft, composerThreadId, draft.clear]);
   const clearSubmittedDraft = useCallback(() => {
     const cleanup = submittedDraftCleanupRef.current;
+    const baseline = lastLocalDraftRef.current;
+    if (baseline) lastLocalDraftRef.current = { ...baseline, parts: EMPTY_COMPOSER_DRAFT };
     cleanup.clearCompletedDraft();
     clearReviewDiffCommentAttachments(cleanup.composerThreadId);
-    void cleanup.clearPromptDraft().catch((error: unknown) => {
+    void cleanup.clearSavedDraft().catch((error: unknown) => {
       toastFailure(
         getIntl().formatMessage({
           id: "conversation.localConversationThreadComposer.clearDraftFailed",
@@ -1470,11 +1513,9 @@ function ControlledThreadComposer(
     [chat],
   );
 
-  if (
-    promptDraft.loadable.status === "loading" ||
-    imageDraft.loadable.status === "loading" ||
-    !initialized
-  ) {
+  if (editorReplaced) return null;
+
+  if (draft.status === "loading" || !initialized) {
     return (
       <ApplicationPending active={composerVisible}>
         <div
@@ -1495,8 +1536,8 @@ function ControlledThreadComposer(
       intelligenceController={intelligenceController}
       focusIntent={intent === appliedIntent?.deref() && intent !== settledIntent ? intent : null}
       onIntentSettled={onIntentSettled}
-      prompt={promptDraft.prompt}
-      readPrompt={promptDraft.readPrompt}
+      prompt={draft.saved.prompt}
+      readPrompt={draft.readPrompt}
       setPrompt={setPrompt}
       clearSubmittedDraft={clearSubmittedDraft}
       queuedFollowUpEdit={queuedFollowUpEdit}
