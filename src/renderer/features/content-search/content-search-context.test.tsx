@@ -19,6 +19,50 @@ function createDeferred<T>() {
 }
 
 describe("ContentSearchProvider", () => {
+  test("a retired Find handle cannot keep exposing its old surface", async () => {
+    const oldHost = document.createElement("div");
+    const currentHost = document.createElement("div");
+    let controller: ContentSearchController | undefined;
+
+    function FindSource({ host }: { readonly host: HTMLElement }) {
+      const source = useMemo<ContentSearchLocalSource>(
+        () => ({
+          domain: "conversation",
+          contextId: "conversation:thread",
+          findHost: () => host,
+          search: (query) => ({ query, matches: [], totalMatches: 0, capped: false }),
+          activate: () => {},
+          clear: () => {},
+        }),
+        [host],
+      );
+      useRegisterContentSearchSource(source);
+      return null;
+    }
+
+    function Probe({ host }: { readonly host: HTMLElement }) {
+      const current = useContentSearch();
+      useLayoutEffect(() => {
+        controller = current;
+      }, [current]);
+      return createElement(FindSource, { host });
+    }
+
+    const view = render(
+      createElement(ContentSearchProvider, null, createElement(Probe, { host: oldHost })),
+    );
+    await waitFor(() => expect(controller?.findHost?.()).toBe(oldHost));
+    const previousFindHost = controller?.findHost;
+    await act(async () => {
+      view.rerender(
+        createElement(ContentSearchProvider, null, createElement(Probe, { host: currentHost })),
+      );
+    });
+
+    expect(controller?.findHost?.()).toBe(currentHost);
+    expect(previousFindHost?.()).toBeNull();
+  });
+
   test("aborts the previous local ensureVisible before activating the next match", async () => {
     const ensureSignals: AbortSignal[] = [];
     const activatedIds: string[] = [];

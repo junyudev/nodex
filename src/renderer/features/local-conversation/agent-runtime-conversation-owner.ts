@@ -2827,7 +2827,29 @@ interface ConversationOwnerEntry {
   /** Holds the transcript and the owner's lease while a view shows, and briefly after. */
   keeper: (() => void) | null;
 }
-const owners = new Map<string, ConversationOwnerEntry>();
+const residentOwners = new Map<string, ConversationOwnerEntry>();
+// Concurrent renders prepare owners before committing a lease. The registry holds strong
+// references only while a lease is active or warm.
+const preparedOwners = new Map<string, WeakRef<ConversationOwnerEntry>>();
+const finalizedOwners = new FinalizationRegistry<{
+  key: string;
+  reference: WeakRef<ConversationOwnerEntry>;
+}>(({ key, reference }) => {
+  if (preparedOwners.get(key) === reference) preparedOwners.delete(key);
+});
+
+function prepareConversationOwner(
+  key: string,
+  target: ResolvedAgentRuntimeTarget,
+): ConversationOwnerEntry {
+  const existing = preparedOwners.get(key)?.deref();
+  if (existing) return existing;
+  const entry = { owner: new AgentRuntimeConversationOwner(target), references: 0, keeper: null };
+  const reference = new WeakRef<ConversationOwnerEntry>(entry);
+  preparedOwners.set(key, reference);
+  finalizedOwners.register(entry, { key, reference });
+  return entry;
+}
 
 /**
  * Conversations a window recently showed stay current, so returning to one shows it at once
@@ -2838,10 +2860,10 @@ export const WARM_CONVERSATION_MS = 60_000;
 const warm = new Map<string, ReturnType<typeof setTimeout>>();
 
 function releaseEntry(key: string, entry: ConversationOwnerEntry): void {
-  if (entry.references > 0 || owners.get(key) !== entry) return;
+  if (entry.references > 0 || residentOwners.get(key) !== entry) return;
   const keeper = entry.keeper;
   entry.keeper = null;
-  owners.delete(key);
+  residentOwners.delete(key);
   keeper?.();
 }
 
@@ -2853,7 +2875,7 @@ function stopWarm(key: string): void {
 function cool(key: string): void {
   if (!warm.has(key)) return;
   stopWarm(key);
-  const entry = owners.get(key);
+  const entry = residentOwners.get(key);
   if (entry) releaseEntry(key, entry);
 }
 
@@ -2878,13 +2900,17 @@ export function coolWarmConversations(): void {
 /** Whether this window already shows the conversation's current projection somewhere. */
 export function isAgentRuntimeConversationResident(target: ResolvedAgentRuntimeTarget): boolean {
   return (
-    owners.get(JSON.stringify([target.sessionId, target.threadId]))?.owner.contentSource() != null
+    residentOwners
+      .get(JSON.stringify([target.sessionId, target.threadId]))
+      ?.owner.contentSource() != null
   );
 }
 
 /** The work a conversation's current reads and renders are counted under, if any. */
 export function agentRuntimeConversationWork(target: ResolvedAgentRuntimeTarget): string | null {
-  return owners.get(JSON.stringify([target.sessionId, target.threadId]))?.owner.workId ?? null;
+  return (
+    residentOwners.get(JSON.stringify([target.sessionId, target.threadId]))?.owner.workId ?? null
+  );
 }
 
 export function acquireAgentRuntimeConversationOwner(target: ResolvedAgentRuntimeTarget): {
@@ -2893,16 +2919,11 @@ export function acquireAgentRuntimeConversationOwner(target: ResolvedAgentRuntim
   readonly retain: (options?: { readonly view?: boolean }) => () => void;
 } {
   const key = JSON.stringify([target.sessionId, target.threadId]);
-  const entry = owners.get(key) ?? {
-    owner: new AgentRuntimeConversationOwner(target),
-    references: 0,
-    keeper: null,
-  };
-  owners.set(key, entry);
+  const entry = prepareConversationOwner(key, target);
   return {
     owner: entry.owner,
     retain: (options) => {
-      if (!owners.has(key)) owners.set(key, entry);
+      residentOwners.set(key, entry);
       stopWarm(key);
       entry.references += 1;
       const release = entry.owner.retain();
@@ -2913,7 +2934,7 @@ export function acquireAgentRuntimeConversationOwner(target: ResolvedAgentRuntim
         entry.references -= 1;
         // The view's own rows are still subscribed while its lease is released, so holding the
         // transcript here keeps it connected rather than reading it again.
-        const last = entry.references === 0 && owners.get(key) === entry;
+        const last = entry.references === 0 && residentOwners.get(key) === entry;
         if (last && options?.view && !entry.keeper && entry.owner.showsTranscript()) {
           const lease = entry.owner.retain();
           const transcript = entry.owner.readOwner.subscribeStructure(() => {});
