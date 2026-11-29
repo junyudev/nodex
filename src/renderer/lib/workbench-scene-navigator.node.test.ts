@@ -1,3 +1,10 @@
+import { WorkbenchRendererObservationSchema } from "../../shared/nodex-app-tools/workbench";
+import { readWorkbenchAgentContext } from "./workbench-agent-context";
+import {
+  activeCustomizeItem,
+  isCustomizeItemSurface,
+  updateCustomizeSurface,
+} from "./workbench-customize-surface";
 import { parseGitHubThreadUrl } from "../../shared/github-thread";
 import { updateWorkbenchPageFileConfig } from "./workbench-page-file-surface-state";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
@@ -26,6 +33,7 @@ import {
   listWorkbenchPanelLeaves,
 } from "../../shared/workbench-panel-layout";
 import {
+  CUSTOMIZE_SCENE_OWNER,
   cloneWorkbenchSceneLayoutForNewWindow,
   moveWorkbenchSceneSurface,
   getWorkbenchSurfaceReuseKey,
@@ -131,6 +139,7 @@ function createHarness(
   });
   return {
     navigator,
+    executor,
     windowOwner,
     get previews(): Record<string, WorkbenchScenePreviewEntry> {
       const state = windowOwner.read();
@@ -1289,3 +1298,116 @@ test.each([
     ).toBe(opened.surfaceId);
   },
 );
+
+test("replaces Customize previews beside Home, updates and pins the same tab, and rejoins Home on close", async () => {
+  const h = createHarness();
+  const owner = CUSTOMIZE_SCENE_OWNER;
+  const scene = materializeInitialWorkbenchScene(owner);
+  const home = scene.primary!;
+  const location = { kind: "customize", path: "/skills", projectId: "alpha" } as const;
+  h.windowOwner.setSceneAndNavigate(owner, () => scene, location);
+  const target = {
+    panelId: "right",
+    placement: { kind: "adjacent-right", sourceSurfaceId: home.id },
+  } as const;
+  const base = { owner, target, navigation: "background", mode: "preview" } as const;
+  const instruction = await h.navigator.presentPanelSurface({
+    ...base,
+    request: {
+      kind: "instruction",
+      config: { instructionId: "personal" },
+    },
+  });
+  const skill = await h.navigator.presentPanelSurface({
+    ...base,
+    request: {
+      kind: "skill",
+      config: { hostId: "local", projectId: "alpha", skillId: "inspect", manifestPath: null },
+    },
+  });
+  if (instruction.status !== "presented" || skill.status !== "presented")
+    throw new Error("Preview unavailable");
+  const [entry] = Object.values(h.previews);
+  expect(entry?.surface.id).toBe(skill.surfaceId);
+  expect(Object.keys(h.previews)).toHaveLength(1);
+  expect(Object.values(h.scenes.customize!.panelSurfacesById)).toEqual([]);
+  const layout = h.scenes.customize!.panels.right.layout;
+  const homeLeaf = findWorkbenchPanelLeafForTab(layout, home.id)!;
+  expect(findNearestWorkbenchPanelLeafToRight(layout, homeLeaf.id)).toBe(entry?.leafId);
+  const project = () => {
+    const state = h.windowOwner.read();
+    return projectWorkbenchScenePreviews(
+      h.scenes.customize!,
+      state.ephemeralPanels.previewSurfacesByPanel,
+    ).scene;
+  };
+  expect(activeCustomizeItem(project())).toMatchObject({ kind: "skill", skillId: "inspect" });
+  const opened = entry?.surface;
+  if (!isCustomizeItemSurface(opened) || opened.kind !== "skill") throw new Error("Missing Skill");
+  updateCustomizeSurface(h.windowOwner, owner, opened, {
+    kind: "skill",
+    config: { ...opened.config, skillId: "review" },
+    titleSnapshot: "Review",
+  });
+  updateCustomizeSurface(h.windowOwner, owner, opened, { titleSnapshot: "Stale name" });
+  expect(activeCustomizeItem(project())).toMatchObject({ kind: "skill", skillId: "review" });
+  const observation = WorkbenchRendererObservationSchema.parse(
+    readWorkbenchAgentContext(h.windowOwner.read(), owner),
+  );
+  expect(observation.tabs).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        protected: true,
+        surface: expect.objectContaining({ kind: "customize" }),
+      }),
+      expect.objectContaining({
+        preview: true,
+        surface: expect.objectContaining({ kind: "skill" }),
+      }),
+    ]),
+  );
+  expect(
+    h.navigator.pinPreview({
+      owner,
+      panelId: "right",
+      leafId: entry!.leafId,
+      surfaceId: skill.surfaceId,
+    }),
+  ).toBe(true);
+  expect(h.scenes.customize?.panelSurfacesById[skill.surfaceId]?.titleSnapshot).toBe("Review");
+  expect(h.previews).toEqual({});
+
+  const receipt = await h.executor.execute({
+    sceneOwner: owner,
+    operationId: "close-customize-skill",
+    expectedPresentationRevision: h.windowOwner.read().presentationRevision,
+    command: { kind: "close_tab", tabId: skill.surfaceId },
+  });
+  expect(receipt.error).toBeNull();
+  expect(
+    listWorkbenchPanelLeaves(h.scenes.customize!.panels.right.layout).map((leaf) => leaf.tabIds),
+  ).toEqual([[home.id]]);
+  expect(h.scenes.customize?.panels.right.size.fullWidth).toBe(true);
+  expect(h.windowOwner.read().windowState.location).toEqual(location);
+});
+
+test("opens Agent instructions durably beside a Session conversation", async () => {
+  const h = createHarness();
+  const owner = { kind: "session", sessionId: "chat" } as const;
+  const config = { hostId: "local", projectId: "alpha", agentId: "codex" };
+  const result = await h.navigator.presentPanelSurface({
+    owner,
+    request: { kind: "agent_instructions", config },
+    target: { panelId: "right" },
+    mode: "durable",
+    navigation: "background",
+  });
+  if (result.status !== "presented") throw new Error("Session tab unavailable");
+  const scene = h.scenes["session:chat"]!;
+  expect(scene.panelSurfacesById[result.surfaceId]).toMatchObject({
+    kind: "agent_instructions",
+    config,
+  });
+  expect(findWorkbenchPanelLeafForTab(scene.panels.right.layout, result.surfaceId)).not.toBeNull();
+  expect(h.previews).toEqual({});
+});

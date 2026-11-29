@@ -2,7 +2,6 @@ import { defineMessage, useIntl, type MessageDescriptor } from "@/lib/i18n";
 import { useState, type ReactNode } from "react";
 import {
   AgentInstanceIcon,
-  ChevronRightIcon,
   InstructionsIcon,
   PanelRightVisibleIcon,
 } from "@/components/shared/icons";
@@ -34,12 +33,15 @@ import type {
   InstructionFileEntry,
   InstructionFilesContext,
 } from "../../../../shared/instruction-files";
-import type { CustomizeNavigation } from "../../plugins/customize-navigation";
 import {
-  buildInstructionFilePath,
-  buildInstructionPath,
-  buildInstructionsPreviewPath,
-} from "../../plugins/plugins-routes";
+  isActiveCustomizeItem,
+  type CustomizeNavigation,
+} from "../../plugins/customize-navigation";
+import {
+  handlePreviewListKeyDown,
+  PREVIEW_ROW_ATTRIBUTE,
+  PREVIEW_ROW_SELECTED_CLASS,
+} from "@/lib/list-preview-keys";
 import {
   instructionTargetAgents,
   targetLine,
@@ -47,18 +49,17 @@ import {
   type InstructionTargetAgent,
 } from "../instruction-catalog";
 import {
+  agentInstructionsTitle,
   DEFAULT_MODEL_LABEL,
-  deliveryFor,
   instructionSummary,
   instructionTitle,
-  skipReasonLabel,
   targetProblem,
 } from "../instruction-presentation";
-import { useInstructionFiles } from "../instruction-files";
+import { deliveryFor, skipReasonLabel } from "../instruction-delivery-presentation";
+import { fileName, useInstructionFiles } from "../instruction-files";
 import { useAgentInstructions } from "../use-agent-instructions";
 import {
   InstructionFileReaderMarks,
-  fileName,
   instructionFileGroups,
   readsFile,
   setAsideFor,
@@ -115,6 +116,7 @@ function ListRow({
   detailTone = "quiet",
   muted = false,
   labelShrinks = false,
+  selected = false,
   onOpen,
   trailing,
 }: {
@@ -125,6 +127,8 @@ function ListRow({
   readonly muted?: boolean;
   /** The label gives way before the detail, as a long path does to a file's size. */
   readonly labelShrinks?: boolean;
+  /** The row's item is open beside the list. */
+  readonly selected?: boolean;
   readonly onOpen?: () => void;
   readonly trailing?: ReactNode;
 }) {
@@ -161,9 +165,15 @@ function ListRow({
     </>
   );
   return (
-    <div className={ROW_CLASS}>
+    <div className={cn(ROW_CLASS, selected && PREVIEW_ROW_SELECTED_CLASS)}>
       {onOpen ? (
-        <button type="button" className={ROW_BUTTON_CLASS} onClick={onOpen}>
+        <button
+          type="button"
+          aria-current={selected ? "true" : undefined}
+          className={ROW_BUTTON_CLASS}
+          onClick={onOpen}
+          {...{ [PREVIEW_ROW_ATTRIBUTE]: "" }}
+        >
           {content}
         </button>
       ) : (
@@ -350,11 +360,13 @@ function InstructionFileRow({
   file,
   files: all,
   lens: lensId,
+  selected,
   onOpen,
 }: {
   readonly file: InstructionFileEntry;
   readonly files: readonly InstructionFileEntry[];
   readonly lens: string | null;
+  readonly selected: boolean;
   readonly onOpen: () => void;
 }) {
   const intl = useIntl();
@@ -374,8 +386,8 @@ function InstructionFileRow({
       detailTone={file.readError ? "warning" : "quiet"}
       muted={!file.exists || shadow !== undefined || outsideLens}
       labelShrinks
+      selected={selected}
       onOpen={onOpen}
-      trailing={<ChevronRightIcon className="icon-xs text-token-description-foreground" />}
     />
   );
 }
@@ -414,11 +426,23 @@ export function InstructionsPage({
     ? fileEntries.filter((file) => readsFile(file, lensAgent.instanceId)).length
     : 0;
 
-  const open = (path: string) => navigation.onNavigate(path);
+  const openInstruction = (instruction: AgentInstruction, mode?: "durable") =>
+    navigation.openItem(
+      { kind: "instruction", instructionId: instruction.id },
+      { title: instructionTitle(instruction, providers, intl), mode },
+    );
+  const agentItem = (agent: InstructionTargetAgent | null) =>
+    ({ kind: "agent_instructions", agentId: agent?.instanceId ?? null }) as const;
+  const openAgent = (agent: InstructionTargetAgent | null) =>
+    navigation.openItem(agentItem(agent), {
+      title: agentInstructionsTitle(agent?.label ?? null, intl),
+    });
+  const fileItem = (file: InstructionFileEntry) =>
+    ({ kind: "instruction_file", fileId: file.id, path: file.path }) as const;
 
   return (
     <SearchablePageLayout
-      contentClassName="gap-8 pt-2"
+      contentClassName="pt-2"
       title={intl.formatMessage({ id: "instructions.page.title", defaultMessage: "Instructions" })}
       subtitle={intl.formatMessage({
         id: "instructions.page.subtitle",
@@ -433,204 +457,209 @@ export function InstructionsPage({
             disabled={!model.ready}
             onAdd={(instruction) => {
               void model.add(instruction);
-              open(buildInstructionPath(instruction.id));
+              openInstruction(instruction, "durable");
             }}
           />
         </>
       }
     >
-      {lensAgent ? (
-        <div className="-mb-4 flex min-h-9 items-center gap-3 rounded-lg bg-token-foreground/5 py-1 ps-3 pe-1 text-sm text-token-text-secondary">
-          <AgentInstanceIcon
-            binding={{ driver: lensAgent.driver, instanceId: lensAgent.instanceId }}
-            className="size-3.5"
-          />
-          <span className="min-w-0 flex-1 truncate">
-            {intl.formatMessage(
-              {
-                id: "instructions.lens.summary",
-                defaultMessage:
-                  "In a chat it directs, {agent} receives {sent, number} of {total, number} instructions and reads {read, plural, =0 {no instruction files} one {# file} other {# files}}.",
-              },
-              { agent: lensAgent.label, sent, total: instructions.length, read },
-            )}
-          </span>
-          <ToolbarButton
-            color="ghost"
-            onClick={() => open(buildInstructionsPreviewPath(lensAgent.instanceId))}
-          >
-            {intl.formatMessage({
-              id: "instructions.lens.preview",
-              defaultMessage: "See everything it receives",
-            })}
-          </ToolbarButton>
-        </div>
-      ) : null}
-
-      <PageSection
-        title={intl.formatMessage({
-          id: "instructions.section.yours",
-          defaultMessage: "Your instructions",
-        })}
-        count={instructions.filter(({ enabled }) => enabled).length || undefined}
-      >
-        <div className="-mt-2 flex flex-col">
-          {(model.ready ? instructions : []).map((instruction) => {
-            const title = instructionTitle(instruction, providers, intl);
-            const problem =
-              instruction.kind === "text"
-                ? null
-                : targetProblem(providers, instruction.target, intl);
-            const delivery = lensAgent
-              ? deliveryFor(instruction, providers, lensAgent.instanceId)
-              : null;
-            const skipped = delivery?.status === "skipped" ? delivery.reason : null;
-            const line =
-              instruction.kind === "text"
-                ? null
-                : targetLine(agents, instruction.target, defaultModel);
-            const detail = skipped
-              ? skipReasonLabel(skipped, lensAgent!.label, intl)
-              : problem && instruction.enabled
-                ? problem
-                : [line, instructionSummary(instruction, intl)].filter(Boolean).join(" · ");
-            return (
-              <ListRow
-                key={instruction.id}
-                icon={<InstructionGlyph kind={instruction.kind} className="icon-xs" />}
-                label={title}
-                detail={detail}
-                detailTone={!skipped && problem && instruction.enabled ? "warning" : "quiet"}
-                muted={!instruction.enabled || skipped !== null}
-                onOpen={() => open(buildInstructionPath(instruction.id))}
-                trailing={
-                  <NodexSwitch
-                    checked={instruction.enabled}
-                    disabled={!model.ready}
-                    ariaLabel={intl.formatMessage(
-                      { id: "instructions.sidebar.toggle", defaultMessage: "Send {title}" },
-                      { title },
-                    )}
-                    onCheckedChange={(enabled) =>
-                      void model.update(instruction.id, (current) => ({ ...current, enabled }))
-                    }
-                  />
-                }
-              />
-            );
-          })}
-          <ListRow
-            icon={<PanelRightVisibleIcon className="icon-xs" />}
-            label={intl.formatMessage({
-              id: "instructions.artifactOpening.label",
-              defaultMessage: "Open results beside the chat",
-            })}
-            detail={artifact ? intl.formatMessage(artifact.description) : null}
-            trailing={
-              <NodexOptionPicker
-                search="none"
-                align="end"
-                value={artifactOpening}
-                options={ARTIFACT_OPENING_OPTIONS.map((option) => ({
-                  value: option.value,
-                  label: intl.formatMessage(option.label),
-                  subText: intl.formatMessage(option.description),
-                }))}
-                onValueChange={(next) =>
-                  void model.change((current) => ({
-                    ...current,
-                    artifactOpening: next as ArtifactOpeningPolicy,
-                  }))
-                }
-                triggerButton={
-                  <NodexSettingsDropdownTrigger
-                    aria-label={intl.formatMessage({
-                      id: "instructions.artifactOpening.label",
-                      defaultMessage: "Open results beside the chat",
-                    })}
-                    className="min-w-32 justify-between"
-                  >
-                    {artifact ? intl.formatMessage(artifact.label) : null}
-                  </NodexSettingsDropdownTrigger>
-                }
-              />
-            }
-          />
-        </div>
-      </PageSection>
-
-      <PageSection
-        title={intl.formatMessage({
-          id: "instructions.section.files",
-          defaultMessage: "Files your Agents read",
-        })}
-      >
-        <div className="-mt-2 flex flex-col gap-4">
-          {files.isPending ? (
-            <p
-              role="status"
-              className="px-(--padding-row-x) text-sm text-token-description-foreground"
-            >
+      {/* Arrow keys move through every row that opens beside the page. */}
+      <div className="flex flex-col gap-8" onKeyDown={handlePreviewListKeyDown}>
+        {lensAgent ? (
+          <div className="-mb-4 flex min-h-9 items-center gap-3 rounded-lg bg-token-foreground/5 py-1 ps-3 pe-1 text-sm text-token-text-secondary">
+            <AgentInstanceIcon
+              binding={{ driver: lensAgent.driver, instanceId: lensAgent.instanceId }}
+              className="size-3.5"
+            />
+            <span className="min-w-0 flex-1 truncate">
+              {intl.formatMessage(
+                {
+                  id: "instructions.lens.summary",
+                  defaultMessage:
+                    "In a chat it directs, {agent} receives {sent, number} of {total, number} instructions and reads {read, plural, =0 {no instruction files} one {# file} other {# files}}.",
+                },
+                { agent: lensAgent.label, sent, total: instructions.length, read },
+              )}
+            </span>
+            <ToolbarButton color="ghost" onClick={() => openAgent(lensAgent)}>
               {intl.formatMessage({
-                id: "instructions.files.loading",
-                defaultMessage: "Finding files…",
+                id: "instructions.lens.preview",
+                defaultMessage: "See everything it receives",
               })}
-            </p>
-          ) : files.data?.status !== "ok" ? (
-            <p
-              role="alert"
-              className="px-(--padding-row-x) text-sm text-token-description-foreground"
-            >
-              {files.data?.message ??
-                intl.formatMessage({
-                  id: "instructions.files.failed",
-                  defaultMessage: "Couldn’t find your Agents’ files",
-                })}
-            </p>
-          ) : (
-            instructionFileGroups(fileEntries, intl).map((group) => (
-              <section key={group.key} aria-label={group.label}>
-                <div className="flex h-8 items-center gap-2 px-(--padding-row-x) text-sm font-medium text-token-foreground">
-                  {group.label}
-                </div>
-                {group.files.map((file) => (
-                  <InstructionFileRow
-                    key={file.id}
-                    file={file}
-                    files={fileEntries}
-                    lens={lensAgent?.instanceId ?? null}
-                    onOpen={() => open(buildInstructionFilePath(file.id))}
-                  />
-                ))}
-              </section>
-            ))
-          )}
-        </div>
-      </PageSection>
+            </ToolbarButton>
+          </div>
+        ) : null}
 
-      <PageSection
-        title={intl.formatMessage({
-          id: "instructions.section.nodex",
-          defaultMessage: "From Nodex",
-        })}
-      >
-        <div className="-mt-2 flex flex-col pb-6">
-          <ListRow
-            icon={<InstructionsIcon className="icon-xs" />}
-            label={intl.formatMessage({
-              id: "instructions.nodex.guidance",
-              defaultMessage: "Nodex guidance",
+        <PageSection
+          title={intl.formatMessage({
+            id: "instructions.section.yours",
+            defaultMessage: "Your instructions",
+          })}
+          count={instructions.filter(({ enabled }) => enabled).length || undefined}
+        >
+          <div className="-mt-2 flex flex-col">
+            {(model.ready ? instructions : []).map((instruction) => {
+              const title = instructionTitle(instruction, providers, intl);
+              const problem =
+                instruction.kind === "text"
+                  ? null
+                  : targetProblem(providers, instruction.target, intl);
+              const delivery = lensAgent
+                ? deliveryFor(instruction, providers, lensAgent.instanceId)
+                : null;
+              const skipped = delivery?.status === "skipped" ? delivery.reason : null;
+              const line =
+                instruction.kind === "text"
+                  ? null
+                  : targetLine(agents, instruction.target, defaultModel);
+              const detail = skipped
+                ? skipReasonLabel(skipped, lensAgent!.label, intl)
+                : problem && instruction.enabled
+                  ? problem
+                  : [line, instructionSummary(instruction, intl)].filter(Boolean).join(" · ");
+              return (
+                <ListRow
+                  key={instruction.id}
+                  icon={<InstructionGlyph kind={instruction.kind} className="icon-xs" />}
+                  label={title}
+                  detail={detail}
+                  detailTone={!skipped && problem && instruction.enabled ? "warning" : "quiet"}
+                  muted={!instruction.enabled || skipped !== null}
+                  selected={isActiveCustomizeItem(navigation, {
+                    kind: "instruction",
+                    instructionId: instruction.id,
+                  })}
+                  onOpen={() => openInstruction(instruction)}
+                  trailing={
+                    <NodexSwitch
+                      checked={instruction.enabled}
+                      disabled={!model.ready}
+                      ariaLabel={intl.formatMessage(
+                        { id: "instructions.sidebar.toggle", defaultMessage: "Send {title}" },
+                        { title },
+                      )}
+                      onCheckedChange={(enabled) =>
+                        void model.update(instruction.id, (current) => ({ ...current, enabled }))
+                      }
+                    />
+                  }
+                />
+              );
             })}
-            detail={intl.formatMessage({
-              id: "instructions.nodex.guidanceDetail",
-              defaultMessage:
-                "How Agents use Nodex’s tools, Automations and heartbeats · read only",
-            })}
-            onOpen={() => open(buildInstructionsPreviewPath(lensAgent?.instanceId ?? null))}
-            trailing={<ChevronRightIcon className="icon-xs text-token-description-foreground" />}
-          />
-        </div>
-      </PageSection>
+            <ListRow
+              icon={<PanelRightVisibleIcon className="icon-xs" />}
+              label={intl.formatMessage({
+                id: "instructions.artifactOpening.label",
+                defaultMessage: "Open results beside the chat",
+              })}
+              detail={artifact ? intl.formatMessage(artifact.description) : null}
+              trailing={
+                <NodexOptionPicker
+                  search="none"
+                  align="end"
+                  value={artifactOpening}
+                  options={ARTIFACT_OPENING_OPTIONS.map((option) => ({
+                    value: option.value,
+                    label: intl.formatMessage(option.label),
+                    subText: intl.formatMessage(option.description),
+                  }))}
+                  onValueChange={(next) =>
+                    void model.change((current) => ({
+                      ...current,
+                      artifactOpening: next as ArtifactOpeningPolicy,
+                    }))
+                  }
+                  triggerButton={
+                    <NodexSettingsDropdownTrigger
+                      aria-label={intl.formatMessage({
+                        id: "instructions.artifactOpening.label",
+                        defaultMessage: "Open results beside the chat",
+                      })}
+                      className="min-w-32 justify-between"
+                    >
+                      {artifact ? intl.formatMessage(artifact.label) : null}
+                    </NodexSettingsDropdownTrigger>
+                  }
+                />
+              }
+            />
+          </div>
+        </PageSection>
+
+        <PageSection
+          title={intl.formatMessage({
+            id: "instructions.section.files",
+            defaultMessage: "Files your Agents read",
+          })}
+        >
+          <div className="-mt-2 flex flex-col gap-4">
+            {files.isPending ? (
+              <p
+                role="status"
+                className="px-(--padding-row-x) text-sm text-token-description-foreground"
+              >
+                {intl.formatMessage({
+                  id: "instructions.files.loading",
+                  defaultMessage: "Finding files…",
+                })}
+              </p>
+            ) : files.data?.status !== "ok" ? (
+              <p
+                role="alert"
+                className="px-(--padding-row-x) text-sm text-token-description-foreground"
+              >
+                {files.data?.message ??
+                  intl.formatMessage({
+                    id: "instructions.files.failed",
+                    defaultMessage: "Couldn’t find your Agents’ files",
+                  })}
+              </p>
+            ) : (
+              instructionFileGroups(fileEntries, intl).map((group) => (
+                <section key={group.key} aria-label={group.label}>
+                  <div className="flex h-8 items-center gap-2 px-(--padding-row-x) text-sm font-medium text-token-foreground">
+                    {group.label}
+                  </div>
+                  {group.files.map((file) => (
+                    <InstructionFileRow
+                      key={file.id}
+                      file={file}
+                      files={fileEntries}
+                      lens={lensAgent?.instanceId ?? null}
+                      selected={isActiveCustomizeItem(navigation, fileItem(file))}
+                      onOpen={() => navigation.openItem(fileItem(file), { title: fileName(file) })}
+                    />
+                  ))}
+                </section>
+              ))
+            )}
+          </div>
+        </PageSection>
+
+        <PageSection
+          title={intl.formatMessage({
+            id: "instructions.section.nodex",
+            defaultMessage: "From Nodex",
+          })}
+        >
+          <div className="-mt-2 flex flex-col pb-6">
+            <ListRow
+              icon={<InstructionsIcon className="icon-xs" />}
+              label={intl.formatMessage({
+                id: "instructions.nodex.guidance",
+                defaultMessage: "Nodex guidance",
+              })}
+              detail={intl.formatMessage({
+                id: "instructions.nodex.guidanceDetail",
+                defaultMessage:
+                  "How Agents use Nodex’s tools, Automations and heartbeats · read only",
+              })}
+              selected={navigation.activeItem?.kind === "agent_instructions"}
+              onOpen={() => openAgent(lensAgent)}
+            />
+          </div>
+        </PageSection>
+      </div>
     </SearchablePageLayout>
   );
 }

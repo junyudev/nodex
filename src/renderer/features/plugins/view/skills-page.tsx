@@ -34,11 +34,10 @@ import {
   useSkillsPageData,
   type PluginContext,
 } from "../plugin-management";
-import { buildSkillPath } from "../plugins-routes";
 import { CustomizeHeaderActions } from "./customize-header-actions";
 import { usePluginHelperActions } from "./use-plugin-helper-actions";
 import { RecommendedSkillCard } from "./skill-card";
-import { skillEntryTryPrompt } from "./skill-route-page";
+import { markSkillCreated, skillEntryTryPrompt } from "./skill-route-page";
 
 const SKILL_CREATOR_OPENED_KEY = "nodex.customize.skill-creator-opened";
 
@@ -205,8 +204,16 @@ export function SkillsPage({
     (location) => location.writable && location.scope === "user",
   );
 
-  const openSkill = (skillId: string, options?: { readonly created?: boolean }) =>
-    navigation.onNavigate(buildSkillPath(skillId, options));
+  const openSkill = (skillId: string, options?: { readonly created?: boolean }) => {
+    if (options?.created) markSkillCreated(skillId);
+    const skill = snapshot?.locations
+      .flatMap(({ skills }) => skills)
+      .find(({ id }) => id === skillId);
+    navigation.openItem(
+      { kind: "skill", skillId, manifestPath: skill?.manifestPath ?? null },
+      { title: skill?.name, mode: options?.created ? "durable" : "preview" },
+    );
+  };
 
   const installRecommended = async (skill: RecommendedSkill) => {
     setInstallingSkillId(skill.id);
@@ -296,6 +303,9 @@ export function SkillsPage({
       <>
         <SkillLocationsList
           context={context}
+          selectedSkillId={
+            navigation.activeItem?.kind === "skill" ? navigation.activeItem.skillId : null
+          }
           snapshot={snapshot}
           search={search}
           highlightedSkillId={activeKey?.startsWith("skill:") ? activeKey.slice(6) : null}

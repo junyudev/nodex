@@ -33,7 +33,7 @@ describe("getWorkbenchActiveSessionId", () => {
     expect(getWorkbenchActiveSessionId(layoutWithLocation({ kind: "empty" }))).toBeNull();
   });
 
-  test.each(["settings", "automations", "plugins"] as const)(
+  test.each(["settings", "automations"] as const)(
     "uses the canonical return location while %s is presented",
     (kind) => {
       expect(
@@ -68,15 +68,15 @@ describe("getWorkbenchPrimaryDestination", () => {
       },
       "automations",
     ],
-    [{ kind: "plugins", path: "/plugins", returnTo: { kind: "library" } }, "plugins"],
+    [{ kind: "customize", path: "/plugins", projectId: null }, "customize"],
     [{ kind: "insights", path: "/insights", returnTo: { kind: "library" } }, "insights"],
     [
       {
         kind: "settings",
         path: "/settings/general",
-        returnTo: { kind: "plugins", path: "/skills", returnTo: { kind: "empty" } },
+        returnTo: { kind: "customize", path: "/skills", projectId: null },
       },
-      "plugins",
+      "customize",
     ],
     [
       { kind: "pending-worktree", clientThreadId: "pending-a", returnTo: { kind: "library" } },

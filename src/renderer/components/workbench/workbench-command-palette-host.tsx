@@ -1,5 +1,13 @@
-import { getIntl } from "@/lib/i18n";
-import { useOpenSkill } from "@/features/skills/open-skill";
+import { getIntl, useIntl } from "@/lib/i18n";
+import { displaySkillDirectory } from "@/features/skills/skill-presentation";
+import { useAgentInstructions } from "@/features/instructions/use-agent-instructions";
+import { fileName, useInstructionFiles } from "@/features/instructions/instruction-files";
+import {
+  instructionTitle,
+  instructionSummary,
+} from "@/features/instructions/instruction-presentation";
+import type { CustomizeContext } from "@/features/plugins/customize-navigation";
+import { useAgentRuntimeProviders } from "@/lib/use-agent-runtime-providers";
 import { useSkillInventory } from "@/features/skills/skill-inventory";
 import { isRemoteSpace } from "@/lib/renderer-space";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
@@ -10,7 +18,14 @@ import {
   useSelectedConversationSkillsReloadControl,
   useSelectedWorkspaceSearchContext,
 } from "@/lib/workbench-ui-scopes";
-import { useEffect, useEffectEvent, useRef, type Dispatch, type SetStateAction } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  type ComponentProps,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import { flushSync } from "react-dom";
 import { matchesKeyboardActionCommand } from "@/lib/keyboard-action-runtime";
 import { resolveCodexRendererCommandPlatform } from "@/lib/codex-window-runtime";
@@ -39,7 +54,7 @@ import type {
 } from "@/lib/command-palette-commands";
 import { chatSnoozePresetTime } from "@/lib/chat-snooze";
 import type { useWorkbenchSidebarController } from "./use-workbench-sidebar-controller";
-import { CommandPalette } from "./command-palette";
+import { CommandPalette, type CustomizePaletteResult } from "./command-palette";
 import {
   hasSessionConversation,
   resolveSessionExecution,
@@ -83,6 +98,7 @@ interface WorkbenchCommandPaletteHostProps {
   readonly projects: readonly Project[];
   readonly openProjectFolder: () => Promise<void>;
   readonly activeProjectId: string | null;
+  readonly customizeContext: CustomizeContext;
   readonly activeSession: ProjectSession | null;
   readonly recentPageSessions: readonly RecentPageSession[];
   readonly canNavigateBack: boolean;
@@ -122,6 +138,7 @@ export function WorkbenchCommandPaletteHost({
   projects,
   openProjectFolder,
   activeProjectId,
+  customizeContext,
   activeSession,
   recentPageSessions,
   canNavigateBack,
@@ -151,17 +168,6 @@ export function WorkbenchCommandPaletteHost({
 }: WorkbenchCommandPaletteHostProps) {
   const workspaceSearchContext = useSelectedWorkspaceSearchContext();
   const fileRouter = useFileReferenceRouter();
-  const openSkill = useOpenSkill();
-  const skillContext = {
-    hostId: activeSession?.thread?.executionHostId ?? "local",
-    projectId: activeSession ? activeSession.projectId : activeProjectId,
-  };
-  const searchSkills = !isRemoteSpace() && skillContext.hostId === "local";
-  const inventory = useSkillInventory(skillContext, open && searchSkills);
-  const skillResults =
-    searchSkills && inventory.data?.status === "ok"
-      ? inventory.data.value.locations.flatMap((location) => location.skills)
-      : [];
   const skillsReloadControl = useSelectedConversationSkillsReloadControl();
   const { runSetupAgain } = useFirstRunEntry();
   const spaceCommands = useSpaceSwitchCommands();
@@ -371,8 +377,10 @@ export function WorkbenchCommandPaletteHost({
     runSetupAgain: () => void runSetupAgain(),
   };
 
+  const Palette = isRemoteSpace() ? CommandPalette : LocalCommandPalette;
   return (
-    <CommandPalette
+    <Palette
+      customizeContext={customizeContext}
       open={open}
       openTriggerTick={openRequest.tick}
       initialMode={openRequest.mode}
@@ -444,18 +452,6 @@ export function WorkbenchCommandPaletteHost({
           );
       }}
       onOpenSettingsSection={openSettingsSection}
-      skillResults={skillResults}
-      onOpenSkill={(skillId) => {
-        void openSkill({ ...skillContext, skillId, destination: "palette" }).then((opened) => {
-          if (!opened)
-            toast.danger(
-              getIntl().formatMessage({
-                id: "workbench.workbenchCommandPaletteHost.skillUnavailable",
-                defaultMessage: "This skill is no longer here",
-              }),
-            );
-        });
-      }}
       commandContext={commandContext}
       commandHandlers={commandHandlers}
       spaceCommands={spaceCommands}
@@ -484,4 +480,46 @@ export function WorkbenchCommandPaletteHost({
       }}
     />
   );
+}
+
+/** Only the desktop palette subscribes to its Customize inventories and Profile instructions. */
+function LocalCommandPalette({
+  customizeContext,
+  ...props
+}: ComponentProps<typeof CommandPalette> & { readonly customizeContext: CustomizeContext }) {
+  const intl = useIntl();
+  const providers = useAgentRuntimeProviders().data ?? [];
+  const instructions = useAgentInstructions();
+  const localHost = customizeContext.hostId === "local";
+  const skills = useSkillInventory(customizeContext, props.open && localHost);
+  const files = useInstructionFiles(customizeContext, props.open && localHost);
+  const customizeResults: CustomizePaletteResult[] = props.open
+    ? [
+        ...(instructions.ready
+          ? instructions.settings.instructions.map((instruction): CustomizePaletteResult => ({
+              item: { kind: "instruction", instructionId: instruction.id },
+              title: instructionTitle(instruction, providers, intl),
+              description: instructionSummary(instruction, intl),
+            }))
+          : []),
+        ...(localHost && files.data?.status === "ok"
+          ? files.data.value.files.map((file): CustomizePaletteResult => ({
+              item: { kind: "instruction_file", fileId: file.id, path: file.path },
+              title: fileName(file),
+              subtitle: file.displayPath,
+            }))
+          : []),
+        ...(localHost && skills.data?.status === "ok"
+          ? skills.data.value.locations.flatMap((location) =>
+              location.skills.map((skill): CustomizePaletteResult => ({
+                item: { kind: "skill", skillId: skill.id, manifestPath: skill.manifestPath },
+                title: skill.name,
+                subtitle: displaySkillDirectory(skill.directory),
+                description: skill.description,
+              })),
+            )
+          : []),
+      ]
+    : [];
+  return <CommandPalette {...props} customizeResults={customizeResults} />;
 }

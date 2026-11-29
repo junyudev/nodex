@@ -114,6 +114,7 @@ export type CommandPaletteCommandGroup =
   | "Color themes"
   | "Settings"
   | "Skills"
+  | "Instructions"
   | "App";
 
 export interface CommandPalettePage {

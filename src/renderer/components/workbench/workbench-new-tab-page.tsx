@@ -1,7 +1,7 @@
 import { GitHubThreadTabChrome } from "./workbench-github-thread-tab";
 import { gitHubThreadLabel } from "../../../shared/github-thread";
 import { useIntl, type IntlShape } from "@/lib/i18n";
-import { SkillCubeIcon } from "@/components/shared/icons/customize-action-icons";
+import { WORKBENCH_CUSTOMIZE_TAB_ICONS } from "@/lib/workbench-scene-tab-presentation";
 import {
   createContext,
   useContext,
@@ -60,7 +60,10 @@ import { cn } from "@/lib/utils";
 import { formatCommandShortcutLabel } from "../../../shared/command-keybindings";
 import type { LibraryRouteTarget } from "../../../shared/library-module";
 import type { WorkbenchSurfaceReference } from "../../../shared/nodex-app-tools/workbench";
-import type { WorkbenchSceneOwner } from "../../../shared/workbench-scene";
+import {
+  isWorkbenchCustomizeItemKind,
+  type WorkbenchSceneOwner,
+} from "../../../shared/workbench-scene";
 import { NEW_TAB_SECTION_HEADING_CLASS, NewTabOpenSection } from "./new-tab-open-section";
 import {
   presentSpaceContentLocation,
@@ -571,19 +574,21 @@ export function useWorkbenchNewTabAddressSuggestions(
           onSelect: () => open({ kind: "tab", tabId: tab.tabId }),
         };
       }
-      const Icon =
-        tab.surface?.kind === "plugin_app"
+      const surface = tab.surface;
+      const kind = surface?.kind;
+      const Icon = isWorkbenchCustomizeItemKind(kind)
+        ? WORKBENCH_CUSTOMIZE_TAB_ICONS[kind]
+        : kind === "plugin_app"
           ? PluginsIcon
-          : tab.surface?.kind === "skill"
-            ? SkillCubeIcon
-            : tab.surface?.kind === "page_file"
-              ? resolveFileResourceIcon(tab.surface.config.logicalPath ?? tab.surface.titleSnapshot)
-              : tab.surface &&
-                  tab.surface.kind !== "conversation" &&
-                  tab.surface.kind !== "inbox" &&
-                  tab.surface.kind !== "image_editor"
-                ? getPanelNewTabAction(tab.surface.kind).Icon
-                : SidePanelSideChatIcon;
+          : kind === "page_file"
+            ? resolveFileResourceIcon(surface.config.logicalPath ?? surface.titleSnapshot)
+            : kind &&
+                kind !== "conversation" &&
+                kind !== "inbox" &&
+                kind !== "customize" &&
+                kind !== "image_editor"
+              ? getPanelNewTabAction(kind).Icon
+              : SidePanelSideChatIcon;
       return {
         id: `tab:${tab.tabId}`,
         kind: "switch-tab",

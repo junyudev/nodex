@@ -1,3 +1,9 @@
+import {
+  WorkbenchInstructionSurfaceConfigSchema,
+  WorkbenchInstructionFileSurfaceConfigSchema,
+  WorkbenchAgentInstructionsSurfaceConfigSchema,
+  WorkbenchPluginSurfaceConfigSchema,
+} from "./workbench-customize";
 import { gitHubThreadSurfaceConfigSchema } from "../github-thread";
 import { WorkbenchSkillSurfaceConfigSchema } from "./workbench-skill";
 import { WorkbenchPageFileSurfaceConfigSchema } from "./workbench-page-file";
@@ -113,6 +119,12 @@ export function parseWorkbenchProjectionTabConfig<Kind extends WorkbenchTabKind>
   if (kind === "db_view") parsed = WorkbenchProjectionDbViewTabConfigSchema.parse(config);
   else if (kind === "page_stage")
     parsed = WorkbenchProjectionPageStageTabConfigSchema.parse(config);
+  else if (kind === "instruction") parsed = WorkbenchInstructionSurfaceConfigSchema.parse(config);
+  else if (kind === "instruction_file")
+    parsed = WorkbenchInstructionFileSurfaceConfigSchema.parse(config);
+  else if (kind === "agent_instructions")
+    parsed = WorkbenchAgentInstructionsSurfaceConfigSchema.parse(config);
+  else if (kind === "plugin") parsed = WorkbenchPluginSurfaceConfigSchema.parse(config);
   else if (kind === "skill") parsed = WorkbenchSkillSurfaceConfigSchema.parse(config);
   else if (kind === "page_file") parsed = WorkbenchPageFileSurfaceConfigSchema.parse(config);
   else if (kind === "canvas_stage") {

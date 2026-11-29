@@ -1,5 +1,5 @@
 import { useIntl } from "@/lib/i18n";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { writeInstruction } from "@nodex/agent-runtime/instructions";
 import { PAGE_TITLE_TEXT_CLASS_NAME } from "@/components/block-documents/page-title-typography";
 import { DownArrowIcon, UpArrowIcon } from "@/components/shared/icons";
@@ -19,9 +19,7 @@ import {
   NodexSettingsTextField,
 } from "@/components/ui/settings";
 import { toast } from "@/components/ui/toast";
-import { ToolbarBreadcrumb } from "@/components/ui/toolbar-breadcrumb";
 import { ToolbarButton } from "@/components/ui/toolbar-button";
-import { AppShellHeaderContentRegistrar } from "@/lib/workbench-ui-scopes";
 import { useAgentRuntimeProviders } from "@/lib/use-agent-runtime-providers";
 import { cn } from "@/lib/utils";
 import {
@@ -34,15 +32,14 @@ import {
   type ReviewInstruction,
   type TextInstruction,
 } from "../../../../shared/agent-instructions-settings";
-import type { CustomizeNavigation } from "../../plugins/customize-navigation";
-import { buildInstructionPath, buildInstructionsPath } from "../../plugins/plugins-routes";
+import type { CustomizeItemHost } from "../../plugins/customize-navigation";
 import { instructionTargetAgents, type InstructionTargetAgent } from "../instruction-catalog";
 import { instructionTitle, targetAgentLabel, targetProblem } from "../instruction-presentation";
 import { useAgentInstructions, type AgentInstructionsModel } from "../use-agent-instructions";
 import { InstructionTargetRows } from "./instruction-target-rows";
 import { InstructionAudienceRow, InstructionWorkLanes } from "./instruction-work-lanes";
 
-const PAGE_COLUMN_CLASS = "mx-auto flex w-full max-w-[720px] flex-col gap-8 px-7.5 pt-10 pb-16";
+const PAGE_COLUMN_CLASS = "mx-auto flex w-full max-w-[720px] flex-col gap-8 px-6 pt-8 pb-16";
 const PREVIEW_CLASS =
   "max-h-96 overflow-y-auto rounded-lg bg-token-foreground/[0.035] px-3 py-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap text-token-text-secondary ring-[0.5px] ring-token-border ring-inset";
 
@@ -336,19 +333,19 @@ function ActionsMenu({
   model,
   instruction,
   title,
-  navigation,
+  host,
 }: {
   readonly model: AgentInstructionsModel;
   readonly instruction: AgentInstruction;
   readonly title: string;
-  readonly navigation: CustomizeNavigation;
+  readonly host: CustomizeItemHost;
 }) {
   const intl = useIntl();
   const list = model.settings.instructions;
   const index = list.findIndex(({ id }) => id === instruction.id);
   const remove = () => {
     void model.remove(instruction.id);
-    navigation.onNavigate(buildInstructionsPath(), { replace: true });
+    host.onClose();
     toast.info(
       intl.formatMessage(
         { id: "instructions.deleted", defaultMessage: "Deleted “{title}”" },
@@ -403,7 +400,11 @@ function ActionsMenu({
       <NodexDropdownItem
         onSelect={() => {
           const copy = model.duplicate(instruction.id);
-          if (copy) navigation.onNavigate(buildInstructionPath(copy));
+          if (copy)
+            host.navigation.openItem(
+              { kind: "instruction", instructionId: copy },
+              { mode: "durable", title },
+            );
         }}
       >
         {intl.formatMessage({ id: "instructions.duplicate", defaultMessage: "Duplicate" })}
@@ -426,39 +427,24 @@ function ActionsMenu({
  */
 export function InstructionPage({
   instructionId,
-  navigation,
+  host,
 }: {
   readonly instructionId: string;
-  readonly navigation: CustomizeNavigation;
+  readonly host: CustomizeItemHost;
 }) {
   const intl = useIntl();
+  const { navigation, onTitleChange } = host;
   const model = useAgentInstructions();
   const providers = useAgentRuntimeProviders().data ?? [];
   const agents = instructionTargetAgents(providers);
   const instruction = model.settings.instructions.find(({ id }) => id === instructionId);
-  const breadcrumb = (current?: string) => (
-    <AppShellHeaderContentRegistrar
-      content={
-        <ToolbarBreadcrumb
-          ancestors={[
-            {
-              id: "instructions",
-              label: intl.formatMessage({
-                id: "instructions.page.title",
-                defaultMessage: "Instructions",
-              }),
-              onSelect: () => navigation.onNavigate(buildInstructionsPath()),
-            },
-          ]}
-          current={current}
-        />
-      }
-    />
-  );
-  if (!instruction) {
+  const title = instruction ? instructionTitle(instruction, providers, intl) : null;
+  useEffect(() => {
+    if (title) onTitleChange(title);
+  }, [onTitleChange, title]);
+  if (!instruction || !title) {
     return (
       <div className="flex h-full items-center justify-center">
-        {breadcrumb()}
         {model.ready ? (
           <PageEmptyState
             title={intl.formatMessage({
@@ -470,7 +456,6 @@ export function InstructionPage({
       </div>
     );
   }
-  const title = instructionTitle(instruction, providers, intl);
   const update = <T extends AgentInstruction>(change: (current: T) => T) =>
     void model.update(instruction.id, (current) =>
       current.kind === instruction.kind ? change(current as T) : current,
@@ -490,7 +475,6 @@ export function InstructionPage({
 
   return (
     <div className="scrollbar-token h-full w-full overflow-y-auto">
-      {breadcrumb(title)}
       <div className={PAGE_COLUMN_CLASS}>
         <div className="flex flex-col gap-1">
           <div className="flex items-start gap-3">
@@ -506,12 +490,7 @@ export function InstructionPage({
                 )}
                 onCheckedChange={(enabled) => update((current) => ({ ...current, enabled }))}
               />
-              <ActionsMenu
-                model={model}
-                instruction={instruction}
-                title={title}
-                navigation={navigation}
-              />
+              <ActionsMenu model={model} instruction={instruction} title={title} host={host} />
             </div>
           </div>
           <p className="px-0.5 text-sm text-token-description-foreground">

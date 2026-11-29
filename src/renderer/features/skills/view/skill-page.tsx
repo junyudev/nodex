@@ -395,6 +395,10 @@ function LoadedSkillPage({
           readOnly={readOnly}
           filename="SKILL.md"
           sourceIdentity={`skill:${skill.id}`}
+          placeholder={intl.formatMessage({
+            id: "skills.skillPage.bodyPlaceholder",
+            defaultMessage: "Write what an Agent does when it uses this skill",
+          })}
           sourceLabel={intl.formatMessage(
             { id: "skills.skillPage.skillSource", defaultMessage: "Source of {name}" },
             { name: skill.name },

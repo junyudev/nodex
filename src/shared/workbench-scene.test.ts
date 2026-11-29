@@ -8,6 +8,7 @@ import {
 } from "./workbench-panel-layout";
 import { LIBRARY_INBOX, projectInbox } from "./inbox";
 import {
+  CUSTOMIZE_SCENE_OWNER,
   WORKBENCH_SCENE_MAX_PANEL_SURFACES,
   WORKBENCH_SCENE_VERSION,
   activateWorkbenchSceneSurface,
@@ -30,6 +31,7 @@ import {
   normalizeWorkbenchScene,
   patchWorkbenchScenePanel,
   inboxSurface,
+  isWorkbenchScenePanelSurfaceAllowed,
   INBOX_SCENE_OWNER,
   LIBRARY_SCENE_OWNER,
   removeWorkbenchSceneSurface,
@@ -105,8 +107,8 @@ function databaseHome(scene: WorkbenchSceneSnapshot): WorkbenchSceneSnapshot {
 function sceneV2Fields(
   scene: WorkbenchSceneSnapshot,
 ): Omit<WorkbenchSceneSnapshotV2, "version" | "agentDock"> {
-  if (scene.owner.kind === "library" || scene.owner.kind === "inbox") {
-    throw new Error("Library Scenes did not exist in Scene v2");
+  if (scene.owner.kind !== "project" && scene.owner.kind !== "session") {
+    throw new Error("Scene v2 only supported Projects and Sessions");
   }
   return {
     owner: scene.owner,
@@ -124,8 +126,17 @@ function sceneV2Fields(
 }
 
 function toLegacySurface(surface: WorkbenchSurfaceDescriptor): WorkbenchSurfaceDescriptorV3 {
-  if (surface.kind === "image_editor" || surface.kind === "page_file" || surface.kind === "skill") {
-    throw new Error("Image editor surfaces did not exist in legacy Scenes");
+  if (
+    surface.kind === "image_editor" ||
+    surface.kind === "page_file" ||
+    surface.kind === "skill" ||
+    surface.kind === "customize" ||
+    surface.kind === "instruction" ||
+    surface.kind === "instruction_file" ||
+    surface.kind === "agent_instructions" ||
+    surface.kind === "plugin"
+  ) {
+    throw new Error(`Scene v3 did not support ${surface.kind} surfaces`);
   }
   if (
     surface.kind !== "db_view" &&
@@ -891,8 +902,8 @@ describe("WorkbenchScene", () => {
 
   test("migrates v3 resource configs to explicit Project access", () => {
     const current = databaseHome(projectScene());
-    if (current.owner.kind === "library" || current.owner.kind === "inbox") {
-      throw new Error("Expected a legacy-compatible Project Scene");
+    if (current.owner.kind !== "project") {
+      throw new Error("Expected a Project Scene");
     }
     const legacy = {
       ...current,
@@ -1431,4 +1442,101 @@ test("migrates legacy Page and File routes without collapsing adjacent copies", 
   expect(
     WorkbenchSceneSnapshotSchema.safeParse({ ...legacy, version: WORKBENCH_SCENE_VERSION }).success,
   ).toBe(false);
+});
+
+test("protects the Customize Home and restores and clones its item tabs", () => {
+  const owner = CUSTOMIZE_SCENE_OWNER;
+  const original = materializeInitialWorkbenchScene(owner);
+  const home = protectedPrimary(original);
+  expect(home.kind).toBe("customize");
+  expect(original.agentDock).toBeNull();
+  expect(original.composerOverlay.visible).toBe(false);
+
+  const instruction = {
+    id: "instruction-tab",
+    kind: "instruction",
+    config: { instructionId: "personal" },
+    titleSnapshot: "Personal instructions",
+    stateKey: 0,
+    state: null,
+  } as const;
+  const file = {
+    ...instruction,
+    id: "file-tab",
+    kind: "instruction_file",
+    config: { hostId: "local", projectId: "alpha", fileId: "agents", path: "/work/AGENTS.md" },
+  } as const;
+  const plugin = {
+    ...instruction,
+    id: "plugin-tab",
+    kind: "plugin",
+    config: {
+      hostId: "local",
+      projectId: null,
+      target: {
+        pluginId: "plugin",
+        pluginName: "Plugin",
+        marketplace: { kind: "remote", remoteMarketplaceName: "directory" },
+      },
+    },
+  } as const;
+  const agents = {
+    ...instruction,
+    id: "agents-tab",
+    kind: "agents",
+    config: { projectId: null },
+  } as const;
+  expect(isWorkbenchScenePanelSurfaceAllowed(owner, agents)).toBe(false);
+  expect(isWorkbenchScenePanelSurfaceAllowed(owner, browserSurface())).toBe(false);
+  expect(isWorkbenchScenePanelSurfaceAllowed({ kind: "session", sessionId: "chat" }, file)).toBe(
+    true,
+  );
+  expect(isWorkbenchScenePanelSurfaceAllowed({ kind: "session", sessionId: "chat" }, plugin)).toBe(
+    false,
+  );
+  const withItems = [instruction, file, plugin].reduce(
+    (scene, surface) => createWorkbenchSceneSurface(scene, { panelId: "right", surface }),
+    original,
+  );
+  expect(withItems.panels.right).toMatchObject({ collapsed: false, size: { fullWidth: true } });
+  expect(flattenWorkbenchPanelTabIds(withItems.panels.right.layout)[0]).toBe(home.id);
+  expect(removeWorkbenchSceneSurface(withItems, home.id)).toBe(withItems);
+  expect(
+    moveWorkbenchSceneSurface(withItems, {
+      surfaceId: home.id,
+      targetPanelId: "bottom",
+    }),
+  ).toBe(withItems);
+  const malformed = {
+    ...withItems,
+    panels: {
+      right: {
+        ...withItems.panels.right,
+        layout: {
+          ...withItems.panels.right.layout,
+          root: {
+            ...getWorkbenchPanelActiveLeaf(withItems.panels.right.layout),
+            tabIds: [file.id, home.id, instruction.id, plugin.id],
+          },
+        },
+      },
+      bottom: withItems.panels.bottom,
+    },
+  };
+  expect(WorkbenchSceneSnapshotSchema.safeParse(malformed).success).toBe(false);
+  const restored = WorkbenchSceneSnapshotSchema.parse(JSON.parse(JSON.stringify(withItems)));
+  const clone = cloneWorkbenchSceneLayoutForNewWindow(
+    { scenesByOwnerKey: { customize: restored } },
+    identityFactory("customize-clone"),
+  ).scenesByOwnerKey.customize!;
+  expect(clone.primary).toMatchObject({ kind: "customize", config: {} });
+  expect(clone.primary?.id).not.toBe(home.id);
+  const reuseKeys = (surfaces: readonly WorkbenchSurfaceDescriptor[]) =>
+    surfaces
+      .map((surface) => getWorkbenchSurfaceReuseKey(surface) ?? "")
+      .toSorted((a, b) => a.localeCompare(b));
+  expect(reuseKeys(Object.values(clone.panelSurfacesById))).toEqual(
+    reuseKeys([instruction, file, plugin]),
+  );
+  expect(WorkbenchSceneSnapshotSchema.parse(clone)).toEqual(clone);
 });

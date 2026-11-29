@@ -1,10 +1,11 @@
+import { WORKBENCH_CUSTOMIZE_TAB_ICONS } from "@/lib/workbench-scene-tab-presentation";
+import { isWorkbenchCustomizeItemKind } from "../../../shared/workbench-scene";
 import { gitHubThreadTabChrome, WorkbenchGitHubThreadSurface } from "./workbench-github-thread-tab";
 import { presentSessionTitle } from "@/lib/session-title-presentation";
 import { presentWorkbenchPanelTabTitle } from "@/lib/workbench-panel-tab-title";
 import type { IntlShape } from "@/lib/i18n";
 import { defineMessages, getIntl, useIntl } from "@/lib/i18n";
 import { PluginAppLogo } from "@/features/plugins/view/plugin-logo";
-import { SkillCubeIcon } from "@/components/shared/icons/customize-action-icons";
 import {
   useEffect,
   useLayoutEffect,
@@ -189,6 +190,7 @@ interface WorkbenchPanelProjectionInput {
     | "onSearchInFiles"
     | "onOpenPluginFile"
     | "onOpenPlugins"
+    | "renderCustomizeItem"
   >;
   readonly conversation: {
     readonly composerEnterBehavior: ComponentProps<
@@ -235,7 +237,7 @@ function getTabIcon(
   if (kind === "github_thread") return undefined;
   if (kind === "plugin_app") return PluginsIcon;
   if (kind === "image_editor") return ImageEditorTabIcon;
-  if (kind === "skill") return SkillCubeIcon;
+  if (isWorkbenchCustomizeItemKind(kind)) return WORKBENCH_CUSTOMIZE_TAB_ICONS[kind];
   if (kind === "page_file") return resolveFileResourceIcon();
   return getPanelNewTabAction(kind).Icon;
 }

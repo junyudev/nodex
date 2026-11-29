@@ -762,7 +762,9 @@ export function prepareWorkbenchSceneCommand(
     )
       return reject("invalid_placement");
     if (
-      (sceneOwner.kind === "project" || sceneOwner.kind === "inbox") &&
+      (sceneOwner.kind === "project" ||
+        sceneOwner.kind === "inbox" ||
+        sceneOwner.kind === "customize") &&
       command.panelId === "right" &&
       (command.collapsed === true || command.size?.fullWidth === false)
     )

@@ -50,6 +50,7 @@ import {
   BackIcon,
   ClockIcon,
   InboxIcon,
+  InstructionsIcon,
   NewPageIcon,
   PageIcon,
   FileIcon,
@@ -270,6 +271,8 @@ function resolveSelectableIndex(
 
 function CommandGlyph({ id, className }: { id: string; className: string }) {
   if (id.startsWith("skill:")) return <SkillCubeIcon className={className} />;
+  if (id.startsWith("instruction_file:")) return <FileIcon className={className} />;
+  if (id.startsWith("instruction:")) return <InstructionsIcon className={className} />;
   if (id === "captureToInbox") return <InboxIcon className={className} />;
   if (isSpaceSwitchCommandId(id)) return <WorkbenchSpaceIcon className={className} />;
   if (id === "newPage") return <NewPageIcon className={className} />;
@@ -305,7 +308,11 @@ function CommandGlyph({ id, className }: { id: string; className: string }) {
 
 function CommandRow({ item, selected }: { item: CommandPaletteCommand; selected: boolean }) {
   const subtitle = item.disabledReason ?? item.subtitle;
-  const displaySubtitle = Boolean(item.disabledReason || item.id.startsWith("skill:"));
+  // Customize items name where they live, as two files with one name differ only by their path.
+  const displaySubtitle = Boolean(
+    item.disabledReason ||
+    (item.subtitle && (item.id.startsWith("skill:") || item.id.startsWith("instruction_file:"))),
+  );
 
   return (
     <div className={cn("flex w-full gap-2", displaySubtitle ? "items-start" : "items-center")}>

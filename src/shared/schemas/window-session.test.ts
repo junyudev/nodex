@@ -230,7 +230,7 @@ describe("WindowSession schemas", () => {
     });
 
     expect(parsed.sessions[0]?.layoutRevision).toBe(3);
-    expect(parsed.sessions[0]?.layout.version).toBe(10);
+    expect(parsed.sessions[0]?.layout.version).toBe(11);
     expect(parsed.sessions[1]?.lifecycle).toEqual({
       state: "closed",
       closedAt: "2026-07-24T00:00:00.000Z",
@@ -324,6 +324,40 @@ describe("WindowSession schemas", () => {
     ).toThrow();
   });
 
+  test("restores Customize from a saved per-Space layout", () => {
+    const session = record();
+    const home = { kind: "project", projectId: "alpha" };
+    const parsed = WindowSessionCatalogSchema.parse({
+      version: 3,
+      lastActiveSessionId: session.id,
+      sessions: [
+        {
+          ...session,
+          activeSpaceId: "team",
+          spaceLayouts: {
+            desktop: {
+              layout: {
+                ...session.layout,
+                version: 10,
+                location: {
+                  kind: "plugins",
+                  path: "/instructions/preview?agent=codex",
+                  returnTo: home,
+                },
+                homeLocation: home,
+              },
+            },
+          },
+        },
+      ],
+    });
+    expect(parsed.sessions[0]?.spaceLayouts?.desktop?.layout).toMatchObject({
+      version: 11,
+      location: { kind: "customize", path: "/instructions", projectId: "alpha" },
+      homeLocation: home,
+    });
+  });
+
   test("decodes legacy catalog layouts into the current Workbench layout", () => {
     const legacyLayout: Record<string, unknown> = {
       ...createDefaultWorkbenchLayoutSnapshotV3(),
@@ -345,7 +379,7 @@ describe("WindowSession schemas", () => {
       ],
     });
 
-    expect(parsed.sessions[0]?.layout.version).toBe(10);
+    expect(parsed.sessions[0]?.layout.version).toBe(11);
     expect(parsed.sessions[0]?.layout.scenesByOwnerKey).toEqual({});
   });
 });

@@ -78,11 +78,11 @@ function resolveLocationTitleParts(
       ];
     case "plugin_app":
       return [location.title];
-    case "plugins":
+    case "customize":
       return [
         intl.formatMessage({
-          id: "lib.workbenchWindowTitle.plugins",
-          defaultMessage: "Plugins",
+          id: "lib.workbenchWindowTitle.customize",
+          defaultMessage: "Customize",
         }),
       ];
     case "insights":

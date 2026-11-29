@@ -9,7 +9,7 @@ import {
   resolvePluginsRouteState,
 } from "./plugins-routes";
 
-import { resolveCustomizeSelection } from "./model/customize-selection";
+import { customizeHomeSection } from "./model/customize-selection";
 
 describe("plugins routes", () => {
   it("opens the public directory by default and for unknown paths", () => {
@@ -108,7 +108,7 @@ describe("plugins routes", () => {
       skillId: "skill_A-b",
       created: true,
     });
-    expect(resolveCustomizeSelection(path)).toEqual({ kind: "skills" });
+    expect(customizeHomeSection(path)).toBe("skills");
     expect(resolvePluginsRouteState(buildSkillPath("skill_A-b"))).toMatchObject({ created: false });
     expect(resolvePluginsRouteState("/skills/%E0%")).toEqual({ page: "skills" });
   });

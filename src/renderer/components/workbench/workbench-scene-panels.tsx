@@ -1,3 +1,4 @@
+import type { CustomizeHomePage } from "../../../shared/customize-routes";
 import { gitHubThreadTabChrome } from "./workbench-github-thread-tab";
 import { getIntl, type IntlShape } from "@/lib/i18n";
 import { AgentsTabIcon } from "@/features/agents/agents-surface";
@@ -45,6 +46,8 @@ import { WorkbenchPanelHost } from "./workbench-panel-host";
 export interface WorkbenchScenePanelsProps {
   readonly intl?: IntlShape;
   readonly scene: WorkbenchSceneSnapshot;
+  /** The page a Customize Scene's Home shows, which names and marks its tab. */
+  readonly customizeHomePage?: CustomizeHomePage["page"];
   readonly project: Project | null;
   readonly projects: Project[];
   /** Where each content tab lives, read by the Scene's host. */
@@ -113,6 +116,7 @@ function makePanelItems(
   locationOf: ContentTabLocationLookup,
   intl: IntlShape,
   openWebLink: WorkbenchScenePanelsProps["openWebLink"],
+  customizeHomePage: WorkbenchScenePanelsProps["customizeHomePage"],
 ): {
   readonly itemsByLeafId: Record<string, AppShellTabItem[]>;
   readonly activeTabIdsByLeafId: Record<string, string | null>;
@@ -142,10 +146,15 @@ function makePanelItems(
               }),
             )
           : undefined;
-      const presentation = resolveWorkbenchSceneTabPresentation(surface, intl, {
-        browserPage: browserTabSnapshot,
-        standardDatabaseTitle: scene.owner.kind === "project",
-      });
+      const presentation = resolveWorkbenchSceneTabPresentation(
+        surface,
+        intl,
+        {
+          browserPage: browserTabSnapshot,
+          standardDatabaseTitle: scene.owner.kind === "project",
+        },
+        customizeHomePage,
+      );
       const { title } = presentation;
       const titleSource =
         surface.kind === "page_stage" && currentLibraryId
@@ -219,6 +228,7 @@ function makePanelItems(
 export function buildWorkbenchScenePanels({
   intl = getIntl(),
   scene,
+  customizeHomePage,
   project,
   projects,
   locationOf,
@@ -263,6 +273,7 @@ export function buildWorkbenchScenePanels({
       locationOf,
       intl,
       openWebLink,
+      customizeHomePage,
     );
     return (
       <WorkbenchPanelHost

@@ -12,9 +12,6 @@ import type {
 } from "../../../../shared/instruction-files";
 
 /** A file's own name, the last part of its path. */
-export function fileName(entry: Pick<InstructionFileEntry, "displayPath">): string {
-  return entry.displayPath.split(/[\\/]/u).at(-1) ?? entry.displayPath;
-}
 
 /** Whether an Agent reads a file on its turns: it exists, and the Agent reads no other in its place. */
 export function readsFile(file: InstructionFileEntry, instanceId: string): boolean {

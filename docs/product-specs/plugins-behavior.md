@@ -13,9 +13,17 @@ Its sidebar has a search over installed plugins, the Instructions, Skills and Pl
 person's instructions, and the installed plugins, each with a More actions menu (Try now,
 Manage, Update from folder for a plugin added from a folder, Uninstall). The gear on every Customize page opens Settings › Plugins.
 
-- **Plugin page.** Any plugin row opens it. The titlebar breadcrumb reads Plugins, then the
-  category when the plugin was opened from one, then the plugin; ancestors return to the
-  directory tab, category and search the plugin was opened from. The header shows the logo,
+Customize is a Scene whose Home is the page its sidebar chose: Instructions, Skills or the plugin
+directory. Every item those pages and the sidebar list, a skill, a plugin, an instruction or an
+instruction file, opens beside the Home: as a preview in the group to the Home's right, which the
+first item creates. The next item replaces the preview until the person works in it or pins it,
+so one can be edited while another is chosen from the list. The list and the sidebar mark the
+item whose tab is active, and Up and Down on a list row move to the next row and open it in
+place of the preview. Closing the last tab beside the Home returns it to full width. A skill,
+instruction or instruction file opened from a chat opens beside that chat instead.
+
+- **Plugin page.** Any plugin row opens it beside its list; its tab names the plugin, and the
+  directory keeps its tab, category and search beside it. The header shows the logo,
   name, origin badge and "By {developer} • {summary}". Its primary action follows the
   plugin's state: Install plugin, Installing, Enable, Try now, Uninstalling, the reason an
   administrator disabled it, or Unavailable. More actions holds Uninstall, or the reason it
@@ -324,11 +332,12 @@ fresh for one minute; skills for five minutes; native directory for six hours; H
 hour; categories and search for one minute. The surfaces Plugins opens on (Public home,
 installed inventory, Personal, marketplaces, skills, apps, hooks and MCP servers) stay cached
 for the window's lifetime, and lookups by plugin, search term or page for an hour after they
-close, so reopening Plugins paints the last reply at once and revalidates it in place. Customize
-opens over the active Project; until that Project's first Public home, installed inventory or
-Personal reply arrives, the newest one another Project holds on the same host stands in.
-Commands always carry the current Project. Pointing at or focusing Plugins in the app rail loads
-the route and warms the Public home and installed inventory. HTTP feeds do not retry
+close, so reopening a Customize page paints the last reply at once and revalidates it in
+place. Customize opens over the active Project; until that Project's first Public home,
+installed inventory or Personal reply arrives, the newest one another Project holds on the same
+host stands in.
+Commands always carry the current Project. Pointing at or focusing Customize in the app rail
+loads Customize and warms the Public home and installed inventory. HTTP feeds do not retry
 automatically. Search debounces for two hundred milliseconds and retains previous results only
 within the same host and Project. An empty category search is the category itself.
 

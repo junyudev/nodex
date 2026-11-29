@@ -7,11 +7,10 @@ import {
   WorkbenchDatabaseViewSurface,
   WorkbenchLibraryResourceSurface,
   WorkbenchPageFileSurface,
-  WorkbenchSkillPageSurface,
 } from "./workbench-lazy-surfaces";
 import type { OpenPageInNewWindowHandler } from "@/lib/workbench-shell-operations";
 import type { PluginAppBinding } from "../../../shared/agent-plugins/app-entrypoints";
-import type { ComponentProps, MutableRefObject, RefObject } from "react";
+import type { ComponentProps, MutableRefObject, ReactNode, RefObject } from "react";
 import type { MotionValue } from "motion/react";
 import type { PageStageSessionSnapshot } from "@/components/board/page-stage/types";
 import { updateWorkbenchPageFileConfig } from "@/lib/workbench-page-file-surface-state";
@@ -57,7 +56,10 @@ import { resolveWorkbenchPanelCapabilities } from "@/lib/workbench-panel-capabil
 import { useWorkbenchWindowOwner } from "@/lib/use-workbench-window-state";
 import { readWorkbenchAgentContext } from "@/lib/workbench-agent-context";
 import type { LibraryRouteTarget } from "../../../shared/library-module";
-import type { WorkbenchSceneOwner } from "../../../shared/workbench-scene";
+import {
+  isWorkbenchCustomizeItemKind,
+  type WorkbenchSceneOwner,
+} from "../../../shared/workbench-scene";
 import { readWorkbenchReviewOpen, consumeWorkbenchReviewOpen } from "@/lib/workbench-review-open";
 
 export function WorkbenchTabProjectionPanel({
@@ -98,6 +100,7 @@ export function WorkbenchTabProjectionPanel({
   onActivateReviewTab,
   onSearchInFiles,
   onOpenPlugins,
+  renderCustomizeItem,
   onOpenPluginFile,
   onOpenThread,
   pageStageHistoryModal,
@@ -179,6 +182,7 @@ export function WorkbenchTabProjectionPanel({
   /** Opens the Session's Review tab; Files offers All changes through it. */
   onActivateReviewTab?: () => Promise<boolean>;
   onSearchInFiles?: () => void;
+  renderCustomizeItem?: (tabId: string) => ReactNode;
   onOpenPlugins?: (path: string) => void;
   onOpenPluginFile?: (
     panelId: PanelId,
@@ -347,15 +351,7 @@ export function WorkbenchTabProjectionPanel({
     );
   }
 
-  if (tab.kind === "skill")
-    return (
-      <WorkbenchSkillPageSurface
-        sceneOwner={sceneOwner}
-        surfaceId={tab.id}
-        config={tab.config}
-        onClose={() => void onCloseTab(tab.id)}
-      />
-    );
+  if (isWorkbenchCustomizeItemKind(tab.kind)) return renderCustomizeItem?.(tab.id) ?? null;
   if (tab.kind === "page_file")
     return (
       <WorkbenchPageFileSurface

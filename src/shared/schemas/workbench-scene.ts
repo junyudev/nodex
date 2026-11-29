@@ -1,3 +1,10 @@
+import {
+  WorkbenchCustomizeSurfaceConfigSchema,
+  WorkbenchInstructionSurfaceConfigSchema,
+  WorkbenchInstructionFileSurfaceConfigSchema,
+  WorkbenchAgentInstructionsSurfaceConfigSchema,
+  WorkbenchPluginSurfaceConfigSchema,
+} from "./workbench-customize";
 import { gitHubThreadSurfaceConfigSchema, gitHubThreadSurfaceStateSchema } from "../github-thread";
 import type { PluginAppBinding } from "../agent-plugins/app-entrypoints";
 
@@ -20,6 +27,7 @@ import {
   WORKBENCH_SCENE_VERSION,
   inboxSurface,
   isLibrarySceneSurfaceAllowed,
+  isWorkbenchCustomizeItemKind,
   isWorkbenchAgentsPanelAllowed,
   isWorkbenchScenePanelSurfaceAllowed,
   makeWorkbenchSceneKey,
@@ -89,6 +97,7 @@ export const WorkbenchSceneOwnerSchema = z.discriminatedUnion("kind", [
       kind: z.literal("inbox"),
     })
     .strict(),
+  z.strictObject({ kind: z.literal("customize") }),
 ]) satisfies z.ZodType<WorkbenchSceneOwner>;
 
 const WorkbenchSceneOwnerV4Schema = z.discriminatedUnion("kind", [
@@ -326,6 +335,31 @@ export const WorkbenchSurfaceDescriptorSchema = z
       ...surfaceBaseSchema,
       kind: z.literal("page_file"),
       config: WorkbenchPageFileSurfaceConfigSchema,
+    }),
+    z.strictObject({
+      ...surfaceBaseSchema,
+      kind: z.literal("customize"),
+      config: WorkbenchCustomizeSurfaceConfigSchema,
+    }),
+    z.strictObject({
+      ...surfaceBaseSchema,
+      kind: z.literal("instruction"),
+      config: WorkbenchInstructionSurfaceConfigSchema,
+    }),
+    z.strictObject({
+      ...surfaceBaseSchema,
+      kind: z.literal("instruction_file"),
+      config: WorkbenchInstructionFileSurfaceConfigSchema,
+    }),
+    z.strictObject({
+      ...surfaceBaseSchema,
+      kind: z.literal("agent_instructions"),
+      config: WorkbenchAgentInstructionsSurfaceConfigSchema,
+    }),
+    z.strictObject({
+      ...surfaceBaseSchema,
+      kind: z.literal("plugin"),
+      config: WorkbenchPluginSurfaceConfigSchema,
     }),
     z.strictObject({
       ...surfaceBaseSchema,
@@ -775,16 +809,26 @@ function isRawScenePanelSurfaceAllowed(ownerKind: unknown, surface: unknown): bo
   if (!surface || typeof surface !== "object" || Array.isArray(surface)) return true;
   const record = surface as Record<string, unknown>;
   // Leave unsupported kinds and Agents descriptors for the strict parser to validate.
-  if (record.kind === "agents" || !knownSurfaceKinds.has(record.kind)) return true;
+  if (!knownSurfaceKinds.has(record.kind)) return true;
+  if (ownerKind === "customize") return isWorkbenchCustomizeItemKind(record.kind);
+  if (record.kind === "agents") return true;
   if (ownerKind === "project") {
     return (
       record.kind !== "conversation" &&
       record.kind !== "review" &&
       record.kind !== "inbox" &&
+      record.kind !== "customize" &&
+      record.kind !== "plugin" &&
       record.kind !== "side_chat"
     );
   }
-  if (ownerKind === "session") return record.kind !== "conversation" && record.kind !== "inbox";
+  if (ownerKind === "session")
+    return (
+      record.kind !== "conversation" &&
+      record.kind !== "inbox" &&
+      record.kind !== "customize" &&
+      record.kind !== "plugin"
+    );
   if (ownerKind !== "library" && ownerKind !== "inbox") return true;
 
   if (
@@ -1029,28 +1073,34 @@ export const WorkbenchSceneSnapshotSchema = z.preprocess(
         });
       }
 
-      if (scene.owner.kind === "project" || scene.owner.kind === "inbox") {
+      if (
+        scene.owner.kind === "project" ||
+        scene.owner.kind === "inbox" ||
+        scene.owner.kind === "customize"
+      ) {
         const homeScope =
           scene.primary?.kind === "inbox" ? inboxScopeKey(scene.primary.config.scope) : null;
-        const ownerScope =
-          scene.owner.kind === "project"
-            ? inboxScopeKey(projectInbox(scene.owner.projectId))
-            : inboxScopeKey(LIBRARY_INBOX);
-        if (homeScope !== ownerScope) {
+        const validHome =
+          scene.owner.kind === "customize"
+            ? scene.primary?.kind === "customize"
+            : homeScope ===
+              inboxScopeKey(
+                scene.owner.kind === "project"
+                  ? projectInbox(scene.owner.projectId)
+                  : LIBRARY_INBOX,
+              );
+        if (!validHome) {
           context.addIssue({
             code: "custom",
             path: ["primary"],
-            message:
-              scene.owner.kind === "project"
-                ? "A Project Scene's Home must be that Project's Inbox"
-                : "The Inbox Scene's Home must be the Library Inbox",
+            message: "The Home surface must match its Scene owner",
           });
         }
         if (placementCount.get(scene.primary?.id ?? "") !== 1) {
           context.addIssue({
             code: "custom",
             path: ["primary", "id"],
-            message: "An Inbox Home must be placed exactly once",
+            message: "A Home must be placed exactly once",
           });
         }
         if (
@@ -1059,7 +1109,7 @@ export const WorkbenchSceneSnapshotSchema = z.preprocess(
           context.addIssue({
             code: "custom",
             path: ["panels", "bottom"],
-            message: "An Inbox Home must stay in the right surface stack",
+            message: "A Home must stay in the right surface stack",
           });
         }
         const primaryLeaf = findWorkbenchPanelLeafForTab(
@@ -1070,14 +1120,14 @@ export const WorkbenchSceneSnapshotSchema = z.preprocess(
           context.addIssue({
             code: "custom",
             path: ["panels", "right", "layout"],
-            message: "An Inbox Home must be the first tab in its leaf",
+            message: "A Home must be the first tab in its leaf",
           });
         }
         if (scene.panels.right.collapsed || scene.panels.right.size.fullWidth !== true) {
           context.addIssue({
             code: "custom",
             path: ["panels", "right"],
-            message: "An Inbox Home's surface stack must remain open and full width",
+            message: "A Home's surface stack must remain open and full width",
           });
         }
         if (scene.owner.kind === "project") {
@@ -1104,7 +1154,7 @@ export const WorkbenchSceneSnapshotSchema = z.preprocess(
             context.addIssue({
               code: "custom",
               path: ["agentDock"],
-              message: "Inbox Scene cannot own execution composer state",
+              message: "This Scene cannot own execution composer state",
             });
           }
           if (
@@ -1115,7 +1165,7 @@ export const WorkbenchSceneSnapshotSchema = z.preprocess(
             context.addIssue({
               code: "custom",
               path: ["panelSurfacesById"],
-              message: "Inbox Scene contains a non-Library or execution-only surface",
+              message: "This Scene contains an unsupported panel surface",
             });
           }
         }

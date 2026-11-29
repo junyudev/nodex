@@ -30,17 +30,12 @@ import {
   type PluginContext,
   type PluginRow,
 } from "../plugin-management";
-import {
-  buildPluginDetailPath,
-  buildPluginDirectoryPath,
-  type PluginDirectoryTab,
-} from "../plugins-routes";
+import { buildPluginDirectoryPath, type PluginDirectoryTab } from "../plugins-routes";
 
 import { AddMarketplaceDialog } from "./add-marketplace-dialog";
 import { useAddPluginFromFolder } from "./folder-plugin-dialog";
 import { CustomizeHeaderActions } from "./customize-header-actions";
 import { usePluginHelperActions } from "./use-plugin-helper-actions";
-import { PluginBrowseContext } from "./plugin-browse-context";
 import {
   LoadMoreSentinel,
   NoPluginsFound,
@@ -82,8 +77,9 @@ export function PluginsDirectoryPage({
   const management = usePluginManagement(context);
   const helpers = usePluginHelperActions(context, navigation);
   const fromFolder = useAddPluginFromFolder(context, ({ pluginId, selector }) =>
-    navigation.onNavigate(
-      buildPluginDetailPath(selectorToRouteTarget({ nativeId: pluginId, selector })),
+    navigation.openItem(
+      { kind: "plugin", target: selectorToRouteTarget({ nativeId: pluginId, selector }) },
+      { mode: "durable" },
     ),
   );
 
@@ -272,18 +268,16 @@ export function PluginsDirectoryPage({
         }
       >
         <div className="-mx-2 flex min-h-0 flex-1 flex-col gap-8">
-          <PluginBrowseContext value={{ tab, category, search }}>
-            {overrideContent ??
-              (tab === "personal" ? (
-                <PersonalDirectory context={context} navigation={navigation} />
-              ) : (
-                <PublicDirectory
-                  context={context}
-                  navigation={navigation}
-                  onAddMarketplace={() => setAddMarketplaceOpen(true)}
-                />
-              ))}
-          </PluginBrowseContext>
+          {overrideContent ??
+            (tab === "personal" ? (
+              <PersonalDirectory context={context} navigation={navigation} />
+            ) : (
+              <PublicDirectory
+                context={context}
+                navigation={navigation}
+                onAddMarketplace={() => setAddMarketplaceOpen(true)}
+              />
+            ))}
         </div>
       </SearchablePageLayout>
       {fromFolder.dialog}

@@ -1,5 +1,5 @@
 import { defineMessage, useIntl } from "@/lib/i18n";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { InstructionsIcon, PluginsIcon, SettingsSearchIcon } from "@/components/shared/icons";
 import { SkillsGlyphIcon } from "@/components/shared/icons/customize-icons";
 import { NodexButton } from "@/components/ui/button";
@@ -15,23 +15,23 @@ import {
   type WorkbenchSidebarFrameProps,
 } from "@/components/workbench/workbench-sidebar-frame";
 import { cn } from "@/lib/utils";
-import { InstructionsSidebarSection } from "@/features/instructions/view/instructions-sidebar-section";
-import type { CustomizeNavigation } from "../customize-navigation";
+import type { CustomizeItem, CustomizeNavigation } from "../customize-navigation";
 import { useInstalledPlugins, type PluginRow } from "../plugin-management";
 import {
-  buildInstructionPath,
   buildInstructionsPath,
   buildPluginDirectoryPath,
   buildSkillsPath,
 } from "../plugins-routes";
-import {
-  isPluginRowSelected,
-  resolveCustomizeSelection,
-  type CustomizeSelection,
-} from "../model/customize-selection";
+import { customizeHomeSection, isPluginRowSelected } from "../model/customize-selection";
 import { InstalledPluginActionsMenu } from "./installed-plugin-actions-menu";
 import { useOpenPluginDetail } from "./plugin-browse-context";
 import { pluginLogoSource, PluginLogoImage } from "./plugin-logo";
+
+// The section renders once its instructions load, so its code can load with them.
+const InstructionsSidebarSection = lazy(async () => ({
+  default: (await import("@/features/instructions/view/instructions-sidebar-section"))
+    .InstructionsSidebarSection,
+}));
 
 const SEARCH_FIELD_ID = "customize-installed-search";
 const SEARCH_MESSAGE = defineMessage({
@@ -138,12 +138,12 @@ function InstalledPluginRow({
 function InstalledPluginsList({
   navigation,
   searchQuery,
-  selection,
+  activeItem,
   onMenuOpenChange,
 }: {
   readonly navigation: CustomizeNavigation;
   readonly searchQuery: string;
-  readonly selection: CustomizeSelection;
+  readonly activeItem: CustomizeItem | null;
   readonly onMenuOpenChange: (key: string, open: boolean) => void;
 }) {
   const intl = useIntl();
@@ -202,7 +202,7 @@ function InstalledPluginsList({
         <InstalledPluginRow
           key={row.stableIdentity}
           row={row}
-          active={isPluginRowSelected(row, selection)}
+          active={isPluginRowSelected(row, activeItem)}
           context={navigation}
           onOpen={() => openPluginDetail(row)}
           onMenuOpenChange={(open) => onMenuOpenChange(`plugin:${row.stableIdentity}`, open)}
@@ -257,7 +257,7 @@ export function CustomizeSidebar({
   const [searchQuery, setSearchQuery] = useState<string | null>(null);
   const searchButtonRef = useRef<HTMLButtonElement>(null);
   const searchInputId = useId();
-  const selection = resolveCustomizeSelection(navigation.path);
+  const section = customizeHomeSection(navigation.path);
 
   const closeSearch = () => {
     setSearchQuery(null);
@@ -328,7 +328,7 @@ export function CustomizeSidebar({
                 id: "plugins.customizeSidebar.instructions",
                 defaultMessage: "Instructions",
               })}
-              active={selection.kind === "instructions" && selection.instructionId === null}
+              active={section === "instructions"}
               icon={(className) => <InstructionsIcon className={className} />}
               onSelect={() => navigation.onNavigate(buildInstructionsPath())}
             />
@@ -337,7 +337,7 @@ export function CustomizeSidebar({
                 id: "plugins.customizeSidebar.skills",
                 defaultMessage: "Skills",
               })}
-              active={selection.kind === "skills"}
+              active={section === "skills"}
               icon={(className) => <SkillsGlyphIcon size={16} className={className} />}
               onSelect={() => navigation.onNavigate(buildSkillsPath())}
             />
@@ -346,15 +346,23 @@ export function CustomizeSidebar({
                 id: "plugins.customizeSidebar.plugins",
                 defaultMessage: "Plugins",
               })}
-              active={selection.kind === "plugins"}
+              active={section === "plugins"}
               icon={(className) => <PluginsIcon className={className} />}
               onSelect={() => navigation.onNavigate(buildPluginDirectoryPath())}
             />
           </div>
-          <InstructionsSidebarSection
-            selectedId={selection.kind === "instructions" ? selection.instructionId : null}
-            onOpen={(instructionId) => navigation.onNavigate(buildInstructionPath(instructionId))}
-          />
+          <Suspense fallback={null}>
+            <InstructionsSidebarSection
+              selectedId={
+                navigation.activeItem?.kind === "instruction"
+                  ? navigation.activeItem.instructionId
+                  : null
+              }
+              onOpen={(instructionId, title) =>
+                navigation.openItem({ kind: "instruction", instructionId }, { title })
+              }
+            />
+          </Suspense>
           <div className="flex flex-col gap-1">
             <div className="flex min-h-(--height-token-nav-row) items-center justify-between gap-2 ps-2 pe-1.5">
               <div className="min-w-0 flex-1 text-base font-medium text-tertiary">
@@ -367,7 +375,7 @@ export function CustomizeSidebar({
             <InstalledPluginsList
               navigation={navigation}
               searchQuery={searchQuery ?? ""}
-              selection={selection}
+              activeItem={navigation.activeItem}
               onMenuOpenChange={setSurfaceOpen}
             />
           </div>

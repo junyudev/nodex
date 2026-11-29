@@ -1,3 +1,4 @@
+import type { WorkbenchCustomizeItemKind } from "../../shared/workbench-scene";
 import {
   PROJECT_SESSION_SINGLETON_TAB_KINDS,
   type PanelId,
@@ -11,7 +12,7 @@ import {
 export type WorkbenchPanelActionKind =
   | Exclude<
       WorkbenchTabKind,
-      "image_editor" | "page_file" | "skill" | "plugin_app" | "github_thread"
+      "image_editor" | "page_file" | WorkbenchCustomizeItemKind | "plugin_app" | "github_thread"
     >
   | "side_chat"
   | "new_page";
@@ -55,6 +56,7 @@ export interface ResolveWorkbenchPanelCapabilitiesInput {
       }
     | { readonly kind: "library" }
     | { readonly kind: "inbox" }
+    | { readonly kind: "customize" }
     | null;
   existingTabKinds?: readonly WorkbenchTabKind[];
 }
@@ -124,6 +126,7 @@ function resolveActionCapability(
   const owner = input.owner;
   if (!owner) return unavailable("no_session");
   // The Agents action can always focus its existing tab.
+  if (owner.kind === "customize") return unavailable("owner_not_supported");
   if (kind === "agents") {
     if (owner.kind === "library") return unavailable("owner_not_supported");
     return input.panelId === "right" || owner.kind === "session"

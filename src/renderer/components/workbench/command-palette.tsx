@@ -2,10 +2,10 @@ import { useOfferedAppComponentIds } from "@/features/app-components/use-app-com
 import { settingsSearchIndex } from "./workbench-settings-search-catalog";
 import { FormattedMessage, useIntl } from "@/lib/i18n";
 import { createCommandKeymapState } from "../../../shared/command-keybindings";
-import { displaySkillDirectory } from "@/features/skills/skill-presentation";
-import type { SkillInventoryEntry } from "../../../shared/skill-inventory";
+import { customizeItemKey, type CustomizeItem } from "@/features/plugins/customize-navigation";
+import { CustomizeItemOpenerContext } from "./customize-item-opener-context";
 import type { FileSearchScope, FileSearchMatch } from "../../../shared/file-search";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   NodexDialog as Dialog,
   NodexDialogContent as DialogContent,
@@ -47,9 +47,15 @@ import {
   type SettingsSectionId,
 } from "./workbench-settings-sections";
 
+export interface CustomizePaletteResult {
+  readonly item: Extract<CustomizeItem, { kind: "skill" | "instruction" | "instruction_file" }>;
+  readonly title: string;
+  readonly subtitle?: string;
+  readonly description?: string;
+}
+
 interface CommandPaletteProps {
-  skillResults?: readonly SkillInventoryEntry[];
-  onOpenSkill?: (skillId: string) => void;
+  customizeResults?: readonly CustomizePaletteResult[];
   fileSearchScope?: FileSearchScope | null;
   onOpenFile?: (file: FileSearchMatch, hostId: string) => void;
   onOpenTextMatch?: (match: WorkspaceTextSearchMatch, hostId: string) => void;
@@ -100,8 +106,7 @@ export function CommandPalette({
   recentPageSessions,
   commandContext,
   commandHandlers,
-  skillResults,
-  onOpenSkill,
+  customizeResults,
   spaceCommands,
   onOpenChange,
   onOpenPage,
@@ -113,6 +118,7 @@ export function CommandPalette({
   onOpenSettingsSection,
 }: CommandPaletteProps) {
   const intl = useIntl();
+  const openCustomizeItem = useContext(CustomizeItemOpenerContext);
   const offeredComponents = useOfferedAppComponentIds(open && onOpenSettingsSection !== undefined);
   const isMac = isMacPlatform();
   const theme = useCommandPaletteTheme();
@@ -175,6 +181,9 @@ export function CommandPalette({
   useEffect(() => configureInteractivePageSearch(), []);
   const commandKeymapState =
     commandContext.commandKeymapState ?? createCommandKeymapState({}, isMac ? "macOS" : "windows");
+  const customizeResultsById = new Map(
+    customizeResults?.map((result) => [customizeItemKey(result.item), result] as const),
+  );
   const commands = [
     ...buildCommandPaletteCommands({ ...commandContext, commandKeymapState, isMac }, intl),
     ...(onOpenSettingsSection
@@ -195,16 +204,24 @@ export function CommandPalette({
             priority: 700,
           }))
       : []),
-    ...(skillResults ?? []).map((skill): CommandPaletteCommand => ({
-      kind: "command",
-      id: `skill:${skill.id}`,
-      title: skill.name,
-      subtitle: displaySkillDirectory(skill.directory),
-      keywords: ["skills"],
-      description: skill.description,
-      group: "Skills",
-      priority: 100,
-    })),
+    ...Array.from(
+      customizeResultsById,
+      ([id, { item, title, subtitle, description }]): CommandPaletteCommand => ({
+        kind: "command",
+        id,
+        title,
+        subtitle: subtitle ?? "",
+        description,
+        keywords:
+          item.kind === "skill"
+            ? ["skills"]
+            : item.kind === "instruction_file"
+              ? ["instructions", "CLAUDE.md", "AGENTS.md", "GEMINI.md"]
+              : ["instructions"],
+        group: item.kind === "skill" ? "Skills" : "Instructions",
+        priority: 100,
+      }),
+    ),
     ...(spaceCommands?.commands ?? []),
   ];
 
@@ -233,8 +250,9 @@ export function CommandPalette({
       return;
     }
     if (item.disabled) return;
-    if (item.id.startsWith("skill:")) {
-      onOpenSkill?.(item.id.slice("skill:".length));
+    const customizeResult = customizeResultsById.get(item.id);
+    if (customizeResult) {
+      openCustomizeItem?.(customizeResult.item, { title: customizeResult.title });
       return;
     }
     if (spaceCommands?.execute(item.id)) return;

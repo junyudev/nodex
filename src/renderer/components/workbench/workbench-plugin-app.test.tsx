@@ -57,7 +57,7 @@ test("only the current Project's enabled global app appears in the rail", async 
       onSpace={noop}
       onAutomations={noop}
       onInsights={noop}
-      onPlugins={noop}
+      onCustomize={noop}
     />
   );
   const view = renderWithQuery(rail("field"));

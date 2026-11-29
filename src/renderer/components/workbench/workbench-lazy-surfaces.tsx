@@ -15,9 +15,6 @@ export const WorkbenchLibraryResourceSurface = lazySurface(
   async () =>
     (await import("./workbench-library-resource-surface")).WorkbenchLibraryResourceSurface,
 );
-export const WorkbenchSkillPageSurface = lazySurface(
-  async () => (await import("./workbench-skill-page-surface")).WorkbenchSkillPageSurface,
-);
 export const WorkbenchPageFileSurface = lazySurface(
   async () => (await import("./workbench-page-file-surface")).WorkbenchPageFileSurface,
 );

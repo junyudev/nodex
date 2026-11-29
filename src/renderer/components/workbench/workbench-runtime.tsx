@@ -1,4 +1,5 @@
 import { createRightPanelOverlayHost } from "@/features/floating-composer/right-panel-overlay-host";
+import { CustomizeItemOpenerContext } from "./customize-item-opener-context";
 import { GitHubSettingsNavigationProvider } from "@/lib/github-settings-navigation";
 import { WorkbenchGitHubThreadSurface } from "./workbench-github-thread-tab";
 import { presentSessionTitle } from "@/lib/session-title-presentation";
@@ -94,6 +95,7 @@ import { HistoryPanel } from "./workbench-history-panel";
 import { useTerminalSessionStoreVersion } from "@/lib/terminal-session-store";
 import {
   beginWorkbenchFocus,
+  panelTabFocusTarget,
   inboxEntryFocusTarget,
   inboxFocusTarget,
   type WorkbenchFocusAttempt,
@@ -189,12 +191,31 @@ import {
 } from "@/features/automations/automations-navigation";
 import { useAttentionViewTip } from "@/features/tips/attention-view-tip";
 import { TipsNavigationProvider, type TipsNavigation } from "@/features/tips/tips-navigation";
-import type { CustomizeNavigation } from "@/features/plugins/customize-navigation";
+import type {
+  CustomizeItem,
+  CustomizeContext,
+  CustomizeNavigation,
+  CustomizeOpenOptions,
+  OpenCustomizeItem,
+} from "@/features/plugins/customize-navigation";
+import {
+  activeCustomizeItem,
+  customizeSurfaceRequest,
+  isCustomizeItemSurface,
+} from "@/lib/workbench-customize-surface";
+import {
+  CustomizeHome,
+  prefetchCustomize,
+  WorkbenchCustomizeItemSurface,
+} from "./workbench-customize-item-surface";
+import { ApplicationSurface } from "@/bootstrap/application-surface";
 import {
   buildInstructionsPath,
   buildPluginDirectoryPath,
   buildPluginSettingsPath,
-  buildSkillPath,
+  resolveCustomizeAddress,
+  resolveCustomizeHomePage,
+  buildSkillsPath,
   PLUGINS_SETTINGS_PATH,
 } from "@/features/plugins/plugins-routes";
 import type { AutomationChatOption } from "@/features/automations/automation-fields";
@@ -243,6 +264,9 @@ import {
   applyForkBrowserTransferToWorkbenchScene,
   collectWorkbenchScenePresentedPageIds,
   INBOX_SCENE_OWNER,
+  CUSTOMIZE_SCENE_OWNER,
+  activateWorkbenchSceneSurface,
+  maximizeWorkbenchSceneLeaf,
   LIBRARY_SCENE_OWNER,
   makeWorkbenchSceneKey,
   makeWorkbenchBrowserConversationId,
@@ -337,7 +361,7 @@ import { SpaceHome } from "./space-home";
 import { TerminalPanel } from "./workbench-terminal-panel";
 import { buildWorkbenchScenePanels, listWorkbenchSceneTabSurfaces } from "./workbench-scene-panels";
 import { useContentTabLocations } from "./content-tab-location";
-import { prefetchPluginsRoute, useWorkbenchRouteSurfaces } from "./use-workbench-route-surfaces";
+import { useWorkbenchRouteSurfaces } from "./use-workbench-route-surfaces";
 import {
   OpenAgentsTabContext,
   openOrFocusAgentsTab,
@@ -459,7 +483,6 @@ import {
   WorkbenchDatabaseViewSurface,
   WorkbenchLibraryResourceSurface,
   WorkbenchPageFileSurface,
-  WorkbenchSkillPageSurface,
 } from "./workbench-lazy-surfaces";
 import {
   useWorkbenchNewTabPortValue,
@@ -726,7 +749,9 @@ export function WorkbenchRuntime({
       ? sceneLocation.projectId
       : sceneLocation.kind === "session"
         ? sceneLocation.projectContextId
-        : null;
+        : sceneLocation.kind === "customize"
+          ? sceneLocation.projectId
+          : null;
   const activeSessionId =
     !activePlugin && sceneLocation.kind === "session" ? sceneLocation.sessionId : null;
   const chatSearchReveal = useWorkbenchChatSearchReveal(activeSessionId);
@@ -743,8 +768,10 @@ export function WorkbenchRuntime({
     workbenchWindow.location.kind === "settings" ? workbenchWindow.location.path : null;
   const automationsPath =
     workbenchWindow.location.kind === "automations" ? workbenchWindow.location.path : null;
-  const pluginsPath =
-    workbenchWindow.location.kind === "plugins" ? workbenchWindow.location.path : null;
+  const customizeLocation =
+    !isRemoteSpace() && sceneLocation.kind === "customize" ? sceneLocation : null;
+  const customizePath =
+    workbenchWindow.location.kind === "customize" ? (customizeLocation?.path ?? null) : null;
   const insightsPath =
     workbenchWindow.location.kind === "insights" ? workbenchWindow.location.path : null;
   const settledPath =
@@ -777,16 +804,15 @@ export function WorkbenchRuntime({
     [settingsPath, workbenchWindow],
   );
   /**
-   * Automations, Customize, Insights and Settled are path routes over the current Scene. Closing
+   * Automations, Insights and Settled are path routes over the current Scene. Closing
    * one returns to that Scene before another destination opens.
    */
   const setDestinationRoute = useCallback(
-    (kind: "automations" | "plugins" | "insights" | "settled", path: string | null) => {
+    (kind: "automations" | "insights" | "settled", path: string | null) => {
       const location = workbenchWindow.location;
       if (path === null) {
         if (
           location.kind === "automations" ||
-          location.kind === "plugins" ||
           location.kind === "insights" ||
           location.kind === "settled"
         ) {
@@ -813,10 +839,6 @@ export function WorkbenchRuntime({
   );
   const setAutomationsPath = useCallback(
     (path: string | null) => setDestinationRoute("automations", path),
-    [setDestinationRoute],
-  );
-  const setPluginsPath = useCallback(
-    (path: string | null) => setDestinationRoute("plugins", path),
     [setDestinationRoute],
   );
   const setInsightsPath = useCallback(
@@ -925,31 +947,31 @@ export function WorkbenchRuntime({
       { recordHistory: false },
     );
   }, [activeProjectScene, projectSceneKey, selectedProjectSceneId, workbenchWindow]);
-  // Space and the Library Inbox are the window's two Scenes of Library content.
-  const librarySceneOwner =
+  const singletonSceneOwner =
     sceneLocation.kind === "library"
       ? LIBRARY_SCENE_OWNER
       : sceneLocation.kind === "inbox"
         ? INBOX_SCENE_OWNER
-        : null;
-  const librarySceneKey = librarySceneOwner ? makeWorkbenchSceneKey(librarySceneOwner) : null;
-  const activeLibraryScene =
-    librarySceneOwner && librarySceneKey
-      ? (workbenchWindow.scenesByOwnerKey[librarySceneKey] ??
-        materializeInitialWorkbenchScene(librarySceneOwner))
+        : customizeLocation
+          ? CUSTOMIZE_SCENE_OWNER
+          : null;
+  const singletonSceneKey = singletonSceneOwner ? makeWorkbenchSceneKey(singletonSceneOwner) : null;
+  const activeSingletonScene =
+    singletonSceneOwner && singletonSceneKey
+      ? (workbenchWindow.scenesByOwnerKey[singletonSceneKey] ??
+        materializeInitialWorkbenchScene(singletonSceneOwner))
       : null;
   useEffect(() => {
-    if (!librarySceneOwner || !librarySceneKey || !activeLibraryScene) {
-      return;
-    }
-    if (workbenchWindow.scenesByOwnerKey[librarySceneKey]) return;
-    workbenchWindow.setScene(librarySceneOwner, activeLibraryScene, {
-      recordHistory: false,
-    });
-  }, [activeLibraryScene, librarySceneKey, librarySceneOwner, workbenchWindow]);
-  const activeOwnedScene = activeProjectScene ?? activeLibraryScene;
-  const activeOwnedSceneOwner = projectSceneOwner ?? librarySceneOwner;
-  const activeOwnedSceneKey = projectSceneKey ?? librarySceneKey;
+    if (!singletonSceneOwner || !singletonSceneKey || !activeSingletonScene) return;
+    if (workbenchWindow.scenesByOwnerKey[singletonSceneKey]) return;
+    workbenchWindow.setScene(singletonSceneOwner, activeSingletonScene, { recordHistory: false });
+  }, [activeSingletonScene, singletonSceneKey, singletonSceneOwner, workbenchWindow]);
+  const activeLibraryScene =
+    singletonSceneOwner?.kind !== "customize" ? activeSingletonScene : null;
+  const librarySceneOwner = activeLibraryScene?.owner;
+  const activeOwnedScene = activeProjectScene ?? activeSingletonScene;
+  const activeOwnedSceneOwner = projectSceneOwner ?? singletonSceneOwner;
+  const activeOwnedSceneKey = projectSceneKey ?? singletonSceneKey;
   const projectAgentDockBoundSessionId =
     activeProjectScene?.agentDock?.binding.kind === "session"
       ? activeProjectScene.agentDock.binding.sessionId
@@ -1196,14 +1218,15 @@ export function WorkbenchRuntime({
         tabOrderByPanelGroup,
       )
     : null;
-  const libraryScenePresentation = activeLibraryScene
+  const singletonScenePresentation = activeSingletonScene
     ? projectWorkbenchScenePreviews(
-        activeLibraryScene,
+        activeSingletonScene,
         previewSurfacesByPanel,
         tabOrderByPanelGroup,
       )
     : null;
-  const activeOwnedScenePresentation = projectScenePresentation ?? libraryScenePresentation;
+  const libraryScenePresentation = activeLibraryScene ? singletonScenePresentation : null;
+  const activeOwnedScenePresentation = projectScenePresentation ?? singletonScenePresentation;
   const sceneTabLocationOf = useContentTabLocations(
     [projectScenePresentation, libraryScenePresentation].flatMap((presentation) =>
       presentation ? listWorkbenchSceneTabSurfaces(presentation.scene) : [],
@@ -1986,9 +2009,7 @@ export function WorkbenchRuntime({
     threadSummaryPanelLayoutMode,
   } = useWorkbenchChromeLayout({
     activeSessionId: activeSession?.id ?? null,
-    destinationRouteOpen: Boolean(
-      activePlugin ?? automationsPath ?? pluginsPath ?? insightsPath ?? settledPath,
-    ),
+    destinationRouteOpen: Boolean(activePlugin ?? automationsPath ?? insightsPath ?? settledPath),
     bottomPanelOpen,
     bottomPanelRequestedHeight: bottomPanel?.size.heightPx ?? null,
     headerLeftWidth,
@@ -2403,17 +2424,6 @@ export function WorkbenchRuntime({
       setAutomationsPath(path);
     },
     [closePendingWorktreeRoute, setAutomationsPath, setSettingsPath],
-  );
-
-  const openPlugins = useCallback(
-    (path = buildPluginDirectoryPath()) => {
-      closePendingWorktreeRoute();
-      setSettingsPath(null);
-      setReopenStableWorktreeAfterSettingsId(null);
-      setReopenPendingWorktreeAfterSettingsClientThreadId(null);
-      setPluginsPath(path);
-    },
-    [closePendingWorktreeRoute, setPluginsPath, setSettingsPath],
   );
 
   const openInsights = useCallback(() => {
@@ -3470,23 +3480,156 @@ export function WorkbenchRuntime({
         projectName: session.projectId ? (projectNames.get(session.projectId) ?? null) : null,
       }));
   }, [intl, knownSessions, projects]);
-  const navigatePlugins = useCallback(
-    (path: string, options?: { readonly replace?: boolean }) => {
-      if (workbenchWindow.location.kind !== "plugins") {
-        openPlugins(path);
-        return;
-      }
-      workbenchWindow.navigate(
-        { ...workbenchWindow.location, path },
-        { record: options?.replace !== true },
-      );
+  const customizeSearchContext: CustomizeContext = {
+    hostId: activeSession?.thread?.executionHostId ?? "local",
+    projectId: activeSession ? activeSession.projectId : (activeProject?.id ?? activeProjectId),
+  };
+  const homeForCustomizeItem = (item: CustomizeItem): string => {
+    if (item.kind === "skill") return buildSkillsPath();
+    if (item.kind === "plugin") return buildPluginDirectoryPath();
+    return buildInstructionsPath();
+  };
+  const customizeOpenRequestRef = useRef(0);
+  const showCustomizeHome = (
+    path: string,
+    options?: {
+      readonly replace?: boolean;
+      readonly activate?: boolean;
+      readonly projectId?: string | null;
     },
-    [openPlugins, workbenchWindow],
-  );
+  ) => {
+    if (isRemoteSpace()) return null;
+    const { location } = workbenchWindow.owner.read().windowState;
+    const origin = getWorkbenchSceneReturnLocation(location);
+    const projectId =
+      options?.projectId !== undefined
+        ? options.projectId
+        : origin.kind === "customize" || origin.kind === "project"
+          ? origin.projectId
+          : origin.kind === "session"
+            ? origin.projectContextId
+            : null;
+    const destination = { kind: "customize" as const, path, projectId };
+    if (location.kind === "customize" && !options?.activate) {
+      workbenchWindow.navigate(destination, { record: options?.replace !== true });
+    } else {
+      const selectHomeTab = (stored: WorkbenchSceneSnapshot | undefined) => {
+        const scene = stored ?? materializeInitialWorkbenchScene(CUSTOMIZE_SCENE_OWNER);
+        const home = scene.primary
+          ? findWorkbenchPanelLeafForTab(scene.panels.right.layout, scene.primary.id)
+          : null;
+        const layout = scene.panels.right.layout;
+        const restored =
+          layout.maximizedLeafId === null
+            ? scene
+            : maximizeWorkbenchSceneLeaf(scene, { panelId: "right", leafId: null });
+        return home
+          ? activateWorkbenchSceneSurface(restored, "right", home.id, scene.primary?.id)
+          : restored;
+      };
+      workbenchWindow.setSceneAndNavigate(CUSTOMIZE_SCENE_OWNER, selectHomeTab, destination, {
+        record: options?.replace !== true,
+      });
+    }
+    return destination;
+  };
+  const presentCustomizeItem = async (
+    item: CustomizeItem,
+    options: CustomizeOpenOptions = {},
+    source?: {
+      readonly owner: Extract<WorkbenchSceneOwner, { kind: "session" }>;
+      readonly context: CustomizeContext;
+    },
+    homePage?: {
+      readonly path: string;
+      readonly replace?: boolean;
+      readonly projectId?: string | null;
+    },
+  ) => {
+    if (isRemoteSpace()) return false;
+    const { location } = workbenchWindow.owner.read().windowState;
+    if (source && item.kind !== "plugin") {
+      const origin = getWorkbenchSceneReturnLocation(location);
+      if (origin.kind !== "session" || origin.sessionId !== source.owner.sessionId) return false;
+      const result = await sceneNavigator.presentPanelSurface({
+        owner: source.owner,
+        request: customizeSurfaceRequest(item, options.context ?? source.context, options.title),
+        target: { panelId: "right" },
+        mode: "durable",
+        navigation: "background",
+        isCurrent: () => workbenchWindow.owner.read().windowState.location === location,
+      });
+      return result.status === "presented";
+    }
+
+    const destination =
+      homePage || location.kind !== "customize"
+        ? showCustomizeHome(homePage?.path ?? homeForCustomizeItem(item), homePage)
+        : location;
+    if (!destination) return false;
+    const state = workbenchWindow.owner.read().windowState;
+    const home = state.scenesByOwnerKey[makeWorkbenchSceneKey(CUSTOMIZE_SCENE_OWNER)]?.primary;
+    if (!home) return false;
+    const request = ++customizeOpenRequestRef.current;
+    const isCurrent = () =>
+      customizeOpenRequestRef.current === request &&
+      workbenchWindow.owner.read().windowState.location === state.location;
+    const mode = options.mode ?? "preview";
+    const focus = mode === "durable" ? beginWorkbenchFocus() : undefined;
+    const result = await sceneNavigator.presentPanelSurface({
+      owner: CUSTOMIZE_SCENE_OWNER,
+      request: customizeSurfaceRequest(
+        item,
+        options.context ?? { hostId: "local", projectId: destination.projectId },
+        options.title,
+      ),
+      target: { panelId: "right", placement: inboxPagePeek(home.id).placement },
+      mode,
+      navigation: "background",
+      isCurrent,
+    });
+    if (result.status !== "presented") return false;
+    if (focus && isCurrent()) {
+      const ownerKey = makeWorkbenchSceneKey(CUSTOMIZE_SCENE_OWNER);
+      const scene = workbenchWindow.owner.read().windowState.scenesByOwnerKey[ownerKey];
+      const placement = scene
+        ? (["right", "bottom"] as const).flatMap((panelId) => {
+            const leaf = findWorkbenchPanelLeafForTab(
+              scene.panels[panelId].layout,
+              result.surfaceId,
+            );
+            return leaf ? [{ panelId, leaf }] : [];
+          })[0]
+        : undefined;
+      if (placement) {
+        workbenchWindow.focusLanding.request(
+          panelTabFocusTarget(ownerKey, placement.panelId, placement.leaf.id, result.surfaceId),
+          focus,
+        );
+      }
+    }
+    return true;
+  };
+  const navigateCustomize: CustomizeNavigation["onNavigate"] = (path, options) => {
+    const { home, item } = resolveCustomizeAddress(path);
+    if (item)
+      void presentCustomizeItem(item, undefined, undefined, {
+        path: home,
+        replace: options?.replace,
+      });
+    else showCustomizeHome(home, options);
+  };
+  const openCustomize = (path = buildPluginDirectoryPath()) => navigateCustomize(path);
+  const openCustomizeItem: OpenCustomizeItem = (item, options) => {
+    void presentCustomizeItem(item, options, undefined, {
+      path: homeForCustomizeItem(item),
+      projectId: customizeSearchContext.projectId,
+    });
+  };
   const openSkill = async (input: OpenSkillInput): Promise<boolean> => {
     if (isRemoteSpace()) return false;
     const { location } = workbenchWindow.owner.read().windowState;
-    const isCurrent = () => workbenchWindow.owner.read().windowState.location === location;
+    const origin = getWorkbenchSceneReturnLocation(location);
     const context = {
       hostId: input.hostId ?? activeSession?.thread?.executionHostId ?? "local",
       projectId:
@@ -3497,40 +3640,80 @@ export function WorkbenchRuntime({
           : input.projectId,
     };
     const skill = await resolveLocalSkill(context, input);
-    if (!skill || !isCurrent()) return false;
-    const sceneOwner = presentedScene?.owner;
-    if (
-      input.destination === "customize" ||
-      (input.destination === "palette" && location.kind !== "session") ||
-      !sceneOwner
-    ) {
-      navigatePlugins(buildSkillPath(skill.id));
-      return true;
+    if (!skill || workbenchWindow.owner.read().windowState.location !== location) return false;
+    const item = { kind: "skill" as const, skillId: skill.id, manifestPath: skill.manifestPath };
+    if (input.destination === undefined && origin.kind === "session") {
+      return presentCustomizeItem(
+        item,
+        { title: skill.name },
+        {
+          owner: { kind: "session", sessionId: origin.sessionId },
+          context,
+        },
+      );
     }
-    const result = await sceneNavigator.presentPanelSurface({
-      owner: sceneOwner,
-      request: {
-        kind: "skill",
-        titleSnapshot: skill.name,
-        config: { ...context, skillId: skill.id, manifestPath: skill.manifestPath },
-      },
-      target: { panelId: "right" },
-      mode: "durable",
-      navigation: "background",
-      isCurrent,
+    // Inside Customize, a skill opens beside whichever list the Home shows.
+    if (location.kind === "customize")
+      return presentCustomizeItem(item, { title: skill.name, context });
+    return presentCustomizeItem(item, { title: skill.name }, undefined, {
+      path: buildSkillsPath(),
+      projectId: context.projectId,
     });
-    return result.status === "presented";
   };
   const customizeNavigation: CustomizeNavigation = {
-    path: pluginsPath,
-    projectId: activeProjectId,
+    path: customizePath,
+    projectId: customizeLocation
+      ? customizeLocation.projectId
+      : sceneLocation.kind === "session"
+        ? (activeSession?.projectId ?? null)
+        : activeProjectId,
     projects: projects.filter(({ lifecycle }) => lifecycle === "active"),
-    onNavigate: navigatePlugins,
-    onStartChat: (prompt) => void startNewChatWithPrompt({ projectId: activeProjectId, prompt }),
+    onNavigate: navigateCustomize,
+    openItem: (item, options) => void presentCustomizeItem(item, options),
+    activeItem: activeCustomizeItem(
+      customizePath ? (singletonScenePresentation?.scene ?? null) : null,
+    ),
+    onStartChat: (prompt) =>
+      void startNewChatWithPrompt({
+        projectId: customizeLocation?.projectId ?? activeProjectId,
+        prompt,
+      }),
     onOpenSettings: (target) =>
       openSettingsPath(target == null ? PLUGINS_SETTINGS_PATH : buildPluginSettingsPath(target)),
     onOpenAgentsSettings: () => openAgentSettings("codex"),
     onOpenHooksSettings: () => openSettingsPath(CODEX_HOOKS_SETTINGS_PATH),
+  };
+  const renderCustomizeItem = (
+    sceneOwner: WorkbenchSceneOwner,
+    surface: WorkbenchSurfaceDescriptor | undefined,
+  ) => {
+    if (isRemoteSpace() || !isCustomizeItemSurface(surface)) return null;
+    const context = {
+      hostId: activeSession?.thread?.executionHostId ?? "local",
+      projectId: activeSession?.projectId ?? null,
+    };
+    const navigation: CustomizeNavigation =
+      sceneOwner.kind === "session"
+        ? {
+            ...customizeNavigation,
+            projectId: context.projectId,
+            onStartChat: (prompt) =>
+              void startNewChatWithPrompt({ projectId: context.projectId, prompt }),
+            openItem: (item, options) =>
+              void presentCustomizeItem(item, options, { owner: sceneOwner, context }),
+          }
+        : customizeNavigation;
+    return (
+      <WorkbenchCustomizeItemSurface
+        surface={surface}
+        sceneOwner={sceneOwner}
+        navigation={navigation}
+        hostId={context.hostId}
+        onClose={() =>
+          void executeSceneCommand(sceneOwner, { kind: "close_tab", tabId: surface.id })
+        }
+      />
+    );
   };
   // Pages and Inboxes reach Automations through this, wherever they are shown.
   const automationsNavigation: AutomationsNavigation = {
@@ -3622,6 +3805,7 @@ export function WorkbenchRuntime({
     if (location.kind === "session") return { kind: "session", sessionId: location.sessionId };
     if (location.kind === "library") return LIBRARY_SCENE_OWNER;
     if (location.kind === "inbox") return INBOX_SCENE_OWNER;
+    if (location.kind === "customize") return CUSTOMIZE_SCENE_OWNER;
     return null;
   };
   const nodexReferenceRouter = createWorkbenchNodexReferenceRouter({
@@ -3877,7 +4061,14 @@ export function WorkbenchRuntime({
         setSearchQuery,
         taskSearchOpenTick,
         onSearchInFiles: () => openCommandPalette({ mode: "text" }),
-        onOpenPlugins: openPlugins,
+        onOpenPlugins: openCustomize,
+        renderCustomizeItem: (tabId) =>
+          activeSessionScene
+            ? renderCustomizeItem(
+                activeSessionScene.owner,
+                activeSessionScene.panelSurfacesById[tabId],
+              )
+            : null,
         onOpenPluginFile: isRemoteSpace()
           ? undefined
           : (panelId, sourceSurfaceId, binding, title) => {
@@ -4955,7 +5146,6 @@ export function WorkbenchRuntime({
   );
   const {
     automationsRouteShell,
-    pluginsRouteShell,
     insightsRouteShell,
     settledRouteShell,
     pendingWorktreeRouteShell,
@@ -4968,7 +5158,7 @@ export function WorkbenchRuntime({
         onBackToApp: closeSettings,
         onRequestProjectPickerOpen,
         onOpenThread: openSettingsThreadSessionById,
-        onOpenCustomize: openPlugins,
+        onOpenCustomize: openCustomize,
         onOpenAutomations: openAutomations,
         onStartChat: (prompt: string) =>
           void startNewChatWithPrompt({ projectId: activeProjectId, prompt }),
@@ -4999,10 +5189,6 @@ export function WorkbenchRuntime({
         onReplyAboutTask: replyAboutAutomationInPlace,
         onOpenLocalEnvironmentsSettings: openLocalEnvironmentsSettings,
       },
-    },
-    plugins: {
-      path: pluginsPath,
-      props: { navigation: customizeNavigation },
     },
     insights: { path: insightsPath },
     settled: {
@@ -5056,7 +5242,7 @@ export function WorkbenchRuntime({
       },
     },
   });
-  // Automations, Customize, Insights and Settled are page routes over the Scene; they own the
+  // Automations, Insights and Settled are page routes over the Scene; they own the
   // title row.
   const pluginAppRouteShell =
     workbenchWindow.location.kind === "plugin_app" ? (
@@ -5066,15 +5252,11 @@ export function WorkbenchRuntime({
         selected
       >
         <PluginAppBreadcrumb binding={workbenchWindow.location.binding} />
-        <PluginAppView binding={workbenchWindow.location.binding} onOpenPlugins={openPlugins} />
+        <PluginAppView binding={workbenchWindow.location.binding} onOpenPlugins={openCustomize} />
       </WorkbenchSessionScopePath>
     ) : null;
   const destinationRouteShell =
-    pluginAppRouteShell ??
-    automationsRouteShell ??
-    pluginsRouteShell ??
-    insightsRouteShell ??
-    settledRouteShell;
+    pluginAppRouteShell ?? automationsRouteShell ?? insightsRouteShell ?? settledRouteShell;
   // A full-width Scene panel covers the title row only while its Scene is showing,
   // never under a route such as Automations opened over it.
   const appShellHeaderCoveredByScene = rightPanelFullView && destinationRouteShell == null;
@@ -5095,6 +5277,7 @@ export function WorkbenchRuntime({
     (workbenchWindow.location.kind === "project" ||
       workbenchWindow.location.kind === "library" ||
       workbenchWindow.location.kind === "inbox" ||
+      workbenchWindow.location.kind === "customize" ||
       (workbenchWindow.location.kind === "session" &&
         (sidePanelOpen || rightPanelFullView) &&
         hasSessionConversation(activeSession)));
@@ -5124,6 +5307,7 @@ export function WorkbenchRuntime({
       openRequest={commandPaletteOpenRequest}
       projects={projects}
       activeProjectId={activeProject?.id ?? activeProjectId}
+      customizeContext={customizeSearchContext}
       openProjectFolder={() =>
         openCommandPaletteFolder({
           createProject: onCreateProject,
@@ -5380,15 +5564,8 @@ export function WorkbenchRuntime({
       });
     };
 
-    if (surface.kind === "skill")
-      return (
-        <WorkbenchSkillPageSurface
-          sceneOwner={activeProjectScene.owner}
-          surfaceId={surface.id}
-          config={surface.config}
-          onClose={closeSurface}
-        />
-      );
+    if (isCustomizeItemSurface(surface))
+      return renderCustomizeItem(activeProjectScene.owner, surface);
     if (surface.kind === "github_thread") {
       const dock = activeProjectScene.agentDock;
       return (
@@ -5422,7 +5599,7 @@ export function WorkbenchRuntime({
             onOpenSession={sessionCommands.openProjectSessionById}
             onOpenAgents={showAgentsTab}
             onOpenInstructions={
-              isRemoteSpace() ? undefined : () => openPlugins(buildInstructionsPath())
+              isRemoteSpace() ? undefined : () => openCustomize(buildInstructionsPath())
             }
             onShowPagesInChat={sessionCommands.showPagesInChat}
             onOpenAutomation={
@@ -5704,7 +5881,7 @@ export function WorkbenchRuntime({
 
     if (surface.kind === "plugin_app")
       return context.active ? (
-        <PluginAppView binding={surface.config} onOpenPlugins={openPlugins} />
+        <PluginAppView binding={surface.config} onOpenPlugins={openCustomize} />
       ) : null;
     if (surface.kind === "files") return renderOwnedSceneFileSurface(surface, context);
 
@@ -5826,7 +6003,7 @@ export function WorkbenchRuntime({
     surface: WorkbenchSurfaceDescriptor,
     context: { readonly active: boolean; readonly panelId: PanelId },
   ) => {
-    if (!activeLibraryScene || !librarySceneOwner || !librarySceneKey) {
+    if (!activeLibraryScene || !librarySceneOwner) {
       return null;
     }
     const removeSurface = () => {
@@ -5851,15 +6028,7 @@ export function WorkbenchRuntime({
       });
     };
 
-    if (surface.kind === "skill")
-      return (
-        <WorkbenchSkillPageSurface
-          sceneOwner={librarySceneOwner}
-          surfaceId={surface.id}
-          config={surface.config}
-          onClose={removeSurface}
-        />
-      );
+    if (isCustomizeItemSurface(surface)) return renderCustomizeItem(librarySceneOwner, surface);
     if (surface.kind === "page_file") return renderOwnedScenePageFileSurface(surface, context);
     if (surface.kind === "files") return renderOwnedSceneFileSurface(surface, context);
     if (surface.kind === "github_thread")
@@ -5885,7 +6054,7 @@ export function WorkbenchRuntime({
             onOpenSession={sessionCommands.openProjectSessionById}
             onOpenAgents={showAgentsTab}
             onOpenInstructions={
-              isRemoteSpace() ? undefined : () => openPlugins(buildInstructionsPath())
+              isRemoteSpace() ? undefined : () => openCustomize(buildInstructionsPath())
             }
             onOpenProject={openProjectInbox}
             onShowPagesInChat={sessionCommands.showPagesInChat}
@@ -6028,7 +6197,7 @@ export function WorkbenchRuntime({
         <WorkbenchCanvasStagePanel
           surface={surface}
           windowSessionId={windowSessionId}
-          presentationOwnerId={librarySceneKey}
+          presentationOwnerId={makeWorkbenchSceneKey(librarySceneOwner)}
           isActivePanelTab={context.active}
           onClose={removeSurface}
           onTitleChange={publishTitle}
@@ -6126,12 +6295,15 @@ export function WorkbenchRuntime({
           },
         })
       : null;
-  const libraryScenePanels =
-    libraryScenePresentation && panelController.sceneDurable
+  const singletonScenePanels =
+    singletonScenePresentation && panelController.sceneDurable
       ? buildWorkbenchScenePanels({
           openWebLink: linkRouter.openLink,
           intl,
-          scene: libraryScenePresentation.scene,
+          scene: singletonScenePresentation.scene,
+          customizeHomePage: customizeLocation
+            ? resolveCustomizeHomePage(customizeLocation.path).page
+            : undefined,
           project: null,
           projects,
           locationOf: sceneTabLocationOf,
@@ -6141,7 +6313,7 @@ export function WorkbenchRuntime({
           pageTitleStore,
           commands: panelController.sceneDurable,
           executeCommand: executeSceneCommand,
-          previewSurfaceIds: libraryScenePresentation.previewSurfaceIds,
+          previewSurfaceIds: singletonScenePresentation.previewSurfaceIds,
           isMac: isMacPlatform,
           commandKeymapState,
           availableActions: [],
@@ -6149,44 +6321,57 @@ export function WorkbenchRuntime({
           rightPanelHeaderAfterList,
           rightPanelHeaderStartInsetWidth,
           bottomPanelGlobalHeaderInsetWidth,
-          renderSurface: renderLibrarySceneSurface,
-          renderNewTab: (panelId, leafId) => (
-            <PagesTabPicker
-              onOpenAgents={
-                libraryScenePresentation.scene.owner.kind === "inbox" && panelId === "right"
-                  ? showAgentsTab
-                  : undefined
-              }
-              onOpenTarget={(target, titleSnapshot, reveal) => {
-                void presentLibraryTarget(target, {
-                  owner: libraryScenePresentation.scene.owner,
-                  titleSnapshot,
-                  reveal,
-                  targetPanelId: panelId,
-                  targetLeafId: leafId,
-                });
-              }}
-            />
-          ),
-          renderEmptyLeaf: (panelId, leafId) => (
-            <SpaceHome
-              onOpenTarget={(target, titleSnapshot, reveal) => {
-                void presentLibraryTarget(target, {
-                  owner: libraryScenePresentation.scene.owner,
-                  titleSnapshot,
-                  reveal,
-                  targetPanelId: panelId,
-                  targetLeafId: leafId,
-                });
-              }}
-            />
-          ),
+          renderSurface: (surface, context) => {
+            if (!customizeLocation) return renderLibrarySceneSurface(surface, context);
+            if (surface.kind !== "customize")
+              return renderCustomizeItem(CUSTOMIZE_SCENE_OWNER, surface);
+            return (
+              <ApplicationSurface>
+                <CustomizeHome path={customizeLocation.path} navigation={customizeNavigation} />
+              </ApplicationSurface>
+            );
+          },
+          renderNewTab: customizeLocation
+            ? undefined
+            : (panelId, leafId) => (
+                <PagesTabPicker
+                  onOpenAgents={
+                    singletonScenePresentation.scene.owner.kind === "inbox" && panelId === "right"
+                      ? showAgentsTab
+                      : undefined
+                  }
+                  onOpenTarget={(target, titleSnapshot, reveal) => {
+                    void presentLibraryTarget(target, {
+                      owner: singletonScenePresentation.scene.owner,
+                      titleSnapshot,
+                      reveal,
+                      targetPanelId: panelId,
+                      targetLeafId: leafId,
+                    });
+                  }}
+                />
+              ),
+          renderEmptyLeaf: customizeLocation
+            ? undefined
+            : (panelId, leafId) => (
+                <SpaceHome
+                  onOpenTarget={(target, titleSnapshot, reveal) => {
+                    void presentLibraryTarget(target, {
+                      owner: singletonScenePresentation.scene.owner,
+                      titleSnapshot,
+                      reveal,
+                      targetPanelId: panelId,
+                      targetLeafId: leafId,
+                    });
+                  }}
+                />
+              ),
           onFocusGroup: (panelId, leafId) => {
             panelCommands.rememberFocusedPanelGroup(panelId, leafId);
           },
           onPinPreview: (panelId, leafId, surfaceId) => {
             sceneNavigator.pinPreview({
-              owner: libraryScenePresentation.scene.owner,
+              owner: singletonScenePresentation.scene.owner,
               panelId,
               leafId,
               surfaceId,
@@ -6409,26 +6594,30 @@ export function WorkbenchRuntime({
         }}
       />
     ) : null;
-  const librarySceneRoute =
-    librarySceneKey && activeLibraryScene && libraryScenePresentation ? (
+  const singletonSceneRoute =
+    singletonSceneKey && activeSingletonScene && singletonScenePresentation ? (
       <WorkbenchSessionScopePath
         thread={APP_SHELL_ROUTE_THREAD_SCOPE_DESCRIPTOR}
         route={{
-          routeKey: `/${librarySceneKey}`,
-          kind: libraryScenePresentation.scene.owner.kind === "inbox" ? "inbox" : "library",
+          routeKey: `/${singletonSceneKey}`,
+          kind: customizeLocation
+            ? "customize"
+            : singletonSceneOwner?.kind === "inbox"
+              ? "inbox"
+              : "library",
         }}
         selected
       >
-        {libraryScenePresentation.scene.owner.kind === "library" ? (
-          <LibrarySceneBreadcrumb scene={libraryScenePresentation.scene} />
+        {singletonScenePresentation.scene.owner.kind === "library" ? (
+          <LibrarySceneBreadcrumb scene={singletonScenePresentation.scene} />
         ) : null}
         <WorkbenchSceneFrame
-          ownerKey={librarySceneKey}
+          ownerKey={singletonSceneKey}
           primary={null}
-          primaryTestId={`${librarySceneKey}-primary-surface`}
+          primaryTestId={`${singletonSceneKey}-primary-surface`}
           primaryHidden
-          rightPanelTestId={`${librarySceneKey}-right-panel`}
-          bottomPanelTestId={`${librarySceneKey}-bottom-panel`}
+          rightPanelTestId={`${singletonSceneKey}-right-panel`}
+          bottomPanelTestId={`${singletonSceneKey}-bottom-panel`}
           layout={{
             appShellMainContentLayout: "default",
             rightPanelTargetWidth,
@@ -6437,12 +6626,12 @@ export function WorkbenchRuntime({
               ...rightPanelMotion,
               open: sidePanelOpen,
               fullWidth: rightPanelFullWidth,
-              content: libraryScenePanels?.right ?? null,
+              content: singletonScenePanels?.right ?? null,
             },
             bottomPanel: {
               ...bottomPanelMotion,
               open: bottomPanelOpen,
-              content: libraryScenePanels?.bottom ?? null,
+              content: singletonScenePanels?.bottom ?? null,
             },
           }}
           chrome={{
@@ -6970,8 +7159,10 @@ export function WorkbenchRuntime({
                           onSpace={workbenchWindow.selectLibrary}
                           onAutomations={() => openAutomations()}
                           onInsights={openInsights}
-                          onPlugins={() => openPlugins(buildInstructionsPath())}
-                          onPluginsIntent={() => prefetchPluginsRoute(queryClient, activeProjectId)}
+                          onCustomize={() =>
+                            showCustomizeHome(buildInstructionsPath(), { activate: true })
+                          }
+                          onCustomizeIntent={() => prefetchCustomize(queryClient, activeProjectId)}
                           footer={
                             <WorkbenchRailFoot
                               onOpenSettings={openSettings}
@@ -7061,17 +7252,6 @@ export function WorkbenchRuntime({
                               </WorkbenchSessionScopePath>
                             ),
                         }}
-                        plugins={{
-                          content: () => (
-                            <WorkbenchSessionScopePath
-                              thread={APP_SHELL_ROUTE_THREAD_SCOPE_DESCRIPTOR}
-                              route={{ routeKey: pluginsPath!, kind: "plugins" }}
-                              selected
-                            >
-                              {pluginsRouteShell}
-                            </WorkbenchSessionScopePath>
-                          ),
-                        }}
                         insights={{
                           content: () => (
                             <WorkbenchSessionScopePath
@@ -7097,7 +7277,7 @@ export function WorkbenchRuntime({
                         session={{
                           content: () =>
                             projectSceneRoute ??
-                            librarySceneRoute ??
+                            singletonSceneRoute ??
                             activeSessionRoute ?? (
                               <WorkbenchEmptyRoute
                                 activeProjectId={activeProjectId}
@@ -7165,7 +7345,11 @@ export function WorkbenchRuntime({
                   <GitHubSettingsNavigationProvider
                     openGitHubSettings={() => openSettingsAt("github")}
                   >
-                    <LinkOpeningProvider router={linkRouter}>{workbench}</LinkOpeningProvider>
+                    <LinkOpeningProvider router={linkRouter}>
+                      <CustomizeItemOpenerContext value={openCustomizeItem}>
+                        {workbench}
+                      </CustomizeItemOpenerContext>
+                    </LinkOpeningProvider>
                   </GitHubSettingsNavigationProvider>
                 </DictationRecordingNavigationContext>
               </OpenAgentsTabContext>

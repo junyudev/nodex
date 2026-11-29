@@ -66,8 +66,8 @@ Page and chat rows have a trailing **Archived** label.
 Actions contains the full command catalog, including when the query is empty.
 All uses the same catalog for non-empty queries.
 
-- Commands are grouped as Suggested, Chat, Navigation, Panels, Project, Configure, Settings, Skills, and App.
-- Search installed local skills under Skills: by name in All, and by name or description in Actions. Open a result beside an active chat or in Customize from elsewhere. Force reload skills remains available for the current conversation's skill catalog.
+- Commands are grouped as Suggested, Chat, Navigation, Panels, Project, Configure, Settings, Skills, Instructions, and App.
+- Search local skills under Skills, and instruction cards and files under Instructions. All matches their names and keywords. Actions also matches descriptions. Choosing a result shows its list in Customize and opens the item beside it as a preview. Force reload skills remains available for the current conversation's skill catalog.
 - Disabled commands remain visible with their reason, but keyboard selection skips them and they cannot be executed.
 - Commands use customized command-keymap shortcut labels where a matching command id exists.
 - Command rows omit explanatory subtitles unless needed to explain an unavailable action.

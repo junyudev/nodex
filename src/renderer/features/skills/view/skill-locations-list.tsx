@@ -21,6 +21,11 @@ import {
 } from "../skill-presentation";
 import { SkillActionsMenu } from "./skill-actions-menu";
 import { SkillAgentMarks, SkillReaderMarks } from "./skill-agent-marks";
+import {
+  handlePreviewListKeyDown,
+  PREVIEW_ROW_ATTRIBUTE,
+  PREVIEW_ROW_SELECTED_CLASS,
+} from "@/lib/list-preview-keys";
 
 export interface SkillLocationsListProps {
   readonly context: SkillInventoryContext;
@@ -28,6 +33,8 @@ export interface SkillLocationsListProps {
   readonly search: string;
   /** The row the search field's arrow keys rest on. */
   readonly highlightedSkillId?: string | null;
+  /** The skill open beside the list. */
+  readonly selectedSkillId?: string | null;
   readonly onOpenSkill: (skillId: string, options?: { readonly created?: boolean }) => void;
   readonly onTry?: (skill: SkillInventoryEntry) => void;
 }
@@ -114,6 +121,7 @@ function SkillRow({
   location,
   destinations,
   highlighted,
+  selected,
   onOpenSkill,
   onTry,
 }: {
@@ -122,6 +130,7 @@ function SkillRow({
   readonly location: SkillLocation;
   readonly destinations: readonly SkillLocation[];
   readonly highlighted: boolean;
+  readonly selected: boolean;
   readonly onOpenSkill: SkillLocationsListProps["onOpenSkill"];
   readonly onTry?: (skill: SkillInventoryEntry) => void;
 }) {
@@ -134,10 +143,13 @@ function SkillRow({
       className={cn(
         "group relative flex h-9 items-center gap-3 rounded-(--radius-token-row) px-(--padding-row-x) hover:bg-token-foreground/5",
         (highlighted || menuOpen) && "bg-token-foreground/5",
+        selected && PREVIEW_ROW_SELECTED_CLASS,
       )}
     >
       <button
         type="button"
+        aria-current={selected ? "true" : undefined}
+        {...{ [PREVIEW_ROW_ATTRIBUTE]: "" }}
         className="flex h-full min-w-0 flex-1 cursor-interaction items-baseline gap-3 text-start outline-hidden before:absolute before:inset-0 before:rounded-(--radius-token-row) focus-visible:before:ring-1 focus-visible:before:ring-token-focus-border focus-visible:before:ring-inset"
         onClick={() => onOpenSkill(skill.id)}
       >
@@ -185,6 +197,7 @@ export function SkillLocationsList({
   snapshot,
   search,
   highlightedSkillId = null,
+  selectedSkillId = null,
   onOpenSkill,
   onTry,
 }: SkillLocationsListProps) {
@@ -197,7 +210,7 @@ export function SkillLocationsList({
     if (skillId) onOpenSkill(skillId, { created: true });
   };
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-5" onKeyDown={handlePreviewListKeyDown}>
       {groups.map(({ location, skills }) => (
         <section key={location.id} aria-label={displaySkillDirectory(location.directory)}>
           <LocationHeader
@@ -213,6 +226,7 @@ export function SkillLocationsList({
               location={location}
               destinations={destinations}
               highlighted={highlightedSkillId === skill.id}
+              selected={selectedSkillId === skill.id}
               onOpenSkill={onOpenSkill}
               onTry={onTry}
             />

@@ -52,9 +52,9 @@ export interface WorkbenchAppRailProps {
   onSpace: () => void;
   onAutomations: () => void;
   onInsights: () => void;
-  onPlugins: () => void;
-  /** The pointer or focus reached Plugins, which may now load ahead of the click. */
-  onPluginsIntent?: () => void;
+  onCustomize: () => void;
+  /** The pointer or focus reached Customize, which may now load ahead of the click. */
+  onCustomizeIntent?: () => void;
   /** App-wide controls pinned to the foot of the rail. */
   footer?: ReactNode;
 }
@@ -79,8 +79,8 @@ export function WorkbenchAppRail({
   onSpace,
   onAutomations,
   onInsights,
-  onPlugins,
-  onPluginsIntent,
+  onCustomize,
+  onCustomizeIntent,
   footer,
   contentOnly = false,
 }: WorkbenchAppRailProps) {
@@ -128,16 +128,16 @@ export function WorkbenchAppRail({
       onSelect: onInsights,
     },
     {
-      id: "plugins",
+      id: "customize",
       label: intl.formatMessage({
         id: "workbench.workbenchAppRail.customize",
         defaultMessage: "Customize",
       }),
-      peekArea: "plugins",
+      peekArea: "customize",
       group: "places",
       icon: (active) => <PluginsIcon filled={active} className="size-5" />,
-      onSelect: onPlugins,
-      onIntent: onPluginsIntent,
+      onSelect: onCustomize,
+      onIntent: onCustomizeIntent,
     },
   ];
 
@@ -146,7 +146,7 @@ export function WorkbenchAppRail({
   const visible = destinations.filter(
     (entry) =>
       !contentOnly ||
-      (entry.id !== "automations" && entry.id !== "plugins" && entry.id !== "insights"),
+      (entry.id !== "automations" && entry.id !== "customize" && entry.id !== "insights"),
   );
   const groups = (["places", "tools"] as const)
     .map((group) => visible.filter((entry) => entry.group === group))
