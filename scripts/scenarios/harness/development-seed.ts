@@ -8,6 +8,7 @@ import { CoreClientSeedAdapter, profileHasWork } from "../adapters/core-client-s
 import type { ScenarioManifest } from "../contracts";
 import { waitForCoreRuntimeRemoval } from "../profile/isolated-profile";
 import { materializeScenario } from "../seed/scenario-seed";
+import { getScenario } from "../registry";
 import { materializeSeededSourceFolder } from "../seed/source-folder";
 import { showProjectAsBoard } from "../seed/project-views";
 import { AUTOMATIONS_RUN_HISTORY_SCENARIO_ID } from "../scenarios/automations-run-history";
@@ -41,6 +42,10 @@ export const materializeDevelopmentSeed = async (input: {
       new CoreClientSeedAdapter(runtime),
       workspace,
     );
+    await getScenario(input.scenarioId).materializeProfile?.({
+      nodexHome: input.nodexHome,
+      workspace,
+    });
   } catch (error) {
     operationError = error;
   }

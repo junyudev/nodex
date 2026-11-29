@@ -23,6 +23,7 @@ import { CoreModuleResponseError } from "../core-client/core-client";
 import { CoreApplicationAgent } from "../core-runtime/CoreApplicationAgent";
 import { CoreAuthority } from "../core-runtime/CoreAuthority";
 import { CoreRuntimeError } from "../core-runtime/CoreRuntimeError";
+import { make as makeFullAccess } from "./AppToolFullAccess";
 import { make as makeAppToolOperation } from "./AppToolOperation";
 import { ProjectWorkspace } from "../project-application/ProjectWorkspace";
 import type { AppToolInvocation } from "./AppToolInvocationInbox";
@@ -66,6 +67,7 @@ export const makeWithCapture = (capture: AppToolAuthorityCapture) =>
     const workspace = yield* ProjectWorkspace;
     const identity = yield* CoreAuthority;
     const runtime = yield* Effect.serviceOption(AgentRuntimeApplication);
+    const hasFullAccess = yield* makeFullAccess;
     const settings = yield* Effect.serviceOption(ApplicationSettings);
     const runtimeTarget = (sessionId: string, threadId?: string) =>
       Effect.gen(function* () {
@@ -301,21 +303,13 @@ export const makeWithCapture = (capture: AppToolAuthorityCapture) =>
       const request = parsed.data;
       if (
         (request.operation === "create" || request.operation === "update") &&
-        request.trigger.kind === "script"
-      ) {
-        const sessionId = authority.runtime?.sessionId;
-        const inspected =
-          sessionId && Option.isSome(runtime)
-            ? yield* runtime.value
-                .inspect({ sessionId })
-                .pipe(Effect.catch(() => Effect.succeed(null)))
-            : null;
-        if (inspected?.thread.runtimeMode !== "full-access")
-          return toolFailure(
-            "full_access_required",
-            "Scripts run unattended on the Host. Use Full access or propose the script for the Owner to apply.",
-          );
-      }
+        request.trigger.kind === "script" &&
+        !(yield* hasFullAccess(authority))
+      )
+        return toolFailure(
+          "full_access_required",
+          "Scripts run unattended on the Host. Use Full access or propose the script for the Owner to apply.",
+        );
 
       if (!input.caller.isActive()) return toolFailure("call_withdrawn");
       const operation = yield* admitOperation(

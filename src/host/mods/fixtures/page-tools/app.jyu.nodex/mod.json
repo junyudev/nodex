@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "displayName": "Page Tools",
+  "icon": "./icon.svg",
+  "views": [
+    {
+      "id": "outline",
+      "title": "Page outline",
+      "server": "page-tools",
+      "tool": "page_outline",
+      "in": ["rail", "page", { "files": [".outline"] }]
+    }
+  ],
+  "commands": [
+    {
+      "id": "count-words",
+      "title": "Count words",
+      "server": "page-tools",
+      "tool": "count_words",
+      "context": ["page"]
+    }
+  ],
+  "themes": [
+    {
+      "id": "fern",
+      "title": "Fern",
+      "accent": { "light": "#34654b", "dark": "#7dc79a" }
+    }
+  ]
+}

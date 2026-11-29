@@ -1,5 +1,6 @@
 import { sessionControlSchemas } from "../../shared/nodex-app-tools/session-control-schemas";
 import { appToolCatalog } from "../../shared/nodex-app-tools/catalog";
+import { modsTool } from "../../shared/nodex-app-tools/mod-schema";
 import { isContentTool } from "../../shared/nodex-app-tools/content-catalog";
 import { sidebarSchemas } from "../../shared/nodex-app-tools/sidebar-schemas";
 import { sessionSchemas } from "../../shared/nodex-app-tools/session-schemas";
@@ -27,6 +28,7 @@ const commonNames = new Set([
   "start_work",
   "automations_update",
   "read_session_terminal",
+  modsTool.name,
 ]);
 
 export const nativeAppToolCatalog = appToolCatalog.filter(

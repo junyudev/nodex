@@ -947,6 +947,74 @@ function resolveSessionQueue(intl: MessageIntl, call: CodexDynamicToolCallView):
   }
 }
 
+/** The Mod a call names: the folder it loads, or the name in its `name@nodex-mods` ID. */
+function modTarget(args: UnknownRecord | null): NodexToolActivityPart[] {
+  const folder = stringValue(args, "folder");
+  const id = stringValue(args, "id");
+  const name = folder
+    ? folder
+        .replace(/[\\/]+$/u, "")
+        .split(/[\\/]/u)
+        .at(-1)
+    : id?.split("@")[0];
+  return name ? [text(quoted(name))] : [];
+}
+
+function resolveMods(intl: MessageIntl, call: CodexDynamicToolCallView): NodexToolActivity {
+  const args = asRecord(call.arguments);
+  const target = modTarget(args);
+  switch (stringValue(args, "operation")) {
+    case "guide":
+      return activity(intl, call, "plugin", {
+        id: "conversation.nodexToolActivity.readModGuide",
+        defaultMessage:
+          "{phase, select, active {Reading the Mods guide} failed {Couldn't read the Mods guide} other {Read the Mods guide}}",
+      });
+    case "develop":
+      return activity(
+        intl,
+        call,
+        "plugin",
+        {
+          id: "conversation.nodexToolActivity.developMod",
+          defaultMessage:
+            "{phase, select, active {Loading Mod} failed {Couldn't load Mod} other {Loaded Mod}}",
+        },
+        target,
+      );
+    case "diagnostics":
+      return activity(
+        intl,
+        call,
+        "plugin",
+        {
+          id: "conversation.nodexToolActivity.checkMod",
+          defaultMessage:
+            "{phase, select, active {Checking Mod} failed {Couldn't check Mod} other {Checked Mod}}",
+        },
+        target,
+      );
+    case "remove":
+      return activity(
+        intl,
+        call,
+        "plugin",
+        {
+          id: "conversation.nodexToolActivity.removeMod",
+          defaultMessage:
+            "{phase, select, active {Removing Mod} failed {Couldn't remove Mod} other {Removed Mod}}",
+        },
+        target,
+      );
+    default:
+      return activity(intl, call, "plugin", {
+        id: "conversation.nodexToolActivity.listMods",
+        defaultMessage:
+          "{phase, select, active {Listing Mods} failed {Couldn't list Mods} other {Listed Mods}}",
+      });
+  }
+}
+
 function resolveAutomation(intl: MessageIntl, call: CodexDynamicToolCallView): NodexToolActivity {
   const args = asRecord(call.arguments);
   const name = stringValue(args, "name");
@@ -1865,6 +1933,7 @@ const NODEX_TOOL_ACTIVITY = {
     );
   },
   automations_update: resolveAutomation,
+  mods: resolveMods,
   load_workspace_dependencies: fixed("account", {
     id: "conversation.nodexToolActivity.loadWorkspaceDependencies",
     defaultMessage:
