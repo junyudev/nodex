@@ -355,6 +355,17 @@ export function updateSessionTab(
     updatedAt,
   };
   switch (tab.kind) {
+    case "instruction":
+    case "instruction_file":
+    case "agent_instructions":
+    case "plugin":
+      return input.config === undefined
+        ? { ...tab, ...common }
+        : ({
+            ...tab,
+            ...common,
+            config: parseWorkbenchProjectionTabConfig(tab.kind, input.config),
+          } as WorkbenchTabProjection);
     case "plugin_app":
     case "github_thread":
       return { ...tab, ...common };

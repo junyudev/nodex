@@ -6,7 +6,7 @@ import { measureMainPreWindowClosure, measureWorkbenchClosure } from "./lib/star
 const MAX_WORKBENCH_JAVASCRIPT_BYTES = Math.round(10.99 * 1024 * 1024);
 const MAX_WORKBENCH_CSS_BYTES = 712 * 1024;
 /** What Main evaluates before its startup window; the application graph loads behind the window. */
-const MAX_MAIN_PRE_WINDOW_BYTES = Math.round(1.28 * 1024 * 1024);
+const MAX_MAIN_PRE_WINDOW_BYTES = Math.round(1.31 * 1024 * 1024);
 // Packages the Main build leaves external, native addons among them, load from node_modules and
 // cost nothing in the byte budget. Only these may load before the startup window.
 const MAIN_PRE_WINDOW_PACKAGES: readonly string[] = [

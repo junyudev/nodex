@@ -28,7 +28,7 @@ test("team navigation hides Automations and does not acquire personal Automation
         onSpace={vi.fn()}
         onAutomations={vi.fn()}
         onInsights={vi.fn()}
-        onPlugins={vi.fn()}
+        onCustomize={vi.fn()}
       />
     );
   }

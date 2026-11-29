@@ -1,3 +1,4 @@
+import { INSTRUCTIONS_ROOT_PATH, PLUGINS_ROOT_PATH, SKILLS_ROOT_PATH } from "../customize-routes";
 import { z } from "zod";
 import { acpRegistryAgent } from "../agents/acp-registry";
 import { repairLegacyAcpInstanceId } from "../agents/legacy-identity";
@@ -8,7 +9,6 @@ import type {
   WorkbenchLayoutSnapshotV6,
   WorkbenchLayoutSnapshotV7,
   WorkbenchLayoutSnapshotV8,
-  WorkbenchLayoutSnapshotV10,
   WorkbenchHomeLocation,
   WorkbenchHomeLocationV8,
   WorkbenchStableLocation,
@@ -744,6 +744,11 @@ const WorkbenchSceneLocationSchema = z.discriminatedUnion("kind", [
   ...WorkbenchSceneLocationV5Schema.options,
   z.object({ kind: z.literal("library") }).strict(),
   z.object({ kind: z.literal("inbox") }).strict(),
+  z.strictObject({
+    kind: z.literal("customize"),
+    path: z.string().min(1),
+    projectId: z.string().min(1).max(512).nullable(),
+  }),
 ]) satisfies z.ZodType<WorkbenchSceneLocation>;
 
 const WorkbenchStableLocationSchema = z.discriminatedUnion("kind", [
@@ -757,13 +762,6 @@ const WorkbenchStableLocationSchema = z.discriminatedUnion("kind", [
   z
     .object({
       kind: z.literal("automations"),
-      path: z.string().min(1),
-      returnTo: WorkbenchSceneLocationSchema,
-    })
-    .strict(),
-  z
-    .object({
-      kind: z.literal("plugins"),
       path: z.string().min(1),
       returnTo: WorkbenchSceneLocationSchema,
     })
@@ -807,7 +805,7 @@ function migrateAcpSettingsPath(path: string): string {
   }
 }
 
-const PersistedWorkbenchLocationV9Schema = z.discriminatedUnion("kind", [
+const PersistedWorkbenchLocationSchemaCurrent = z.discriminatedUnion("kind", [
   ...WorkbenchStableLocationSchema.options,
   z
     .object({
@@ -1068,7 +1066,7 @@ function migrateStableLocationV8ToV9(location: WorkbenchStableLocationV8): Workb
 
 function migrateLocationV8ToV9(
   location: WorkbenchLayoutSnapshotV8["location"],
-): WorkbenchLayoutSnapshotV10["location"] {
+): WorkbenchLayoutSnapshot["location"] {
   if (location.kind === "settings") {
     return { ...location, returnTo: migrateStableLocationV8ToV9(location.returnTo) };
   }
@@ -1114,12 +1112,72 @@ const migrateWorkbenchLayoutSnapshotToV10 = (value: unknown): unknown => {
   };
 };
 
-export const WorkbenchLayoutSnapshotV10Schema = z.preprocess(
-  migrateWorkbenchLayoutSnapshotToV10,
+function asLocationRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+/**
+ * The list a v10 Customize path showed or came from. Its item and browse state are dropped, so
+ * Main's startup code needs no Customize route parser.
+ */
+function legacyCustomizeHomePath(path: string): string {
+  const section = `/${path.split(/[?#]/u)[0]?.split("/")[1] ?? ""}`;
+  return section === SKILLS_ROOT_PATH || section === INSTRUCTIONS_ROOT_PATH
+    ? section
+    : PLUGINS_ROOT_PATH;
+}
+
+function migrateCustomizeLocation(value: unknown): unknown {
+  const location = asLocationRecord(value);
+  if (!location) return value;
+  if (location.kind === "plugins" && typeof location.path === "string") {
+    const origin = asLocationRecord(location.returnTo);
+    const projectId =
+      origin?.kind === "project"
+        ? origin.projectId
+        : origin?.kind === "session"
+          ? origin.projectContextId
+          : null;
+    return {
+      kind: "customize",
+      path: legacyCustomizeHomePath(location.path),
+      projectId: typeof projectId === "string" && projectId ? projectId : null,
+    };
+  }
+  if ("returnTo" in location) {
+    return { ...location, returnTo: migrateCustomizeLocation(location.returnTo) };
+  }
+  return value;
+}
+
+const migrateWorkbenchLayoutSnapshotToV11 = (value: unknown): unknown => {
+  const record = asLocationRecord(migrateWorkbenchLayoutSnapshotToV10(value));
+  if (record?.version !== 10) return record ?? value;
+  const checkpoint = asLocationRecord(migrateCustomizeLocation(record.homeLocation));
+  const legacyCheckpoint = asLocationRecord(record.homeLocation);
+  // Customize keeps its own Scene; Home can only return to the route underneath a legacy overlay.
+  const homeLocation =
+    checkpoint?.kind === "customize"
+      ? (WorkbenchHomeLocationSchema.safeParse(legacyCheckpoint?.returnTo).data ?? {
+          kind: "empty",
+        })
+      : checkpoint;
+  return {
+    ...record,
+    version: 11,
+    location: migrateCustomizeLocation(record.location),
+    homeLocation,
+  };
+};
+
+export const WorkbenchLayoutSnapshotSchema: z.ZodType<WorkbenchLayoutSnapshot> = z.preprocess(
+  migrateWorkbenchLayoutSnapshotToV11,
   z
     .object({
-      version: z.literal(10),
-      location: PersistedWorkbenchLocationV9Schema,
+      version: z.literal(11),
+      location: PersistedWorkbenchLocationSchemaCurrent,
       homeLocation: WorkbenchHomeLocationSchema,
       databaseSearchByProject: StringRecordSchema.catch({}),
       scenesByOwnerKey: z.record(z.string().min(1), WorkbenchSceneSnapshotSchema),
@@ -1139,7 +1197,4 @@ export const WorkbenchLayoutSnapshotV10Schema = z.preprocess(
       ...layout,
       homeLocation: getWorkbenchHomeLocation(layout.location) ?? layout.homeLocation,
     })),
-) satisfies z.ZodType<WorkbenchLayoutSnapshotV10>;
-
-export const WorkbenchLayoutSnapshotSchema: z.ZodType<WorkbenchLayoutSnapshot> =
-  WorkbenchLayoutSnapshotV10Schema;
+);

@@ -1,5 +1,4 @@
 import { defineMessage, defineMessages, type IntlShape, type MessageDescriptor } from "@/lib/i18n";
-import { deliverInstruction, type InstructionSkipReason } from "@nodex/agent-runtime/instructions";
 import {
   INSTRUCTION_WORK_KINDS,
   type AgentInstruction,
@@ -8,7 +7,6 @@ import {
   type InstructionWorkKind,
 } from "../../../shared/agent-instructions-settings";
 import {
-  describeInstructionTarget,
   instructionAgentLabel,
   instructionTargetStatus,
   type InstructionTargetProblem,
@@ -100,18 +98,6 @@ const PROBLEMS: Record<InstructionTargetProblem, MessageDescriptor> = defineMess
     id: "instructions.problem.spendsCredit",
     defaultMessage: "Its model spends Nodex credits",
   },
-});
-
-const SKIPS: Record<InstructionSkipReason, MessageDescriptor> = defineMessages({
-  off: { id: "instructions.skip.off", defaultMessage: "Off" },
-  audience: { id: "instructions.skip.audience", defaultMessage: "Not sent to {agent}" },
-  "not-directing-work": {
-    id: "instructions.skip.delegated",
-    defaultMessage: "Only for Agents directing work",
-  },
-  self: { id: "instructions.skip.self", defaultMessage: "Not sent to {agent} itself" },
-  unavailable: { id: "instructions.skip.unavailable", defaultMessage: "Its target can’t run now" },
-  empty: { id: "instructions.skip.empty", defaultMessage: "Nothing written yet" },
 });
 
 export const DEFAULT_MODEL_LABEL = defineMessage({
@@ -206,24 +192,17 @@ export function instructionSummary(instruction: AgentInstruction, intl: Formatte
   });
 }
 
-/** What one Agent receives of an instruction in a chat it directs. */
-export function deliveryFor(
-  instruction: AgentInstruction,
-  providers: readonly InstructionTargetProvider[],
-  providerInstanceId: string,
-) {
-  return deliverInstruction(instruction, {
-    providerInstanceId,
-    directsWork: true,
-    describeTarget: describeInstructionTarget(providers),
-  });
-}
+const AGENT_INSTRUCTIONS_TITLE: MessageDescriptor = defineMessage({
+  id: "instructions.preview.title",
+  defaultMessage: "What {agent} receives",
+});
 
-/** Why an Agent receives nothing of an instruction, in a few words. */
-export function skipReasonLabel(
-  reason: InstructionSkipReason,
-  agent: string,
-  intl: Formatter,
-): string {
-  return intl.formatMessage(SKIPS[reason], { agent });
+/** The name of the page that shows what one Agent receives. */
+export function agentInstructionsTitle(agent: string | null, intl: Formatter): string {
+  return agent
+    ? intl.formatMessage(AGENT_INSTRUCTIONS_TITLE, { agent })
+    : intl.formatMessage({
+        id: "instructions.preview.titleAny",
+        defaultMessage: "What Agents receive",
+      });
 }

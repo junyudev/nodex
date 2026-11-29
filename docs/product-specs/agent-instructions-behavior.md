@@ -9,9 +9,9 @@ one place, **Customize → Instructions**, and change the parts that belong to t
 | ----------------- | --------------------- | ----------------------------------------------- | --------------------- |
 | Instruction files | The Agent's own home  | Instructions › Files your Agents read           | Yes, in place on disk |
 | Nodex guidance    | Nodex                 | Instructions › From Nodex › Nodex guidance      | No                    |
-| Chat context      | Nodex, per chat       | Named on the preview page; generated per chat   | No                    |
+| Chat context      | Nodex, per chat       | Named in What <Agent> receives; made per chat   | No                    |
 | Your instructions | This Profile's person | Instructions › Your instructions                | Yes                   |
-| Codex desktop app | Codex, per thread     | The preview page for Codex, as a representative | Through Codex         |
+| Codex desktop app | Codex, per thread     | What Codex receives, as a representative thread | Through Codex         |
 
 Instruction files are the files Agents read from their own homes and the Project's folders, such
 as `~/.claude/CLAUDE.md` or a repository's `AGENTS.md`; [Instruction files](instruction-files.md)
@@ -38,11 +38,14 @@ The Instructions page reads top to bottom:
   file replaces while it exists, is dimmed.
 - **From Nodex**: Nodex guidance, read only.
 
-**Add** offers a hand-off or an independent review for any Agent that can run now, or the person's
-own instruction, and opens the new instruction. The header's Agent picker shows the page as one
+Every row opens its instruction, file or preview beside the page, as Customize opens every item
+([Plugins behavior](plugins-behavior.md#customize-pages)): the next row replaces the preview until
+the person works in it, and the row of the active tab is marked. **Add** offers a hand-off or an
+independent review for any Agent that can run now, or the person's own instruction, and opens the
+new instruction beside the page as a tab that stays. The header's Agent picker shows the page as one
 Agent receives it in a chat it directs: instructions it would not receive dim and say why, files
 it does not read dim, and a line counts what it receives and links to **What <Agent> receives**.
-That preview page lists the files it reads, Nodex guidance, the person's instructions exactly as
+That page, which also opens beside the list, lists the files it reads, Nodex guidance, the person's instructions exactly as
 Nodex writes them for that Agent and, for Codex, the representative Codex app thread.
 
 Settings › Chats keeps one row, **Your instructions**, that opens this page.

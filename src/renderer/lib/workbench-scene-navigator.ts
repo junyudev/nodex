@@ -9,7 +9,7 @@ import { AERIAL_VIEW_TITLE } from "./workbench-panel-actions";
 import { NEW_CHAT_TITLE } from "../../shared/session-title";
 import { getIntl } from "@/lib/i18n";
 import type { PluginAppBinding } from "../../shared/agent-plugins/app-entrypoints";
-import type { WorkbenchSkillSurfaceConfig } from "../../shared/schemas/workbench-skill";
+import { INSTRUCTIONS_ROOT_PATH } from "../../shared/customize-routes";
 import { resolveBrowserTabTitle } from "../../shared/browser-url";
 import {
   canonicalWorkbenchFilesConfig,
@@ -37,6 +37,9 @@ import {
   type WorkbenchSceneOwner,
   type WorkbenchSceneSnapshot,
   type WorkbenchSurfaceDescriptor,
+  type WorkbenchCustomizeItemKind,
+  type WorkbenchSurfaceConfigByKind,
+  isWorkbenchCustomizeItemKind,
   type WorkbenchTerminalSurfaceConfig,
 } from "../../shared/workbench-scene";
 import type { WorkbenchSceneLocation } from "../../shared/workbench-layout";
@@ -49,6 +52,18 @@ import {
   resolveRightNeighborPanelPlacement,
   type WorkbenchSurfaceRelativePlacement,
 } from "./workbench-panel-placement";
+
+export type WorkbenchCustomizeSurface = Extract<
+  WorkbenchSurfaceDescriptor,
+  { readonly kind: WorkbenchCustomizeItemKind }
+>;
+export type WorkbenchCustomizeSurfaceRequest = {
+  [Kind in WorkbenchCustomizeItemKind]: {
+    readonly kind: Kind;
+    readonly config: WorkbenchSurfaceConfigByKind[Kind];
+    readonly titleSnapshot?: string;
+  };
+}[WorkbenchCustomizeItemKind];
 
 export type WorkbenchSurfaceOpenRequest =
   | {
@@ -67,11 +82,7 @@ export type WorkbenchSurfaceOpenRequest =
       readonly titleSnapshot?: string;
       readonly reveal?: PageSearchReveal;
     }
-  | {
-      readonly kind: "skill";
-      readonly config: WorkbenchSkillSurfaceConfig;
-      readonly titleSnapshot?: string;
-    }
+  | WorkbenchCustomizeSurfaceRequest
   | {
       readonly kind: "page_file";
       readonly config: WorkbenchPageFileSurfaceConfig;
@@ -306,6 +317,14 @@ function applyFileReveal(
   };
 }
 
+const customizeTitles = {
+  instruction: "Instruction",
+  instruction_file: "Instruction file",
+  agent_instructions: "Agent instructions",
+  plugin: "Plugin",
+  skill: "Skill",
+} satisfies Record<WorkbenchCustomizeItemKind, string>;
+
 function makeSurfaceDescriptor(
   request: WorkbenchSurfaceOpenRequest,
   identities: WorkbenchSceneNavigatorIdentityFactory,
@@ -345,12 +364,15 @@ function makeSurfaceDescriptor(
         titleSnapshot: request.titleSnapshot ?? "Page",
         config: request.config,
       };
+    case "instruction":
+    case "instruction_file":
+    case "agent_instructions":
+    case "plugin":
     case "skill":
       return {
+        ...request,
         ...common,
-        kind: request.kind,
-        titleSnapshot: request.titleSnapshot ?? "Skill",
-        config: request.config,
+        titleSnapshot: request.titleSnapshot ?? customizeTitles[request.kind],
       };
     case "page_file":
       return {
@@ -502,7 +524,8 @@ async function presentPreviewSurface(
     (entry) =>
       entry.panelId === target.panelId &&
       entry.leafId === targetLeaf &&
-      entry.surface.id !== candidate.id,
+      entry.surface.id !== candidate.id &&
+      entry.surface.id !== matchingPreview?.surface.id,
   );
   if (replacing && port.preview.prepareReplace) {
     if (!(await port.preview.prepareReplace(input.owner, replacing)))
@@ -546,16 +569,18 @@ async function presentPreviewSurface(
   let previewEntry: WorkbenchScenePreviewEntry | null = matchingPreview
     ? {
         ...matchingPreview,
-        surface: applyFileReveal(
-          {
-            ...candidate,
-            id: matchingPreview.surface.id,
-            stateKey: matchingPreview.surface.stateKey,
-            state: matchingPreview.surface.state,
-          },
-          reveal,
-          openState,
-        ),
+        surface: isWorkbenchCustomizeItemKind(candidate.kind)
+          ? matchingPreview.surface
+          : applyFileReveal(
+              {
+                ...candidate,
+                id: matchingPreview.surface.id,
+                stateKey: matchingPreview.surface.stateKey,
+                state: matchingPreview.surface.state,
+              },
+              reveal,
+              openState,
+            ),
       }
     : null;
   let durableSlot: {
@@ -655,6 +680,14 @@ function validateSceneSurfaceRequest(
       reason: "Conversation is the Session Scene primary, not a panel surface",
     };
   }
+  if (input.owner.kind === "customize") {
+    return isWorkbenchCustomizeItemKind(input.request.kind)
+      ? null
+      : { status: "unavailable", reason: "Customize only presents Customize items" };
+  }
+  if (input.request.kind === "plugin") {
+    return { status: "unavailable", reason: "Plugin details belong to Customize" };
+  }
   if (input.owner.kind === "project" && input.request.kind === "review") {
     return {
       status: "unavailable",
@@ -749,7 +782,7 @@ export function createWorkbenchSceneNavigator(
     if (
       input.mode === "preview" &&
       !(input.request.kind === "page_stage" && input.request.reveal) &&
-      input.request.kind !== "skill" &&
+      (!isWorkbenchCustomizeItemKind(input.request.kind) || input.owner.kind === "customize") &&
       input.request.kind !== "plugin_app" &&
       input.request.kind !== "agents" &&
       input.request.kind !== "github_thread"
@@ -843,5 +876,7 @@ export function sceneLocationForOwner(owner: WorkbenchSceneOwner): WorkbenchScen
       projectContextId: null,
     };
   }
+  if (owner.kind === "customize")
+    return { kind: "customize", path: INSTRUCTIONS_ROOT_PATH, projectId: null };
   return { kind: owner.kind };
 }

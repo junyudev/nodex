@@ -10,7 +10,7 @@ test("rail entries remain keyboard reachable and reflect the selected destinatio
   const onSpace = vi.fn();
   const onAutomations = vi.fn();
   const onInsights = vi.fn();
-  const onPlugins = vi.fn();
+  const onCustomize = vi.fn();
 
   function RailHarness() {
     const [destination, setDestination] = useState<WorkbenchPrimaryDestination>("home");
@@ -33,9 +33,9 @@ test("rail entries remain keyboard reachable and reflect the selected destinatio
           onAutomations();
           setDestination("automations");
         }}
-        onPlugins={() => {
-          onPlugins();
-          setDestination("plugins");
+        onCustomize={() => {
+          onCustomize();
+          setDestination("customize");
         }}
       />
     );
@@ -82,7 +82,7 @@ test("rail entries remain keyboard reachable and reflect the selected destinatio
     await userEvent.keyboard("{Enter}");
   });
   expect(document.activeElement).toBe(plugins);
-  expect(onPlugins).toHaveBeenCalledOnce();
+  expect(onCustomize).toHaveBeenCalledOnce();
   expect(current()).toEqual(["Customize"]);
   expect(plugins.querySelector("path")?.getAttribute("fill")).toBe("currentColor");
   expect(plugins.querySelector("path")?.getAttribute("stroke")).toBeNull();

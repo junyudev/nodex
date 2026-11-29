@@ -1,5 +1,5 @@
 import { useIntl } from "@/lib/i18n";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   ORCHESTRATION_INSTRUCTIONS,
   renderPersonalInstructions,
@@ -9,23 +9,17 @@ import { ChevronDownMdIcon } from "@/components/shared/icons/customize-action-ic
 import { NodexOptionPicker } from "@/components/ui/dropdown";
 import { SearchablePageLayout } from "@/components/ui/searchable-page-layout";
 import { PageEmptyState, PageSection } from "@/components/ui/section-header";
-import { ToolbarBreadcrumb } from "@/components/ui/toolbar-breadcrumb";
 import { ToolbarButton } from "@/components/ui/toolbar-button";
 import { useAgentRuntimeProviders } from "@/lib/use-agent-runtime-providers";
-import { AppShellHeaderContentRegistrar } from "@/lib/workbench-ui-scopes";
 import { cn } from "@/lib/utils";
 import { describeInstructionTarget } from "../../../../shared/agent-instruction-targets";
 import { buildCodexDesktopDeveloperInstructions } from "../../../../shared/codex-developer-instructions";
 import type { InstructionFilesContext } from "../../../../shared/instruction-files";
-import type { CustomizeNavigation } from "../../plugins/customize-navigation";
-import {
-  buildInstructionFilePath,
-  buildInstructionsPath,
-  buildInstructionsPreviewPath,
-} from "../../plugins/plugins-routes";
+import type { CustomizeItemHost } from "../../plugins/customize-navigation";
 import { instructionTargetAgents } from "../instruction-catalog";
-import { useInstructionFiles } from "../instruction-files";
+import { fileName, useInstructionFiles } from "../instruction-files";
 import { useAgentInstructions } from "../use-agent-instructions";
+import { agentInstructionsTitle } from "../instruction-presentation";
 import { readsFile } from "./instruction-file-rows";
 import { codexAgent } from "../../../../shared/agents/codex";
 
@@ -91,41 +85,24 @@ function Layer({
 export function InstructionsPreviewPage({
   context,
   agentId,
-  navigation,
+  host,
 }: {
   readonly context: InstructionFilesContext;
   readonly agentId: string | null;
-  readonly navigation: CustomizeNavigation;
+  readonly host: CustomizeItemHost;
 }) {
   const intl = useIntl();
+  const { navigation, onTitleChange } = host;
   const model = useAgentInstructions();
   const providers = useAgentRuntimeProviders().data ?? [];
   const agents = instructionTargetAgents(providers);
   const files = useInstructionFiles(context);
   const agent = agents.find(({ instanceId }) => instanceId === agentId) ?? agents[0];
-  const breadcrumb = (
-    <AppShellHeaderContentRegistrar
-      content={
-        <ToolbarBreadcrumb
-          ancestors={[
-            {
-              id: "instructions",
-              label: intl.formatMessage({
-                id: "instructions.page.title",
-                defaultMessage: "Instructions",
-              }),
-              onSelect: () => navigation.onNavigate(buildInstructionsPath()),
-            },
-          ]}
-          current={agent?.label}
-        />
-      }
-    />
-  );
+  const title = agentInstructionsTitle(agent?.label ?? null, intl);
+  useEffect(() => onTitleChange(title), [onTitleChange, title]);
   if (!agent) {
     return (
       <div className="flex h-full items-center justify-center">
-        {breadcrumb}
         <PageEmptyState
           title={intl.formatMessage({
             id: "instructions.preview.noAgents",
@@ -168,7 +145,12 @@ export function InstructionsPreviewPage({
             key={file.id}
             type="button"
             className="flex h-9 cursor-interaction items-center gap-3 rounded-(--radius-token-row) px-(--padding-row-x) text-start outline-hidden hover:bg-token-foreground/5 focus-visible:bg-token-foreground/10"
-            onClick={() => navigation.onNavigate(buildInstructionFilePath(file.id))}
+            onClick={() =>
+              navigation.openItem(
+                { kind: "instruction_file", fileId: file.id, path: file.path },
+                { title: fileName(file) },
+              )
+            }
           >
             <span className="min-w-0 truncate font-mono text-xs text-token-foreground">
               {file.displayPath}
@@ -189,13 +171,9 @@ export function InstructionsPreviewPage({
 
   return (
     <>
-      {breadcrumb}
       <SearchablePageLayout
         contentClassName="gap-8 pt-2"
-        title={intl.formatMessage(
-          { id: "instructions.preview.title", defaultMessage: "What {agent} receives" },
-          { agent: agent.label },
-        )}
+        title={title}
         subtitle={intl.formatMessage({
           id: "instructions.preview.subtitle",
           defaultMessage:
@@ -216,9 +194,13 @@ export function InstructionsPreviewPage({
                 />
               ),
             }))}
-            onValueChange={(next) =>
-              navigation.onNavigate(buildInstructionsPreviewPath(next), { replace: true })
-            }
+            onValueChange={(next) => {
+              const chosen = agents.find(({ instanceId }) => instanceId === next);
+              host.onRetarget(
+                { kind: "agent_instructions", agentId: next },
+                { title: agentInstructionsTitle(chosen?.label ?? null, intl) },
+              );
+            }}
             triggerButton={
               <ToolbarButton color="ghost">
                 {icon}

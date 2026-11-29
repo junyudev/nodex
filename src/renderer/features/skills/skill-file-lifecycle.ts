@@ -36,6 +36,6 @@ export async function flushSkillFiles(surfaceKey?: string): Promise<boolean> {
   return results.every((result) => result.status === "fulfilled" && result.value);
 }
 
-export function workbenchSkillSurfaceKey(owner: WorkbenchSceneOwner, surfaceId: string): string {
+export function workbenchFileSurfaceKey(owner: WorkbenchSceneOwner, surfaceId: string): string {
   return JSON.stringify([makeWorkbenchSceneKey(owner), surfaceId]);
 }

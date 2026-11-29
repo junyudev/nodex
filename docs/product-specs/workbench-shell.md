@@ -2,7 +2,7 @@
 
 ## Intent
 
-The Workbench has five rail destinations, including Insights: Home for chats, Projects, and Inbox; Space for Pages, Databases, and Canvases; Automations for standing Agent work and its decisions; Customize for instructions, skills and plugins. Home presents each Project as a folder in its sidebar. Expanded Projects show durable Project-owned Sessions, but a Project can have zero Sessions until the first ordinary New Chat action ensures its Core-owned default draft. Each Window Session renders an owner-scoped Scene through one shared composition: a Project Scene's protected root is the Project's own Inbox with its Views as ordinary tabs beside it, the singleton Inbox Scene's protected root is the Library Inbox with Library content as ordinary tabs beside it, a Session Scene keeps Conversation as its primary plane, and Space uses the singleton Library Scene to present trusted Library content as ordinary tabs without a protected primary. A Project Agent Dock can observe and send to one real Session without changing the selected Scene. Core-backed domain data remains shared; Scene surfaces, Dock presentation, and panel arrangement do not synchronize across windows.
+The Workbench has five rail destinations, including Insights: Home for chats, Projects, and Inbox; Space for Pages, Databases, and Canvases; Automations for standing Agent work and its decisions; Customize for instructions, skills and plugins. Home presents each Project as a folder in its sidebar. Expanded Projects show durable Project-owned Sessions, but a Project can have zero Sessions until the first ordinary New Chat action ensures its Core-owned default draft. Each Window Session renders an owner-scoped Scene through one shared composition: a Project Scene's protected root is the Project's own Inbox with its Views as ordinary tabs beside it, the singleton Inbox Scene's protected root is the Library Inbox with Library content as ordinary tabs beside it, Customize has a protected Home with its items beside it, a Session Scene keeps Conversation as its primary plane, and Space uses the singleton Library Scene to present trusted Library content as ordinary tabs without a protected primary. A Project Agent Dock can observe and send to one real Session without changing the selected Scene. Core-backed domain data remains shared; Scene surfaces, Dock presentation, and panel arrangement do not synchronize across windows.
 
 Permission modes and approval lifecycle are specified in [Agent Permissions and Approvals](./agent-permissions-behavior.md).
 Thread Summary content and row actions are specified in [Thread Summary Panel Behavior](./thread-summary-panel-behavior.md). Automations, Inbox, and Settings route behavior is specified in [Automations Behavior](./automations-behavior.md), [Inbox Behavior](./inbox-behavior.md), and [Settings Route Behavior](./settings-route-behavior.md).
@@ -156,7 +156,18 @@ Physical side is normalized away from bottom panels and non-Session Scenes, just
 as panel dimensions that do not apply are discarded. Project, Inbox, and Library
 content stacks remain fixed open and full width.
 
-Skill tabs open beside a chat and can also live in Project, Library, and Inbox Scenes.
+Customize is a desktop-only Scene with Instructions, Skills, or the plugin directory in its
+protected Home tab. Its location remembers the Home page, directory browse state, and the Project
+context from entry. Opening an item selects its tab beside Home, with a single preview per group.
+Previewing keeps keyboard focus in the list. Working in the preview or pinning it keeps the tab,
+and closing the last tab beside Home restores Home to full width. Older detail links open the
+item beside its Home page. Back and Forward move between the pages Home showed and keep the tabs
+beside it. An item opened from another item's tab reads from that item's host and Project, and
+choosing an item another tab already shows, such as another Agent in what one Agent receives,
+shows that tab instead of a second one. Page and View links followed from Customize open in Space.
+
+Instructions, instruction files, skills, and what one Agent receives open as durable tabs beside
+a chat. Project Scenes can also host those tabs. Library and Inbox Scenes support skill tabs.
 Reopening the same skill on the same host focuses its existing tab in that Scene.
 Renaming it from the skill page keeps its tab and updates the title. Restored tabs
 look up the skill in its inventory and show when the skill has moved or disappeared.

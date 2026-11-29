@@ -94,7 +94,7 @@ export function InstructionsSidebarSection({
   onOpen,
 }: {
   readonly selectedId: string | null;
-  readonly onOpen: (instructionId: string) => void;
+  readonly onOpen: (instructionId: string, title: string) => void;
 }) {
   const intl = useIntl();
   const model = useAgentInstructions();
@@ -122,7 +122,7 @@ export function InstructionsSidebarSection({
                 : targetProblem(providers, instruction.target, intl)
             }
             active={selectedId === instruction.id}
-            onOpen={() => onOpen(instruction.id)}
+            onOpen={() => onOpen(instruction.id, instructionTitle(instruction, providers, intl))}
             onEnabledChange={(enabled) =>
               void model.update(instruction.id, (current) => ({ ...current, enabled }))
             }

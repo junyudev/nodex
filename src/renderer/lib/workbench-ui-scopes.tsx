@@ -34,7 +34,7 @@ export interface RouteScopeDescriptor {
   readonly kind:
     | "thread"
     | "automations"
-    | "plugins"
+    | "customize"
     | "plugin-app"
     | "insights"
     | "settled"

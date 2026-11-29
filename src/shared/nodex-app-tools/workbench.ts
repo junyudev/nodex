@@ -1,3 +1,11 @@
+import { getWorkbenchSurfaceReuseKey } from "../workbench-scene";
+import {
+  WorkbenchCustomizeSurfaceConfigSchema,
+  WorkbenchInstructionSurfaceConfigSchema,
+  WorkbenchInstructionFileSurfaceConfigSchema,
+  WorkbenchAgentInstructionsSurfaceConfigSchema,
+  WorkbenchPluginSurfaceConfigSchema,
+} from "../schemas/workbench-customize";
 import { gitHubThreadKey, gitHubThreadSurfaceConfigSchema } from "../github-thread";
 import { WorkbenchAgentsSurfaceConfigSchema } from "../schemas/workbench-agents";
 import { pluginAppBindingKey } from "../agent-plugins/app-entrypoints";
@@ -101,6 +109,31 @@ export const WorkbenchSurfaceReferenceSchema = z.discriminatedUnion("kind", [
       fileId: identity,
       logicalPath: z.string().min(1).max(4_096).nullable(),
     }),
+  }),
+  z.strictObject({
+    ...referenceBase,
+    kind: z.literal("customize"),
+    config: WorkbenchCustomizeSurfaceConfigSchema,
+  }),
+  z.strictObject({
+    ...referenceBase,
+    kind: z.literal("instruction"),
+    config: WorkbenchInstructionSurfaceConfigSchema,
+  }),
+  z.strictObject({
+    ...referenceBase,
+    kind: z.literal("instruction_file"),
+    config: WorkbenchInstructionFileSurfaceConfigSchema,
+  }),
+  z.strictObject({
+    ...referenceBase,
+    kind: z.literal("agent_instructions"),
+    config: WorkbenchAgentInstructionsSurfaceConfigSchema,
+  }),
+  z.strictObject({
+    ...referenceBase,
+    kind: z.literal("plugin"),
+    config: WorkbenchPluginSurfaceConfigSchema,
   }),
   z.strictObject({
     ...referenceBase,
@@ -477,6 +510,15 @@ function observedTargetKey(surface: WorkbenchSurfaceReference): string {
   if (kind === "inbox") return JSON.stringify([kind, inboxScopeKey(config.scope)]);
   if (kind === "github_thread") return gitHubThreadKey(config.thread);
   if (kind === "browser") return JSON.stringify([kind, config.browserTabId]);
+  if (
+    kind === "customize" ||
+    kind === "instruction" ||
+    kind === "instruction_file" ||
+    kind === "agent_instructions" ||
+    kind === "plugin"
+  ) {
+    return getWorkbenchSurfaceReuseKey({ ...surface, stateKey: 0, state: null }) ?? kind;
+  }
   if (kind === "skill")
     return JSON.stringify([kind, config.hostId, config.skillId, config.projectId]);
   if (kind === "files")

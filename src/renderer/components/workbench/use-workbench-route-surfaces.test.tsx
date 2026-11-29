@@ -23,15 +23,6 @@ vi.mock("@/features/automations/automations-route", () => {
   };
 });
 
-vi.mock("@/features/plugins/view/plugins-route", () => {
-  loadedRoutes.push("plugins");
-  return {
-    PluginsRoute: ({ path }: { path: string }) => (
-      <output aria-label="Plugins route">{path}</output>
-    ),
-  };
-});
-
 vi.mock("./pending-worktree-route", () => {
   loadedRoutes.push("pending-worktree");
   return {
@@ -84,21 +75,6 @@ const input: Parameters<typeof useWorkbenchRouteSurfaces>[0] = {
       onReplyAboutTask: vi.fn(async () => undefined),
     },
   },
-  plugins: {
-    path: null,
-    props: {
-      navigation: {
-        path: null,
-        projectId: null,
-        onNavigate: vi.fn(),
-        onStartChat: vi.fn(),
-        onOpenSettings: vi.fn(),
-        projects: [],
-        onOpenHooksSettings: vi.fn(),
-        onOpenAgentsSettings: vi.fn(),
-      },
-    },
-  },
   pendingWorktree: {
     clientThreadId: null,
     props: { onClose: vi.fn(), onOpenThread: vi.fn(async () => undefined) },
@@ -109,7 +85,6 @@ function Routes(props: Parameters<typeof useWorkbenchRouteSurfaces>[0]) {
   const {
     settingsRouteShell,
     automationsRouteShell,
-    pluginsRouteShell,
     insightsRouteShell,
     pendingWorktreeRouteShell,
   } = useWorkbenchRouteSurfaces(props);
@@ -117,7 +92,6 @@ function Routes(props: Parameters<typeof useWorkbenchRouteSurfaces>[0]) {
     <>
       {settingsRouteShell}
       {automationsRouteShell}
-      {pluginsRouteShell}
       {insightsRouteShell}
       {pendingWorktreeRouteShell}
     </>
@@ -152,14 +126,6 @@ test("keeps Settings navigation ready and loads other auxiliary routes when pres
   expect(loadedRoutes).toEqual(["settings", "automations"]);
 
   await act(async () => {
-    view.rerender(<Routes {...input} plugins={{ ...input.plugins, path: "/plugins" }} />);
-    await vi.dynamicImportSettled();
-  });
-  expect((await view.findByRole("status", { name: "Plugins route" })).textContent).toBe("/plugins");
-  expect(view.queryByRole("status", { name: "Automations route" })).toBeNull();
-  expect(loadedRoutes).toEqual(["settings", "automations", "plugins"]);
-
-  await act(async () => {
     view.rerender(
       <Routes
         {...input}
@@ -172,7 +138,7 @@ test("keeps Settings navigation ready and loads other auxiliary routes when pres
     "pending-1",
   );
   expect(view.queryByRole("status", { name: "Automations route" })).toBeNull();
-  expect(loadedRoutes).toEqual(["settings", "automations", "plugins", "pending-worktree"]);
+  expect(loadedRoutes).toEqual(["settings", "automations", "pending-worktree"]);
 });
 
 test("a restored team Automations route shows the host boundary without mounting its manager", async () => {
@@ -195,21 +161,15 @@ test("a restored team Automations route shows the host boundary without mounting
   }
 });
 
-test("restored team Plugins and Insights routes say whose Agents they are, without mounting", async () => {
+test("a restored team Insights route shows the host boundary", async () => {
   const remote = vi.spyOn(rendererSpace, "isRemoteSpace").mockReturnValue(true);
   try {
-    for (const route of [
-      { plugins: { ...input.plugins, path: "/plugins" } },
-      { insights: { ...input.insights, path: "/insights" } },
-    ]) {
-      let view!: ReturnType<typeof render>;
-      await act(async () => {
-        view = render(<Routes {...input} {...route} />);
-        await Promise.resolve();
-      });
-      expect(view.getByRole("status").textContent).toBe("Agents for this Space run on its host");
-      view.unmount();
-    }
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<Routes {...input} insights={{ path: "/insights" }} />);
+      await Promise.resolve();
+    });
+    expect(view.getByRole("status").textContent).toBe("Agents for this Space run on its host");
   } finally {
     remote.mockRestore();
   }

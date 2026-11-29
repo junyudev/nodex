@@ -1,15 +1,36 @@
 import { getIntl, type IntlShape } from "@/lib/i18n";
-import { PluginsIcon } from "@/components/shared/icons";
+import { FileIcon, InstructionsIcon, PluginsIcon } from "@/components/shared/icons";
 import { SkillCubeIcon } from "@/components/shared/icons/customize-action-icons";
 import { resolveFileResourceIcon } from "@/components/shared/file-resource-icon";
 import type { ComponentType } from "react";
 import { ImageEditorTabIcon, InboxIcon, ChatIcon } from "@/components/shared/icons";
-import type { WorkbenchSurfaceDescriptor } from "../../shared/workbench-scene";
+import {
+  isWorkbenchCustomizeItemKind,
+  type WorkbenchSurfaceDescriptor,
+  type WorkbenchCustomizeItemKind,
+} from "../../shared/workbench-scene";
+import type { CustomizeHomePage } from "../../shared/customize-routes";
+import { customizeHomeTabTitle } from "./workbench-customize-surface";
 import { getPanelNewTabAction } from "./workbench-panel-actions";
 import {
   presentWorkbenchPanelTabTitle,
   type WorkbenchPanelTabTitleOptions,
 } from "./workbench-panel-tab-title";
+
+export const WORKBENCH_CUSTOMIZE_TAB_ICONS = {
+  instruction: InstructionsIcon,
+  agent_instructions: InstructionsIcon,
+  instruction_file: FileIcon,
+  plugin: PluginsIcon,
+  skill: SkillCubeIcon,
+} satisfies Record<WorkbenchCustomizeItemKind, ComponentType<{ className?: string }>>;
+
+/** The Customize Home names and marks the page its sidebar chose. */
+const CUSTOMIZE_HOME_ICONS = {
+  instructions: InstructionsIcon,
+  skills: SkillCubeIcon,
+  directory: PluginsIcon,
+} satisfies Record<CustomizeHomePage["page"], ComponentType<{ className?: string }>>;
 
 export interface WorkbenchSceneTabPresentation {
   readonly title: string;
@@ -20,7 +41,14 @@ export function resolveWorkbenchSceneTabPresentation(
   surface: WorkbenchSurfaceDescriptor,
   intl: IntlShape = getIntl(),
   titleOptions: WorkbenchPanelTabTitleOptions = { standardDatabaseTitle: true },
+  /** The page a Customize Home shows, which lives in the Customize location. */
+  customizeHomePage: CustomizeHomePage["page"] = "instructions",
 ): WorkbenchSceneTabPresentation {
+  if (surface.kind === "customize")
+    return {
+      title: customizeHomeTabTitle(customizeHomePage, intl),
+      icon: CUSTOMIZE_HOME_ICONS[customizeHomePage],
+    };
   const title = presentWorkbenchPanelTabTitle(surface, surface.titleSnapshot, intl, titleOptions);
   // A Project's Home is its own Inbox.
   if (surface.kind === "inbox") return { title, icon: InboxIcon };
@@ -32,8 +60,9 @@ export function resolveWorkbenchSceneTabPresentation(
   }
 
   if (surface.kind === "github_thread") return { title };
+  if (isWorkbenchCustomizeItemKind(surface.kind))
+    return { title, icon: WORKBENCH_CUSTOMIZE_TAB_ICONS[surface.kind] };
   if (surface.kind === "plugin_app") return { title, icon: PluginsIcon };
-  if (surface.kind === "skill") return { title, icon: SkillCubeIcon };
   if (surface.kind === "page_file")
     return {
       title,

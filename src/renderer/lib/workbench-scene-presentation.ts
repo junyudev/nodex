@@ -40,7 +40,10 @@ function resourceProjectId(
 }
 
 function projectionConfig(
-  surface: Exclude<WorkbenchSurfaceDescriptor, { readonly kind: "conversation" | "inbox" }>,
+  surface: Exclude<
+    WorkbenchSurfaceDescriptor,
+    { readonly kind: "conversation" | "inbox" | "customize" }
+  >,
 ): WorkbenchTabProjection["config"] {
   if (surface.kind !== "browser") return surface.config;
   return {
@@ -84,7 +87,13 @@ export function presentWorkbenchSessionPanelsWithScene(
       .flatMap((leaf) => leaf.tabIds)
       .map((surfaceId, order) => {
         const surface = scene.panelSurfacesById[surfaceId];
-        if (!surface || surface.kind === "conversation" || surface.kind === "inbox") return null;
+        if (
+          !surface ||
+          surface.kind === "conversation" ||
+          surface.kind === "inbox" ||
+          surface.kind === "customize"
+        )
+          return null;
         const base = {
           id: surface.id,
           sessionId: session.id,
@@ -202,7 +211,7 @@ export function applyWorkbenchSurfacePatch(
     };
   }
   if (surface.kind === "db_view") {
-    if (!("target" in patch.config)) {
+    if (!("target" in patch.config) || !("routingContext" in patch.config)) {
       return common;
     }
     return {

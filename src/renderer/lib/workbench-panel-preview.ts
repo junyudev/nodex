@@ -174,6 +174,10 @@ export function makePreviewWorkbenchTabProjection(
     case "plugin_app":
     case "side_chat":
     case "skill":
+    case "instruction":
+    case "instruction_file":
+    case "agent_instructions":
+    case "plugin":
     case "github_thread":
     case "agents":
       throw new Error(`A ${draft.kind} opens as a durable tab, never as a preview`);
@@ -255,6 +259,10 @@ export function makePinnedPreviewTabCreateInput(
     case "plugin_app":
     case "side_chat":
     case "skill":
+    case "instruction":
+    case "instruction_file":
+    case "agent_instructions":
+    case "plugin":
     case "github_thread":
     case "agents":
       throw new Error(`A ${previewTab.kind} opens as a durable tab, never as a preview`);

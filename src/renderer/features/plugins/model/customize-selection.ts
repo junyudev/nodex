@@ -1,36 +1,23 @@
+import type { CustomizeItem } from "../customize-navigation";
 import type { PluginRow } from "../plugin-management";
-import { resolvePluginsRouteState } from "../plugins-routes";
+import { resolveCustomizeHomePage } from "../plugins-routes";
 
-/** Which Customize sidebar row reflects the current route. */
-export type CustomizeSelection =
-  | { readonly kind: "none" }
-  | { readonly kind: "plugins" }
-  | { readonly kind: "instructions"; readonly instructionId: string | null }
-  | { readonly kind: "skills" }
-  | { readonly kind: "plugin"; readonly pluginId: string };
+/** The Customize page the Home shows, which its sidebar row marks; null outside Customize. */
+export type CustomizeHomeSection = "instructions" | "skills" | "plugins" | null;
 
-export function resolveCustomizeSelection(path: string | null): CustomizeSelection {
-  if (path === null) return { kind: "none" };
-  const state = resolvePluginsRouteState(path);
-  if (state.page === "instruction")
-    return { kind: "instructions", instructionId: state.instructionId };
-  if (
-    state.page === "instructions" ||
-    state.page === "instruction-file" ||
-    state.page === "instructions-preview"
-  )
-    return { kind: "instructions", instructionId: null };
-  if (state.page === "skills" || state.page === "skill") return { kind: "skills" };
-  if (state.page === "plugin") return { kind: "plugin", pluginId: state.target.pluginId };
-  return { kind: "plugins" };
+export function customizeHomeSection(path: string | null): CustomizeHomeSection {
+  if (path === null) return null;
+  const { page } = resolveCustomizeHomePage(path);
+  return page === "directory" ? "plugins" : page;
 }
 
-/** A detail route names a plugin by its native ID; remote rows may also be named by remote ID. */
-export function isPluginRowSelected(row: PluginRow, selection: CustomizeSelection): boolean {
-  if (selection.kind !== "plugin") return false;
+/** A plugin item names its plugin by native ID; remote rows may also be named by remote ID. */
+export function isPluginRowSelected(row: PluginRow, item: CustomizeItem | null): boolean {
+  if (item?.kind !== "plugin") return false;
+  const { pluginId } = item.target;
   return (
-    row.nativeId === selection.pluginId ||
-    row.stableIdentity === selection.pluginId ||
-    row.summary.remotePluginId === selection.pluginId
+    row.nativeId === pluginId ||
+    row.stableIdentity === pluginId ||
+    row.summary.remotePluginId === pluginId
   );
 }

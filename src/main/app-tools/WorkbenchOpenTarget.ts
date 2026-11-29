@@ -30,6 +30,7 @@ export const make = Effect.gen(function* () {
     readonly callId: string;
   }): Effect.fn.Return<OpenSurface | null> {
     const { target, sceneOwner, authority } = input;
+    if (sceneOwner.kind === "customize") return null;
     const session =
       sceneOwner.kind === "session"
         ? yield* workspace

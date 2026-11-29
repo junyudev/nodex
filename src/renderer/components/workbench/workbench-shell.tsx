@@ -1,3 +1,5 @@
+import { isRemoteSpace } from "@/lib/renderer-space";
+import { getWorkbenchSceneReturnLocation } from "../../../shared/workbench-layout";
 import { getIntl, useIntl } from "@/lib/i18n";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useApplicationReady } from "@/bootstrap/application-surface";
@@ -96,10 +98,18 @@ export function WorkbenchShell({
 }) {
   const intl = useIntl();
   const workbenchV2Enabled = readWorkbenchV2Flag();
-  const initialWindowLayoutSnapshot = useMemo(
-    () => WorkbenchLayoutSnapshotSchema.parse(windowSessionBootstrap.session.layout),
-    [windowSessionBootstrap.session.layout],
-  );
+  const initialWindowLayoutSnapshot = useMemo(() => {
+    const layout = WorkbenchLayoutSnapshotSchema.parse(windowSessionBootstrap.session.layout);
+    if (!isRemoteSpace()) return layout;
+    const { customize, ...scenesByOwnerKey } = layout.scenesByOwnerKey;
+    const location =
+      getWorkbenchSceneReturnLocation(layout.location).kind === "customize"
+        ? layout.homeLocation
+        : layout.location;
+    return customize || location !== layout.location
+      ? { ...layout, location, scenesByOwnerKey }
+      : layout;
+  }, [windowSessionBootstrap.session.layout]);
   const workbenchWindow = useWorkbenchWindowState(initialWindowLayoutSnapshot);
   const windowOwner = workbenchWindow.owner;
   useLayoutEffect(() => {

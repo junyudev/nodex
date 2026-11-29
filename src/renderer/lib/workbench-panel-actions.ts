@@ -1,3 +1,4 @@
+import { isWorkbenchCustomizeItemKind } from "../../shared/workbench-scene";
 import { defineMessage, defineMessages, getIntl } from "@/lib/i18n";
 import type { ComponentType } from "react";
 import {
@@ -266,7 +267,7 @@ export function isWorkbenchTabKind(
 
 export function filterAvailablePanelActions(
   actions: readonly PanelNewTabAction[],
-  tabs: readonly { readonly kind: WorkbenchTabKind | "conversation" | "inbox" }[],
+  tabs: readonly { readonly kind: WorkbenchTabKind | "conversation" | "inbox" | "customize" }[],
   panelId: PanelId,
   owner: Parameters<typeof resolveWorkbenchPanelCapabilities>[0]["owner"],
 ): PanelNewTabAction[] {
@@ -276,7 +277,9 @@ export function filterAvailablePanelActions(
     panelId,
     owner,
     existingTabKinds: tabs.flatMap((tab) =>
-      tab.kind === "conversation" || tab.kind === "inbox" ? [] : [tab.kind],
+      tab.kind === "conversation" || tab.kind === "inbox" || tab.kind === "customize"
+        ? []
+        : [tab.kind],
     ),
   });
   return capabilities.availableActionKinds.flatMap((kind) => {
@@ -341,7 +344,7 @@ export function getDefaultPanelIdForTabKind(kind: WorkbenchTabProjection["kind"]
   if (
     kind === "image_editor" ||
     kind === "page_file" ||
-    kind === "skill" ||
+    isWorkbenchCustomizeItemKind(kind) ||
     kind === "plugin_app" ||
     kind === "github_thread"
   )

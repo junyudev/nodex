@@ -1,6 +1,9 @@
-import type { CSSProperties } from "react";
-import { render } from "@testing-library/react";
+import { useState, type CSSProperties } from "react";
+import { act, render } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
+import { PanelGroupTree } from "./panel-group-tree";
+import type { WorkbenchPanelSplitLeaf } from "../../../shared/workbench-panel-layout";
 import "../../globals.css";
 import { installRendererThemeFixture } from "@/test/renderer-theme";
 import {
@@ -50,7 +53,6 @@ test.each([true, false])(
             sidebarMounted
             settings={null}
             pendingWorktree={emptySlot}
-            plugins={emptySlot}
             insights={emptySlot}
             settled={emptySlot}
             automations={emptySlot}
@@ -131,4 +133,84 @@ test("Windows Computer Use Settings opens at the page gutter", async () => {
     if (previousOs === undefined) delete root.dataset.codexOs;
     else root.dataset.codexOs = previousOs;
   }
+});
+
+test("splitting a preview beside Home keeps the focused Home control mounted", async () => {
+  const leaf = (id: string): WorkbenchPanelSplitLeaf => ({
+    type: "leaf",
+    id,
+    tabIds: [id],
+    activeTabId: id,
+    mruTabIds: [id],
+  });
+  const home = leaf("home");
+  const preview = leaf("preview");
+  function PreviewFixture() {
+    const [split, setSplit] = useState(false);
+    return (
+      <div style={{ width: 800, height: 400 }}>
+        <PanelGroupTree
+          sessionId="customize"
+          panelId="right"
+          layout={{
+            version: 2,
+            activeLeafId: split ? preview.id : home.id,
+            mruLeafIds: split ? [preview.id, home.id] : [home.id],
+            root: split
+              ? {
+                  type: "split",
+                  id: "preview-split",
+                  direction: "horizontal",
+                  ratio: 0.5,
+                  first: home,
+                  second: preview,
+                }
+              : home,
+          }}
+          tabItemsByLeafId={{
+            home: [
+              {
+                id: "home",
+                title: "Instructions",
+                closable: false,
+                renderPanel: () => (
+                  <input
+                    aria-label="Find instructions"
+                    onKeyDown={(event) => {
+                      if (event.key === "ArrowDown") setSplit(true);
+                    }}
+                  />
+                ),
+              },
+            ],
+            preview: [
+              {
+                id: "preview",
+                title: "Preview",
+                preview: true,
+                renderPanel: () => <p>Instruction preview</p>,
+              },
+            ],
+          }}
+          activeTabIdsByLeafId={{ home: "home", preview: "preview" }}
+          renderEmptyLeaf={() => null}
+          onSelectTab={noop}
+          onCloseTab={noop}
+          onReorderTab={noop}
+          onMoveTab={noop}
+          onSplitGroup={noop}
+          onActivateGroup={noop}
+          onResizeGroup={noop}
+        />
+      </div>
+    );
+  }
+  const view = render(<PreviewFixture />);
+  const input = view.getByRole("textbox", { name: "Find instructions" });
+  await act(async () => {
+    input.focus();
+    await userEvent.keyboard("{ArrowDown}");
+  });
+  expect(view.getByText("Instruction preview")).toBeVisible();
+  expect(document.activeElement).toBe(input);
 });

@@ -17,6 +17,7 @@ import {
 import {
   areWorkbenchScenesEquivalent,
   makeWorkbenchSceneKey,
+  workbenchSceneRecordsHistory,
   type WorkbenchSceneOwner,
   type WorkbenchSceneSnapshot,
 } from "../../shared/workbench-scene";
@@ -133,6 +134,22 @@ export function navigateWorkbenchWindow(
   return recordWorkbenchNavigationTransition(state, next);
 }
 
+/**
+ * Back and Forward restore the layouts of Scenes whose changes they record. A Scene that records
+ * none, such as Customize, keeps its current tabs: history moves between its pages instead.
+ */
+function restoreRecordedScenes(
+  restored: WorkbenchWindowState["scenesByOwnerKey"],
+  current: WorkbenchWindowState["scenesByOwnerKey"],
+): WorkbenchWindowState["scenesByOwnerKey"] {
+  let next = restored;
+  for (const [key, scene] of Object.entries(current)) {
+    if (workbenchSceneRecordsHistory(scene.owner) || next[key] === scene) continue;
+    next = { ...next, [key]: scene };
+  }
+  return next;
+}
+
 export function navigateBackInWorkbenchWindow(state: WorkbenchWindowState): WorkbenchWindowState {
   const snapshot = state.history.backStack[state.history.backStack.length - 1] ?? null;
   if (!snapshot) return state;
@@ -141,7 +158,7 @@ export function navigateBackInWorkbenchWindow(state: WorkbenchWindowState): Work
     ...state,
     location: snapshot.location,
     homeLocation: snapshot.homeLocation,
-    scenesByOwnerKey: snapshot.scenesByOwnerKey,
+    scenesByOwnerKey: restoreRecordedScenes(snapshot.scenesByOwnerKey, state.scenesByOwnerKey),
     history: {
       backStack: state.history.backStack.slice(0, -1),
       forwardStack: [snapshotWorkbenchNavigation(state), ...state.history.forwardStack].slice(
@@ -162,7 +179,7 @@ export function navigateForwardInWorkbenchWindow(
     ...state,
     location: snapshot.location,
     homeLocation: snapshot.homeLocation,
-    scenesByOwnerKey: snapshot.scenesByOwnerKey,
+    scenesByOwnerKey: restoreRecordedScenes(snapshot.scenesByOwnerKey, state.scenesByOwnerKey),
     history: {
       backStack: [...state.history.backStack, snapshotWorkbenchNavigation(state)].slice(
         -MAX_WORKBENCH_LOCATION_HISTORY,
@@ -174,7 +191,8 @@ export function navigateForwardInWorkbenchWindow(
 
 function projectContextFromLocation(location: WorkbenchLocation): string | null {
   const sceneLocation = getWorkbenchSceneReturnLocation(location);
-  if (sceneLocation.kind === "project") return sceneLocation.projectId;
+  if (sceneLocation.kind === "project" || sceneLocation.kind === "customize")
+    return sceneLocation.projectId;
   if (sceneLocation.kind === "session") {
     return sceneLocation.projectContextId;
   }
@@ -236,7 +254,6 @@ export function openWorkbenchRoute(
   route:
     | { readonly kind: "settings"; readonly path: string }
     | { readonly kind: "automations"; readonly path: string }
-    | { readonly kind: "plugins"; readonly path: string }
     | Omit<Extract<WorkbenchStableLocation, { kind: "plugin_app" }>, "returnTo">
     | { readonly kind: "insights"; readonly path: string }
     | { readonly kind: "settled"; readonly path: string }
@@ -330,7 +347,7 @@ export function updateWorkbenchScene(
       [sceneKey]: next,
     },
   };
-  return options.recordHistory === false
+  return options.recordHistory === false || !workbenchSceneRecordsHistory(owner)
     ? nextState
     : recordWorkbenchNavigationTransition(state, nextState);
 }
@@ -340,6 +357,7 @@ export function updateWorkbenchSceneAndNavigate(
   owner: WorkbenchSceneOwner,
   update: (previous: WorkbenchSceneSnapshot | undefined) => WorkbenchSceneSnapshot,
   location: WorkbenchSceneLocation,
+  options: { readonly record?: boolean } = {},
 ): WorkbenchWindowState {
   const sceneKey = makeWorkbenchSceneKey(owner);
   const previous = state.scenesByOwnerKey[sceneKey];
@@ -347,14 +365,15 @@ export function updateWorkbenchSceneAndNavigate(
   if (makeWorkbenchSceneKey(nextScene.owner) !== sceneKey) return state;
   const sceneChanged = previous !== nextScene;
   if (!sceneChanged && areWorkbenchLocationsEqual(state.location, location)) return state;
-  return recordWorkbenchNavigationTransition(state, {
+  const next = {
     ...state,
     location,
     homeLocation: getWorkbenchHomeLocation(location) ?? state.homeLocation,
     scenesByOwnerKey: sceneChanged
       ? { ...state.scenesByOwnerKey, [sceneKey]: nextScene }
       : state.scenesByOwnerKey,
-  });
+  };
+  return options.record === false ? next : recordWorkbenchNavigationTransition(state, next);
 }
 
 function repairLocationForMissingOwner(
@@ -405,6 +424,13 @@ function repairLocationForMissingOwner(
     current.projectContextId === owner.projectId
   ) {
     next = { ...current, projectContextId: null };
+  }
+  if (
+    owner.kind === "project" &&
+    current.kind === "customize" &&
+    current.projectId === owner.projectId
+  ) {
+    next = { ...current, projectId: null };
   }
   if (next === current) return location;
   return next;
@@ -478,7 +504,7 @@ export function replaceWorkbenchWindowSnapshot(
 export function snapshotWorkbenchWindowState(state: WorkbenchWindowState): WorkbenchLayoutSnapshot {
   const location = getRestorableWorkbenchLocation(state.location);
   return {
-    version: 10,
+    version: 11,
     location,
     homeLocation: getWorkbenchHomeLocation(location) ?? state.homeLocation,
     databaseSearchByProject: {

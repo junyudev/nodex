@@ -1,3 +1,10 @@
+import type {
+  WorkbenchCustomizeSurfaceConfig,
+  WorkbenchInstructionSurfaceConfig,
+  WorkbenchInstructionFileSurfaceConfig,
+  WorkbenchAgentInstructionsSurfaceConfig,
+  WorkbenchPluginSurfaceConfig,
+} from "./schemas/workbench-customize";
 import type { GitHubThreadSurfaceConfig } from "./github-thread";
 import type { AgentsMapScope } from "./agents-map";
 import type { WorkbenchSkillSurfaceConfig } from "./schemas/workbench-skill";
@@ -66,6 +73,11 @@ export type WorkbenchSessionViewTabKind =
   | "db_view"
   | "page_stage"
   | "page_file"
+  | "customize"
+  | "instruction"
+  | "instruction_file"
+  | "agent_instructions"
+  | "plugin"
   | "skill"
   | "canvas_stage"
   | "terminal"
@@ -122,6 +134,11 @@ export interface WorkbenchSessionViewTabConfigByKind {
   db_view: WorkbenchDbViewTabConfig;
   page_stage: WorkbenchPageStageTabConfig;
   page_file: WorkbenchPageFileSurfaceConfig;
+  customize: WorkbenchCustomizeSurfaceConfig;
+  instruction: WorkbenchInstructionSurfaceConfig;
+  instruction_file: WorkbenchInstructionFileSurfaceConfig;
+  agent_instructions: WorkbenchAgentInstructionsSurfaceConfig;
+  plugin: WorkbenchPluginSurfaceConfig;
   skill: WorkbenchSkillSurfaceConfig;
   canvas_stage: WorkbenchCanvasStageTabConfig;
   terminal: WorkbenchTerminalTabConfig;

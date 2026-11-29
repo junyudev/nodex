@@ -1,66 +1,53 @@
-import { useIntl } from "@/lib/i18n";
-import { ToolbarBreadcrumb } from "@/components/ui/toolbar-breadcrumb";
-import { useSkillInventory } from "@/features/skills/skill-inventory";
-import { findSkill } from "@/features/skills/skill-presentation";
+import { useEffect, useState } from "react";
 import { SkillPage } from "@/features/skills/view/skill-page";
-import { AppShellHeaderContentRegistrar } from "@/lib/workbench-ui-scopes";
 import type { SkillInventoryEntry } from "../../../../shared/skill-inventory";
-import type { CustomizeNavigation } from "../customize-navigation";
+import type { CustomizeItemHost } from "../customize-navigation";
 import { skillTryPrompt } from "../model/skill-model";
 import type { PluginContext } from "../plugin-management";
-import { buildSkillPath, buildSkillsPath } from "../plugins-routes";
 
 /** The draft that tries a skill in a new chat. */
 export function skillEntryTryPrompt(skill: SkillInventoryEntry): string {
   return skillTryPrompt({ name: skill.name, path: skill.manifestPath });
 }
 
-/** A skill's page inside Customize: Skills stays selected and leads the titlebar trail. */
-export function SkillRoutePage({
+/** Skills created here whose page has yet to open, so it opens with the name ready to type. */
+const createdSkills = new Set<string>();
+
+export function markSkillCreated(skillId: string): void {
+  createdSkills.add(skillId);
+}
+
+/** A skill as a Customize item: its page, in the tab it was opened in. */
+export function SkillItemPage({
   context,
-  navigation,
   skillId,
-  created,
+  host,
 }: {
   readonly context: PluginContext;
-  readonly navigation: CustomizeNavigation;
   readonly skillId: string;
-  readonly created: boolean;
+  readonly host: CustomizeItemHost;
 }) {
-  const intl = useIntl();
-  const inventory = useSkillInventory(context);
-  const found = findSkill(
-    inventory.data?.status === "ok" ? inventory.data.value : undefined,
-    skillId,
-  );
+  // Forget the mark once the page is on screen, so a render that never commits keeps it.
+  const [created] = useState(() => createdSkills.has(skillId));
+  useEffect(() => {
+    createdSkills.delete(skillId);
+  }, [skillId]);
+  const { onTitleChange } = host;
+  const [name, setName] = useState<string | null>(null);
+  useEffect(() => {
+    if (name) onTitleChange(name);
+  }, [name, onTitleChange]);
   return (
-    <>
-      <AppShellHeaderContentRegistrar
-        content={
-          <ToolbarBreadcrumb
-            ancestors={[
-              {
-                id: "skills",
-                label: intl.formatMessage({
-                  id: "plugins.skillRoutePage.skills",
-                  defaultMessage: "Skills",
-                }),
-                onSelect: () => navigation.onNavigate(buildSkillsPath()),
-              },
-            ]}
-            current={found?.skill.name}
-          />
-        }
-      />
-      <SkillPage
-        key={skillId}
-        context={context}
-        skillId={skillId}
-        autoFocusName={created}
-        onOpenSkill={(next) => navigation.onNavigate(buildSkillPath(next), { replace: true })}
-        onClose={() => navigation.onNavigate(buildSkillsPath(), { replace: true })}
-        onTry={(skill) => navigation.onStartChat(skillEntryTryPrompt(skill))}
-      />
-    </>
+    <SkillPage
+      key={skillId}
+      context={context}
+      skillId={skillId}
+      autoFocusName={created}
+      surfaceKey={host.surfaceKey}
+      onMetadataChange={(skill) => setName(skill.name)}
+      onOpenSkill={(next) => host.onRetarget({ kind: "skill", skillId: next, manifestPath: null })}
+      onClose={host.onClose}
+      onTry={(skill) => host.navigation.onStartChat(skillEntryTryPrompt(skill))}
+    />
   );
 }

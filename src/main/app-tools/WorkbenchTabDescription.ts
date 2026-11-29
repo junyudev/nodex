@@ -136,6 +136,30 @@ export const make = Effect.gen(function* () {
       ...(surface.kind === "skill"
         ? { hostId: surface.config.hostId, path: surface.config.manifestPath }
         : {}),
+      ...(surface.kind === "instruction" ? { instructionId: surface.config.instructionId } : {}),
+      ...(surface.kind === "instruction_file"
+        ? {
+            hostId: surface.config.hostId,
+            fileId: surface.config.fileId,
+            path: surface.config.path,
+            projectId: surface.config.projectId,
+          }
+        : {}),
+      ...(surface.kind === "agent_instructions"
+        ? {
+            hostId: surface.config.hostId,
+            agentId: surface.config.agentId,
+            projectId: surface.config.projectId,
+          }
+        : {}),
+      ...(surface.kind === "plugin"
+        ? {
+            hostId: surface.config.hostId,
+            pluginId: surface.config.target.pluginId,
+            marketplace: surface.config.target.marketplace,
+            projectId: surface.config.projectId,
+          }
+        : {}),
       ...(surface.kind === "browser" ? { browserTabId: surface.config.browserTabId } : {}),
       ...(surface.kind === "terminal" ? { terminalId: surface.config.terminalSessionId } : {}),
     };

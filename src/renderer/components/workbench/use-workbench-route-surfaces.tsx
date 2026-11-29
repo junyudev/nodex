@@ -11,15 +11,6 @@ const PendingWorktreeRoute = lazy(async () => ({
 const AutomationsRoute = lazy(async () => ({
   default: (await import("@/features/automations/automations-route")).AutomationsRoute,
 }));
-const loadPluginsRoute = () => import("@/features/plugins/view/plugins-route");
-const PluginsRoute = lazy(async () => ({ default: (await loadPluginsRoute()).PluginsRoute }));
-/** Loads Plugins and what it paints first while the pointer is on its way to the rail entry. */
-export function prefetchPluginsRoute(
-  ...input: Parameters<Awaited<ReturnType<typeof loadPluginsRoute>>["prefetchPluginsRoute"]>
-): void {
-  void loadPluginsRoute().then((route) => route.prefetchPluginsRoute(...input));
-}
-
 const InsightsRoute = lazy(async () => ({
   default: (await import("@/features/insights/insights-route")).InsightsRoute,
 }));
@@ -30,7 +21,6 @@ const SettledChatsRoute = lazy(async () => ({
 
 type SettingsProps = Omit<ComponentProps<typeof SettingsRouteShell>, "path">;
 type AutomationsProps = Omit<ComponentProps<typeof AutomationsRoute>, "path">;
-type PluginsProps = Omit<ComponentProps<typeof PluginsRoute>, "path">;
 type SettledChatsProps = Omit<ComponentProps<typeof SettledChatsRoute>, "path">;
 type PendingWorktreeProps = Omit<ComponentProps<typeof PendingWorktreeRoute>, "clientThreadId">;
 
@@ -42,10 +32,6 @@ interface WorkbenchRouteSurfacesInput {
   readonly automations: {
     readonly path: string | null;
     readonly props: AutomationsProps;
-  };
-  readonly plugins: {
-    readonly path: string | null;
-    readonly props: PluginsProps;
   };
   readonly insights: {
     readonly path: string | null;
@@ -67,7 +53,6 @@ interface WorkbenchRouteSurfacesInput {
 export function useWorkbenchRouteSurfaces({
   settings,
   automations,
-  plugins,
   insights,
   settled,
   pendingWorktree,
@@ -104,16 +89,6 @@ export function useWorkbenchRouteSurfaces({
     </ApplicationSurface>
   ) : null;
 
-  const pluginsRouteShell = plugins.path ? (
-    <ApplicationSurface>
-      {isRemoteSpace() ? (
-        hostOnly(intl.formatMessage(SPACE_ACTION_REASON_MESSAGES.remoteAgent))
-      ) : (
-        <PluginsRoute path={plugins.path} {...plugins.props} />
-      )}
-    </ApplicationSurface>
-  ) : null;
-
   const insightsRouteShell = insights.path ? (
     <ApplicationSurface>
       {isRemoteSpace() ? (
@@ -142,7 +117,6 @@ export function useWorkbenchRouteSurfaces({
 
   return {
     automationsRouteShell,
-    pluginsRouteShell,
     insightsRouteShell,
     settledRouteShell,
     pendingWorktreeRouteShell,

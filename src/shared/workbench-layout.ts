@@ -263,12 +263,13 @@ export interface WorkbenchLayoutSnapshotV8 {
 
 /**
  * Where a window shows a Scene: a Project, a Session, Space's Library Scene, the Library Inbox's
- * Scene, or nothing yet.
+ * Scene, Customize, or nothing yet.
  */
 export type WorkbenchSceneLocation =
   | WorkbenchSceneLocationV5
   | { readonly kind: "library" }
-  | { readonly kind: "inbox" };
+  | { readonly kind: "inbox" }
+  | { readonly kind: "customize"; readonly path: string; readonly projectId: string | null };
 
 /** A location Back, Home, and cold reopen can return to. */
 export type WorkbenchStableLocation =
@@ -285,12 +286,6 @@ export type WorkbenchStableLocation =
       readonly returnTo: WorkbenchSceneLocation;
     }
   | {
-      /** Customize: the plugin directory, plugin details, and Skills. */
-      readonly kind: "plugins";
-      readonly path: string;
-      readonly returnTo: WorkbenchSceneLocation;
-    }
-  | {
       /** What agents did across this machine, and the cards made from it. */
       readonly kind: "insights";
       readonly path: string;
@@ -303,7 +298,7 @@ export type WorkbenchStableLocation =
       readonly returnTo: WorkbenchSceneLocation;
     };
 
-export type WorkbenchLocationV9 =
+export type WorkbenchLocation =
   | WorkbenchStableLocation
   | {
       readonly kind: "settings";
@@ -323,22 +318,24 @@ export type WorkbenchLocationV9 =
  */
 export type WorkbenchHomeLocation = Exclude<
   WorkbenchStableLocation,
-  { readonly kind: "library" | "automations" | "plugins" | "insights" | "settled" | "plugin_app" }
+  { readonly kind: "library" | "automations" | "customize" | "insights" | "settled" | "plugin_app" }
 >;
 
 /** Rail destinations. Insights shares Home's sidebar; the others own a contextual sidebar. */
-export type WorkbenchPrimaryDestination = "home" | "space" | "automations" | "plugins" | "insights";
+export type WorkbenchPrimaryDestination =
+  | "home"
+  | "space"
+  | "automations"
+  | "customize"
+  | "insights";
 
-export interface WorkbenchLayoutSnapshotV10 {
-  readonly version: 10;
-  readonly location: Exclude<WorkbenchLocationV9, { readonly kind: "pending-worktree" }>;
+export interface WorkbenchLayoutSnapshot {
+  readonly version: 11;
+  readonly location: Exclude<WorkbenchLocation, { readonly kind: "pending-worktree" }>;
   readonly homeLocation: WorkbenchHomeLocation;
   readonly databaseSearchByProject: Record<string, string>;
   readonly scenesByOwnerKey: Record<WorkbenchSceneKey, WorkbenchSceneSnapshot>;
 }
-
-export type WorkbenchLocation = WorkbenchLocationV9;
-export type WorkbenchLayoutSnapshot = WorkbenchLayoutSnapshotV10;
 
 function createDefaultDockTree(): WorkbenchLayoutSnapshotV3["dock"]["tree"] {
   return {
@@ -426,7 +423,7 @@ export function createDefaultWorkbenchLayoutSnapshotV7(): WorkbenchLayoutSnapsho
 
 export function createDefaultWorkbenchLayoutSnapshot(): WorkbenchLayoutSnapshot {
   return {
-    version: 10,
+    version: 11,
     location: { kind: "empty" },
     homeLocation: { kind: "empty" },
     databaseSearchByProject: {},
@@ -440,7 +437,7 @@ export function getWorkbenchPrimaryDestination(
 ): WorkbenchPrimaryDestination {
   if (location.kind === "settings") return getWorkbenchPrimaryDestination(location.returnTo);
   if (location.kind === "library") return "space";
-  if (location.kind === "plugins") return "plugins";
+  if (location.kind === "customize") return "customize";
   if (location.kind === "insights") return "insights";
   return location.kind === "automations" ? "automations" : "home";
 }
@@ -453,7 +450,7 @@ export function getWorkbenchHomeLocation(
   if (
     location.kind === "library" ||
     location.kind === "automations" ||
-    location.kind === "plugins" ||
+    location.kind === "customize" ||
     location.kind === "plugin_app" ||
     location.kind === "insights" ||
     location.kind === "settled" ||

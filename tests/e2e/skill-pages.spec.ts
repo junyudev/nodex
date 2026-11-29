@@ -59,7 +59,7 @@ test("opens and edits skills in their Project folders", async ({}, testInfo) => 
       ).toBeVisible();
 
       await page.getByRole("button", { name: /status-template/u }).click();
-      await expect(page.getByText(/This skill is edited as source/u)).toBeVisible();
+      await expect(page.getByText(/This file is edited as source/u)).toBeVisible();
       await expect(page.getByLabel("Source of status-template")).toBeVisible();
       await openSkillsList();
 
@@ -112,11 +112,13 @@ test("opens and edits skills in their Project folders", async ({}, testInfo) => 
         .click();
       const scene = page.locator('[data-workbench-scene-owner^="session:"]:visible');
       await expect(scene).toBeVisible();
+      const homeSearch = page
+        .getByRole("navigation", { name: "Home", exact: true })
+        .getByRole("button", { name: "Search", exact: true });
       const openSkillResult = async (name: string) => {
-        await page
-          .getByRole("navigation", { name: "Home", exact: true })
-          .getByRole("button", { name: "Search", exact: true })
-          .click();
+        // Home's sidebar has a Search button; Customize's sidebar searches its plugins instead.
+        if (await homeSearch.isVisible()) await homeSearch.click();
+        else await page.keyboard.press("ControlOrMeta+k");
         const palette = page.getByRole("dialog", { name: "Command palette" });
         await palette.getByRole("tab", { name: "All", exact: true }).click();
         await palette.getByRole("combobox").fill(name);
@@ -124,28 +126,43 @@ test("opens and edits skills in their Project folders", async ({}, testInfo) => 
           .getByRole("group", { name: "Skills", exact: true })
           .getByRole("option", { name: new RegExp(`^${name}`, "u") })
           .click();
+        await expect(palette).toBeHidden();
       };
+      const tabIdOf = (tab: typeof title) =>
+        tab.evaluate((element) =>
+          element.closest("[data-panel-tab-id]")?.getAttribute("data-panel-tab-id"),
+        );
+      // From a chat, a skill result shows the Skills list in Customize with the skill beside it;
+      // the new skill's tab is already there, so it is shown again rather than duplicated.
       await openSkillResult("audit-release");
-      const tab = page.getByRole("tab", { name: "audit-release", exact: true });
-      await expect(tab).toBeVisible();
-      const tabId = await tab.evaluate((element) =>
-        element.closest("[data-panel-tab-id]")?.getAttribute("data-panel-tab-id"),
+      await expect(page.locator('[data-workbench-scene-owner="customize"]:visible')).toBeVisible();
+      await expect(scene).toBeHidden();
+      await expect(customize.getByRole("button", { name: "Skills", exact: true })).toHaveAttribute(
+        "aria-current",
+        "page",
       );
+      const tab = page.getByRole("tab", { name: "audit-release", exact: true });
+      await expect(tab).toHaveCount(1);
+      await expect(title).toHaveValue("audit-release");
+      const tabId = await tabIdOf(tab);
       expect(tabId).toBeTruthy();
+      // Another result opens as a preview, which the next one replaces.
       await openSkillResult("incident-summary");
       await expect(title).toHaveValue("incident-summary");
+      const preview = page.getByRole("tab", { name: "incident-summary", exact: true });
+      await expect(preview).toBeVisible();
+      await openSkillResult("status-template");
+      await expect(page.getByRole("tab", { name: "status-template", exact: true })).toBeVisible();
+      await expect(preview).toHaveCount(0);
       await openSkillResult("audit-release");
       await expect(tab).toHaveCount(1);
       await expect(title).toHaveValue("audit-release");
+      // Renaming keeps the skill in its tab, which editing has kept.
       await title.fill("audit-signed-release");
       await title.press("Tab");
       const renamed = page.getByRole("tab", { name: "audit-signed-release", exact: true });
       await expect(renamed).toBeVisible();
-      expect(
-        await renamed.evaluate((element) =>
-          element.closest("[data-panel-tab-id]")?.getAttribute("data-panel-tab-id"),
-        ),
-      ).toBe(tabId);
+      expect(await tabIdOf(renamed)).toBe(tabId);
     },
   );
 });

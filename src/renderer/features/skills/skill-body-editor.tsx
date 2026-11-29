@@ -7,6 +7,8 @@ export interface SkillBodyEditorProps {
   readonly session: SkillEditorSession;
   readonly readOnly?: boolean;
   readonly className?: string;
+  /** Shown while the body is empty. */
+  readonly placeholder?: string;
 }
 
 export function useSkillEditorSnapshot(session: SkillEditorSession): SkillEditorSnapshot {
@@ -14,7 +16,12 @@ export function useSkillEditorSnapshot(session: SkillEditorSession): SkillEditor
 }
 
 /** Renders the rich body only. The surrounding view owns Source mode and save feedback. */
-export function SkillBodyEditor({ session, className, readOnly }: SkillBodyEditorProps) {
+export function SkillBodyEditor({
+  session,
+  className,
+  readOnly,
+  placeholder,
+}: SkillBodyEditorProps) {
   const { editorSource } = useSkillEditorSnapshot(session);
   if (!editorSource) return null;
   return (
@@ -22,6 +29,7 @@ export function SkillBodyEditor({ session, className, readOnly }: SkillBodyEdito
       contentRoutingContext={libraryContentRoute}
       source={{ ...editorSource, readOnly }}
       className={className}
+      placeholder={placeholder}
     />
   );
 }

@@ -181,10 +181,12 @@ export function PanelGroupTree({
       data-panel-group-tree={panelId}
       className="h-full min-h-0 w-full overflow-hidden bg-token-main-surface-primary"
     >
-      <PanelGroupNode
+      {/* Keep the first group mounted when the first split adds a sibling beside it. */}
+      <PanelGroupSplit
         sessionId={sessionId}
         panelId={panelId}
-        node={rootNode}
+        branch={rootNode.type === "split" ? rootNode : null}
+        first={rootNode.type === "split" ? rootNode.first : rootNode}
         titlebar={panelId === "right"}
         activeLeafId={activeLeafId}
         activeDragId={activeDragId}
@@ -379,26 +381,31 @@ function PanelGroupNode(props: {
   if (props.node.type === "leaf") {
     return <PanelGroupLeaf {...props} leaf={props.node} />;
   }
-  return <PanelGroupSplit {...props} branch={props.node} />;
+  return <PanelGroupSplit {...props} branch={props.node} first={props.node.first} />;
 }
 
 function PanelGroupSplit({
   branch,
+  first,
   onResizeGroup,
   ...props
-}: Omit<Parameters<typeof PanelGroupNode>[0], "node"> & { branch: WorkbenchPanelSplitBranch }) {
+}: Omit<Parameters<typeof PanelGroupNode>[0], "node"> & {
+  branch: WorkbenchPanelSplitBranch | null;
+  first: WorkbenchPanelNode;
+}) {
   const [optimisticRatio, setOptimisticRatio] = useState<number | null>(null);
   const resizeCommitIdRef = useRef(0);
-  const ratio = optimisticRatio ?? branch.ratio;
-  const isHorizontal = branch.direction === "horizontal";
+  const ratio = optimisticRatio ?? branch?.ratio ?? 1;
+  const isHorizontal = branch?.direction === "horizontal";
 
   if (
     optimisticRatio !== null &&
-    Math.abs(optimisticRatio - branch.ratio) <= PANEL_GROUP_RATIO_ACK_EPSILON
+    (!branch || Math.abs(optimisticRatio - branch.ratio) <= PANEL_GROUP_RATIO_ACK_EPSILON)
   )
     setOptimisticRatio(null);
 
   const commitRatio = (nextRatio: number) => {
+    if (!branch) return;
     const commitId = resizeCommitIdRef.current + 1;
     resizeCommitIdRef.current = commitId;
     setOptimisticRatio(nextRatio);
@@ -418,41 +425,45 @@ function PanelGroupSplit({
 
   return (
     <div
-      data-panel-group-branch-id={branch.id}
-      className={cn(
-        "relative flex h-full min-h-0 w-full min-w-0",
-        isHorizontal ? "flex-row" : "flex-col",
-      )}
+      data-panel-group-branch-id={branch?.id}
+      className={
+        branch
+          ? cn(
+              "relative flex h-full min-h-0 w-full min-w-0",
+              isHorizontal ? "flex-row" : "flex-col",
+            )
+          : "contents"
+      }
     >
       <div
-        className="min-h-0 min-w-0 overflow-hidden"
-        style={
-          isHorizontal
-            ? { flexBasis: `${ratio * 100}%`, flexGrow: 0, flexShrink: 0 }
-            : { flexBasis: `${ratio * 100}%`, flexGrow: 0, flexShrink: 0 }
-        }
+        className={branch ? "min-h-0 min-w-0 overflow-hidden" : "contents"}
+        style={branch ? { flexBasis: `${ratio * 100}%`, flexGrow: 0, flexShrink: 0 } : undefined}
       >
-        <PanelGroupNode {...props} node={branch.first} onResizeGroup={onResizeGroup} />
+        <PanelGroupNode {...props} node={first} onResizeGroup={onResizeGroup} />
       </div>
-      <PanelGroupSash
-        branch={branch}
-        ratio={ratio}
-        onDragRatio={updateDragRatio}
-        onCommitRatio={commitRatio}
-      />
-      <div
-        className={cn(
-          "min-h-0 min-w-0 flex-1 overflow-hidden border-token-border",
-          isHorizontal ? "border-l" : "border-t",
-        )}
-      >
-        <PanelGroupNode
-          {...props}
-          node={branch.second}
-          titlebar={props.titlebar && isHorizontal}
-          onResizeGroup={onResizeGroup}
-        />
-      </div>
+      {branch ? (
+        <>
+          <PanelGroupSash
+            branch={branch}
+            ratio={ratio}
+            onDragRatio={updateDragRatio}
+            onCommitRatio={commitRatio}
+          />
+          <div
+            className={cn(
+              "min-h-0 min-w-0 flex-1 overflow-hidden border-token-border",
+              isHorizontal ? "border-l" : "border-t",
+            )}
+          >
+            <PanelGroupNode
+              {...props}
+              node={branch.second}
+              titlebar={props.titlebar && isHorizontal}
+              onResizeGroup={onResizeGroup}
+            />
+          </div>
+        </>
+      ) : null}
     </div>
   );
 }

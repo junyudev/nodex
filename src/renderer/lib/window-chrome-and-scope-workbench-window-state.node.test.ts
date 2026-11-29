@@ -9,6 +9,7 @@ import {
 } from "../../shared/workbench-layout";
 import {
   activateWorkbenchSceneSurface,
+  CUSTOMIZE_SCENE_OWNER,
   createWorkbenchSceneSurface,
   makeWorkbenchSceneKey,
   materializeInitialWorkbenchScene,
@@ -139,31 +140,47 @@ describe("WorkbenchWindowState", () => {
     expect(selectWorkbenchHome(reopened).location).toEqual(session.location);
   });
 
-  test("Customize is its own destination and switching to Automations keeps its Scene", () => {
+  test("Customize keeps its Project, Settings return and Home page history", () => {
     const session = selectWorkbenchSession(
       createWorkbenchWindowState(createDefaultWorkbenchLayoutSnapshot()),
       { id: "session-a", projectId: "alpha" },
     );
-    const plugins = openWorkbenchRoute(session, { kind: "plugins", path: "/plugins" });
-    expect(plugins.location).toEqual({
-      kind: "plugins",
-      path: "/plugins",
-      returnTo: session.location,
-    });
-    expect(getWorkbenchPrimaryDestination(plugins.location)).toBe("plugins");
-    expect(plugins.homeLocation).toEqual(session.location);
+    const instructions = { kind: "customize", path: "/instructions", projectId: "alpha" } as const;
+    const skills = { ...instructions, path: "/skills" };
+    const plugins = { ...instructions, path: "/plugins?directoryTab=personal" };
+    const instructed = navigateWorkbenchWindow(session, instructions);
+    const skilled = navigateWorkbenchWindow(instructed, skills);
+    // A tab kept beside the Home is not a step in history, and Back does not take it away.
+    const customize = materializeInitialWorkbenchScene(CUSTOMIZE_SCENE_OWNER);
+    const kept = updateWorkbenchScene(
+      skilled,
+      CUSTOMIZE_SCENE_OWNER,
+      createWorkbenchSceneSurface(customize, {
+        panelId: "right",
+        surface: {
+          id: "skill-tab",
+          kind: "skill",
+          titleSnapshot: "release-checklist",
+          stateKey: 0,
+          state: null,
+          config: { hostId: "local", projectId: "alpha", skillId: "skill-a", manifestPath: null },
+        },
+      }),
+    );
+    expect(kept.history).toBe(skilled.history);
+    const replaced = navigateWorkbenchWindow(kept, plugins, { record: false });
+    const back = navigateBackInWorkbenchWindow(replaced);
+    expect(back.location).toEqual(instructions);
+    const customizeKey = makeWorkbenchSceneKey(CUSTOMIZE_SCENE_OWNER);
+    expect(back.scenesByOwnerKey[customizeKey]).toBe(kept.scenesByOwnerKey[customizeKey]);
+    expect(navigateForwardInWorkbenchWindow(back).location).toEqual(plugins);
 
-    const scheduled = openWorkbenchRoute(plugins, { kind: "automations", path: "/automations" });
-    expect(scheduled.location).toEqual({
-      kind: "automations",
-      path: "/automations",
-      returnTo: session.location,
-    });
-    expect(navigateBackInWorkbenchWindow(scheduled).location).toEqual(plugins.location);
-    expect(selectWorkbenchHome(plugins).location).toEqual(session.location);
-
-    const reopened = createWorkbenchWindowState(snapshotWorkbenchWindowState(plugins));
-    expect(reopened.location).toEqual(plugins.location);
+    const settings = openWorkbenchRoute(replaced, { kind: "settings", path: "/settings/general" });
+    expect(getWorkbenchPrimaryDestination(settings.location)).toBe("customize");
+    expect(closeWorkbenchRoute(settings).location).toEqual(plugins);
+    expect(selectWorkbenchHome(settings).location).toEqual(session.location);
+    const reopened = createWorkbenchWindowState(snapshotWorkbenchWindowState(settings));
+    expect(closeWorkbenchRoute(reopened).location).toEqual(plugins);
     expect(reopened.homeLocation).toEqual(session.location);
   });
 
@@ -296,6 +313,14 @@ describe("WorkbenchWindowState", () => {
       sessionId: "session-projectless",
       projectContextId: null,
     });
+    const customize = navigateWorkbenchWindow(home, {
+      kind: "customize",
+      path: "/skills",
+      projectId: "alpha",
+    });
+    expect(
+      removeWorkbenchScene(customize, { kind: "project", projectId: "alpha" }).location,
+    ).toEqual({ kind: "customize", path: "/skills", projectId: null });
   });
 
   test("selecting a projectless Session preserves Project context", () => {
@@ -688,7 +713,7 @@ describe("workbench window title", () => {
         [{ kind: "pending-worktree", clientThreadId: "client-1", returnTo }, "New chat"],
         [{ kind: "inbox" }, "Inbox"],
         [{ kind: "automations", path: "/", returnTo }, "Automations"],
-        [{ kind: "plugins", path: "/", returnTo }, "Plugins"],
+        [{ kind: "customize", path: "/instructions", projectId: null }, "Customize"],
         [{ kind: "insights", path: "/", returnTo }, "Insights"],
         [{ kind: "settings", path: "/general", returnTo }, "Settings"],
       ];

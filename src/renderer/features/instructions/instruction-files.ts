@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type {
+  InstructionFileEntry,
   InstructionFileId,
   InstructionFilesContext,
   InstructionFilesInput,
@@ -90,6 +91,11 @@ function useInstructionFilesWatch(
     if (!enabled) return;
     return acquireWatch(client, { hostId, projectId });
   }, [client, enabled, hostId, projectId]);
+}
+
+/** A file's name, as its row and tab show it. */
+export function fileName(entry: Pick<InstructionFileEntry, "displayPath">): string {
+  return entry.displayPath.split(/[\\/]/u).at(-1) ?? entry.displayPath;
 }
 
 export function useInstructionFiles(context: InstructionFilesContext, enabled = true) {

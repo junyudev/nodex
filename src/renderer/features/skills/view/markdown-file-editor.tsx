@@ -197,6 +197,7 @@ export function MarkdownFileBody<Document extends MarkdownFileDocument>({
   filename,
   sourceIdentity,
   sourceLabel,
+  placeholder,
 }: {
   readonly file: SkillFileSnapshot<Document>;
   readonly controller: SkillFileController<Document>;
@@ -204,10 +205,12 @@ export function MarkdownFileBody<Document extends MarkdownFileDocument>({
   readonly filename: string;
   readonly sourceIdentity: string;
   readonly sourceLabel: string;
+  /** Shown while the file is empty. */
+  readonly placeholder: string;
 }) {
   const locked = readOnly || file.conflict !== null;
   return file.mode === "rich" ? (
-    <SkillBodyEditor session={file.session} readOnly={locked} />
+    <SkillBodyEditor session={file.session} readOnly={locked} placeholder={placeholder} />
   ) : (
     <WorkspacePierreEditor
       value={file.sourceText}

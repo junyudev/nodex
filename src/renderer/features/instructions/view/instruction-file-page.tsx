@@ -1,9 +1,8 @@
 import { useIntl } from "@/lib/i18n";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { PAGE_TITLE_TEXT_CLASS_NAME } from "@/components/block-documents/page-title-typography";
 import { ActivitySpinnerIcon } from "@/components/shared/icons";
 import { PageEmptyState } from "@/components/ui/section-header";
-import { ToolbarBreadcrumb } from "@/components/ui/toolbar-breadcrumb";
 import { ToolbarButton } from "@/components/ui/toolbar-button";
 import { NodexTooltip } from "@/components/ui/tooltip";
 import {
@@ -15,20 +14,19 @@ import {
   useMarkdownFile,
 } from "@/features/skills/view/markdown-file-editor";
 import { copyTextWithFeedback } from "@/lib/copy-with-feedback";
-import { AppShellHeaderContentRegistrar } from "@/lib/workbench-ui-scopes";
 import type {
   InstructionFileDocument,
   InstructionFileEntry,
   InstructionFilesContext,
 } from "../../../../shared/instruction-files";
-import type { CustomizeNavigation } from "../../plugins/customize-navigation";
-import { buildInstructionFilePath, buildInstructionsPath } from "../../plugins/plugins-routes";
+import type { CustomizeItemHost } from "../../plugins/customize-navigation";
 import {
+  fileName,
   useInstructionFileCommands,
   useInstructionFileDocument,
   useInstructionFiles,
 } from "../instruction-files";
-import { InstructionFileReaderMarks, fileName, useReaderNames } from "./instruction-file-rows";
+import { InstructionFileReaderMarks, useReaderNames } from "./instruction-file-rows";
 
 const PAGE_COLUMN_CLASS = "mx-auto w-full max-w-(--page-stage-body-max-width) px-7.5";
 
@@ -38,7 +36,7 @@ function LoadedFile({
   entries,
   document,
   removed,
-  navigation,
+  host,
 }: {
   readonly context: InstructionFilesContext;
   readonly entry: InstructionFileEntry;
@@ -46,12 +44,15 @@ function LoadedFile({
   readonly document: InstructionFileDocument;
   /** The file left every Agent's reading list while open; its text stays here to copy. */
   readonly removed: boolean;
-  readonly navigation: CustomizeNavigation;
+  readonly host: CustomizeItemHost;
 }) {
   const intl = useIntl();
   const commands = useInstructionFileCommands(context);
-  const { controller, file } = useMarkdownFile(document, ({ baseRevision, markdown }) =>
-    commands.writeDocument({ fileId: entry.id, baseRevision, markdown }),
+  const { controller, file } = useMarkdownFile(
+    document,
+    ({ baseRevision, markdown }) =>
+      commands.writeDocument({ fileId: entry.id, baseRevision, markdown }),
+    host.surfaceKey,
   );
   const readers = useReaderNames(entry.readers);
   const list = (names: readonly string[]) =>
@@ -101,7 +102,12 @@ function LoadedFile({
         actions={
           <ToolbarButton
             color="outline"
-            onClick={() => navigation.onNavigate(buildInstructionFilePath(shadow.id))}
+            onClick={() =>
+              host.navigation.openItem(
+                { kind: "instruction_file", fileId: shadow.id, path: shadow.path },
+                { title: fileName(shadow) },
+              )
+            }
           >
             {intl.formatMessage({ id: "instructions.file.openShadow", defaultMessage: "Open it" })}
           </ToolbarButton>
@@ -176,6 +182,13 @@ function LoadedFile({
           readOnly={readOnly}
           filename={fileName(entry)}
           sourceIdentity={`instruction-file:${entry.id}`}
+          placeholder={intl.formatMessage(
+            {
+              id: "instructions.file.placeholder",
+              defaultMessage: "Write what {agents} should follow on every turn",
+            },
+            { agents: readerList },
+          )}
           sourceLabel={intl.formatMessage(
             { id: "instructions.file.source", defaultMessage: "Source of {file}" },
             { file: entry.displayPath },
@@ -194,13 +207,14 @@ function LoadedFile({
 export function InstructionFilePage({
   context,
   fileId,
-  navigation,
+  host,
 }: {
   readonly context: InstructionFilesContext;
   readonly fileId: string;
-  readonly navigation: CustomizeNavigation;
+  readonly host: CustomizeItemHost;
 }) {
   const intl = useIntl();
+  const { onTitleChange } = host;
   const files = useInstructionFiles(context);
   const document = useInstructionFileDocument(context, fileId);
   const entries = files.data?.status === "ok" ? files.data.value.files : [];
@@ -214,6 +228,10 @@ export function InstructionFilePage({
   if (entry && loaded && (retained?.entry !== entry || retained.document !== loaded))
     setRetained({ entry, document: loaded });
   const shown = entry && loaded ? { entry, document: loaded } : retained;
+  const name = shown ? fileName(shown.entry) : null;
+  useEffect(() => {
+    if (name) onTitleChange(name);
+  }, [name, onTitleChange]);
 
   let content: ReactNode;
   if (shown) {
@@ -225,7 +243,7 @@ export function InstructionFilePage({
         entries={entries}
         document={shown.document}
         removed={!entry}
-        navigation={navigation}
+        host={host}
       />
     );
   } else if (files.isPending || document.isPending) {
@@ -250,25 +268,6 @@ export function InstructionFilePage({
     );
   }
   return (
-    <div className="scrollbar-token h-full w-full overflow-y-auto bg-(--background)">
-      <AppShellHeaderContentRegistrar
-        content={
-          <ToolbarBreadcrumb
-            ancestors={[
-              {
-                id: "instructions",
-                label: intl.formatMessage({
-                  id: "instructions.page.title",
-                  defaultMessage: "Instructions",
-                }),
-                onSelect: () => navigation.onNavigate(buildInstructionsPath()),
-              },
-            ]}
-            current={shown ? fileName(shown.entry) : undefined}
-          />
-        }
-      />
-      {content}
-    </div>
+    <div className="scrollbar-token h-full w-full overflow-y-auto bg-(--background)">{content}</div>
   );
 }

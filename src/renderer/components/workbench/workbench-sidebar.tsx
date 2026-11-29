@@ -97,7 +97,7 @@ export function WorkbenchSidebar({
           {...placement}
         />
       );
-    if (sidebarDestination === "plugins")
+    if (sidebarDestination === "customize")
       return (
         <CustomizeSidebar
           navigation={customize}

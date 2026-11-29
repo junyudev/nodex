@@ -7,7 +7,7 @@ import { installWindowApi } from "../../test/browser-globals";
 import { afterEach, describe, expect, vi, test } from "vite-plus/test";
 import { createElement, createRef, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, waitFor } from "@testing-library/react";
+import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { NodexModalHost } from "@/lib/modal-registry";
 import type {
   CommandPalettePage,
@@ -570,6 +570,68 @@ function makePageSearchResult(
     ...overrides,
   };
 }
+
+test.each([
+  [
+    "Instructions",
+    "concrete verification",
+    "Verify one outcome",
+    { kind: "instruction", instructionId: "review" },
+  ],
+  [
+    "Instructions",
+    "AGENTS.md",
+    "AGENTS.md",
+    { kind: "instruction_file", fileId: "project-agent-file", path: "/work/AGENTS.md" },
+  ],
+  [
+    "Skills",
+    "Run audits",
+    "Run audits",
+    { kind: "skill", skillId: "audit", manifestPath: "/work/audit/SKILL.md" },
+  ],
+] as const)(
+  "opens a %s result through Customize when searching for %s",
+  async (group, query, title, item) => {
+    const { CommandPalette } = await import("./command-palette");
+    const { CustomizeItemOpenerContext } = await import("./customize-item-opener-context");
+    const open = vi.fn();
+    const view = render(
+      <CustomizeItemOpenerContext value={open}>
+        <CommandPalette
+          open
+          openTriggerTick={0}
+          initialMode="actions"
+          initialQuery={query}
+          projects={[]}
+          activeProjectId={null}
+          recentPageSessions={[]}
+          commandContext={makeCommandContext()}
+          commandHandlers={{} as CommandPaletteShellCommandHandlers}
+          customizeResults={[
+            {
+              item,
+              title,
+              ...(item.kind === "instruction"
+                ? { description: "Require concrete verification" }
+                : {}),
+              ...(item.kind === "instruction_file" ? { subtitle: "/work/AGENTS.md" } : {}),
+            },
+          ]}
+          onOpenChange={() => undefined}
+          onOpenPage={() => undefined}
+          onOpenChat={() => undefined}
+        />
+      </CustomizeItemOpenerContext>,
+    );
+    const section = await view.findByRole("group", { name: group });
+    expect(within(section).getByRole("option", { selected: true })).toBeTruthy();
+    await act(async () => {
+      fireEvent.keyDown(view.getByRole("combobox"), { key: "Enter" });
+    });
+    expect(open).toHaveBeenCalledExactlyOnceWith(item, { title });
+  },
+);
 
 describe("CommandPaletteSurface", () => {
   test.each(["root", "pages"] as const)(

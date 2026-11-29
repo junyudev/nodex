@@ -59,7 +59,9 @@ export function createWorkbenchNodexReferenceRouter(
         destination.kind === "page"
           ? { kind: "page", pageId: destination.pageId }
           : { kind: "view", viewId: parseDatabaseViewId(destination.viewId) };
-      const owner = input.source.owner ?? owners.selectedSceneOwner();
+      const linkedFrom = input.source.owner ?? owners.selectedSceneOwner();
+      // Customize holds only its own items, so a Page or View linked from it opens in Space.
+      const owner = linkedFrom?.kind === "customize" ? null : linkedFrom;
       const options: WorkbenchLibraryContentOptions = {
         // A chat's content panel keeps tabs, not Scene previews: content opens as a tab there,
         // reused when it is already open.

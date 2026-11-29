@@ -461,7 +461,7 @@ describe("WorkbenchLayoutSnapshotV6Schema", () => {
     });
 
     expect(migrated).toMatchObject({
-      version: 10,
+      version: 11,
       location: { kind: "project", projectId: "alpha" },
       databaseSearchByProject: { alpha: "owner:me" },
     });
@@ -649,7 +649,7 @@ describe("WorkbenchLayoutSnapshotSchema v10", () => {
       },
     });
 
-    expect(restored.version).toBe(10);
+    expect(restored.version).toBe(11);
     expect(restored.scenesByOwnerKey.library).toEqual(current);
   });
 
@@ -665,7 +665,7 @@ describe("WorkbenchLayoutSnapshotSchema v10", () => {
 
     const parsed = WorkbenchLayoutSnapshotSchema.parse(v8);
 
-    expect(parsed.version).toBe(10);
+    expect(parsed.version).toBe(11);
     expect(parsed.location).toEqual({ kind: "inbox" });
     expect(parsed.homeLocation).toEqual({ kind: "inbox" });
     expect(parsed.scenesByOwnerKey).toEqual({ library });
@@ -783,7 +783,7 @@ describe("WorkbenchLayoutSnapshotSchema locations", () => {
         ...createDefaultWorkbenchLayoutSnapshotV7(),
         location: legacy,
       });
-      expect(parsed.version).toBe(10);
+      expect(parsed.version).toBe(11);
       expect(parsed.location).toEqual(current);
       expect(parsed.homeLocation).toEqual(current);
       expect(WorkbenchLayoutSnapshotSchema.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(
@@ -906,4 +906,41 @@ test("restores a global plugin app and its Settings return without an active Ses
     expect(restored.location).toEqual(location);
     expect(getWorkbenchActiveSessionId(restored)).toBeNull();
   }
+});
+
+test("migrates v10 Customize detail paths with their window Project context", () => {
+  const session = { kind: "session", sessionId: "chat-1", projectContextId: "alpha" };
+  const legacy = {
+    ...createDefaultWorkbenchLayoutSnapshot(),
+    version: 10,
+    location: { kind: "plugins", path: "/skills/inspect", returnTo: session },
+    homeLocation: session,
+  };
+  const restored = WorkbenchLayoutSnapshotSchema.parse(legacy);
+  expect(restored.location).toEqual({ kind: "customize", path: "/skills", projectId: "alpha" });
+  expect(restored.homeLocation).toEqual(session);
+
+  const pluginDetail = {
+    kind: "plugins",
+    path: "/plugins/example?pluginName=Example&remoteMarketplaceName=public&directoryTab=personal&category=Tools&search=build",
+    returnTo: { kind: "empty" },
+  };
+  const settings = WorkbenchLayoutSnapshotSchema.parse({
+    ...legacy,
+    location: { kind: "settings", path: "/settings/general", returnTo: pluginDetail },
+    homeLocation: legacy.location,
+  });
+  expect(settings.location).toEqual({
+    kind: "settings",
+    path: "/settings/general",
+    returnTo: {
+      kind: "customize",
+      path: "/plugins",
+      projectId: null,
+    },
+  });
+  expect(settings.homeLocation).toEqual(session);
+  expect(WorkbenchLayoutSnapshotSchema.parse(JSON.parse(JSON.stringify(settings)))).toEqual(
+    settings,
+  );
 });

@@ -1,3 +1,10 @@
+import type {
+  WorkbenchCustomizeSurfaceConfig,
+  WorkbenchInstructionSurfaceConfig,
+  WorkbenchInstructionFileSurfaceConfig,
+  WorkbenchAgentInstructionsSurfaceConfig,
+  WorkbenchPluginSurfaceConfig,
+} from "./schemas/workbench-customize";
 import { gitHubThreadKey, type GitHubThreadSurfaceConfig } from "./github-thread";
 import type { AgentsMapScope } from "./agents-map";
 import { pluginAppBindingKey, type PluginAppBinding } from "./agent-plugins/app-entrypoints";
@@ -73,15 +80,26 @@ export type WorkbenchSceneOwner =
   | {
       /** The Library Inbox, the Home of its own Scene like a Project's Inbox. */
       readonly kind: "inbox";
-    };
+    }
+  | { readonly kind: "customize" };
 
 export const LIBRARY_SCENE_OWNER: WorkbenchSceneOwner = { kind: "library" };
 export const INBOX_SCENE_OWNER: WorkbenchSceneOwner = { kind: "inbox" };
 
+export const CUSTOMIZE_SCENE_OWNER = { kind: "customize" } as const;
+
+/**
+ * Whether Back and Forward walk a Scene's layout changes. Customize's tabs are where the person
+ * is working on items, so its history holds only the pages its Home showed.
+ */
+export function workbenchSceneRecordsHistory(owner: WorkbenchSceneOwner): boolean {
+  return owner.kind !== "customize";
+}
+
 /** Owners before the Library and its Inbox had Scenes of their own. */
-type WorkbenchContentSceneOwner = Exclude<
+type WorkbenchContentSceneOwner = Extract<
   WorkbenchSceneOwner,
-  { readonly kind: "library" | "inbox" }
+  { readonly kind: "project" | "session" }
 >;
 
 export type WorkbenchSceneOwnerV4 =
@@ -160,7 +178,8 @@ export function resolveWorkbenchBrowserOwner(
   if (
     !browserConversationId ||
     browserConversationId === "library" ||
-    browserConversationId === "inbox"
+    browserConversationId === "inbox" ||
+    browserConversationId === "customize"
   ) {
     return null;
   }
@@ -182,6 +201,11 @@ export type WorkbenchSurfaceKind =
   | "db_view"
   | "page_stage"
   | "page_file"
+  | "customize"
+  | "instruction"
+  | "instruction_file"
+  | "agent_instructions"
+  | "plugin"
   | "skill"
   | "canvas_stage"
   | "terminal"
@@ -284,6 +308,11 @@ export interface WorkbenchSurfaceConfigByKind {
   readonly db_view: WorkbenchDbViewSurfaceConfig;
   readonly page_stage: WorkbenchPageStageSurfaceConfig;
   readonly page_file: WorkbenchPageFileSurfaceConfig;
+  readonly customize: WorkbenchCustomizeSurfaceConfig;
+  readonly instruction: WorkbenchInstructionSurfaceConfig;
+  readonly instruction_file: WorkbenchInstructionFileSurfaceConfig;
+  readonly agent_instructions: WorkbenchAgentInstructionsSurfaceConfig;
+  readonly plugin: WorkbenchPluginSurfaceConfig;
   readonly skill: WorkbenchSkillSurfaceConfig;
   readonly canvas_stage: WorkbenchCanvasStageSurfaceConfig;
   readonly terminal: WorkbenchTerminalSurfaceConfig;
@@ -369,7 +398,12 @@ export type WorkbenchSurfaceDescriptorV3 =
           | "canvas_stage"
           | "page_file"
           | "image_editor"
-          | "skill";
+          | "skill"
+          | "customize"
+          | "instruction"
+          | "instruction_file"
+          | "agent_instructions"
+          | "plugin";
       }
     >
   | WorkbenchLegacyResourceSurfaceDescriptor;
@@ -509,7 +543,7 @@ function toLegacyPanelView(scene: WorkbenchSceneSnapshot): WorkbenchSessionViewS
  * A Scene whose Home is an Inbox keeps that Home as the first tab of its full-width right stack;
  * it never moves to the bottom panel.
  */
-function enforceInboxHomeInvariants(
+function enforcePlacedHomeInvariants(
   scene: WorkbenchSceneSnapshot,
   isPanelSurfaceAllowed: (surface: WorkbenchSurfaceDescriptor) => boolean,
 ): WorkbenchSceneSnapshot {
@@ -579,7 +613,7 @@ function enforceInboxHomeInvariants(
 function enforceProjectSceneInvariants(scene: WorkbenchSceneSnapshot): WorkbenchSceneSnapshot {
   if (!scene.primary) return scene;
   return {
-    ...enforceInboxHomeInvariants(scene, isProjectScenePanelSurfaceAllowed),
+    ...enforcePlacedHomeInvariants(scene, isProjectScenePanelSurfaceAllowed),
     agentDock: scene.agentDock ?? {
       binding: { kind: "new" },
       newDraftId: `agent-draft:${scene.primary.id}`,
@@ -587,10 +621,10 @@ function enforceProjectSceneInvariants(scene: WorkbenchSceneSnapshot): Workbench
   };
 }
 
-/** The Library Inbox's Scene: Library content beside its Inbox, with no execution composer. */
-function enforceInboxSceneInvariants(scene: WorkbenchSceneSnapshot): WorkbenchSceneSnapshot {
+/** Singleton Home Scenes have no execution composer. */
+function enforceNonExecutionHomeInvariants(scene: WorkbenchSceneSnapshot): WorkbenchSceneSnapshot {
   return {
-    ...enforceInboxHomeInvariants(scene, (surface) =>
+    ...enforcePlacedHomeInvariants(scene, (surface) =>
       isWorkbenchScenePanelSurfaceAllowed(scene.owner, surface),
     ),
     composerOverlay: { visible: false },
@@ -650,7 +684,11 @@ export function isWorkbenchAgentsPanelAllowed(
   owner: WorkbenchSceneOwner,
   panelId: WorkbenchPanelId,
 ) {
-  return owner.kind !== "library" && (panelId === "right" || owner.kind === "session");
+  return (
+    owner.kind !== "library" &&
+    owner.kind !== "customize" &&
+    (panelId === "right" || owner.kind === "session")
+  );
 }
 
 /** Library Scenes present Library content and explicitly addressed host files without a Project. */
@@ -672,12 +710,31 @@ export function isLibrarySceneSurfaceAllowed(surface: WorkbenchSurfaceDescriptor
   );
 }
 
+export type WorkbenchCustomizeItemKind =
+  | "instruction"
+  | "instruction_file"
+  | "skill"
+  | "agent_instructions"
+  | "plugin";
+
+export function isWorkbenchCustomizeItemKind(kind: unknown): kind is WorkbenchCustomizeItemKind {
+  return (
+    kind === "instruction" ||
+    kind === "instruction_file" ||
+    kind === "skill" ||
+    kind === "agent_instructions" ||
+    kind === "plugin"
+  );
+}
+
 export function isProjectScenePanelSurfaceAllowed(surface: WorkbenchSurfaceDescriptor): boolean {
   return (
     surface.kind !== "conversation" &&
     surface.kind !== "review" &&
     surface.kind !== "inbox" &&
     surface.kind !== "side_chat" &&
+    surface.kind !== "customize" &&
+    surface.kind !== "plugin" &&
     (surface.kind !== "plugin_app" || surface.config.kind === "file")
   );
 }
@@ -686,6 +743,7 @@ export function isWorkbenchScenePanelSurfaceAllowed(
   owner: WorkbenchSceneOwner,
   surface: WorkbenchSurfaceDescriptor,
 ): boolean {
+  if (owner.kind === "customize") return isWorkbenchCustomizeItemKind(surface.kind);
   if (surface.kind === "agents") return owner.kind !== "library";
   if (owner.kind === "project")
     return (
@@ -698,6 +756,8 @@ export function isWorkbenchScenePanelSurfaceAllowed(
   return (
     surface.kind !== "conversation" &&
     surface.kind !== "inbox" &&
+    surface.kind !== "customize" &&
+    surface.kind !== "plugin" &&
     (surface.kind !== "plugin_app" ||
       surface.config.kind !== "thread" ||
       surface.config.sessionId === owner.sessionId)
@@ -749,8 +809,8 @@ function enforceWorkbenchSceneInvariants(scene: WorkbenchSceneSnapshot): Workben
   if (scene.owner.kind === "project") {
     return enforceProjectSceneInvariants(placedScene);
   }
-  if (scene.owner.kind === "inbox") {
-    return enforceInboxSceneInvariants(placedScene);
+  if (scene.owner.kind === "inbox" || scene.owner.kind === "customize") {
+    return enforceNonExecutionHomeInvariants(placedScene);
   }
   if (scene.owner.kind === "library") {
     return enforceLibrarySceneInvariants(placedScene);
@@ -950,6 +1010,16 @@ function ownerRootPrimary(
 ): WorkbenchSurfaceDescriptor | null {
   if (owner.kind === "project") {
     return inboxSurface(identityFactory.createId("surface"), projectInbox(owner.projectId));
+  }
+  if (owner.kind === "customize") {
+    return {
+      id: identityFactory.createId("surface"),
+      kind: "customize",
+      config: {},
+      titleSnapshot: "Customize",
+      stateKey: 0,
+      state: null,
+    };
   }
   if (owner.kind === "inbox") {
     return inboxSurface(identityFactory.createId("surface"), LIBRARY_INBOX);
@@ -1509,6 +1579,28 @@ export function getWorkbenchSurfaceReuseKey(
     }
     case "page_stage":
       return `page:${surface.config.pageId}`;
+    case "customize":
+      return JSON.stringify(["customize"]);
+    case "instruction":
+      return JSON.stringify(["instruction", surface.config.instructionId]);
+    case "instruction_file":
+      return JSON.stringify(["instruction_file", surface.config.hostId, surface.config.fileId]);
+    case "agent_instructions":
+      return JSON.stringify([
+        "agent_instructions",
+        surface.config.hostId,
+        surface.config.projectId,
+        surface.config.agentId,
+      ]);
+    case "plugin": {
+      const { hostId, target } = surface.config;
+      const { marketplace } = target;
+      const key =
+        marketplace.kind === "local"
+          ? marketplace.marketplacePath
+          : marketplace.remoteMarketplaceName;
+      return JSON.stringify(["plugin", hostId, target.pluginId, [marketplace.kind, key]]);
+    }
     case "skill":
       return JSON.stringify(["skill", surface.config.hostId, surface.config.skillId]);
     case "page_file":

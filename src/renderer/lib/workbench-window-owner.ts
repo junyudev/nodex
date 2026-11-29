@@ -501,8 +501,12 @@ function createWorkbenchWindowOwner(scope: ScopeHandle, initialSnapshot?: Workbe
     setSceneAndNavigate: (
       owner: WorkbenchSceneOwner,
       update: (previous: WorkbenchSceneSnapshot | undefined) => WorkbenchSceneSnapshot,
-      location: Parameters<typeof updateWorkbenchSceneAndNavigate>[3],
-    ) => navigateWindow((state) => updateWorkbenchSceneAndNavigate(state, owner, update, location)),
+      location: WorkbenchSceneLocation,
+      options?: { readonly record?: boolean },
+    ) =>
+      navigateWindow((state) =>
+        updateWorkbenchSceneAndNavigate(state, owner, update, location, options),
+      ),
     removeScene: (owner: WorkbenchSceneOwner) =>
       updateWindow((state) => removeWorkbenchScene(state, owner)),
     reconcileMissingSession: (sessionId: string) =>

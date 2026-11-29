@@ -1,6 +1,6 @@
 import { useIntl } from "@/lib/i18n";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import starterPromptsBackdropUrl from "@/assets/plugins/starter-prompts-backdrop.png";
 import {
   ArrowRightIcon,
@@ -15,13 +15,11 @@ import {
   PromptPreview,
 } from "@/components/ui/detail-page";
 import { PageEmptyState } from "@/components/ui/section-header";
-import { ToolbarBreadcrumb } from "@/components/ui/toolbar-breadcrumb";
 import { NodexTooltip } from "@/components/ui/tooltip";
 import { openExternalUrl } from "@/lib/file-system-operations";
-import { AppShellHeaderContentRegistrar } from "@/lib/workbench-ui-scopes";
 import { cn } from "@/lib/utils";
 import { useFileReferenceRouter } from "@/lib/file-reference-router";
-import type { CustomizeNavigation } from "../customize-navigation";
+import type { CustomizeItemHost, CustomizeNavigation } from "../customize-navigation";
 import {
   pluginDeveloperSubtitle,
   pluginDisabledReasonLabel,
@@ -39,7 +37,6 @@ import {
   type PluginDetailView,
   type PluginRouteTarget,
 } from "../plugin-management";
-import { buildPluginDirectoryPath, type PluginDirectoryBrowse } from "../plugins-routes";
 import { PluginDescription } from "./plugin-description";
 import { PluginDetailActions } from "./plugin-detail-actions";
 import { PluginIncludes, type PluginApp } from "./plugin-includes";
@@ -48,53 +45,7 @@ import { PluginInformation, PluginLegalNotice } from "./plugin-information";
 import { PluginLogoImage, pluginLogoSource } from "./plugin-logo";
 import { PluginMentionChip } from "./plugin-mention-chip";
 import { PluginOriginBadge } from "./plugin-origin-badge";
-import { PluginCategoryTitle } from "./plugins-directory-page";
 import { usePluginRowActions } from "./use-plugin-row-actions";
-
-/** "Plugins › {category} › {plugin}" in the titlebar, leading back to the directory view. */
-function PluginBreadcrumbs({
-  context,
-  navigation,
-  browse,
-  title,
-}: {
-  readonly context: PluginContext;
-  readonly navigation: CustomizeNavigation;
-  readonly browse: PluginDirectoryBrowse;
-  readonly title: string;
-}) {
-  const intl = useIntl();
-  const category = browse.category;
-  return (
-    <ToolbarBreadcrumb
-      ancestors={[
-        {
-          id: "plugins",
-          label: intl.formatMessage({
-            id: "plugins.pluginDetailPage.plugins",
-            defaultMessage: "Plugins",
-          }),
-          onSelect: () =>
-            navigation.onNavigate(
-              buildPluginDirectoryPath({ tab: browse.tab, search: browse.search }),
-            ),
-        },
-        ...(category == null
-          ? []
-          : [
-              {
-                id: "plugin-category",
-                label: (
-                  <PluginCategoryTitle context={context} category={category} tab={browse.tab} />
-                ),
-                onSelect: () => navigation.onNavigate(buildPluginDirectoryPath(browse)),
-              },
-            ]),
-      ]}
-      current={title}
-    />
-  );
-}
 
 /** One line that shows its full text in a tooltip only when it is cut off. */
 function TruncatedLine({ id, children }: { readonly id?: string; readonly children: ReactNode }) {
@@ -376,20 +327,19 @@ function PluginDetailReady({
 
 /**
  * A plugin's page: what it does and includes, its starter prompts, and the actions to install,
- * try, or remove it. Its breadcrumb sits in the titlebar.
+ * try, or remove it. It is a Customize item, shown beside the directory or wherever it opened.
  */
 export function PluginDetailPage({
   context,
-  navigation,
   target,
-  browse,
+  host,
 }: {
   readonly context: PluginContext;
-  readonly navigation: CustomizeNavigation;
   readonly target: PluginRouteTarget;
-  readonly browse: PluginDirectoryBrowse;
+  readonly host: CustomizeItemHost;
 }) {
   const intl = useIntl();
+  const { navigation } = host;
   // After an app's connection page opens in the browser, returning to the window refreshes
   // the plugin's app connections.
   const [awaitingConnection, setAwaitingConnection] = useState(false);
@@ -401,6 +351,8 @@ export function PluginDetailPage({
     (detail.data == null ? null : pluginDisplayName(detail.data.row)) ??
     pluginTitleHint(target.pluginId) ??
     intl.formatMessage({ id: "plugins.pluginDetailPage.plugin", defaultMessage: "Plugin" });
+  const { onTitleChange } = host;
+  useEffect(() => onTitleChange(title), [onTitleChange, title]);
 
   let content: ReactNode;
   if (detail.data != null) {
@@ -434,16 +386,6 @@ export function PluginDetailPage({
 
   return (
     <div className="flex h-full min-h-0 flex-col text-base">
-      <AppShellHeaderContentRegistrar
-        content={
-          <PluginBreadcrumbs
-            context={context}
-            navigation={navigation}
-            browse={browse}
-            title={title}
-          />
-        }
-      />
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <div
           className={cn(

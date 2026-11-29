@@ -1,3 +1,10 @@
+import {
+  WorkbenchCustomizeSurfaceConfigSchema,
+  WorkbenchInstructionSurfaceConfigSchema,
+  WorkbenchInstructionFileSurfaceConfigSchema,
+  WorkbenchAgentInstructionsSurfaceConfigSchema,
+  WorkbenchPluginSurfaceConfigSchema,
+} from "./workbench-customize";
 import { gitHubThreadSurfaceConfigSchema, gitHubThreadSurfaceStateSchema } from "../github-thread";
 import { WorkbenchSkillSurfaceConfigSchema } from "./workbench-skill";
 import { z } from "zod";
@@ -200,6 +207,31 @@ export const WorkbenchSessionViewTabSchema = z
       ...tabBaseSchema,
       kind: z.literal("page_file"),
       config: WorkbenchPageFileSurfaceConfigSchema,
+    }),
+    z.strictObject({
+      ...tabBaseSchema,
+      kind: z.literal("customize"),
+      config: WorkbenchCustomizeSurfaceConfigSchema,
+    }),
+    z.strictObject({
+      ...tabBaseSchema,
+      kind: z.literal("instruction"),
+      config: WorkbenchInstructionSurfaceConfigSchema,
+    }),
+    z.strictObject({
+      ...tabBaseSchema,
+      kind: z.literal("instruction_file"),
+      config: WorkbenchInstructionFileSurfaceConfigSchema,
+    }),
+    z.strictObject({
+      ...tabBaseSchema,
+      kind: z.literal("agent_instructions"),
+      config: WorkbenchAgentInstructionsSurfaceConfigSchema,
+    }),
+    z.strictObject({
+      ...tabBaseSchema,
+      kind: z.literal("plugin"),
+      config: WorkbenchPluginSurfaceConfigSchema,
     }),
     z.strictObject({
       ...tabBaseSchema,
