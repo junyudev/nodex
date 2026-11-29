@@ -113,15 +113,8 @@ export const projectChatRow = (
 ): ChatSummary => {
   const base = summaryOf(row);
   const entry = metadata ? withSessionMetadata(base, metadata) : base;
-  const activity =
-    live ?? nativeActivity(entry.sessionId, entry.status.status_type, entry.status.active_flags);
   return {
-    ...activity,
-    progress:
-      activity.progress ??
-      (activity.status === "idle" || activity.status === "failed"
-        ? chatProgress(settledReply)
-        : null),
+    ...chatRowActivity(entry, live, settledReply),
     title: entry.title,
     preview: Array.from(entry.preview).slice(0, 240).join(""),
     projectId: entry.projectId,
@@ -136,6 +129,23 @@ export const projectChatRow = (
     activityAt: row.task.session.activity_at,
     canSend: entry.binding?.kind === "runtime" && !entry.archived,
     canManage: row.task.session.can_manage,
+  };
+};
+
+const chatRowActivity = (
+  entry: ReturnType<typeof summaryOf>,
+  live: ChatActivity | undefined,
+  settledReply?: string,
+): ChatActivity => {
+  const activity =
+    live ?? nativeActivity(entry.sessionId, entry.status.status_type, entry.status.active_flags);
+  return {
+    ...activity,
+    progress:
+      activity.progress ??
+      (activity.status === "idle" || activity.status === "failed"
+        ? chatProgress(settledReply)
+        : null),
   };
 };
 
@@ -280,6 +290,37 @@ export const makeMobileCatalog = Effect.gen(function* () {
           Effect.orElseSucceed(() => new Map<string, string>()),
         );
 
+  const readRuntimeMetadata = Effect.fnUntraced(function* (rows: readonly ChatListingItem[]) {
+    const byRuntime = new Map<string, string[]>();
+    for (const {
+      task: { session },
+    } of rows) {
+      const ref = session.execution_ref;
+      if (!ref) continue;
+      const ids = byRuntime.get(ref.runtime_id);
+      if (ids) ids.push(ref.thread_id);
+      else byRuntime.set(ref.runtime_id, [ref.thread_id]);
+    }
+    return new Map(
+      (yield* Effect.forEach(byRuntime, ([runtimeId, threadIds]) =>
+        runtime.sessionMetadata({ runtimeId, threadIds }).pipe(
+          Effect.map((items) =>
+            items.map((item) => [`${runtimeId}\0${item.threadId}`, item] as const),
+          ),
+          Effect.orElseSucceed(() => []),
+        ),
+      )).flat(),
+    );
+  });
+
+  const metadataFor = (
+    row: ChatListingItem,
+    metadata: ReadonlyMap<string, ChatRuntimeMetadata>,
+  ) => {
+    const ref = row.task.session.execution_ref;
+    return ref ? metadata.get(`${ref.runtime_id}\0${ref.thread_id}`) : undefined;
+  };
+
   const visibleActivity = (data: ChatActivity) =>
     // A Space-wide Runtime signal carries no read authority for an assistant's words.
     data.progress
@@ -363,24 +404,7 @@ export const makeMobileCatalog = Effect.gen(function* () {
           return row ? [row] : [];
         });
       }
-      const byRuntime = new Map<string, string[]>();
-      for (const row of rows) {
-        const ref = row.task.session.execution_ref;
-        if (!ref) continue;
-        const ids = byRuntime.get(ref.runtime_id);
-        if (ids) ids.push(ref.thread_id);
-        else byRuntime.set(ref.runtime_id, [ref.thread_id]);
-      }
-      const metadata = new Map(
-        (yield* Effect.forEach(byRuntime, ([runtimeId, threadIds]) =>
-          runtime.sessionMetadata({ runtimeId, threadIds }).pipe(
-            Effect.map((items) =>
-              items.map((item) => [`${runtimeId}\0${item.threadId}`, item] as const),
-            ),
-            Effect.orElseSucceed(() => []),
-          ),
-        )).flat(),
-      );
+      const metadata = yield* readRuntimeMetadata(rows);
       const live = new Map(
         (yield* activity.read).items.map((item) => [item.sessionId, runtimeActivity(item)]),
       );
@@ -400,10 +424,9 @@ export const makeMobileCatalog = Effect.gen(function* () {
         items: yield* Effect.forEach(
           rows,
           (row) => {
-            const ref = row.task.session.execution_ref;
             const summary = projectChatRow(
               row,
-              ref ? metadata.get(`${ref.runtime_id}\0${ref.thread_id}`) : undefined,
+              metadataFor(row, metadata),
               live.get(row.task.session.id),
               providers,
               replies.get(row.task.session.id),
@@ -423,15 +446,51 @@ export const makeMobileCatalog = Effect.gen(function* () {
       const known = new Map<string, ChatActivity>();
       const pushCurrent = (data: ChatActivity) =>
         visibleActivity(data).pipe(Effect.flatMap(memberActivity), Effect.flatMap(push));
+      const readSettledRows = (sessionIds: readonly string[], archived: boolean) =>
+        core.workspace
+          .read({
+            kind: "session_window",
+            archived,
+            order: "identity",
+            session_ids: [...sessionIds],
+            window: { first: sessionIds.length },
+          })
+          .pipe(
+            Effect.map(({ value }) =>
+              value.kind === "session_window" ? value.sessions.items : [],
+            ),
+            Effect.orElseSucceed(() => []),
+          );
       const pushSettled = Effect.fnUntraced(function* (ids: readonly string[]) {
-        // A full activity reset can settle more chats than one reply-preview read admits.
+        // A full activity reset can settle more chats than one catalog read admits.
         const batchSize = CHAT_REPLY_PREVIEW_BATCH_LIMIT;
         for (let offset = 0; offset < ids.length; offset += batchSize) {
           const batch = ids.slice(offset, offset + batchSize);
-          const replies = yield* settledProgress(batch);
-          yield* Effect.forEach(batch, (id) => push(idleActivity(id, replies.get(id))), {
-            discard: true,
-          });
+          const [activeRows, replies] = yield* Effect.all(
+            [readSettledRows(batch, false), settledProgress(batch)],
+            { concurrency: 2 },
+          );
+          const rows = new Map(activeRows.map((row) => [row.task.session.id, row]));
+          const missing = batch.filter((id) => !rows.has(id));
+          if (missing.length)
+            for (const row of yield* readSettledRows(missing, true))
+              rows.set(row.task.session.id, row);
+          // Leaving live activity can mean a failed Run. Read the same durable status as the list.
+          const metadata = yield* readRuntimeMetadata([...rows.values()]);
+          yield* Effect.forEach(
+            batch,
+            (id) => {
+              const row = rows.get(id);
+              const details = row && metadataFor(row, metadata);
+              const reply = replies.get(id);
+              if (!row || !details) return push(idleActivity(id, reply));
+              const entry = withSessionMetadata(summaryOf(row), details);
+              return memberActivity(chatRowActivity(entry, undefined, reply)).pipe(
+                Effect.flatMap(push),
+              );
+            },
+            { discard: true },
+          );
         }
       });
       const load = Effect.gen(function* () {
