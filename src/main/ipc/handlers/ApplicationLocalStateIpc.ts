@@ -87,7 +87,10 @@ export const live: Layer.Layer<
             if (!isDevRuntimeMetricsEnabled()) return;
             const frames = RendererFrameHealthSchema.safeParse(input);
             if (frames.success)
-              logDevRuntimeMetric("renderer.frames", { window: event.sender.id, ...frames.data });
+              logDevRuntimeMetric("renderer.frames", () => ({
+                window: event.sender.id,
+                ...frames.data,
+              }));
           }),
         ),
       ),

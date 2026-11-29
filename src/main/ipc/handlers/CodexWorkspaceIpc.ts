@@ -558,7 +558,7 @@ export const live = Layer.effectDiscard(
           Effect.map((result) => result.snapshot),
           Effect.tap((snapshot) =>
             Effect.sync(() =>
-              logDevRuntimeMetric("ipc.codex_sidebar_snapshot", {
+              logDevRuntimeMetric("ipc.codex_sidebar_snapshot", () => ({
                 refresh: input?.refresh === true,
                 includeArchived: input?.includeArchived === true,
                 itemCount: snapshot.items.length,
@@ -567,7 +567,7 @@ export const live = Layer.effectDiscard(
                 projectlessThreadCount: snapshot.projectlessThreadIds.length,
                 approxPayloadBytes: approximateJsonPayloadBytes(snapshot),
                 durationMs: getDevRuntimeMetricDurationMs(startedAt),
-              }),
+              })),
             ),
           ),
           Effect.mapError(
@@ -581,8 +581,14 @@ export const live = Layer.effectDiscard(
       return sidebarSync.sync(input).pipe(
         Effect.tap((result) =>
           Effect.sync(() => {
-            const approxPayloadBytes = approximateJsonPayloadBytes(result);
-            logDevRuntimeMetric("ipc.codex_sidebar_sync", {
+            let approxPayloadBytes: number | null | undefined;
+            const payloadBytes = () => {
+              if (approxPayloadBytes === undefined) {
+                approxPayloadBytes = approximateJsonPayloadBytes(result);
+              }
+              return approxPayloadBytes;
+            };
+            logDevRuntimeMetric("ipc.codex_sidebar_sync", () => ({
               policy: input?.policy ?? "stale",
               reason: input?.reason ?? "manual",
               includeArchived: input?.includeArchived === true,
@@ -593,15 +599,15 @@ export const live = Layer.effectDiscard(
               projectlessChanged: result.projectlessChanged,
               materializedSessionCount: result.materializedSessionIds.length,
               failedThreadCount: result.failedThreadIds.length,
-              approxPayloadBytes,
+              approxPayloadBytes: payloadBytes(),
               durationMs: getDevRuntimeMetricDurationMs(startedAt),
-            });
-            logDevRuntimeMetric("ipc.codex_sidebar_sync.request", {
+            }));
+            logDevRuntimeMetric("ipc.codex_sidebar_sync.request", () => ({
               policy: input?.policy ?? "stale",
               reason: input?.reason ?? "manual",
               includeArchived: input?.includeArchived === true,
-              approxPayloadBytes,
-            });
+              approxPayloadBytes: payloadBytes(),
+            }));
           }),
         ),
         Effect.mapError((cause) => new CodexIpcError({ operation: "codex:sidebar:sync", cause })),

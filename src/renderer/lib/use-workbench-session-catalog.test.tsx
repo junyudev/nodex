@@ -1,6 +1,6 @@
 import type { PropsWithChildren } from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { installWindowApi } from "@/test/browser-globals";
 import * as codexNavigation from "../features/local-conversation/use-workbench-codex-navigation";
@@ -36,6 +36,11 @@ import {
   type WorkbenchSessionCatalogWindowPort,
 } from "./use-workbench-session-catalog";
 import { queryKeys } from "./query-keys";
+import {
+  applyProjectSessionChangeBatch,
+  invalidateProjectSessionScope,
+} from "./project-session-query-cache";
+import { appendProjectSessionSummaryWindow } from "./project-session-summary-window";
 import { agentRuntimeRuntime } from "./agent-runtime-runtime";
 
 function makeProject(id: string): Project {
@@ -1338,5 +1343,133 @@ describe("useWorkbenchSessionCatalog", () => {
     });
 
     expect(presentation.domain.id).toBe("session:page-chat");
+  });
+});
+
+describe("live chat catalog repairs", () => {
+  test("one renderer batch patches only the named rows and preserves the original keyset boundary", async () => {
+    const client = new QueryClient();
+    const key = queryKeys.projectSessions.summaries("alpha");
+    const original = [
+      makeSummary("first", "alpha", { activityAt: 90 }),
+      makeSummary("tail", "alpha", { activityAt: 80 }),
+    ];
+    client.setQueryData(
+      key,
+      makeWindow(original, { nextCursor: "seek-after-80", hasMore: true, totalCount: 4 }),
+    );
+    const movedOut = { ...original[1]!, activityAt: 60 };
+    const movedIn = makeSummary("previously-unloaded", "alpha", { activityAt: 95 });
+    invokeMock.mockResolvedValue({
+      projectionRevision: 3,
+      rows: [movedOut, movedIn].map((summary) => ({
+        summary,
+        listed: true,
+        builtin: true,
+        sideChat: null,
+        pageIds: [],
+        hasMorePages: false,
+      })),
+    });
+    try {
+      await applyProjectSessionChangeBatch(
+        client,
+        [movedOut, movedIn].map((row, index) => ({
+          catalog: { kind: "rows", revision: index + 2, pageIds: [], threadIds: [] },
+          summaryScopes: [{ kind: "project", projectId: "alpha" }],
+          detailInvalidation: { kind: "sessions", sessionIds: [row.id] },
+          changeType: "update",
+        })),
+      );
+      expect(invokeMock.mock.calls).toEqual([
+        ["workspace:tasks:rows", ["previously-unloaded", "tail"], 3],
+      ]);
+      const current = client.getQueryData<ProjectSessionSummaryWindow>(key)!;
+      expect(current.items.map(({ id }) => id)).toEqual(["previously-unloaded", "first"]);
+      expect(current.nextCursor).toBe("seek-after-80");
+      const remaining = [
+        makeSummary("unchanged-after-fence", "alpha", { activityAt: 75 }),
+        movedOut,
+      ];
+      expect(
+        appendProjectSessionSummaryWindow(
+          current,
+          "seek-after-80",
+          makeWindow(remaining, {
+            projectionRevision: 2,
+            totalCount: 4,
+          }),
+        ),
+      ).toBe(current);
+      const next = appendProjectSessionSummaryWindow(
+        current,
+        "seek-after-80",
+        makeWindow(remaining, {
+          projectionRevision: 3,
+          totalCount: 4,
+        }),
+      );
+      expect(next?.items.map(({ id }) => id)).toEqual([
+        "previously-unloaded",
+        "first",
+        "unchanged-after-fence",
+        "tail",
+      ]);
+    } finally {
+      client.clear();
+    }
+  });
+
+  test("a structural change reads one head in the affected scope and keeps unrelated loaded pages", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    const alpha = queryKeys.projectSessions.summaries("alpha");
+    const beta = queryKeys.projectSessions.summaries("beta");
+    const makeLoaded = (project: string) =>
+      makeWindow(
+        Array.from({ length: 75 }, (_, index) =>
+          makeSummary(`${project}:${index}`, project, { activityAt: 100 - index }),
+        ),
+        { nextCursor: "loaded-prefix", hasMore: true, totalCount: 90, hasLoadedContinuation: true },
+      );
+    client.setQueryData(alpha, makeLoaded("alpha"));
+    client.setQueryData(beta, makeLoaded("beta"));
+    const observe = (queryKey: typeof alpha) =>
+      new QueryObserver(client, { queryKey }).subscribe(() => {});
+    const unsubscribe = [observe(alpha), observe(beta)];
+    const newHead = makeWindow(makeLoaded("alpha").items.slice(1, 51), {
+      nextCursor: "new-head",
+      hasMore: true,
+      totalCount: 89,
+      projectionRevision: 2,
+    });
+    invokeMock.mockResolvedValueOnce({ projectionRevision: 2, rows: [] });
+    invokeMock.mockResolvedValueOnce(newHead);
+    try {
+      await invalidateProjectSessionScope(client, {
+        catalog: { kind: "structure", revision: 2, pageIds: [], threadIds: [] },
+        summaryScopes: [{ kind: "project", projectId: "alpha" }],
+        detailInvalidation: { kind: "sessions", sessionIds: ["alpha:0"] },
+        changeType: "delete",
+      });
+      expect(invokeMock.mock.calls).toEqual([
+        ["workspace:tasks:rows", ["alpha:0"], 2],
+        [
+          "workspace:tasks:list",
+          "alpha",
+          { first: 50, placementScope: "all", order: "activity", lifecycle: "all" },
+          2,
+        ],
+      ]);
+      expect(client.getQueryData(alpha)).toMatchObject({
+        items: makeLoaded("alpha").items.slice(1),
+        nextCursor: "loaded-prefix",
+        totalCount: 89,
+        minimumContinuationRevision: 2,
+      });
+      expect(client.getQueryData(beta)).toEqual(makeLoaded("beta"));
+    } finally {
+      unsubscribe.forEach((release) => release());
+      client.clear();
+    }
   });
 });

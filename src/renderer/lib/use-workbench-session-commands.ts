@@ -98,8 +98,7 @@ import {
 } from "./page-chat-actions";
 import { handOffPageChat, linkPageChat } from "./page-chat-runtime";
 import { subscribeCodexEvents } from "./api";
-import { queryKeys } from "./query-keys";
-import { seedProjectSessionDetail } from "./project-session-query-cache";
+import { invalidatePageChatScope, seedProjectSessionDetail } from "./project-session-query-cache";
 import {
   createdThreadResolveInput,
   ensureCreatedThreadSession,
@@ -530,7 +529,7 @@ export function useWorkbenchSessionCommands({
       await linkPageChat(input.sessionId, {
         pageId: input.pageId,
       });
-      await queryClient.invalidateQueries({ queryKey: queryKeys.pageChats.all() });
+      await invalidatePageChatScope(queryClient, input.pageId);
     },
     [queryClient],
   );
@@ -540,7 +539,7 @@ export function useWorkbenchSessionCommands({
       await handOffPageChat(input.sessionId, {
         pageId: input.pageId,
       });
-      await queryClient.invalidateQueries({ queryKey: queryKeys.pageChats.all() });
+      await invalidatePageChatScope(queryClient, input.pageId);
     },
     [queryClient],
   );

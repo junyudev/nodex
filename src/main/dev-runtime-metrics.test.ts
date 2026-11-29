@@ -28,10 +28,12 @@ describe("dev runtime metrics", () => {
 
     try {
       delete process.env[NODEX_DEVELOPMENT_FEATURES_ENV];
-      logDevRuntimeMetric("disabled.metric");
+      logDevRuntimeMetric("disabled.metric", () => {
+        throw new Error("Disabled metrics must not read their fields");
+      });
 
       process.env[NODEX_DEVELOPMENT_FEATURES_ENV] = "runtime-metrics";
-      logDevRuntimeMetric("enabled.metric", { durationMs: 12 });
+      logDevRuntimeMetric("enabled.metric", () => ({ durationMs: 12 }));
 
       expect(records).toHaveLength(1);
       expect(records[0]).toMatchObject({

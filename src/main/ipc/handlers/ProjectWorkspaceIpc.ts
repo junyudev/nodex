@@ -509,12 +509,26 @@ export const live: Layer.Layer<
         ),
       ),
     );
-    yield* invokeEffectQuery("workspace:tasks:list", (_, projectId, input) =>
+    yield* invokeEffectQuery("workspace:tasks:rows", (_, sessionIds, revision) =>
       Effect.gen(function* () {
         const startedAt = getDevRuntimeMetricStart();
-        const window = yield* projects.listProjectSessionSummaryWindow(projectId, input);
+        const result = yield* projects.readProjectSessionCatalogRows(sessionIds, revision);
         yield* Effect.sync(() =>
-          logDevRuntimeMetric("ipc.workspace_tasks_list", {
+          logDevRuntimeMetric("ipc.workspace_tasks_rows", () => ({
+            itemCount: result.rows.length,
+            approxPayloadBytes: approximateJsonPayloadBytes(result),
+            durationMs: getDevRuntimeMetricDurationMs(startedAt),
+          })),
+        );
+        return result;
+      }),
+    );
+    yield* invokeEffectQuery("workspace:tasks:list", (_, projectId, input, revision) =>
+      Effect.gen(function* () {
+        const startedAt = getDevRuntimeMetricStart();
+        const window = yield* projects.listProjectSessionSummaryWindow(projectId, input, revision);
+        yield* Effect.sync(() =>
+          logDevRuntimeMetric("ipc.workspace_tasks_list", () => ({
             projectId,
             includeArchived: input?.includeArchived === true,
             requestedFirst: input?.first ?? 50,
@@ -522,23 +536,23 @@ export const live: Layer.Layer<
             hasMore: window.hasMore,
             approxPayloadBytes: approximateJsonPayloadBytes(window),
             durationMs: getDevRuntimeMetricDurationMs(startedAt),
-          }),
+          })),
         );
         return window;
       }),
     );
-    yield* invokeEffectQuery("workspace:tasks:lanes", (_, projectId, lanes) =>
+    yield* invokeEffectQuery("workspace:tasks:lanes", (_, projectId, lanes, revision) =>
       Effect.gen(function* () {
         const startedAt = getDevRuntimeMetricStart();
-        const windows = yield* projects.listProjectSessionSummaryLanes(projectId, lanes);
+        const windows = yield* projects.listProjectSessionSummaryLanes(projectId, lanes, revision);
         yield* Effect.sync(() =>
-          logDevRuntimeMetric("ipc.workspace_tasks_lanes", {
+          logDevRuntimeMetric("ipc.workspace_tasks_lanes", () => ({
             projectId,
             laneCount: windows.length,
             itemCount: windows.reduce((count, window) => count + window.items.length, 0),
             approxPayloadBytes: approximateJsonPayloadBytes(windows),
             durationMs: getDevRuntimeMetricDurationMs(startedAt),
-          }),
+          })),
         );
         return windows;
       }),
@@ -551,12 +565,12 @@ export const live: Layer.Layer<
         const startedAt = getDevRuntimeMetricStart();
         const session = yield* projects.getProjectSession(sessionId);
         yield* Effect.sync(() =>
-          logDevRuntimeMetric("ipc.project_sessions_get", {
+          logDevRuntimeMetric("ipc.project_sessions_get", () => ({
             sessionId,
             found: session !== null,
             approxPayloadBytes: approximateJsonPayloadBytes(session),
             durationMs: getDevRuntimeMetricDurationMs(startedAt),
-          }),
+          })),
         );
         return session;
       }),

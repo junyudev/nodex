@@ -30,7 +30,10 @@ import {
   mergePendingWorktreesIntoSidebarSnapshot,
   type CodexSidebarThreadSyncModel,
 } from "./codex-sidebar-thread-sync";
-import { invalidateProjectSessionScope } from "./project-session-query-cache";
+import {
+  applyProjectSessionChangeBatch,
+  invalidateProjectSessionScope,
+} from "./project-session-query-cache";
 import { isHostedChat } from "./hosted-chat";
 
 const EMPTY_SIDEBAR_SNAPSHOT: CodexSidebarSnapshot = {
@@ -237,10 +240,34 @@ export function useSidebarThreadSyncModel(input: { projects: readonly Project[] 
   );
 
   useEffect(() => {
-    const handleProjectSessionChange = (event: ProjectSessionsChangeEvent) => {
-      void invalidateProjectSessionScope(queryClient, event).catch(() => undefined);
+    let pending: ProjectSessionsChangeEvent[] = [];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let repairing = false;
+    let disposed = false;
+    const schedule = () => {
+      if (disposed || timer !== undefined || repairing || !pending.length) return;
+      timer = setTimeout(() => {
+        const batch = pending;
+        pending = [];
+        timer = undefined;
+        repairing = true;
+        void applyProjectSessionChangeBatch(queryClient, batch)
+          .catch(() => undefined)
+          .finally(() => {
+            repairing = false;
+            schedule();
+          });
+      }, 16);
     };
-    return subscribeProjectSessionChanges(handleProjectSessionChange);
+    const unsubscribe = subscribeProjectSessionChanges((event) => {
+      pending.push(event);
+      schedule();
+    });
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+      unsubscribe();
+    };
   }, [queryClient]);
 
   useEffect(

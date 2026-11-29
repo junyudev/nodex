@@ -5,8 +5,8 @@ use nodex_core_contracts::workspace::{
     CodexThreadActiveFlag, CodexThreadStatusType, MAX_PROJECT_WORKSPACE_TASK_LANES,
     ProjectWorkspaceSessionExecutionRef, ProjectWorkspaceSessionSummary, ProjectWorkspaceTaskLane,
     ProjectWorkspaceTaskLifecycle, ProjectWorkspaceTaskOrder, ProjectWorkspaceTaskPlacementScope,
-    ProjectWorkspaceTaskSummary, ProjectWorkspaceTaskThreadSummary, ProjectWorkspaceTaskWindow,
-    ProjectWorkspaceThreadStatus,
+    ProjectWorkspaceTaskRow, ProjectWorkspaceTaskSummary, ProjectWorkspaceTaskThreadSummary,
+    ProjectWorkspaceTaskWindow, ProjectWorkspaceThreadStatus,
 };
 use rusqlite::functions::FunctionFlags;
 use rusqlite::types::Value as SqlValue;
@@ -113,7 +113,7 @@ pub(super) fn summary_columns(member_parameter: usize) -> String {
     };
     let member = format!("?{member_parameter}");
     format!(
-        "{}, {} AS can_manage, {} AS can_stop, {}, {}, {}",
+        "{}, {} AS can_manage, {} AS can_stop, {}, {}, {}, session.manual_rank",
         TASK_SUMMARY_COLUMNS
             .replace("{pinned_order}", &pinned_order_sql("session.id", &member))
             .replace("{pinned}", &pinned_sql("session.id", &member))
@@ -148,6 +148,78 @@ pub(super) struct TaskListing<'a> {
     pub(super) lifecycle: ProjectWorkspaceTaskLifecycle,
     pub(super) order: ProjectWorkspaceTaskOrder,
     pub(super) query: Option<&'a str>,
+}
+
+pub(super) fn read_task_rows(
+    connection: &Connection,
+    library_id: &str,
+    member: &str,
+    session_ids: &[String],
+) -> Result<Vec<ProjectWorkspaceTaskRow>, StoreError> {
+    const MAX_ROWS: usize = 64;
+    const MAX_PAGES_PER_ROW: usize = 16;
+    if session_ids.len() > MAX_ROWS {
+        return Err(invalid("A task row read asks for at most 64 chats"));
+    }
+    for id in session_ids {
+        validate_id(id, "session_id")?;
+    }
+    let ids = serde_json::to_string(session_ids)
+        .map_err(|_| invalid("Task row identities are invalid"))?;
+    let columns = summary_columns(3);
+    let page_turn = super::page_turn::chat_turn_column("session.id", "?2", "?3");
+    let listed = listed_in_library_sql("?2");
+    let custom_section = placed_in_custom_section_sql("?2");
+    let visible = super::chat_stewardship::visible_draft_sql("session", "?3");
+    let mut statement = connection.prepare(&format!(
+        "SELECT {columns}, {page_turn}, ({ROOT_CHAT_SQL} AND {CHAT_LIST_AUTOMATION_SQL}
+             AND {listed}) AS listed, NOT {custom_section} AS builtin, side.source_session_id
+         FROM json_each(?1) requested
+         CROSS JOIN project_sessions session ON session.id = requested.value
+         LEFT JOIN project_session_threads link ON link.session_id = session.id
+         LEFT JOIN codex_threads thread ON thread.thread_id = link.thread_id
+         LEFT JOIN project_session_side_chats side ON side.session_id = session.id
+         WHERE {visible} AND (session.project_id IS NULL OR EXISTS (
+           SELECT 1 FROM projects project WHERE project.id = session.project_id AND project.library_id = ?2
+         ))"
+    ))?;
+    let mut pages = connection.prepare(
+        "SELECT relation.page_id FROM project_session_pages relation
+         JOIN pages page ON page.block_id = relation.page_id AND page.library_id = ?2
+         WHERE relation.session_id = ?1 ORDER BY relation.page_id LIMIT ?3",
+    )?;
+    let mut result = Vec::with_capacity(session_ids.len());
+    for row in statement.query_map(params![ids, library_id, member], |row| {
+        let side_chat_source_id: Option<String> = row.get("source_session_id")?;
+        let task = task_summary_from_row(row, 0)?;
+        Ok(ProjectWorkspaceTaskRow {
+            side_chat_title: side_chat_source_id
+                .as_ref()
+                .map(|_| task.session.no_thread_fallback_title.clone()),
+            task,
+            listed: row.get("listed")?,
+            builtin: row.get("builtin")?,
+            side_chat_source_id,
+            page_ids: Vec::new(),
+            has_more_pages: false,
+        })
+    })? {
+        let mut row = row?;
+        row.page_ids = pages
+            .query_map(
+                params![
+                    row.task.session.id,
+                    library_id,
+                    (MAX_PAGES_PER_ROW + 1) as i64
+                ],
+                |row| row.get(0),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        row.has_more_pages = row.page_ids.len() > MAX_PAGES_PER_ROW;
+        row.page_ids.truncate(MAX_PAGES_PER_ROW);
+        result.push(row);
+    }
+    Ok(result)
 }
 
 pub(super) fn read_task_window(
@@ -562,6 +634,7 @@ pub(super) fn task_summary_from_row(
         &fallback_title,
     );
     let task = ProjectWorkspaceTaskSummary {
+        manual_rank: row.get(offset + 50)?,
         session: ProjectWorkspaceSessionSummary {
             decision_run_kind: None,
             id: row.get(offset)?,

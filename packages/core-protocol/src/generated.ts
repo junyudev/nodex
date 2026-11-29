@@ -10433,6 +10433,10 @@ export interface components {
                 readonly session_ids?: readonly string[] | null;
                 readonly window: components["schemas"]["CollectionWindowRequest"];
             } | {
+                /** @enum {string} */
+                readonly kind: "task_rows";
+                readonly session_ids: readonly string[];
+            } | {
                 readonly include_archived?: boolean | null;
                 /** @enum {string} */
                 readonly kind: "task_window";
@@ -11541,6 +11545,8 @@ export interface components {
             /** @description The committed mutation changed Inbox entries or dispatch proposals. */
             readonly inbox_changed?: boolean;
             readonly kind: components["schemas"]["ProjectWorkspaceEventKind"];
+            readonly operation_kind?: string | null;
+            readonly page_ids?: readonly string[];
             readonly project_catalog_change?: components["schemas"]["ProjectCatalogChangeKind"] | null;
             readonly project_ids: readonly string[];
             readonly session_detail_ids: readonly string[];
@@ -13277,7 +13283,19 @@ export interface components {
         readonly ProjectWorkspaceTaskOrder: "activity" | "manual" | "attention" | "settlement";
         /** @enum {string} */
         readonly ProjectWorkspaceTaskPlacementScope: "all" | "builtin";
+        /** @description One bounded point read. Rows hidden from the catalog can still update related chat lists. */
+        readonly ProjectWorkspaceTaskRow: {
+            readonly builtin: boolean;
+            readonly has_more_pages: boolean;
+            readonly listed: boolean;
+            readonly page_ids: readonly string[];
+            readonly side_chat_source_id?: string | null;
+            readonly side_chat_title?: string | null;
+            readonly task: components["schemas"]["ProjectWorkspaceTaskSummary"];
+        };
         readonly ProjectWorkspaceTaskSummary: {
+            /** Format: int64 */
+            readonly manual_rank?: number | null;
             readonly session: components["schemas"]["ProjectWorkspaceSessionSummary"];
             readonly thread?: components["schemas"]["ProjectWorkspaceTaskThreadSummary"] | null;
         };
@@ -15060,6 +15078,12 @@ export interface components {
                     /** Format: int64 */
                     readonly search_revision: number;
                     readonly sessions: components["schemas"]["CollectionWindow_ProjectWorkspaceSessionListingItem"];
+                } | {
+                    /** @enum {string} */
+                    readonly kind: "task_rows";
+                    /** Format: int64 */
+                    readonly projection_revision: number;
+                    readonly rows: readonly components["schemas"]["ProjectWorkspaceTaskRow"][];
                 } | {
                     /** @enum {string} */
                     readonly kind: "task_window";

@@ -7,6 +7,7 @@ import * as Stream from "effect/Stream";
 import type { DatabaseChangeEvent } from "../../shared/database-events";
 import { parseDatabaseId, parseDatabaseViewId } from "../../shared/database-identities";
 import type { InboxChangedEvent } from "../../shared/inbox";
+import { mergeProjectSessionChanges } from "../../shared/project-session-invalidation";
 import type { ProjectSessionsChangeEvent } from "../../shared/ipc-api";
 import {
   LIBRARY_NAVIGATION_EVENT_VERSION,
@@ -120,29 +121,53 @@ export const layer = (sink: ProjectionNotificationSink): Layer.Layer<DatabaseNot
           } satisfies ProjectsChangeEvent);
         },
       );
-      const notifyProjectSessionInvalidation = Effect.fn(
-        "DatabaseNotifierRuntime.notifyProjectSessionInvalidation",
-      )(function* (event: ProjectSessionsChangeEvent) {
-        if (!accepting) return;
-        yield* Effect.sync(() => {
-          const scopeKey = event.summaryScopes
-            .map((scope) => (scope.kind === "project" ? scope.projectId : scope.kind))
-            .join(",");
-          logDevRuntimeMetric("project_sessions_changed.notification", {
-            scopeKey,
+      const scope = yield* Effect.scope;
+      let pendingObservations: ProjectSessionsChangeEvent[] = [];
+      const broadcastSessions = (event: ProjectSessionsChangeEvent) =>
+        Effect.sync(() => {
+          logDevRuntimeMetric("project_sessions_changed.notification", () => ({
+            scopeKey: event.summaryScopes
+              .map((scope) => (scope.kind === "project" ? scope.projectId : scope.kind))
+              .join(","),
             summaryScopeCount: event.summaryScopes.length,
             changeType: event.changeType,
+            catalogKind: event.catalog?.kind,
             detailScope: event.detailInvalidation.kind,
             detailSessionCount:
               event.detailInvalidation.kind === "sessions"
                 ? event.detailInvalidation.sessionIds.length
                 : 0,
             windowCount: sink.windowCount(),
-          });
-        });
-        yield* broadcast("project-sessions-changed", event);
+          }));
+        }).pipe(Effect.andThen(broadcast("project-sessions-changed", event)));
+
+      const flushObservations = Effect.suspend(() => {
+        const pending = pendingObservations;
+        pendingObservations = [];
+        return pending.length
+          ? broadcastSessions(mergeProjectSessionChanges(pending))
+          : Effect.void;
+      });
+
+      const notifyProjectSessionInvalidation = Effect.fn(
+        "DatabaseNotifierRuntime.notifyProjectSessionInvalidation",
+      )(function* (event: ProjectSessionsChangeEvent) {
+        if (!accepting) return;
+        // Host observers get commit identities immediately. Desktop catalog observers can
+        // share the latest observation of several streaming chats within a short window.
         yield* PubSub.publish(projectSessionInvalidations, event);
         yield* PubSub.publish(workInvalidations, undefined);
+        if (event.catalog?.kind !== "observation") {
+          yield* broadcastSessions(event);
+          return;
+        }
+        pendingObservations.push(event);
+        if (pendingObservations.length === 1) {
+          yield* Effect.sleep("100 millis").pipe(
+            Effect.andThen(flushObservations),
+            Effect.forkIn(scope),
+          );
+        }
       });
       const notifyInboxChanged = Effect.fn("DatabaseNotifierRuntime.notifyInboxChanged")(function* (
         event: InboxChangedEvent,

@@ -48,6 +48,7 @@ impl RemoteAdmission for ProjectWorkspaceRead {
             | Self::SessionWorkPage { .. }
             | Self::TaskWindow { .. }
             | Self::TaskWindows { .. }
+            | Self::TaskRows { .. }
             | Self::SidebarOverview { .. }
             | Self::SidebarSectionWindow { .. }
             | Self::SidebarSectionItemWindow { .. }

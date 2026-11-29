@@ -323,6 +323,7 @@ pub(super) fn delete_session(
     let mut project_ids = Vec::new();
     let mut scopes = Vec::new();
     let mut deleted_folders = Vec::new();
+    let mut affected_pages = Vec::new();
     for id in session_ids.iter().rev() {
         let current = require_session(connection, library_id, id)?;
         if let Some(thread_id) = &current.thread_id {
@@ -349,6 +350,12 @@ pub(super) fn delete_session(
         {
             deleted_folders.push(folder);
         }
+        affected_pages.extend(
+            connection
+                .prepare("SELECT page_id FROM project_session_pages WHERE session_id = ?1")?
+                .query_map([id], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?,
+        );
         if connection.execute("DELETE FROM project_sessions WHERE id = ?1", [id])? != 1 {
             return Err(corrupt("Project Session disappeared during deletion"));
         }
@@ -372,6 +379,8 @@ pub(super) fn delete_session(
         .collect::<Result<Vec<_>, _>>()?;
     project_ids.sort();
     project_ids.dedup();
+    affected_pages.sort();
+    affected_pages.dedup();
     finish_lifecycle_mutation_with_folders(
         connection,
         library_id,
@@ -386,6 +395,7 @@ pub(super) fn delete_session(
         scopes,
         authority.project_id.as_deref(),
         &[],
+        affected_pages,
         sqlite_now(connection)?,
         deleted_folders,
     )
@@ -685,6 +695,18 @@ pub(super) fn record_session_activity(
             &now,
         );
     }
+    let mut scopes = Vec::new();
+    for id in &session_ids {
+        let project_id: Option<String> = connection.query_row(
+            "SELECT project_id FROM project_sessions WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )?;
+        let scope = project_session_scope(project_id.as_deref());
+        if !scopes.contains(&scope) {
+            scopes.push(scope);
+        }
+    }
     finish_lifecycle_mutation(
         connection,
         library_id,
@@ -696,7 +718,7 @@ pub(super) fn record_session_activity(
         vec![],
         session_ids,
         vec![],
-        vec![ProjectSessionInvalidationScope::All],
+        scopes,
         None,
         &[],
         now,
@@ -805,6 +827,7 @@ pub(super) fn finish_lifecycle_mutation(
         session_summary_scopes,
         change_project_id,
         handed_off_page_ids,
+        Vec::new(),
         committed_at,
         Vec::new(),
     )
@@ -825,6 +848,7 @@ fn finish_lifecycle_mutation_with_folders(
     session_summary_scopes: Vec<nodex_core_contracts::workspace::ProjectSessionInvalidationScope>,
     change_project_id: Option<&str>,
     handed_off_page_ids: &[String],
+    affected_pages: Vec<String>,
     committed_at: String,
     deleted_folders: Vec<nodex_core_contracts::workspace::ChatFolder>,
 ) -> Result<ProjectWorkspaceApplyOutcome, StoreError> {
@@ -841,7 +865,7 @@ fn finish_lifecycle_mutation_with_folders(
         block_ids: Vec::new(),
         document_ids: Vec::new(),
         database_ids: Vec::new(),
-        page_ids: Vec::new(),
+        page_ids: affected_pages,
         data_source_ids: Vec::new(),
         view_ids: Vec::new(),
         document_heads: Vec::new(),

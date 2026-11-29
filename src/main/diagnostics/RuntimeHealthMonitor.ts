@@ -78,7 +78,7 @@ const monitor = Effect.gen(function* () {
       const after = yield* readCore;
       if (after) corePids.add(after.pid);
       const processes = yield* sampleProcesses(trigger, after?.pid ?? null);
-      logDevRuntimeMetric("runtime.health", {
+      logDevRuntimeMetric("runtime.health", () => ({
         trigger,
         windowMs: Math.round(performance.now() - startedAt),
         eventLoop: loop,
@@ -92,7 +92,7 @@ const monitor = Effect.gen(function* () {
           agentRuntime: Math.max(0, processRoles.starts("agent-runtime") - 1),
           ...gone,
         },
-      });
+      }));
       return after;
     });
   };

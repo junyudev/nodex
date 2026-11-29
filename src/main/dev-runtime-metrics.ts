@@ -30,11 +30,11 @@ export function approximateJsonPayloadBytes(value: unknown): number | null {
   }
 }
 
-export function logDevRuntimeMetric(metric: string, fields: DevRuntimeMetricFields = {}): void {
+export function logDevRuntimeMetric(metric: string, fields?: () => DevRuntimeMetricFields): void {
   if (!isDevRuntimeMetricsEnabled()) return;
   devRuntimeMetricLogger.info("dev runtime metric", {
     metric,
-    ...fields,
+    ...fields?.(),
     ...codexPeerMetrics.snapshot(),
   });
 }

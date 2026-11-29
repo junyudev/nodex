@@ -1,3 +1,4 @@
+import { approximateJsonPayloadBytes, logDevRuntimeMetric } from "../dev-runtime-metrics";
 import { CoreApplicationAgent } from "../core-runtime/CoreApplicationAgent";
 import { NEW_CHAT_TITLE } from "../../shared/session-title";
 import { HostWorkspace } from "../../host/HostWorkspace";
@@ -47,6 +48,7 @@ import type {
   PageChatWindowInput,
   ProjectSession,
   ProjectSessionSettledResult,
+  ProjectSessionCatalogRows,
   ProjectSessionSummaryWindow,
   SessionSideChatWindow,
   SessionSideChatWindowInput,
@@ -308,12 +310,18 @@ export interface ProjectWorkspaceService {
   readonly listProjectSessionSummaryWindow: (
     projectId: string | null,
     input?: ProjectSessionSummaryWindowInput,
+    revision?: number,
   ) => ProjectWorkspaceEffect<ProjectSessionSummaryWindow>;
   /** Several lanes of one scope's chat list, in request order, from one Core snapshot. */
   readonly listProjectSessionSummaryLanes: (
     projectId: string | null,
     lanes: readonly ProjectSessionSummaryWindowInput[],
+    revision?: number,
   ) => ProjectWorkspaceEffect<readonly ProjectSessionSummaryWindow[]>;
+  readonly readProjectSessionCatalogRows: (
+    sessionIds: readonly string[],
+    revision: number,
+  ) => ProjectWorkspaceEffect<ProjectSessionCatalogRows>;
   readonly readSidebarOverview: (
     includeArchived?: boolean,
     input?: ProjectSessionSummaryWindowInput,
@@ -594,6 +602,44 @@ export const make: Effect.Effect<ProjectWorkspaceService, never, CoreModules | S
         .read(request, undefined, projectId)
         .pipe(Effect.mapError((cause) => projectWorkspaceError(operation, cause)));
 
+    // A ProjectWorkspace instance belongs to one Space and Member. A revisioned desktop
+    // repair can share its completed snapshot briefly with the other windows handling that
+    // commit. Ordinary reads only share while simultaneously in flight.
+    const catalogReads = yield* RcMap.make({
+      idleTimeToLive: (key: string) => (key.startsWith("[null,") ? 0 : "250 millis"),
+      lookup: (key: string) => {
+        const [, request] = JSON.parse(key) as [number | null, ProjectWorkspaceRead];
+        return read(request.kind, request).pipe(
+          Effect.tap((result) =>
+            Effect.sync(() =>
+              logDevRuntimeMetric("core.workspace_tasks_read", () => ({
+                queryKind: request.kind,
+                projectId:
+                  request.kind === "task_window" || request.kind === "task_windows"
+                    ? request.project_id
+                    : undefined,
+                wholeLibrary:
+                  request.kind === "task_window" || request.kind === "task_windows"
+                    ? request.whole_library
+                    : undefined,
+                hasCursor:
+                  request.kind === "task_window"
+                    ? Boolean(request.window.after)
+                    : request.kind === "task_windows"
+                      ? request.lanes.some((lane) => Boolean(lane.window.after))
+                      : undefined,
+                approxPayloadBytes: approximateJsonPayloadBytes(result.value),
+              })),
+            ),
+          ),
+        );
+      },
+    });
+    const readCatalog = (request: ProjectWorkspaceRead, revision?: number) =>
+      Effect.scoped(RcMap.get(catalogReads, JSON.stringify([revision ?? null, request]))).pipe(
+        Effect.mapError((cause) => projectWorkspaceError(request.kind, cause)),
+      );
+
     const applyWithId = (
       operation: string,
       operationId: string,
@@ -837,16 +883,23 @@ export const make: Effect.Effect<ProjectWorkspaceService, never, CoreModules | S
 
     const listProjectSessionSummaryWindow = Effect.fn(
       "ProjectWorkspace.listProjectSessionSummaryWindow",
-    )(function* (projectId: string | null, input?: ProjectSessionSummaryWindowInput) {
+    )(function* (
+      projectId: string | null,
+      input?: ProjectSessionSummaryWindowInput,
+      revision?: number,
+    ) {
       const parsed = yield* evaluate("session.window", () =>
         ProjectSessionSummaryWindowInputSchema.parse(input ?? {}),
       );
-      const snapshot = yield* read("session.window", {
-        kind: "task_window",
-        project_id: projectId,
-        whole_library: yield* wholeLibrary(projectId, [parsed]),
-        ...taskLane(parsed),
-      });
+      const snapshot = yield* readCatalog(
+        {
+          kind: "task_window",
+          project_id: projectId,
+          whole_library: yield* wholeLibrary(projectId, [parsed]),
+          ...taskLane(parsed),
+        },
+        revision,
+      );
       return yield* evaluate("session.window", () =>
         summaryWindowFromCore(expectVariant(snapshot, "task_window").tasks),
       );
@@ -854,19 +907,60 @@ export const make: Effect.Effect<ProjectWorkspaceService, never, CoreModules | S
 
     const listProjectSessionSummaryLanes = Effect.fn(
       "ProjectWorkspace.listProjectSessionSummaryLanes",
-    )(function* (projectId: string | null, input: readonly ProjectSessionSummaryWindowInput[]) {
+    )(function* (
+      projectId: string | null,
+      input: readonly ProjectSessionSummaryWindowInput[],
+      revision?: number,
+    ) {
       const lanes = yield* evaluate("session.lanes", () =>
         ProjectSessionSummaryLanesInputSchema.parse(input),
       );
-      const snapshot = yield* read("session.lanes", {
-        kind: "task_windows",
-        project_id: projectId,
-        whole_library: yield* wholeLibrary(projectId, lanes),
-        lanes: lanes.map(taskLane),
-      });
+      const snapshot = yield* readCatalog(
+        {
+          kind: "task_windows",
+          project_id: projectId,
+          whole_library: yield* wholeLibrary(projectId, lanes),
+          lanes: lanes.map(taskLane),
+        },
+        revision,
+      );
       return yield* evaluate("session.lanes", () =>
         expectVariant(snapshot, "task_windows").lanes.map(summaryWindowFromCore),
       );
+    });
+
+    const readProjectSessionCatalogRows = Effect.fn(
+      "ProjectWorkspace.readProjectSessionCatalogRows",
+    )(function* (sessionIds: readonly string[], revision: number) {
+      const ids = yield* evaluate("session.rows", () => {
+        if (
+          !Array.isArray(sessionIds) ||
+          sessionIds.length > 64 ||
+          sessionIds.some((id) => typeof id !== "string" || !id || id.length > 512) ||
+          !Number.isSafeInteger(revision) ||
+          revision < 0
+        ) {
+          throw new Error("Invalid chat catalog row request");
+        }
+        return [...new Set(sessionIds)].sort((left, right) => left.localeCompare(right));
+      });
+      const snapshot = yield* readCatalog({ kind: "task_rows", session_ids: ids }, revision);
+      return yield* evaluate("session.rows", (): ProjectSessionCatalogRows => {
+        const value = expectVariant(snapshot, "task_rows");
+        return {
+          projectionRevision: value.projection_revision,
+          rows: value.rows.map((row) => ({
+            summary: projectWorkspaceTaskFromCore(row.task),
+            listed: row.listed,
+            builtin: row.builtin,
+            sideChat: row.side_chat_source_id
+              ? { sourceId: row.side_chat_source_id, title: row.side_chat_title! }
+              : null,
+            pageIds: row.page_ids,
+            hasMorePages: row.has_more_pages,
+          })),
+        };
+      });
     });
 
     const readSidebarOverview = Effect.fn("ProjectWorkspace.readSidebarOverview")(function* (
@@ -1863,6 +1957,7 @@ export const make: Effect.Effect<ProjectWorkspaceService, never, CoreModules | S
       setProjectLifecycle,
       listProjectSessionSummaryWindow,
       listProjectSessionSummaryLanes,
+      readProjectSessionCatalogRows,
       readSidebarOverview,
       getProjectSession: readSession,
       listSessionSideChats,

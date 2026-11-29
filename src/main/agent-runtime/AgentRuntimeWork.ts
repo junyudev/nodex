@@ -27,7 +27,7 @@ export const AgentRuntimeWorkLedger = Context.Reference<RuntimeWorkLedger | null
         ? createRuntimeWorkLedger({
             settleMs: RUNTIME_WORK_SETTLE_MS,
             onSettled: (work, metrics) =>
-              logDevRuntimeMetric("agent-runtime.work", { work, metrics }),
+              logDevRuntimeMetric("agent-runtime.work", () => ({ work, metrics })),
           })
         : null,
   },

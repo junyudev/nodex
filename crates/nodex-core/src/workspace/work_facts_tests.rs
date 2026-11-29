@@ -1132,3 +1132,75 @@ fn blocked_and_review_turns_notify_without_additional_input() {
     });
     check(TurnReason::Review);
 }
+
+#[test]
+fn progress_keeps_the_durable_observation_without_waking_catalogs() {
+    use nodex_core_contracts::CoreModuleEventPayload;
+
+    let w = seeded_workspace();
+    apply(
+        &w.module,
+        "launch:working-catalog",
+        launch("working-catalog"),
+    );
+    let working: SessionExecutionObservation = serde_json::from_value(serde_json::json!({
+        "state": "working", "runId": "run:catalog", "runStartedAt": 1,
+        "pendingRequestIds": [], "pendingRequests": [], "queue": null, "terminalStatus": null,
+        "personStopped": false, "stalled": false, "progressFingerprint": "initial", "progressSince": 1
+    })).unwrap();
+    let publish = |operation, expected_revision, observation| {
+        let outcome = w
+            .module
+            .apply(
+                &context(),
+                request(
+                    operation,
+                    ProjectWorkspaceIntent::RecordSessionExecution {
+                        session_id: "working-catalog".into(),
+                        expected_revision,
+                        observation,
+                        scoped_observations: vec![],
+                    },
+                ),
+            )
+            .expect("observe Session");
+        let event = outcome.event.expect("committed observation");
+        let CoreModuleEventPayload::ProjectWorkspace(event) = event.payload else {
+            panic!("Workspace event")
+        };
+        event
+    };
+
+    let started = publish("observe:start", 0, working.clone());
+    assert_eq!(started.session_detail_ids, ["working-catalog"]);
+    let mut moving = working;
+    moving.progress_fingerprint = Some("advanced stream".into());
+    moving.progress_since = 2;
+    moving.last_reply_excerpt = Some("still writing".into());
+    let progress = publish("observe:progress", 1, moving.clone());
+    assert!(progress.session_summary_scopes.is_empty());
+    assert!(progress.session_detail_ids.is_empty());
+
+    let ProjectWorkspaceReadValue::SessionExecutionObserver {
+        observer: Some(observer),
+    } = read(
+        &w.module,
+        ProjectWorkspaceRead::SessionExecutionObserver {
+            session_id: "working-catalog".into(),
+        },
+    )
+    else {
+        panic!("Session observer")
+    };
+    assert_eq!(observer.revision, 2);
+    assert_eq!(observer.observation.as_ref().unwrap().progress_since, 2);
+
+    moving.state = SessionExecutionState::Idle;
+    moving.terminal_status = Some(SessionExecutionTerminalStatus::Completed);
+    let finished = publish("observe:finished", 2, moving);
+    assert_eq!(
+        finished.session_summary_scopes,
+        [ProjectSessionInvalidationScope::Projectless]
+    );
+    assert_eq!(finished.session_detail_ids, ["working-catalog"]);
+}

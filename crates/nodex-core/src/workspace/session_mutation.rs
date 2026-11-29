@@ -24,9 +24,10 @@ pub(super) struct SessionAuthority {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum SessionInvalidationKind {
+pub(super) enum SessionInvalidationKind<'a> {
     None,
     SummaryAndDetail,
+    LinkedPage(&'a str),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1114,11 +1115,24 @@ pub(super) fn finish_session_mutation(
     session_id: &str,
     authority: &SessionAuthority,
     thread_ids: Vec<String>,
-    invalidation: SessionInvalidationKind,
+    invalidation: SessionInvalidationKind<'_>,
     committed_at: String,
 ) -> Result<ProjectWorkspaceApplyOutcome, StoreError> {
     let project_ids = authority.project_id.iter().cloned().collect::<Vec<_>>();
     let change_project_id = authority.project_id.clone();
+    let (session_ids, session_summary_scopes) =
+        if matches!(invalidation, SessionInvalidationKind::None) {
+            (vec![], vec![])
+        } else {
+            (
+                vec![session_id.to_owned()],
+                vec![project_session_scope(authority.project_id.as_deref())],
+            )
+        };
+    let page_ids = match invalidation {
+        SessionInvalidationKind::LinkedPage(page_id) => vec![page_id.to_owned()],
+        _ => vec![],
+    };
     finish_mutation(
         connection,
         context,
@@ -1130,27 +1144,14 @@ pub(super) fn finish_session_mutation(
             project_catalog_change: None,
             change_project_id,
             project_ids,
-            session_ids: match invalidation {
-                SessionInvalidationKind::None => Vec::new(),
-                SessionInvalidationKind::SummaryAndDetail => vec![session_id.to_owned()],
-            },
+            session_ids: session_ids.clone(),
             thread_ids,
-            session_summary_scopes: match invalidation {
-                SessionInvalidationKind::None => Vec::new(),
-                SessionInvalidationKind::SummaryAndDetail => {
-                    vec![project_session_scope(authority.project_id.as_deref())]
-                }
-            },
-            session_detail_ids: match invalidation {
-                SessionInvalidationKind::None => Vec::new(),
-                SessionInvalidationKind::SummaryAndDetail => {
-                    vec![session_id.to_owned()]
-                }
-            },
+            session_summary_scopes,
+            session_detail_ids: session_ids,
             block_ids: Vec::new(),
             document_ids: Vec::new(),
             database_ids: Vec::new(),
-            page_ids: Vec::new(),
+            page_ids,
             data_source_ids: Vec::new(),
             view_ids: Vec::new(),
             document_heads: Vec::new(),

@@ -798,10 +798,12 @@ export const projectWorkspaceSessionFromCore = (
   thread,
 });
 
-export const projectWorkspaceTaskFromCore = (task: CoreTask): ProjectSessionSummary =>
-  fromCoreSessionSummary(
+export const projectWorkspaceTaskFromCore = (task: CoreTask): ProjectSessionSummary => ({
+  ...fromCoreSessionSummary(
     task.session,
     task.thread
       ? fromCoreTaskThread(task.thread, task.session.id, task.session.project_id ?? null)
       : null,
-  );
+  ),
+  manualRank: task.manual_rank ?? null,
+});

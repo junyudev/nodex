@@ -1231,6 +1231,7 @@ export interface ProjectSessionStart {
 }
 
 export interface ProjectSessionSummary {
+  manualRank?: number | null;
   id: string;
   projectId: string | null;
   noThreadFallbackTitle: string;
@@ -1317,8 +1318,27 @@ export interface SessionSideChatWindow {
   readonly projectionRevision: number;
 }
 
+/** Catalog point reads also address Page and side-chat lists that contain the chat. */
+export interface ProjectSessionCatalogRows {
+  readonly projectionRevision: number;
+  readonly rows: readonly {
+    readonly summary: ProjectSessionSummary;
+    readonly listed: boolean;
+    readonly builtin: boolean;
+    readonly sideChat: { readonly sourceId: string; readonly title: string } | null;
+    readonly pageIds: readonly string[];
+    readonly hasMorePages: boolean;
+  }[];
+}
+
 export interface ProjectSessionSummaryWindow {
   items: ProjectSessionSummary[];
+  /** A renderer window that already includes the result of a continuation read. */
+  hasLoadedContinuation?: true;
+  /** The original last row's sort coordinate after a point patch changes the loaded prefix. */
+  continuation?: readonly [bucket: number, order: number, sessionId: string];
+  /** The continuation must see every point update applied to this prefix. */
+  minimumContinuationRevision?: number;
   /** All chats in the listing, including the ones beyond this window. */
   totalCount: number;
   nextCursor: string | null;
