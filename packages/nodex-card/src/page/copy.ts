@@ -47,7 +47,7 @@ export const pageCopy: Record<Locale, PageCopy> = {
     failed: "Could not make the image",
   },
   "zh-CN": {
-    title: "Nodex 洞察",
+    title: "Nodex 统计",
     cards: "可分享的卡片",
     skyline: "天际线",
     receipt: "账单",

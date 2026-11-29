@@ -119,7 +119,7 @@ translated, and the Simplified Chinese terminology.
 | Permission mode           | 权限模式               | Full access             | 完全访问权限       |
 | Read only                 | 只读                   | Approve / Deny          | 批准 / 拒绝        |
 | Dictation                 | 听写                   | Readback                | 朗读               |
-| Usage                     | 用量                   | Insights                | 洞察               |
+| Usage                     | 用量                   | Insights                | 统计               |
 | Snapshot                  | 快照                   | Backup                  | 备份               |
 | Revision                  | 版本                   | History                 | 历史记录           |
 | Restore                   | 恢复                   | Archive / Unarchive     | 归档 / 取消归档    |
