@@ -547,7 +547,16 @@ export async function installAppComponent(
     }
     const downloadStartedAt = performance.now();
     logger.info("Preparing Component archive download");
-    await downloadComponentArchive({ ...input, archive: definition.archive, file });
+    await downloadComponentArchive({
+      ...input,
+      archive: definition.archive,
+      file,
+      onMirrorFailure: (error) =>
+        logger.warn("Component download mirror failed, trying GitHub", {
+          reason: error.reason,
+          cause: String(error.cause ?? error),
+        }),
+    });
     logger.info("Component archive verified", {
       downloadMs: Math.round(performance.now() - downloadStartedAt),
     });

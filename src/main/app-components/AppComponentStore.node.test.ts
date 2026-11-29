@@ -58,7 +58,7 @@ import {
   setAppComponentTombstone,
   setAppComponentWanted,
 } from "./AppComponentStore";
-import type { ComponentFetch } from "./AppComponentDownload";
+import { downloadComponentArchive, type ComponentFetch } from "./AppComponentDownload";
 import { isolatedClaudeProbe } from "@nodex/agent-runtime/contracts";
 import type { AppComponentInstallation, AppComponentState } from "../../shared/app-components";
 import { claudeCodeReadiness } from "./ClaudeCodeComponent";
@@ -245,6 +245,140 @@ describe("AppComponentStore", () => {
       ).toBe("some data");
     },
   );
+
+  describe("runtime archive mirrors", () => {
+    const tag = "browser-runtime-v26.1117.41037";
+    const assetName = "nodex-browser-runtime-26.1117.41037-darwin-arm64.tar.gz";
+    const github = `https://github.com/junyudev/nodex/releases/download/${tag}/${assetName}`;
+    const mirror = `https://dl.nodex.jyu.app/runtimes/${tag}/${assetName}`;
+    const body = Buffer.from("locked archive");
+    const archive = { assetName, url: github, sha256: sha256(body), size: body.length };
+
+    async function downloadFixture() {
+      const file = path.join(await tempDir(), "archive.part");
+      return { archive, file, onProgress: () => {}, signal: new AbortController().signal };
+    }
+
+    test("a verified mirror download needs no GitHub request", async () => {
+      const input = await downloadFixture();
+      const fetch = vi.fn<ComponentFetch>(async () => new Response(new Uint8Array(body)));
+      await downloadComponentArchive({ ...input, fetch });
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual([mirror]);
+      expect(await readFile(input.file)).toEqual(body);
+    });
+
+    test.each([404, 503])(
+      "falls back to GitHub when the mirror returns HTTP %s",
+      async (status) => {
+        const input = await downloadFixture();
+        const fetch = vi.fn<ComponentFetch>(async (url) =>
+          url === mirror ? new Response(null, { status }) : new Response(new Uint8Array(body)),
+        );
+        await downloadComponentArchive({ ...input, fetch });
+        expect(fetch.mock.calls.map(([url]) => url)).toEqual([mirror, github]);
+        expect(await readFile(input.file)).toEqual(body);
+      },
+    );
+
+    test("resumes an interrupted mirror download on GitHub", async () => {
+      const input = await downloadFixture();
+      const split = 5;
+      let disconnect: (() => void) | undefined;
+      const fetch = await serve((request, response) => {
+        if (request.url?.startsWith("/runtimes/")) {
+          response.writeHead(200, { "content-length": body.length });
+          response.write(body.subarray(0, split));
+          disconnect = () => response.destroy();
+          return;
+        }
+        if (request.headers.range !== `bytes=${split}-`) {
+          response.writeHead(400).end();
+          return;
+        }
+        response.writeHead(206, {
+          "content-range": `bytes ${split}-${body.length - 1}/${body.length}`,
+        });
+        response.end(body.subarray(split));
+      });
+      const download = downloadComponentArchive({ ...input, fetch });
+      await expect.poll(async () => (await lstat(input.file).catch(() => null))?.size).toBe(split);
+      disconnect?.();
+      await download;
+      expect(await readFile(input.file)).toEqual(body);
+    });
+
+    test("discards corrupt mirror bytes before requesting the whole GitHub archive", async () => {
+      const input = await downloadFixture();
+      const fetch: ComponentFetch = async (url, init) => {
+        if (url === mirror) return new Response(new Uint8Array(body.length));
+        expect(url).toBe(github);
+        expect(new Headers(init.headers).get("Range")).toBeNull();
+        await expect(lstat(input.file)).rejects.toMatchObject({ code: "ENOENT" });
+        return new Response(new Uint8Array(body));
+      };
+      await downloadComponentArchive({ ...input, fetch });
+      expect(await readFile(input.file)).toEqual(body);
+    });
+
+    test("keeps a partial archive when the mirror redirects to HTTP", async () => {
+      const input = await downloadFixture();
+      await writeFile(input.file, body.subarray(0, 5));
+      const fetch = vi.fn<ComponentFetch>(async (url, init) => {
+        if (url === mirror) return Response.redirect("http://example.test/archive");
+        expect(new Headers(init.headers).get("Range")).toBe("bytes=5-");
+        return new Response(new Uint8Array(body));
+      });
+      await downloadComponentArchive({ ...input, fetch });
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual([mirror, github]);
+      expect(await readFile(input.file)).toEqual(body);
+    });
+
+    test("reports the final candidate's failure after both sources fail", async () => {
+      const input = await downloadFixture();
+      const fetch: ComponentFetch = async (url) =>
+        new Response(null, { status: url === mirror ? 404 : 503 });
+      await expect(downloadComponentArchive({ ...input, fetch })).rejects.toMatchObject({
+        reason: "network",
+        cause: { message: "Component download returned HTTP 503." },
+      });
+    });
+
+    test("canceling an in-flight mirror download never starts GitHub", async () => {
+      const input = await downloadFixture();
+      const controller = new AbortController();
+      const fetch = vi.fn(
+        await serve((_request, response) => {
+          response.writeHead(200, { "content-length": body.length });
+          response.write(body.subarray(0, 5));
+        }),
+      );
+      const download = downloadComponentArchive({ ...input, fetch, signal: controller.signal });
+      const failed = expect(download).rejects.toMatchObject({ name: "AbortError" });
+      await expect.poll(async () => (await lstat(input.file).catch(() => null))?.size).toBe(5);
+      controller.abort();
+      await failed;
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual([mirror]);
+    });
+
+    test("a local save failure never starts GitHub", async () => {
+      const input = await downloadFixture();
+      const fetch = vi.fn<ComponentFetch>(async () => new Response(new Uint8Array(body)));
+      await expect(
+        downloadComponentArchive({ ...input, file: path.join(input.file, "missing"), fetch }),
+      ).rejects.toMatchObject({ reason: "unknown", cause: { code: "ENOENT" } });
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual([mirror]);
+    });
+
+    test("an official Codex archive uses only its upstream URL", async () => {
+      const input = await downloadFixture();
+      const url = codexRelease.builds["darwin-arm64"].url;
+      const fetch = vi.fn<ComponentFetch>(async () => new Response(null, { status: 503 }));
+      await expect(
+        downloadComponentArchive({ ...input, archive: { ...archive, url }, fetch }),
+      ).rejects.toMatchObject({ reason: "network" });
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual([url]);
+    });
+  });
 
   test.each(["overflow", "digest"] as const)(
     "deletes the partial on %s verification failure",

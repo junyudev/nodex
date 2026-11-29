@@ -6,6 +6,7 @@ import { pipeline } from "node:stream/promises";
 import { APP_COMPONENT_MANIFEST_MAX_BYTES } from "../../shared/app-component-manifest";
 
 import type { AppComponentFailureReason } from "../../shared/app-components";
+import { runtimeMirrorUrl } from "../../shared/release-download";
 import { sha256File } from "../platform/node/pinned-tar-archive";
 import type { AppComponentArchive } from "./AppComponentCatalog";
 
@@ -21,6 +22,8 @@ export class AppComponentInstallError extends Error {
   }
 }
 
+class ComponentSourceError extends AppComponentInstallError {}
+
 export async function fetchComponentResource(
   url: string,
   fetch: ComponentFetch,
@@ -30,7 +33,7 @@ export async function fetchComponentResource(
   for (let redirects = 0; redirects <= 5; redirects += 1) {
     const parsed = new URL(url);
     if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
-      throw new AppComponentInstallError("integrity", "Component downloads require HTTPS.");
+      throw new ComponentSourceError("integrity", "Component downloads require HTTPS.");
     }
     const response = await fetch(url, {
       signal,
@@ -61,127 +64,168 @@ export async function componentPartialSize(file: string): Promise<number> {
   throw new AppComponentInstallError("integrity", "Component download path is invalid.");
 }
 
-/** Retain interrupted transfers. Remove any file whose bytes fail verification. */
-export async function downloadComponentArchive(input: {
+type ArchiveDownload = {
   readonly archive: AppComponentArchive;
   readonly file: string;
   readonly fetch: ComponentFetch;
   readonly signal: AbortSignal;
   readonly onProgress: (received: number) => void;
-}): Promise<void> {
+  readonly onMirrorFailure?: (error: AppComponentInstallError) => void;
+};
+
+class ArchiveIntegrityError extends ComponentSourceError {
+  constructor(message: string) {
+    super("integrity", message);
+  }
+}
+
+const interrupted = (cause: unknown) =>
+  new ComponentSourceError("network", "The component download was interrupted.", { cause });
+
+function failToSave(cause: unknown): never {
+  if (cause instanceof AppComponentInstallError) throw cause;
+  if ((cause as NodeJS.ErrnoException | null)?.code === "ENOSPC") {
+    throw new AppComponentInstallError(
+      "disk-space",
+      "There is not enough space to install this component.",
+      { cause },
+    );
+  }
+  throw new AppComponentInstallError("unknown", "Nodex could not save the component download.", {
+    cause,
+  });
+}
+
+async function transferArchive(url: string, offset: number, input: ArchiveDownload): Promise<void> {
   const { archive, file, signal, onProgress } = input;
-  let response: Response | undefined;
+  const response = await fetchComponentResource(
+    url,
+    input.fetch,
+    {
+      "Accept-Encoding": "identity",
+      ...(offset ? { Range: `bytes=${offset}-` } : {}),
+    },
+    signal,
+  ).catch((cause: unknown) => {
+    if (cause instanceof AppComponentInstallError) throw cause;
+    throw interrupted(cause);
+  });
+
   try {
-    const offset = await componentPartialSize(file);
-    if (offset > archive.size) {
-      throw new AppComponentInstallError(
-        "integrity",
-        "Component download exceeds its locked size.",
-      );
+    if (response.status !== 200 && response.status !== 206) {
+      throw interrupted(new Error(`Component download returned HTTP ${response.status}.`));
     }
-    let received = offset;
-    onProgress(received);
-    if (offset < archive.size) {
-      response = await fetchComponentResource(
-        archive.url,
-        input.fetch,
-        {
-          "Accept-Encoding": "identity",
-          ...(offset ? { Range: `bytes=${offset}-` } : {}),
-        },
-        signal,
-      );
-      if (response.status !== 200 && response.status !== 206) {
-        throw new Error(`Component download returned HTTP ${response.status}.`);
-      }
-      if (response.status === 200) received = 0;
-      if (
-        (response.status === 206 &&
-          (!offset ||
-            response.headers.get("content-range") !==
-              `bytes ${offset}-${archive.size - 1}/${archive.size}`)) ||
-        (response.headers.has("content-length") &&
-          response.headers.get("content-length") !== String(archive.size - received))
-      ) {
-        throw new AppComponentInstallError(
-          "integrity",
-          "Component response size does not match its lock.",
-        );
-      }
-      if (!response.body) throw new Error("Component download returned no data.");
-      if (received !== offset) onProgress(received);
-      let lastReport = performance.now();
-      const flags =
-        constants.O_WRONLY |
-        constants.O_CREAT |
-        (process.platform === "win32" ? 0 : constants.O_NOFOLLOW) |
-        (received ? constants.O_APPEND : constants.O_TRUNC);
-      const output = await open(file, flags, 0o600);
-      await pipeline(
-        Readable.fromWeb(response.body as import("node:stream/web").ReadableStream),
-        new Transform({
-          transform(chunk: Buffer, _encoding, callback) {
-            received += chunk.length;
-            if (received > archive.size) {
-              callback(
-                new AppComponentInstallError(
-                  "integrity",
-                  "Component download exceeds its locked size.",
-                ),
-              );
-              return;
-            }
-            const now = performance.now();
-            if (now - lastReport >= 150 || received === archive.size) {
-              lastReport = now;
-              onProgress(received);
-            }
-            callback(null, chunk);
-          },
-        }),
-        output.createWriteStream(),
-        { signal },
-      ).finally(() => output.close());
-    }
+    let received = response.status === 200 ? 0 : offset;
     if (
-      received !== archive.size ||
-      (await componentPartialSize(file)) !== archive.size ||
-      (await sha256File(file, signal)) !== archive.sha256
+      (response.status === 206 &&
+        (!offset ||
+          response.headers.get("content-range") !==
+            `bytes ${offset}-${archive.size - 1}/${archive.size}`)) ||
+      (response.headers.has("content-length") &&
+        response.headers.get("content-length") !== String(archive.size - received))
     ) {
-      throw new AppComponentInstallError(
-        "integrity",
-        "Component download does not match its release lock.",
-      );
+      throw new ArchiveIntegrityError("Component response size does not match its lock.");
+    }
+    if (!response.body) throw interrupted(new Error("Component download returned no data."));
+    if (received !== offset) onProgress(received);
+    let lastReport = performance.now();
+    const flags =
+      constants.O_WRONLY |
+      constants.O_CREAT |
+      (process.platform === "win32" ? 0 : constants.O_NOFOLLOW) |
+      (received ? constants.O_APPEND : constants.O_TRUNC);
+    const output = await open(file, flags, 0o600).catch(failToSave);
+    const source = Readable.fromWeb(response.body as import("node:stream/web").ReadableStream);
+    const destination = output.createWriteStream();
+    let readFailed = false;
+    // Pipeline forwards errors in both directions. Classify the read before it reaches the file.
+    source.once("error", () => {
+      readFailed = destination.errored === null;
+    });
+    await pipeline(
+      source,
+      new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+          received += chunk.length;
+          if (received > archive.size) {
+            callback(new ArchiveIntegrityError("Component download exceeds its locked size."));
+            return;
+          }
+          const now = performance.now();
+          if (now - lastReport >= 150 || received === archive.size) {
+            lastReport = now;
+            onProgress(received);
+          }
+          callback(null, chunk);
+        },
+      }),
+      destination,
+      { signal },
+    )
+      .catch((cause: unknown) => {
+        if (readFailed && !(cause instanceof AppComponentInstallError)) throw interrupted(cause);
+        failToSave(cause);
+      })
+      .finally(() => output.close().catch(failToSave));
+    if (received !== archive.size) {
+      throw new ArchiveIntegrityError("Component download does not match its release lock.");
+    }
+  } finally {
+    await response.body?.cancel().catch(() => undefined);
+  }
+}
+
+async function matchesArchive(input: ArchiveDownload): Promise<boolean> {
+  const { file, archive, signal } = input;
+  return (
+    (await componentPartialSize(file).catch(failToSave)) === archive.size &&
+    (await sha256File(file, signal).catch(failToSave)) === archive.sha256
+  );
+}
+
+async function downloadCandidate(url: string, input: ArchiveDownload): Promise<void> {
+  const { archive, file, signal, onProgress } = input;
+  const discard = () => rm(file, { force: true, recursive: true }).catch(failToSave);
+  signal.throwIfAborted();
+  try {
+    let offset = await componentPartialSize(file).catch(failToSave);
+    if (offset > archive.size) {
+      throw new ArchiveIntegrityError("Component download exceeds its locked size.");
+    }
+    onProgress(offset);
+    if (offset === archive.size) {
+      // An interrupted stream can leave a full file. Verify it before requesting another copy.
+      if (await matchesArchive(input)) return;
+      await discard();
+      offset = 0;
+      onProgress(offset);
+    }
+    await transferArchive(url, offset, input);
+    if (!(await matchesArchive(input))) {
+      throw new ArchiveIntegrityError("Component download does not match its release lock.");
     }
   } catch (error) {
-    if (error instanceof AppComponentInstallError && error.reason === "integrity") {
-      await rm(file, { force: true, recursive: true });
-      throw error;
-    }
     signal.throwIfAborted();
-    if ((error as NodeJS.ErrnoException | null)?.code === "ENOSPC") {
-      throw new AppComponentInstallError(
-        "disk-space",
-        "There is not enough space to install this component.",
-      );
-    }
-    if (
-      ["EACCES", "EPERM", "EIO", "EROFS", "ELOOP", "ENOTDIR"].includes(
-        (error as NodeJS.ErrnoException | null)?.code ?? "",
-      )
-    ) {
-      throw new AppComponentInstallError(
-        "unknown",
-        "Nodex could not save the component download.",
-        { cause: error },
-      );
-    }
-    throw new AppComponentInstallError("network", "The component download was interrupted.", {
-      cause: error,
-    });
-  } finally {
-    await response?.body?.cancel().catch(() => undefined);
+    if (error instanceof ArchiveIntegrityError) await discard();
+    throw error;
   }
+}
+
+/** Retain interrupted transfers across sources. Remove any file whose bytes fail verification. */
+export async function downloadComponentArchive(input: ArchiveDownload): Promise<void> {
+  const { archive, signal, onMirrorFailure } = input;
+  const mirror = runtimeMirrorUrl(archive.url);
+  if (mirror) {
+    try {
+      await downloadCandidate(mirror, input);
+      return;
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!(error instanceof ComponentSourceError)) throw error;
+      onMirrorFailure?.(error);
+    }
+  }
+  await downloadCandidate(archive.url, input);
 }
 
 /** Limit decoded response bytes even when a redirect or server omits Content-Length. */

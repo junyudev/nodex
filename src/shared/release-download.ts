@@ -4,15 +4,22 @@
  *
  * - GitHub Releases keeps every release permanently and is the archive of record.
  * - `dl.nodex.jyu.app` serves the same bytes from the release bucket at Cloudflare's edge: stable
- *   releases under `releases/<tag>/`, Nightlies under `nightly/<tag>/`. Objects there never change
- *   after upload, so a client verifies them with the same size, digest and signature.
+ *   releases under `releases/<tag>/`, Nightlies under `nightly/<tag>/`, and component runtimes
+ *   under `runtimes/<tag>/`. Objects there never change after upload. Clients apply the same
+ *   verification to the same bytes from either host.
  * - `nodex.jyu.app` serves the mutable pointers: the update feeds at `updates/<channel>/<arch>/`
  *   and `/dl/<target>`, which redirects to the current stable installer named by `latest/stable.json`.
  */
 
 export const RELEASE_DOWNLOAD_ORIGIN = "https://dl.nodex.jyu.app";
 const RELEASE_DOWNLOAD_HOST = new URL(RELEASE_DOWNLOAD_ORIGIN).host;
-const GITHUB_RELEASE_PATH = "/junyudev/nodex/releases/download/";
+export const NODEX_RELEASE_REPOSITORY = "junyudev/nodex";
+const GITHUB_RELEASE_PATH = `/${NODEX_RELEASE_REPOSITORY}/releases/download/`;
+const GITHUB_RELEASE_DOWNLOAD = `https://github.com${GITHUB_RELEASE_PATH}`;
+
+export const BROWSER_RUNTIME_RELEASE_TAG = /^browser-runtime-v\d+(?:\.\d+)+$/u;
+export const WORKSPACE_RUNTIME_TAG_PREFIX = "workspace-runtime-v";
+export const WORKSPACE_RUNTIME_DISTRIBUTION_ID = /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/u;
 
 export type ReleaseChannel = "stable" | "nightly";
 
@@ -47,7 +54,7 @@ export const releaseDownloadUrl = (tag: string, assetName: string): string =>
 /** The GitHub Releases URL of one asset; the archive of record for every release. */
 export function githubReleaseDownloadUrl(tag: string, assetName: string): string {
   releaseObjectKey(tag, assetName);
-  return `https://github.com${GITHUB_RELEASE_PATH}${tag}/${assetName}`;
+  return `${GITHUB_RELEASE_DOWNLOAD}${tag}/${assetName}`;
 }
 
 export interface ImmutableReleaseDownload {
@@ -83,6 +90,37 @@ export function parseImmutableReleaseDownloadUrl(value: string): ImmutableReleas
       ? githubReleaseDownloadUrl(download.tag, download.assetName)
       : releaseDownloadUrl(download.tag, download.assetName);
   return value === canonical ? download : null;
+}
+
+function isRuntimeReleaseTag(tag: string): boolean {
+  return (
+    BROWSER_RUNTIME_RELEASE_TAG.test(tag) ||
+    (tag.startsWith(WORKSPACE_RUNTIME_TAG_PREFIX) &&
+      WORKSPACE_RUNTIME_DISTRIBUTION_ID.test(tag.slice(WORKSPACE_RUNTIME_TAG_PREFIX.length)))
+  );
+}
+
+/** The release bucket key of one asset of a Nodex runtime release. */
+function runtimeObjectKey(tag: string, assetName: string): string {
+  if (!isRuntimeReleaseTag(tag) || !RELEASE_ASSET_NAME.test(assetName)) {
+    throw new Error(`Invalid Nodex runtime release asset: ${tag}/${assetName}.`);
+  }
+  return `runtimes/${tag}/${assetName}`;
+}
+
+export function githubRuntimeDownloadUrl(tag: string, assetName: string): string {
+  runtimeObjectKey(tag, assetName);
+  return `${GITHUB_RELEASE_DOWNLOAD}${tag}/${assetName}`;
+}
+
+/** Maps only the exact canonical GitHub URL of a Nodex runtime asset to the release bucket. */
+export function runtimeMirrorUrl(value: string): string | null {
+  const url = URL.parse(value);
+  if (url?.host !== "github.com" || !url.pathname.startsWith(GITHUB_RELEASE_PATH)) return null;
+  const [tag = "", assetName = ""] = url.pathname.slice(GITHUB_RELEASE_PATH.length).split("/");
+  if (!isRuntimeReleaseTag(tag) || !RELEASE_ASSET_NAME.test(assetName)) return null;
+  if (value !== githubRuntimeDownloadUrl(tag, assetName)) return null;
+  return `${RELEASE_DOWNLOAD_ORIGIN}/${runtimeObjectKey(tag, assetName)}`;
 }
 
 /** The release bucket key of the pointer `/dl/<target>` follows. */

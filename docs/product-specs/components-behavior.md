@@ -46,6 +46,11 @@ When matching Codex package files are already on the Mac, Nodex copies them into
 Component store and verifies the copy before use. A complete match avoids the download.
 The installed Component stays independent of the original installation.
 
+Desktop Tools and Document Tools download from `dl.nodex.jyu.app` first and fall
+back to the pinned GitHub Release archive if that download fails verification
+or is unavailable or interrupted. Both sources are checked against the same
+locked size and SHA-256 before Nodex verifies the unpacked manifest.
+
 - A download continues where it stopped after a lost connection or a restart.
 - When a download cannot start or finish, Nodex tries again by itself, waiting longer between
   attempts, for as long as the Component stays on.

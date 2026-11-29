@@ -1,7 +1,7 @@
 import { z } from "zod";
+import { WORKSPACE_RUNTIME_DISTRIBUTION_ID } from "./release-download";
 
 export const WORKSPACE_RUNTIME_MANIFEST = "workspace-runtime-manifest.json";
-export const WORKSPACE_RUNTIME_DISTRIBUTION_ID = /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/u;
 
 const relativePath = z
   .string()

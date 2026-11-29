@@ -737,7 +737,8 @@ materialized from a supplied archive or the digest-addressed cache. Automated
 distribution certifies the public downloads before publishing the app.
 
 The Desktop Tool release must never become the app Latest release. Publish
-published-target archives through:
+from the reviewed checkout with GitHub release access and the release bucket
+credentials exported as `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`.
 
 ```bash
 vp run browser-runtime:publish -- \
@@ -801,8 +802,11 @@ The publication command requires the reviewed release lock, proves the archive's
 size, hash, manifest, target architecture, and complete artifact closure,
 then creates or resumes an exact draft, uploads only missing assets, publishes
 only after creating against `--verify-tag`, forces `--latest=false`, and asserts
-Latest is unchanged. Create and push the runtime tag at an exact reviewed Nodex
-source commit first; do not use a bare `gh release create` for runtime releases.
+Latest is unchanged. After verifying the immutable GitHub release, the command
+mirrors the locked archives to `dl.nodex.jyu.app/runtimes/<tag>/<asset>` and
+checks their public sizes. Rerunning publication can finish a partial mirror.
+Create and push the runtime tag at an exact reviewed Nodex source commit before
+running the publication command.
 
 The primary Agent runtime's canonical lock binds the official Codex tag and
 peeled source commit, official checksum manifest, Apple silicon
@@ -839,11 +843,23 @@ The [runtime release procedure](../resources/workspace-runtime/README.md#stage-s
 covers staging, signing, archiving, guarded publication, and pinning. Publish to an
 immutable `workspace-runtime-v<distributionId>` tag without changing GitHub Latest.
 Keep the archive downloadable while supported Nodex releases pin it.
+`vp run workspace-runtime:publish` uses the same release bucket credentials as
+Desktop Tools and mirrors the locked archive after verifying the GitHub release.
 
 Distribution checks the pinned asset's URL and byte length independently of the local
 cache. It runs the document smoke with signed Python from a fresh extraction of the
 digest-verified archive. After-pack and app provenance checks reject a bundled
 `Contents/Resources/workspace-runtime`.
+
+### Recover runtime mirrors
+
+With `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` exported for the
+`nodex-releases` bucket, run `vp run release:mirror:runtimes` from the reviewed
+checkout. The command downloads each pinned Desktop Tools and Document Tools
+archive from GitHub Releases to a temporary directory, checks its locked size
+and SHA-256, uploads any missing immutable object, and checks its public size.
+It can be rerun after an interruption. Runtime objects are retained independently
+of automated Nightly pruning.
 
 ## Post-release acceptance
 

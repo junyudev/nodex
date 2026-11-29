@@ -4,6 +4,7 @@ import {
   parseImmutableReleaseDownloadUrl,
   parseStableReleasePointer,
   releaseObjectKey,
+  runtimeMirrorUrl,
 } from "./release-download";
 
 const stableTag = "v0.5.15";
@@ -61,6 +62,44 @@ describe("immutable release downloads", () => {
   test("keys release objects by channel, tag and filename", () => {
     expect(releaseObjectKey(stableTag, asset)).toBe(`releases/${stableTag}/${asset}`);
     expect(releaseObjectKey(nightlyTag, asset)).toBe(`nightly/${nightlyTag}/${asset}`);
+  });
+});
+
+describe("runtime mirrors", () => {
+  const runtimeTag = "browser-runtime-v26.1117.41037.2";
+  const archive = "nodex-browser-runtime-26.1117.41037-win32-x64.tar.gz";
+  const canonical = `${github}/${runtimeTag}/${archive}`;
+
+  test.each([
+    [runtimeTag, archive],
+    ["workspace-runtime-vpython-3.13.15-documents-20261104-2", "documents.tar.gz"],
+  ])("maps the canonical GitHub archive for %s", (tag, filename) => {
+    expect(runtimeMirrorUrl(`${github}/${tag}/${filename}`)).toBe(
+      `${bucket}/runtimes/${tag}/${filename}`,
+    );
+  });
+
+  test.each([
+    stableGitHubUrl,
+    `${github}/${nightlyTag}/${archive}`,
+    `${github}/browser-runtime-v1/${archive}`,
+    `${github}/workspace-runtime-v/${archive}`,
+    `${canonical}?`,
+    `${canonical}#`,
+    `${canonical}/extra`,
+    canonical.replace("https:", "http:"),
+    canonical.replace("github.com", "GITHUB.com"),
+    canonical.replace("github.com", "github.com:443"),
+    canonical.replace("github.com", "@github.com"),
+    canonical.replace("junyudev/nodex", "openai/codex"),
+    canonical.replace("/download/", "/download/../download/"),
+    canonical.replace(".tar.gz", "%2Etar.gz"),
+    `${bucket}/runtimes/${runtimeTag}/${archive}`,
+    "https://github.com/astral-sh/python-build-standalone/releases/download/v1/python.tar.gz",
+    "https://files.pythonhosted.org/packages/python.whl",
+    "https://registry.npmjs.org/@anthropic-ai/claude-code/-/claude-code-1.0.0.tgz",
+  ])("does not mirror %s", (url) => {
+    expect(runtimeMirrorUrl(url)).toBeNull();
   });
 });
 

@@ -160,6 +160,7 @@
     "release:finalize:sparkle": "tsx scripts/release/cli.ts finalize-sparkle",
     "release:fetch:sparkle-history": "tsx scripts/release/cli.ts fetch-sparkle-history",
     "release:publish:r2": "tsx scripts/release/cli.ts publish-r2",
+    "release:mirror:runtimes": "tsx scripts/release/cli.ts mirror-runtimes",
     "release:publish:feeds": "tsx scripts/release/cli.ts publish-feeds",
     "release:verify:feeds": "tsx scripts/release/cli.ts verify-feeds",
     "release:assemble": "tsx scripts/release/cli.ts assemble",
