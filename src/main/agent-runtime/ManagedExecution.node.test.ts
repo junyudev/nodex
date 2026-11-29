@@ -399,16 +399,16 @@ it.live(
             intent: { kind: "pause_work", scope },
           }),
         );
-        yield* f.application.reconcileExecutionHolds;
+        yield* f.application.reconcileExecutionHolds({ kind: "all" });
         const pauses = yield* f.readRows(
           "SELECT root_thread_id FROM orchestration_v2_execution_pauses",
         );
         expect(
           pauses.map((row) => String(row.root_thread_id)).toSorted((a, b) => a.localeCompare(b)),
         ).toEqual([first.threadId, second.threadId].toSorted((a, b) => a.localeCompare(b)));
-        yield* f.application.reconcileExecutionHolds.pipe(
+        yield* f.application.reconcileExecutionHolds({ kind: "all" }).pipe(
           Effect.repeat({
-            until: (result) => !result.requested,
+            until: (result) => result.length === 0,
             schedule: Schedule.spaced("20 millis"),
           }),
           Effect.timeout(STANDARD_TEST_TIMEOUT_MS),
@@ -432,7 +432,7 @@ it.live(
             intent: { kind: "resume_work", scope },
           }),
         );
-        yield* f.application.reconcileExecutionHolds;
+        yield* f.application.reconcileExecutionHolds({ kind: "all" });
         for (const chat of [first, second]) {
           const detail = yield* f.runtime
             .request("thread.read-details", { threadId: chat.threadId, runLimit: 10 })
@@ -531,9 +531,9 @@ it.live(
             intent: { kind: "resume_work", scope },
           }),
         );
-        yield* f.application.reconcileExecutionHolds.pipe(
+        yield* f.application.reconcileExecutionHolds({ kind: "all" }).pipe(
           Effect.repeat({
-            until: (result) => !result.requested,
+            until: (result) => result.length === 0,
             schedule: Schedule.spaced("20 millis"),
           }),
           Effect.timeout(STANDARD_TEST_TIMEOUT_MS),
@@ -556,7 +556,7 @@ it.live(
             }),
             Effect.timeout(ASYNC_WAIT_TIMEOUT_MS),
           );
-        yield* f.application.reconcileExecutionHolds;
+        yield* f.application.reconcileExecutionHolds({ kind: "all" });
         expect(
           (yield* f.readRows(
             "SELECT COUNT(*) AS count FROM orchestration_v2_projection_provider_turns WHERE status='running'",
@@ -888,7 +888,7 @@ it.live(
         yield* Effect.sleep("300 millis");
         yield* worker.drain;
         yield* apply({ kind: "pause_work", scope: projectHold });
-        yield* f.application.reconcileExecutionHolds;
+        yield* f.application.reconcileExecutionHolds({ kind: "all" });
         yield* apply({ kind: "resume_work", scope: pageHold });
         yield* worker.drain;
         const held = yield* read({
@@ -908,7 +908,7 @@ it.live(
           })).recentRuns,
         ).toHaveLength(1);
         yield* apply({ kind: "resume_work", scope: projectHold });
-        yield* f.application.reconcileExecutionHolds;
+        yield* f.application.reconcileExecutionHolds({ kind: "all" });
         yield* worker.drain;
         const delivered = yield* read({
           kind: "deliveries",

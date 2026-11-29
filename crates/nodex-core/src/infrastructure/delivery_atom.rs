@@ -158,6 +158,7 @@ fn inbox_messages_changed(library_id: &str) -> DeliveryAtomDraft {
                 thread_ids: Vec::new(),
                 session_summary_scopes: Vec::new(),
                 session_detail_ids: Vec::new(),
+                execution_hold_invalidation: None,
             },
         },
     )
@@ -905,6 +906,36 @@ fn compile_page_file_body_usage(
     )
 }
 
+/// The Workspace owner supplies only bound Chats whose effective policy may have changed.
+pub(crate) fn execution_holds_changed(
+    library_id: &str,
+    project_id: Option<String>,
+    invalidation: nodex_core_contracts::workspace::ExecutionHoldInvalidation,
+) -> DeliveryAtomDraft {
+    atom(
+        DeliveryAtomKind::ProjectWorkspaceChanged,
+        std::iter::once(library(library_id)).chain(project_id.as_ref().map(|project_id| {
+            ResourceKey::Project {
+                project_id: project_id.clone(),
+            }
+        })),
+        DeliveryAtomPayload::ProjectWorkspace {
+            library_id: library_id.to_owned(),
+            event: ProjectWorkspaceEvent {
+                kind: ProjectWorkspaceEventKind::WorkspaceChanged,
+                inbox_changed: false,
+                project_catalog_change: None,
+                project_ids: project_id.into_iter().collect(),
+                session_ids: Vec::new(),
+                thread_ids: Vec::new(),
+                session_summary_scopes: Vec::new(),
+                session_detail_ids: Vec::new(),
+                execution_hold_invalidation: Some(invalidation),
+            },
+        },
+    )
+}
+
 fn compile_workspace(
     library_id: &str,
     physical_project_id: Option<&str>,
@@ -931,6 +962,7 @@ fn compile_workspace(
                     thread_ids: Vec::new(),
                     session_summary_scopes: Vec::new(),
                     session_detail_ids: Vec::new(),
+                    execution_hold_invalidation: None,
                 },
             },
         ));
@@ -959,6 +991,7 @@ fn compile_workspace(
                     thread_ids: event.thread_ids,
                     session_summary_scopes: event.session_summary_scopes,
                     session_detail_ids: event.session_detail_ids,
+                    execution_hold_invalidation: None,
                 },
             },
         ));

@@ -900,6 +900,19 @@ pub(super) fn seal(connection: &Connection, context: &CommitContext) -> Result<i
         &document_effects,
     )?;
     compile_delivery_atoms(connection, context, &audience, &effects, &library_effects)?;
+    for (project_id, invalidation) in
+        crate::workspace::execution_holds::take_invalidations(connection)?
+    {
+        record_delivery_atoms(
+            connection,
+            context,
+            [super::delivery_atom::execution_holds_changed(
+                &audience.library_id,
+                project_id,
+                invalidation,
+            )],
+        )?;
+    }
     let delivery_atoms = canonical_delivery_atoms(connection, context)?;
     let impact = merged_projection_impact(&effects)?;
     let mut projection = draft_projection(connection, context)?;

@@ -433,11 +433,14 @@ const supervisor = Layer.effectContext(
           codexHome: platform.accountHome.sharedHome,
         });
       });
+    const notifyExecutionHoldTarget = (sessionId: string) =>
+      database.notifyExecutionHoldInvalidation({ kind: "sessions", session_ids: [sessionId] });
     const product = yield* makeApplication({
       connect: Deferred.await(ready).pipe(Effect.flatMap((runtime) => runtime.get())),
       currentConnection: Deferred.await(ready).pipe(
         Effect.flatMap((runtime) => runtime.currentConnection),
       ),
+      notifyExecutionHoldTarget,
       insightsUsageSources: (connection) =>
         Effect.try(() => {
           const configuration = prepared.get(connection.identity);
@@ -851,6 +854,7 @@ const supervisor = Layer.effectContext(
         const configuration = prepared.get(connection.identity);
         if (!configuration) return Effect.fail(new Error("Execution configuration is unavailable"));
         return makeHost(connection, {
+          notifyExecutionHoldTarget,
           ...(plugins ? { plugins } : {}),
           desktop,
           workspaceEnvironment: workspace.environment,

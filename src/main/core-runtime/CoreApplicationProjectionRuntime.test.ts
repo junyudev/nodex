@@ -40,6 +40,8 @@ it.effect(
           Effect.sync(() => {
             inboxEvents.push(event);
           }),
+        notifyExecutionHoldInvalidation: () => Effect.void,
+        executionHoldInvalidations: Stream.empty,
         projectSessionInvalidations: Stream.empty,
         inboxInvalidations: Stream.empty,
         workInvalidations: Stream.empty,

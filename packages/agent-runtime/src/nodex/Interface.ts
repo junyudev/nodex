@@ -844,6 +844,10 @@ export interface AgentRuntimeOperations
     readonly input: { readonly threadId: string; readonly messageId: string };
     readonly output: null;
   };
+  readonly "thread.execution-hold": {
+    readonly input: { readonly threadId: string };
+    readonly output: { readonly fenced: boolean } | null;
+  };
   readonly "thread.pause": {
     readonly input: { readonly threadId: string; readonly revision: string };
     readonly output: { readonly status: "requested" | "stopped" };

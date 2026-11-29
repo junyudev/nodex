@@ -140,6 +140,7 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
     readonly plugins?: Omit<Parameters<typeof makePluginSessions>[0], "home" | "spaceId">;
     readonly projectlessId: string;
     readonly providers: AgentRuntimeConfiguration["providers"];
+    readonly notifyExecutionHoldTarget?: (sessionId: string) => Effect.Effect<void>;
     readonly providerDriver?: (instanceId: string) => string | undefined;
     /** Check the current Component before a managed Claude Turn may start. */
     /** Recheck Codex when starting work against a configuration kept for existing runs. */
@@ -243,10 +244,17 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
       // A hold can commit after Runtime claims a start but before Host preparation.
       // Fence and queue that attempt before refusing its native authority.
       if (pauseIfHeld)
-        yield* connection.request("thread.pause", {
-          threadId: proof.rootThreadId,
-          revision: holds.map((hold) => hold.revision).join(":"),
-        });
+        yield* connection
+          .request("thread.pause", {
+            threadId: proof.rootThreadId,
+            revision: holds.map((hold) => hold.revision).join(":"),
+          })
+          .pipe(
+            // This admission fence can land after a concurrent policy release was reconciled.
+            Effect.ensuring(
+              options.notifyExecutionHoldTarget?.(authorized.sessionId) ?? Effect.void,
+            ),
+          );
       return yield* refuseExecution("execution_held");
     }
     return { ...authorized, proof };

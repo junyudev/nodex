@@ -1,3 +1,4 @@
+import type { components } from "@nodex/core-protocol";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -29,6 +30,8 @@ export interface ProjectsChangeEvent {
   readonly changeType: ProjectChangeType;
 }
 
+type ExecutionHoldInvalidation = components["schemas"]["ExecutionHoldInvalidation"];
+
 export interface DatabaseNotificationPublisher {
   readonly notifyDatabaseChanged: (event: DatabaseChangeEvent) => Effect.Effect<void>;
   readonly notifyLibraryNavigationChanged: (
@@ -47,6 +50,10 @@ export interface DatabaseNotificationPublisher {
 export class DatabaseNotifierRuntime extends Context.Service<
   DatabaseNotifierRuntime,
   DatabaseNotificationPublisher & {
+    readonly notifyExecutionHoldInvalidation: (
+      target: ExecutionHoldInvalidation,
+    ) => Effect.Effect<void>;
+    readonly executionHoldInvalidations: Stream.Stream<ExecutionHoldInvalidation>;
     readonly projectSessionInvalidations: Stream.Stream<ProjectSessionsChangeEvent>;
     readonly inboxInvalidations: Stream.Stream<InboxChangedEvent>;
     readonly projectInvalidations: Stream.Stream<ProjectsChangeEvent>;
@@ -63,6 +70,9 @@ export const layer = (sink: ProjectionNotificationSink): Layer.Layer<DatabaseNot
   Layer.effect(
     DatabaseNotifierRuntime,
     Effect.gen(function* () {
+      const executionHoldInvalidations = yield* PubSub.sliding<ExecutionHoldInvalidation>(
+        MAIN_OBSERVATION_EVENT_CAPACITY,
+      );
       const projectSessionInvalidations = yield* PubSub.sliding<ProjectSessionsChangeEvent>(
         MAIN_OBSERVATION_EVENT_CAPACITY,
       );
@@ -78,6 +88,7 @@ export const layer = (sink: ProjectionNotificationSink): Layer.Layer<DatabaseNot
         Effect.sync(() => {
           accepting = false;
         }).pipe(
+          Effect.andThen(PubSub.shutdown(executionHoldInvalidations)),
           Effect.andThen(PubSub.shutdown(projectSessionInvalidations)),
           Effect.andThen(PubSub.shutdown(inboxInvalidations)),
           Effect.andThen(PubSub.shutdown(workInvalidations)),
@@ -176,6 +187,13 @@ export const layer = (sink: ProjectionNotificationSink): Layer.Layer<DatabaseNot
         notifyLibraryNavigationChanged,
         notifyProjectsChanged,
         notifyProjectSessionInvalidation,
+        notifyExecutionHoldInvalidation: (target) =>
+          Effect.suspend(() =>
+            accepting
+              ? PubSub.publish(executionHoldInvalidations, target).pipe(Effect.asVoid)
+              : Effect.void,
+          ),
+        executionHoldInvalidations: Stream.fromPubSub(executionHoldInvalidations),
         notifyInboxChanged,
         projectSessionInvalidations: Stream.fromPubSub(projectSessionInvalidations),
         inboxInvalidations: Stream.fromPubSub(inboxInvalidations),

@@ -5185,6 +5185,14 @@ export interface components {
             readonly revision: number;
             readonly scope: components["schemas"]["ExecutionHoldScope"];
         };
+        readonly ExecutionHoldInvalidation: {
+            /** @enum {string} */
+            readonly kind: "all";
+        } | {
+            /** @enum {string} */
+            readonly kind: "sessions";
+            readonly session_ids: readonly string[];
+        };
         /** @description Person-owned durable execution policy. Space names the current Library. */
         readonly ExecutionHoldScope: {
             /** @enum {string} */
@@ -11529,6 +11537,7 @@ export interface components {
             readonly toolset_revision: number;
         };
         readonly ProjectWorkspaceEvent: {
+            readonly execution_hold_invalidation?: components["schemas"]["ExecutionHoldInvalidation"] | null;
             /** @description The committed mutation changed Inbox entries or dispatch proposals. */
             readonly inbox_changed?: boolean;
             readonly kind: components["schemas"]["ProjectWorkspaceEventKind"];
