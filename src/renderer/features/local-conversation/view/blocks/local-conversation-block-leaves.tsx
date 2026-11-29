@@ -111,7 +111,10 @@ import type {
 } from "../../../../lib/types";
 import type { ReviewOpenIntent } from "@/features/review/model/review-view-state";
 import { resolveCodexThreadDetailLevel } from "../../../../lib/codex-thread-settings";
-import { logAssistantStreamingDebugState } from "../../../../lib/assistant-streaming-debug";
+import {
+  isAssistantStreamingDebugEnabled,
+  logAssistantStreamingDebugState,
+} from "../../../../lib/assistant-streaming-debug";
 import { useCodexThreadSettings } from "../../../../lib/use-codex-thread-settings";
 import { cn } from "../../../../lib/utils";
 import { DEFAULT_CODEX_HOST_ID } from "../../../../../shared/codex-host";
@@ -1590,6 +1593,7 @@ export function ThreadAssistantBodyBlock({
   const assistantActions = block.assistantMessageActions;
 
   useEffect(() => {
+    if (!isAssistantStreamingDebugEnabled()) return;
     logAssistantStreamingDebugState(
       "renderer-assistant-block-render",
       `${block.entry.threadId}:${block.turnId}:${block.entry.itemId}`,

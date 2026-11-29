@@ -10,6 +10,7 @@ import {
   ApplicationReadinessRoot,
   createApplicationReadiness,
 } from "./bootstrap/application-surface";
+import { enableAssistantStreamingDebug } from "./lib/assistant-streaming-debug";
 import { enableRendererFrameHealth } from "./lib/frame-health";
 import { installGuestPointerBoundary } from "./lib/guest-pointer-boundary";
 import { enableRendererRuntimeWork } from "./lib/runtime-work";
@@ -27,6 +28,7 @@ export async function mountApplicationRenderer({
 
   initializeApplicationAppearance();
   installGuestPointerBoundary(window);
+  if (runtimeCapabilities.assistantStreamingDebug) enableAssistantStreamingDebug();
   if (runtimeCapabilities.enabledDevelopmentFeatures.includes("runtime-metrics")) {
     enableRendererRuntimeWork();
     enableRendererFrameHealth();

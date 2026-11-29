@@ -1,6 +1,7 @@
 import type { DevelopmentFeatureSlug } from "./development-features";
 
 export interface AppRuntimeCapabilities {
+  readonly assistantStreamingDebug?: true;
   readonly enabledDevelopmentFeatures: readonly DevelopmentFeatureSlug[];
 }
 

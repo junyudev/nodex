@@ -31,9 +31,9 @@ export function getBrowserAnnotationAttachmentsSnapshot(
         annotation.destination === destination && annotation.deliveryState !== "sending",
     )
     .map(({ destination: _destination, ...attachment }) => attachment);
-  const result = selected.length ? selected : EMPTY;
-  projections.set(destination, result);
-  return result;
+  if (selected.length === 0) return EMPTY;
+  projections.set(destination, selected);
+  return selected;
 }
 export function subscribeBrowserAnnotationAttachments(listener: () => void): () => void {
   listeners.add(listener);

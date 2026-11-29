@@ -1,9 +1,18 @@
+import { LruCache } from "./lru-cache";
 import { invokeRendererControl } from "./renderer-command";
 
 type AssistantStreamingDebugFields = Record<string, unknown>;
 
 const ASSISTANT_STREAMING_DEBUG_MESSAGE = "Assistant streaming debug";
-const stateKeys = new Map<string, string>();
+let stateKeys: LruCache<string, string> | undefined;
+
+export function enableAssistantStreamingDebug(): void {
+  stateKeys ??= new LruCache(1024);
+}
+
+export function isAssistantStreamingDebugEnabled(): boolean {
+  return stateKeys !== undefined;
+}
 
 function sendAssistantStreamingDebugLog(
   phase: string,
@@ -28,7 +37,7 @@ export function logAssistantStreamingDebugState(
   stateKey: string,
   fields: AssistantStreamingDebugFields = {},
 ): void {
-  if (stateKeys.get(key) === stateKey) {
+  if (!stateKeys || stateKeys.get(key) === stateKey) {
     return;
   }
 

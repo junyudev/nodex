@@ -437,8 +437,10 @@ class BrowserSidebarRendererWebviewHost implements ManagedBrowserWebviewHost {
 export class BrowserSidebarRendererWebviewManager {
   private readonly browserUseCaptureSurfaces = new Map<string, CaptureSurface>();
   private readonly hosts = new Map<string, ManagedBrowserWebviewHost>();
-  private readonly mountGenerations = new Map<string, number>();
-  private readonly hostGenerations = new Map<string, number>();
+  // The renderer identity namespaces generations. A monotonic counter keeps a
+  // new lease newer even after every entry for that tab has been released.
+  private nextMountGeneration = 1;
+  private nextHostGeneration = 1;
   private readonly reservedHostGenerations = new Map<string, number>();
   private readonly annotationModes = new Map<
     string,
@@ -521,21 +523,13 @@ export class BrowserSidebarRendererWebviewManager {
     if (existing && !existing.disposed) return existing.hostGeneration;
     const reserved = this.reservedHostGenerations.get(key);
     if (reserved) return reserved;
-    const next = (this.hostGenerations.get(key) ?? 0) + 1;
-    this.hostGenerations.set(key, next);
+    const next = this.nextHostGeneration++;
     this.reservedHostGenerations.set(key, next);
     return next;
   }
 
-  claimMountGeneration(input: WebviewHostKey): number {
-    const key = makeHostKey(input);
-    const next = (this.mountGenerations.get(key) ?? 0) + 1;
-    this.mountGenerations.set(key, next);
-    return next;
-  }
-
-  releaseMountGeneration(input: WebviewHostKey): number {
-    return this.mountGenerations.get(makeHostKey(input)) ?? 0;
+  claimMountGeneration(): number {
+    return this.nextMountGeneration++;
   }
 
   private getWebview(input: ResolvedSyncWebviewInput): ManagedBrowserWebviewHost {
@@ -623,6 +617,11 @@ export class BrowserSidebarRendererWebviewManager {
           if (outcome === "applied") state.retryAttempt = 0;
           if (state.reconciledRevision !== state.revision) {
             this.startHostReconciliation(key, state);
+            return;
+          }
+          if (!state.activeInput && !this.hostClaims.has(key)) {
+            this.hostReconciliations.delete(key);
+            this.reservedHostGenerations.delete(key);
           }
         });
     });
@@ -682,7 +681,7 @@ export class BrowserSidebarRendererWebviewManager {
       state.activeInput === null ||
       state.hostGeneration === null ||
       state.mountGeneration === null;
-    const mountGeneration = state.mountGeneration ?? this.claimMountGeneration(input);
+    const mountGeneration = state.mountGeneration ?? this.claimMountGeneration();
     const hostGeneration = state.hostGeneration ?? this.claimHostGeneration(input);
 
     if (winnerChanged) {
@@ -939,8 +938,6 @@ export class BrowserSidebarRendererWebviewManager {
     this.hostClaimEpoch += 1;
     for (const host of this.hosts.values()) host.dispose();
     this.hosts.clear();
-    this.mountGenerations.clear();
-    this.hostGenerations.clear();
     this.reservedHostGenerations.clear();
     this.annotationModes.clear();
     this.annotationDesignPreviews.clear();

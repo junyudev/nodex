@@ -1,3 +1,4 @@
+import { LruCache } from "@/lib/lru-cache";
 import { presentSessionTitle } from "@/lib/session-title-presentation";
 import { NEW_CHAT_TITLE } from "../../../../../shared/session-title";
 import { getIntl, useIntl, type IntlShape } from "@/lib/i18n";
@@ -531,14 +532,6 @@ function useComposerMenuNavigation(input: {
 
 const CHATGPT_CONVERSATION_SEARCH_DEBOUNCE_MS = 100;
 const CHATGPT_CONVERSATION_SEARCH_STALE_MS = 60_000;
-const chatGptConversationSearchCache = new Map<
-  string,
-  {
-    readonly expiresAt: number;
-    readonly conversations: readonly CodexComposerChatGptConversation[];
-  }
->();
-
 function useComposerChatGptConversationSearch(input: {
   readonly enabled: boolean;
   readonly query: string;
@@ -549,6 +542,18 @@ function useComposerChatGptConversationSearch(input: {
   readonly conversations: readonly CodexComposerChatGptConversation[];
 } {
   const normalizedQuery = input.query.trim();
+  // The open picker keeps a small history of search results for its current recent-chat source.
+  const [cache] = useState(
+    () =>
+      new LruCache<
+        string,
+        {
+          readonly expiresAt: number;
+          readonly recent: readonly CodexComposerChatGptConversation[];
+          readonly conversations: readonly CodexComposerChatGptConversation[];
+        }
+      >(16),
+  );
   type SearchBatch = {
     readonly query: string;
     readonly conversations: readonly CodexComposerChatGptConversation[];
@@ -571,12 +576,13 @@ function useComposerChatGptConversationSearch(input: {
         notify();
       };
       if (!input.enabled || !normalizedQuery) {
+        if (!input.enabled) cache.clear();
         publish({ query: "", conversations: [], loading: false });
         return () => {};
       }
 
-      const cached = chatGptConversationSearchCache.get(normalizedQuery);
-      if (cached && cached.expiresAt > Date.now()) {
+      const cached = cache.get(normalizedQuery);
+      if (cached?.recent === input.recentConversations && cached.expiresAt > Date.now()) {
         publish({
           query: normalizedQuery,
           conversations: cached.conversations,
@@ -584,7 +590,7 @@ function useComposerChatGptConversationSearch(input: {
         });
         return () => {};
       }
-      if (cached) chatGptConversationSearchCache.delete(normalizedQuery);
+      if (cached) cache.delete(normalizedQuery);
 
       let cancelled = false;
       publish({
@@ -598,10 +604,13 @@ function useComposerChatGptConversationSearch(input: {
           .then((result) => {
             if (cancelled) return;
             const conversations = result.available ? result.conversations : [];
-            chatGptConversationSearchCache.set(normalizedQuery, {
-              expiresAt: Date.now() + CHATGPT_CONVERSATION_SEARCH_STALE_MS,
-              conversations,
-            });
+            if (result.available) {
+              cache.set(normalizedQuery, {
+                expiresAt: Date.now() + CHATGPT_CONVERSATION_SEARCH_STALE_MS,
+                recent: input.recentConversations,
+                conversations,
+              });
+            }
             publish({
               query: normalizedQuery,
               conversations,
@@ -623,7 +632,7 @@ function useComposerChatGptConversationSearch(input: {
         window.clearTimeout(timeout);
       };
     },
-    [input.enabled, normalizedQuery, observation],
+    [cache, input.enabled, input.recentConversations, normalizedQuery, observation],
   );
   const batch = useSyncExternalStore(subscribe, observation.read);
 

@@ -1,3 +1,4 @@
+import { LruCache } from "./lru-cache";
 import { useCallback, useSyncExternalStore } from "react";
 import { readPersistedToggledState, writePersistedToggledState } from "@blocknote/core";
 
@@ -29,12 +30,12 @@ export const browserBlockDisclosurePersistence: BlockDisclosurePersistence = {
 
 /**
  * Per-renderer disclosure preferences keyed by stable application Block ID.
- * Each renderer hydrates once from browser-local persistence; active windows
+ * Mounted Blocks keep their current values; recently closed Blocks can reuse them. Active windows
  * do not fan disclosure changes into one another.
  */
 export class BlockDisclosureStateStore {
-  private readonly hydratedKeys = new Set<string>();
-  private readonly expandedByKey = new Map<string, boolean>();
+  private readonly activeValues = new Map<string, boolean | null>();
+  private readonly recentValues = new LruCache<string, boolean | null>(512);
   private readonly listenersByKey = new Map<string, Set<Listener>>();
 
   constructor(
@@ -44,29 +45,35 @@ export class BlockDisclosureStateStore {
   /** A Block nobody has toggled shows its kind's default disclosure. */
   isExpanded = (blockId: string, defaultExpanded = false): boolean => {
     this.assertBlockId(blockId);
-    this.hydrate(blockId);
-    return this.expandedByKey.get(blockId) ?? defaultExpanded;
+    return this.read(blockId) ?? defaultExpanded;
   };
 
   subscribe = (blockId: string, listener: Listener): (() => void) => {
     this.assertBlockId(blockId);
     const listeners = this.listenersByKey.get(blockId) ?? new Set<Listener>();
+    if (listeners.size === 0) {
+      this.activeValues.set(blockId, this.read(blockId));
+      this.recentValues.delete(blockId);
+    }
     listeners.add(listener);
     this.listenersByKey.set(blockId, listeners);
     return () => {
       listeners.delete(listener);
-      if (listeners.size === 0) this.listenersByKey.delete(blockId);
+      if (listeners.size > 0) return;
+      this.listenersByKey.delete(blockId);
+      this.recentValues.set(blockId, this.activeValues.get(blockId) ?? null);
+      this.activeValues.delete(blockId);
     };
   };
 
   setExpanded = (blockId: string, expanded: boolean): void => {
     this.assertBlockId(blockId);
-    this.hydrate(blockId);
     // An explicit choice is recorded even when it matches the default, so a
     // default-expanded Block that the reader collapses stays collapsed.
-    if (this.expandedByKey.get(blockId) === expanded) return;
+    if (this.read(blockId) === expanded) return;
 
-    this.expandedByKey.set(blockId, expanded);
+    if (this.activeValues.has(blockId)) this.activeValues.set(blockId, expanded);
+    else this.recentValues.set(blockId, expanded);
     try {
       this.persistence.write(blockId, expanded);
     } catch {
@@ -80,18 +87,19 @@ export class BlockDisclosureStateStore {
     this.setExpanded(blockId, !this.isExpanded(blockId, defaultExpanded));
   };
 
-  private hydrate(blockId: string): void {
-    if (this.hydratedKeys.has(blockId)) return;
-    this.hydratedKeys.add(blockId);
+  private read(blockId: string): boolean | null {
+    const active = this.activeValues.get(blockId);
+    if (active !== undefined) return active;
+    const recent = this.recentValues.get(blockId);
+    if (recent !== undefined) return recent;
+    let value: boolean | null = null;
     try {
-      const persisted = this.persistence.read(blockId);
-      if (persisted !== undefined) {
-        this.expandedByKey.set(blockId, persisted);
-      }
+      value = this.persistence.read(blockId) ?? null;
     } catch {
-      // Missing or unavailable browser storage has the same semantics as the
-      // default collapsed preference.
+      // An unavailable preference uses the Block kind's default.
     }
+    this.recentValues.set(blockId, value);
+    return value;
   }
 
   private assertBlockId(blockId: string): void {

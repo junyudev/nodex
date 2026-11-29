@@ -177,6 +177,28 @@ describe("database row detail store", () => {
       expect(getDatabaseRowDetail("project", "a:page")?.title).toBe("Second");
     });
 
+    test("reclaims old idle rows under churn while a subscribed row stays available", () => {
+      const active = buildCard({ id: "card-1", title: "Active detail" });
+      setDatabaseRowDetail("project-1", active);
+      const view = render(<DetailHarness />);
+      try {
+        setDatabaseRowDetail("project-1", buildCard({ id: "visited" }));
+        setDatabaseRowDetail("project-1", buildCard({ id: "old" }));
+        setDatabaseRowDetails(
+          "project-1",
+          Array.from({ length: 126 }, (_, index) => buildCard({ id: `cohort-${index}` })),
+        );
+        expect(getDatabaseRowDetail("project-1", "visited")).not.toBeNull();
+        setDatabaseRowDetail("project-1", buildCard({ id: "new" }));
+        expect(getDatabaseRowDetail("project-1", "old")).toBeNull();
+        expect(getDatabaseRowDetail("project-1", "visited")).not.toBeNull();
+        expect(getDatabaseRowDetail("project-1", "card-1")).toBe(active);
+      } finally {
+        view.unmount();
+      }
+      expect(getDatabaseRowDetail("project-1", "card-1")).toBeNull();
+    });
+
     test("does not overwrite or emit for older single-card detail replies", async () => {
       const newerCard = buildCard({
         title: "Newer title",

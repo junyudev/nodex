@@ -90,6 +90,7 @@ export const live: Layer.Layer<
     const windows = yield* WindowRuntime;
     const runtimeCapabilities = yield* Effect.try((): AppRuntimeCapabilities => ({
       enabledDevelopmentFeatures: [...parseDevelopmentFeatureEnvironment(config.environment)],
+      ...(config.assistantStreamingDebug ? { assistantStreamingDebug: true } : {}),
     })).pipe(Effect.orElseSucceed(() => FAIL_CLOSED_RUNTIME_CAPABILITIES));
     const authorize = (
       event: IpcMainEvent | IpcMainInvokeEvent,

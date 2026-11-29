@@ -529,8 +529,6 @@ export function readSessionComposerDraftExcerpt(
   return firstLine ?? null;
 }
 
-const sessionDraftExcerptAtoms = new WeakMap<MaitaiStore, Map<string, Atom<string | null>>>();
-
 /**
  * A Session's unsent prompt excerpt, re-rendering only when that Session's draft changes, so typing
  * in one chat never re-renders every sidebar row.
@@ -539,14 +537,8 @@ export function useSessionComposerDraftExcerpt(sessionId: string | null): string
   const store = useMaitaiStore();
   const excerptAtom = useMemo((): Atom<string | null> => {
     if (!sessionId) return NO_SESSION_DRAFT_ATOM;
-    const bySession = sessionDraftExcerptAtoms.get(store) ?? new Map<string, Atom<string | null>>();
-    sessionDraftExcerptAtoms.set(store, bySession);
-    const existing = bySession.get(sessionId);
-    if (existing) return existing;
     const drafts = getConcretePersistedAtom(store, composerPromptDraftsAtom);
-    const created = atom((get) => readSessionComposerDraftExcerpt(get(drafts).value, sessionId));
-    bySession.set(sessionId, created);
-    return created;
+    return atom((get) => readSessionComposerDraftExcerpt(get(drafts).value, sessionId));
   }, [sessionId, store]);
   return useAtomValue(excerptAtom);
 }
