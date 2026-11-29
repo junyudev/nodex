@@ -27,7 +27,7 @@ const runtime = vi.hoisted(() => ({
   persistPage: vi.fn(),
   flushCanvas: vi.fn(),
   disposeCanvas: vi.fn(),
-  releaseTerminal: vi.fn(),
+  closeTerminal: vi.fn(),
   invoke: vi.fn(),
   discardSideChat: vi.fn(),
 }));
@@ -46,7 +46,7 @@ vi.mock("./canvas-scene-surface-runtime", () => ({
     JSON.stringify([windowId, ownerId, tabId]),
 }));
 vi.mock("./terminal-session-store", () => ({
-  terminalSessionStore: { release: runtime.releaseTerminal },
+  terminalSessionStore: { close: runtime.closeTerminal },
 }));
 vi.mock("./renderer-command", () => ({
   defineRendererCommand: (definition: unknown) => definition,
@@ -214,7 +214,7 @@ describe("Workbench Scene content and runtime close boundary", () => {
     );
   });
 
-  test("releases the Terminal lease through its owner Interface", async () => {
+  test("closes the Terminal through its owner Interface", async () => {
     const subject = fixture({ kind: "session", sessionId: "session-a" }, [
       {
         ...common("terminal-tab"),
@@ -223,7 +223,7 @@ describe("Workbench Scene content and runtime close boundary", () => {
       },
     ]);
     expect(await subject.close("terminal-tab")).toMatchObject({ applied: true, error: null });
-    expect(runtime.releaseTerminal).toHaveBeenCalledExactlyOnceWith("terminal-runtime-a");
+    expect(runtime.closeTerminal).toHaveBeenCalledExactlyOnceWith("terminal-runtime-a");
     expect(runtime.invoke).not.toHaveBeenCalled();
   });
 

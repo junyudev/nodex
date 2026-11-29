@@ -1,7 +1,7 @@
 import { Terminal, type ITerminalInitOnlyOptions, type ITerminalOptions } from "@xterm/xterm";
 import { createWriter } from "./terminal-writer";
 
-export type AlternateScreenMode = 47 | 1047 | 1049;
+import type { AlternateScreenMode } from "../../shared/terminal-screen-mode";
 
 export class TerminalRenderer {
   readonly terminal: Terminal;
@@ -66,15 +66,17 @@ export class TerminalRenderer {
   replaceOutput(
     data: string,
     offsets: readonly number[] = [],
-    preservedMode?: AlternateScreenMode,
+    preservedMode?: AlternateScreenMode | null,
   ): void {
     if (this.disposed) return;
     this.finishReady?.();
     this.finishReady = null;
     this.beginOutput();
     const mode =
-      preservedMode ?? (this.restoreAlternateScreen ? this.alternateScreenMode : undefined);
-    const restore = mode !== undefined;
+      preservedMode === undefined && this.restoreAlternateScreen
+        ? this.alternateScreenMode
+        : preservedMode;
+    const restore = mode != null;
     this.restoreAlternateScreen = false;
     this.isRestoringAlternateScreen = restore;
     this.queuedOutput.length = 0;

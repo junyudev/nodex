@@ -799,6 +799,7 @@ export interface TerminalSize {
 
 export interface TerminalCreateRequest {
   sessionId: string;
+  viewRequestId?: string;
   conversationId?: string | null;
   projectSessionId?: string | null;
   cwd?: string | null;
@@ -809,6 +810,7 @@ export interface TerminalCreateRequest {
 
 export interface TerminalAttachRequest {
   sessionId: string;
+  viewRequestId?: string;
   conversationId?: string | null;
   projectSessionId?: string | null;
   cwd?: string | null;
@@ -817,6 +819,7 @@ export interface TerminalAttachRequest {
 
 export interface TerminalRunActionRequest {
   sessionId: string;
+  viewRequestId?: string;
   conversationId?: string | null;
   projectSessionId?: string | null;
   cwd?: string | null;
@@ -860,12 +863,14 @@ export type TerminalViewLeaseResult =
   | {
       status: "conflict";
       generation: number;
+      runtimeGeneration: number;
       ownerWindowSessionId: string;
       snapshot: TerminalSessionSnapshot;
     }
   | {
       status: "stale";
       generation: number;
+      runtimeGeneration: number;
       ownerWindowSessionId: string;
       snapshot: TerminalSessionSnapshot;
     }
@@ -873,39 +878,49 @@ export type TerminalViewLeaseResult =
 
 export interface TerminalTakeOverViewRequest {
   sessionId: string;
+  viewRequestId?: string;
   expectedGeneration: number;
   size: TerminalSize;
 }
 
 export interface TerminalDataEvent {
   sessionId: string;
+  generation: number;
   data: string;
 }
 
 export interface TerminalInitLogEvent {
   sessionId: string;
+  viewRequestId?: string;
+  runtimeGeneration: number;
+  initialAlternateMode: import("./terminal-screen-mode").AlternateScreenMode | null;
+  screenMode: import("./terminal-screen-mode").TerminalScreenMode;
   data: string;
   snapshot: TerminalSessionSnapshot;
 }
 
 export interface TerminalAttachedEvent {
   sessionId: string;
+  viewRequestId?: string;
   snapshot: TerminalSessionSnapshot;
 }
 
 export interface TerminalErrorEvent {
   sessionId: string;
+  viewRequestId?: string;
   message: string;
 }
 
 export interface TerminalExitEvent {
   sessionId: string;
+  runtimeGeneration: number;
   exitCode: number | null;
   reason: "exited" | "killed";
 }
 
 export interface TerminalViewLeaseRevokedEvent {
   sessionId: string;
+  previousGeneration: number;
   generation: number;
   ownerWindowSessionId: string;
 }

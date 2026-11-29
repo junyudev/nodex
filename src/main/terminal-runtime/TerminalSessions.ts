@@ -17,7 +17,6 @@ import type {
   TerminalAttachedEvent,
   TerminalCreateRequest,
   TerminalDataEvent,
-  TerminalErrorEvent,
   TerminalExitEvent,
   TerminalInitLogEvent,
   TerminalRunActionRequest,
@@ -36,6 +35,7 @@ import {
   type TerminalRuntimeConfig,
 } from "./TerminalRuntimeMap";
 import { terminalReplayData } from "./TerminalReplay";
+import { advanceTerminalScreenMode } from "../../shared/terminal-screen-mode";
 import { MAIN_OBSERVATION_EVENT_CAPACITY } from "../runtime-limits";
 
 export interface TerminalOwner {
@@ -46,6 +46,7 @@ export interface TerminalOwner {
 interface TerminalLease extends TerminalOwner {
   readonly generation: number;
   readonly size: TerminalSize;
+  readonly replayThrough: number;
 }
 
 interface TerminalSessionRecord {
@@ -55,7 +56,6 @@ interface TerminalSessionRecord {
   readonly runtime: TerminalRuntime["Service"] | null;
   readonly terminalSnapshot: TerminalSessionSnapshot | null;
   readonly lease: TerminalLease | null;
-  readonly leaseGeneration: number;
 }
 
 export type TerminalSessionEvent =
@@ -78,11 +78,6 @@ export type TerminalSessionEvent =
       readonly channel: "terminal-view-lease-revoked";
       readonly target: { readonly kind: "web-contents"; readonly webContentsId: number };
       readonly payload: TerminalViewLeaseRevokedEvent;
-    }
-  | {
-      readonly channel: "terminal-error";
-      readonly target: { readonly kind: "web-contents"; readonly webContentsId: number };
-      readonly payload: TerminalErrorEvent;
     }
   | {
       readonly channel: "terminal-exit";
@@ -197,6 +192,8 @@ export const live: Layer.Layer<
     const events = yield* PubSub.bounded<TerminalSessionEvent>(MAIN_OBSERVATION_EVENT_CAPACITY);
     const watchers = yield* FiberSet.make<void, never>();
     const ownerScope = yield* Effect.scope;
+    let nextRuntimeGeneration = 0;
+    let nextLeaseGeneration = 0;
     yield* Effect.addFinalizer(() => PubSub.shutdown(events));
 
     const publish = (event: TerminalSessionEvent) =>
@@ -235,11 +232,11 @@ export const live: Layer.Layer<
       const current = yield* getRecord(sessionId);
       if (current === null || current.generation !== generation || current.runtime === null) return;
       if (event.kind === "data") {
-        if (current.lease === null) return;
+        if (current.lease === null || event.through <= current.lease.replayThrough) return;
         yield* publish({
           channel: "terminal-data",
           target: { kind: "web-contents", webContentsId: current.lease.webContentsId },
-          payload: { sessionId, data: event.data },
+          payload: { sessionId, data: event.data, generation: current.lease.generation },
         });
         return;
       }
@@ -258,12 +255,22 @@ export const live: Layer.Layer<
       yield* publish({
         channel: "terminal-exit",
         target: { kind: "broadcast" },
-        payload: { sessionId, exitCode: event.exit.exitCode, reason: "exited" },
+        payload: {
+          sessionId,
+          runtimeGeneration: generation,
+          exitCode: event.exit.exitCode,
+          reason: "exited",
+        },
       });
     });
 
     const watchRuntime = Effect.fn("TerminalSessions.watchRuntime")(
-      function* (sessionId: string, generation: number, runtime: TerminalRuntime["Service"]) {
+      function* (record: TerminalSessionRecord, runtime: TerminalRuntime["Service"]) {
+        const {
+          generation,
+          access,
+          config: { sessionId },
+        } = record;
         const observationScope = yield* Scope.fork(ownerScope);
         const events = yield* runtime.subscribe.pipe(Scope.provide(observationScope));
         // The process can exit during acquisition, before a subscriber exists.
@@ -281,7 +288,9 @@ export const live: Layer.Layer<
         yield* FiberSet.run(
           watchers,
           events.pipe(
-            Stream.runForEach((event) => handleRuntimeEvent(sessionId, generation, event)),
+            Stream.runForEach((event) =>
+              access.withPermits(1)(handleRuntimeEvent(sessionId, generation, event)),
+            ),
             Effect.ensuring(Scope.close(observationScope, Exit.void)),
           ),
         );
@@ -292,18 +301,16 @@ export const live: Layer.Layer<
 
     const makeRecord = Effect.fn("TerminalSessions.makeRecord")(function* (
       config: TerminalRuntimeConfig,
-      generation: number,
       runtime: TerminalRuntime["Service"],
     ) {
       const access = yield* Semaphore.make(1);
       return {
         access,
-        generation,
+        generation: ++nextRuntimeGeneration,
         config,
         runtime,
         terminalSnapshot: null,
         lease: null,
-        leaseGeneration: 0,
       } satisfies TerminalSessionRecord;
     });
 
@@ -320,7 +327,7 @@ export const live: Layer.Layer<
       const runtime = yield* runtimes
         .open(config)
         .pipe(Effect.mapError((cause) => sessionError("spawn", request.sessionId, cause)));
-      const candidate = yield* makeRecord(config, 1, runtime);
+      const candidate = yield* makeRecord(config, runtime);
       const selected = yield* Ref.modify(records, (current) => {
         const raced = current.get(request.sessionId);
         if (raced !== undefined) return [raced, current] as const;
@@ -329,65 +336,90 @@ export const live: Layer.Layer<
         return [candidate, next] as const;
       });
       if (selected !== candidate) return selected;
-      yield* watchRuntime(request.sessionId, candidate.generation, runtime);
+      yield* watchRuntime(candidate, runtime);
       return candidate;
     });
 
-    const publishAttached = Effect.fn("TerminalSessions.publishAttached")(function* (
+    const grantLease = Effect.fn("TerminalSessions.grantLease")(function* (
+      current: TerminalSessionRecord,
+      next: TerminalSessionRecord,
+      runtime: TerminalRuntime["Service"],
       owner: TerminalOwner,
-      record: TerminalSessionRecord,
-      forceInit: boolean,
+      size: TerminalSize,
+      viewRequestId: string | undefined,
     ) {
-      const snapshot = yield* readSnapshot(record);
-      if (snapshot === null) return;
-      if (forceInit || snapshot.buffer.length > 0) {
+      const replay = yield* runtime.replay;
+      const generation = ++nextLeaseGeneration;
+      const lease = { ...owner, size, generation, replayThrough: replay.through };
+      const snapshot = overlayLease(replay.snapshot, lease);
+      const sessionId = snapshot.sessionId;
+      const target = { kind: "web-contents", webContentsId: owner.webContentsId } as const;
+      const data = terminalReplayData((replay.startMode.partial ?? "") + snapshot.buffer);
+      const requestIdentity = viewRequestId === undefined ? {} : { viewRequestId };
+      yield* replaceRecord(sessionId, current, () => ({ ...next, lease }));
+      const previousLease = current.lease;
+      if (previousLease !== null && !isOwner(previousLease, owner)) {
         yield* publish({
-          channel: "terminal-init-log",
-          target: { kind: "web-contents", webContentsId: owner.webContentsId },
+          channel: "terminal-view-lease-revoked",
+          target: { kind: "web-contents", webContentsId: previousLease.webContentsId },
           payload: {
-            sessionId: snapshot.sessionId,
-            data: terminalReplayData(snapshot.buffer),
-            snapshot,
+            sessionId,
+            generation,
+            previousGeneration: previousLease.generation,
+            ownerWindowSessionId: owner.windowSessionId,
           },
         });
       }
+
+      yield* publish({
+        channel: "terminal-init-log",
+        target,
+        payload: {
+          sessionId,
+          data,
+          snapshot,
+          initialAlternateMode: replay.startMode.alternate,
+          screenMode: advanceTerminalScreenMode({ alternate: replay.startMode.alternate }, data),
+          runtimeGeneration: next.generation,
+          ...requestIdentity,
+        },
+      });
       yield* publish({
         channel: "terminal-attached",
-        target: { kind: "web-contents", webContentsId: owner.webContentsId },
-        payload: { sessionId: snapshot.sessionId, snapshot },
+        target,
+        payload: { sessionId, snapshot, ...requestIdentity },
       });
+      return { generation, snapshot };
     });
 
     const acquireLocked = Effect.fn("TerminalSessions.acquireLocked")(function* (
       owner: TerminalOwner,
       request: TerminalAttachRequest,
-      forceInit: boolean,
     ) {
       const current = yield* getRecord(request.sessionId);
       if (current === null) return { status: "not_found" } as const;
       const snapshotBefore = yield* readSnapshot(current);
-      if (snapshotBefore === null || snapshotBefore.exited) return { status: "not_found" } as const;
+      const runtime = current.runtime;
+      if (runtime === null || snapshotBefore === null || snapshotBefore.exited)
+        return { status: "not_found" } as const;
       if (current.lease !== null && !isOwner(current.lease, owner)) {
         return {
           status: "conflict",
           generation: current.lease.generation,
+          runtimeGeneration: current.generation,
           ownerWindowSessionId: current.lease.windowSessionId,
           snapshot: snapshotBefore,
         } as const;
       }
       const size = normalizeSize(request.size);
-      const nextGeneration = current.lease?.generation ?? current.leaseGeneration + 1;
-      const nextLease: TerminalLease = { ...owner, generation: nextGeneration, size };
-      if (current.runtime !== null) {
-        yield* current.runtime.updateSnapshot((snapshot) => ({
-          ...snapshot,
-          conversationId: request.conversationId ?? snapshot.conversationId,
-          projectSessionId: request.projectSessionId ?? snapshot.projectSessionId,
-        }));
-        yield* current.runtime
-          .resize(size)
-          .pipe(Effect.mapError((cause) => sessionError("resize", request.sessionId, cause)));
-      }
+      yield* runtime.updateSnapshot((snapshot) => ({
+        ...snapshot,
+        conversationId: request.conversationId ?? snapshot.conversationId,
+        projectSessionId: request.projectSessionId ?? snapshot.projectSessionId,
+      }));
+      yield* runtime
+        .resize(size)
+        .pipe(Effect.mapError((cause) => sessionError("resize", request.sessionId, cause)));
       const nextRecord: TerminalSessionRecord = {
         ...current,
         config: {
@@ -395,27 +427,19 @@ export const live: Layer.Layer<
           conversationId: request.conversationId ?? current.config.conversationId,
           projectSessionId: request.projectSessionId ?? current.config.projectSessionId,
         },
-        lease: nextLease,
-        leaseGeneration: Math.max(current.leaseGeneration, nextGeneration),
       };
-      yield* replaceRecord(request.sessionId, current, () => nextRecord);
-      yield* publishAttached(owner, nextRecord, forceInit);
-      const snapshot = yield* readSnapshot(nextRecord);
-      if (snapshot === null) return { status: "not_found" } as const;
+      const grant = yield* grantLease(
+        current,
+        nextRecord,
+        runtime,
+        owner,
+        size,
+        request.viewRequestId,
+      );
       return {
         status: current.lease === null ? "acquired" : "already_owned",
-        generation: nextGeneration,
-        snapshot,
+        ...grant,
       } as const;
-    });
-
-    const acquireExisting = Effect.fn("TerminalSessions.acquireExisting")(function* (
-      owner: TerminalOwner,
-      request: TerminalAttachRequest,
-      record: TerminalSessionRecord,
-      forceInit: boolean,
-    ) {
-      return yield* record.access.withPermits(1)(acquireLocked(owner, request, forceInit));
     });
 
     const acquireViewLease = Effect.fn("TerminalSessions.acquireViewLease")(function* (
@@ -423,7 +447,7 @@ export const live: Layer.Layer<
       request: TerminalAttachRequest,
     ) {
       const record = yield* ensureRecord(request);
-      return yield* acquireExisting(owner, request, record, record.lease === null);
+      return yield* record.access.withPermits(1)(acquireLocked(owner, request));
     });
 
     const requireOwnedRecord = Effect.fn("TerminalSessions.requireOwnedRecord")(function* (
@@ -449,21 +473,26 @@ export const live: Layer.Layer<
       const record = yield* getRecord(sessionId);
       if (record === null) return;
       yield* record.access.withPermits(1)(
-        Ref.update(records, (current) => {
-          if (current.get(sessionId) !== record) return current;
-          const next = new Map(current);
-          next.delete(sessionId);
-          return next;
-        }).pipe(
-          Effect.andThen(runtimes.close(sessionId)),
-          Effect.andThen(
-            publish({
-              channel: "terminal-exit",
-              target: { kind: "broadcast" },
-              payload: { sessionId, exitCode: null, reason: "killed" },
-            }),
-          ),
-        ),
+        Effect.gen(function* () {
+          const current = yield* getRecord(sessionId);
+          if (current?.access !== record.access) return;
+          yield* runtimes.close(sessionId);
+          yield* Ref.update(records, (records) => {
+            const next = new Map(records);
+            next.delete(sessionId);
+            return next;
+          });
+          yield* publish({
+            channel: "terminal-exit",
+            target: { kind: "broadcast" },
+            payload: {
+              sessionId,
+              runtimeGeneration: current.generation,
+              exitCode: null,
+              reason: "killed",
+            },
+          });
+        }),
       );
     });
 
@@ -506,65 +535,39 @@ export const live: Layer.Layer<
         Effect.gen(function* () {
           const record = yield* getRecord(request.sessionId);
           if (record === null) return { status: "not_found" } as const;
-          if (record.lease === null || isOwner(record.lease, owner)) {
-            return yield* acquireExisting(owner, request, record, false);
-          }
           return yield* record.access.withPermits(1)(
             Effect.gen(function* () {
               const current = yield* getRecord(request.sessionId);
               if (current === null) return { status: "not_found" } as const;
               if (current.lease === null || isOwner(current.lease, owner)) {
-                return yield* acquireLocked(owner, request, false);
+                return yield* acquireLocked(owner, request);
               }
               const snapshot = yield* readSnapshot(current);
-              if (snapshot === null) return { status: "not_found" } as const;
+              const runtime = current.runtime;
+              if (runtime === null || snapshot === null || snapshot.exited)
+                return { status: "not_found" } as const;
               if (current.lease.generation !== request.expectedGeneration) {
                 return {
                   status: "stale",
                   generation: current.lease.generation,
+                  runtimeGeneration: current.generation,
                   ownerWindowSessionId: current.lease.windowSessionId,
                   snapshot,
                 } as const;
               }
-              const nextGeneration = current.leaseGeneration + 1;
-              const nextLease: TerminalLease = {
-                ...owner,
-                generation: nextGeneration,
-                size: normalizeSize(request.size),
-              };
-              if (current.runtime !== null) {
-                yield* current.runtime
-                  .resize(nextLease.size)
-                  .pipe(
-                    Effect.mapError((cause) => sessionError("resize", request.sessionId, cause)),
-                  );
-              }
-              const nextRecord = {
-                ...current,
-                lease: nextLease,
-                leaseGeneration: nextGeneration,
-              } satisfies TerminalSessionRecord;
-              yield* replaceRecord(request.sessionId, current, () => nextRecord);
-              yield* publish({
-                channel: "terminal-view-lease-revoked",
-                target: {
-                  kind: "web-contents",
-                  webContentsId: current.lease.webContentsId,
-                },
-                payload: {
-                  sessionId: request.sessionId,
-                  generation: nextGeneration,
-                  ownerWindowSessionId: owner.windowSessionId,
-                },
-              });
-              yield* publishAttached(owner, nextRecord, false);
-              const nextSnapshot = yield* readSnapshot(nextRecord);
-              if (nextSnapshot === null) return { status: "not_found" } as const;
-              return {
-                status: "acquired",
-                generation: nextGeneration,
-                snapshot: nextSnapshot,
-              } as const;
+              const size = normalizeSize(request.size);
+              yield* runtime
+                .resize(size)
+                .pipe(Effect.mapError((cause) => sessionError("resize", request.sessionId, cause)));
+              const grant = yield* grantLease(
+                current,
+                current,
+                runtime,
+                owner,
+                size,
+                request.viewRequestId,
+              );
+              return { status: "acquired", ...grant } as const;
             }),
           );
         }),
@@ -573,22 +576,34 @@ export const live: Layer.Layer<
           const record = yield* getRecord(sessionId);
           if (record === null) return;
           yield* record.access.withPermits(1)(
-            replaceRecord(sessionId, record, (current) =>
-              isOwner(current.lease, owner) ? { ...current, lease: null } : current,
-            ),
+            Effect.gen(function* () {
+              const current = yield* getRecord(sessionId);
+              if (current?.access !== record.access || !isOwner(current.lease, owner)) return;
+              yield* replaceRecord(sessionId, current, () => ({ ...current, lease: null }));
+            }),
           );
         }),
       releaseLeasesForWebContents: (webContentsId) =>
-        Ref.update(records, (current) => {
-          let changed = false;
-          const next = new Map(current);
-          for (const [sessionId, record] of current) {
-            if (record.lease?.webContentsId !== webContentsId) continue;
-            changed = true;
-            next.set(sessionId, { ...record, lease: null });
-          }
-          return changed ? next : current;
-        }),
+        Ref.get(records).pipe(
+          Effect.andThen((records) =>
+            Effect.forEach(
+              records.entries(),
+              ([sessionId, record]) =>
+                record.access.withPermits(1)(
+                  Effect.gen(function* () {
+                    const current = yield* getRecord(sessionId);
+                    if (
+                      current?.access !== record.access ||
+                      current.lease?.webContentsId !== webContentsId
+                    )
+                      return;
+                    yield* replaceRecord(sessionId, current, () => ({ ...current, lease: null }));
+                  }),
+                ),
+              { discard: true },
+            ),
+          ),
+        ),
       write: (owner, sessionId, data) =>
         Effect.gen(function* () {
           const record = yield* getRecord(sessionId);
@@ -691,18 +706,22 @@ export const live: Layer.Layer<
               );
               const nextRecord = {
                 ...current,
-                generation: current.generation + 1,
+                generation: ++nextRuntimeGeneration,
                 config,
                 runtime,
                 terminalSnapshot: null,
-                lease:
-                  current.lease === null
-                    ? null
-                    : { ...current.lease, size, generation: current.lease.generation },
               } satisfies TerminalSessionRecord;
               yield* replaceRecord(request.sessionId, current, () => nextRecord);
-              yield* watchRuntime(request.sessionId, nextRecord.generation, runtime);
-              yield* publishAttached(owner, nextRecord, true);
+              yield* watchRuntime(nextRecord, runtime);
+              if ((yield* getRecord(request.sessionId)) !== nextRecord) return;
+              yield* grantLease(
+                nextRecord,
+                nextRecord,
+                runtime,
+                owner,
+                size,
+                request.viewRequestId,
+              );
               yield* runtime
                 .write(formatTerminalAction(config.command, config.cwd, request.command))
                 .pipe(Effect.mapError((cause) => sessionError("write", request.sessionId, cause)));

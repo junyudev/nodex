@@ -5,20 +5,55 @@ import * as Layer from "effect/Layer";
 import * as LayerMap from "effect/LayerMap";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Sink from "effect/Sink";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type { TerminalSessionSnapshot, TerminalSize } from "../../shared/types";
 import { appendTextTail } from "../../shared/bounded-text";
 import {
+  advanceTerminalScreenMode,
+  type TerminalScreenMode,
+} from "../../shared/terminal-screen-mode";
+import {
   TerminalPty,
   type TerminalPtyConfig,
   type TerminalPtyExit,
 } from "../platform/node/TerminalPty";
-import { MAIN_OBSERVATION_EVENT_CAPACITY } from "../runtime-limits";
+import { MAIN_OBSERVATION_EVENT_CAPACITY, TERMINAL_OUTPUT_CHUNK_CAPACITY } from "../runtime-limits";
 
 export const TERMINAL_RUNTIME_BUFFER_LIMIT = 16_000;
+
+// A batch is capped at 72 KiB when encoded as UTF-8 (3 bytes per UTF-16 code unit).
+const OUTPUT_FRAME_CHARS = 24 * 1_024;
+const OUTPUT_FRAME_INTERVAL = Schedule.spaced("8 millis");
+
+function splitOutputFrame(data: string): [string, ...string[]] {
+  if (data.length <= OUTPUT_FRAME_CHARS) return [data];
+  const frames: [string, ...string[]] = [""];
+  for (let offset = 0; offset < data.length;) {
+    let end = Math.min(data.length, offset + OUTPUT_FRAME_CHARS);
+    const trailing = data.charCodeAt(end - 1);
+    if (end < data.length && trailing >= 0xd800 && trailing <= 0xdbff) end--;
+    if (offset === 0) frames[0] = data.slice(0, end);
+    else frames.push(data.slice(offset, end));
+    offset = end;
+  }
+  return frames;
+}
+
+const outputBatch = Sink.fold(
+  () => ({ parts: [] as string[], length: 0 }),
+  (batch) =>
+    batch.length < OUTPUT_FRAME_CHARS && batch.parts.length < TERMINAL_OUTPUT_CHUNK_CAPACITY,
+  (batch, data: string) => {
+    batch.parts.push(data);
+    batch.length += data.length;
+    return Effect.succeed(batch);
+  },
+);
 
 export class TerminalRuntimeError extends Schema.TaggedError<TerminalRuntimeError>()(
   "TerminalRuntimeError",
@@ -37,7 +72,12 @@ export interface TerminalRuntimeConfig extends TerminalPtyConfig {
 }
 
 export type TerminalRuntimeEvent =
-  | { readonly kind: "data"; readonly sessionId: string; readonly data: string }
+  | {
+      readonly kind: "data";
+      readonly sessionId: string;
+      readonly data: string;
+      readonly through: number;
+    }
   | { readonly kind: "exit"; readonly sessionId: string; readonly exit: TerminalPtyExit };
 
 export class TerminalRuntime extends Context.Service<
@@ -45,6 +85,11 @@ export class TerminalRuntime extends Context.Service<
   {
     readonly sessionId: string;
     readonly snapshot: SubscriptionRef.SubscriptionRef<TerminalSessionSnapshot>;
+    readonly replay: Effect.Effect<{
+      snapshot: TerminalSessionSnapshot;
+      through: number;
+      startMode: TerminalScreenMode;
+    }>;
     readonly subscribe: Effect.Effect<Stream.Stream<TerminalRuntimeEvent>, never, Scope.Scope>;
     readonly exit: Effect.Effect<TerminalPtyExit>;
     readonly updateSnapshot: (
@@ -112,22 +157,41 @@ const runtimeLayer = (
         viewLease: null,
       });
       const events = yield* PubSub.bounded<TerminalRuntimeEvent>(MAIN_OBSERVATION_EVENT_CAPACITY);
+      let through = 0;
+      let startMode: TerminalScreenMode = { alternate: null };
       const observe = handle.output.pipe(
+        Stream.filter((data) => data.length > 0),
+        Stream.aggregateWithin(outputBatch, OUTPUT_FRAME_INTERVAL),
+        Stream.map(({ parts }) => splitOutputFrame(parts.join(""))),
+        Stream.flattenArray,
+        Stream.filter((data) => data.length > 0),
         Stream.runForEach((data) =>
           SubscriptionRef.update(snapshot, (current) => {
+            through += data.length;
             const next = appendTextTail({
               current: current.buffer,
               delta: data,
               maxChars: TERMINAL_RUNTIME_BUFFER_LIMIT,
             });
+            // Track the state immediately before the tail so replay can reconstruct both buffers.
+            const discarded = current.buffer.length + data.length - next.text.length;
+            if (discarded > 0) {
+              const head = current.buffer.slice(0, discarded);
+              startMode = advanceTerminalScreenMode(startMode, head);
+              if (discarded > head.length)
+                startMode = advanceTerminalScreenMode(
+                  startMode,
+                  data.slice(0, discarded - head.length),
+                );
+            }
             return {
               ...current,
               buffer: next.text,
               truncated: current.truncated || next.didTruncate,
             };
           }).pipe(
-            Effect.andThen(
-              PubSub.publish(events, { kind: "data", sessionId: config.sessionId, data }),
+            Effect.andThen(() =>
+              PubSub.publish(events, { kind: "data", sessionId: config.sessionId, data, through }),
             ),
           ),
         ),
@@ -161,6 +225,11 @@ const runtimeLayer = (
       return TerminalRuntime.of({
         sessionId: config.sessionId,
         snapshot,
+        replay: Effect.sync(() => ({
+          snapshot: SubscriptionRef.getUnsafe(snapshot),
+          through,
+          startMode,
+        })),
         subscribe: PubSub.subscribe(events).pipe(Effect.map(Stream.fromSubscription)),
         exit: handle.exit,
         updateSnapshot: (update) => SubscriptionRef.update(snapshot, update),

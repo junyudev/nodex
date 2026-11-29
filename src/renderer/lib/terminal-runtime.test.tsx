@@ -4,8 +4,8 @@ import type { TerminalRenderer } from "./terminal-renderer";
 import type {
   TerminalAttachedEvent,
   TerminalDataEvent,
-  TerminalExitEvent,
   TerminalInitLogEvent,
+  TerminalViewLeaseResult,
   TerminalSessionSnapshot,
 } from "../../shared/types";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -50,37 +50,60 @@ describe("terminal session store", () => {
     };
   }
 
+  const size = { cols: 80, rows: 24 };
+
   function installTerminalApiMock(
-    options: {
-      invoke?: (channel: string, ...args: unknown[]) => unknown;
-    } = {},
+    leaseResult?: (channel: string, sessionId: string) => TerminalViewLeaseResult,
   ) {
     const listeners: Record<string, (payload: unknown) => void> = {};
-    const calls: unknown[] = [];
+    const calls: [string, ...unknown[]][] = [];
+    const requests = new Map<string, string>();
+    let nextGeneration = 0;
+    const grantEvents = (event: TerminalInitLogEvent) => {
+      listeners["terminal-init-log"]?.(event);
+      listeners["terminal-attached"]?.({
+        sessionId: event.sessionId,
+        viewRequestId: event.viewRequestId,
+        snapshot: event.snapshot,
+      } satisfies TerminalAttachedEvent);
+    };
     window.api = {
       invoke: async (channel: string, ...args: unknown[]) => {
         calls.push([channel, ...args]);
-        if (options.invoke) return options.invoke(channel, ...args);
         if (
-          channel === "terminal-create" ||
-          channel === "terminal-acquire-view" ||
-          channel === "terminal-take-over-view"
-        ) {
-          const input = args[0] as { sessionId: string };
-          return {
-            status: "acquired",
-            generation: 1,
-            snapshot: makeSnapshot({
-              sessionId: input.sessionId,
-              viewLease: {
-                windowSessionId: "window-session-1",
-                generation: 1,
-                size: { cols: 80, rows: 24 },
-              },
-            }),
-          };
+          channel !== "terminal-create" &&
+          channel !== "terminal-acquire-view" &&
+          channel !== "terminal-take-over-view"
+        )
+          return undefined;
+        const { sessionId, cwd, viewRequestId } = args[0] as {
+          sessionId: string;
+          cwd?: string;
+          viewRequestId: string;
+        };
+        requests.set(sessionId, viewRequestId);
+        const generation = ++nextGeneration;
+        const result = leaseResult?.(channel, sessionId) ?? {
+          status: "acquired",
+          generation,
+          snapshot: makeSnapshot({
+            sessionId,
+            cwd,
+            viewLease: { windowSessionId: "window", generation, size },
+          }),
+        };
+        if (result.status === "acquired" || result.status === "already_owned") {
+          grantEvents({
+            sessionId,
+            viewRequestId,
+            runtimeGeneration: generation,
+            initialAlternateMode: null,
+            screenMode: { alternate: null },
+            data: result.snapshot.buffer,
+            snapshot: result.snapshot,
+          });
         }
-        return undefined;
+        return result;
       },
       on: (event: string, callback: (...args: unknown[]) => void) => {
         listeners[event] = (payload: unknown) => callback(payload);
@@ -89,7 +112,14 @@ describe("terminal session store", () => {
         };
       },
     };
-    return { calls, listeners };
+    return { calls, listeners, grantEvents, requests };
+  }
+
+  async function attach(store: TerminalSessionStore, sessionId: string, cwd = "/repo") {
+    const result = await store.createOrAttach({ sessionId, size, cwd });
+    if (!result || (result.status !== "acquired" && result.status !== "already_owned"))
+      throw new Error("Expected a terminal lease");
+    return result.generation;
   }
 
   function makeRenderer() {
@@ -120,371 +150,279 @@ describe("terminal session store", () => {
     });
 
     test("queues writes until the terminal is attached and registered", async () => {
-      const { calls, listeners } = installTerminalApiMock();
-      const store = new TerminalSessionStore();
-
-      const attaching = store.createOrAttach({
-        sessionId: "session:one:terminal:1",
-        conversationId: "thread-1",
-        projectSessionId: "session-1",
-        cwd: "/repo",
-        size: { cols: 80, rows: 24 },
-      });
-      store.write("session:one:terminal:1", "pwd\r", "user");
-      expect(calls).toHaveLength(1);
-      await attaching;
-      expect(calls).toHaveLength(1);
-
-      listeners["terminal-attached"]?.({
-        sessionId: "session:one:terminal:1",
-        snapshot: makeSnapshot({
-          sessionId: "session:one:terminal:1",
-          conversationId: "thread-1",
-          projectSessionId: "session-1",
-          cwd: "/repo",
-        }),
-      } satisfies TerminalAttachedEvent);
-
-      const onAttach = vi.fn();
-      store.register("session:one:terminal:1", { onAttach });
-      expect(onAttach).toHaveBeenCalledWith("/repo", "/bin/zsh");
-      expect(JSON.stringify(calls)).toBe(
-        JSON.stringify([
-          [
-            "terminal-create",
-            {
-              sessionId: "session:one:terminal:1",
-              conversationId: "thread-1",
-              projectSessionId: "session-1",
-              cwd: "/repo",
-              size: { cols: 80, rows: 24 },
-            },
-          ],
-          ["terminal-write", "session:one:terminal:1", "pwd\r"],
-        ]),
-      );
-    });
-
-    test("uses cwd basename before terminal fallback title", () => {
-      const { listeners } = installTerminalApiMock();
-      const store = new TerminalSessionStore();
-      store.ensureEventSubscriptions();
-
-      listeners["terminal-attached"]?.({
-        sessionId: "session:one:terminal:2",
-        snapshot: makeSnapshot({
-          sessionId: "session:one:terminal:2",
-          cwd: "/Users/asc/repo/nodex",
-        }),
-      } satisfies TerminalAttachedEvent);
-
-      expect(store.resolveTitle("session:one:terminal:2", "Terminal", 2)).toBe("nodex");
-    });
-
-    test("keeps the latest renderer terminal buffer within the retained output limit", () => {
-      const { listeners } = installTerminalApiMock();
-      const store = new TerminalSessionStore();
-      store.ensureEventSubscriptions();
-
-      listeners["terminal-data"]?.({
-        sessionId: "session:one:terminal:3",
-        data: "a".repeat(TERMINAL_RENDERER_BUFFER_LIMIT + 12),
-      } satisfies TerminalDataEvent);
-
-      const snapshot = store.getSnapshot("session:one:terminal:3");
-      expect(snapshot.buffer.length).toBe(TERMINAL_RENDERER_BUFFER_LIMIT);
-      expect(snapshot.truncated).toBe(true);
-    });
-
-    test("runs terminal actions and fetches buffered snapshots", async () => {
       const { calls } = installTerminalApiMock();
       const store = new TerminalSessionStore();
+      const attaching = attach(store, "terminal");
+      store.write("terminal", "pwd\r", "user");
+      await attaching;
+      expect(calls.map(([channel]) => channel)).toEqual(["terminal-create"]);
 
-      await store.runAction({
-        sessionId: "process:thread:item:action",
-        conversationId: "thread-action",
-        cwd: "/repo",
-        command: "bun run dev",
-        title: "bun run dev",
-      });
-      const snapshot = await store.fetchSnapshot("process:thread:item:action");
-
-      expect(JSON.stringify(calls)).toBe(
-        JSON.stringify([
-          [
-            "terminal-run-action",
-            {
-              sessionId: "process:thread:item:action",
-              conversationId: "thread-action",
-              cwd: "/repo",
-              command: "bun run dev",
-              title: "bun run dev",
-            },
-          ],
-          ["terminal-session:snapshot", "process:thread:item:action"],
-        ]),
-      );
-      expect(snapshot === null).toBe(true);
+      const onAttach = vi.fn();
+      store.register("terminal", { onAttach });
+      expect(onAttach).toHaveBeenCalledWith("/repo", "/bin/zsh");
+      expect(calls.at(-1)?.slice(0, 3)).toEqual(["terminal-write", "terminal", "pwd\r"]);
     });
 
-    test("does not invalidate global tab-title subscribers for terminal output chunks", () => {
+    test("bounds replay and preserves its clear markers during a temporary hide", async () => {
       const { listeners } = installTerminalApiMock();
       const store = new TerminalSessionStore();
-      let versionEvents = 0;
-      store.ensureEventSubscriptions();
-      store.subscribeAll(() => {
-        versionEvents += 1;
-      });
-
-      listeners["terminal-data"]?.({
-        sessionId: "session:one:terminal:4",
-        data: "prompt",
-      } satisfies TerminalDataEvent);
-
-      expect(store.getSnapshot("session:one:terminal:4").buffer).toBe("prompt");
-      expect(versionEvents).toBe(0);
-    });
-
-    test("releases a terminal view at most once without killing its runtime", () => {
-      const { calls, listeners } = installTerminalApiMock();
-      const store = new TerminalSessionStore();
-
-      store.release("session:one:terminal:close-once");
-      listeners["terminal-exit"]?.({
-        sessionId: "session:one:terminal:close-once",
-        exitCode: 0,
-        reason: "exited",
-      } satisfies TerminalExitEvent);
-      store.release("session:one:terminal:close-once");
-
-      expect(JSON.stringify(calls)).toBe(
-        JSON.stringify([["terminal-release-view", "session:one:terminal:close-once"]]),
-      );
-    });
-
-    test("kills a terminal only through the explicit destructive command", async () => {
-      const { calls, listeners } = installTerminalApiMock();
-      const store = new TerminalSessionStore();
-      store.ensureEventSubscriptions();
-      const sessionId = "session:one:terminal:kill";
-      listeners["terminal-data"]?.({ sessionId, data: "\x1b[?1049h" });
-      store.kill(sessionId);
-      await expect.poll(() => store.getPreservedAlternateScreenMode(sessionId)).toBeNull();
-      expect(store.getSnapshot(sessionId).buffer).toBe("");
-      expect(calls).toEqual([["terminal-kill", sessionId]]);
-    });
-
-    test("surfaces a lease conflict and takes over with its generation", async () => {
-      const sessionId = "session:one:terminal:conflict";
-      const { calls } = installTerminalApiMock({
-        invoke: (channel) => {
-          if (channel === "terminal-acquire-view") {
-            return {
-              status: "conflict",
-              generation: 4,
-              ownerWindowSessionId: "window-session-other",
-              snapshot: makeSnapshot({
-                sessionId,
-                buffer: "still running",
-                viewLease: {
-                  windowSessionId: "window-session-other",
-                  generation: 4,
-                  size: { cols: 100, rows: 30 },
-                },
-              }),
-            };
-          }
-          if (channel === "terminal-take-over-view") {
-            return {
-              status: "acquired",
-              generation: 5,
-              snapshot: makeSnapshot({
-                sessionId,
-                viewLease: {
-                  windowSessionId: "window-session-current",
-                  generation: 5,
-                  size: { cols: 90, rows: 28 },
-                },
-              }),
-            };
-          }
-          return undefined;
-        },
-      });
-      const store = new TerminalSessionStore();
-
-      await store.attach({
-        sessionId,
-        size: { cols: 90, rows: 28 },
-      });
-      expect(store.getLeaseConflict(sessionId)).toEqual({
-        generation: 4,
-        ownerWindowSessionId: "window-session-other",
-      });
-      expect(store.getSnapshot(sessionId).buffer).toBe("still running");
-
-      await store.takeOver({
-        sessionId,
-        expectedGeneration: 4,
-        size: { cols: 90, rows: 28 },
-      });
-
-      expect(store.getLeaseConflict(sessionId)).toBeNull();
-      expect(calls.at(-1)).toEqual([
-        "terminal-take-over-view",
-        {
-          sessionId,
-          expectedGeneration: 4,
-          size: { cols: 90, rows: 28 },
-        },
-      ]);
-    });
-
-    test("replays the retained output and rebases clear offsets after tail trimming", () => {
-      const { listeners } = installTerminalApiMock();
-      const store = new TerminalSessionStore();
-      store.ensureEventSubscriptions();
       const sessionId = "retained";
+      const generation = await attach(store, sessionId);
       const before = makeRenderer();
       store.getOrCreateRenderer(sessionId, () => before.renderer);
       const emit = (data: string) =>
-        listeners["terminal-data"]?.({ sessionId, data } satisfies TerminalDataEvent);
+        listeners["terminal-data"]?.({ sessionId, generation, data } satisfies TerminalDataEvent);
 
+      let versionEvents = 0;
+      const unsubscribe = store.subscribeAll(() => (versionEvents += 1));
       emit("evicted");
       store.clearSession(sessionId);
       emit("0123456789");
       store.clearSession(sessionId);
-      emit("x".repeat(TERMINAL_RENDERER_BUFFER_LIMIT - 5));
-      store.release(sessionId);
+      const tail = "x".repeat(TERMINAL_RENDERER_BUFFER_LIMIT - 5);
+      emit(tail);
+      expect(versionEvents).toBe(0);
+      unsubscribe();
 
-      expect(before.dispose).toHaveBeenCalledOnce();
+      store.unmount(sessionId, before.renderer, false);
+      emit("delayed");
+      expect(store.getSnapshot(sessionId).truncated).toBe(true);
+      expect(store.getSnapshot(sessionId).buffer).toBe("56789" + tail);
       const after = makeRenderer();
       store.getOrCreateRenderer(sessionId, () => after.renderer);
-      store.clearSession(sessionId);
-      expect(after.replaceOutput).toHaveBeenCalledWith(
-        "56789" + "x".repeat(TERMINAL_RENDERER_BUFFER_LIMIT - 5),
-        [5],
-      );
+      expect(after.replaceOutput).toHaveBeenCalledWith("56789" + tail, [5]);
     });
 
-    test("restores only the init event data, even when the lease snapshot contains historical queries", () => {
-      const { listeners } = installTerminalApiMock();
+    test("drops closed records and settled releases across distinct terminal IDs", async () => {
+      const { calls, listeners, grantEvents, requests } = installTerminalApiMock();
       const store = new TerminalSessionStore();
-      store.ensureEventSubscriptions();
-      const sessionId = "sanitized";
+      const baseline = [store["records"].size, store["pendingControls"].size];
+      const ids = Array.from({ length: 64 }, (_, i) => `terminal-${i}`);
+      for (const sessionId of ids) {
+        const generation = await attach(store, sessionId);
+        const snapshot = store.getSnapshot(sessionId);
+        listeners["terminal-data"]?.({ sessionId, generation, data: "replay".repeat(3_000) });
+        store.hide(sessionId);
+        store.close(sessionId);
+        store.close(sessionId);
+        grantEvents({
+          sessionId,
+          viewRequestId: requests.get(sessionId),
+          runtimeGeneration: generation,
+          initialAlternateMode: null,
+          screenMode: { alternate: null },
+          data: "late replay",
+          snapshot,
+        });
+        listeners["terminal-data"]?.({ sessionId, generation, data: "late output" });
+        listeners["terminal-exit"]?.({
+          sessionId,
+          runtimeGeneration: generation,
+          reason: "exited",
+          exitCode: 0,
+        });
+      }
+      expect(calls.filter(([channel]) => channel === "terminal-release-view")).toHaveLength(
+        ids.length,
+      );
+      await expect
+        .poll(() => [store["records"].size, store["pendingControls"].size])
+        .toEqual(baseline);
+    });
+
+    test("reopens the same ID from canonical replay and ignores events from the retired lease", async () => {
+      const sessionId = "reopened";
+      let canonical = "";
+      let generation = 0;
+      const { listeners, grantEvents, requests } = installTerminalApiMock(() => {
+        generation++;
+        return {
+          status: "acquired",
+          generation,
+          snapshot: makeSnapshot({
+            sessionId,
+            buffer: canonical,
+            viewLease: { windowSessionId: "window", generation, size },
+          }),
+        };
+      });
+      const store = new TerminalSessionStore();
+      await attach(store, sessionId);
+      const firstSnapshot = store.getSnapshot(sessionId);
+      listeners["terminal-data"]?.({ sessionId, generation: 1, data: "old display" });
+      store.close(sessionId);
+
+      const reopened = makeRenderer();
+      store.getOrCreateRenderer(sessionId, () => reopened.renderer);
+      canonical = "now running";
+      const attaching = attach(store, sessionId);
+      grantEvents({
+        sessionId,
+        viewRequestId: requests.get(sessionId),
+        runtimeGeneration: 1,
+        initialAlternateMode: null,
+        screenMode: { alternate: null },
+        data: "stale replay",
+        snapshot: firstSnapshot,
+      });
+      await attaching;
+      listeners["terminal-data"]?.({ sessionId, generation: 1, data: "stale output" });
+      listeners["terminal-exit"]?.({
+        sessionId,
+        runtimeGeneration: 1,
+        reason: "exited",
+        exitCode: 0,
+      });
+      expect(reopened.replaceOutput).toHaveBeenCalledExactlyOnceWith(canonical, [], null);
+      expect(store.getSnapshot(sessionId).buffer).toBe(canonical);
+    });
+
+    test("stops rendering a revoked lease and resumes after explicit takeover", async () => {
+      const sessionId = "conflict";
+      const other = "other-window";
+      const lost = makeSnapshot({
+        sessionId,
+        buffer: "still running",
+        viewLease: { windowSessionId: other, generation: 4, size },
+      });
+      const { listeners } = installTerminalApiMock((channel) =>
+        channel === "terminal-acquire-view"
+          ? {
+              status: "conflict",
+              generation: 4,
+              runtimeGeneration: 1,
+              ownerWindowSessionId: other,
+              snapshot: lost,
+            }
+          : {
+              status: "acquired",
+              generation: 5,
+              snapshot: { ...lost, viewLease: { windowSessionId: "local", generation: 5, size } },
+            },
+      );
+      const store = new TerminalSessionStore();
+      await store.attach({ sessionId, size });
+      expect(store.getLeaseConflict(sessionId)).toEqual({
+        generation: 4,
+        ownerWindowSessionId: other,
+      });
+      await store.takeOver({ sessionId, size, expectedGeneration: 4 });
+      expect(store.getLeaseConflict(sessionId)).toBeNull();
+      listeners["terminal-data"]?.({ sessionId, generation: 5, data: " here" });
+      listeners["terminal-view-lease-revoked"]?.({
+        sessionId,
+        generation: 6,
+        previousGeneration: 5,
+        ownerWindowSessionId: other,
+      });
+      listeners["terminal-data"]?.({ sessionId, generation: 5, data: " stale" });
+      expect(store.getSnapshot(sessionId).buffer).toBe("still running here");
+      expect(store.getLeaseConflict(sessionId)?.generation).toBe(6);
+    });
+
+    test("restores filtered replay with the canonical alternate mode and follows split exits", async () => {
+      const sessionId = "alternate";
+      const { listeners, grantEvents, requests } = installTerminalApiMock();
+      const store = new TerminalSessionStore();
       const mounted = makeRenderer();
       store.getOrCreateRenderer(sessionId, () => mounted.renderer);
-      const snapshot = makeSnapshot({ sessionId, buffer: "\x1b[6nraw" });
-      listeners["terminal-init-log"]?.({
+      const generation = await attach(store, sessionId);
+      grantEvents({
         sessionId,
+        viewRequestId: requests.get(sessionId),
+        runtimeGeneration: 1,
+        snapshot: { ...store.getSnapshot(sessionId), buffer: "\x1b[6nraw" },
         data: "raw",
-        snapshot,
-      } satisfies TerminalInitLogEvent);
-      listeners["terminal-attached"]?.({ sessionId, snapshot } satisfies TerminalAttachedEvent);
-      store.release(sessionId);
-
-      const remounted = makeRenderer();
-      store.getOrCreateRenderer(sessionId, () => remounted.renderer);
-      expect(mounted.replaceOutput).toHaveBeenCalledWith("raw", [], undefined);
-      expect(remounted.replaceOutput).toHaveBeenCalledWith("raw", []);
-    });
-
-    test("scans split DEC modes and RIS, bounding incomplete sequences", () => {
-      const { listeners } = installTerminalApiMock();
-      const store = new TerminalSessionStore();
-      store.ensureEventSubscriptions();
-      const sessionId = "alternate";
-      const emit = (data: string) =>
-        listeners["terminal-data"]?.({ sessionId, data } satisfies TerminalDataEvent);
-
+        initialAlternateMode: 1049,
+        screenMode: { alternate: 1049 },
+      });
+      expect(mounted.replaceOutput).toHaveBeenLastCalledWith("raw", [], 1049);
+      expect(store.getPreservedAlternateScreenMode(sessionId)).toBe(1049);
+      const emit = (data: string) => listeners["terminal-data"]?.({ sessionId, generation, data });
+      emit("\x1b[?104");
+      emit("9l");
+      expect(store.getPreservedAlternateScreenMode(sessionId)).toBeNull();
       emit("\x1b[?");
       emit("25;47h");
       expect(store.getPreservedAlternateScreenMode(sessionId)).toBe(47);
-      emit("\x1b[?104");
-      emit("7;1049h");
-      expect(store.getPreservedAlternateScreenMode(sessionId)).toBe(1049);
       emit("\x1b");
       emit("c");
       expect(store.getPreservedAlternateScreenMode(sessionId)).toBeNull();
-      emit("\x1b[?" + "0;".repeat(512));
-      emit("1049h");
-      expect(store.getPreservedAlternateScreenMode(sessionId)).toBeNull();
-      emit("\x1bc\x1b[?1047h");
-      expect(store.getPreservedAlternateScreenMode(sessionId)).toBe(1047);
-      emit("\x1b[?1047l");
-      expect(store.getPreservedAlternateScreenMode(sessionId)).toBeNull();
     });
 
-    test("derives a shell title from its cwd and gives a fixed title priority", () => {
-      const { listeners } = installTerminalApiMock();
-      const store = new TerminalSessionStore();
-      store.ensureEventSubscriptions();
+    test("derives a shell title from its cwd and gives a fixed title priority", async () => {
       const sessionId = "title";
+      let fixedTitle: string | null = null;
+      let generation = 0;
+      installTerminalApiMock(() => ({
+        status: "acquired",
+        generation: ++generation,
+        snapshot: makeSnapshot({
+          sessionId,
+          title: fixedTitle,
+          cwd: "/work/repo",
+          viewLease: { windowSessionId: "window", generation, size },
+        }),
+      }));
+      const store = new TerminalSessionStore();
       const { renderer, title } = makeRenderer();
       store.getOrCreateRenderer(sessionId, () => renderer);
-      const attach = (cwd: string, fixedTitle: string | null = null) =>
-        listeners["terminal-attached"]?.({
-          sessionId,
-          snapshot: makeSnapshot({ sessionId, cwd, title: fixedTitle }),
-        } satisfies TerminalAttachedEvent);
-
-      attach("/work/repo");
+      await attach(store, sessionId);
+      expect(store.resolveTitle(sessionId, "Terminal", 1)).toBe("repo");
       title(" \x07repo — vim\x7f ");
       expect(store.resolveTitle(sessionId, "Terminal", 1)).toBe("vim");
-      attach("/work/other");
-      expect(store.resolveTitle(sessionId, "Terminal", 1)).toBe("repo — vim");
-      attach("/work/repo", "Build");
-      title("/work/repo");
+      fixedTitle = "Build";
+      await attach(store, sessionId);
       expect(store.resolveTitle(sessionId, "Terminal", 1)).toBe("Build");
-      attach("/work/repo");
-      expect(store.resolveTitle(sessionId, "Terminal", 1)).toBe("repo");
     });
 
-    test("deduplicates fitted dimensions and forwards a same-size repaint", () => {
-      const { calls, listeners } = installTerminalApiMock();
+    test("deduplicates fitted dimensions and forwards a same-size repaint", async () => {
+      const { calls } = installTerminalApiMock();
       const store = new TerminalSessionStore();
-      store.ensureEventSubscriptions();
       const sessionId = "resize";
       const size = { cols: 90, rows: 25 };
       store.resize(sessionId, size);
-      listeners["terminal-attached"]?.({ sessionId, snapshot: makeSnapshot({ sessionId }) });
+      await attach(store, sessionId);
       store.resize(sessionId, size);
       store.resize(sessionId, size);
       store.resize(sessionId, size, true);
-
-      expect(calls).toEqual([
+      expect(
+        calls.filter(([channel]) => channel === "terminal-resize").map((call) => call.slice(0, 4)),
+      ).toEqual([
         ["terminal-resize", sessionId, size, false],
         ["terminal-resize", sessionId, size, true],
       ]);
     });
 
-    test("notifies exit subscribers and removes renderer session state", () => {
+    test("notifies exit subscribers for a hidden terminal and removes its replay", async () => {
       const { listeners } = installTerminalApiMock();
       const store = new TerminalSessionStore();
-      const exitEvents: unknown[] = [];
-      store.ensureEventSubscriptions();
-      store.subscribeExit((event) => {
-        exitEvents.push(event);
-      });
-
-      listeners["terminal-attached"]?.({
-        sessionId: "session:one:terminal:5",
-        snapshot: makeSnapshot({
-          sessionId: "session:one:terminal:5",
-          cwd: "/Users/asc/repo/nodex",
-        }),
-      } satisfies TerminalAttachedEvent);
-
+      const sessionId = "exits";
+      const generation = await attach(store, sessionId);
+      const onExit = vi.fn();
+      store.subscribeExit(onExit);
+      store.hide(sessionId);
       listeners["terminal-exit"]?.({
-        sessionId: "session:one:terminal:5",
-        exitCode: 0,
+        sessionId,
+        runtimeGeneration: generation,
         reason: "exited",
-      } satisfies TerminalExitEvent);
-
-      expect(JSON.stringify(exitEvents)).toBe(
-        JSON.stringify([{ sessionId: "session:one:terminal:5", exitCode: 0, reason: "exited" }]),
+        exitCode: 0,
+      });
+      expect(onExit).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ sessionId, exitCode: 0 }),
       );
-      expect(store.resolveTitle("session:one:terminal:5", "Terminal", 5)).toBe("Terminal 5");
+      expect(store.resolveTitle(sessionId, "Terminal", 5)).toBe("Terminal 5");
+    });
+
+    test("uses the destructive command to kill a terminal and release its replay", async () => {
+      const { calls, listeners } = installTerminalApiMock();
+      const store = new TerminalSessionStore();
+      const sessionId = "kill";
+      const generation = await attach(store, sessionId);
+      listeners["terminal-data"]?.({ sessionId, generation, data: "prompt" });
+      store.kill(sessionId);
+      await expect.poll(() => store.getSnapshot(sessionId).buffer).toBe("");
+      expect(calls.at(-1)).toEqual(["terminal-kill", sessionId]);
     });
   });
 });

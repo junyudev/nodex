@@ -201,14 +201,18 @@ describe("TerminalSessions", () => {
       assert.isTrue(Result.isFailure(oldOwnerWrite));
       yield* sessions.write(ownerB, request.sessionId, "new");
       assert.deepEqual(fake.writes, ["new"]);
-      const observed = yield* events.pipe(Stream.take(4), Stream.runCollect);
-      assert.isTrue(
-        observed.some(
-          (event) =>
-            event.channel === "terminal-view-lease-revoked" &&
-            event.target.webContentsId === ownerA.webContentsId,
-        ),
-      );
+      const observed = yield* events.pipe(Stream.take(5), Stream.runCollect);
+      const revoked = observed[2];
+      assert.strictEqual(revoked?.channel, "terminal-view-lease-revoked");
+      if (revoked?.channel === "terminal-view-lease-revoked") {
+        assert.strictEqual(revoked.target.webContentsId, ownerA.webContentsId);
+        assert.strictEqual(revoked.payload.previousGeneration, 1);
+        assert.strictEqual(revoked.payload.generation, 2);
+      }
+      const replay = observed[3];
+      assert.strictEqual(replay?.channel, "terminal-init-log");
+      if (replay?.channel === "terminal-init-log")
+        assert.strictEqual(replay.target.webContentsId, ownerB.webContentsId);
       yield* Scope.close(scope, Exit.void);
       assert.deepEqual(fake.releases, [200]);
     }),
@@ -352,17 +356,20 @@ describe("TerminalSessions", () => {
       yield* Queue.offerAll(fake.outputs[0]!, chunks);
       yield* Queue.end(fake.outputs[0]!);
       yield* Deferred.succeed(fake.exits[0]!, { exitCode: 0, signal: null });
-      const observed = yield* events.pipe(Stream.take(chunks.length + 3), Stream.runCollect);
+      const observed = yield* events.pipe(
+        Stream.takeUntil((event) => event.channel === "terminal-exit"),
+        Stream.runCollect,
+      );
       yield* waitFor(() => fake.releases.length === 1);
       assert.deepEqual(
         observed.slice(0, 2).map((event) => event.channel),
         ["terminal-init-log", "terminal-attached"],
       );
       assert.deepEqual(
-        observed.flatMap((event) =>
-          event.channel === "terminal-data" ? [event.payload.data] : [],
-        ),
-        chunks,
+        observed
+          .flatMap((event) => (event.channel === "terminal-data" ? [event.payload.data] : []))
+          .join(""),
+        chunks.join(""),
       );
       assert.strictEqual(observed.at(-1)?.channel, "terminal-exit");
       const snapshot = yield* sessions.getSessionSnapshot(request.sessionId);
@@ -372,6 +379,96 @@ describe("TerminalSessions", () => {
     }),
   );
 
+  it.effect("bounds IPC sends independently of the native output chunk size", () =>
+    Effect.gen(function* () {
+      const text = "x".repeat(16 * 1024) + "终😀".repeat(16 * 1024);
+      for (const chunkSize of [32, 1024, 70_000]) {
+        const { fake, scope, sessions } = yield* makeHarness();
+        const events = yield* sessions.subscribe;
+        yield* sessions.create(ownerA, request);
+        const chunks: string[] = [];
+        for (let offset = 0; offset < text.length; offset += chunkSize)
+          chunks.push(text.slice(offset, offset + chunkSize));
+        yield* Queue.offerAll(fake.outputs[0]!, chunks);
+        yield* Queue.end(fake.outputs[0]!);
+        yield* Deferred.succeed(fake.exits[0]!, { exitCode: 0, signal: null });
+
+        const observed = yield* events.pipe(
+          Stream.takeUntil((event) => event.channel === "terminal-exit"),
+          Stream.runCollect,
+        );
+        const output = observed.filter((event) => event.channel === "terminal-data");
+        assert.strictEqual(output.map((event) => event.payload.data).join(""), text);
+        assert.isAtMost(output.length, 8);
+        for (const event of output) {
+          assert.strictEqual(event.target.webContentsId, ownerA.webContentsId);
+          assert.isAtMost(Buffer.byteLength(event.payload.data), 72 * 1024);
+        }
+        yield* Scope.close(scope, Exit.void);
+      }
+    }),
+  );
+
+  it.effect("delivers a sparse prompt within half a display frame", () =>
+    Effect.gen(function* () {
+      const { fake, scope, sessions } = yield* makeHarness();
+      const events = yield* sessions.subscribe;
+      yield* sessions.create(ownerA, request);
+      yield* events.pipe(Stream.take(2), Stream.runDrain);
+      const delivery = yield* events.pipe(Stream.runHead, Effect.forkScoped);
+      yield* Queue.offer(fake.outputs[0]!, "prompt");
+      yield* TestClock.adjust("8 millis");
+      const event = Option.getOrThrow(yield* Fiber.join(delivery));
+      assert.strictEqual(event.channel, "terminal-data");
+      if (event.channel === "terminal-data") assert.strictEqual(event.payload.data, "prompt");
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
+  it.effect(
+    "hands off the bounded canonical alternate replay and then delivers only new output",
+    () =>
+      Effect.gen(function* () {
+        const { fake, scope, sessions } = yield* makeHarness();
+        const events = yield* sessions.subscribe;
+        const first = yield* sessions.create(ownerA, request);
+        if (first.status !== "acquired" && first.status !== "already_owned")
+          return assert.fail("Expected a lease");
+        yield* events.pipe(Stream.take(2), Stream.runDrain);
+        const tail = "A".repeat(16_000);
+        yield* Queue.offerAll(fake.outputs[0]!, ["\x1b[?104", "9h" + tail]);
+        yield* TestClock.adjust("8 millis");
+        const taken = yield* sessions.takeOverViewLease(ownerB, {
+          ...request,
+          expectedGeneration: first.generation,
+          viewRequestId: "takeover",
+        });
+        if (taken.status !== "acquired") return assert.fail("Expected a takeover");
+        yield* Queue.offer(fake.outputs[0]!, "after takeover");
+        yield* Queue.end(fake.outputs[0]!);
+        yield* Deferred.succeed(fake.exits[0]!, { exitCode: 0, signal: null });
+        const observed = yield* events.pipe(
+          Stream.takeUntil((event) => event.channel === "terminal-exit"),
+          Stream.runCollect,
+        );
+        const replay = observed.find((event) => event.channel === "terminal-init-log");
+        assert.strictEqual(replay?.target.webContentsId, ownerB.webContentsId);
+        assert.strictEqual(replay?.payload.data, tail);
+        assert.strictEqual(replay?.payload.screenMode.alternate, 1049);
+        assert.strictEqual(replay?.payload.viewRequestId, "takeover");
+        const newOwner = observed.filter(
+          (event) =>
+            event.channel === "terminal-data" &&
+            event.target.webContentsId === ownerB.webContentsId,
+        );
+        assert.deepEqual(
+          newOwner.map((event) => event.payload),
+          [{ sessionId: request.sessionId, generation: taken.generation, data: "after takeover" }],
+        );
+        yield* Scope.close(scope, Exit.void);
+      }),
+  );
+
   it.effect("sanitizes replay data while keeping the raw snapshot and live data", () =>
     Effect.gen(function* () {
       const { fake, scope, sessions } = yield* makeHarness();
@@ -379,6 +476,7 @@ describe("TerminalSessions", () => {
       yield* sessions.create(ownerA, request);
       const raw = "\x1b[6n\x1b[31mred\x1b]10;?\x07";
       yield* Queue.offer(fake.outputs[0]!, raw);
+      yield* TestClock.adjust("8 millis");
       const live = yield* events.pipe(Stream.take(3), Stream.runCollect);
       const data = live[2];
       assert.strictEqual(data?.channel, "terminal-data");
@@ -546,6 +644,7 @@ describe("TerminalRuntimeMap", () => {
       assert.strictEqual(fake.outputs.length, 1);
 
       yield* Queue.offer(fake.outputs[0]!, "hello");
+      yield* TestClock.adjust("8 millis");
       yield* waitFor(() => SubscriptionRef.getUnsafe(first.snapshot).buffer === "hello");
       yield* first.resize({ cols: 1, rows: 0 });
       yield* first.write("pwd\r");
@@ -590,12 +689,14 @@ describe("TerminalRuntimeMap", () => {
         const runtime = yield* Context.get(context, TerminalRuntimeMap).open(config);
         const events = yield* runtime.subscribe;
         yield* Queue.offer(fake.outputs[0]!, "first output");
+        yield* TestClock.adjust("8 millis");
         yield* waitFor(() => SubscriptionRef.getUnsafe(runtime.snapshot).buffer === "first output");
         const event = Option.getOrThrow(yield* Stream.runHead(events));
         assert.deepEqual(event, {
           kind: "data",
           sessionId: config.sessionId,
           data: "first output",
+          through: "first output".length,
         });
         yield* Scope.close(scope, Exit.void);
       }),
