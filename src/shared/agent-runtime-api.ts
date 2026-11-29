@@ -183,6 +183,11 @@ export interface AgentRuntimeInspection extends AgentRuntimeLaunchResult {
   readonly thread: NonNullable<AgentRuntimeOperations["thread.read"]["output"]>;
 }
 
+export type AgentRuntimePrewarmInput = AgentRuntimeSessionTarget & {
+  readonly modelSelection?: AgentRuntimeMessage["modelSelection"];
+  readonly interactionMode?: AgentRuntimeMessage["interactionMode"];
+};
+
 export type AgentRuntimeMessageInput = AgentRuntimeSessionTarget & {
   readonly automationExecution?: AgentRuntimeAutomationExecution;
   readonly message: AgentRuntimeMessage;
@@ -656,6 +661,7 @@ export interface AgentRuntimeIpcApi {
     args: [input: { readonly instanceIds: readonly string[] }];
     result: SubscriptionUsageSnapshot;
   };
+  "agent-runtime:session:prewarm": { args: [input: AgentRuntimePrewarmInput]; result: void };
   "agent-runtime:session:observe": {
     args: [input: AgentRuntimeObserveInput];
     result: { readonly observed: true };

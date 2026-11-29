@@ -150,6 +150,10 @@ type LaunchFieldMismatch =
 const launchSchemaMatchesRendererFields: [LaunchFieldMismatch] extends [never] ? true : false =
   true;
 void launchSchemaMatchesRendererFields;
+export const AgentRuntimePrewarmInputSchema = AgentRuntimeTargetSchema.extend({
+  modelSelection: AgentRuntimeModelSelectionSchema.optional(),
+  interactionMode: AgentRuntimeInteractionModeSchema.optional(),
+});
 export const AgentRuntimeMessageInputSchema = AgentRuntimeTargetSchema.extend({
   message: AgentRuntimeMessageSchema,
   intent: z.enum(["auto", "steer", "restart"]).optional(),

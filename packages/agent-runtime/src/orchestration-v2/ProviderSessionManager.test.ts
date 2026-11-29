@@ -59,6 +59,9 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
 import * as ExecutionHost from "@nodex/provider-core/server/ExecutionHost";
 import { SIDE_CHAT_DEVELOPER_INSTRUCTIONS } from "../nodex/SideChat.ts";
+import * as RuntimePolicy from "./RuntimePolicy.ts";
+import * as SessionPrewarm from "../nodex/SessionPrewarm.ts";
+import * as ExecutionPauseState from "./ExecutionPauseState.ts";
 import { subagentInstructions } from "../nodex/Instructions.ts";
 
 const layerTestDatabase = SqlitePersistence.layerMemory;
@@ -191,6 +194,7 @@ const modelSelection = {
   model: "gpt-5.4",
 } satisfies ModelSelection;
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
+const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
 
 const runtimePolicy = {
   runtimeMode: "full-access",
@@ -276,20 +280,22 @@ function makeProviderThread(input: {
   readonly providerSessionId: ProviderSessionId;
   readonly now: DateTime.Utc;
   readonly nativeThreadId?: string;
+  readonly driver?: ProviderDriverKind;
 }): OrchestrationV2ProviderThread {
   const nativeThreadId = input.nativeThreadId ?? "native-thread";
+  const driver = input.driver ?? CODEX_DRIVER;
   return {
     id: input.idAllocator.derive.providerThread({
-      driver: CODEX_DRIVER,
+      driver,
       nativeThreadId,
     }),
-    driver: CODEX_DRIVER,
+    driver,
     providerInstanceId: modelSelection.instanceId,
     providerSessionId: input.providerSessionId,
     appThreadId: input.threadId,
     ownerNodeId: null,
     nativeThreadRef: {
-      driver: CODEX_DRIVER,
+      driver,
       nativeId: nativeThreadId,
       strength: "strong",
     },
@@ -332,7 +338,10 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
       readonly providerSessionId: ProviderSessionId;
       readonly initialProviderItemIdentityVersion?: 2;
     }) => Effect.Effect<void>;
-    readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
+    readonly hasPendingBackgroundWork?:
+      | Effect.Effect<boolean>
+      | ((providerSessionId: ProviderSessionId) => Effect.Effect<boolean>);
+    readonly prewarm?: ProviderAdapter.ProviderAdapterV2SessionRuntime["prewarm"];
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
     readonly hangSessionScopeClose?: boolean;
     readonly startTurn?: Effect.Effect<void>;
@@ -444,7 +453,13 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
           nativeSessionRetired: options.isTransportRetired ?? Ref.get(nativeSessionRetired),
           ...(options.hasPendingBackgroundWork === undefined
             ? {}
-            : { hasPendingBackgroundWork: options.hasPendingBackgroundWork }),
+            : {
+                hasPendingBackgroundWork:
+                  typeof options.hasPendingBackgroundWork === "function"
+                    ? options.hasPendingBackgroundWork(input.providerSessionId)
+                    : options.hasPendingBackgroundWork,
+              }),
+          ...(options.prewarm ? { prewarm: options.prewarm } : {}),
           ...(options.hasPendingBackgroundWorkForThread === undefined
             ? {}
             : {
@@ -497,6 +512,7 @@ function layerTest(input: {
   readonly discardThread?: ProviderAdapter.ProviderAdapterV2["Service"]["discardThread"];
   readonly state: Ref.Ref<TestProviderRuntimeState>;
   readonly idleTimeoutMs: number;
+  readonly maxIdleSessions?: number;
   readonly maxIdlePinMs?: number;
   readonly failEventStream?: boolean;
   readonly observations?: ProviderAdapter.ProviderAdapterV2SessionRuntime["observations"];
@@ -521,7 +537,10 @@ function layerTest(input: {
     readonly armed: Ref.Ref<boolean>;
     readonly paused: Deferred.Deferred<void>;
   };
-  readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
+  readonly hasPendingBackgroundWork?:
+    | Effect.Effect<boolean>
+    | ((providerSessionId: ProviderSessionId) => Effect.Effect<boolean>);
+  readonly prewarm?: ProviderAdapter.ProviderAdapterV2SessionRuntime["prewarm"];
   readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
   readonly hangSessionScopeClose?: boolean;
   readonly startTurn?: Effect.Effect<void>;
@@ -569,6 +588,7 @@ function layerTest(input: {
       ...(input.hasPendingBackgroundWork === undefined
         ? {}
         : { hasPendingBackgroundWork: input.hasPendingBackgroundWork }),
+      ...(input.prewarm ? { prewarm: input.prewarm } : {}),
       ...(input.hasPendingBackgroundWorkForThread === undefined
         ? {}
         : { hasPendingBackgroundWorkForThread: input.hasPendingBackgroundWorkForThread }),
@@ -616,6 +636,7 @@ function layerTest(input: {
     McpProviderSessions.layer,
     ProviderSessionManager.layerWithOptions({
       idleTimeoutMs: input.idleTimeoutMs,
+      ...(input.maxIdleSessions === undefined ? {} : { maxIdleSessions: input.maxIdleSessions }),
       ...(input.maxIdlePinMs === undefined ? {} : { maxIdlePinMs: input.maxIdlePinMs }),
     }).pipe(
       Layer.provide(
@@ -3015,6 +3036,145 @@ it.effect("ProviderSessionManagerV2 terminal detach revokes the thread's MCP cre
 
     yield* effect.pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000, mcpConfigs })));
   }),
+);
+
+it.effect("evicts the least recently used idle process and preserves a pinned process", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const closed = yield* Deferred.make<void>();
+    const pinnedId = ProviderSessionId.make("pinned");
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const open = Effect.fnUntraced(function* (providerSessionId: ProviderSessionId) {
+        const threadId = ThreadId.make(`thread:${providerSessionId}`);
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+          ],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      });
+      const recentlyUsed = ProviderSessionId.make("recently-used");
+      const oldest = ProviderSessionId.make("oldest");
+      const newest = ProviderSessionId.make("newest");
+      yield* open(pinnedId);
+      yield* TestClock.adjust("1 second");
+      yield* open(recentlyUsed);
+      yield* TestClock.adjust("1 second");
+      yield* open(oldest);
+      yield* TestClock.adjust("1 second");
+      assert.isTrue(Option.isSome(yield* manager.get(recentlyUsed)));
+      yield* open(newest);
+
+      yield* Deferred.await(closed);
+      assert.isTrue(Option.isNone(yield* manager.get(oldest)));
+      assert.isTrue(Option.isSome(yield* manager.get(pinnedId)));
+      assert.isTrue(Option.isSome(yield* manager.get(recentlyUsed)));
+      assert.isTrue(Option.isSome(yield* manager.get(newest)));
+      assert.equal((yield* Ref.get(state)).closeCount, 1);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          scopeClosed: closed,
+          idleTimeoutMs: 60_000,
+          maxIdleSessions: 2,
+          hasPendingBackgroundWork: (sessionId) => Effect.succeed(sessionId === pinnedId),
+        }),
+      ),
+    );
+  }),
+);
+
+// Each Agent that resumes a native Thread prewarms under its own driver identity.
+it.effect.each([CODEX_DRIVER, CLAUDE_DRIVER])(
+  "coalesces %s prewarms without publication and refuses a paused Thread",
+  (driver) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const entered = yield* Deferred.make<void>();
+      const ready = yield* Deferred.make<void>();
+      const warmedThreads = yield* Ref.make<readonly ThreadId[]>([]);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const prewarm = yield* SessionPrewarm.make();
+        const seed = Effect.fnUntraced(function* (threadId: ThreadId, nativeThreadId: string) {
+          const now = yield* DateTime.now;
+          const created = yield* makeThreadCreatedEvent({ idAllocator, threadId, now });
+          const providerSessionId = ProviderSessionId.make(`provider-session:${threadId}`);
+          const providerThread = makeProviderThread({
+            idAllocator,
+            threadId,
+            providerSessionId,
+            now,
+            nativeThreadId,
+            driver,
+          });
+          yield* eventSink.write({
+            events: [
+              {
+                ...created,
+                payload: { ...created.payload, activeProviderThreadId: providerThread.id },
+              },
+              {
+                id: yield* idAllocator.allocate.event({ threadId }),
+                type: "provider-thread.updated",
+                threadId,
+                driver,
+                providerInstanceId: modelSelection.instanceId,
+                occurredAt: now,
+                payload: providerThread,
+              },
+            ],
+          });
+          return { threadId, rootThreadId: threadId };
+        });
+        const active = yield* seed(ThreadId.make("thread:warm"), "native:warm");
+        const paused = yield* seed(ThreadId.make("thread:paused"), "native:paused");
+        yield* ExecutionPauseState.initialize([paused.threadId]);
+        yield* prewarm(paused);
+        assert.equal((yield* Ref.get(state)).openCount, 0);
+
+        const first = yield* prewarm(active).pipe(Effect.forkChild);
+        yield* Deferred.await(entered);
+        const second = yield* prewarm(active).pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.succeed(ready, undefined);
+        yield* Fiber.join(first);
+        yield* Fiber.join(second);
+
+        assert.deepEqual(yield* Ref.get(warmedThreads), [active.threadId]);
+        assert.equal((yield* Ref.get(state)).openCount, 1);
+        const projection = yield* projections.getThreadProjection(active.threadId);
+        assert.isEmpty(projection.runs);
+        assert.isEmpty(projection.turnItems);
+        assert.isEmpty(projection.providerSessions);
+        yield* manager.releasePrewarmed(active.rootThreadId);
+        assert.equal((yield* Ref.get(state)).closeCount, 1);
+        assert.isEmpty((yield* projections.getThreadProjection(active.threadId)).providerSessions);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            layerTest({
+              state,
+              driver,
+              idleTimeoutMs: 60_000,
+              prewarm: ({ threadId }) =>
+                Ref.update(warmedThreads, (threads) => [...threads, threadId]).pipe(
+                  Effect.andThen(Deferred.succeed(entered, undefined)),
+                  Effect.andThen(Deferred.await(ready)),
+                ),
+            }),
+            RuntimePolicy.layer,
+            layerTestDatabase,
+          ),
+        ),
+      );
+    }),
 );
 
 it.effect("ProviderSessionManagerV2 releases idle sessions without sweeping all sessions", () =>

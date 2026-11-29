@@ -491,7 +491,26 @@ export interface ProviderAdapterV2EnsureThreadInput {
   readonly existingProviderThread?: OrchestrationV2ProviderThread;
 }
 
+export type ProviderNativeStart = "warm" | "prewarmed" | "cold";
+
+export interface ProviderNativeStartObservation {
+  readonly nativeStart: ProviderNativeStart;
+}
+
+export type ProviderAdapterV2PrewarmInput = Pick<
+  ProviderAdapterV2TurnInput,
+  "appThread" | "threadId" | "providerThread" | "modelSelection" | "runtimePolicy"
+> & {
+  readonly nativeThreadHasTurns: boolean;
+  readonly isStillIdle: Effect.Effect<boolean, unknown>;
+  readonly isExecutionAllowed: Effect.Effect<boolean, unknown>;
+  readonly loadHostPreparation: Effect.Effect<import("./ExecutionHost.ts").HostTurnPreparation, unknown>;
+  readonly hostOrchestrationInstructions?: string;
+};
+
 export interface ProviderAdapterV2TurnInput {
+  /** Report the physical startup decision before offering the native prompt. */
+  readonly reportNativeStart?: (observation: ProviderNativeStartObservation) => void;
   /** Live host policy for the model that the native session will use. */
   readonly assertModelAdmission?: (model: string) => Effect.Effect<void, unknown>;
   /** Report optional skills that failed the provider's final availability check. */
@@ -812,6 +831,10 @@ export interface ProviderAdapterV2SessionRuntime {
       readonly providerThread: OrchestrationV2ProviderThread;
     },
   ) => Effect.Effect<boolean, ProviderAdapterV2Error>;
+  /** Open a native process without creating, preparing or sending a Turn. */
+  readonly prewarm?: (
+    input: ProviderAdapterV2PrewarmInput,
+  ) => Effect.Effect<void, unknown>;
   readonly startTurn: (
     input: ProviderAdapterV2TurnInput,
   ) => Effect.Effect<void, ProviderAdapterV2Error>;

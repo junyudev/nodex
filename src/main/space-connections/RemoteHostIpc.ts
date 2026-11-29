@@ -192,6 +192,7 @@ export const live = Layer.effectDiscard(
     );
     // A hosted Run presents on its host; no window here can receive what it opens.
     yield* ipc.handleControl("codex:turn-presentation:capture", () => Effect.succeed(undefined));
+    yield* ipc.handleControl("agent-runtime:session:prewarm", () => Effect.void);
     yield* ipc.handlePlainCommand("agent-runtime:session:message", (_, input) =>
       hostedInput
         .message(input, false)

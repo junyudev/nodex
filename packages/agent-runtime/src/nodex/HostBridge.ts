@@ -89,6 +89,7 @@ const decodeResult = Schema.decodeUnknownEffect(Result);
 const decodePrepared = Schema.decodeUnknownEffect(ExecutionHost.HostTurnPreparation);
 const decodeThreadConfig = Schema.decodeUnknownEffect(
   Schema.Struct({
+    launch: Schema.optional(ExecutionHost.HostTurnPreparation),
     config: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
     environment: Schema.optional(
       Schema.NullOr(
@@ -386,6 +387,7 @@ export const make = Effect.fn("AgentRuntime.makeHostBridge")(function* (
     readonly providerInstanceId: string;
     readonly nativeDriver: string;
     readonly cwd: string | null;
+    readonly prewarmRootThreadId?: string;
   }) {
     if (configuration.host === undefined) return {};
     const output = yield* exchange({
@@ -399,6 +401,9 @@ export const make = Effect.fn("AgentRuntime.makeHostBridge")(function* (
         nativeDriver: input.nativeDriver,
       },
       cwd: input.cwd,
+      ...(input.prewarmRootThreadId === undefined
+        ? {}
+        : { prewarmRootThreadId: input.prewarmRootThreadId }),
     }).pipe(
       // Desktop tools may install on first use; a host that cannot answer leaves them out.
       Effect.timeoutOrElse({
@@ -422,6 +427,7 @@ export const make = Effect.fn("AgentRuntime.makeHostBridge")(function* (
       ),
     );
     return {
+      ...(result.launch ? { launch: result.launch } : {}),
       ...(result.config ? { config: result.config } : {}),
       ...(result.environment ? { environment: result.environment } : {}),
       ...(result.desktopTools ? { desktopTools: result.desktopTools } : {}),

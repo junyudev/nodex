@@ -1374,6 +1374,24 @@ An independent fork creates a new execution root and keeps the captured conversa
 prefix as read ancestry. Delegated forks retain their parent's root and task lineage.
 Both have full access to the current Profile.
 
+### Warm local Agents
+
+The local Agent Runtime keeps up to six idle provider processes warm across Projects.
+It releases the least recently used idle process when the pool fills, and releases
+any process after eight hours of inactivity. Active Turns and native background work
+keep their process outside the idle budget. Silent background work still has a
+bounded pin. The process and its MCP resources are released together.
+
+Desktop can request prewarm for an existing local Session with a resumable Claude
+Code or Codex Thread. The request may include the Composer's next model and Plan
+choice. Concurrent requests for a Thread share one attempt. An already warm process
+is reused where its launch configuration still matches. Prewarm prepares the
+process without sending a message, creating a Run, recording transcript items, or
+writing to Core. It skips held or paused Sessions, Threads with active or queued
+Runs, unavailable workspaces, and hosted or remote conversations. A skipped or
+failed prewarm leaves the ordinary send path available. A ready prewarmed process
+uses the same idle budget and ceiling as a previously used process.
+
 ## Metadata catalogs
 
 Conversation and queued-message images retain native attachment descriptors. A mounted

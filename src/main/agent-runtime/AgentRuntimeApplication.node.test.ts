@@ -1072,6 +1072,7 @@ const setup = (
         return {
           status: state.pauseRequested ? "requested" : "stopped",
         } as AgentRuntimeOperations[M]["output"];
+      if (method === "thread.prewarm") return null as AgentRuntimeOperations[M]["output"];
       if (method === "thread.resume")
         return { status: "resumed" } as AgentRuntimeOperations[M]["output"];
       if (method === "thread.read") {
@@ -8993,10 +8994,17 @@ it.effect("reconciles durable parent holds after Main restart and blocks Compose
       revision: 2,
       paused_at: "today",
     };
+    const prewarmInput = { sessionId: created.sessionId, interactionMode: "plan" as const };
+    yield* owner.prewarm(prewarmInput);
     f.state.executionHolds = [
       { ...parent, scope: { kind: "page", page_id: "page" }, revision: 1 },
       parent,
     ];
+    yield* owner.prewarm(prewarmInput);
+    assert.deepEqual(
+      f.calls.filter((call) => call.method === "thread.prewarm").map((call) => call.input),
+      [{ rootThreadId: created.threadId, threadId: created.threadId, interactionMode: "plan" }],
+    );
     assert.isTrue((yield* owner.reconcileExecutionHolds).requested);
     const send = yield* owner
       .sendMessage({

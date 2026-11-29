@@ -7,11 +7,13 @@ import * as Option from "effect/Option";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as Outbox from "../orchestration-v2/EffectOutbox.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
+import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { make } from "./SessionPause.ts";
 const database = Sqlite.layerMemory;
 const layer = Layer.mergeAll(
   database,
+  Layer.mock(ProviderSessionManagerV2)({ releasePrewarmed: () => Effect.void }),
   Outbox.layer.pipe(Layer.provide(database)),
   Layer.mock(ProjectionStoreV2)({
     getThread: () =>

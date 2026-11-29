@@ -3369,7 +3369,26 @@ interface ActiveClaudeSubagent {
   lastAssistantMessageId: string | null;
 }
 
+type ClaudeQueryInput = Pick<
+  ProviderAdapter.ProviderAdapterV2TurnInput,
+  | "threadId"
+  | "providerThread"
+  | "modelSelection"
+  | "runtimePolicy"
+  | "hostInstructions"
+  | "hostOrchestrationInstructions"
+  | "hostCliShell"
+> & {
+  readonly nativeThreadHasTurns: boolean;
+  readonly attachesToWake?: boolean;
+  readonly pluginProjectId?: string;
+  readonly speculative?: true;
+};
+
 interface ClaudeLiveQueryContext {
+  prewarmed: boolean;
+  readonly launchInstructionKey: string;
+  prewarmKey?: string;
   readonly nativeThreadId: string;
   readonly cwd: string | null;
   readonly query: ClaudeAgentSdkQuerySession;
@@ -4323,6 +4342,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           ProviderAdapter.ProviderAdapterV2TurnReconciliation
         >();
         const sdkMessageLock = yield* Semaphore.make(1);
+        const queryOpenLock = yield* Semaphore.make(1);
         // Survives turn settle: members mostly finish after the launching
         // turn has ended, and each transition must be emitted exactly once.
         const workflowMemberStates = yield* Ref.make(
@@ -4887,7 +4907,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
 
         /** Changing the permission mode is how a person takes these back. */
         const endChatGrantsOnModeChange = Effect.fnUntraced(function* (
-          turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+          turnInput: Pick<ClaudeQueryInput, "providerThread" | "runtimePolicy">,
           nativeThreadId: string,
         ) {
           const grants = readChatGrants(turnInput.providerThread, nativeThreadId);
@@ -9849,7 +9869,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           );
 
         // The environment the workspace's setup prepared reaches every command the session runs.
-        const prepareThread = (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+        const prepareThread = (turnInput: Pick<ClaudeQueryInput, "threadId" | "runtimePolicy">) =>
           executionHost.prepareThread === undefined
             ? Effect.succeed<ExecutionHost.HostThreadPreparation>({})
             : executionHost
@@ -9946,10 +9966,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         });
 
         const openQuery = Effect.fnUntraced(function* (
-          turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+          turnInput: ClaudeQueryInput,
           nativeThreadId: string,
           compiledSelection: ReturnType<typeof compileClaudeModelSelection>,
         ) {
+          const launchInstructionKey = JSON.stringify([
+            turnInput.hostInstructions,
+            turnInput.hostOrchestrationInstructions,
+          ]);
           const cliShell = turnInput.hostCliShell;
           const cliShellKey =
             cliShell === undefined
@@ -9977,20 +10001,22 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if (
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
-            ProviderAdapter.attachesToAgentWake(turnInput)
+            turnInput.attachesToWake
           ) {
-            return existing;
+            return { context: existing, nativeStart: "warm" } as const;
           }
-          const identity = turnInput.hostExecutionIdentity;
+          const { pluginProjectId } = turnInput;
           const pluginDecision = claudePluginQueryDecision(
             existing && { key: existing.pluginKey },
             existing ? yield* existing.pluginRevision : null,
           );
-          yield* endChatGrantsOnModeChange(turnInput, nativeThreadId);
+          if (!turnInput.speculative) yield* endChatGrantsOnModeChange(turnInput, nativeThreadId);
           if (
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
+            !existing.stopping &&
             existing.cwd === turnInput.runtimePolicy.cwd &&
+            (!existing.prewarmed || existing.launchInstructionKey === launchInstructionKey) &&
             existing.queryPolicyKey === queryPolicyKey &&
             (pluginDecision === "reuse" ||
               (pluginDecision === "add-when-idle" &&
@@ -10011,7 +10037,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             existing.runtimeMode = turnInput.runtimePolicy.runtimeMode;
             existing.queryPolicy = queryPolicy;
-            return existing;
+            return {
+              context: existing,
+              nativeStart: existing.prewarmed ? "prewarmed" : "warm",
+            } as const;
           }
 
           // Background agents and shells run inside the CLI process, so a new
@@ -10053,13 +10082,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           // requires resume; sessionId would fail with "already in use".
           // A fresh-session fallback keeps provider-thread history but binds
           // a new native id, which must be created before it can be resumed.
-          const hasPersistedProviderTurn =
-            turnInput.nativeThreadHasTurns ?? turnInput.providerTurnOrdinal > 1;
           const shouldResume =
-            resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
-          yield* checkClaudeCodeExecutable(adapterOptions.settings, identity !== undefined).pipe(
-            Effect.provideService(FileSystem.FileSystem, fileSystem),
-          );
+            resumeSessionAt !== undefined || openedWithResume || turnInput.nativeThreadHasTurns;
+          yield* checkClaudeCodeExecutable(
+            adapterOptions.settings,
+            pluginProjectId !== undefined,
+          ).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
           const preparedThread = yield* prepareThread(turnInput);
           const environment = ExecutionHost.withWorkspaceEnvironment(
             adapterOptions.environment,
@@ -10075,14 +10103,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               "NODEX_AGENT_PROFILE_HOME",
             );
           const pluginScope =
-            identity && executionHost.openPlugins ? yield* Scope.fork(sessionScope) : null;
+            pluginProjectId !== undefined && executionHost.openPlugins
+              ? yield* Scope.fork(sessionScope)
+              : null;
           const releasePlugins = pluginScope ? Scope.close(pluginScope, Exit.void) : Effect.void;
           const attachment =
-            identity && pluginScope && executionHost.openPlugins
+            pluginProjectId !== undefined && pluginScope && executionHost.openPlugins
               ? yield* executionHost
                   .openPlugins({
                     threadId: turnInput.threadId,
-                    projectId: identity.projectId,
+                    projectId: pluginProjectId,
                     backend: "claude",
                   })
                   .pipe(
@@ -10190,15 +10220,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           // Level is per CLI process: reset Waiting roster and wake
           // eligibility whenever this native thread's process starts or is
           // replaced. Membership repopulates on the next snapshot/edge.
-          // openQuery only runs from startTurn after ProviderTurnStartService
-          // marked the provider thread active, and before activeTurn is set.
-          // Buffered local_bash task_notification classification is preserved
-          // across this reset (see resetBackgroundTaskStateForNativeThreadProcess).
-          yield* resetBackgroundTaskStateForNativeThreadProcess(nativeThreadId, {
-            status: "active",
-          });
+          // Foreground start has already marked the provider thread active.
+          // A speculative launch does not publish any thread state.
+          if (!turnInput.speculative)
+            yield* resetBackgroundTaskStateForNativeThreadProcess(nativeThreadId, {
+              status: "active",
+            });
           const closed = yield* Deferred.make<void>();
           const context: ClaudeLiveQueryContext = {
+            prewarmed: turnInput.speculative === true,
+            launchInstructionKey,
             nativeThreadId,
             cwd: turnInput.runtimePolicy.cwd,
             query: querySession,
@@ -10283,8 +10314,55 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ),
             Effect.forkIn(sessionScope),
           );
-          return context;
+          return { context, nativeStart: "cold" } as const;
         });
+
+        const prewarm = (input: ProviderAdapter.ProviderAdapterV2PrewarmInput) =>
+          queryOpenLock.withPermit(
+            Effect.gen(function* () {
+              if ((yield* Ref.get(activeTurn)) !== null) return;
+              const key = JSON.stringify([
+                input.providerThread.nativeThreadRef,
+                input.modelSelection,
+                input.runtimePolicy,
+              ]);
+              const existing = yield* Ref.get(queryContext);
+              if (existing && (!existing.prewarmed || existing.prewarmKey === key)) return;
+              const launch = yield* input.loadHostPreparation;
+              if (!(yield* input.isStillIdle)) return;
+              subagentModelCatalog = yield* readModelCatalog;
+              const selection = compileClaudeModelSelection(
+                input.modelSelection,
+                subagentModelCatalog,
+                adapterOptions.settings.modelTraits,
+              );
+              const nativeThreadId = yield* getNativeThreadId(input.providerThread);
+              const { context } = yield* openQuery(
+                {
+                  ...input,
+                  speculative: true,
+                  ...(launch.instructions === undefined
+                    ? {}
+                    : {
+                        hostInstructions: launch.instructions,
+                        pluginProjectId: input.appThread.projectId,
+                      }),
+                  ...(launch.cliShell === undefined ? {} : { hostCliShell: launch.cliShell }),
+                },
+                nativeThreadId,
+                selection,
+              );
+              yield* syncHostPermissions(context, input.providerThread, launch.sourceRoots).pipe(
+                Effect.andThen(verifyPromptModel(context, selection.live)),
+                Effect.onError(() =>
+                  Ref.update(queryContext, (live) => (live === context ? null : live)).pipe(
+                    Effect.andThen(context.query.close.pipe(Effect.ignore)),
+                  ),
+                ),
+              );
+              context.prewarmKey = key;
+            }),
+          );
 
         const startTurn = Effect.fn("ClaudeAdapterV2.startTurn")(
           function* (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) {
@@ -10399,7 +10477,24 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     fileSystem,
                     uuid: promptUuid,
                   });
-            const querySession = yield* openQuery(turnInput, nativeThreadId, selection);
+            const { context: querySession, nativeStart } = yield* queryOpenLock.withPermit(
+              openQuery(
+                {
+                  ...turnInput,
+                  nativeThreadHasTurns:
+                    turnInput.nativeThreadHasTurns ?? turnInput.providerTurnOrdinal > 1,
+                  attachesToWake: ProviderAdapter.attachesToAgentWake(turnInput),
+                  ...(turnInput.hostExecutionIdentity === undefined
+                    ? {}
+                    : {
+                        pluginProjectId: turnInput.hostExecutionIdentity.projectId,
+                      }),
+                },
+                nativeThreadId,
+                selection,
+              ),
+            );
+            turnInput.reportNativeStart?.({ nativeStart });
             const prompt =
               preparePrompt === null
                 ? null
@@ -10435,6 +10530,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       ? "auto"
                       : "approval-required";
                 yield* turnInput.prepareDesktopToolPolicy(effectiveMode);
+              }
+              if (querySession.prewarmed) {
+                querySession.prewarmed = false;
+                yield* resetBackgroundTaskStateForNativeThreadProcess(nativeThreadId, {
+                  status: "active",
+                });
               }
               querySession.lastTurn = context;
               yield* Ref.set(activeTurn, context);
@@ -11010,6 +11111,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ),
               ),
           ),
+          prewarm,
           startTurn,
           compactThread: (turnInput) =>
             startTurn({

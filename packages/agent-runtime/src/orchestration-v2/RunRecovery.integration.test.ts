@@ -54,6 +54,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { recoveryEffectId, hasPendingRunRecovery } from "./RunRecovery.ts";
+import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { endsTaskWait } from "./DelegatedTaskState.ts";
 
 const driver = ProviderDriverKind.make("codex");
@@ -61,6 +62,7 @@ const instanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId, model: "test-model" };
 type Turn = ProviderAdapter.ProviderAdapterV2TurnInput;
 type Services =
+  | ProviderSessionManagerV2
   | Orchestrator.OrchestratorV2
   | EffectWorker.OrchestrationEffectWorkerV2
   | EffectOutbox.EffectOutboxV2
