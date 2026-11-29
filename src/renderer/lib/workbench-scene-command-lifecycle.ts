@@ -74,8 +74,15 @@ export function createWorkbenchSceneCommandLifecycle(input: {
     },
     async close(sceneOwner, tab) {
       const surface = tab.surface;
-      if (surface?.kind === "terminal")
-        terminalSessionStore.release(surface.config.terminalSessionId);
+      if (surface?.kind === "terminal") {
+        const terminalId = surface.config.terminalSessionId;
+        const retained = readWorkbenchAgentContext(input.owner.read(), sceneOwner)?.tabs.some(
+          (candidate) =>
+            candidate.surface?.kind === "terminal" &&
+            candidate.surface.config.terminalSessionId === terminalId,
+        );
+        if (!retained) terminalSessionStore.close(terminalId);
+      }
       if (surface?.kind === "page_stage")
         await documentSessionRegistry.dispose(workbenchPageEditorKey(sceneOwner, surface.id));
       if (surface?.kind === "canvas_stage")

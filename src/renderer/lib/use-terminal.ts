@@ -145,7 +145,7 @@ export function useTerminal({
       const buffer = term.buffer.active;
       if (buffer.viewportY >= buffer.baseY) scheduleBottom();
     };
-    // Reopening replays the local tail and then the PTY's, so this outlives any single replay.
+    // A hidden view can replay its local tail before the PTY catches it up.
     renderer.onReplay = scheduleBottom;
 
     const unregister = terminalSessionStore.register(terminalId, {
@@ -237,13 +237,11 @@ export function useTerminal({
       observer.disconnect();
       stopAppearanceObserver();
       terminalInput.dispose();
-      terminalSessionStore.preserveAlternateScreen(terminalId, isAlternate());
       unregister();
       undoZoom();
       renderer.onOutput = null;
       renderer.onReplay = null;
-      terminalSessionStore.releaseRenderer(terminalId, renderer);
-      terminalSessionStore.release(terminalId);
+      terminalSessionStore.unmount(terminalId, renderer, isAlternate());
       view.current = null;
     };
   }, [conversationId, normalizedCwd, projectSessionId, terminalId]);

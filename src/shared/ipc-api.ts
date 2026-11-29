@@ -2289,7 +2289,10 @@ export interface IpcApi
     result: TerminalViewLeaseResult;
   };
   "terminal-release-view": { args: [sessionId: string]; result: void };
-  "terminal-write": { args: [sessionId: string, data: string]; result: void };
+  "terminal-write": {
+    args: [sessionId: string, data: string, viewRequestId?: string];
+    result: void;
+  };
   "terminal-run-action": {
     args: [input: TerminalRunActionRequest];
     result: void;
@@ -2299,7 +2302,7 @@ export interface IpcApi
     result: TerminalSessionSnapshot | null;
   };
   "terminal-resize": {
-    args: [sessionId: string, size: TerminalSize, repaint?: boolean];
+    args: [sessionId: string, size: TerminalSize, repaint?: boolean, viewRequestId?: string];
     result: void;
   };
   "terminal-kill": { args: [sessionId: string]; result: void };

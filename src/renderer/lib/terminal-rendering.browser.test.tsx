@@ -425,7 +425,7 @@ describe("terminal renderer", () => {
       expect(document.activeElement?.classList.contains("xterm-helper-textarea")).toBe(true);
     } finally {
       view.unmount();
-      terminalSessionStore.release(sessionId);
+      terminalSessionStore.close(sessionId);
     }
   });
 
@@ -439,7 +439,7 @@ describe("terminal renderer", () => {
     );
   }
 
-  function installTerminalApi(replay?: string) {
+  function installTerminalApi(replay = "", alternate: 1049 | null = null) {
     const calls: unknown[][] = [];
     const listeners = new Map<string, (...args: unknown[]) => void>();
     const api = window.api;
@@ -447,14 +447,21 @@ describe("terminal renderer", () => {
       invoke: async (channel: string, ...args: unknown[]) => {
         calls.push([channel, ...args]);
         if (channel !== "terminal-create") return;
-        const { sessionId, size } = args[0] as TerminalCreateRequest;
+        const { sessionId, size, viewRequestId } = args[0] as TerminalCreateRequest;
         const snapshot = {
           ...terminalSessionStore.getSnapshot(sessionId),
           viewLease: { windowSessionId: "window", generation: 1, size },
         };
-        if (replay !== undefined)
-          listeners.get("terminal-init-log")?.({ sessionId, data: replay, snapshot });
-        listeners.get("terminal-attached")?.({ sessionId, snapshot });
+        listeners.get("terminal-init-log")?.({
+          sessionId,
+          data: replay,
+          snapshot,
+          viewRequestId,
+          runtimeGeneration: 1,
+          initialAlternateMode: alternate,
+          screenMode: { alternate },
+        });
+        listeners.get("terminal-attached")?.({ sessionId, snapshot, viewRequestId });
         return { status: "acquired", generation: 1, snapshot };
       },
       on: (event: string, callback: (...args: unknown[]) => void) => {
@@ -518,6 +525,14 @@ describe("terminal renderer", () => {
         api.emit("terminal-init-log", {
           sessionId,
           data: "\x1b[6n\x1b[c",
+          viewRequestId: (
+            api.calls.find(
+              ([channel]) => channel === "terminal-create",
+            )?.[1] as TerminalCreateRequest
+          ).viewRequestId,
+          runtimeGeneration: 1,
+          initialAlternateMode: null,
+          screenMode: { alternate: null },
           snapshot: terminalSessionStore.getSnapshot(sessionId),
         });
         await parserPaused;
@@ -539,12 +554,15 @@ describe("terminal renderer", () => {
         ["\x1b[1;1R"],
         [expect.stringMatching(/^\x1b\[\?/)],
       ]);
-      expect(api.calls.filter(([channel]) => channel === "terminal-write")).toEqual([
-        ["terminal-write", sessionId, "\r"],
-      ]);
+      expect(
+        api.calls
+          .filter(([channel]) => channel === "terminal-write")
+          .map((call) => call.slice(0, 3)),
+      ).toEqual([["terminal-write", sessionId, "\r"]]);
     } finally {
       resume(false);
       view.unmount();
+      terminalSessionStore.close(sessionId);
       api.restore();
     }
   });
@@ -552,10 +570,7 @@ describe("terminal renderer", () => {
   test("restores a clipped alternate buffer and requests a same-size repaint on attach", async () => {
     const sessionId = "alternate-tail";
     const tail = "x".repeat(TERMINAL_RENDERER_BUFFER_LIMIT);
-    const api = installTerminalApi(tail);
-    terminalSessionStore.ensureEventSubscriptions();
-    api.emit("terminal-data", { sessionId, data: "\x1b[?1049h" + tail });
-    terminalSessionStore.release(sessionId);
+    const api = installTerminalApi(tail, 1049);
     const view = renderTerminalTestView(sessionId);
 
     try {
@@ -572,11 +587,17 @@ describe("terminal renderer", () => {
       });
       const create = api.calls.find(([channel]) => channel === "terminal-create");
       const size = (create?.[1] as TerminalCreateRequest).size;
-      expect(api.calls).toContainEqual(["terminal-resize", sessionId, size, true]);
+      expect(api.calls.map((call) => call.slice(0, 4))).toContainEqual([
+        "terminal-resize",
+        sessionId,
+        size,
+        true,
+      ]);
       expect(renderer.terminal.buffer.active.type).toBe("alternate");
       expect(terminalSessionStore.getSnapshot(sessionId).buffer).not.toContain("\x1b[?1049h");
     } finally {
       view.unmount();
+      terminalSessionStore.close(sessionId);
       api.restore();
     }
   });

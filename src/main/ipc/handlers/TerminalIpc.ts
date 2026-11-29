@@ -5,7 +5,6 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type { IpcMainInvokeEvent, WebContents } from "electron";
-import type { IpcEvents } from "../../../shared/ipc-api";
 import type {
   TerminalAttachRequest,
   TerminalCreateRequest,
@@ -34,6 +33,7 @@ export class TerminalIpcError extends Schema.TaggedError<TerminalIpcError>()("Te
 }) {}
 
 interface LeaseCleanupBinding {
+  readonly sender: WebContents;
   readonly releaseDestruction: () => void;
 }
 
@@ -62,7 +62,7 @@ export const live: Layer.Layer<
 
     yield* Effect.addFinalizer(() =>
       Ref.get(cleanupBindings).pipe(
-        Effect.tap((bindings) =>
+        Effect.flatMap((bindings) =>
           Effect.sync(() => {
             for (const binding of bindings.values()) {
               binding.releaseDestruction();
@@ -76,23 +76,24 @@ export const live: Layer.Layer<
     const bindLeaseCleanup = Effect.fn("TerminalIpc.bindLeaseCleanup")(function* (
       sender: WebContents,
     ) {
+      const webContentsId = sender.id;
       const listener = () => {
         callbacks.fork(
-          sessions.releaseLeasesForWebContents(sender.id).pipe(
+          sessions.releaseLeasesForWebContents(webContentsId).pipe(
             Effect.andThen(
               Ref.update(cleanupBindings, (current) => {
                 const next = new Map(current);
-                next.delete(sender.id);
+                next.delete(webContentsId);
                 return next;
               }),
             ),
           ),
         );
       };
-      const binding = { releaseDestruction: () => {} };
+      const binding = { sender, releaseDestruction: () => {} };
       const inserted = yield* Ref.modify(cleanupBindings, (current) => {
-        if (current.has(sender.id)) return [false, current] as const;
-        return [true, new Map(current).set(sender.id, binding)] as const;
+        if (current.has(webContentsId)) return [false, current] as const;
+        return [true, new Map(current).set(webContentsId, binding)] as const;
       });
       if (!inserted) return;
       yield* Effect.sync(() => {
@@ -115,16 +116,22 @@ export const live: Layer.Layer<
       } satisfies TerminalOwner;
     });
 
-    const reportError = (sender: WebContents, sessionId: string, error: TerminalSessionError) =>
+    const reportError = (
+      sender: WebContents,
+      sessionId: string,
+      viewRequestId: string | undefined,
+      error: TerminalSessionError,
+    ) =>
       Effect.sync(() => {
         safeSendToWebContents(sender, "terminal-error", [
-          { sessionId, message: errorMessage(error) },
+          { sessionId, viewRequestId, message: errorMessage(error) },
         ]);
       });
 
     const recoverLeaseResult = (
       sender: WebContents,
       sessionId: string,
+      viewRequestId: string | undefined,
       effect: Effect.Effect<
         TerminalViewLeaseResult,
         TerminalSessionError | TerminalProjectAdmissionError
@@ -132,45 +139,47 @@ export const live: Layer.Layer<
     ) =>
       effect.pipe(
         Effect.catchTag("TerminalSessionError", (error) =>
-          reportError(sender, sessionId, error).pipe(Effect.as({ status: "not_found" } as const)),
+          reportError(sender, sessionId, viewRequestId, error).pipe(
+            Effect.as({ status: "not_found" } as const),
+          ),
         ),
       );
 
     const recoverCommand = (
       sender: WebContents,
       sessionId: string,
+      viewRequestId: string | undefined,
       effect: Effect.Effect<void, TerminalSessionError | TerminalProjectAdmissionError>,
     ) =>
       effect.pipe(
-        Effect.catchTag("TerminalSessionError", (error) => reportError(sender, sessionId, error)),
+        Effect.catchTag("TerminalSessionError", (error) =>
+          reportError(sender, sessionId, viewRequestId, error),
+        ),
       );
 
     const terminalEvents = yield* sessions.subscribe;
     yield* Effect.forkScoped(
       terminalEvents.pipe(
-        Stream.runForEach((event) =>
-          windows.all.pipe(
-            Effect.tap((all) =>
+        Stream.runForEach((event) => {
+          if (event.target.kind === "broadcast") {
+            return windows.all.pipe(
+              Effect.flatMap((all) =>
+                Effect.sync(() => {
+                  safeBroadcastToWindows(all, event.channel, [event.payload]);
+                }),
+              ),
+            );
+          }
+          const { webContentsId } = event.target;
+          return Ref.get(cleanupBindings).pipe(
+            Effect.flatMap((bindings) =>
               Effect.sync(() => {
-                if (event.target.kind === "broadcast") {
-                  safeBroadcastToWindows(all, event.channel as keyof IpcEvents, [
-                    event.payload as never,
-                  ]);
-                  return;
-                }
-                const targetWebContentsId = event.target.webContentsId;
-                const target = all.find(
-                  (window) => window.webContents.id === targetWebContentsId,
-                )?.webContents;
-                if (!target) return;
-                safeSendToWebContents(target, event.channel as keyof IpcEvents, [
-                  event.payload as never,
-                ]);
+                const sender = bindings.get(webContentsId)?.sender;
+                if (sender) safeSendToWebContents(sender, event.channel, [event.payload]);
               }),
             ),
-            Effect.asVoid,
-          ),
-        ),
+          );
+        }),
       ),
     );
 
@@ -180,6 +189,7 @@ export const live: Layer.Layer<
           recoverLeaseResult(
             event.sender,
             input.sessionId,
+            input.viewRequestId,
             admission.run(input, sessions.create(owner, input)),
           ),
         ),
@@ -191,6 +201,7 @@ export const live: Layer.Layer<
           recoverLeaseResult(
             event.sender,
             input.sessionId,
+            input.viewRequestId,
             admission.run(input, sessions.acquireViewLease(owner, input)),
           ),
         ),
@@ -204,6 +215,7 @@ export const live: Layer.Layer<
             recoverLeaseResult(
               event.sender,
               input.sessionId,
+              input.viewRequestId,
               sessions.takeOverViewLease(owner, input),
             ),
           ),
@@ -212,10 +224,15 @@ export const live: Layer.Layer<
     yield* ipc.handleControl("terminal-release-view", (event, sessionId: string) =>
       ownerFor(event).pipe(Effect.andThen((owner) => sessions.releaseViewLease(owner, sessionId))),
     );
-    yield* ipc.handleControl("terminal-write", (event, sessionId: string, data: string) =>
+    yield* ipc.handleControl("terminal-write", (event, sessionId, data, viewRequestId) =>
       ownerFor(event).pipe(
         Effect.andThen((owner) =>
-          recoverCommand(event.sender, sessionId, sessions.write(owner, sessionId, data)),
+          recoverCommand(
+            event.sender,
+            sessionId,
+            viewRequestId,
+            sessions.write(owner, sessionId, data),
+          ),
         ),
       ),
     );
@@ -225,6 +242,7 @@ export const live: Layer.Layer<
           recoverCommand(
             event.sender,
             input.sessionId,
+            input.viewRequestId,
             admission.run(input, sessions.runAction(owner, input)),
           ),
         ),
@@ -234,10 +252,15 @@ export const live: Layer.Layer<
     yield* ipc.handleQuery("terminal-session:snapshot", (_event, sessionId: string) =>
       sessions.getSessionSnapshot(sessionId),
     );
-    yield* ipc.handleControl("terminal-resize", (event, sessionId, size, repaint) =>
+    yield* ipc.handleControl("terminal-resize", (event, sessionId, size, repaint, viewRequestId) =>
       ownerFor(event).pipe(
         Effect.andThen((owner) =>
-          recoverCommand(event.sender, sessionId, sessions.resize(owner, sessionId, size, repaint)),
+          recoverCommand(
+            event.sender,
+            sessionId,
+            viewRequestId,
+            sessions.resize(owner, sessionId, size, repaint),
+          ),
         ),
       ),
     );

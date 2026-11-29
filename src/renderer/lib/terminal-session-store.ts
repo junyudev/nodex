@@ -16,7 +16,12 @@ import type {
   TerminalViewLeaseRevokedEvent,
 } from "../../shared/types";
 import { appendTextTail } from "../../shared/bounded-text";
-import type { AlternateScreenMode, TerminalRenderer } from "./terminal-renderer";
+import {
+  advanceTerminalScreenMode,
+  type AlternateScreenMode,
+  type TerminalScreenMode,
+} from "../../shared/terminal-screen-mode";
+import type { TerminalRenderer } from "./terminal-renderer";
 import {
   defineRendererCommand,
   invokePlainCommand,
@@ -82,11 +87,12 @@ type StoreVersionListener = () => void;
 interface RendererTerminalRecord {
   snapshot: TerminalSessionSnapshot;
   attached: boolean;
-  leaseRequest: number;
+  viewRequestId: string | null;
+  leaseGeneration: number | null;
+  runtimeGeneration: number | null;
   replayBuffer: string | null;
   clearOffsets: number[];
-  alternateMode: AlternateScreenMode | null;
-  partialDecMode: string | undefined;
+  screenMode: TerminalScreenMode;
   interacted: boolean;
   fixedTitle: string | null;
   rawShellTitle: string | null;
@@ -169,38 +175,6 @@ function deriveTitle(raw: string, cwd: string | null): string | null {
   return title;
 }
 
-const DEC = /\x1b\[\?([0-9;]+)([hl])/g;
-const PARTIAL_DEC = /\x1b(?:\[(?:\?[0-9;]*)?)?$/;
-
-function updateAlternate(
-  record: RendererTerminalRecord,
-  data: string,
-  source: "stream" | "init-log",
-): void {
-  if (source === "init-log") record.partialDecMode = undefined;
-  const pending = record.partialDecMode;
-  const escape = data.lastIndexOf("\x1b");
-  const hasPartial = escape !== -1 && PARTIAL_DEC.test(data.slice(escape));
-  if (pending === undefined && !data.includes("\x1b[?") && !data.includes("\x1bc") && !hasPartial)
-    return;
-
-  const joined = (pending ?? "") + data;
-  let mode: AlternateScreenMode | null = null;
-  let matchIndex = -1;
-  for (const match of joined.matchAll(DEC)) {
-    for (const param of match[1]?.split(";") ?? []) {
-      if (param !== "47" && param !== "1047" && param !== "1049") continue;
-      mode = match[2] === "h" ? (Number(param) as AlternateScreenMode) : null;
-      matchIndex = match.index;
-    }
-  }
-  if (joined.lastIndexOf("\x1bc") > matchIndex) record.alternateMode = null;
-  else if (matchIndex !== -1) record.alternateMode = mode;
-
-  const ending = joined.match(PARTIAL_DEC)?.[0];
-  record.partialDecMode = ending !== undefined && ending.length <= 1_024 ? ending : undefined;
-}
-
 function hasApi(): boolean {
   return typeof window !== "undefined" && Boolean(window.api);
 }
@@ -212,7 +186,8 @@ export class TerminalSessionStore {
   private readonly listenersBySession = new Map<string, Set<TerminalStoreListener>>();
   private readonly exitListeners = new Set<TerminalExitListener>();
   private readonly versionListeners = new Set<StoreVersionListener>();
-  private readonly closingSessionIds = new Set<string>();
+  // A release must settle before a same-ID acquire. Once settled, this lane retains no ID.
+  private readonly pendingControls = new Map<string, Promise<unknown>>();
   private eventUnsubscribers: Array<() => void> = [];
   private eventSubscriptionsReady = false;
   private version = 0;
@@ -315,8 +290,12 @@ export class TerminalSessionStore {
     return renderer;
   }
 
-  releaseRenderer(sessionId: string, renderer: TerminalRenderer): void {
-    if (this.renderers.get(sessionId) === renderer) this.renderers.delete(sessionId);
+  unmount(sessionId: string, renderer: TerminalRenderer, alternateScreen: boolean): void {
+    if (this.renderers.get(sessionId) === renderer) {
+      this.renderers.delete(sessionId);
+      this.preserveAlternateScreen(sessionId, alternateScreen);
+      this.hide(sessionId);
+    }
     renderer.dispose();
   }
 
@@ -341,14 +320,17 @@ export class TerminalSessionStore {
     renderer.clear();
   }
 
-  preserveAlternateScreen(sessionId: string, active: boolean): void {
+  private preserveAlternateScreen(sessionId: string, active: boolean): void {
     const record = this.records.get(sessionId);
     if (!record) return;
-    record.alternateMode = active ? (record.alternateMode ?? 1049) : null;
+    record.screenMode = {
+      ...record.screenMode,
+      alternate: active ? (record.screenMode.alternate ?? 1049) : null,
+    };
   }
 
   getPreservedAlternateScreenMode(sessionId: string): AlternateScreenMode | null {
-    return this.records.get(sessionId)?.alternateMode ?? null;
+    return this.records.get(sessionId)?.screenMode.alternate ?? null;
   }
 
   recordUserInteraction(sessionId: string): void {
@@ -361,7 +343,7 @@ export class TerminalSessionStore {
   async createOrAttach(input: TerminalCreateRequest): Promise<TerminalViewLeaseResult | null> {
     return await this.requestLease(
       input.sessionId,
-      () => invokePlainCommand(createTerminalCommand, input),
+      (viewRequestId) => invokePlainCommand(createTerminalCommand, { ...input, viewRequestId }),
       {
         conversationId: input.conversationId ?? null,
         projectSessionId: input.projectSessionId ?? null,
@@ -375,7 +357,8 @@ export class TerminalSessionStore {
   async attach(input: TerminalAttachRequest): Promise<TerminalViewLeaseResult | null> {
     return await this.requestLease(
       input.sessionId,
-      () => invokeRendererControl("terminal-acquire-view", input),
+      (viewRequestId) =>
+        invokeRendererControl("terminal-acquire-view", { ...input, viewRequestId }),
       {
         conversationId: input.conversationId ?? null,
         projectSessionId: input.projectSessionId ?? null,
@@ -385,18 +368,17 @@ export class TerminalSessionStore {
   }
 
   async takeOver(input: TerminalTakeOverViewRequest): Promise<TerminalViewLeaseResult | null> {
-    return await this.requestLease(input.sessionId, () =>
-      invokeRendererControl("terminal-take-over-view", input),
+    return await this.requestLease(input.sessionId, (viewRequestId) =>
+      invokeRendererControl("terminal-take-over-view", { ...input, viewRequestId }),
     );
   }
 
   async runAction(input: TerminalRunActionRequest): Promise<void> {
-    this.closingSessionIds.delete(input.sessionId);
     this.ensureEventSubscriptions();
     const record = this.getRecord(input.sessionId);
+    const viewRequestId = this.beginViewRequest(record);
     record.rawShellTitle = null;
-    record.alternateMode = null;
-    record.partialDecMode = undefined;
+    record.screenMode = { alternate: null };
     record.interacted = true;
     this.mergeSnapshot(input.sessionId, {
       conversationId: input.conversationId ?? null,
@@ -406,21 +388,15 @@ export class TerminalSessionStore {
     });
 
     if (!hasApi()) return;
-    await invokePlainCommand(runTerminalActionCommand, input);
+    await this.sequenceControl(input.sessionId, () =>
+      invokePlainCommand(runTerminalActionCommand, { ...input, viewRequestId }),
+    );
   }
 
-  async fetchSnapshot(sessionId: string): Promise<TerminalSessionSnapshot | null> {
+  fetchSnapshot(sessionId: string): Promise<TerminalSessionSnapshot | null> {
     this.ensureEventSubscriptions();
-    if (!hasApi()) return null;
-
-    const snapshot = await invokeRendererQuery("terminal-session:snapshot", sessionId);
-    if (!snapshot) return null;
-
-    if (!snapshot.exited && !this.closingSessionIds.has(sessionId)) {
-      this.updateLeaseSnapshot(this.getRecord(sessionId), snapshot);
-      this.emitVersionChanged();
-    }
-    return snapshot;
+    if (!hasApi()) return Promise.resolve(null);
+    return invokeRendererQuery("terminal-session:snapshot", sessionId);
   }
 
   write(sessionId: string, data: string, source: TerminalWriteSource): void {
@@ -433,7 +409,12 @@ export class TerminalSessionStore {
     }
 
     if (!hasApi()) return;
-    void invokeRendererControl("terminal-write", sessionId, data);
+    void invokeRendererControl(
+      "terminal-write",
+      sessionId,
+      data,
+      record.viewRequestId ?? undefined,
+    );
   }
 
   resize(sessionId: string, size: TerminalSize, repaint = false): void {
@@ -445,44 +426,61 @@ export class TerminalSessionStore {
     if (!repaint && previous?.cols === cols && previous.rows === rows) return;
 
     record.lastResize = { cols, rows };
-    void invokeRendererControl("terminal-resize", sessionId, { cols, rows }, repaint);
+    void invokeRendererControl(
+      "terminal-resize",
+      sessionId,
+      { cols, rows },
+      repaint,
+      record.viewRequestId ?? undefined,
+    );
   }
 
-  release(sessionId: string): void {
-    const renderer = this.renderers.get(sessionId);
-    if (renderer) this.releaseRenderer(sessionId, renderer);
-    if (this.closingSessionIds.has(sessionId)) return;
-    this.closingSessionIds.add(sessionId);
+  /** A temporarily hidden surface keeps its local replay and clear markers. */
+  hide(sessionId: string): void {
     const record = this.records.get(sessionId);
-    if (record) {
-      record.leaseRequest++;
-      record.pendingWrites.length = 0;
-      record.lastResize = null;
-      record.error = null;
-      record.leaseConflict = null;
-      if (record.attached) record.snapshot = { ...record.snapshot, viewLease: null };
-      this.detachRecord(sessionId, record);
+    if (!record || record.viewRequestId === null) return;
+    record.viewRequestId = null;
+    record.leaseGeneration = null;
+    record.pendingWrites.length = 0;
+    record.lastResize = null;
+    record.error = null;
+    record.leaseConflict = null;
+    if (record.attached) record.snapshot = { ...record.snapshot, viewLease: null };
+    this.detachRecord(sessionId, record);
+    if (hasApi()) {
+      void this.sequenceControl(sessionId, () =>
+        invokeRendererControl("terminal-release-view", sessionId),
+      ).catch(() => {});
     }
-    if (hasApi()) void invokeRendererControl("terminal-release-view", sessionId);
+    this.emitVersionChanged();
+  }
+
+  /** A closed surface can only come back through a new lease and canonical replay. */
+  close(sessionId: string): void {
+    if (!this.records.has(sessionId)) return;
+    this.hide(sessionId);
+    this.deleteSession(sessionId);
     this.emitVersionChanged();
   }
 
   kill(sessionId: string): void {
     if (!hasApi()) return;
     const record = this.records.get(sessionId);
-    const isCurrent = () => record && this.records.get(sessionId) === record;
-    void invokePlainCommand(killTerminalCommand, sessionId).then(
+    const isCurrent = () => this.records.get(sessionId) === record;
+    void this.sequenceControl(sessionId, () =>
+      invokePlainCommand(killTerminalCommand, sessionId),
+    ).then(
       () => {
         // An exit event can retire the record before the command acknowledges completion.
-        if (!isCurrent()) return;
-        this.closingSessionIds.add(sessionId);
+        if (!record || !isCurrent()) return;
         this.deleteSession(sessionId);
         this.emitVersionChanged();
       },
       (reason: unknown) => {
-        if (!isCurrent()) return;
+        if (!record || !isCurrent()) return;
         this.handleError({
           sessionId,
+          viewRequestId: record.viewRequestId ?? undefined,
           message:
             reason instanceof Error
               ? reason.message
@@ -527,11 +525,12 @@ export class TerminalSessionStore {
     const record: RendererTerminalRecord = {
       snapshot: createEmptySnapshot(sessionId),
       attached: false,
-      leaseRequest: 0,
+      viewRequestId: null,
+      leaseGeneration: null,
+      runtimeGeneration: null,
       replayBuffer: null,
       clearOffsets: [],
-      alternateMode: null,
-      partialDecMode: undefined,
+      screenMode: { alternate: null },
       interacted: false,
       fixedTitle: null,
       rawShellTitle: null,
@@ -544,27 +543,43 @@ export class TerminalSessionStore {
     return record;
   }
 
+  private beginViewRequest(record: RendererTerminalRecord): string {
+    return (record.viewRequestId = crypto.randomUUID());
+  }
+
+  private sequenceControl<A>(sessionId: string, run: () => Promise<A>): Promise<A> {
+    const previous = this.pendingControls.get(sessionId);
+    const result = previous ? previous.then(run, run) : run();
+    this.pendingControls.set(sessionId, result);
+    const cleanup = () => {
+      if (this.pendingControls.get(sessionId) === result) this.pendingControls.delete(sessionId);
+    };
+    void result.then(cleanup, cleanup);
+    return result;
+  }
+
   private async requestLease(
     sessionId: string,
-    request: () => Promise<TerminalViewLeaseResult>,
+    request: (viewRequestId: string) => Promise<TerminalViewLeaseResult>,
     metadata?: Partial<TerminalSessionSnapshot>,
   ): Promise<TerminalViewLeaseResult | null> {
-    this.closingSessionIds.delete(sessionId);
     this.ensureEventSubscriptions();
     const record = this.getRecord(sessionId);
-    const epoch = ++record.leaseRequest;
+    const viewRequestId = this.beginViewRequest(record);
     if (metadata) this.mergeSnapshot(sessionId, metadata);
     if (!hasApi()) return null;
 
-    const isCurrent = () => this.records.get(sessionId) === record && record.leaseRequest === epoch;
+    const isCurrent = () =>
+      this.records.get(sessionId) === record && record.viewRequestId === viewRequestId;
     try {
-      const result = await request();
-      if (isCurrent()) this.applyLeaseResult(sessionId, record, result);
+      const result = await this.sequenceControl(sessionId, () => request(viewRequestId));
+      if (isCurrent()) this.applyLeaseResult(sessionId, record, result, viewRequestId);
       return result;
     } catch (reason) {
       if (isCurrent()) {
         this.handleError({
           sessionId,
+          viewRequestId,
           message:
             reason instanceof Error
               ? reason.message
@@ -604,10 +619,10 @@ export class TerminalSessionStore {
     });
   }
 
-  private handleData({ sessionId, data }: TerminalDataEvent): void {
-    if (this.closingSessionIds.has(sessionId)) return;
-    const record = this.getRecord(sessionId);
-    updateAlternate(record, data, "stream");
+  private handleData({ sessionId, generation, data }: TerminalDataEvent): void {
+    const record = this.records.get(sessionId);
+    if (!record || record.leaseGeneration !== generation) return;
+    record.screenMode = advanceTerminalScreenMode(record.screenMode, data);
     const previous = record.replayBuffer ?? "";
     const next = appendBoundedBuffer(previous, data);
     const shift = next.buffer.length - previous.length - data.length;
@@ -626,11 +641,22 @@ export class TerminalSessionStore {
     this.emitSession(sessionId, { type: "data", sessionId, data });
   }
 
-  private handleInitLog({ sessionId, data, snapshot }: TerminalInitLogEvent): void {
-    if (this.closingSessionIds.has(sessionId)) return;
-    const record = this.getRecord(sessionId);
-    const restoreMode = record.alternateMode;
-    updateAlternate(record, data, "init-log");
+  private handleInitLog({
+    sessionId,
+    data,
+    snapshot,
+    screenMode,
+    initialAlternateMode,
+    runtimeGeneration,
+    viewRequestId,
+  }: TerminalInitLogEvent): void {
+    const record = this.records.get(sessionId);
+    const generation = snapshot.viewLease?.generation;
+    if (!record || record.viewRequestId !== viewRequestId || generation === undefined) return;
+    if ((record.snapshot.viewLease?.generation ?? 0) > generation) return;
+    record.leaseGeneration = generation;
+    record.runtimeGeneration = runtimeGeneration;
+    record.screenMode = screenMode;
     const output = appendBoundedBuffer("", data);
     if (output.buffer !== (record.replayBuffer ?? "")) record.clearOffsets = [];
     record.replayBuffer = output.buffer;
@@ -640,19 +666,34 @@ export class TerminalSessionStore {
       ...output,
       truncated: output.truncated || snapshot.truncated,
     });
-    this.renderers
-      .get(sessionId)
-      ?.replaceOutput(output.buffer, record.clearOffsets, restoreMode ?? undefined);
+    const clippedPrefix = data.length - output.buffer.length;
+    const clearOffsets =
+      clippedPrefix === 0
+        ? record.clearOffsets
+        : record.clearOffsets.map((offset) => offset + clippedPrefix);
+    this.renderers.get(sessionId)?.replaceOutput(data, clearOffsets, initialAlternateMode);
     this.emitSession(sessionId, { type: "init-log", sessionId, data, snapshot: record.snapshot });
     this.emitVersionChanged();
   }
 
-  private handleAttached({ sessionId, snapshot }: TerminalAttachedEvent): void {
-    if (this.closingSessionIds.has(sessionId)) return;
-    const record = this.getRecord(sessionId);
+  private handleAttached({ sessionId, snapshot, viewRequestId }: TerminalAttachedEvent): void {
+    const record = this.records.get(sessionId);
+    const generation = snapshot.viewLease?.generation;
+    if (
+      !record ||
+      generation === undefined ||
+      record.viewRequestId !== viewRequestId ||
+      record.leaseGeneration !== generation
+    )
+      return;
     this.updateLeaseSnapshot(record, snapshot);
     this.attachRecord(sessionId, record);
     this.emitSession(sessionId, { type: "attached", sessionId, snapshot: record.snapshot });
+    this.emitSession(sessionId, {
+      type: "lease-acquired",
+      sessionId,
+      generation,
+    });
     this.emitVersionChanged();
   }
 
@@ -673,9 +714,9 @@ export class TerminalSessionStore {
     this.registrations.get(sessionId)?.onDetach?.();
   }
 
-  private handleError({ sessionId, message }: TerminalErrorEvent): void {
-    if (this.closingSessionIds.has(sessionId)) return;
-    const record = this.getRecord(sessionId);
+  private handleError({ sessionId, message, viewRequestId }: TerminalErrorEvent): void {
+    const record = this.records.get(sessionId);
+    if (!record || record.viewRequestId !== viewRequestId) return;
     record.error = message;
     record.pendingWrites.length = 0;
     this.detachRecord(sessionId, record);
@@ -684,8 +725,8 @@ export class TerminalSessionStore {
   }
 
   private handleExit(payload: TerminalExitEvent): void {
-    const { sessionId, exitCode, reason } = payload;
-    this.closingSessionIds.add(sessionId);
+    const { sessionId, exitCode, reason, runtimeGeneration } = payload;
+    if (this.records.get(sessionId)?.runtimeGeneration !== runtimeGeneration) return;
     this.emitSession(sessionId, { type: "exit", sessionId, exitCode, reason });
     this.deleteSession(sessionId);
     this.emitExit(payload);
@@ -708,11 +749,10 @@ export class TerminalSessionStore {
     sessionId,
     ownerWindowSessionId,
     generation,
+    previousGeneration,
   }: TerminalViewLeaseRevokedEvent): void {
-    if (this.closingSessionIds.has(sessionId)) return;
-    const record = this.getRecord(sessionId);
-    if ((record.snapshot.viewLease?.generation ?? 0) > generation) return;
-    record.leaseRequest++;
+    const record = this.records.get(sessionId);
+    if (!record || record.leaseGeneration !== previousGeneration) return;
     record.snapshot = {
       ...record.snapshot,
       viewLease: {
@@ -733,6 +773,7 @@ export class TerminalSessionStore {
     this.detachRecord(sessionId, record);
     record.error = null;
     record.lastResize = null;
+    record.leaseGeneration = null;
     record.leaseConflict = { generation, ownerWindowSessionId };
     this.emitSession(sessionId, {
       type: "lease-conflict",
@@ -747,10 +788,12 @@ export class TerminalSessionStore {
     sessionId: string,
     record: RendererTerminalRecord,
     result: TerminalViewLeaseResult,
+    viewRequestId: string,
   ): void {
     if (result.status === "not_found") {
       this.handleError({
         sessionId,
+        viewRequestId,
         message: getIntl().formatMessage({
           id: "lib.terminalSessionStore.missingSession",
           defaultMessage: "Terminal session does not exist.",
@@ -758,25 +801,24 @@ export class TerminalSessionStore {
       });
       return;
     }
-    this.updateLeaseSnapshot(record, result.snapshot);
+    if ((record.snapshot.viewLease?.generation ?? 0) > result.generation) return;
     if (result.status === "conflict" || result.status === "stale") {
+      this.updateLeaseSnapshot(record, result.snapshot);
+      record.runtimeGeneration = result.runtimeGeneration;
       this.setConflict(sessionId, record, result.generation, result.ownerWindowSessionId);
-      return;
     }
-    this.attachRecord(sessionId, record);
-    this.emitSession(sessionId, {
-      type: "lease-acquired",
-      sessionId,
-      generation: result.generation,
-    });
-    this.emitVersionChanged();
   }
 
   private flushPendingWrites(sessionId: string, record: RendererTerminalRecord): void {
     if (!hasApi() || !record.attached || !this.registrations.has(sessionId)) return;
 
     for (const data of record.pendingWrites.splice(0)) {
-      void invokeRendererControl("terminal-write", sessionId, data);
+      void invokeRendererControl(
+        "terminal-write",
+        sessionId,
+        data,
+        record.viewRequestId ?? undefined,
+      );
     }
   }
 
