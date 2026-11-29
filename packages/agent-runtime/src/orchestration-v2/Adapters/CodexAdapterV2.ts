@@ -7959,6 +7959,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ),
               }),
           nativeSessionRetired: Ref.get(nativeSessionRetired),
+          prewarm: () => ensureInitialized,
           codexNative: {
             initialize: ensureInitialized.pipe(
               Effect.map(() => ({ userAgent: nativeUserAgent })),

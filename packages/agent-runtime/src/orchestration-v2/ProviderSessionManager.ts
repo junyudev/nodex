@@ -37,6 +37,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -63,7 +64,9 @@ import * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
-const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+const DEFAULT_IDLE_CEILING_MS = 8 * 60 * 60 * 1000;
+const DEFAULT_MAX_IDLE_SESSIONS = 6;
+const DEFAULT_IDLE_PIN_CHECK_MS = 30 * 60 * 1000;
 const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
 const RELEASE_SCOPE_CLOSE_TIMEOUT_MS = 30 * 1000;
 
@@ -75,6 +78,7 @@ const UNLOAD_THREAD_TIMEOUT_MS = 10 * 1000;
 
 export const ProviderSessionReleaseReason = Schema.Literals([
   "idle_timeout",
+  "idle_budget",
   "runtime_error",
   "manual_shutdown",
   "server_shutdown",
@@ -209,6 +213,7 @@ export interface ProviderSessionManagerV2Shape {
   readonly shutdown: Effect.Effect<void>;
   readonly open: (input: {
     readonly ephemeral?: boolean;
+    readonly prewarm?: ProviderAdapter.ProviderAdapterV2PrewarmInput;
     readonly threadId: ThreadId;
     readonly providerSessionId: ProviderSessionId;
     readonly modelPolicyOrigin?: "person" | "nodex-agent" | "agent" | "automatic" | undefined;
@@ -230,6 +235,8 @@ export interface ProviderSessionManagerV2Shape {
   readonly close: (
     providerSessionId: ProviderSessionId,
   ) => Effect.Effect<void, ProviderSessionManagerV2Error>;
+  /** Retire speculative processes when their execution root is paused. */
+  readonly releasePrewarmed: (rootThreadId: ThreadId) => Effect.Effect<void>;
   /** Closes every live runtime owned by one provider instance. */
   readonly closeInstance: (
     instanceId: ProviderInstanceId,
@@ -283,6 +290,8 @@ interface LiveSessionEntry {
   readonly terminalPublicationWaiters: Ref.Ref<ReadonlyMap<string, Deferred.Deferred<void>>>;
   readonly requestEventPermit: Semaphore.Semaphore;
   readonly scope: Scope.Closeable;
+  readonly published: boolean;
+  readonly prewarmRootThreadId?: ThreadId;
   readonly nativeBindingScope: Scope.Closeable;
   readonly idleGeneration: number;
   /**
@@ -292,6 +301,7 @@ interface LiveSessionEntry {
    */
   readonly busyTurns: ReadonlySet<string>;
   readonly lastActivityAtMs: number;
+  readonly activityOrder: number;
   readonly idleFiber: Fiber.Fiber<void> | null;
   /** Set when idle release is deferred for pending background work; bounds total deferral. */
   readonly pinnedSinceMs: number | null;
@@ -320,7 +330,10 @@ type ProviderSessionEventSignal = {
 export const MAX_EVENT_SUBSCRIPTION_ITEMS = BoundedQueue.DEFAULT_MAX_ITEMS * 2;
 
 export interface ProviderSessionManagerV2LayerOptions {
+  /** Maximum inactivity before an idle provider process is released. */
   readonly idleTimeoutMs?: number;
+  /** Number of unpinned idle provider processes retained across this Runtime. */
+  readonly maxIdleSessions?: number;
   /** Cap on how long idle release may be deferred for pending background work. */
   readonly maxIdlePinMs?: number;
   /** Test replay harnesses can omit Nodex's MCP server from provider protocol fixtures. */
@@ -538,7 +551,15 @@ export const layerWithOptions = (
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
       }) => `${input.providerSessionId}\u0000${input.threadId}`;
-      const idleTimeoutMs = Math.max(1, options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS);
+      const idleTimeoutMs = Math.max(1, options.idleTimeoutMs ?? DEFAULT_IDLE_CEILING_MS);
+      const idlePinCheckMs = Math.min(idleTimeoutMs, DEFAULT_IDLE_PIN_CHECK_MS);
+      const maxIdleSessions = Math.max(1, options.maxIdleSessions ?? DEFAULT_MAX_IDLE_SESSIONS);
+      const idlePoolChanged = yield* Queue.sliding<void>(1);
+      let activityOrder = 0;
+      const nativeStarts = new WeakMap<
+        ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        "warm" | "prewarmed"
+      >();
       const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
       interface PreparedMcpCredential {
         readonly mcpCredentialId: string | undefined;
@@ -1061,6 +1082,7 @@ export const layerWithOptions = (
       const removeLiveEntry = (input: {
         readonly providerSessionId: ProviderSessionId;
         readonly onlyIfIdleGeneration?: number;
+        readonly onlyIfUnpublished?: true;
         readonly expectedRuntime?: ProviderAdapter.ProviderAdapterV2SessionRuntime;
       }): Effect.Effect<readonly [Option.Option<LiveSessionEntry>, DateTime.Utc]> =>
         Effect.gen(function* () {
@@ -1078,6 +1100,7 @@ export const layerWithOptions = (
               if (existing !== candidate) {
                 return [existing === undefined ? "gone" : "changed", current] as const;
               }
+              if (input.onlyIfUnpublished && existing.published) return ["kept", current] as const;
               if (
                 input.onlyIfIdleGeneration !== undefined &&
                 (existing.busyTurns.size > 0 ||
@@ -1187,6 +1210,7 @@ export const layerWithOptions = (
         readonly cause?: Cause.Cause<ProviderAdapter.ProviderAdapterV2Error>;
         readonly cancelIdleFiber?: boolean;
         readonly onlyIfIdleGeneration?: number;
+        readonly onlyIfUnpublished?: true;
         readonly gracefulSubscribers?: boolean;
         readonly terminalPublished?: Deferred.Deferred<void>;
         readonly expectedRuntime?: ProviderAdapter.ProviderAdapterV2SessionRuntime;
@@ -1240,6 +1264,7 @@ export const layerWithOptions = (
                     providerSessionId: input.providerSessionId,
                     reason: input.reason,
                   });
+                  if (!entry.published) return;
                   const records = {
                     entry,
                     reason: input.reason,
@@ -1344,9 +1369,9 @@ export const layerWithOptions = (
               : yield* probedRuntime.hasPendingBackgroundWork.pipe(
                   Effect.catchCause(() => Effect.succeed(false)),
                 );
+          const now = yield* Clock.currentTimeMillis;
           if (hasPendingWork) {
-            const now = yield* Clock.currentTimeMillis;
-            const pinnedSinceMs = entry.pinnedSinceMs ?? now;
+            const pinnedSinceMs = entry.pinnedSinceMs ?? entry.lastActivityAtMs + idlePinCheckMs;
             if (now - pinnedSinceMs < maxIdlePinMs) {
               const shouldContinuePin = yield* Ref.modify(sessions, (latest) => {
                 const latestEntry = latest.get(key);
@@ -1374,13 +1399,18 @@ export const layerWithOptions = (
               // Re-check on this fiber after another idle window. Do not call
               // scheduleIdleReleaseInternal: that cancels entry.idleFiber, which
               // is this fiber, and can self-deadlock on Fiber.interrupt.
-              yield* Effect.sleep(Duration.millis(idleTimeoutMs));
+              yield* Effect.sleep(Duration.millis(idlePinCheckMs));
               return yield* releaseIfStillIdle(input);
             }
             yield* Effect.logWarning("orchestration-v2.driver-session.idle-release-pin-expired", {
               providerSessionId: input.providerSessionId,
               pinnedForMs: now - pinnedSinceMs,
             });
+          }
+          const remainingMs = entry.lastActivityAtMs + idleTimeoutMs - now;
+          if (!hasPendingWork && remainingMs > 0) {
+            yield* Effect.sleep(Duration.millis(remainingMs));
+            return yield* releaseIfStillIdle(input);
           }
           // hasPendingBackgroundWork yields to the adapter, so the idle
           // decision above can go stale; the generation guard revalidates
@@ -1391,6 +1421,7 @@ export const layerWithOptions = (
             reason: "idle_timeout",
             cancelIdleFiber: false,
             onlyIfIdleGeneration: input.generation,
+            expectedRuntime: probedRuntime,
           }).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("orchestration-v2.driver-session.idle-release-failed", {
@@ -1400,6 +1431,44 @@ export const layerWithOptions = (
             ),
           );
         });
+
+      // One sweep at a time. A completion or an open during a sweep schedules
+      // another pass, and the exact-generation fence protects reactivated entries.
+      const pruneIdlePool = Effect.gen(function* () {
+        const idle = [...(yield* Ref.get(sessions)).values()]
+          .filter((entry) => entry.idleFiber !== null && entry.busyTurns.size === 0)
+          .sort((a, b) => a.activityOrder - b.activityOrder);
+        if (idle.length <= maxIdleSessions) return;
+
+        const evictable = yield* Effect.filter(idle, (entry) =>
+          (entry.runtime.hasPendingBackgroundWork ?? Effect.succeed(false)).pipe(
+            Effect.orElseSucceed(() => true),
+            Effect.map((pinned) => !pinned),
+          ),
+        );
+        const excess = evictable.length - maxIdleSessions;
+        if (excess <= 0) return;
+        for (const entry of evictable.slice(0, excess)) {
+          const providerSessionId = entry.runtime.providerSessionId;
+          yield* sessionOpen.withLock(
+            providerSessionId,
+            releaseEntry({
+              providerSessionId,
+              reason: "idle_budget",
+              onlyIfIdleGeneration: entry.idleGeneration,
+              expectedRuntime: entry.runtime,
+            }).pipe(logReleaseFailure(providerSessionId)),
+          );
+        }
+      });
+      yield* Queue.take(idlePoolChanged).pipe(
+        Effect.andThen(pruneIdlePool),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not trim idle provider sessions", { cause }),
+        ),
+        Effect.forever,
+        Effect.forkIn(layerScope),
+      );
 
       const withActivityError = <A, E, R>(
         providerSessionId: ProviderSessionId,
@@ -1425,34 +1494,45 @@ export const layerWithOptions = (
       ) =>
         Effect.gen(function* () {
           const key = sessionKey(providerSessionId);
-          const current = yield* Ref.get(sessions);
-          const entry = current.get(key);
-          if (entry === undefined || entry.busyTurns.size > 0) {
-            return;
-          }
-
-          yield* cancelIdleFiber(entry.idleFiber);
-          const generation = entry.idleGeneration + 1;
-          const idleFiber = yield* Effect.sleep(Duration.millis(idleTimeoutMs)).pipe(
-            Effect.andThen(releaseIfStillIdle({ providerSessionId, generation })),
-            Effect.forkIn(layerScope),
-          );
           const lastActivityAtMs = yield* Clock.currentTimeMillis;
-          yield* Ref.update(sessions, (latest) => {
-            const latestEntry = latest.get(key);
-            if (latestEntry === undefined || latestEntry.busyTurns.size > 0) {
-              return latest;
-            }
+          const next = yield* Ref.modify(sessions, (latest) => {
+            const entry = latest.get(key);
+            if (entry === undefined || entry.busyTurns.size > 0)
+              return [undefined, latest] as const;
             const updated = new Map(latest);
+            const generation = entry.idleGeneration + 1;
             updated.set(key, {
-              ...latestEntry,
+              ...entry,
               idleGeneration: generation,
-              idleFiber,
+              idleFiber: null,
               lastActivityAtMs,
+              activityOrder: ++activityOrder,
               ...(options?.providerActivity === true ? { pinnedSinceMs: null } : {}),
             });
-            return updated;
+            return [
+              { previous: entry.idleFiber, generation, runtime: entry.runtime },
+              updated,
+            ] as const;
           });
+          if (!next) return;
+          yield* cancelIdleFiber(next.previous);
+          const idleFiber = yield* Effect.sleep(Duration.millis(idlePinCheckMs)).pipe(
+            Effect.andThen(releaseIfStillIdle({ providerSessionId, generation: next.generation })),
+            Effect.forkIn(layerScope),
+          );
+          const registered = yield* Ref.modify(sessions, (latest) => {
+            const entry = latest.get(key);
+            if (
+              entry === undefined ||
+              entry.runtime !== next.runtime ||
+              entry.idleGeneration !== next.generation ||
+              entry.busyTurns.size > 0
+            )
+              return [false, latest] as const;
+            return [true, new Map(latest).set(key, { ...entry, idleFiber })] as const;
+          });
+          if (!registered) return yield* cancelIdleFiber(idleFiber);
+          yield* Queue.offer(idlePoolChanged, undefined);
         });
 
       const scheduleIdleRelease = (providerSessionId: ProviderSessionId) =>
@@ -1727,6 +1807,7 @@ export const layerWithOptions = (
               updated.set(key, {
                 ...entry,
                 busyTurns: new Set(entry.busyTurns).add(turnKey),
+                idleGeneration: entry.idleGeneration + 1,
                 idleFiber: null,
                 lastActivityAtMs: now,
                 pinnedSinceMs: null,
@@ -2375,9 +2456,24 @@ export const layerWithOptions = (
                         // OpenCode's rules come directly from the admitted policy. Claude and ACP
                         // can narrow it when configuring their native session.
                         const openCode = runtime.driver === "opencode";
-                        const starting = Effect.suspend(() =>
-                          runtime.startTurn({
+                        // Whether the turn found its native process warm, for its timeline.
+                        let nativeStart: ProviderAdapter.ProviderNativeStart | undefined;
+                        const reportNativeStart = (
+                          observation: ProviderAdapter.ProviderNativeStartObservation,
+                        ) => {
+                          nativeStart = observation.nativeStart;
+                          input.reportNativeStart?.(observation);
+                        };
+                        const starting = Effect.suspend(() => {
+                          // Claude measures its lazily opened SDK query. Other providers
+                          // start one native process per scoped Runtime.
+                          if (runtime.driver !== "claudeAgent") {
+                            reportNativeStart({ nativeStart: nativeStarts.get(runtime) ?? "cold" });
+                            nativeStarts.set(runtime, "warm");
+                          }
+                          return runtime.startTurn({
                             ...input,
+                            reportNativeStart,
                             ...(!openCode && prepareDesktopToolPolicy
                               ? { prepareDesktopToolPolicy }
                               : {}),
@@ -2409,10 +2505,12 @@ export const layerWithOptions = (
                                       ? `${executionHost.orchestrationInstructions}\n\n${subagentInstructions(input.appThread.mayDelegate === false)}`
                                       : executionHost.orchestrationInstructions,
                                 }),
-                          }),
-                        ).pipe(
+                          });
+                        }).pipe(
                           Effect.tap(
-                            () => options?.timeline?.markAccepted(runtime.driver) ?? Effect.void,
+                            () =>
+                              options?.timeline?.markAccepted(runtime.driver, nativeStart) ??
+                              Effect.void,
                           ),
                         );
                         const dispatch = (options?.timeline?.markEntered ?? Effect.void).pipe(
@@ -2865,6 +2963,50 @@ export const layerWithOptions = (
         ),
       );
 
+      const publishEntry = Effect.fnUntraced(function* (entry: LiveSessionEntry) {
+        yield* writeProviderSessionEvents({
+          runtime: entry.runtime,
+          threadIds: [entry.openedForThreadId],
+          type: "provider-session.attached",
+          payload: entry.runtime.providerSession,
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? releaseEntry({
+                  providerSessionId: entry.runtime.providerSessionId,
+                  reason: "manual_shutdown",
+                  detail: "Provider session start interrupted.",
+                }).pipe(
+                  logReleaseFailure(entry.runtime.providerSessionId),
+                  Effect.andThen(Effect.interrupt),
+                )
+              : Effect.logError("orchestration-v2.driver-session.attach-persist-failed", {
+                  providerSessionId: entry.runtime.providerSessionId,
+                  cause,
+                }),
+          ),
+        );
+      });
+
+      const prewarmEntry = (
+        entry: LiveSessionEntry,
+        input: ProviderAdapter.ProviderAdapterV2PrewarmInput,
+      ) =>
+        Effect.gen(function* () {
+          yield* entry.runtime.prewarm?.(input) ?? Effect.void;
+          if (!(yield* input.isExecutionAllowed))
+            return yield* Effect.fail("Execution became unavailable during prewarm.");
+        }).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProviderSessionOpenError({
+                instanceId: entry.runtime.instanceId,
+                providerSessionId: entry.runtime.providerSessionId,
+                cause,
+              }),
+          ),
+        );
+
       const service: ProviderSessionManagerV2Shape = ProviderSessionManagerV2.of({
         discardSideChatNative: (threadId) =>
           Effect.gen(function* () {
@@ -2913,6 +3055,16 @@ export const layerWithOptions = (
           sessionOpen.withLock(
             input.providerSessionId,
             Effect.gen(function* () {
+              if (
+                input.prewarm &&
+                !(yield* input.prewarm.isStillIdle.pipe(Effect.orElseSucceed(() => false)))
+              ) {
+                return yield* new ProviderSessionOpenError({
+                  instanceId: input.modelSelection.instanceId,
+                  providerSessionId: input.providerSessionId,
+                  cause: "The Thread became ineligible before prewarm.",
+                });
+              }
               yield* modelPolicy
                 .assert(input.modelSelection, input.modelPolicyOrigin ?? "automatic")
                 .pipe(
@@ -2929,7 +3081,9 @@ export const layerWithOptions = (
               if (cwd !== null) {
                 const workspaceIsDirectory = yield* fileSystem.stat(cwd).pipe(
                   Effect.map((stat) => stat.type === "Directory"),
-                  Effect.catch((error) => Effect.succeed(error.reason._tag !== "NotFound")),
+                  Effect.catch((error) =>
+                    Effect.succeed(input.prewarm === undefined && error.reason._tag !== "NotFound"),
+                  ),
                 );
                 if (!workspaceIsDirectory) {
                   return yield* new ProviderWorkspaceMissingError({
@@ -2960,6 +3114,13 @@ export const layerWithOptions = (
                   cause: "The provider session is still running with its previous runtime mode.",
                 });
               }
+              if (
+                input.prewarm &&
+                existing &&
+                (existing.busyTurns.size > 0 || policyChanged || (retired && existing.published))
+              ) {
+                return existing.exposedRuntime;
+              }
               if (existing !== undefined && (retired || policyChanged)) {
                 yield* releaseEntry({
                   providerSessionId: input.providerSessionId,
@@ -2987,6 +3148,41 @@ export const layerWithOptions = (
                     cause: `Provider ${existing.runtime.driver} does not support attaching multiple app threads to one session.`,
                   });
                 }
+                if (input.prewarm) {
+                  if (attached) yield* prewarmEntry(existing, input.prewarm);
+                  return existing.exposedRuntime;
+                }
+                const exposedRuntime = decorateRuntime(
+                  existing.runtime,
+                  existing.exposedRuntime.nativeGeneration!,
+                  existing.eventSubscribers,
+                  existing.terminalPublicationWaiters,
+                  input.threadId,
+                );
+                if (!existing.published) {
+                  const promoted = yield* Ref.modify(sessions, (current) => {
+                    const entry = current.get(key);
+                    if (entry?.runtime !== existing.runtime) return [undefined, current] as const;
+                    // A shared app-server may first serve a different Thread
+                    // than the one that requested its speculative startup.
+                    const promoted: LiveSessionEntry = {
+                      ...entry,
+                      exposedRuntime,
+                      openedForThreadId: input.threadId,
+                      attachedThreadIds: attached ? entry.attachedThreadIds : new Set(),
+                      published: true,
+                    };
+                    return [promoted, new Map(current).set(key, promoted)] as const;
+                  });
+                  if (!promoted)
+                    return yield* new ProviderSessionOpenError({
+                      instanceId: input.modelSelection.instanceId,
+                      providerSessionId: input.providerSessionId,
+                      cause: "The prewarmed process retired before it could be used.",
+                    });
+                  if (attached) yield* publishEntry(promoted);
+                  yield* startEventPump(promoted);
+                }
                 // Joining a shared session is a new session for this thread.
                 if (!attached) yield* agentScope.clear(input.threadId);
                 yield* ensureThreadAttached({
@@ -2999,13 +3195,7 @@ export const layerWithOptions = (
                   },
                 });
                 yield* touchActivity(input.providerSessionId);
-                return decorateRuntime(
-                  existing.runtime,
-                  existing.exposedRuntime.nativeGeneration!,
-                  existing.eventSubscribers,
-                  existing.terminalPublicationWaiters,
-                  input.threadId,
-                );
+                return exposedRuntime;
               }
 
               const adapter = yield* registry.get(input.modelSelection.instanceId).pipe(
@@ -3206,10 +3396,15 @@ export const layerWithOptions = (
                 openedForThreadId: input.threadId,
                 requestEventPermit,
                 scope: sessionScope,
+                published: input.prewarm === undefined,
+                ...(input.prewarm === undefined
+                  ? {}
+                  : { prewarmRootThreadId: input.prewarm.appThread.lineage.rootThreadId }),
                 nativeBindingScope,
                 idleGeneration: 0,
                 busyTurns: new Set(),
                 lastActivityAtMs: now,
+                activityOrder: ++activityOrder,
                 idleFiber: null,
                 pinnedSinceMs: null,
                 idleThreadUnloads: new Map(),
@@ -3222,37 +3417,30 @@ export const layerWithOptions = (
               // The entry now guards the credential via its recorded id, so
               // the pre-open reservation can be dropped.
               yield* dropReservation;
-              yield* writeProviderSessionEvents({
-                runtime,
-                threadIds: [input.threadId],
-                type: "provider-session.attached",
-                payload: runtime.providerSession,
-              }).pipe(
-                Effect.catchCause((cause) =>
-                  Cause.hasInterruptsOnly(cause)
-                    ? releaseEntry({
-                        providerSessionId: input.providerSessionId,
-                        reason: "manual_shutdown",
-                        detail: "Provider session start interrupted.",
-                      }).pipe(
-                        logReleaseFailure(input.providerSessionId),
-                        Effect.andThen(Effect.interrupt),
-                      )
-                    : Effect.logError("orchestration-v2.driver-session.attach-persist-failed", {
-                        providerSessionId: input.providerSessionId,
-                        cause,
-                      }),
-                ),
-              );
-              yield* startEventPump(entry);
-              yield* scheduleIdleRelease(input.providerSessionId);
+              if (input.prewarm !== undefined) {
+                yield* prewarmEntry(entry, input.prewarm).pipe(
+                  Effect.andThen(scheduleIdleRelease(input.providerSessionId)),
+                  Effect.onError(() =>
+                    releaseEntry({
+                      providerSessionId: input.providerSessionId,
+                      reason: "manual_shutdown",
+                      expectedRuntime: runtime,
+                    }).pipe(logReleaseFailure(input.providerSessionId)),
+                  ),
+                );
+                nativeStarts.set(runtime, "prewarmed");
+              } else {
+                yield* publishEntry(entry);
+                yield* startEventPump(entry);
+                yield* scheduleIdleRelease(input.providerSessionId);
+              }
               return exposedRuntime;
             }),
           ),
         get: (providerSessionId) =>
           Effect.gen(function* () {
             const entry = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));
-            if (entry === undefined) {
+            if (entry === undefined || !entry.published) {
               return Option.none<ProviderAdapter.ProviderAdapterV2SessionRuntime>();
             }
             yield* touchActivity(providerSessionId);
@@ -3276,6 +3464,25 @@ export const layerWithOptions = (
                 }),
             ),
           ),
+        releasePrewarmed: (rootThreadId) =>
+          Effect.gen(function* () {
+            const pending = [...(yield* Ref.get(sessions)).values()].filter(
+              (entry) => !entry.published && entry.prewarmRootThreadId === rootThreadId,
+            );
+            yield* Effect.forEach(
+              pending,
+              (entry) => {
+                const providerSessionId = entry.runtime.providerSessionId;
+                return releaseEntry({
+                  providerSessionId,
+                  reason: "manual_shutdown",
+                  onlyIfUnpublished: true,
+                  expectedRuntime: entry.runtime,
+                }).pipe(logReleaseFailure(providerSessionId));
+              },
+              { discard: true },
+            );
+          }),
         closeInstance: (instanceId) =>
           Effect.gen(function* () {
             const active = [...(yield* Ref.get(sessions)).values()].filter(

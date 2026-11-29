@@ -3899,6 +3899,41 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       }).pipe(Effect.scoped, withChatGrantServices),
   );
 
+  it.effect("reuses a prewarmed SDK query and reports how each native turn started", () =>
+    Effect.gen(function* () {
+      const original = yield* makeChatGrantHarness();
+      const starts: ProviderAdapter.ProviderNativeStart[] = [];
+      const reportNativeStart = ({ nativeStart }: ProviderAdapter.ProviderNativeStartObservation) =>
+        starts.push(nativeStart);
+      yield* original.runtime.startTurn({ ...original.input(1), reportNativeStart });
+      const persisted = yield* original.finish(1);
+
+      const resumed = yield* makeChatGrantHarness();
+      const input = { ...resumed.input(2, persisted), reportNativeStart };
+      const prewarm = resumed.runtime.prewarm!({
+        ...input,
+        nativeThreadHasTurns: true,
+        isStillIdle: Effect.succeed(true),
+        isExecutionAllowed: Effect.succeed(true),
+        loadHostPreparation: Effect.succeed({ sourceRoots: ["/source"] }),
+      });
+      yield* prewarm;
+      yield* prewarm;
+      assert.lengthOf(resumed.processQueues, 1);
+      assert.isEmpty(resumed.hostPermissionsAtOffer);
+      assert.isFalse(resumed.events.some((event) => event.type === "provider_turn.updated"));
+      assert.equal(resumed.getOpenedOptions()?.resume, persisted.nativeThreadRef?.nativeId);
+
+      yield* resumed.runtime.startTurn(input);
+      const next = yield* resumed.finish(2);
+      yield* resumed.runtime.startTurn({ ...resumed.input(3, next), reportNativeStart });
+      yield* resumed.finish(3);
+      assert.deepEqual(starts, ["cold", "prewarmed", "warm"]);
+      assert.lengthOf(resumed.processQueues, 1);
+      assert.lengthOf(resumed.hostPermissionChanges, 1);
+    }).pipe(Effect.scoped, withChatGrantServices),
+  );
+
   it.effect("restores persisted chat grants in a fresh adapter session", () =>
     Effect.gen(function* () {
       const original = yield* makeChatGrantHarness();

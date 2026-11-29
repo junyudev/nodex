@@ -52,6 +52,35 @@ export const nodexCliShellBinding = (config: MainConfigValue, taskId: string): H
   skill: nodexCliPaths(config).skill,
 });
 
+const availableCliPaths = async (config: MainConfigValue) => {
+  const paths = nodexCliPaths(config);
+  await access(paths.executable, config.platform === "win32" ? constants.F_OK : constants.X_OK);
+  await access(paths.skill, constants.R_OK);
+  if (!(await stat(paths.executable)).isFile() || !(await stat(paths.skill)).isFile())
+    throw new Error("The current CLI or bundled Skill is not a file");
+  return paths;
+};
+
+const cliPrompt = (skill: string) => nodexCliBootstrapPrompt.replace("{{skill}}", quote(skill));
+const cliUnavailable = (reason: string) => `Nodex CLI connection: unavailable (${reason}).`;
+const UNAVAILABLE_CLI_FILES = "the current build's CLI or bundled Skill is unavailable";
+
+/** Predict the native launch environment without installing a Run's CLI routing. */
+export const previewNodexCliBootstrap = (
+  config: MainConfigValue,
+  taskId: string,
+): Effect.Effect<{ readonly instructions: string; readonly cliShell?: HostCliShell }> =>
+  Effect.tryPromise({
+    try: () => availableCliPaths(config),
+    catch: (cause) => new BootstrapUnavailable({ cause }),
+  }).pipe(
+    Effect.map((paths) => ({
+      instructions: cliPrompt(paths.skill),
+      cliShell: nodexCliShellBinding(config, taskId),
+    })),
+    Effect.orElseSucceed(() => ({ instructions: cliUnavailable(UNAVAILABLE_CLI_FILES) })),
+  );
+
 /** Recomputed for each Turn, including resumed tasks; context is never process-global authority. */
 export const buildNodexCliBootstrap = (
   config: MainConfigValue,
@@ -60,7 +89,7 @@ export const buildNodexCliBootstrap = (
   const unavailableContext = (reason: string) => ({
     kind: "application" as const,
     routed: false,
-    value: `Nodex CLI connection: unavailable (${reason}).`,
+    value: cliUnavailable(reason),
   });
   const unavailable = (reason: string) =>
     Effect.tryPromise({
@@ -75,12 +104,7 @@ export const buildNodexCliBootstrap = (
   if (!scopedConnection) return unavailable("no active Agent Turn");
   return Effect.tryPromise({
     try: async () => {
-      const paths = nodexCliPaths(config);
-      await access(paths.executable, config.platform === "win32" ? constants.F_OK : constants.X_OK);
-      await access(paths.skill, constants.R_OK);
-      if (!(await stat(paths.executable)).isFile() || !(await stat(paths.skill)).isFile()) {
-        throw new Error("The current CLI or bundled Skill is not a file");
-      }
+      const paths = await availableCliPaths(config);
       await bindNodexCliShell({
         platform: config.platform,
         nodexHome: config.nodexHome,
@@ -91,11 +115,9 @@ export const buildNodexCliBootstrap = (
       return {
         kind: "application" as const,
         routed: true,
-        value: nodexCliBootstrapPrompt.replace("{{skill}}", quote(paths.skill)),
+        value: cliPrompt(paths.skill),
       };
     },
     catch: (cause) => new BootstrapUnavailable({ cause }),
-  }).pipe(
-    Effect.catch(() => unavailable("the current build's CLI or bundled Skill is unavailable")),
-  );
+  }).pipe(Effect.catch(() => unavailable(UNAVAILABLE_CLI_FILES)));
 };

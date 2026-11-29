@@ -119,6 +119,7 @@ import type {
   AgentRuntimeLaunch,
   AgentRuntimeLaunchResult,
   AgentRuntimeSessionTarget,
+  AgentRuntimePrewarmInput,
   AgentRuntimeWorkspaceMissingRetryInput,
   AgentRuntimeConversation,
   AgentRuntimeControlInput,
@@ -3681,6 +3682,24 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
       return { ...result, ...(sideChatTitle ? { sideChatTitle } : {}) };
     },
   );
+  const prewarm = Effect.fn("AgentRuntimeApplication.prewarm")(
+    function* (input: AgentRuntimePrewarmInput) {
+      if ((yield* effectiveHolds(core, { kind: "session", session_id: input.sessionId })).length)
+        return;
+      const connection = yield* options.connect;
+      // Use the existing binding and require an active Project and Session. A
+      // speculative open must never materialize or repair the Runtime Thread.
+      const binding = yield* readBinding(connection, input.sessionId, true);
+      yield* connection.request("thread.prewarm", {
+        threadId: input.threadId ?? binding.runtime_thread_id,
+        rootThreadId: binding.runtime_thread_id,
+        ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+        ...(input.interactionMode === undefined ? {} : { interactionMode: input.interactionMode }),
+      });
+    },
+    Effect.catchCause((cause) => Effect.logDebug("Session Agent prewarm skipped", { cause })),
+  );
+
   const message = Effect.fn("AgentRuntimeApplication.message")(function* (
     input: Parameters<typeof prepareMessageDispatch>[0],
     queueAfterActive = false,
@@ -5649,6 +5668,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
           );
         }),
       ),
+    prewarm,
     message: (input: Parameters<typeof message>[0]) =>
       ownedWrite("message", message(input).pipe(Effect.scoped)),
     sendMessage: (input: Parameters<typeof sendMessage>[0]) => {

@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Option from "effect/Option";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
+import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { EffectOutboxV2 } from "../orchestration-v2/EffectOutbox.ts";
 import * as Admission from "../orchestration-v2/RunAdmission.ts";
@@ -14,6 +15,7 @@ export const make = Effect.gen(function* () {
   const writer = yield* OrchestratorV2;
   const projections = yield* ProjectionStoreV2;
   const outbox = yield* EffectOutboxV2;
+  const sessions = yield* ProviderSessionManagerV2;
   const pause = Effect.fn("SessionPause.pause")(function* (input: {
     readonly threadId: string;
     readonly revision: string;
@@ -21,6 +23,7 @@ export const make = Effect.gen(function* () {
     const thread = yield* projections.getThread(ThreadId.make(input.threadId));
     const root = thread.lineage.rootThreadId;
     yield* sql`INSERT INTO orchestration_v2_execution_pauses VALUES(${root},${input.revision},datetime('now')) ON CONFLICT DO NOTHING`;
+    yield* sessions.releasePrewarmed(root);
     const row = (yield* sql<{
       revision: string;
     }>`SELECT revision FROM orchestration_v2_execution_pauses WHERE root_thread_id=${root}`)[0]!;

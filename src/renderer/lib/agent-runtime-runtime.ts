@@ -7,6 +7,7 @@ import type {
   AgentRuntimeLaunchResult,
   AgentRuntimeSessionTarget,
   AgentRuntimeMessageInput,
+  AgentRuntimePrewarmInput,
   AgentRuntimeStopInput,
   AgentRuntimeResponseInput,
   AgentRuntimeModeInput,
@@ -245,6 +246,7 @@ const logoutClaude = defineRendererCommand({
 export interface AgentRuntimeRendererTransport {
   readonly restart: (input: { readonly generation: string }) => Promise<void>;
   readonly launch: (input: AgentRuntimeLaunch) => Promise<AgentRuntimeLaunchResult>;
+  readonly prewarm: (input: AgentRuntimePrewarmInput) => Promise<void>;
   readonly read: (target: AgentRuntimeSessionTarget) => Promise<AgentRuntimeConversation>;
   readonly control: (target: AgentRuntimeControlInput) => Promise<AgentRuntimeConversation>;
   readonly inspect: (target: AgentRuntimeSessionTarget) => Promise<AgentRuntimeInspection>;
@@ -361,6 +363,7 @@ export interface AgentRuntimeRendererTransport {
 export const agentRuntimeRuntime: AgentRuntimeRendererTransport = {
   restart: (input) => invokeRendererControl("agent-runtime:restart", input),
   launch: (input) => invokePlainCommand(launch, input),
+  prewarm: (input) => invokeRendererControl("agent-runtime:session:prewarm", input),
   read: (input) => invokeRendererQuery("agent-runtime:session:read", input),
   control: (input) => invokeRendererQuery("agent-runtime:session:control", input),
   inspect: (input) => invokeRendererQuery("agent-runtime:session:inspect", input),

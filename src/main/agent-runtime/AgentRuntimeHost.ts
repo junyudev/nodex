@@ -48,7 +48,11 @@ import { CoreAuthority } from "../core-runtime/CoreAuthority";
 import { CoreModules } from "../core-runtime/CoreModules";
 import { createHostedAppToolCaller } from "../app-tools/AppToolCaller";
 import { agentAttributionLabel, agentDefinition } from "../../shared/agents/registry";
-import { buildNodexCliBootstrap, nodexCliShellBinding } from "../platform/node/NodexCliBootstrap";
+import {
+  buildNodexCliBootstrap,
+  nodexCliShellBinding,
+  previewNodexCliBootstrap,
+} from "../platform/node/NodexCliBootstrap";
 import type { AgentRuntimeProcessConnection } from "../platform/node/AgentRuntimeProcess";
 import { make as makeRuntimeAuthority } from "./AgentRuntimeAuthority";
 import type { AgentRuntimeDesktopTools } from "./AgentRuntimeDesktopTools";
@@ -374,6 +378,45 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
     return {};
   });
 
+  const sourceRootsFor = Effect.fnUntraced(function* (projectId: string | null) {
+    if (projectId === null) return [];
+    const project = yield* core.workspace.read(
+      { kind: "project", project_id: projectId },
+      undefined,
+      projectId,
+    );
+    if (project.value.kind !== "project") return yield* unavailable("turn.prepare");
+    return yield* hostWorkspace
+      .resolve(project.value.project.sources)
+      .pipe(Effect.catch(() => unavailable("workspace")));
+  });
+
+  const managedRole = Effect.fnUntraced(function* (sessionId: string, isRoot: boolean) {
+    if (!isRoot) return null;
+    const managed = yield* core.workspace.read({ kind: "managed_chat", session_id: sessionId });
+    return managed.value.kind === "managed_chat" && managed.value.managed
+      ? MANAGED_SESSION_INSTRUCTIONS
+      : null;
+  });
+
+  const conversationInstructions = Effect.fnUntraced(function* (
+    sessionId: string,
+    cli: string | null | undefined,
+    role: string | null,
+  ) {
+    const personal = renderPersonalInstructions(
+      yield* options.agentInstructions ?? Effect.succeed(DEFAULT_AGENT_INSTRUCTIONS_SETTINGS),
+    );
+    return [
+      `You are working in Nodex Session ${sessionId}. Use the Nodex application tools for content operations.`,
+      cli,
+      role,
+      personal,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  });
+
   const prepare = Effect.fn("AgentRuntimeHost.prepare")(function* (
     identity: AgentHostTurnIdentity,
   ) {
@@ -394,25 +437,9 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
     );
     if (codexError)
       return yield* new AgentRuntimeHostError({ operation: "turn.prepare", message: codexError });
-    const project =
-      context.actorProjectId === null
-        ? null
-        : yield* core.workspace.read(
-            { kind: "project", project_id: context.actorProjectId },
-            undefined,
-            context.actorProjectId,
-          );
-    if (project !== null && project.value.kind !== "project")
-      return yield* unavailable("turn.prepare");
-    const sourceRoots =
-      project?.value.kind === "project"
-        ? yield* hostWorkspace
-            .resolve(project.value.project.sources)
-            .pipe(Effect.catch(() => unavailable("workspace")))
-        : [];
+    const sourceRoots = yield* sourceRootsFor(context.actorProjectId);
     const decision =
       context.actorProjectId === null ? yield* readDecisionRun(core, sessionId) : null;
-    const base = `You are working in Nodex Session ${sessionId}. Use the Nodex application tools for content operations.`;
     // Record the verified opening input before the provider can act or request approval.
     const driver = driverOf(proof.providerInstanceId);
     if (!driver) return yield* unavailable("turn.actor");
@@ -492,23 +519,54 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
         }).pipe(Effect.orElseSucceed(() => null))
       : null;
     const cliShell = cli?.routed ? nodexCliShellBinding(config, taskId) : undefined;
-    let role: string | null = null;
-    if (proof.threadId === proof.rootThreadId) {
-      const managed = yield* core.workspace.read({ kind: "managed_chat", session_id: sessionId });
-      if (managed.value.kind === "managed_chat" && managed.value.managed) {
-        role = MANAGED_SESSION_INSTRUCTIONS;
-        yield* bindInbound(proof, sessionId, true);
-      }
-    }
-    const personal = renderPersonalInstructions(
-      yield* options.agentInstructions ?? Effect.succeed(DEFAULT_AGENT_INSTRUCTIONS_SETTINGS),
-    );
+    const role = yield* managedRole(sessionId, proof.threadId === proof.rootThreadId);
+    if (role !== null) yield* bindInbound(proof, sessionId, true);
     return {
-      instructions: [base, driver === "opencode" ? null : cli?.value, role, personal]
-        .filter(Boolean)
-        .join("\n\n"),
+      instructions: yield* conversationInstructions(
+        sessionId,
+        driver === "opencode" ? null : cli?.value,
+        role,
+      ),
       sourceRoots,
       ...(cliShell ? { cliShell } : {}),
+    } satisfies HostTurnPreparation;
+  });
+
+  /**
+   * What a prewarmed native session launches with: the instructions, source roots and shell its
+   * next turn would get, read without recording anything.
+   */
+  const previewLaunch = Effect.fn("AgentRuntimeHost.previewLaunch")(function* (
+    request: Extract<AgentHostRequest, { readonly operation: "thread.prepare" }>,
+    rootThreadId: string,
+  ) {
+    const { threadId, providerInstanceId } = request.identity;
+    if (!driverOf(providerInstanceId)) return yield* unavailable(request.operation);
+    const result = yield* core.workspace.read({
+      kind: "agent_runtime_session_binding_by_execution",
+      runtime_id: runtimeId,
+      runtime_thread_id: rootThreadId,
+    });
+    if (result.value.kind !== "agent_runtime_session_binding" || !result.value.binding)
+      return yield* unavailable(request.operation);
+    const binding = result.value.binding;
+    const sessionId = binding.session_id;
+    if ((yield* effectiveHolds(core, { kind: "session", session_id: sessionId })).length)
+      return yield* refuseExecution("execution_held");
+    const projectId = binding.project_id ?? null;
+    const componentError = yield* (
+      options.checkClaudeCode?.(providerInstanceId) ?? Effect.succeed(null)
+    );
+    if (componentError) return yield* unavailable(request.operation);
+    const decision = projectId === null ? yield* readDecisionRun(core, sessionId) : null;
+    if (decision) return { instructions: decisionRunInstructions[decision.kind], sourceRoots: [] };
+    const sourceRoots = yield* sourceRootsFor(projectId);
+    const role = yield* managedRole(sessionId, threadId === rootThreadId);
+    const cli = scopedCore ? yield* previewNodexCliBootstrap(config, shellTaskId(threadId)) : null;
+    return {
+      instructions: yield* conversationInstructions(sessionId, cli?.instructions, role),
+      sourceRoots,
+      ...(cli?.cliShell ? { cliShell: cli.cliShell } : {}),
     } satisfies HostTurnPreparation;
   });
 
@@ -615,6 +673,8 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
       if (request.operation === "thread.prepare") {
         const { identity } = request;
         if (!isCurrentLease(identity)) return yield* unavailable("thread.prepare");
+        if (request.prewarmRootThreadId !== undefined)
+          return { launch: yield* previewLaunch(request, request.prewarmRootThreadId) };
         if (
           identity.nativeDriver === "codex" &&
           driverOf(identity.providerInstanceId) === "codex"

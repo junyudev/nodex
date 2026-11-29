@@ -651,6 +651,15 @@ export interface AgentRuntimeOperations
     };
     readonly output: AgentThreadExecution;
   };
+  readonly "thread.prewarm": {
+    readonly input: {
+      readonly threadId: string;
+      readonly rootThreadId: string;
+      readonly modelSelection?: AgentWire<ModelSelection>;
+      readonly interactionMode?: import("@nodex/runtime-contracts").ProviderInteractionMode;
+    };
+    readonly output: null;
+  };
   readonly "thread.read": {
     readonly input: { readonly threadId: string };
     readonly output:
@@ -1194,6 +1203,7 @@ export type AgentHostRequest =
         readonly nativeDriver: string;
       };
       readonly cwd: string | null;
+      readonly prewarmRootThreadId?: string;
     }
   | {
       readonly type: "host.request";

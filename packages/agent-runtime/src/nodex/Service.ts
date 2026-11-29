@@ -7,6 +7,7 @@ import { selectWritingModel } from "../../../../src/shared/agent-runtime-utility
 import { syncNativeSearchHistory } from "../orchestration-v2/NativeSearchHistory.ts";
 import { canAdvanceReadback } from "../orchestration-v2/RunReadback.ts";
 import * as SessionPause from "./SessionPause.ts";
+import * as SessionPrewarm from "./SessionPrewarm.ts";
 import type { AgentRuntimeOperations } from "./Interface.ts";
 import { RuntimeModelPolicy, executionProviders } from "./ModelPolicy.ts";
 import * as Delegation from "./Delegation.ts";
@@ -462,6 +463,15 @@ const AgentRequest = Schema.Union([
   ),
   request("thread.stop-host-input", Schema.Struct({ threadId: ThreadId, messageId: MessageId })),
   request("thread.read", Schema.Struct({ threadId: ThreadId })),
+  request(
+    "thread.prewarm",
+    Schema.Struct({
+      threadId: ThreadId,
+      rootThreadId: ThreadId,
+      modelSelection: Schema.optionalKey(ModelSelection),
+      interactionMode: Schema.optionalKey(ProviderInteractionMode),
+    }),
+  ),
   request("thread.questions.list", Schema.Struct({ threadId: ThreadId })),
   request(
     "thread.control",
@@ -1055,6 +1065,9 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
   const importNative = yield* NativeImport.make(antigravityHistory.openImportSource);
   const findNativeImports = yield* NativeImport.makeFind;
   const sessionPause = yield* SessionPause.make;
+  const prewarmSession = yield* SessionPrewarm.make().pipe(
+    Effect.provide(NativeRuntimePolicy.layerFromProjectStore),
+  );
   const sessionStop = yield* SessionStop.make;
   const sessionQueue = yield* SessionQueue.make;
   const sessionControlReceipt = yield* SessionControlReceipts.make;
@@ -1702,6 +1715,9 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
           return yield* Effect.fail(new Error("This model is unavailable from Nodex."));
         return yield* textGeneration.generateStructured(request);
       }
+      case "thread.prewarm":
+        yield* prewarmSession(input.input);
+        return null;
       case "thread.read": {
         const thread = yield* orchestrator.getThreadShell(input.input.threadId);
         if (thread === null) return null;

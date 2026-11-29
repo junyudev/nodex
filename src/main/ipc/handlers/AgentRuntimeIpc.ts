@@ -200,6 +200,9 @@ export const live = Layer.effectDiscard(
     yield* ipc.handleQuery("agent-runtime:session:delegation", (event, value) =>
       handle(event, Inputs.AgentRuntimeTargetSchema, value, application.delegation),
     );
+    yield* ipc.handleControl("agent-runtime:session:prewarm", (event, value) =>
+      handle(event, Inputs.AgentRuntimePrewarmInputSchema, value, application.prewarm),
+    );
     yield* ipc.handlePlainCommand("agent-runtime:session:message", (event, value) =>
       handle(event, Inputs.AgentRuntimeMessageInputSchema, value, application.message),
     );

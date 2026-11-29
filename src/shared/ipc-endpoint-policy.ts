@@ -356,6 +356,7 @@ type ControlEndpointPolicy =
   | "agent-runtime:windows-sandbox:cancel"
   | "page-file-html:admit"
   | "page-file-html:release"
+  | "agent-runtime:session:prewarm"
   | "agent-runtime:session:observe"
   | "agent-runtime:session:unobserve"
   | "codex:visualization:consume-gesture"
