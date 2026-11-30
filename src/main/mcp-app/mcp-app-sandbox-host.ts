@@ -2,7 +2,6 @@ import { WebContentsDestructionSubscriptions } from "../platform/electron/WebCon
 import * as Effect from "effect/Effect";
 import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
-import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
 import type {
   IpcMainEvent,
@@ -15,6 +14,7 @@ import type {
 import type { BackendLogger } from "../logging/logger";
 import {
   MCP_APP_SANDBOX_HOST_MESSAGE_CHANNEL,
+  MCP_APP_SANDBOX_PARTITION_PREFIX,
   MCP_APP_SANDBOX_REMOTE_HOST,
   MCP_APP_SANDBOX_SCHEME,
   parseMcpAppSandboxGuestInitMessage,
@@ -28,7 +28,6 @@ import {
 import {
   decideMcpAppWebviewAttachment,
   isMcpAppSandboxPartition,
-  type McpAppPendingAttachment,
 } from "./mcp-app-webview-attachment-policy";
 
 import {
@@ -37,6 +36,14 @@ import {
   lockGuestNavigation,
   trackGuestUserGesture,
 } from "../guests/isolated-guest-policy";
+
+import {
+  clearGuestSessionData,
+  makeGuestSessionPool,
+  retireGuestSession,
+  type GuestSessionLease,
+  type GuestSessionPool,
+} from "../guests/guest-session-pool";
 
 const PENDING_ATTACHMENT_TTL_MS = 30_000;
 
@@ -54,8 +61,21 @@ export class McpAppSandboxDataError extends Schema.TaggedError<McpAppSandboxData
   },
 ) {}
 
-interface OwnedMcpAppAttachment extends McpAppPendingAttachment {
-  ownerWebContents: WebContents;
+interface McpAppPartition {
+  readonly logicalPartition: string;
+  readonly lease: GuestSessionLease;
+  guests: number;
+}
+
+interface OwnedMcpAppAttachment {
+  readonly ownerWebContents: WebContents;
+  readonly partition: McpAppPartition;
+  readonly instanceId: number | string | undefined;
+  readonly initId: string;
+  readonly origin: string;
+  readonly sandboxId: string;
+  readonly skybridgeCacheState: McpAppSandboxCacheState;
+  readonly sourceUrl: string;
 }
 
 interface AttachedMcpAppGuest extends OwnedMcpAppAttachment {
@@ -68,6 +88,8 @@ interface AttachedMcpAppGuest extends OwnedMcpAppAttachment {
 
 interface PendingMcpAppAttachment {
   cancelExpiration: () => void;
+  releaseDestruction: () => void;
+  guest?: WebContents;
   state: OwnedMcpAppAttachment;
 }
 
@@ -89,6 +111,8 @@ export interface McpAppSandboxHostOptions {
 export interface McpAppSandboxPlatform {
   readonly defaultSession: Session;
   readonly fromPartition: (partition: string) => Session;
+  readonly allContents: () => readonly WebContents[];
+  readonly onGuestCreated: (listener: (guest: WebContents) => void) => () => void;
   readonly onGuestMessage: (
     listener: (event: IpcMainEvent, rawMessage: unknown) => void,
   ) => () => void;
@@ -128,6 +152,7 @@ export interface McpAppSandboxController {
 export interface McpWebviewParams {
   nodeintegration?: string;
   partition?: string;
+  instanceId?: number | string;
   preload?: string;
   src?: string;
   webpreferences?: string;
@@ -252,18 +277,38 @@ function isBlockedSandboxSubframeUrl(value: string): boolean {
 
 /** Internal synchronous state machine; only the scoped factory may construct it. */
 class McpAppSandboxControllerState {
-  readonly #configuredSessions = new Map<
-    Session,
-    (event: Electron.Event, item: Electron.DownloadItem) => void
-  >();
+  readonly #pool: GuestSessionPool;
+  readonly #partitions = new Map<string, McpAppPartition>();
+  readonly #retiring = new Set<Promise<boolean>>();
+  readonly #quarantined = new Set<Session>();
+  readonly #manualClears = new Map<Session, Promise<void>>();
   readonly #hosts = new Set<McpAppSandboxHostState>();
   readonly #hostsByGuestId = new Map<number, McpAppSandboxHostState>();
   readonly #options: McpAppSandboxHostOptions;
-  readonly #pendingBySession = new Map<Session, PendingMcpAppAttachment[]>();
+  readonly #pendingBySession = new Map<Session, Set<PendingMcpAppAttachment>>();
   readonly #protocolCache: McpAppSandboxProtocolCache;
   readonly #platform: McpAppSandboxPlatform;
   #installed = false;
+  #releaseGuestCreated: (() => void) | null = null;
   #releaseGuestMessage: (() => void) | null = null;
+
+  readonly #onGuestCreated = (guest: WebContents): void => {
+    const entries = this.#pendingBySession.get(guest.session);
+    if (!entries) return;
+    // Electron creates the native guest synchronously after will-attach-webview.
+    // viewInstanceId is only assigned later, so bind the latest unbound admission for its owner.
+    const pending = [...entries]
+      .reverse()
+      .find(
+        ({ state, guest: existing }) =>
+          !existing && state.ownerWebContents === guest.hostWebContents,
+      );
+    if (!pending) return;
+    pending.guest = guest;
+    pending.releaseDestruction = this.rendererDestruction.subscribe(guest, () =>
+      this.#retirePending(pending),
+    );
+  };
 
   readonly #onGuestMessage = (event: IpcMainEvent, rawMessage: unknown): void => {
     this.#hostsByGuestId.get(event.sender.id)?.handleGuestMessage(event, rawMessage);
@@ -279,11 +324,13 @@ class McpAppSandboxControllerState {
     this.#options = options;
     this.#protocolCache = protocolCache;
     this.#platform = platform;
+    this.#pool = makeGuestSessionPool(MCP_APP_SANDBOX_PARTITION_PREFIX, platform.fromPartition);
   }
 
   install(): void {
     if (this.#installed) return;
     this.#installed = true;
+    this.#releaseGuestCreated = this.#platform.onGuestCreated(this.#onGuestCreated);
     this.#releaseGuestMessage = this.#platform.onGuestMessage(this.#onGuestMessage);
     const defaultSession = this.#platform.defaultSession;
     defaultSession.webRequest.onBeforeSendHeaders((details, callback) => {
@@ -329,32 +376,33 @@ class McpAppSandboxControllerState {
     return this.#installed;
   }
 
-  /** Partitions are in-memory; this registry also retains sessions after their views close. */
+  /** Idle Sessions have already been cleared. A lease cannot be reused during a manual clear. */
   clearAppData(): Effect.Effect<void, McpAppSandboxDataError> {
     return Effect.suspend(() => {
       if (!this.#installed)
         return Effect.fail(new McpAppSandboxDataError({ reason: "unavailable" }));
-      const sessions = [...this.#configuredSessions.keys()];
-      return Effect.forEach(sessions, (session) =>
-        Effect.forEach(
-          [
-            () => session.clearData(),
-            () => session.clearCodeCaches({}),
-            () => session.clearAuthCache(),
-          ],
-          (clear) =>
-            Effect.tryPromise({
-              try: clear,
-              catch: () => new McpAppSandboxDataError({ reason: "failed" }),
-            }).pipe(Effect.result),
-        ),
-      ).pipe(
-        Effect.flatMap((results) =>
-          results.some((session) => session.some(Result.isFailure))
-            ? Effect.fail(new McpAppSandboxDataError({ reason: "failed" }))
-            : Effect.void,
-        ),
-      );
+      return Effect.tryPromise({
+        try: async () => {
+          const retirements = [...this.#retiring];
+          const sessions = [...this.#partitions.values()].map(({ lease }) => lease.session);
+          const clears = [...sessions, ...this.#quarantined].map(async (session) => {
+            const clear = clearGuestSessionData(session);
+            this.#manualClears.set(session, clear);
+            try {
+              await clear;
+            } finally {
+              this.#manualClears.delete(session);
+            }
+          });
+          const [results, retired] = await Promise.all([
+            Promise.allSettled(clears),
+            Promise.all(retirements),
+          ]);
+          if (results.some((result) => result.status === "rejected") || retired.includes(false))
+            throw new Error("Could not clear every MCP App Session");
+        },
+        catch: () => new McpAppSandboxDataError({ reason: "failed" }),
+      }).pipe(Effect.uninterruptible);
     });
   }
 
@@ -412,54 +460,93 @@ class McpAppSandboxControllerState {
         // A broken Electron lease must not prevent the remaining sandbox graph from releasing.
       }
     };
+    releaseBestEffort(() => this.#releaseGuestCreated?.());
+    this.#releaseGuestCreated = null;
     releaseBestEffort(() => this.#releaseGuestMessage?.());
     this.#releaseGuestMessage = null;
     releaseBestEffort(() => this.#platform.defaultSession.webRequest.onBeforeSendHeaders(null));
     for (const host of [...this.#hosts]) releaseBestEffort(() => host.release());
-    for (const entries of this.#pendingBySession.values()) {
-      for (const pending of entries) pending.cancelExpiration();
-    }
-    this.#pendingBySession.clear();
+    this.#releasePending();
     this.#hostsByGuestId.clear();
-    for (const [sandboxSession, onWillDownload] of this.#configuredSessions) {
-      releaseBestEffort(() => sandboxSession.setPermissionCheckHandler(null));
-      releaseBestEffort(() => sandboxSession.setPermissionRequestHandler(null));
-      releaseBestEffort(() => sandboxSession.removeListener("will-download", onWillDownload));
-      releaseBestEffort(() => sandboxSession.webRequest.onBeforeRequest(null));
-      releaseBestEffort(() => sandboxSession.webRequest.onBeforeSendHeaders(null));
-      releaseBestEffort(() => sandboxSession.protocol.unhandle(MCP_APP_SANDBOX_SCHEME));
+  }
+
+  #openPartition(logicalPartition: string): McpAppPartition {
+    const lease = this.#pool.acquire();
+    const sandboxSession = lease.session;
+    try {
+      denyGuestPermissionsAndDownloads(sandboxSession);
+      sandboxSession.webRequest.onBeforeSendHeaders((details, callback) => {
+        callback({
+          requestHeaders: rewriteSandboxRequestHeaders(
+            details.requestHeaders,
+            sandboxSession.getUserAgent(),
+            this.#options,
+          ),
+        });
+      });
+      sandboxSession.protocol.handle(MCP_APP_SANDBOX_SCHEME, this.#protocolCache.createHandler());
+      sandboxSession.webRequest.onBeforeRequest((details, callback) => {
+        callback({
+          cancel: !isAllowedMcpAppSandboxRequestUrl(details.url, {
+            allowLocalDevelopment: this.#options.allowLocalDevelopment,
+          }),
+        });
+      });
+    } catch (error) {
+      this.#retireLease(lease);
+      throw error;
     }
-    this.#configuredSessions.clear();
+    const partition = { logicalPartition, lease, guests: 0 };
+    this.#partitions.set(logicalPartition, partition);
+    return partition;
   }
 
-  configureSession(partition: string): Session {
-    const sandboxSession = this.#platform.fromPartition(partition);
-    if (this.#configuredSessions.has(sandboxSession)) return sandboxSession;
-    const onWillDownload = denyGuestPermissionsAndDownloads(sandboxSession);
-    this.#configuredSessions.set(sandboxSession, onWillDownload);
-    sandboxSession.webRequest.onBeforeRequest((details, callback) => {
-      callback({
-        cancel: !isAllowedMcpAppSandboxRequestUrl(details.url, {
-          allowLocalDevelopment: this.#options.allowLocalDevelopment,
-        }),
-      });
-    });
-    sandboxSession.webRequest.onBeforeSendHeaders((details, callback) => {
-      callback({
-        requestHeaders: rewriteSandboxRequestHeaders(
-          details.requestHeaders,
-          sandboxSession.getUserAgent(),
-          this.#options,
-        ),
-      });
-    });
-    const protocolHandler = this.#protocolCache.createHandler();
-    sandboxSession.protocol.handle(MCP_APP_SANDBOX_SCHEME, protocolHandler);
-    return sandboxSession;
+  ownsSession(session: Session): boolean {
+    return this.#pool.owns(session);
   }
 
-  isConfiguredSession(sandboxSession: Session): boolean {
-    return this.#configuredSessions.has(sandboxSession);
+  #retireLease(lease: GuestSessionLease): void {
+    const { session } = lease;
+    const retirement = retireGuestSession(
+      lease,
+      MCP_APP_SANDBOX_SCHEME,
+      this.#platform.allContents,
+      this.rendererDestruction.subscribe,
+      this.#manualClears.get(session),
+    );
+    this.#retiring.add(retirement);
+    void retirement.then((clean) => {
+      this.#retiring.delete(retirement);
+      if (clean) return;
+      this.#quarantined.add(session);
+      this.#options.logger.warn("MCP App guest Session could not be retired");
+    });
+  }
+
+  #removePending(pending: PendingMcpAppAttachment): boolean {
+    const { session } = pending.state.partition.lease;
+    const entries = this.#pendingBySession.get(session);
+    if (!entries?.delete(pending)) return false;
+    if (entries.size === 0) this.#pendingBySession.delete(session);
+    pending.cancelExpiration();
+    pending.releaseDestruction();
+    return true;
+  }
+
+  #retirePending(pending: PendingMcpAppAttachment): void {
+    if (!this.#removePending(pending)) return;
+    this.releaseView(pending.state.partition, pending.guest);
+  }
+
+  releaseView(partition: McpAppPartition, guest?: WebContents): void {
+    const { logicalPartition, lease } = partition;
+    if (this.#partitions.get(logicalPartition) !== partition) return;
+    if (--partition.guests === 0) {
+      this.#partitions.delete(logicalPartition);
+      this.#retireLease(lease);
+      return;
+    }
+    if (guest && !guest.isDestroyed()) guest.close({ waitForBeforeUnload: false });
   }
 
   getProtocolCacheState(sourceUrl: string): McpAppSandboxCacheState {
@@ -470,61 +557,61 @@ class McpAppSandboxControllerState {
     return this.#protocolCache.prewarm(locale);
   }
 
-  registerPendingAttachment(state: OwnedMcpAppAttachment): void {
+  registerPendingAttachment(
+    logicalPartition: string,
+    attachment: Omit<OwnedMcpAppAttachment, "partition">,
+  ): GuestSessionLease {
+    const partition =
+      this.#partitions.get(logicalPartition) ?? this.#openPartition(logicalPartition);
+    partition.guests++;
+    const { lease } = partition;
     const pending: PendingMcpAppAttachment = {
       cancelExpiration: () => undefined,
-      state,
+      releaseDestruction: () => undefined,
+      state: { ...attachment, partition },
     };
-    pending.cancelExpiration = this.scheduler.schedule(PENDING_ATTACHMENT_TTL_MS, () => {
-      const entries = this.#pendingBySession.get(state.session);
-      if (!entries) return;
-      const remaining = entries.filter((entry) => entry !== pending);
-      if (remaining.length === 0) {
-        this.#pendingBySession.delete(state.session);
-        return;
-      }
-      this.#pendingBySession.set(state.session, remaining);
+    const entries = this.#pendingBySession.get(lease.session) ?? new Set<PendingMcpAppAttachment>();
+    entries.add(pending);
+    this.#pendingBySession.set(lease.session, entries);
+    pending.cancelExpiration = this.scheduler.schedule(PENDING_ATTACHMENT_TTL_MS, () =>
+      this.#retirePending(pending),
+    );
+    // A webview can disappear before Electron reports did-attach-webview.
+    queueMicrotask(() => {
+      if (!pending.guest) this.#retirePending(pending);
     });
-    const entries = this.#pendingBySession.get(state.session) ?? [];
-    entries.push(pending);
-    this.#pendingBySession.set(state.session, entries);
+    return lease;
   }
 
   consumePendingAttachment(input: {
     initId: string | null;
+    instanceId: number | string | undefined;
     ownerWebContents: WebContents;
-    session: Session;
+    guest: WebContents;
   }): OwnedMcpAppAttachment | null {
-    const entries = this.#pendingBySession.get(input.session);
-    if (!entries) return null;
-    const index = entries.findIndex(
-      ({ state }) =>
-        state.ownerWebContents.id === input.ownerWebContents.id &&
-        (input.initId === null || state.initId === input.initId),
-    );
-    if (index < 0) return null;
-    const [pending] = entries.splice(index, 1);
-    if (!pending) return null;
-    pending.cancelExpiration();
-    if (entries.length === 0) this.#pendingBySession.delete(input.session);
+    const entries = this.#pendingBySession.get(input.guest.session);
+    const pending =
+      entries &&
+      [...entries].find(
+        ({ state, guest }) =>
+          state.ownerWebContents === input.ownerWebContents &&
+          state.instanceId === input.instanceId &&
+          (input.initId === null || state.initId === input.initId) &&
+          (!guest || guest === input.guest),
+      );
+    if (!pending || !this.#removePending(pending)) return null;
     return pending.state;
   }
 
   releaseHost(host: McpAppSandboxHostState, owner: WebContents): void {
     this.#hosts.delete(host);
-    for (const [guestId, registeredHost] of this.#hostsByGuestId) {
-      if (registeredHost === host) this.#hostsByGuestId.delete(guestId);
-    }
-    for (const [sandboxSession, entries] of this.#pendingBySession) {
-      const remaining = entries.filter((entry) => {
-        if (entry.state.ownerWebContents.id !== owner.id) return true;
-        entry.cancelExpiration();
-        return false;
-      });
-      if (remaining.length === 0) {
-        this.#pendingBySession.delete(sandboxSession);
-      } else if (remaining.length !== entries.length) {
-        this.#pendingBySession.set(sandboxSession, remaining);
+    this.#releasePending(owner);
+  }
+
+  #releasePending(owner?: WebContents): void {
+    for (const entries of this.#pendingBySession.values()) {
+      for (const pending of entries) {
+        if (!owner || pending.state.ownerWebContents === owner) this.#retirePending(pending);
       }
     }
   }
@@ -576,8 +663,9 @@ class McpAppSandboxHostState implements McpAppSandboxHost {
       return;
     }
 
+    const logicalPartition = rawParams.partition ?? "";
     const decision = decideMcpAppWebviewAttachment({
-      partition: rawParams.partition,
+      partition: logicalPartition,
       src: rawParams.src,
     });
     if (!decision.ok) {
@@ -589,49 +677,53 @@ class McpAppSandboxHostState implements McpAppSandboxHost {
       return;
     }
 
-    const partition = rawParams.partition ?? "";
-    const sandboxSession = this.#coordinator.configureSession(partition);
     const sourceUrl = decision.source.sourceUrl;
-    const cacheState = this.#coordinator.getProtocolCacheState(sourceUrl);
-    this.#coordinator.registerPendingAttachment({
-      initId: decision.initId,
-      origin: decision.source.origin,
-      ownerWebContents: this.#owner,
-      partition,
-      sandboxId: decision.sandboxId,
-      session: sandboxSession,
-      skybridgeCacheState: cacheState,
-      source: decision.source,
-      sourceUrl,
-    });
+    let lease: GuestSessionLease;
+    try {
+      lease = this.#coordinator.registerPendingAttachment(logicalPartition, {
+        initId: decision.initId,
+        instanceId: rawParams.instanceId,
+        origin: decision.source.origin,
+        ownerWebContents: this.#owner,
+        sandboxId: decision.sandboxId,
+        skybridgeCacheState: this.#coordinator.getProtocolCacheState(sourceUrl),
+        sourceUrl,
+      });
+    } catch (error) {
+      event.preventDefault();
+      this.#options.logger.warn("MCP App guest Session could not be configured", { error });
+      return;
+    }
     void this.#coordinator.prewarmProtocol(decision.source.locale).catch((error: unknown) => {
       this.#options.logger.warn("MCP App sandbox prewarm failed", {
         error,
-        partition,
+        sandboxId: decision.sandboxId,
       });
     });
 
     forceIsolatedGuestPreferences(
       webPreferences,
       rawParams,
-      sandboxSession,
+      lease.session,
       this.#options.guestPreloadPath,
     );
     if (/^codex-inline-visualization-[0-9a-f]{16}$/u.test(decision.source.subdomain)) {
       webPreferences.focusOnNavigation = false;
     }
-    rawParams.partition = partition;
+    webPreferences.partition = lease.partition;
+    rawParams.partition = lease.partition;
   }
 
   handleDidAttach(guest: WebContents): boolean {
     const source = parseMcpAppSandboxSourceUrl(guest.getURL());
     const pending = this.#coordinator.consumePendingAttachment({
       initId: source?.initId ?? null,
+      instanceId: (guest as WebContents & { viewInstanceId?: number | string }).viewInstanceId,
       ownerWebContents: this.#owner,
-      session: guest.session,
+      guest,
     });
     if (!pending) {
-      if (!this.#coordinator.isConfiguredSession(guest.session)) return false;
+      if (!this.#coordinator.ownsSession(guest.session)) return false;
       this.#options.logger.warn("Rejected unmatched MCP App guest", {
         guestWebContentsId: guest.id,
         ownerWebContentsId: this.#owner.id,
@@ -640,16 +732,8 @@ class McpAppSandboxHostState implements McpAppSandboxHost {
       return true;
     }
 
-    if (
-      guest.session !== pending.session ||
-      pending.ownerWebContents.id !== this.#owner.id ||
-      this.#owner.isDestroyed()
-    ) {
-      this.#options.logger.warn("Rejected mismatched MCP App guest", {
-        guestWebContentsId: guest.id,
-        ownerWebContentsId: this.#owner.id,
-      });
-      guest.close();
+    if (this.#disposed || this.#owner.isDestroyed()) {
+      this.#coordinator.releaseView(pending.partition, guest);
       return true;
     }
 
@@ -670,13 +754,7 @@ class McpAppSandboxHostState implements McpAppSandboxHost {
     if (this.#disposed) return;
     this.#disposed = true;
     this.#releaseDestruction();
-    for (const attached of this.#attachedGuests.values()) {
-      attached.gesture?.release();
-      attached.releaseDestruction();
-      this.#coordinator.unregisterGuest(attached.guest.id);
-      if (!attached.guest.isDestroyed()) attached.guest.close();
-    }
-    this.#attachedGuests.clear();
+    for (const attached of this.#attachedGuests.values()) this.#retireGuest(attached);
     this.#coordinator.releaseHost(this, this.#owner);
   }
 
@@ -729,12 +807,20 @@ class McpAppSandboxHostState implements McpAppSandboxHost {
       (value) => value.sandboxId === sandboxId && value.initId === initId,
     );
     if (!attached) return false;
-    attached.gesture?.release();
-    attached.releaseDestruction();
-    this.#attachedGuests.delete(attached.guest.id);
-    this.#coordinator.unregisterGuest(attached.guest.id);
-    if (!attached.guest.isDestroyed()) attached.guest.close();
+    this.#retireGuest(attached);
     return true;
+  }
+
+  #retireGuest(attached: AttachedMcpAppGuest): void {
+    if (!this.#attachedGuests.delete(attached.guest.id)) return;
+    attached.active = false;
+    this.#coordinator.unregisterGuest(attached.guest.id);
+    try {
+      attached.gesture?.release();
+      attached.releaseDestruction();
+    } finally {
+      this.#coordinator.releaseView(attached.partition, attached.guest);
+    }
   }
 
   setGuestPresentation(
@@ -793,11 +879,9 @@ class McpAppSandboxHostState implements McpAppSandboxHost {
     guest.on("context-menu", () => {
       this.#showContextMenu(attached.ownerWebContents, guest);
     });
-    attached.releaseDestruction = this.#coordinator.rendererDestruction.subscribe(guest, () => {
-      attached.gesture?.release();
-      this.#attachedGuests.delete(guest.id);
-      this.#coordinator.unregisterGuest(guest.id);
-    });
+    attached.releaseDestruction = this.#coordinator.rendererDestruction.subscribe(guest, () =>
+      this.#retireGuest(attached),
+    );
   }
 
   handleGuestMessage(event: IpcMainEvent, rawMessage: unknown): void {

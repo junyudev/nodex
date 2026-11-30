@@ -48,7 +48,7 @@ export const live = Layer.effectDiscard(
       Effect.gen(function* () {
         yield* trusted(event);
         const input = yield* Schema.decodeUnknownEffect(releaseInput)(raw);
-        return previews.release(event.sender, input.grant);
+        return yield* Effect.promise(() => previews.release(event.sender, input.grant));
       }),
     );
   }),

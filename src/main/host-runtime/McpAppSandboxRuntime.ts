@@ -13,6 +13,7 @@ import {
   Menu,
   net,
   session,
+  webContents,
   type IpcMainEvent,
   type WebContents,
 } from "electron";
@@ -75,6 +76,14 @@ export const live = (options: McpAppSandboxRuntimeOptions): Layer.Layer<McpAppSa
         {
           defaultSession: session.defaultSession,
           fromPartition: (partition) => session.fromPartition(partition),
+          allContents: () => webContents.getAllWebContents(),
+          onGuestCreated: (listener) => {
+            const onCreated = (_event: Electron.Event, contents: WebContents) => {
+              if (contents.getType() === "webview") listener(contents);
+            };
+            app.on("web-contents-created", onCreated);
+            return () => app.removeListener("web-contents-created", onCreated);
+          },
           onGuestMessage: (listener) => {
             const onMessage = listener as (event: IpcMainEvent, rawMessage: unknown) => void;
             ipcMain.on(MCP_APP_SANDBOX_GUEST_MESSAGE_CHANNEL, onMessage);

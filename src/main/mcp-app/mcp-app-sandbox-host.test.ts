@@ -36,10 +36,12 @@ describe("mcp-app-sandbox-host", () => {
       unhandledSchemes: [] as string[],
       cleared: [] as string[],
       failClearData: false,
+      waitForClear: undefined as (() => Promise<void>) | undefined,
     };
     const value = {
       clearData: async () => {
         state.cleared.push("data");
+        await state.waitForClear?.();
         if (state.failClearData) throw new Error("Clear failed");
       },
       clearCodeCaches: async () => {
@@ -48,13 +50,17 @@ describe("mcp-app-sandbox-host", () => {
       clearAuthCache: async () => {
         state.cleared.push("auth");
       },
+      clearHostResolverCache: async () => {},
+      closeAllConnections: async () => {},
       getUserAgent: () => "Mozilla/5.0 Electron/40.0 Nodex/1.0 Chrome/140.0.0.0",
       on: events.on.bind(events),
       protocol: {
         handle: (scheme: string) => {
           state.handledScheme = scheme;
         },
-        unhandle: async (scheme: string) => {
+        isProtocolHandled: (scheme: string) => state.handledScheme === scheme,
+        unhandle: (scheme: string) => {
+          state.handledScheme = null;
           state.unhandledSchemes.push(scheme);
         },
       },
@@ -82,7 +88,6 @@ describe("mcp-app-sandbox-host", () => {
     () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const sandboxSession = makeSession();
           const owner = Object.assign(new EventEmitter(), {
             id: 91,
             isDestroyed: () => false,
@@ -105,7 +110,9 @@ describe("mcp-app-sandbox-host", () => {
             { schedule: () => () => undefined },
             {
               defaultSession: makeSession().value,
-              fromPartition: () => sandboxSession.value,
+              fromPartition: () => makeSession().value,
+              allContents: () => [],
+              onGuestCreated: () => () => undefined,
               onGuestMessage: () => () => undefined,
               showGuestContextMenu: () => undefined,
             },
@@ -186,9 +193,12 @@ describe("mcp-app-sandbox-host", () => {
       }) as unknown as WebContents;
       let guestMessageReleases = 0;
       let expirationCancels = 0;
+      const guests: WebContents[] = [];
       const platform: McpAppSandboxPlatform = {
         defaultSession: defaultSession.value,
         fromPartition: () => sandboxSession.value,
+        allContents: () => guests,
+        onGuestCreated: () => () => undefined,
         onGuestMessage: () => () => {
           guestMessageReleases += 1;
         },
@@ -283,6 +293,7 @@ describe("mcp-app-sandbox-host", () => {
           guestEvents.emit("destroyed");
         },
       }) as unknown as WebContents;
+      guests.push(guest);
       assert.isTrue(host.handleDidAttach(guest));
       assert.isFalse(controller.consumeUserGesture(owner, sandboxId, "init-fixture"));
       guestEvents.emit("before-mouse-event", {}, { type: "mouseMove" });
@@ -403,16 +414,17 @@ describe("mcp-app-sandbox-host", () => {
         ),
       );
       assert.isFalse(controller.releaseGuest(owner, sandboxId, "init-fixture"));
+      yield* controller.clearAppData;
 
       yield* Scope.close(scope, Exit.void);
 
       assert.strictEqual(guestMessageReleases, 1);
       assert.strictEqual(expirationCancels, 1);
       assert.isNull(defaultSession.state.beforeSendHeaders);
-      assert.isNull(sandboxSession.state.beforeRequest);
+      assert.isFunction(sandboxSession.state.beforeRequest);
       assert.isNull(sandboxSession.state.beforeSendHeaders);
-      assert.isNull(sandboxSession.state.permissionCheck);
-      assert.isNull(sandboxSession.state.permissionRequest);
+      assert.isFunction(sandboxSession.state.permissionCheck);
+      assert.isFunction(sandboxSession.state.permissionRequest);
       assert.deepEqual(sandboxSession.state.unhandledSchemes, [MCP_APP_SANDBOX_SCHEME]);
       assert.strictEqual(ownerEvents.listenerCount("destroyed"), 0);
       assert.throws(() => controller.createHost(owner), /not installed/u);
@@ -420,10 +432,14 @@ describe("mcp-app-sandbox-host", () => {
     }),
   );
 
-  const appDataFixture = Effect.gen(function* () {
+  const sandboxLifecycleFixture = Effect.gen(function* () {
     const first = makeSession();
     const second = makeSession();
     const defaultSession = makeSession();
+    const unused = [first.value, second.value];
+    const guests: WebContents[] = [];
+    let onGuestCreated: (guest: WebContents) => void = () => {};
+    let expireLatestAttachment = () => {};
     const controller = yield* makeMcpAppSandboxController(
       {
         allowLocalDevelopment: false,
@@ -439,11 +455,20 @@ describe("mcp-app-sandbox-host", () => {
         getState: () => "cold",
         prewarm: async () => undefined,
       },
-      { schedule: () => () => undefined },
+      {
+        schedule: (_delay, expire) => {
+          expireLatestAttachment = expire;
+          return () => undefined;
+        },
+      },
       {
         defaultSession: defaultSession.value,
-        fromPartition: (partition) =>
-          partition.endsWith("1111111111111111") ? first.value : second.value,
+        fromPartition: () => unused.shift() ?? makeSession().value,
+        allContents: () => guests,
+        onGuestCreated: (listener) => {
+          onGuestCreated = listener;
+          return () => undefined;
+        },
         onGuestMessage: () => () => undefined,
         showGuestContextMenu: () => undefined,
       },
@@ -451,33 +476,121 @@ describe("mcp-app-sandbox-host", () => {
     const owners = [1, 2].map((id) =>
       Object.assign(new EventEmitter(), { id, isDestroyed: () => false }),
     );
-    for (const [index, owner] of owners.entries()) {
-      const host = controller.createHost(owner as unknown as WebContents);
-      const sandboxId = `source-${String(index + 1).repeat(16)}`;
-      const attach = () =>
-        host.handleWillAttach(
-          {
-            preventDefault: () => {
-              throw new Error("Valid sandbox rejected");
-            },
-          } as unknown as Electron.Event,
-          {},
-          {
-            partition: buildMcpAppSandboxPartition(sandboxId),
-            src: appendMcpAppSandboxInitId(
-              buildMcpAppSandboxSourceUrl({ subdomain: "app-data", locale: "en-US" }),
-              `init-${index}`,
-            ),
+    const hosts = owners.map((owner) => controller.createHost(owner as unknown as WebContents));
+    let nextGuestId = 100;
+    const willAttach = (ownerIndex: number, sandboxId: string, instanceId: number) => {
+      const owner = owners[ownerIndex]! as unknown as WebContents;
+      const host = hosts[ownerIndex]!;
+      const guestId = nextGuestId++;
+      const initId = `init-${guestId}`;
+      const preferences: WebPreferences = {};
+      const src = appendMcpAppSandboxInitId(
+        buildMcpAppSandboxSourceUrl({ subdomain: "app-data", locale: "en-US" }),
+        initId,
+      );
+      const params = { partition: buildMcpAppSandboxPartition(sandboxId), instanceId, src };
+      host.handleWillAttach(
+        {
+          preventDefault: () => {
+            throw new Error("Valid sandbox rejected");
           },
-        );
-      attach();
-      attach();
-    }
-    return { controller, first, second, defaultSession, owners };
+        } as unknown as Electron.Event,
+        preferences,
+        params,
+      );
+      const events = new EventEmitter();
+      let closed = false;
+      const guest = Object.assign(events, {
+        id: guestId,
+        session: preferences.session,
+        hostWebContents: owner,
+        viewInstanceId: instanceId,
+        getURL: () => src,
+        isDestroyed: () => closed,
+        setWindowOpenHandler: () => undefined,
+        close: () => {
+          closed = true;
+          events.emit("destroyed");
+        },
+      }) as unknown as WebContents;
+      guests.push(guest);
+      onGuestCreated(guest);
+      return {
+        guest,
+        partition: params.partition,
+        attach: () => assert.isTrue(host.handleDidAttach(guest)),
+        release: () => controller.releaseGuest(owner, sandboxId, initId),
+        expire: expireLatestAttachment,
+      };
+    };
+    return { controller, first, second, defaultSession, owners, willAttach };
+  });
+
+  const appDataFixture = Effect.gen(function* () {
+    const fixture = yield* sandboxLifecycleFixture;
+    fixture.willAttach(0, "source-1111111111111111", 1).attach();
+    fixture.willAttach(1, "source-2222222222222222", 1).attach();
+    return fixture;
   });
 
   it.effect(
-    "clears every configured MCP session once, including closed views, and leaves the default session intact",
+    "keeps one Session for pending and attached views of the same app until the last view retires",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const h = yield* sandboxLifecycleFixture;
+          const sandboxId = "source-1111111111111111";
+          const first = h.willAttach(0, sandboxId, 1);
+          const second = h.willAttach(1, sandboxId, 1);
+          assert.strictEqual(first.guest.session, second.guest.session);
+          assert.strictEqual(first.partition, second.partition);
+          assert.notStrictEqual(first.partition, buildMcpAppSandboxPartition(sandboxId));
+          second.attach();
+          first.attach();
+          assert.isTrue(first.release());
+          assert.isTrue(first.guest.isDestroyed());
+          assert.isFalse(second.guest.isDestroyed());
+
+          const pending = h.willAttach(0, sandboxId, 2);
+          assert.strictEqual(pending.guest.session, second.guest.session);
+          second.guest.close();
+          assert.isFalse(pending.guest.isDestroyed());
+          assert.deepEqual(h.first.state.cleared, []);
+
+          let markCleanupStarted = () => {};
+          const cleanupStarted = new Promise<void>((resolve) => {
+            markCleanupStarted = resolve;
+          });
+          let finishCleanup = () => {};
+          const cleanup = new Promise<void>((resolve) => {
+            finishCleanup = resolve;
+          });
+          h.first.state.waitForClear = () => {
+            markCleanupStarted();
+            return cleanup;
+          };
+          pending.expire();
+          yield* Effect.promise(() => cleanupStarted);
+          const replacement = h.willAttach(0, sandboxId, 3);
+          try {
+            replacement.attach();
+            assert.notStrictEqual(replacement.guest.session, first.guest.session);
+          } finally {
+            finishCleanup();
+          }
+          yield* h.controller.clearAppData;
+          assert.isTrue(pending.guest.isDestroyed());
+          assert.isFalse(replacement.guest.isDestroyed());
+
+          const other = h.willAttach(1, "source-2222222222222222", 2);
+          other.attach();
+          assert.strictEqual(other.guest.session, first.guest.session);
+        }),
+      ),
+  );
+
+  it.effect(
+    "clears live MCP sessions and waits for closing guests without touching the default session",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -489,7 +602,7 @@ describe("mcp-app-sandbox-host", () => {
           assert.deepEqual(h.second.state.cleared, ["data", "code", "auth"]);
           assert.deepEqual(h.defaultSession.state.cleared, []);
           yield* h.controller.clearAppData;
-          assert.strictEqual(h.first.state.cleared.length, 6);
+          assert.strictEqual(h.first.state.cleared.length, 3);
           assert.strictEqual(h.second.state.cleared.length, 6);
         }),
       ),
@@ -517,7 +630,6 @@ describe("mcp-app-sandbox-host", () => {
         (yield* h.controller.clearAppData.pipe(Effect.flip)).reason,
         "unavailable",
       );
-      assert.deepEqual(h.first.state.cleared, []);
     }),
   );
 
