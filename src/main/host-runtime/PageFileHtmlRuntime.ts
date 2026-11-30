@@ -3,7 +3,7 @@ import { rendererSpaceParameter } from "../../shared/space-ipc-policy";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
-import { session, shell } from "electron";
+import { shell, webContents } from "electron";
 import { LibraryModule } from "../library-application/LibraryModule";
 import { makePageFileHtmlHost, type PageFileHtmlHost } from "../page-files/page-file-html-host";
 import { makePageFileHtmlResolver } from "../page-files/page-file-html-resolver";
@@ -21,7 +21,8 @@ export const liveForSpace = (spaceId: string | null) =>
       const hosts = yield* SpacePageFileHosts;
       const host = yield* makePageFileHtmlHost({
         resolver: makePageFileHtmlResolver(library),
-        fromPartition: (partition) => session.fromPartition(partition, { cache: false }),
+        pool: hosts.pool,
+        allContents: () => webContents.getAllWebContents(),
         openExternal: (url) => shell.openExternal(url),
       });
       if (spaceId) {

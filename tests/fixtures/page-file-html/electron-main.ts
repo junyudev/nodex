@@ -2,7 +2,9 @@ import path from "node:path";
 import * as Effect from "effect/Effect";
 import * as FiberSet from "effect/FiberSet";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
-import { app, BrowserWindow, session } from "electron";
+import { app, BrowserWindow, session, webContents } from "electron";
+import { makeGuestSessionPool } from "../../../src/main/guests/guest-session-pool";
+import { PAGE_FILE_HTML_PARTITION_PREFIX } from "../../../src/shared/page-file-html";
 import { makePageFileHtmlHost } from "../../../src/main/page-files/page-file-html-host";
 import { PageFileHtmlResolutionError, type ResolvedPageFileHtml } from "../../../src/main/page-files/page-file-html-resolver";
 import { WebContentsDestructionSubscriptions } from "../../../src/main/platform/electron/WebContentsDestructionSubscriptions";
@@ -36,7 +38,7 @@ const events: unknown[] = [];
 
 export interface PageFileHtmlFixture {
   admit(input?: Partial<PageFileHtmlAdmissionInput>): Promise<PageFileHtmlAdmissionResult>;
-  release(grant: string): boolean;
+  release(grant: string): Promise<boolean>;
   facts(): { reads: string[]; pending: number; interrupted: number; cancelledDownloads: number; opened: string[]; events: unknown[] };
   setAvailable(value: boolean): void;
   replaceStore(): void;
@@ -49,11 +51,12 @@ const program = Effect.scoped(Effect.gen(function* () {
   const run = yield* FiberSet.makeRuntimePromise();
   const window = new BrowserWindow({ width: 720, height: 520, show: true, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: true } });
   const host = yield* makePageFileHtmlHost({
-    fromPartition: (partition) => {
+    allContents: () => webContents.getAllWebContents(),
+    pool: makeGuestSessionPool(PAGE_FILE_HTML_PARTITION_PREFIX, (partition) => {
       const isolated = session.fromPartition(partition, { cache: false });
       isolated.on("will-download", (event) => { queueMicrotask(() => { if (event.defaultPrevented) cancelledDownloads++; }); });
       return isolated;
-    },
+    }),
     openExternal: async (url) => { opened.push(url); },
     resolver: {
       resolve: (input, resourcePath) => Effect.suspend(() => {

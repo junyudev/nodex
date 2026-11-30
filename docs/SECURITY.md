@@ -425,9 +425,10 @@ Profile and exact execution identity boundary.
 
 Main admits a preview only for a current File related to its Page and identified
 as HTML by recorded MIME or its logical path. Each admission has a random
-`nodex-page-file://<grant>/<logical-path>` origin, a fresh non-persistent Session,
-and one owning window/renderer generation. The application renderer receives only
-an ephemeral URL and partition claim. Main validates that claim at attachment;
+`nodex-page-file://<grant>/<logical-path>` origin and one owning window/renderer
+generation. Main leases an exclusive in-memory Session from the Page File preview
+pool. The renderer receives an ephemeral URL and a logical partition claim.
+Main validates that claim at attachment and selects the physical partition.
 DOM attributes never grant authority. Reports have no preload, Node, application
 bridge, native tools, nested webviews, permissions, popups or downloads.
 
@@ -457,8 +458,11 @@ backslashes, empty/dot segments and portable-path limit violations before Core
 resolution. HTML is limited to 5,000,000 bytes; each other resource to 64 MiB;
 each admission to 256 MiB, 2,000 requests and eight concurrent reads. Responses
 are never cached. Release, owner navigation or renderer loss, Store replacement
-and application shutdown revoke admission and interrupt pending reads. Closing a
-preview discards its origin storage; a later preview always gets a fresh Session.
+and application shutdown revoke admission and interrupt pending reads. Retired
+Sessions deny requests. Main reuses a physical Session only after every native
+guest in it is destroyed, its protocol is unhandled, all site data is cleared,
+and connections are closed. A failed cleanup permanently excludes that Session
+from reuse. Each lease installs its own origin-bound handlers and offline policy.
 JavaScript can still consume CPU/memory or display deceptive report content.
 
 ## GitHub Source credentials

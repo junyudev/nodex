@@ -1,21 +1,9 @@
-import type { Session } from "electron";
 import {
   MCP_APP_SANDBOX_PARTITION_PREFIX,
   parseMcpAppSandboxPartition,
   parseMcpAppSandboxSourceUrl,
   type ParsedMcpAppSandboxSource,
 } from "../../shared/mcp-app/mcp-app-sandbox-contract";
-
-export interface McpAppPendingAttachment {
-  initId: string;
-  origin: string;
-  partition: string;
-  sandboxId: string;
-  session: Session;
-  skybridgeCacheState?: "cold" | "warming" | "warm";
-  source: ParsedMcpAppSandboxSource;
-  sourceUrl: string;
-}
 
 export type McpAppAttachmentDecision =
   | {

@@ -195,7 +195,7 @@ describe("PageFileHtmlIpc", () => {
             calls.push([owner.id, input]);
             return { status: "refused", message: "File unavailable" } as const;
           }),
-        release: (owner, grant) => {
+        release: async (owner, grant) => {
           calls.push([owner.id, grant]);
           return true;
         },

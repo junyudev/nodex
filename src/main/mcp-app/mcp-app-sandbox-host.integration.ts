@@ -209,16 +209,26 @@ describe("MCP App sandbox host Electron boundary", () => {
         )
         .toBe(true);
 
+      await application.evaluate(
+        ({ webContents }, id) =>
+          webContents.fromId(id!)!.executeJavaScript("localStorage.setItem('fixture', 'shared')"),
+        state.guestId,
+      );
       await page.evaluate(() => (window as unknown as { attachAgain(): void }).attachAgain());
-      await expect
-        .poll(async () =>
-          application?.evaluate(
-            ({ webContents }) =>
-              webContents.getAllWebContents().filter((contents) => contents.getType() === "webview")
-                .length,
-          ),
-        )
-        .toBe(2);
+      const readSiblingStorage = () =>
+        application!.evaluate(async ({ webContents }, firstId) => {
+          const sibling = webContents
+            .getAllWebContents()
+            .find(
+              (contents) =>
+                contents.id !== firstId &&
+                contents.getType() === "webview" &&
+                contents.getURL().startsWith("nodex-mcp-sandbox:"),
+            );
+          if (!sibling) return null;
+          return sibling.executeJavaScript("localStorage.getItem('fixture')");
+        }, state.guestId);
+      await expect.poll(readSiblingStorage).toBe("shared");
       await page.evaluate(() =>
         (window as unknown as { removeFixtureFrame(): void }).removeFixtureFrame(),
       );
@@ -230,6 +240,7 @@ describe("MCP App sandbox host Electron boundary", () => {
           ),
         )
         .toBe(true);
+      expect(await readSiblingStorage()).toBe("shared");
     } finally {
       if (application) await stopApplication(application);
     }

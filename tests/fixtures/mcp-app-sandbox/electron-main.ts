@@ -4,7 +4,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
-import { app, BrowserWindow, protocol, session } from "electron";
+import { app, BrowserWindow, protocol, type Session } from "electron";
 import {
   McpAppSandboxRuntime,
   live as mcpAppSandboxRuntimeLive,
@@ -195,6 +195,7 @@ const program = Effect.scoped(
   const sandbox = Context.get(sandboxContext, McpAppSandboxRuntime);
   const host = sandbox.createHost(ownerWindow.webContents);
 
+  let expectedSession: Session | undefined;
   ownerWindow.webContents.on("will-attach-webview", (event, preferences, params) => {
     try {
       if (!host.handlesPartition(params.partition)) {
@@ -202,6 +203,7 @@ const program = Effect.scoped(
         return;
       }
       host.handleWillAttach(event, preferences, params);
+      expectedSession = preferences.session;
     } catch (error) {
       event.preventDefault();
       void ownerWindow.webContents.executeJavaScript(
@@ -212,7 +214,7 @@ const program = Effect.scoped(
   });
   ownerWindow.webContents.on("did-attach-webview", (_event, guest) => {
     const didAttachUrl = guest.getURL();
-    const didAttachSessionMatched = guest.session === session.fromPartition(FIXTURE_PARTITION);
+    const didAttachSessionMatched = guest.session === expectedSession;
     const didAttachAccepted = host.handleDidAttach(guest);
     void ownerWindow.webContents.executeJavaScript(
       `window.reportFixtureAttachment(${JSON.stringify({

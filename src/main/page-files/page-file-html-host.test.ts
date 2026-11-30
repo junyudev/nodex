@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import { it, assert } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import type { Session, WebContents } from "electron";
+import { makeGuestSessionPool } from "../guests/guest-session-pool";
 import { makePageFileHtmlHost } from "./page-file-html-host";
 import {
   PageFileHtmlResolutionError,
@@ -62,11 +63,16 @@ describe("page-file-html-host", () => {
         const host = yield* makePageFileHtmlHost({
           resolver,
           openExternal: async () => {},
-          fromPartition: (partition) => {
+          allContents: () => [],
+          pool: makeGuestSessionPool("test:", (partition) => {
             const native = Object.assign(new EventEmitter(), {
               setPermissionCheckHandler: () => {},
               setPermissionRequestHandler: () => {},
               clearData: async () => {},
+              clearCodeCaches: async () => {},
+              clearAuthCache: async () => {},
+              clearHostResolverCache: async () => {},
+              closeAllConnections: async () => {},
               setProxy: async () => {},
               resolveProxy: async () => "PROXY 127.0.0.1:0",
               webRequest: { onBeforeRequest: () => {}, onBeforeSendHeaders: () => {} },
@@ -74,16 +80,17 @@ describe("page-file-html-host", () => {
                 handle: (_scheme: string, handler: Handler) => {
                   handlers.set(partition, handler);
                 },
-                unhandle: () => {},
+                isProtocolHandled: () => handlers.has(partition),
+                unhandle: () => handlers.delete(partition),
               },
             });
             return native as unknown as Session;
-          },
+          }),
         });
         const result = yield* host.admit(owner, input);
         if (result.status !== "admitted") throw new Error(result.message);
         const claim = result.admission;
-        const handler = handlers.get(claim.partition)!;
+        const handler = [...handlers.values()][0]!;
         const request = (path = "report.html", method = "GET") =>
           Promise.resolve(handler(new Request(new URL(path, claim.url), { method })));
         return { host, owner, stranger, claim, request };
@@ -111,13 +118,11 @@ describe("page-file-html-host", () => {
           .handleWillAttach(event, {}, { partition: claim.partition, src: claim.url });
         assert.deepEqual(rejected, [true]);
         assert.equal((yield* Effect.promise(() => request())).status, 200);
-        owner.emit(
-          "did-start-navigation",
-          {},
-          "https://renderer.invalid/another-space",
-          false,
-          true,
-        );
+        owner.emit("did-start-navigation", {
+          url: "https://renderer.invalid/another-space",
+          isSameDocument: false,
+          isMainFrame: true,
+        });
         assert.equal((yield* Effect.promise(() => request())).status, 410);
       }).pipe(Effect.scoped, Effect.provide(WebContentsDestructionSubscriptions.live)),
     );
@@ -189,8 +194,8 @@ describe("page-file-html-host", () => {
             expect.poll(() => pending).toBe(PAGE_FILE_HTML_LIMITS.concurrency),
           );
           assert.equal((yield* Effect.promise(() => request())).status, 429);
-          assert.isFalse(host.release(stranger, claim.grant));
-          assert.isTrue(host.release(owner, claim.grant));
+          assert.isFalse(yield* Effect.promise(() => host.release(stranger, claim.grant)));
+          assert.isTrue(yield* Effect.promise(() => host.release(owner, claim.grant)));
           const responses = yield* Effect.promise(() => Promise.all(requests));
           assert.deepEqual(
             responses.map((response) => response.status),

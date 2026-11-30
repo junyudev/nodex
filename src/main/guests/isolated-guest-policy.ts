@@ -35,15 +35,16 @@ export function forceIsolatedGuestPreferences(
   });
 }
 
-export function denyGuestPermissionsAndDownloads(session: Session) {
+const denyGuestDownload = (event: Electron.Event, item: Electron.DownloadItem): void => {
+  event.preventDefault();
+  item.cancel();
+};
+
+export function denyGuestPermissionsAndDownloads(session: Session): void {
   session.setPermissionCheckHandler(() => false);
   session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-  const onDownload = (event: Electron.Event, item: Electron.DownloadItem): void => {
-    event.preventDefault();
-    item.cancel();
-  };
-  session.on("will-download", onDownload);
-  return onDownload;
+  session.removeListener("will-download", denyGuestDownload);
+  session.on("will-download", denyGuestDownload);
 }
 
 export function isSameGuestDocument(expected: string, candidate: string): boolean {

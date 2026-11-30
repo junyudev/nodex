@@ -245,21 +245,19 @@ test(
           `fetch(${JSON.stringify(other.admission.url)}).then(r=>r.ok).catch(()=>false)`,
         ),
       ).toBe(false);
-      await application.evaluate(
-        (_electron, grant) => globalThis.pageFileFixture.release(grant),
-        claim.grant,
+      const expired = await application.evaluate(
+        async ({ webContents }, { id, claim }) => {
+          const retiredSession = webContents.fromId(id)!.session;
+          await globalThis.pageFileFixture.release(claim.grant);
+          return retiredSession
+            .fetch(claim.url)
+            .then(async (r) => ({ ok: r.ok, bytes: (await r.arrayBuffer()).byteLength }))
+            .catch(() => ({ ok: false, bytes: 0 }));
+        },
+        { id, claim },
       );
       expect(await application.evaluate(({ webContents }, id) => !webContents.fromId(id), id)).toBe(
         true,
-      );
-      const expired = await application.evaluate(
-        async ({ session }, { partition, url }) =>
-          session
-            .fromPartition(partition)
-            .fetch(url)
-            .then(async (r) => ({ ok: r.ok, bytes: (await r.arrayBuffer()).byteLength }))
-            .catch(() => ({ ok: false, bytes: 0 })),
-        claim,
       );
       expect(expired).toEqual({ ok: false, bytes: 0 });
     }),
@@ -402,14 +400,35 @@ test(
       await expect
         .poll(() => application.evaluate(() => globalThis.pageFileFixture.facts().opened))
         .toEqual(["https://example.com/report"]);
+      const cookieOrigin = "https://preview-isolation.invalid";
       await application.evaluate(
-        (_electron, grant) => globalThis.pageFileFixture.release(grant),
-        claim.grant,
+        async ({ webContents }, { id, grant, cookieOrigin }) => {
+          const session = webContents.fromId(id)!.session;
+          await session.cookies.set({ url: cookieOrigin, name: "previous", value: "secret" });
+          Object.assign(globalThis.pageFileFixture, { previousSession: session });
+          return globalThis.pageFileFixture.release(grant);
+        },
+        { id, grant: claim.grant, cookieOrigin },
       );
       const next = await application.evaluate(() => globalThis.pageFileFixture.admit());
       if (next.status !== "admitted") throw new Error(next.message);
       expect(next.admission.partition).not.toBe(claim.partition);
       const nextId = await attach(page, next.admission);
+      expect(
+        await application.evaluate(
+          async ({ webContents }, { nextId, cookieOrigin }) => {
+            const { previousSession } = globalThis.pageFileFixture as PageFileHtmlFixture & {
+              previousSession: Electron.Session;
+            };
+            const session = webContents.fromId(nextId)!.session;
+            return {
+              reused: session === previousSession,
+              cookies: await session.cookies.get({ url: cookieOrigin }),
+            };
+          },
+          { nextId, cookieOrigin },
+        ),
+      ).toEqual({ reused: true, cookies: [] });
       expect(
         await application.evaluate(
           async ({ webContents }, id) =>

@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FiberSet from "effect/FiberSet";
-import type { Session, WebContents, WebPreferences } from "electron";
+import type { WebContents, WebPreferences } from "electron";
 import {
   PAGE_FILE_HTML_PARTITION_PREFIX,
   PAGE_FILE_HTML_SCHEME,
@@ -18,6 +18,11 @@ import {
   lockGuestNavigation,
   trackGuestUserGesture,
 } from "../guests/isolated-guest-policy";
+import {
+  retireGuestSession,
+  type GuestSessionLease,
+  type GuestSessionPool,
+} from "../guests/guest-session-pool";
 import { WebContentsDestructionSubscriptions } from "../platform/electron/WebContentsDestructionSubscriptions";
 import {
   encodePageFileHtmlPath,
@@ -34,6 +39,7 @@ import { configurePageFileHtmlNetwork } from "./page-file-html-network";
 
 interface GuestParams {
   partition?: string;
+  instanceId?: number | string;
   src?: string;
   nodeintegration?: string;
   preload?: string;
@@ -54,7 +60,7 @@ export interface PageFileHtmlHost {
     owner: WebContents,
     input: PageFileHtmlAdmissionInput,
   ) => Effect.Effect<PageFileHtmlAdmissionResult>;
-  readonly release: (owner: WebContents, grant: string) => boolean;
+  readonly release: (owner: WebContents, grant: string) => Promise<boolean>;
 }
 interface Owner {
   readonly contents: WebContents;
@@ -68,9 +74,9 @@ interface Admission {
   readonly origin: string;
   readonly owner: Owner;
   readonly generation: number;
-  readonly session: Session;
+  readonly lease: GuestSessionLease;
   readonly retired: Deferred.Deferred<void>;
-  claimed: boolean;
+  attachment?: { readonly instanceId: number | string | undefined };
   guest?: WebContents;
   releaseGuest?: () => void;
   requests: number;
@@ -82,14 +88,14 @@ interface Admission {
 /** Electron callback adapter. Main Scope owns requests; retirement interrupts Core work. */
 export const makePageFileHtmlHost = (options: {
   readonly resolver: PageFileHtmlResolver;
-  readonly fromPartition: (partition: string) => Session;
+  readonly pool: GuestSessionPool;
+  readonly allContents: () => readonly WebContents[];
   readonly openExternal: (url: string) => Promise<void>;
 }) =>
   Effect.gen(function* () {
     const destruction = yield* WebContentsDestructionSubscriptions;
     const run = yield* FiberSet.makeRuntimePromise();
     const admissions = new Map<string, Admission>();
-    const sessions = new WeakSet<Session>();
     const owners = new Map<WebContents, Owner>();
     let closed = false;
     const isLive = (entry: Admission): boolean =>
@@ -98,24 +104,26 @@ export const makePageFileHtmlHost = (options: {
       !entry.owner.contents.isDestroyed() &&
       entry.owner.generation === entry.generation;
 
-    const revoke = (entry: Admission): void => {
-      if (!admissions.delete(entry.claim.grant)) return;
+    const revoke = (entry: Admission): Promise<boolean> => {
+      if (!admissions.delete(entry.claim.grant)) return Promise.resolve(false);
       Deferred.doneUnsafe(entry.retired, Effect.void);
+      // The native guest can exist before did-attach-webview reports it.
+      const retirement = retireGuestSession(
+        entry.lease,
+        PAGE_FILE_HTML_SCHEME,
+        options.allContents,
+        destruction.subscribe,
+      );
       entry.releaseGuest?.();
-      if (entry.guest && !entry.guest.isDestroyed()) entry.guest.close();
-      // Keep the denying request/permission policy installed on the retired Session.
-      entry.session.webRequest.onBeforeRequest((_details, callback) => callback({ cancel: true }));
-      entry.session.webRequest.onBeforeSendHeaders(null);
-      entry.session.protocol.unhandle(PAGE_FILE_HTML_SCHEME);
-      void run(Effect.promise(() => entry.session.clearData()).pipe(Effect.ignore)).catch(() => {});
+      return retirement.then(() => true);
     };
     const revokeOwner = (owner: Owner): void => {
       owner.generation++;
-      for (const entry of admissions.values()) if (entry.owner === owner) revoke(entry);
+      for (const entry of admissions.values()) if (entry.owner === owner) void revoke(entry);
     };
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
-        for (const entry of admissions.values()) revoke(entry);
+        for (const entry of admissions.values()) void revoke(entry);
         closed = true;
         for (const owner of owners.values()) owner.release();
         owners.clear();
@@ -209,12 +217,9 @@ export const makePageFileHtmlHost = (options: {
       let owner = owners.get(contents);
       if (!owner) {
         const onNavigation = (
-          _event: Electron.Event,
-          _url: string,
-          inPlace: boolean,
-          main: boolean,
+          details: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
         ): void => {
-          if (main && !inPlace) revokeOwner(created);
+          if (details.isMainFrame && !details.isSameDocument) revokeOwner(created);
         };
         const onGone = (): void => revokeOwner(created);
         const created: Owner = {
@@ -247,24 +252,28 @@ export const makePageFileHtmlHost = (options: {
             !entry ||
             !isLive(entry) ||
             entry.owner !== boundOwner ||
-            entry.claimed ||
+            entry.attachment ||
             params.partition !== entry.claim.partition ||
             params.src !== entry.claim.url
           ) {
             event.preventDefault();
             return;
           }
-          entry.claimed = true;
-          forceIsolatedGuestPreferences(preferences, params, entry.session);
-          preferences.partition = entry.claim.partition;
+          entry.attachment = { instanceId: params.instanceId };
+          forceIsolatedGuestPreferences(preferences, params, entry.lease.session);
+          preferences.partition = entry.lease.partition;
+          params.partition = entry.lease.partition;
         },
         handleDidAttach: (guest) => {
-          if (!sessions.has(guest.session)) return false;
+          if (!options.pool.owns(guest.session)) return false;
+          const instanceId = (guest as WebContents & { viewInstanceId?: number | string })
+            .viewInstanceId;
           const entry = [...admissions.values()].find(
             (value) =>
-              value.session === guest.session &&
+              value.lease.session === guest.session &&
               value.owner === boundOwner &&
-              value.claimed &&
+              value.attachment &&
+              value.attachment.instanceId === instanceId &&
               !value.guest &&
               isLive(value),
           );
@@ -301,12 +310,16 @@ export const makePageFileHtmlHost = (options: {
               }
             },
           });
-          const releaseDestruction = destruction.subscribe(guest, () => revoke(entry));
+          const releaseDestruction = destruction.subscribe(guest, () => {
+            void revoke(entry);
+          });
           entry.releaseGuest = () => {
             gesture.release();
             releaseDestruction();
           };
-          guest.on("render-process-gone", () => revoke(entry));
+          guest.on("render-process-gone", () => {
+            void revoke(entry);
+          });
           return true;
         },
       };
@@ -341,51 +354,70 @@ export const makePageFileHtmlHost = (options: {
           url: `${origin}/${encodePageFileHtmlPath(document.path)}`,
           partition: `${PAGE_FILE_HTML_PARTITION_PREFIX}${grant}`,
         };
-        const session = options.fromPartition(claim.partition);
-        yield* configurePageFileHtmlNetwork(session);
-        if (closed || contents.isDestroyed() || owner.generation !== generation)
-          return { status: "refused", message: "Page File preview is unavailable" } as const;
-        const entry: Admission = {
-          claim,
-          input,
-          document,
-          origin,
-          owner,
-          generation,
-          session,
-          retired: Deferred.makeUnsafe<void>(),
-          claimed: false,
-          requests: 0,
-          bytes: 0,
-          reservedBytes: 0,
-          inFlight: 0,
-        };
-        admissions.set(grant, entry);
-        sessions.add(session);
-        denyGuestPermissionsAndDownloads(session);
-        session.webRequest.onBeforeRequest((details, callback) =>
-          callback({
-            cancel: !isLive(entry) || !isAllowedPageFileHtmlRequest(details.url, origin),
-          }),
-        );
-        session.webRequest.onBeforeSendHeaders((details, callback) =>
-          callback({
-            requestHeaders: Object.fromEntries(
-              Object.entries(details.requestHeaders).filter(
-                ([key]) =>
-                  !["cookie", "authorization", "proxy-authorization", "referer"].includes(
-                    key.toLowerCase(),
-                  ),
+        const lease = options.pool.acquire();
+        const { session } = lease;
+        let published: Admission | undefined;
+        return yield* Effect.gen(function* () {
+          yield* configurePageFileHtmlNetwork(session);
+          if (closed || contents.isDestroyed() || owner.generation !== generation)
+            return { status: "refused", message: "Page File preview is unavailable" } as const;
+          const entry: Admission = {
+            claim,
+            input,
+            document,
+            origin,
+            owner,
+            generation,
+            lease,
+            retired: Deferred.makeUnsafe<void>(),
+            requests: 0,
+            bytes: 0,
+            reservedBytes: 0,
+            inFlight: 0,
+          };
+          denyGuestPermissionsAndDownloads(session);
+          session.webRequest.onBeforeSendHeaders((details, callback) =>
+            callback({
+              requestHeaders: Object.fromEntries(
+                Object.entries(details.requestHeaders).filter(
+                  ([key]) =>
+                    !["cookie", "authorization", "proxy-authorization", "referer"].includes(
+                      key.toLowerCase(),
+                    ),
+                ),
               ),
-            ),
-          }),
+            }),
+          );
+          session.protocol.handle(PAGE_FILE_HTML_SCHEME, (request) =>
+            run(
+              serve(entry, request).pipe(Effect.provideService(CoreRequestClass, "interactive")),
+            ).catch(() => pageFileHtmlResponse(410)),
+          );
+          session.webRequest.onBeforeRequest((details, callback) =>
+            callback({
+              cancel: !isLive(entry) || !isAllowedPageFileHtmlRequest(details.url, origin),
+            }),
+          );
+          admissions.set(grant, entry);
+          published = entry;
+          return { status: "admitted", admission: claim } as const;
+        }).pipe(
+          // Electron's proxy operations cannot be cancelled once they are issued.
+          Effect.uninterruptible,
+          Effect.onExit((exit) =>
+            Effect.sync(() => {
+              if (published && exit._tag === "Success") return;
+              if (published) void revoke(published);
+              else
+                void retireGuestSession(
+                  lease,
+                  PAGE_FILE_HTML_SCHEME,
+                  options.allContents,
+                  destruction.subscribe,
+                );
+            }),
+          ),
         );
-        session.protocol.handle(PAGE_FILE_HTML_SCHEME, (request) =>
-          run(
-            serve(entry, request).pipe(Effect.provideService(CoreRequestClass, "interactive")),
-          ).catch(() => pageFileHtmlResponse(410)),
-        );
-        return { status: "admitted", admission: claim } as const;
       }).pipe(
         Effect.catch((error) =>
           Effect.logWarning("Page File preview admission failed").pipe(
@@ -399,9 +431,8 @@ export const makePageFileHtmlHost = (options: {
       admit,
       release: (contents, grant) => {
         const entry = admissions.get(grant);
-        if (!entry || entry.owner.contents !== contents) return false;
-        revoke(entry);
-        return true;
+        if (!entry || entry.owner.contents !== contents) return Promise.resolve(false);
+        return revoke(entry);
       },
     } satisfies PageFileHtmlHost;
   });

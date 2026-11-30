@@ -417,16 +417,25 @@ MCP app data clearing is a local, Profile-wide sandbox capability. The renderer 
 sandbox IPC owner keeps this operation available without a native agent connection or
 ChatGPT authentication. Remote hosts report unavailable.
 
-"All" means every unique Electron MCP sandbox session configured by the host when the clear
-operation starts, including sessions retained after their views/windows close. MCP app
-partitions use `nodex-mcp-app-sandbox:<id>` without `persist:`; they are in-memory and leave
-no persistent MCP app partition directory to discover after restart. Each session clears
-all origins and data types through Electron `clearData()`, including cookies, storage,
-HTTP/cache storage, shader caches and service workers; compiled code caches and HTTP auth
-caches are cleared as well. The ordinary desktop/browser session is outside this registry.
-Open apps may recreate data afterwards, and sessions first created after the snapshot start
-with their own empty state. Clear requests serialize and attempt every session/cache even
-after a failure. Partial failure returns a typed failure instead of reporting success.
+Views of the same MCP App sandbox share one in-memory Session, including
+cookies, web storage, and communication between views of the same origin. The
+sandbox keeps its state across a view remount as long as another view is alive.
+Pending attachments hold the same Session until they attach, are cancelled, or
+expire. When the last view or pending attachment retires, Main denies requests
+from that Session, destroys its native guests, unhandles its protocol, closes
+connections, and clears its data before returning it to the pool. The next
+view for that sandbox starts with empty storage, including if it opens while
+the old Session is still being cleaned. A cleanup failure permanently excludes
+the Session from reuse. Each new lease installs the full sandbox policy.
+
+Clearing MCP App data covers leases present when the operation starts, waits for
+sessions already being retired, and retries data clearing on quarantined sessions.
+Idle sessions have already been cleared. Electron clears cookies, storage,
+HTTP and cache storage, shader caches, service workers, compiled code caches, and
+HTTP auth and DNS caches. The ordinary desktop and Browser sessions are outside
+this pool. Open apps may recreate data afterwards. Clear requests serialize and
+attempt every relevant session and cache even after a failure. Partial failure
+returns a typed failure instead of reporting success.
 
 Hook event summaries include the native before-model-request and after-model-response events.
 Plugin hook inventory filters native hook metadata by the exact owning plugin ID and counts

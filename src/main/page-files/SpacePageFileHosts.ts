@@ -1,3 +1,6 @@
+import { session } from "electron";
+import { PAGE_FILE_HTML_PARTITION_PREFIX } from "../../shared/page-file-html";
+import { makeGuestSessionPool, type GuestSessionPool } from "../guests/guest-session-pool";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -8,6 +11,7 @@ import type { PageFileHtmlHost } from "./page-file-html-host";
 export class SpacePageFileHosts extends Context.Service<
   SpacePageFileHosts,
   {
+    readonly pool: GuestSessionPool;
     readonly get: (spaceId: string) => PageFileHtmlHost | undefined;
     readonly register: (
       spaceId: string,
@@ -21,6 +25,9 @@ export const live = Layer.effect(
   Effect.sync(() => {
     const hosts = new Map<string, PageFileHtmlHost>();
     return SpacePageFileHosts.of({
+      pool: makeGuestSessionPool(PAGE_FILE_HTML_PARTITION_PREFIX, (partition) =>
+        session.fromPartition(partition, { cache: false }),
+      ),
       get: (spaceId) => hosts.get(spaceId),
       register: (spaceId, host) =>
         Effect.acquireRelease(
