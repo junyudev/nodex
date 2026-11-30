@@ -23,7 +23,6 @@ import {
 import { supportsConversationProviderControl } from "../conversation-provider-controls";
 import { isLocalConversationWriterConflict } from "../conversation-attachment-state";
 import { CHAT_RECONNECTING_NOTICE_DELAY_MS, chatConnectionSendGate } from "../composer-send-gate";
-import { ConversationAgentLabelContext } from "../conversation-agent-label";
 import { resolveWorkspaceSearchContext } from "@/lib/workspace-search-context";
 import { DEFAULT_CODEX_HOST_ID } from "../../../../shared/codex-host";
 import {
@@ -607,24 +606,22 @@ function ConnectedThreadStageBody({
 
   return (
     <ConversationImageInputContext value={imageInput}>
-      <ConversationAgentLabelContext value={input.provider?.label ?? null}>
-        <LocalConversationThreadBody
-          model={model}
-          actions={actionsWithAttachmentRetry}
-          isWorktreeThread={isWorktreeThread}
-          onForkFromTurnIntoWorktree={onForkFromTurnIntoWorktree}
-          contentShiftX={contentShiftX}
-          footer={footer}
-          resolveHistoryImage={input.provider?.resolveHistoryImage}
-          resolveRuntimeAttachment={input.provider?.resolveRuntimeAttachment}
-          nativeToolOutputThreadId={input.provider?.nativeToolOutputThreadId}
-          initialUiState={initialUiState}
-          transcriptVisible={transcriptVisible}
-          planSidePanelState={input.planSidePanelState ?? null}
-          turnDiffHoverPreviewDisabled={turnDiffHoverPreviewDisabled}
-          presentation={presentation}
-        />
-      </ConversationAgentLabelContext>
+      <LocalConversationThreadBody
+        model={model}
+        actions={actionsWithAttachmentRetry}
+        isWorktreeThread={isWorktreeThread}
+        onForkFromTurnIntoWorktree={onForkFromTurnIntoWorktree}
+        contentShiftX={contentShiftX}
+        footer={footer}
+        resolveHistoryImage={input.provider?.resolveHistoryImage}
+        resolveRuntimeAttachment={input.provider?.resolveRuntimeAttachment}
+        nativeToolOutputThreadId={input.provider?.nativeToolOutputThreadId}
+        initialUiState={initialUiState}
+        transcriptVisible={transcriptVisible}
+        planSidePanelState={input.planSidePanelState ?? null}
+        turnDiffHoverPreviewDisabled={turnDiffHoverPreviewDisabled}
+        presentation={presentation}
+      />
     </ConversationImageInputContext>
   );
 }

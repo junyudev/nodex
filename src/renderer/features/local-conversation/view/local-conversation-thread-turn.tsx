@@ -1,9 +1,7 @@
 import { useIntl } from "@/lib/i18n";
-import { useElapsedSince } from "@/lib/use-elapsed";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Fragment,
-  use,
   useLayoutEffect,
   useRef,
   useState,
@@ -43,7 +41,6 @@ import {
 } from "../projection/agent-body-collapse-presentation";
 import { CodexFirstResponseVisibilityMarker } from "../codex-turn-first-response-view";
 import { CodexTranscriptReasoningSummary } from "../normalized-transcript-hooks";
-import { ConversationAgentLabelContext } from "../conversation-agent-label";
 
 const EMPTY_THREAD_LIVE_ACTIVITY: ThreadTurnModel["liveActivity"] = {
   global: {
@@ -255,43 +252,8 @@ interface ThreadThinkingLine {
   message: string | null;
 }
 
-/**
- * How long a sent message may wait for its Agent before the turn says the Agent is starting. A
- * warm Agent takes the message well within it, so the line only changes when the wait is real.
- */
-const AGENT_STARTING_LINE_DELAY_MS = 1_500;
-
-/** When the turn's message was sent, while its Agent has not taken it yet. */
-function resolvePendingDeliverySince(turn: ThreadTurnModel): number | null {
-  const message = turn.turn?.items.find(
-    (item) => item.kind === "userMessage" || item.semanticKind === "userMessage",
-  );
-  return message?.deliveryStatus === "pending" ? (message.createdAt ?? null) : null;
-}
-
-/** What the thinking line says instead while the message waits for its Agent to start. */
-function useAgentStartingLine(turn: ThreadTurnModel): string | null {
-  const intl = useIntl();
-  const agent = use(ConversationAgentLabelContext);
-  const waiting = useElapsedSince(resolvePendingDeliverySince(turn), AGENT_STARTING_LINE_DELAY_MS);
-  if (!waiting) return null;
-  return agent
-    ? intl.formatMessage(
-        { id: "conversation.threadTurn.startingAgent", defaultMessage: "Starting {agent}…" },
-        { agent },
-      )
-    : intl.formatMessage({
-        id: "conversation.threadTurn.startingTheAgent",
-        defaultMessage: "Starting the Agent…",
-      });
-}
-
-function resolveThreadThinkingLine(
-  turn: ThreadTurnModel,
-  startingLine: string | null,
-): ThreadThinkingLine | null {
+function resolveThreadThinkingLine(turn: ThreadTurnModel): ThreadThinkingLine | null {
   if (turn.liveActivity.fallback.owner !== "standalone") return null;
-  if (startingLine !== null) return { reasoning: null, message: startingLine };
   const reasoning = turn.turn?.items.findLast(
     (item) => item.kind === "reasoning" || item.semanticKind === "reasoning",
   );
@@ -325,7 +287,7 @@ function isSameThinkingLine(a: ThreadThinkingLine | null, b: ThreadThinkingLine 
  * label of that tool's group header, so the header grows out of the line instead of cutting in.
  */
 function useThinkingLineHandoff(turn: ThreadTurnModel, latestGroupKey: string | null) {
-  const line = resolveThreadThinkingLine(turn, useAgentStartingLine(turn));
+  const line = resolveThreadThinkingLine(turn);
   const [shownLine, setShownLine] = useState(line);
   const [handoff, setHandoff] = useState<{ groupKey: string; line: ThreadThinkingLine } | null>(
     null,

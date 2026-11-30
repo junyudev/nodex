@@ -20,9 +20,8 @@ const composerSelector = '[data-codex-composer="true"][contenteditable="true"]';
 const bubbleSelector = '[data-user-message-bubble="true"]';
 const outgoingSelector = "[data-outgoing-follow-up-row]";
 const queuedSelector = "[data-queued-follow-up-row]";
-const startingLine = "Starting Claude Code…";
 const immediateSendBudgetMs = 500;
-const agentStartingThresholdMs = 1_500;
+const warmReplyBudgetMs = 1_500;
 
 const promptFor = (message: string) => `Verify handoff ${message}`;
 const replyFor = (message: string) => `Native handoff verified: ${message}`;
@@ -44,7 +43,7 @@ const observeSend = (page: Page, scene: string, message: string) =>
         composerClearedMs: null as number | null,
         bubbleVisibleMs: null as number | null,
         thinkingVisibleMs: null as number | null,
-        startingVisibleMs: null as number | null,
+        thinkingEndedMs: null as number | null,
         sendingVisibleMs: null as number | null,
         replyStartedMs: null as number | null,
         outgoingVisibleMs: null as number | null,
@@ -89,9 +88,12 @@ const observeSend = (page: Page, scene: string, message: string) =>
           const queued = findVisible(document, input.queuedSelector, input.prompt);
           if (composer?.textContent?.trim() === "") timings.composerClearedMs ??= elapsed;
           if (bubble) timings.bubbleVisibleMs ??= elapsed;
+          if (turn && hasLine(turn, "Thinking")) {
+            timings.thinkingVisibleMs ??= elapsed;
+          } else if (timings.thinkingVisibleMs !== null) {
+            timings.thinkingEndedMs ??= elapsed;
+          }
           if (turn) {
-            if (hasLine(turn, "Thinking")) timings.thinkingVisibleMs ??= elapsed;
-            if (hasLine(turn, input.startingLine)) timings.startingVisibleMs ??= elapsed;
             if (hasLine(turn, /^Sending(?:…|\.\.\.)?$/u)) timings.sendingVisibleMs ??= elapsed;
             if ((turn as HTMLElement).innerText.split("\n").includes(input.reply))
               timings.replyStartedMs ??= elapsed;
@@ -121,7 +123,6 @@ const observeSend = (page: Page, scene: string, message: string) =>
       bubbleSelector,
       outgoingSelector,
       queuedSelector,
-      startingLine,
     },
   );
 
@@ -142,7 +143,7 @@ test("sends Claude Code messages immediately, prewarms on typing and hands follo
   mkdirSync(evidenceDirectory, { recursive: true });
   const startupDelayMs = Number(process.env.NODEX_E2E_CLAUDE_START_DELAY_MS ?? 3_000);
   expect(Number.isSafeInteger(startupDelayMs)).toBe(true);
-  expect(startupDelayMs).toBeGreaterThan(agentStartingThresholdMs + immediateSendBudgetMs);
+  expect(startupDelayMs).toBeGreaterThan(warmReplyBudgetMs + immediateSendBudgetMs);
   const harness = await ElectronScenarioHarness.create({
     label: "instant-send",
     environment: {
@@ -272,7 +273,7 @@ test("sends Claude Code messages immediately, prewarms on typing and hands follo
     const nativeSession = persistentLaunches().at(-1)?.sessionId;
     expect(nativeSession).toBeTruthy();
 
-    await test.step("cold send displays a thinking turn before Claude starts", async () => {
+    await test.step("cold send shows Thinking throughout Claude startup", async () => {
       const launchCount = persistentLaunches().length;
       page = await harness.restart();
       await openChat(target.threadId);
@@ -283,19 +284,18 @@ test("sends Claude Code messages immediately, prewarms on typing and hands follo
       expect(persistentLaunches()).toHaveLength(launchCount);
       const monitor = await observeSend(page, scene, "cold send");
       try {
+        const startupMayBegin = performance.now();
         await composer().fill(promptFor("cold send"));
         await composer().press("Enter");
+        // Typing can already start prewarming, so allow for that head start.
+        const remainingStartupMs = startupDelayMs - (performance.now() - startupMayBegin);
         await expect(composer()).toHaveText("");
         await expect(chat().locator(bubbleSelector).last()).toHaveText(promptFor("cold send"));
         await expect(bubble("cold send")).toBeVisible();
         await expect(chat().getByText("Thinking", { exact: true })).toBeVisible();
         expect(deliveredPrompts()).toEqual([promptFor("initial reply")]);
         await screenshot("01-cold-enter-thinking.png");
-        await expect(chat().getByText(startingLine, { exact: true })).toBeVisible();
-        expect(deliveredPrompts()).toEqual([promptFor("initial reply")]);
-        await screenshot("02-cold-starting-claude.png");
         await expect(reply("cold send")).toBeVisible();
-        await expect(chat().getByText(startingLine, { exact: true })).toHaveCount(0);
         expect(persistentLaunches().slice(launchCount)).toEqual([
           expect.objectContaining({ sessionId: nativeSession, resumed: true }),
         ]);
@@ -304,7 +304,7 @@ test("sends Claude Code messages immediately, prewarms on typing and hands follo
         expect(times.bubbleVisibleMs ?? Infinity).toBeLessThanOrEqual(immediateSendBudgetMs);
         expect(times.thinkingVisibleMs ?? Infinity).toBeLessThanOrEqual(immediateSendBudgetMs);
         expect(times.sendingVisibleMs).toBeNull();
-        expect(times.startingVisibleMs).not.toBeNull();
+        expect(times.thinkingEndedMs ?? Infinity).toBeGreaterThanOrEqual(remainingStartupMs);
         expect(times.replyStartedMs).not.toBeNull();
       } finally {
         evidence.cold = await monitor.evaluate((observer) => observer.stop());
@@ -313,7 +313,7 @@ test("sends Claude Code messages immediately, prewarms on typing and hands follo
       await waitForRuntimeCompletedAgentTurn(page, target);
     });
 
-    await test.step("typing starts Claude before Enter and the reply skips the starting line", async () => {
+    await test.step("typing starts Claude before Enter so the reply arrives sooner", async () => {
       const launchCount = persistentLaunches().length;
       page = await harness.restart();
       await openChat(target.threadId);
@@ -334,8 +334,7 @@ test("sends Claude Code messages immediately, prewarms on typing and hands follo
         await expect(reply("warm send")).toBeVisible();
         await screenshot("03-prewarmed-send.png");
         const times = await monitor.evaluate((observer) => observer.read());
-        expect(times.startingVisibleMs).toBeNull();
-        expect(times.replyStartedMs ?? Infinity).toBeLessThan(agentStartingThresholdMs);
+        expect(times.replyStartedMs ?? Infinity).toBeLessThan(warmReplyBudgetMs);
         const cold = evidence.cold as { replyStartedMs: number };
         expect(times.replyStartedMs ?? Infinity).toBeLessThan(cold.replyStartedMs);
         expect(persistentLaunches()).toHaveLength(launchCount + 1);

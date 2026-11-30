@@ -408,13 +408,12 @@ resulting answer batch follows the same admission rule.
 
 Sending never waits on the computer. A message the person sends leaves the composer at once,
 with its focus kept, and stands where it will live, in the person's own words, until the chat's own
-row for the same message appears: a message that starts a reply ends the transcript with its turn
-already thinking, and a queued or steering follow-up waits muted beside the composer until the
-chat's queue or reply holds it. A follow-up shows early only where the chat admits it under the
-composer's identity for it. A chat delivers the person's messages, follow-ups and Stop in the
-order made: a follow-up sent while the reply is still starting queues behind it, and Stop
-applies to what was sent before it. A message waits looking sent; when its Agent has not taken it
-1.5 seconds after sending, its turn's thinking line reads `Starting <Agent>…` until the Agent does.
+row for the same message appears. A message that starts a reply adds a turn with `Thinking` right
+away, and that status stays visible while its Agent starts. A queued or steering follow-up waits
+muted beside the composer until the chat's queue or reply holds it. A follow-up shows early only
+where the chat admits it under the composer's identity for it. A chat delivers the person's
+messages, follow-ups and Stop in the order made: a follow-up sent while the reply is still
+starting queues behind it, and Stop applies to what was sent before it.
 A message that cannot be delivered goes back into an empty composer with `Message not sent` and
 the reason; when the person has written a newer draft meanwhile, the draft keeps its place and the
 message stays where it was shown, marked `Not sent`. A new chat's first message leaves the

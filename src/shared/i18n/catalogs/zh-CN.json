@@ -3831,8 +3831,6 @@
   "conversation.threadTimestampSeparator.visibleDate": "<date>{dateText}</date>{includeAt, select, other { }}{time}",
   "conversation.threadTurn.deniedCount": "{count, plural, other {# 项操作被拒绝}}",
   "conversation.threadTurn.previousMessages": "{count, plural, other {之前的 # 条消息}}",
-  "conversation.threadTurn.startingAgent": "正在启动 {agent}…",
-  "conversation.threadTurn.startingTheAgent": "正在启动智能体…",
   "conversation.threadTurn.thinking": "正在思考",
   "conversation.threadTurn.viewDenied": "查看被拒绝的操作",
   "conversation.threadTurn.viewDeniedCount": "{count, plural, other {查看 # 项被拒绝的操作}}",
