@@ -3917,7 +3917,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         nativeThreadHasTurns: true,
         isStillIdle: Effect.succeed(true),
         isExecutionAllowed: Effect.succeed(true),
-        loadHostPreparation: Effect.succeed({ sourceRoots: ["/source"] }),
+        loadLaunchContext: Effect.succeed({ hostSourceRoots: ["/source"] }),
       });
       yield* prewarm;
       yield* prewarm;

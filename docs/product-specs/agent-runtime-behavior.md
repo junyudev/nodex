@@ -1451,10 +1451,11 @@ bounded pin. The process and its MCP resources are released together.
 When the person starts writing to an idle chat, the Composer asks for its Agent ahead of
 the message, at most every 30 seconds per chat. Desktop can request prewarm for an existing
 local Session with a resumable Claude Code or Codex Thread. The request may include the Composer's next model and Plan
-choice. Concurrent requests for a Thread share one attempt. An already warm process
-is reused where its launch configuration still matches. Prewarm prepares the
-process without sending a message, creating a Run, recording transcript items, or
-writing to Core. It skips held or paused Sessions, Threads with active or queued
+choice. Concurrent requests for a Thread share one attempt. When the person sends,
+Claude Code uses the prewarmed process if its launch settings still match the
+current chat. These settings include the chat's instructions, tools, and shell.
+Prewarm prepares the process without sending a message, creating a Run, recording
+transcript items, or writing to Core. It skips held or paused Sessions, Threads with active or queued
 Runs, unavailable workspaces, and hosted or remote conversations. A skipped or
 failed prewarm leaves the ordinary send path available. A ready prewarmed process
 uses the same idle budget and ceiling as a previously used process.

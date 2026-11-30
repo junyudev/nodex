@@ -10838,7 +10838,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ]);
               const existing = yield* Ref.get(queryContext);
               if (existing && (!existing.prewarmed || existing.prewarmKey === key)) return;
-              const launch = yield* input.loadHostPreparation;
+              const launch = yield* input.loadLaunchContext;
               if (!(yield* input.isStillIdle)) return;
               subagentModelCatalog = yield* readModelCatalog;
               const selection = compileClaudeModelSelection(
@@ -10851,18 +10851,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 {
                   ...input,
                   speculative: true,
-                  ...(launch.instructions === undefined
-                    ? {}
-                    : {
-                        hostInstructions: launch.instructions,
-                        pluginProjectId: input.appThread.projectId,
-                      }),
-                  ...(launch.cliShell === undefined ? {} : { hostCliShell: launch.cliShell }),
+                  ...launch,
                 },
                 nativeThreadId,
                 selection,
               );
-              yield* syncHostPermissions(context, input.providerThread, launch.sourceRoots).pipe(
+              yield* syncHostPermissions(
+                context,
+                input.providerThread,
+                launch.hostSourceRoots,
+              ).pipe(
                 Effect.andThen(verifyPromptModel(context, selection.live)),
                 Effect.onError(() =>
                   Ref.update(queryContext, (live) => (live === context ? null : live)).pipe(

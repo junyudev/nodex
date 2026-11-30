@@ -3,7 +3,6 @@ import {
   type ProviderInteractionMode,
   type ThreadId,
 } from "@nodex/runtime-contracts";
-import * as ExecutionHost from "@nodex/provider-core/server/ExecutionHost";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FiberMap from "effect/FiberMap";
@@ -12,8 +11,6 @@ import * as Semaphore from "effect/Semaphore";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
 import { RuntimePolicyV2 } from "../orchestration-v2/RuntimePolicy.ts";
-import { SIDE_CHAT_DEVELOPER_INSTRUCTIONS } from "./SideChat.ts";
-import { subagentInstructions } from "./Instructions.ts";
 
 interface SessionPrewarmInput {
   readonly threadId: ThreadId;
@@ -26,7 +23,6 @@ export const make = Effect.fnUntraced(function* () {
   const projections = yield* ProjectionStoreV2;
   const sessions = yield* ProviderSessionManagerV2;
   const policy = yield* RuntimePolicyV2;
-  const host = yield* ExecutionHost.ExecutionHost;
   const warming = yield* FiberMap.make<ThreadId, void>();
   const startupSlots = yield* Semaphore.make(2);
 
@@ -89,25 +85,6 @@ export const make = Effect.fnUntraced(function* () {
     };
     const runtimePolicy = yield* policy.resolve({ thread: appThread, modelSelection });
     const resumeFromSession = records.providerSessions.find(({ id }) => id === providerSessionId);
-    const loadHostPreparation = Effect.gen(function* () {
-      const prepared = yield* (
-        host.prepareThread?.({
-          threadId: thread.id,
-          providerInstanceId: modelSelection.instanceId,
-          nativeDriver: providerThread.driver,
-          cwd: runtimePolicy.cwd,
-          prewarmRootThreadId: input.rootThreadId,
-        }) ?? Effect.succeed(undefined)
-      );
-      const launch = prepared?.launch ?? {};
-      if (!thread.sideChat) return launch;
-      return {
-        ...launch,
-        instructions: [launch.instructions, SIDE_CHAT_DEVELOPER_INSTRUCTIONS]
-          .filter(Boolean)
-          .join("\n\n"),
-      };
-    });
     const nativeThreadHasTurns = yield* projections.hasNativeTurns({
       threadId: thread.id,
       providerThreadId: providerThread.id,
@@ -135,17 +112,8 @@ export const make = Effect.fnUntraced(function* () {
         modelSelection,
         runtimePolicy,
         nativeThreadHasTurns,
-        loadHostPreparation,
         isStillIdle,
         isExecutionAllowed,
-        ...(!thread.sideChat && host.orchestrationInstructions !== undefined
-          ? {
-              hostOrchestrationInstructions:
-                thread.lineage.relationshipToParent === "subagent"
-                  ? `${host.orchestrationInstructions}\n\n${subagentInstructions(thread.mayDelegate === false)}`
-                  : host.orchestrationInstructions,
-            }
-          : {}),
       },
     });
   });

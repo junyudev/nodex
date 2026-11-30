@@ -181,6 +181,10 @@ export const ProviderSessionManagerV2Error = Schema.Union([
 export type ProviderSessionManagerV2Error = typeof ProviderSessionManagerV2Error.Type;
 
 type ProviderTurnInput = ProviderAdapter.ProviderAdapterV2TurnInput;
+type ProviderSessionPrewarm = Omit<
+  ProviderAdapter.ProviderAdapterV2PrewarmInput,
+  "loadLaunchContext"
+>;
 
 type PreparedHostTurn = Effect.Success<
   ReturnType<Context.Service.Shape<typeof ExecutionHost.ExecutionHost>["prepareTurn"]>
@@ -213,7 +217,7 @@ export interface ProviderSessionManagerV2Shape {
   readonly shutdown: Effect.Effect<void>;
   readonly open: (input: {
     readonly ephemeral?: boolean;
-    readonly prewarm?: ProviderAdapter.ProviderAdapterV2PrewarmInput;
+    readonly prewarm?: ProviderSessionPrewarm;
     readonly threadId: ThreadId;
     readonly providerSessionId: ProviderSessionId;
     readonly modelPolicyOrigin?: "person" | "nodex-agent" | "agent" | "automatic" | undefined;
@@ -446,6 +450,28 @@ export const layerWithOptions = (
       const agentScope = yield* AgentScope;
       const executionHost = yield* ExecutionHost.ExecutionHost;
       const desktopTools = Option.getOrUndefined(yield* Effect.serviceOption(DesktopTools));
+      const launchContextFor = (
+        thread: ProviderTurnInput["appThread"],
+        host: ExecutionHost.HostTurnPreparation | undefined,
+      ): ProviderAdapter.ProviderAdapterV2LaunchContext => {
+        const instructions = thread.sideChat
+          ? [host?.instructions, SIDE_CHAT_DEVELOPER_INSTRUCTIONS].filter(Boolean).join("\n\n")
+          : host?.instructions;
+        const orchestration = thread.sideChat ? undefined : executionHost.orchestrationInstructions;
+        return {
+          ...(instructions === undefined ? {} : { hostInstructions: instructions }),
+          ...(orchestration === undefined
+            ? {}
+            : {
+                hostOrchestrationInstructions:
+                  thread.lineage.relationshipToParent === "subagent"
+                    ? `${orchestration}\n\n${subagentInstructions(thread.mayDelegate === false)}`
+                    : orchestration,
+              }),
+          ...(host?.cliShell === undefined ? {} : { hostCliShell: host.cliShell }),
+          ...(host?.sourceRoots === undefined ? {} : { hostSourceRoots: host.sourceRoots }),
+        };
+      };
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
         function* (threadId: ThreadId) {
           if (Option.isNone(serverSettings))
@@ -2484,31 +2510,7 @@ export const layerWithOptions = (
                             ...(host.identity === undefined
                               ? {}
                               : { hostExecutionIdentity: host.identity }),
-                            ...(host.instructions === undefined && !input.appThread.sideChat
-                              ? {}
-                              : {
-                                  hostInstructions: [
-                                    host.instructions,
-                                    ...(input.appThread.sideChat
-                                      ? [SIDE_CHAT_DEVELOPER_INSTRUCTIONS]
-                                      : []),
-                                  ]
-                                    .filter(Boolean)
-                                    .join("\n\n"),
-                                }),
-                            ...(host.cliShell === undefined ? {} : { hostCliShell: host.cliShell }),
-                            ...(host.sourceRoots === undefined
-                              ? {}
-                              : { hostSourceRoots: host.sourceRoots }),
-                            ...(input.appThread.sideChat ||
-                            executionHost.orchestrationInstructions === undefined
-                              ? {}
-                              : {
-                                  hostOrchestrationInstructions:
-                                    input.appThread.lineage.relationshipToParent === "subagent"
-                                      ? `${executionHost.orchestrationInstructions}\n\n${subagentInstructions(input.appThread.mayDelegate === false)}`
-                                      : executionHost.orchestrationInstructions,
-                                }),
+                            ...launchContextFor(input.appThread, host),
                           });
                         }).pipe(
                           Effect.tap(
@@ -2996,12 +2998,30 @@ export const layerWithOptions = (
         );
       });
 
-      const prewarmEntry = (
-        entry: LiveSessionEntry,
-        input: ProviderAdapter.ProviderAdapterV2PrewarmInput,
-      ) =>
+      const prewarmEntry = (entry: LiveSessionEntry, input: ProviderSessionPrewarm) =>
         Effect.gen(function* () {
-          yield* entry.runtime.prewarm?.(input) ?? Effect.void;
+          const loadLaunchContext = Effect.gen(function* () {
+            const prepared = yield* (
+              executionHost.prepareThread?.({
+                threadId: input.threadId,
+                providerInstanceId: input.modelSelection.instanceId,
+                nativeDriver: input.providerThread.driver,
+                cwd: input.runtimePolicy.cwd,
+                prewarmRootThreadId: input.appThread.lineage.rootThreadId,
+              }) ?? Effect.succeed(undefined)
+            );
+            const launch = prepared?.launch;
+            if (launch === undefined && executionHost.threadCreationOwner === "host")
+              return yield* new ExecutionHost.ExecutionHostError({
+                operation: "thread.prepare",
+                message: "The host did not supply a launch configuration for prewarm.",
+              });
+            return {
+              ...launchContextFor(input.appThread, launch),
+              ...(launch === undefined ? {} : { pluginProjectId: input.appThread.projectId }),
+            };
+          });
+          yield* entry.runtime.prewarm?.({ ...input, loadLaunchContext }) ?? Effect.void;
           if (!(yield* input.isExecutionAllowed))
             return yield* Effect.fail("Execution became unavailable during prewarm.");
         }).pipe(

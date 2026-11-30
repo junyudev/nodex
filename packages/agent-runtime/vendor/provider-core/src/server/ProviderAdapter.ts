@@ -535,6 +535,11 @@ export interface ProviderNativeStartObservation {
   readonly nativeStart: ProviderNativeStart;
 }
 
+export type ProviderAdapterV2LaunchContext = Pick<
+  ProviderAdapterV2TurnInput,
+  "hostInstructions" | "hostOrchestrationInstructions" | "hostCliShell" | "hostSourceRoots"
+>;
+
 export type ProviderAdapterV2PrewarmInput = Pick<
   ProviderAdapterV2TurnInput,
   "appThread" | "threadId" | "providerThread" | "modelSelection" | "runtimePolicy"
@@ -542,8 +547,10 @@ export type ProviderAdapterV2PrewarmInput = Pick<
   readonly nativeThreadHasTurns: boolean;
   readonly isStillIdle: Effect.Effect<boolean, unknown>;
   readonly isExecutionAllowed: Effect.Effect<boolean, unknown>;
-  readonly loadHostPreparation: Effect.Effect<import("./ExecutionHost.ts").HostTurnPreparation, unknown>;
-  readonly hostOrchestrationInstructions?: string;
+  readonly loadLaunchContext: Effect.Effect<
+    ProviderAdapterV2LaunchContext & { readonly pluginProjectId?: string },
+    unknown
+  >;
 };
 
 export interface ProviderAdapterV2TurnInput {
