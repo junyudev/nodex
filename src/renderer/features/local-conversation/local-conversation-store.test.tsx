@@ -2818,6 +2818,9 @@ describe("local-conversation-store", () => {
     resetLocalConversationStoreTestHarness(__resetLocalConversationStoreForTests);
     const manager = trackNativeTestManager(new CodexAppServerManager("local"));
     try {
+      manager.hydrateThreadSummaries("project-1", [
+        { ...buildThreadSummary("passive", "project-1"), updatedAt: 0 },
+      ]);
       snapshotByThread["passive"] = {
         ...buildConversation("passive", "project-1"),
         resumeState: "resumed",
@@ -2862,6 +2865,16 @@ describe("local-conversation-store", () => {
       expect(
         manager.readConversation("passive")?.canonicalState?.turnsPagination?.hasLoadedOldest,
       ).toBe(false);
+      const summaries = [
+        ...manager.readProjectThreadSummaries("project-1"),
+        manager.readThreadSummary("passive"),
+      ];
+      expect(summaries).toHaveLength(2);
+      for (const summary of summaries) {
+        expect(summary).toMatchObject({ threadId: "passive", projectId: "project-1" });
+        expect(summary).not.toHaveProperty("turns");
+        expect(summary).not.toHaveProperty("canonicalState");
+      }
     } finally {
       manager.destroy();
     }

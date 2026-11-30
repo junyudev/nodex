@@ -713,6 +713,58 @@ function mergeOutputDeltaQueueUpdate(
   return { ...incoming, delta };
 }
 
+/**
+ * Every field a thread catalog entry keeps. A conversation snapshot is a summary by type, so an
+ * entry stored from one would keep the chat's whole history alive for as long as it stays listed.
+ */
+const THREAD_SUMMARY_FIELDS = Object.keys({
+  threadId: true,
+  projectId: true,
+  sessionId: true,
+  executionHostId: true,
+  forkedFromId: true,
+  source: true,
+  ephemeral: true,
+  threadSource: true,
+  serviceName: true,
+  agentNickname: true,
+  agentRole: true,
+  agentPath: true,
+  threadName: true,
+  threadPreview: true,
+  modelProvider: true,
+  executionProfile: true,
+  cwd: true,
+  managedWorktreePath: true,
+  projectlessOutputDirectory: true,
+  projectlessWorkspaceBrowserRoot: true,
+  approvalPolicy: true,
+  approvalsReviewer: true,
+  sandbox: true,
+  latestTokenUsageInfo: true,
+  statusType: true,
+  statusActiveFlags: true,
+  threadRuntimeStatus: true,
+  archived: true,
+  pinned: true,
+  hasUnreadTurn: true,
+  createdAt: true,
+  updatedAt: true,
+  recencyAt: true,
+  linkedAt: true,
+} satisfies Record<keyof CodexThreadSummary, true>) as (keyof CodexThreadSummary)[];
+
+function copyDefinedField<T, K extends keyof T>(target: Partial<T>, source: T, field: K): void {
+  if (source[field] !== undefined) target[field] = source[field];
+}
+
+function projectThreadSummary(source: CodexThreadSummary): CodexThreadSummary {
+  const summary: Partial<CodexThreadSummary> = {};
+  for (const field of THREAD_SUMMARY_FIELDS) copyDefinedField(summary, source, field);
+  // Required fields are never undefined, so all of them were copied.
+  return summary as CodexThreadSummary;
+}
+
 function sortThreadSummaries(threads: CodexThreadSummary[]): CodexThreadSummary[] {
   return [...threads].sort((left, right) => right.updatedAt - left.updatedAt);
 }
@@ -3809,7 +3861,7 @@ export class CodexAppServerManager {
 
   hydrateThreadSummaries(projectId: string, threads: CodexThreadSummary[]): void {
     const normalizedThreads = threads.map((thread) => {
-      const nextThread = this.withCachedThreadTitle(thread);
+      const nextThread = this.withCachedThreadTitle(projectThreadSummary(thread));
       if (nextThread.threadName?.trim()) {
         this.threadTitlesById.set(nextThread.threadId, nextThread.threadName);
       }
@@ -8699,7 +8751,7 @@ export class CodexAppServerManager {
   }
 
   private applyThreadSummary(thread: CodexThreadSummary): void {
-    const nextThread = this.withCachedThreadTitle(thread);
+    const nextThread = this.withCachedThreadTitle(projectThreadSummary(thread));
     if (nextThread.threadName?.trim()) {
       this.threadTitlesById.set(nextThread.threadId, nextThread.threadName);
     }
@@ -8908,11 +8960,7 @@ export class CodexAppServerManager {
     }
 
     const existingSummary = this.threadSummariesById.get(threadId);
-    const mergedSummary: CodexThreadSummary = {
-      ...(existingSummary ?? nextConversation),
-      ...nextConversation,
-    };
-    this.applyThreadSummary(mergedSummary);
+    this.applyThreadSummary({ ...existingSummary, ...nextConversation });
 
     this.retention.reconcile(threadId);
     this.notifyConversationCallbacks(threadId, notifyMode);
