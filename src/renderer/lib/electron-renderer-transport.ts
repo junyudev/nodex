@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MINI_RESTING_MODES } from "../../shared/mini";
 import { rendererSpaceId } from "./renderer-space";
 import type {
   AppUpdateStatus,
@@ -63,6 +64,11 @@ import type { PageLifecyclePreflightResultV2 } from "../../shared/page-lifecycle
 import type { ListPageHistoryRequest } from "../../shared/page-history";
 import type { PageHistoryCommandResult } from "../../shared/page-history-transport";
 import { rendererLocalCommitIngress } from "./local-commit-ingress";
+
+const miniSettingsSnapshotSchema = z.object({
+  settings: z.object({ shown: z.boolean(), resting: z.enum(MINI_RESTING_MODES) }),
+  revision: z.number().int().nonnegative(),
+});
 
 const readbackEventSchema = z.discriminatedUnion("type", [
   z
@@ -416,6 +422,12 @@ export function createElectronRendererTransport(bridge: ElectronRendererBridge):
     subscribeLinkFaviconSettingsChanges(callback) {
       return bridge.on("link-favicon-settings-changed", (enabled: unknown) => {
         if (typeof enabled === "boolean") callback(enabled);
+      });
+    },
+    subscribeMiniSettingsChanges(callback) {
+      return bridge.on("mini-settings-changed", (value) => {
+        const snapshot = miniSettingsSnapshotSchema.safeParse(value);
+        if (snapshot.success) callback(snapshot.data);
       });
     },
     subscribeLinkOpenRequests(callback) {

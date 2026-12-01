@@ -3,7 +3,7 @@ import {
   type ElectronRendererBridge,
 } from "./electron-renderer-transport";
 import type { CommandKeymapState } from "../../shared/command-keybindings";
-import type { BoardChangeEvent } from "../../shared/ipc-api";
+import type { BoardChangeEvent, MiniSettingsSnapshot } from "../../shared/ipc-api";
 import type { DatabaseChangeEvent } from "../../shared/database-events";
 import type { ProjectionScope, ProjectionStreamMessage } from "../../shared/projection-stream";
 import type { ContentRoutingIdentity } from "../../shared/content-routing-context";
@@ -23,6 +23,7 @@ export interface RendererTransport {
     callback: (settings: import("../../shared/link-opening-settings").LinkOpeningSettings) => void,
   ) => () => void;
   subscribeLinkFaviconSettingsChanges?: (callback: (enabled: boolean) => void) => () => void;
+  subscribeMiniSettingsChanges?: (callback: (snapshot: MiniSettingsSnapshot) => void) => () => void;
   subscribeLinkOpenRequests?: (
     callback: (request: import("../../shared/link-opening").LinkOpenRequest) => void,
   ) => () => void;

@@ -45,7 +45,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import type { IpcMainInvokeEvent } from "electron";
 import { z } from "zod";
-import type { IpcApi } from "../../../shared/ipc-api";
+import type { IpcApi, IpcEvents, MiniSettingsSnapshot } from "../../../shared/ipc-api";
 import { CodexHomeSettingsUpdateSchema } from "../../../shared/codex-home-settings";
 import {
   COMMAND_KEYBINDINGS_CHANGED_CHANNEL,
@@ -122,6 +122,11 @@ type SettingsReadChannel =
   | "settings:agent-runtime:get"
   | "settings:composer-predictions:get"
   | "settings:inbox:get";
+
+const miniSettingsSnapshot = (snapshot: ApplicationSettingsSnapshot): MiniSettingsSnapshot => ({
+  settings: snapshot.mini,
+  revision: snapshot.miniRevision,
+});
 
 const MiniSettingsChange = z.strictObject({
   shown: z.boolean().optional(),
@@ -273,6 +278,16 @@ export const live: Layer.Layer<
             enabled,
           ]),
         ),
+      ),
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    yield* applicationSettings.miniSettingsChanges.pipe(
+      Stream.runForEach((snapshot) =>
+        Effect.sync(() => {
+          const channel = "mini-settings-changed" satisfies keyof IpcEvents;
+          const payload: IpcEvents[typeof channel] = snapshot;
+          safeBroadcastToWindows(windows.appRenderers(), channel, [payload]);
+        }),
       ),
       Effect.forkScoped({ startImmediately: true }),
     );
@@ -752,12 +767,12 @@ export const live: Layer.Layer<
         ),
       ),
     );
-    yield* handleRead("settings:mini:get", "Mini settings", (value) => value.mini);
+    yield* handleRead("settings:mini:get", "Mini settings", miniSettingsSnapshot);
     yield* ipc.handlePlainCommand("settings:mini:update", (event, input: unknown) =>
       authorize(event, "Mini settings").pipe(
         Effect.andThen(parse("parse-mini", () => MiniSettingsChange.parse(input))),
         Effect.flatMap((parsed) =>
-          update("update-mini", { type: "update-mini", input: parsed }, (value) => value.mini),
+          update("update-mini", { type: "update-mini", input: parsed }, miniSettingsSnapshot),
         ),
       ),
     );

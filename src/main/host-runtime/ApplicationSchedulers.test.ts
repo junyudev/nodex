@@ -352,6 +352,7 @@ const buildHarness = (input: {
             Layer.succeed(
               ApplicationSettings,
               ApplicationSettings.of({
+                miniSettingsChanges: Stream.empty,
                 miniVisibilityChanges: Stream.empty,
                 terminalShellSettingsChanges: Stream.empty,
                 modelPolicyChanges: Stream.never,

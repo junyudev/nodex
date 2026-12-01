@@ -1,4 +1,4 @@
-import { act, render, screen, fireEvent, renderHook } from "@testing-library/react";
+import { act, render, screen, fireEvent, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, describe, beforeEach } from "vite-plus/test";
 import {
   activateAppLocale,
@@ -9,10 +9,14 @@ import {
 } from "./i18n";
 import { createMaitaiStore, MaitaiProvider } from "./maitai";
 import { useSpellcheck } from "./use-spellcheck";
+import type { MiniSettingsSnapshot } from "../../shared/ipc-api";
 import type { LanguageSettings } from "../../shared/i18n/locales";
 import { installWindowApi } from "@/test/browser-globals";
 import { initializeRendererLanguageSettings } from "./renderer-language-settings";
 import { useLanguageSettings } from "./use-language-settings";
+import { NodexQueryProvider } from "./query-client";
+import { useMiniSettings } from "./use-mini-settings";
+import { settleAsyncRender } from "@/test/dom";
 
 describe("i18n", () => {
   afterEach(() => {
@@ -154,5 +158,51 @@ describe("use language settings", () => {
     });
     expect(getAppLocale()).toBe("zh-CN");
     bootstrap.dispose();
+  });
+});
+
+test("shares saved Mini changes across renderer caches without rolling back a newer save", async () => {
+  const initial = { settings: { shown: false, resting: "always" }, revision: 0 } as const;
+  const delayed = { settings: { shown: false, resting: "active" }, revision: 1 } as const;
+  const saved = { settings: { shown: true, resting: "always" }, revision: 2 } as const;
+  const hidden = { settings: { shown: false, resting: "always" }, revision: 3 } as const;
+  const listeners = new Set<(...args: unknown[]) => void>();
+  installWindowApi({
+    invoke: async (channel: string) => {
+      if (channel === "settings:mini:get") return initial;
+      if (channel === "settings:mini:update") return saved;
+      throw new Error(`Unexpected channel: ${channel}`);
+    },
+    on: (channel: string, listener: (...args: unknown[]) => void) => {
+      if (channel !== "mini-settings-changed") return () => {};
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  });
+  const publish = async (snapshot: MiniSettingsSnapshot) => {
+    await act(async () => {
+      for (const listener of listeners) listener(snapshot);
+      await Promise.resolve();
+    });
+  };
+  const workbench = renderHook(useMiniSettings, { wrapper: NodexQueryProvider });
+  const otherWindow = renderHook(useMiniSettings, { wrapper: NodexQueryProvider });
+  await waitFor(() => {
+    expect(workbench.result.current.loading).toBe(false);
+    expect(otherWindow.result.current.loading).toBe(false);
+  });
+
+  await act(async () => workbench.result.current.toggle());
+  await waitFor(() => expect(workbench.result.current.settings).toEqual(saved.settings));
+
+  await publish(delayed);
+  await settleAsyncRender();
+  expect(workbench.result.current.settings).toEqual(saved.settings);
+  expect(otherWindow.result.current.settings).toEqual(delayed.settings);
+
+  await publish(hidden);
+  await waitFor(() => {
+    expect(workbench.result.current.settings).toEqual(hidden.settings);
+    expect(otherWindow.result.current.settings).toEqual(hidden.settings);
   });
 });

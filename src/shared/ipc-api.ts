@@ -1830,8 +1830,8 @@ export interface IpcApi
     args: [input: import("./terminal-shell-settings").TerminalShellSettings];
     result: import("./terminal-shell-settings").TerminalShellSettings;
   };
-  "settings:mini:get": { args: []; result: MiniSettings };
-  "settings:mini:update": { args: [change: Partial<MiniSettings>]; result: MiniSettings };
+  "settings:mini:get": { args: []; result: MiniSettingsSnapshot };
+  "settings:mini:update": { args: [change: Partial<MiniSettings>]; result: MiniSettingsSnapshot };
   "settings:window-restore:get": { args: []; result: WindowRestoreSettings };
   "settings:language:get": { args: []; result: import("./i18n/locales").LanguageSettings };
   "settings:language:update": {
@@ -3319,6 +3319,12 @@ export interface IpcApi
 /** The endpoint table guarantees argument tuples. */
 export type IpcArgs<Channel extends keyof IpcApi> = IpcApi[Channel]["args"];
 
+/** Mini preferences and their order within the current Main process. */
+export interface MiniSettingsSnapshot {
+  readonly settings: MiniSettings;
+  readonly revision: number;
+}
+
 export interface IpcEvents extends DeepLinkOpenEvents {
   "mini:presentation": MiniPresentationEvent;
   "mini:previews": MiniPreviews;
@@ -3414,6 +3420,7 @@ export interface IpcEvents extends DeepLinkOpenEvents {
   "terminal-shell-settings-changed": import("./terminal-shell-settings").TerminalShellSettings;
   "link-opening-settings-changed": import("./link-opening-settings").LinkOpeningSettings;
   "link-favicon-settings-changed": boolean;
+  "mini-settings-changed": MiniSettingsSnapshot;
   "link:open-requested": import("./link-opening").LinkOpenRequest;
   "model-policy-changed": import("./model-policy").ModelPolicy;
   "usage-meter-settings-changed": import("./usage-meter-settings").UsageMeterSettings;

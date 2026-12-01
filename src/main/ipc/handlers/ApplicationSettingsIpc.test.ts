@@ -387,7 +387,10 @@ it.effect("validates and persists settings with the owning window authority", ()
     assert.strictEqual(providerRefreshes, 1);
     const readMini = handlers.get("settings:mini:get")!;
     const updateMini = handlers.get("settings:mini:update")!;
-    assert.deepEqual(yield* readMini(event), { shown: false, resting: "always" });
+    assert.deepEqual(yield* readMini(event), {
+      settings: { shown: false, resting: "always" },
+      revision: 0,
+    });
     assert.strictEqual(
       (yield* Effect.result(updateMini(untrustedEvent, { shown: true })))._tag,
       "Failure",
@@ -396,8 +399,18 @@ it.effect("validates and persists settings with the owning window authority", ()
       (yield* Effect.result(updateMini(event, { resting: "on-demand" })))._tag,
       "Failure",
     );
-    assert.deepEqual(yield* updateMini(event, { shown: true }), { shown: true, resting: "always" });
-    assert.deepEqual(yield* readMini(event), { shown: true, resting: "always" });
+    const shownMini = { settings: { shown: true, resting: "always" }, revision: 1 };
+    assert.deepEqual(yield* updateMini(event, { shown: true }), shownMini);
+    assert.deepEqual(yield* readMini(event), shownMini);
+    yield* settings.update({ type: "update-mini", input: { shown: false, resting: "active" } });
+    yield* Effect.yieldNow;
+    assert.deepEqual(
+      broadcasts.filter(({ channel }) => channel === "mini-settings-changed").at(-1),
+      {
+        channel: "mini-settings-changed",
+        value: { settings: { shown: false, resting: "active" }, revision: 2 },
+      },
+    );
 
     // Mini's composer can make its chosen model the Inbox's own and change nothing else.
     const updateInbox = handlers.get("settings:inbox:update")!;

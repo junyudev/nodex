@@ -104,6 +104,7 @@ const buildHarness = (input: {
     } as unknown as ElectronWindowHost["Service"]);
     const scope = yield* Scope.make();
     const settings = ApplicationSettings.of({
+      miniSettingsChanges: Stream.empty,
       miniVisibilityChanges: Stream.empty,
       terminalShellSettingsChanges: Stream.empty,
       modelPolicyChanges: Stream.never,

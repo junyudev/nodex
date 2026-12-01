@@ -5,7 +5,7 @@ import {
   type DefaultOptions,
 } from "@tanstack/react-query";
 import { spaceQueryKey } from "./renderer-space";
-import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { ProjectionInvalidationProvider } from "./projection-invalidation-context";
 import { PageFileQueryCacheSync } from "./page-file-query-cache";
 import { useDevelopmentFeature } from "./development-features-context";
@@ -13,6 +13,7 @@ import { subscribeComposerSkillInvalidation } from "./skill-inventory-adapter";
 import { queryKeys } from "./query-keys";
 import { acquirePluginManagementSubscription } from "./plugin-management-cache";
 import { subscribeLinkFaviconSettings } from "./link-favicon-settings";
+import { subscribeMiniSettings } from "./use-mini-settings";
 
 const ReactQueryDevtools = lazy(async () => {
   const module = await import("@tanstack/react-query-devtools");
@@ -63,6 +64,7 @@ function PageFileQueryCacheBridge({ queryClient }: { queryClient: QueryClient })
 
 export function NodexQueryProvider({ children }: { children: ReactNode }) {
   const [queryClient] = useState(() => createNodexQueryClient());
+  useLayoutEffect(() => subscribeMiniSettings(queryClient), [queryClient]);
   useEffect(() => subscribeLinkFaviconSettings(queryClient), [queryClient]);
   const queryDevtoolsEnabled = useDevelopmentFeature("query-devtools");
 
