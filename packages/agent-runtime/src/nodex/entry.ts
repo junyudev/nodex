@@ -1,4 +1,10 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import { Console } from "node:console";
 import { workerData } from "node:worker_threads";
+
+// Standard output carries the Host protocol, so every diagnostic shares stderr, including native SDK
+// helpers loaded below. It runs before any engine module loads or starts a child.
+globalThis.console = new Console({ stdout: process.stderr, stderr: process.stderr });
 
 /** Internal ACP tool helpers stay off the full engine startup path. */
 const command = process.argv[2];
@@ -12,8 +18,3 @@ if (workerData?.kind === "session-search-index") {
   const { runAgentRuntimeProcess } = await import("./Daemon.ts");
   await runAgentRuntimeProcess();
 }
-// @effect-diagnostics nodeBuiltinImport:off
-import { Console } from "node:console";
-
-// Every diagnostic shares stderr, including native SDK helpers loaded after this entry.
-globalThis.console = new Console({ stdout: process.stderr, stderr: process.stderr });
