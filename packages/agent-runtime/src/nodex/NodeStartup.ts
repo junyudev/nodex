@@ -29,7 +29,7 @@ export const deferChildNodeOptions = (
 };
 
 /** Runs first in the execution process, before any module can start a child. */
-export const restoreChildNodeOptions = (environment: NodeJS.ProcessEnv = process.env) => {
+export const restoreChildNodeOptions = (environment: NodeJS.ProcessEnv) => {
   const value = environment[DEFERRED_NODE_OPTIONS];
   delete environment[DEFERRED_NODE_OPTIONS];
   if (value !== undefined) environment[NODE_OPTIONS] = value;
