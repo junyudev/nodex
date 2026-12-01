@@ -53,7 +53,8 @@ jobs:
           fetch-tags: ${{ matrix.group == 'repository-contracts' || (matrix.group == 'quick-contracts' && contains(fromJSON(inputs.groups_json), 'landing')) }}
           persist-credentials: false
           ref: ${{ inputs.source_sha || github.sha }}
-      - uses: ./.github/actions/setup-vite-plus
+      - id: vite-plus
+        uses: ./.github/actions/setup-vite-plus
       - run: vp install --frozen-lockfile
       - name: Run integrated check
         if: matrix.group == 'types'
@@ -61,6 +62,7 @@ jobs:
       - name: Run static groups
         if: matrix.group != 'types'
         env:
+          NODEX_CI_VITE_PLUS_VERSION: ${{ steps.vite-plus.outputs.version }}
           STATIC_GROUP: ${{ matrix.group }}
           STATIC_GROUPS_JSON: ${{ inputs.groups_json }}
         shell: bash

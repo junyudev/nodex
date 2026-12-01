@@ -19,6 +19,6 @@
   },
   "devDependencies": {
     "@effect/vitest": "4.0.6",
-    "vite-plus": "1.4.0"
+    "vite-plus": "catalog:"
   }
 }

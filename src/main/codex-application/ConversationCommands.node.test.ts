@@ -245,10 +245,7 @@ it.effect(
       Effect.gen(function* () {
         const cleanupStarted = yield* Deferred.make<void>();
         const unsupported = () => Effect.die(new Error("Unsupported test operation"));
-        const requestForThread: CodexGateway["Service"]["requestForThread"] = (
-          _threadId,
-          method,
-        ) =>
+        const requestForThread: CodexGateway["Service"]["requestForThread"] = (_threadId, method) =>
           method === "turn/interrupt"
             ? Effect.sleep("300 millis").pipe(Effect.as({} as never))
             : unsupported();

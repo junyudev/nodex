@@ -265,11 +265,11 @@ export const live = (
           );
           const inventory = yield* (
             chrome.browserInventory?.(refresh) ??
-              Effect.sync(() => ({
-                instances: [],
-                families: [],
-                status: chrome.snapshot().status,
-              }))
+            Effect.sync(() => ({
+              instances: [],
+              families: [],
+              status: chrome.snapshot().status,
+            }))
           );
           return projectBrowserConnectionFacts(options.platform, identity, inventory);
         });

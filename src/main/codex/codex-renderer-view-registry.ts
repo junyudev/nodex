@@ -104,8 +104,10 @@ export class CodexRendererViewRegistry {
 
   private conversationsPresentedBy(clientIds: ReadonlySet<string>): string[] {
     const affectedConversationIds: string[] = [];
-    for (const [conversationId, surfacesByClient] of this
-      .presentedSurfaceIdsByConversationAndClient) {
+    for (const [
+      conversationId,
+      surfacesByClient,
+    ] of this.presentedSurfaceIdsByConversationAndClient) {
       if ([...surfacesByClient.keys()].some((clientId) => clientIds.has(clientId))) {
         affectedConversationIds.push(conversationId);
       }
@@ -151,8 +153,10 @@ export class CodexRendererViewRegistry {
     this.focusedClientIds.delete(normalizedClientId);
 
     const affectedConversationIds = new Set<string>();
-    for (const [conversationId, surfacesByClient] of this
-      .presentedSurfaceIdsByConversationAndClient) {
+    for (const [
+      conversationId,
+      surfacesByClient,
+    ] of this.presentedSurfaceIdsByConversationAndClient) {
       if (!surfacesByClient.delete(normalizedClientId)) continue;
       affectedConversationIds.add(conversationId);
       this.removePresentedView(conversationId, normalizedClientId);

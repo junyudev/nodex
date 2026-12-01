@@ -1,8 +1,8 @@
 diff --git a/dist/vite/node/chunks/node.js b/dist/vite/node/chunks/node.js
-index a611a45dff0550c34342de8f68072a63ffdb7572..d0e12957042402f53bb6a6a48766c06238f889d3 100644
+index 3eb6db1b2510a394f040a4bb36ab92398a7bed0b..4a8b143bf78e1dc8c4434f8b09374dbc42d94d3f 100644
 --- a/dist/vite/node/chunks/node.js
 +++ b/dist/vite/node/chunks/node.js
-@@ -19530,7 +19530,9 @@ async function httpServerStart(httpServer, serverOptions) {
+@@ -19639,7 +19639,9 @@
  		throw new Error(`Port ${port} is already in use`);
  	}
  	for (let port = startPort; port <= MAX_PORT; port++) {

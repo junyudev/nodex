@@ -549,7 +549,7 @@ export const makeChats = Effect.gen(function* () {
           const { sessionId, revision, ops } = event.data;
           yield* (
             sessions.get(keyFor(connection.activeHostId(), sessionId))?.accept({ revision, ops }) ??
-              Effect.void
+            Effect.void
           );
         } else if (event.event === "chat.snapshot") {
           yield* (

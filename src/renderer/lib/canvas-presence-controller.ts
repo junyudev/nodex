@@ -40,11 +40,13 @@ const sameSelection = (left: readonly string[], right: readonly string[]): boole
 const toCollaborator = (presence: CanvasPresenceEvent): Collaborator => {
   const state = presence.state;
   if (!state) return {};
+  const idle = state.idle satisfies `${NonNullable<Collaborator["userState"]>}`;
   return {
     id: presence.user.id,
     socketId: presence.clientSessionId as SocketId,
     username: presence.user.displayName,
-    userState: state.idle as Collaborator["userState"],
+    // oxlint-disable-next-line typescript/no-unsafe-enum-assignment -- The wire strings match Excalidraw’s enum without importing its renderer.
+    userState: idle as Collaborator["userState"],
     color: {
       background: `${presence.user.color}33`,
       stroke: presence.user.color,

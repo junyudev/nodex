@@ -5849,11 +5849,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           yield* rememberProviderThread(providerThread);
           yield* (
             input.reportBackgroundTasks?.(providerThread) ??
-              emitProviderEvent({
-                type: "provider_thread.updated",
-                driver: CLAUDE_PROVIDER,
-                providerThread,
-              })
+            emitProviderEvent({
+              type: "provider_thread.updated",
+              driver: CLAUDE_PROVIDER,
+              providerThread,
+            })
           );
         });
 
