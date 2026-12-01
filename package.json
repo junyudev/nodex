@@ -1,6 +1,6 @@
 {
   "name": "nodex",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "private": true,
   "description": "Cross-agent workspace and notebook",
   "license": "Apache-2.0",

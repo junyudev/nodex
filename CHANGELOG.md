@@ -2,6 +2,22 @@
 
 The notes of every Nodex release, newest first. Changes that have not been released yet are files in [`changes/`](changes/).
 
+## [0.6.1] - 2026-12-01
+
+Lighter chats and complete draft recovery
+
+### Changed
+
+- What's new now shows pictures of what changed. A change that comes with one shows it under its text, in light or dark to match Nodex, and clicking it opens the picture full size, where **View on the changelog** leads to that change's own page.
+
+### Fixed
+
+- Browsing through many chats no longer makes Nodex use more and more memory. Chats, Inbox views and Terminals you leave are released instead of lingering in the background, including the history of Codex chats that stay in the list, and image previews share a bounded cache, so a window that has visited dozens of long chats returns to its usual footprint.
+- Nodex no longer keeps the computer busy while you are idle or while Agents are working. Chat lists update only the chats that changed instead of reloading for every streamed step, chats that have finished stay quiet after a restart, paused and held chats are checked only when their hold changes, busy Terminals send their output in batches, and a session that has run for hours no longer slows down as it ages.
+- Long Agent replies and long thinking no longer slow Nodex down or fill your disk as they stream. Nodex now saves only the new text of each update instead of the whole reply again, so the space and work a reply takes grow with its length; a half-megabyte stretch of thinking that used to write over 600 MB now writes about 8 MB, and a reply cut off by a crash still keeps everything saved before it.
+- An unsent chat draft now comes back whole after you quit and reopen Nodex, not just its text. Reply text you added to the chat with your comments, code-review comments, files and Goal mode return with the draft alongside its words and images, even a comment you were still typing. A draft with no text, such as one holding only your comments on a reply, now shows as unsent in the sidebar, and its hover card shows your first comment.
+- Agents start again on computers whose `NODE_OPTIONS` sets an option Nodex's Node rejects or loads a preload it cannot find, and Desktop Tools JavaScript and Nodex's tools in ACP Agents keep working there too. Before, every Agent failed to start and Nodex reported only that startup transport failed. The commands your Agents run still receive your `NODE_OPTIONS` unchanged.
+
 ## [0.6.0] - 2026-11-29
 
 Mini and Claude Code workflow runs

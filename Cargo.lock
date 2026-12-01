@@ -1379,7 +1379,7 @@ dependencies = [
 
 [[package]]
 name = "nodex-browser-profile-helper"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "aes",
  "cbc",
@@ -1396,7 +1396,7 @@ dependencies = [
 
 [[package]]
 name = "nodex-cli"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -1424,7 +1424,7 @@ dependencies = [
 
 [[package]]
 name = "nodex-core"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "base64 0.23.1",
  "caseless",
@@ -1460,7 +1460,7 @@ dependencies = [
 
 [[package]]
 name = "nodex-core-contracts"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "hex",
  "serde",
@@ -1471,7 +1471,7 @@ dependencies = [
 
 [[package]]
 name = "nodex-core-protocol"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "getrandom 0.4.3",
  "hex",
@@ -1489,7 +1489,7 @@ dependencies = [
 
 [[package]]
 name = "nodex-core-server"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "async-stream",
  "axum",
@@ -1528,7 +1528,7 @@ dependencies = [
 
 [[package]]
 name = "nodex-markdown"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "chrono",
  "comrak",
@@ -1541,7 +1541,7 @@ dependencies = [
 
 [[package]]
 name = "nodex-platform"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "axum",
  "getrandom 0.4.3",
@@ -1559,7 +1559,7 @@ dependencies = [
 
 [[package]]
 name = "nodex-profile"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "chrono",
  "nodex-core",
@@ -1575,7 +1575,7 @@ dependencies = [
 
 [[package]]
 name = "nodex-search-kernel"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "hashbrown 0.17.1",
  "icu_properties",
@@ -1592,14 +1592,14 @@ dependencies = [
 
 [[package]]
 name = "nodex-sqlite-query"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "rusqlite",
 ]
 
 [[package]]
 name = "nodex-store-format"
-version = "0.6.1"
+version = "0.6.2"
 
 [[package]]
 name = "nom"

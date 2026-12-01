@@ -1,1 +1,0 @@
-Browsing through many chats no longer makes Nodex use more and more memory. Chats, Inbox views and Terminals you leave are released instead of lingering in the background, including the history of Codex chats that stay in the list, and image previews share a bounded cache, so a window that has visited dozens of long chats returns to its usual footprint.
