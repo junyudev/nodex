@@ -1,6 +1,16 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import { verifyCommandSteps, verifyStaticCheckSteps } from "./verify-vite-plus-workflow-contracts";
+import {
+  verifyCommandSteps,
+  verifyStaticCheckSteps,
+  verifyVitePlusVersion,
+} from "./verify-vite-plus-workflow-contracts";
+
+test("rejects an older workspace CLI even when the CI launcher has been upgraded", () => {
+  expect(() => verifyVitePlusVersion("1.5.1", "1.4.0", "1.5.1")).toThrow(
+    /catalog 1\.5\.1, workspace 1\.4\.0, CI launcher 1\.5\.1/u,
+  );
+});
 
 describe("Vite+ CI command ownership", () => {
   test("accepts direct vp commands after the shared setup action", () => {

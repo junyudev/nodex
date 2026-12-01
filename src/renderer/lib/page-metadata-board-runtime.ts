@@ -70,10 +70,8 @@ const readBoardProjectionBestEffort = async (
   }
 };
 
-const changedFields = (
-  patch: Partial<PageInput>,
-  didMutate: boolean,
-): readonly PageUpdateField[] => (didMutate ? (Object.keys(patch) as PageUpdateField[]) : []);
+const changedFields = (patch: Partial<PageInput>, didMutate: boolean): readonly PageUpdateField[] =>
+  didMutate ? (Object.keys(patch) as PageUpdateField[]) : [];
 
 /**
  * Adapts the canonical Page metadata command to the Board result shape without

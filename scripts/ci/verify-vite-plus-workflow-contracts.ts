@@ -1,4 +1,5 @@
 import { readFileSync, readdirSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 
 import { load } from "js-yaml";
@@ -13,8 +14,7 @@ import {
 import type { UnknownRecord } from "./github-workflow-files";
 
 const sharedSetupAction = "./.github/actions/setup-vite-plus";
-const setupVpCommit = "313600b80b104eadebb9111787d37a2e83e014ca";
-const pinnedSetupVpAction = `voidzero-dev/setup-vp@${setupVpCommit}`;
+const pinnedSetupVpAction = /^voidzero-dev\/setup-vp@[0-9a-f]{40}$/u;
 const forbiddenSetupActions = ["pnpm/action-setup@", "actions/setup-node@"] as const;
 const pnpmCommandPattern = /\bpnpm(?:\.cmd)?\b/u;
 const vpCommandPattern =
@@ -108,10 +108,13 @@ const verifySharedSetupAction = (): void => {
   if (steps.length !== 1) throw new Error(`${sharedSetupAction} must own one setup step`);
 
   const setup = steps[0];
-  if (!setup || setup.uses !== pinnedSetupVpAction) {
-    throw new Error(`${sharedSetupAction} must pin setup-vp to ${setupVpCommit}`);
+  if (typeof setup?.uses !== "string" || !pinnedSetupVpAction.test(setup.uses)) {
+    throw new Error(`${sharedSetupAction} must pin setup-vp to a full commit SHA`);
   }
   const inputs = requireRecord(setup.with, `${sharedSetupAction}.with`);
+  if (inputs["version-file"] !== "pnpm-workspace.yaml" || Object.hasOwn(inputs, "version")) {
+    throw new Error(`${sharedSetupAction} must resolve Vite+ from the workspace catalog`);
+  }
   if (inputs["node-version-file"] !== ".node-version") {
     throw new Error(`${sharedSetupAction} must resolve Node.js from .node-version`);
   }
@@ -120,6 +123,62 @@ const verifySharedSetupAction = (): void => {
   }
   if (inputs["run-install"] !== false) {
     throw new Error(`${sharedSetupAction} must preserve each job's dependency-install ordering`);
+  }
+};
+
+export const verifyVitePlusVersion = (
+  catalogVersion: unknown,
+  workspaceVersion: unknown,
+  launcherVersion?: string,
+): void => {
+  if (typeof catalogVersion !== "string" || !/^\d+\.\d+\.\d+$/u.test(catalogVersion)) {
+    throw new Error("Pin an exact vite-plus release in the workspace catalog");
+  }
+  if (
+    workspaceVersion !== catalogVersion ||
+    (launcherVersion !== undefined && launcherVersion !== catalogVersion)
+  ) {
+    throw new Error(
+      `Vite+ version mismatch: catalog ${catalogVersion}, workspace ${String(workspaceVersion)}` +
+        (launcherVersion === undefined ? "" : `, CI launcher ${launcherVersion || "(unknown)"}`),
+    );
+  }
+};
+
+const verifyInstalledToolchain = (): void => {
+  const workspace = readAutomationFile(path.join(repositoryRoot, "pnpm-workspace.yaml"));
+  const catalog = requireRecord(workspace.catalog, "pnpm-workspace.yaml catalog");
+  const require = createRequire(import.meta.url);
+  const readManifest = (file: string): UnknownRecord =>
+    requireRecord(JSON.parse(readFileSync(file, "utf8")), file);
+
+  const cliPath = require.resolve("vite-plus/package.json");
+  const cli = readManifest(cliPath);
+  verifyVitePlusVersion(catalog["vite-plus"], cli.version, process.env.NODEX_CI_VITE_PLUS_VERSION);
+
+  const bundled = requireRecord(cli.dependencies, "vite-plus dependencies");
+  const vite = readManifest(require.resolve("vite/package.json"));
+  const viteAlias = `npm:${String(vite.name)}@${String(vite.version)}`;
+  if (viteAlias !== bundled.vite) {
+    throw new Error(
+      `Workspace Vite ${viteAlias} must match the Vite+ dependency ${String(bundled.vite)}`,
+    );
+  }
+
+  const vitestPath = require.resolve("vitest/package.json");
+  const browserPath = require.resolve("@vitest/browser-playwright/package.json");
+  const vitest = readManifest(vitestPath);
+  const browser = readManifest(browserPath);
+  if (
+    vitest.version !== bundled.vitest ||
+    browser.version !== bundled.vitest ||
+    createRequire(cliPath).resolve("vitest/package.json") !== vitestPath ||
+    createRequire(browserPath).resolve("vitest/package.json") !== vitestPath
+  ) {
+    throw new Error(
+      `Workspace Vitest (${String(vitest.version)}), Playwright provider (${String(browser.version)}), ` +
+        `and Vite+ must use the same Vitest ${String(bundled.vitest)} installation`,
+    );
   }
 };
 
@@ -175,7 +234,6 @@ export const verifyVitePlusWorkflowContracts = (): number => {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename)) {
   const count = verifyVitePlusWorkflowContracts();
-  process.stdout.write(
-    `Verified ${count} direct Vite+ CI commands and the shared setup boundary.\n`,
-  );
+  verifyInstalledToolchain();
+  process.stdout.write(`Verified ${count} direct Vite+ CI commands and the installed toolchain.\n`);
 }

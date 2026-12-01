@@ -12,15 +12,17 @@ vp install --frozen-lockfile
 ```
 
 Nodex pins Node `24.22.1` in `.node-version` and pnpm `12.15.0` in
-`package.json`; Vite+ resolves both declarations for the project. The exact
-`vite-plus` development dependency pins the project toolchain independently of
-the globally installed launcher version.
+`package.json`. The catalog in `pnpm-workspace.yaml` pins Vite+ for every workspace
+package and for the launcher GitHub Actions installs. On a development machine,
+`vp --version` shows both the global launcher and project toolchain. Use
+`vp upgrade` to refresh the global launcher used by package-manager commands.
 
-Upgrade `vite-plus` and the `@voidzero-dev/vite-plus-core` alias together across
-workspace manifests and overrides. Keep Vitest, its browser provider, and the
-major-5 utility overrides aligned with the version reported by
-`vp toolchain vitest`; install dependencies and run `vp pm audit --level low`
-after refreshing those pins.
+To upgrade the workspace toolchain, change the catalog's Vite+ pin and match its
+published Vite Core alias, Vitest, and Playwright provider. Review the versioned
+patches, regenerate `pnpm-lock.yaml`, then run
+`vp run ci:vite-plus-workflow-contracts`. CI checks the launcher and workspace
+against the catalog and verifies that Vite+ and the browser provider share the
+workspace Vitest installation.
 
 Dependency updates must satisfy pnpm's minimum release age (24 hours by default).
 Do not add release-age exclusions to resolve peer conflicts. Run `vp install`,
@@ -33,7 +35,7 @@ Do not add release-age exclusions to resolve peer conflicts. Run `vp install`,
 - Base UI `1.9.0` queued popup focus must respect an already focused open descendant
   in the same floating tree. Its runtime patch covers both module formats; retain
   the controlled-frame menu regression when updating the package.
-- `@vitest/browser` `5.0.5` retains WebSocket close codes and reasons in its
+- `@vitest/browser` retains WebSocket close codes and reasons in its
   existing debug log. The patch changes diagnostics only; remove it when upstream
   provides equivalent disconnect attribution.
 - `@pierre/diffs` supplies `@pierre/theme@2.0.0`. Trees `1.0.0-beta.6` pins

@@ -88,14 +88,12 @@ export type CodexPendingServerRequestFor<Kind extends CodexPendingServerRequestK
 
 export type CodexPendingServerRequestResponse<Entry extends CodexPendingServerRequest> =
   Entry extends CodexPendingApproval
-    ?
-        | CommandExecutionRequestApprovalResponse
-        | FileChangeRequestApprovalResponse
-        | typeof CodexAppServerNoResponse
+    ? | CommandExecutionRequestApprovalResponse
+      | FileChangeRequestApprovalResponse
+      | typeof CodexAppServerNoResponse
     : Entry extends CodexPendingUserInput
-      ?
-          | { readonly answers: Readonly<Record<string, { readonly answers: readonly string[] }>> }
-          | typeof CodexAppServerNoResponse
+      ? | { readonly answers: Readonly<Record<string, { readonly answers: readonly string[] }>> }
+        | typeof CodexAppServerNoResponse
       : Entry extends CodexPendingMcpServerElicitation
         ? McpServerElicitationRequestResponse | typeof CodexAppServerNoResponse
         : Entry extends CodexPendingPermissionRequest

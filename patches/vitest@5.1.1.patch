@@ -1,17 +1,8 @@
-diff --git a/dist/chunks/index.1TqnEahn.js b/dist/chunks/index.1TqnEahn.js
-index 50dd001b7b24be2eac6f37eeb1929ad4645aa1a9..2acbb4505bce78862daeea70f17e38f3d21ede66 100644
---- a/dist/chunks/index.1TqnEahn.js
-+++ b/dist/chunks/index.1TqnEahn.js
-@@ -3579,7 +3579,7 @@ class ServerModuleRunner extends ModuleRunner {
- 				try {
- 					const result = await transformService.fetch(data[0], data[1], environment, false, data[2]);
- 					if ("tmp" in result) {
--						const code = await readFile(result.tmp);
-+						const code = await readFile(result.tmp, "utf-8");
- 						return { result: {
- 							...result,
- 							code
-@@ -4807,14 +4807,14 @@ async function maybeCollectChromiumGarbage(project, sessionId) {
+diff --git a/dist/chunks/index.ER9afepi.js b/dist/chunks/index.ER9afepi.js
+index 184bf78f508cad3e06eb92c684ba8eb86add687e..3c1f312a3c323cc9d9f7b219fece1806c2ddcfcb 100644
+--- a/dist/chunks/index.ER9afepi.js
++++ b/dist/chunks/index.ER9afepi.js
+@@ -4874,14 +4874,14 @@
  		// https://source.chromium.org/chromium/chromium/src/+/main:base/files/file_util_posix.cc
  		const tempDirectory = process.env.TMPDIR || "/tmp";
  		let operationStart = performance.now();
@@ -32,7 +23,7 @@ index 50dd001b7b24be2eac6f37eeb1929ad4645aa1a9..2acbb4505bce78862daeea70f17e38f3
  		operationStart = performance.now();
  		// `detach` is available only internally and not on CDPSession type
  		const cdp = await provider.getCDPSession(sessionId);
-@@ -4830,15 +4830,19 @@ async function maybeCollectChromiumGarbage(project, sessionId) {
+@@ -4897,15 +4897,19 @@
  			});
  			diagnostics.cdpDetachMs = performance.now() - operationStart;
  		}

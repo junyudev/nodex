@@ -110,9 +110,8 @@ export const libraryContentRoute: LibraryContentRoutingContext = {
  * Resolve the Project presentation or default destination, when selected.
  * Library routing has no default Project; content operations remain available.
  */
-export const projectIdFromContentRoutingContext = (
-  context: ContentRoutingContext,
-): string | null => (context.kind === "project" ? context.projectId : null);
+export const projectIdFromContentRoutingContext = (context: ContentRoutingContext): string | null =>
+  context.kind === "project" ? context.projectId : null;
 
 export const contentRoutingContextKey = (context: ContentRoutingContext): string => {
   const parsed = parseContentRoutingContext(context);

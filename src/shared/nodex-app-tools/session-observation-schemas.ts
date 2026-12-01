@@ -235,9 +235,8 @@ export const normalizeSessionObservationArguments = <T extends Record<string, un
 ): T => ({
   ...input,
   ...Object.fromEntries(
-    Object.entries({ limit: 50, runLimit: 50, maxCharsPerItem: 8000 }).flatMap(
-      ([field, maximum]) =>
-        typeof input[field] === "number" ? [[field, Math.min(input[field], maximum)]] : [],
+    Object.entries({ limit: 50, runLimit: 50, maxCharsPerItem: 8000 }).flatMap(([field, maximum]) =>
+      typeof input[field] === "number" ? [[field, Math.min(input[field], maximum)]] : [],
     ),
   ),
 });

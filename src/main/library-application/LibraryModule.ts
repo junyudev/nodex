@@ -182,17 +182,13 @@ export const live: Layer.Layer<LibraryModule, never, CoreAuthority | CoreSession
         read: LibraryEffect<A>,
         minimumCommitSeq = 0,
       ): LibraryEffect<A> =>
-        readCoreProjectionAtLeast(
-          read,
-          authority.identity.storeEpoch,
-          minimumCommitSeq,
-          (result) =>
-            result.ok
-              ? {
-                  store_epoch: result.value.storeEpoch,
-                  commit_head: result.value.commitSeq,
-                }
-              : null,
+        readCoreProjectionAtLeast(read, authority.identity.storeEpoch, minimumCommitSeq, (result) =>
+          result.ok
+            ? {
+                store_epoch: result.value.storeEpoch,
+                commit_head: result.value.commitSeq,
+              }
+            : null,
         );
 
       return LibraryModule.of({

@@ -754,7 +754,7 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
           if (activity)
             yield* (
               pip?.observeRuntimeActivity({ ...target, taskId, ...activity }, isCurrent) ??
-                Effect.void
+              Effect.void
             );
           return {};
         }

@@ -174,17 +174,13 @@ export const live: Layer.Layer<DatabaseModule, never, CoreAuthority | CoreSessio
             read: { ...request.read, minimumCommitSeq: 0 },
           }),
         );
-        return readCoreProjectionAtLeast(
-          attempt,
-          identity.storeEpoch,
-          minimumCommitSeq,
-          (result) =>
-            result.ok
-              ? {
-                  store_epoch: result.value.storeEpoch,
-                  commit_head: result.value.commitSeq,
-                }
-              : null,
+        return readCoreProjectionAtLeast(attempt, identity.storeEpoch, minimumCommitSeq, (result) =>
+          result.ok
+            ? {
+                store_epoch: result.value.storeEpoch,
+                commit_head: result.value.commitSeq,
+              }
+            : null,
         );
       };
       const readLibrary = (
@@ -196,17 +192,13 @@ export const live: Layer.Layer<DatabaseModule, never, CoreAuthority | CoreSessio
             read: { ...request.read, minimumCommitSeq: 0 } as LibraryDatabaseReadV2,
           }),
         );
-        return readCoreProjectionAtLeast(
-          attempt,
-          identity.storeEpoch,
-          minimumCommitSeq,
-          (result) =>
-            result.ok
-              ? {
-                  store_epoch: result.value.storeEpoch,
-                  commit_head: result.value.commitSeq,
-                }
-              : null,
+        return readCoreProjectionAtLeast(attempt, identity.storeEpoch, minimumCommitSeq, (result) =>
+          result.ok
+            ? {
+                store_epoch: result.value.storeEpoch,
+                commit_head: result.value.commitSeq,
+              }
+            : null,
         );
       };
       const readProjection = (

@@ -152,10 +152,7 @@ export const UNGROUPED_SCOPE_KEY = "all";
 export const groupScopeKeyForColumn = (groupKey: string | null): string =>
   groupKey === null ? "unassigned" : `key:${JSON.stringify(groupKey)}`;
 
-export const groupScopeKeyForPath = (
-  groupKey: string | null,
-  subgroupKey: string | null,
-): string =>
+export const groupScopeKeyForPath = (groupKey: string | null, subgroupKey: string | null): string =>
   subgroupKey === null
     ? groupScopeKeyForColumn(groupKey)
     : `${groupScopeKeyForColumn(groupKey)}/sub:${JSON.stringify(subgroupKey)}`;
