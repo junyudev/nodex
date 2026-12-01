@@ -16,6 +16,7 @@ you, a Turn that is your move, and what each action does read exactly as they do
   number of things waiting on you, never what is merely running.
 - **Shown or hidden.** Mini starts hidden: only its shortcut opens it. **Show Mini** in the
   account menu at the foot of the rail shows it over other apps, and **Hide Mini** hides it again.
+  Right-clicking the dock offers the same switch beside `Settings`, which opens Nodex's Settings.
   Settings → General → **Mini** offers the same as `Off`, `When active` (rests on screen only
   while something is your concern) and `Always` (the default once shown); hiding and showing keep
   the last of the two.
@@ -146,7 +147,7 @@ Mini reads Projects with `projects.list` and the chat list and unread state with
 `chat.markRead` to act in them. A chat with no Agent selected uses the Inbox's chat Agent
 and effort. Images imported into the Library attach by their Library File reference. The
 composer reads the desktop's Agent catalog for the models its chip offers, and may make one the
-Inbox's chat Agent; Mini changes no other setting.
+Inbox's chat Agent. Beyond that, Mini changes only whether it is shown, from its dock's menu.
 
 Mini reads the Library Inbox window and current Page Turns with `inbox.window` and
 `inbox.turns`. It uses `inbox.decide` to accept, start, or reply when the Page Turn is the

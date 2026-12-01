@@ -53,6 +53,7 @@ export const miniHost = {
   release: (generation: number) =>
     void invokeRendererControl("mini:release", generation).catch(ignore),
   open: (target: MiniOpenTarget) => void invokeRendererControl("mini:open", target).catch(ignore),
+  menu: () => void invokeRendererControl("mini:menu").catch(ignore),
   layout: (layout: MiniContentLayout | null, dockWidth: number) =>
     void invokeRendererControl("mini:layout", layout, dockWidth).catch(ignore),
   previewVisibility: (sessionId: string, visibility: MiniPreviewVisibility) =>

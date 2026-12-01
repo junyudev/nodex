@@ -6,9 +6,13 @@ import { z } from "zod";
 import { InboxScopeSchema } from "../../../shared/schemas/inbox-scope";
 import { miniDockWidth } from "../../../shared/mini";
 import { MINI_WINDOW_WIDTH } from "../../mini/mini-geometry";
+import type { MiniOpenTarget } from "../../../shared/mini";
 import { RemoteHostedPipRuntime } from "../../host-runtime/RemoteHostedPipRuntime";
 import { MiniCompanion } from "../../mini/MiniCompanion";
 import { MiniRuntime } from "../../mini/MiniRuntime";
+import { buildMiniMenu } from "../../mini/mini-menu";
+import type { MiniWindowController } from "../../mini/mini-window-controller";
+import { ScopedCallbackRuntime } from "../../app/ScopedCallbackRuntime";
 import { DeepLinkRuntime } from "../../host-runtime/DeepLinkRuntime";
 import { RendererClientRuntime } from "../../host-runtime/RendererClientRuntime";
 import { MainConfig } from "../../app/MainConfig";
@@ -70,6 +74,7 @@ export const live = Layer.effectDiscard(
     const windows = yield* WindowRuntime;
     const links = yield* DeepLinkRuntime;
     const rendererClients = yield* RendererClientRuntime;
+    const callbacks = yield* ScopedCallbackRuntime;
     const run = <A>(
       event: IpcMainInvokeEvent,
       operation: string,
@@ -83,6 +88,20 @@ export const live = Layer.effectDiscard(
         },
         catch: (cause) => new MiniIpcError({ operation, cause }),
       });
+    // Opening holds Mini's keyboard ownership until the Nodex window has the target.
+    const openTarget = (panel: MiniWindowController, target: MiniOpenTarget) =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => panel.beginOpen()),
+        () => links.openMiniTarget(target),
+        (settle, exit) => Effect.sync(() => settle(exit._tag === "Success")),
+      );
+    // A menu choice outlives the request that showed the menu.
+    const fromMenu = <E>(operation: string, effect: Effect.Effect<void, E>) =>
+      void callbacks.fork(
+        effect.pipe(
+          Effect.catch((error) => Effect.logWarning(`Mini menu could not ${operation}`, error)),
+        ),
+      );
     yield* ipc.handleControl("mini:ready", (event) =>
       run(event, "ready", (panel) => {
         // Keep capability delivery and microphone cleanup on the standard renderer lifetime.
@@ -124,13 +143,28 @@ export const live = Layer.effectDiscard(
       ),
     );
     yield* ipc.handleControl("mini:open", (event, input) =>
-      Effect.acquireUseRelease(
-        run(event, "open", (panel) => {
-          const target = Open.parse(input);
-          return { target, settle: panel.beginOpen() };
-        }),
-        ({ target }) => links.openMiniTarget(target),
-        ({ settle }, exit) => Effect.sync(() => settle(exit._tag === "Success")),
+      run(event, "open", (panel) => ({ panel, target: Open.parse(input) })).pipe(
+        Effect.flatMap(({ panel, target }) => openTarget(panel, target)),
+      ),
+    );
+    yield* ipc.handleControl("mini:menu", (event) =>
+      run(event, "menu", (panel) => panel).pipe(
+        Effect.flatMap((panel) =>
+          mini.shown.pipe(
+            Effect.mapError((cause) => new MiniIpcError({ operation: "menu", cause })),
+            Effect.map((shown) =>
+              panel.popupMenu(
+                buildMiniMenu({
+                  shown,
+                  openSettings: () =>
+                    fromMenu("open Settings", openTarget(panel, { kind: "settings" })),
+                  setShown: (next) =>
+                    fromMenu(next ? "show Mini" : "hide Mini", mini.setShown(next)),
+                }),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }),

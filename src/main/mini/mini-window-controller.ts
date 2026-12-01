@@ -1,5 +1,5 @@
 import { BrowserWindow, screen, systemPreferences } from "electron";
-import type { Display } from "electron";
+import type { Display, Menu } from "electron";
 import {
   EMPTY_MINI_COVERAGE,
   MINI_PRESENTATION_CHANNEL,
@@ -359,6 +359,17 @@ export class MiniWindowController {
         hasKeyboard: this.#window?.isFocused() ?? false,
       });
     };
+  }
+
+  /**
+   * Shows a context menu over the panel. Choosing from it is not leaving Mini, so a focused Mini
+   * keeps the keyboard while the menu is up.
+   */
+  popupMenu(menu: Menu): void {
+    const window = this.#window;
+    if (!window || window.isDestroyed() || this.#state.event.kind === "hidden") return;
+    const release = this.#holdBlur();
+    menu.popup({ window, callback: release });
   }
 
   async withDialog<A>(senderId: number, open: () => Promise<A>): Promise<A> {

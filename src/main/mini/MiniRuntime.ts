@@ -48,6 +48,12 @@ export interface MiniRuntimeService {
   /** What Mini stands in for while it rests on the unlocked desktop. */
   readonly restingCoverage: () => MiniCoverage;
   readonly panel: MiniWindowController | null;
+  /** Whether the Profile shows Mini over other apps. */
+  readonly shown: Effect.Effect<boolean, ApplicationSettingsError>;
+  /** Shows Mini over other apps, or hides it until its shortcut asks for it. */
+  readonly setShown: (
+    shown: boolean,
+  ) => Effect.Effect<void, ApplicationSettingsError | ApplicationSettingsConflictError>;
   readonly requestPreviewDock: Effect.Effect<
     void,
     ApplicationSettingsError | ApplicationSettingsConflictError
@@ -118,6 +124,8 @@ export const live = (preloadPath: string) =>
       if (!supported) {
         return MiniRuntime.of({
           panel: null,
+          shown: Effect.succeed(false),
+          setShown: () => Effect.void,
           requestPreviewDock: Effect.void,
           setPreviewsDocked: () => Effect.void,
           restingCoverage: () => EMPTY_MINI_COVERAGE,
@@ -244,7 +252,9 @@ export const live = (preloadPath: string) =>
         Effect.forkScoped({ startImmediately: true }),
       );
       const dockRequest = yield* FiberHandle.make<void>();
-      const showMini = settings.update({ type: "update-mini", input: { shown: true } });
+      const setShown = (shown: boolean) =>
+        settings.update({ type: "update-mini", input: { shown } }).pipe(Effect.asVoid);
+      const showMini = setShown(true);
       const requestPreviewDock = Effect.gen(function* () {
         yield* showMini;
         yield* Effect.sync(() =>
@@ -292,6 +302,8 @@ export const live = (preloadPath: string) =>
       );
       return MiniRuntime.of({
         panel,
+        shown: settings.snapshot().pipe(Effect.map((snapshot) => snapshot.mini.shown)),
+        setShown,
         requestPreviewDock,
         setPreviewsDocked: (docked) =>
           Effect.gen(function* () {

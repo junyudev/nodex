@@ -466,6 +466,7 @@ type ControlEndpointPolicy =
   | "mini:focus"
   | "mini:release"
   | "mini:open"
+  | "mini:menu"
   | "global-dictation:event"
   | "global-dictation-hotkey-capture:cancel"
   | "global-dictation:keyboard-layout:update"

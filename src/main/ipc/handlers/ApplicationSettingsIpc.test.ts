@@ -179,6 +179,8 @@ it.effect("validates and persists settings with the owning window authority", ()
             Layer.succeed(DictationRuntime, dictation),
             Layer.succeed(MiniRuntime, {
               panel: null,
+              shown: Effect.succeed(false),
+              setShown: () => Effect.void,
               requestPreviewDock: Effect.void,
               setPreviewsDocked: () => Effect.void,
               restingCoverage: () => ({ chats: [], turns: [], showing: false }),

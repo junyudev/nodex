@@ -175,7 +175,8 @@ export type MiniDrag =
 export type MiniOpenTarget =
   | { readonly kind: "inbox"; readonly scope: import("./inbox").InboxScope }
   | { readonly kind: "page"; readonly pageId: string }
-  | { readonly kind: "session"; readonly sessionId: string };
+  | { readonly kind: "session"; readonly sessionId: string }
+  | { readonly kind: "settings" };
 
 /** Companion methods the panel may call; everything else in the contract is the phone's alone. */
 export const MINI_COMPANION_METHODS = [
@@ -239,6 +240,8 @@ export interface MiniIpcApi {
   "mini:release": { args: [generation: number]; result: void };
   /** Bring a Nodex window forward showing the target; Mini keeps resting. */
   "mini:open": { args: [target: MiniOpenTarget]; result: void };
+  /** Offer Mini's own menu at the pointer: Settings, and showing or hiding Mini. */
+  "mini:menu": { args: []; result: void };
   /** One Member companion call, as the personal Space's owner on this desktop. */
   "mini:companion:invoke": {
     args: [method: MiniCompanionMethod, params: unknown];

@@ -507,6 +507,8 @@ describe("RemoteHostedPipIntegration", () => {
         });
         const mini = MiniRuntime.of({
           panel: null,
+          shown: Effect.succeed(false),
+          setShown: () => Effect.void,
           requestPreviewDock: Deferred.succeed(dockRequested, undefined).pipe(Effect.asVoid),
           setPreviewsDocked: (value) => Deferred.succeed(docked, value).pipe(Effect.asVoid),
           restingCoverage: () => ({ chats: [], turns: [], showing: false }),

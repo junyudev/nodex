@@ -34,6 +34,7 @@ import { DeepLinkRuntime } from "../../host-runtime/DeepLinkRuntime";
 import { RemoteHostedPipRuntime } from "../../host-runtime/RemoteHostedPipRuntime";
 import { RendererClientRuntime } from "../../host-runtime/RendererClientRuntime";
 import { live as miniIpcLive } from "./MiniIpc";
+import { ScopedCallbackRuntime } from "../../app/ScopedCallbackRuntime";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 
@@ -282,6 +283,7 @@ it.effect("only the owned Mini document can submit bounded layout and preview vi
             Layer.succeed(MiniCompanion, {} as MiniCompanion["Service"]),
             Layer.succeed(DeepLinkRuntime, {} as DeepLinkRuntime["Service"]),
             Layer.succeed(RendererClientRuntime, {} as RendererClientRuntime["Service"]),
+            Layer.succeed(ScopedCallbackRuntime, {} as ScopedCallbackRuntime["Service"]),
             Layer.succeed(RemoteHostedPipRuntime, previews),
             Layer.succeed(WindowRuntime, {
               hasAuxiliaryRole: (id, role) => id === 42 && role === "mini",

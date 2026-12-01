@@ -1,5 +1,4 @@
 import type { MiniOpenTarget } from "../../shared/mini";
-import type { InboxScope } from "../../shared/inbox";
 import {
   EXECUTE_WORKBENCH_COMMAND_HOST_CHANNEL,
   type WorkbenchCommandInvocation,
@@ -68,7 +67,8 @@ export const live = (options: DeepLinkRuntimeOptions) =>
         pending: [] as NodexDeepLinkTarget[],
         resolved: [] as QualifiedSpaceDeepLink[],
       });
-      let pendingInbox: InboxScope | null = null;
+      // A Workbench command Mini asked for, waiting for the personal window to be ready.
+      let pendingCommand: WorkbenchCommandInvocation | null = null;
       let spaces: SpaceLinkResolver | null = null;
       const fail = (cause: unknown) =>
         new DeepLinkRuntimeError({ operation: "resolve-link", cause });
@@ -101,19 +101,10 @@ export const live = (options: DeepLinkRuntimeOptions) =>
             return null;
           return window;
         };
-        if (pendingInbox && spaces) {
-          const inbox = pendingInbox;
+        if (pendingCommand && spaces) {
           const window = readyWindow(spaces.personalSpaceId, false);
-          if (
-            safeSendToWindow(window, EXECUTE_WORKBENCH_COMMAND_HOST_CHANNEL, [
-              {
-                commandId: "openInbox",
-                source: "toolbar",
-                inboxScope: inbox,
-              } satisfies WorkbenchCommandInvocation,
-            ])
-          )
-            pendingInbox = null;
+          if (safeSendToWindow(window, EXECUTE_WORKBENCH_COMMAND_HOST_CHANNEL, [pendingCommand]))
+            pendingCommand = null;
         }
         for (const target of snapshot.resolved) {
           const window = readyWindow(target.spaceId, true);
@@ -191,8 +182,11 @@ export const live = (options: DeepLinkRuntimeOptions) =>
             if (!spaces) return yield* fail(new Error("Space routing is not ready"));
             const spaceId = spaces.personalSpaceId;
             const focus = options.focusPersonalWindow ?? options.focusWindow;
-            if (target.kind === "inbox") {
-              pendingInbox = target.scope;
+            if (target.kind === "inbox" || target.kind === "settings") {
+              pendingCommand =
+                target.kind === "inbox"
+                  ? { commandId: "openInbox", source: "toolbar", inboxScope: target.scope }
+                  : { commandId: "settings", source: "toolbar" };
               yield* Effect.sync(focus);
               return yield* flush;
             }
