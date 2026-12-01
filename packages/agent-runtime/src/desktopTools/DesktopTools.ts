@@ -43,6 +43,7 @@ import { makeCaptures, publicArguments } from "./Captures.ts";
 import { makeRepl } from "./Repl.ts";
 import { replSandboxMetadata, type ReplExecutionPolicy } from "./ReplSandboxState.ts";
 import { readDesktopToolSkills } from "./Skills.ts";
+import { withoutNodeOptions } from "../nodex/NodeStartup.ts";
 
 export const desktopToolsPath = "/mcp/node_repl";
 const turnMetadataKey = "x-codex-turn-metadata";
@@ -238,8 +239,9 @@ export function makeDesktopTools(
       sessionId: desktopSessionId(threadId),
       server: launch.tools.server,
       cwd: launch.cwd,
-      // The provider's account and the workspace's setup do not configure this launcher.
-      environment: ports.environment ?? process.env,
+      // The provider's account, the workspace's setup and the person's Node options do not
+      // configure this launcher: it, `node_repl` and its kernels are Nodex's own programs.
+      environment: withoutNodeOptions(ports.environment ?? process.env, process.platform),
       async elicit(params, signal) {
         // The REPL echoes the originating call ID. Its reverse request has its own progress token.
         const callId = params._meta?.callId;

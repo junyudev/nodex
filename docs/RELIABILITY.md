@@ -516,10 +516,11 @@ fatal diagnostics, so desktop state creation cannot block Windows startup on dir
 
 ### Local Agent Runtime conversations
 
-Agent execution starts on Nodex's verified Node with only Nodex's own Node options. A
-`NODE_OPTIONS` in the person's environment configures the commands their Agents run, never the
-execution process, so an option that Node rejects or a preload it cannot load does not stop every
-Agent. The process restores the value before it starts any child.
+Nodex's own programs on its verified Node start with only Nodex's own Node options. A
+`NODE_OPTIONS` in the person's environment configures the commands their Agents run, never Agent
+execution, the Desktop Tools REPL or the ACP MCP bridge, so an option that Node rejects or a
+preload it cannot load does not stop them. Agent execution restores the value before it starts any
+child, so Agents' commands still see it.
 
 The Host reports one diagnostic for each failed Agent Runtime startup attempt, even when the
 process exits before publishing a generation identity. Desktop sends an error event to Sentry when

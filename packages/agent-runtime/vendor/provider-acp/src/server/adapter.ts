@@ -1059,6 +1059,9 @@ function acpStdioMcpServer(
     args: [...selfInvocationArgs(self, ["acp-mcp-bridge"])],
     env: [
       { name: "ELECTRON_RUN_AS_NODE", value: "1" },
+      // The bridge is Nodex's own program: the person's Node options, which the agent's own
+      // environment may carry, would stop it before its first line.
+      { name: "NODE_OPTIONS", value: "" },
       { name: "NODEX_ACP_MCP_ENDPOINT", value: endpoint },
       { name: "NODEX_ACP_MCP_AUTHORIZATION", value: authorization },
     ],
@@ -9566,7 +9569,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     nativeSkills: false,
                   }),
                   "If `node_repl` is missing from your tool list, run " +
-                    '`ELECTRON_RUN_AS_NODE=1 "$NODEX_ACP_MCP_NODE"' +
+                    '`ELECTRON_RUN_AS_NODE=1 NODE_OPTIONS= "$NODEX_ACP_MCP_NODE"' +
                     (self.entrypoint === undefined ? "" : ' "$NODEX_ACP_MCP_ENTRYPOINT"') +
                     " acp-mcp-call --server node_repl <tool> '<arguments-json>'` in your terminal.",
                 ]

@@ -184,7 +184,14 @@ async function setup(
   const tools = makeDesktopTools(
     home,
     {
-      environment: { HOME: home, CODEX_HOME: codexHome, PATH: process.env.PATH },
+      environment: {
+        HOME: home,
+        CODEX_HOME: codexHome,
+        PATH: process.env.PATH,
+        // The person's Node options configure their commands, never the REPL launcher: Node
+        // refuses to start with this one, so every REPL here would fail if it got through.
+        NODE_OPTIONS: "--no-experimental-fetch",
+      },
       attachmentsDir,
       admit: async ({ threadId }) => {
         if (!running) return undefined;

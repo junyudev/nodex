@@ -1411,6 +1411,7 @@ describe("AcpAdapterV2", () => {
             args: ["acp-mcp-bridge"],
             env: [
               { name: "ELECTRON_RUN_AS_NODE", value: "1" },
+              { name: "NODE_OPTIONS", value: "" },
               { name: "NODEX_ACP_MCP_ENDPOINT", value: "http://127.0.0.1:43123/mcp/node_repl" },
               {
                 name: "NODEX_ACP_MCP_AUTHORIZATION",
@@ -1434,7 +1435,7 @@ describe("AcpAdapterV2", () => {
           for (const [index, { url, bearerToken }] of [catalog, plugin].entries()) {
             const bridged = servers[baseNames.length + index];
             assert.equal(bridged?.command, process.execPath);
-            assert.deepEqual(bridged?.env?.slice(1), [
+            assert.deepEqual(bridged?.env?.slice(2), [
               { name: "NODEX_ACP_MCP_ENDPOINT", value: url },
               { name: "NODEX_ACP_MCP_AUTHORIZATION", value: "Bearer " + bearerToken },
             ]);
@@ -3665,6 +3666,7 @@ describe("AcpAdapterV2", () => {
             ],
             env: [
               { name: "ELECTRON_RUN_AS_NODE", value: "1" },
+              { name: "NODE_OPTIONS", value: "" },
               { name: "NODEX_ACP_MCP_ENDPOINT", value: "http://127.0.0.1:43123/mcp" },
               { name: "NODEX_ACP_MCP_AUTHORIZATION", value: "Bearer target-thread-token" },
             ],
@@ -3679,6 +3681,7 @@ describe("AcpAdapterV2", () => {
             ],
             env: [
               { name: "ELECTRON_RUN_AS_NODE", value: "1" },
+              { name: "NODE_OPTIONS", value: "" },
               { name: "NODEX_ACP_MCP_ENDPOINT", value: "http://127.0.0.1:43123/mcp/node_repl" },
               { name: "NODEX_ACP_MCP_AUTHORIZATION", value: "Bearer target-thread-token" },
             ],
