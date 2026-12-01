@@ -22,7 +22,9 @@ published Vite Core alias, Vitest, and Playwright provider. Review the versioned
 patches, regenerate `pnpm-lock.yaml`, then run
 `vp run ci:vite-plus-workflow-contracts`. CI checks the launcher and workspace
 against the catalog and verifies that Vite+ and the browser provider share the
-workspace Vitest installation.
+workspace Vitest installation. On macOS, run `vp run codex:schemas:generate`
+and include any generated schema changes when the toolchain moves. The Effect
+Codex schema generator uses the workspace formatter.
 
 Dependency updates must satisfy pnpm's minimum release age (24 hours by default).
 Do not add release-age exclusions to resolve peer conflicts. Run `vp install`,

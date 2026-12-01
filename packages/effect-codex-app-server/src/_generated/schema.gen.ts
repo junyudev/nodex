@@ -36436,37 +36436,43 @@ export const V2ModelVerificationNotification = Schema.StructWithRest(
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ title: "ModelVerificationNotification" });
 
-export type V2NullableGatewayOAuthLoginParams = V2NullableGatewayOAuthLoginParams__GatewayOAuthLoginParams | null;
+export type V2NullableGatewayOAuthLoginParams =
+  V2NullableGatewayOAuthLoginParams__GatewayOAuthLoginParams | null;
 export const V2NullableGatewayOAuthLoginParams = Schema.Union([
   V2NullableGatewayOAuthLoginParams__GatewayOAuthLoginParams,
   Schema.Null,
 ]).annotate({ title: "Nullable_GatewayOAuthLoginParams" });
 
-export type V2NullableGatewayOAuthReadParams = V2NullableGatewayOAuthReadParams__GatewayOAuthReadParams | null;
+export type V2NullableGatewayOAuthReadParams =
+  V2NullableGatewayOAuthReadParams__GatewayOAuthReadParams | null;
 export const V2NullableGatewayOAuthReadParams = Schema.Union([
   V2NullableGatewayOAuthReadParams__GatewayOAuthReadParams,
   Schema.Null,
 ]).annotate({ title: "Nullable_GatewayOAuthReadParams" });
 
-export type V2NullableGetAccountRateLimitsParams = V2NullableGetAccountRateLimitsParams__GetAccountRateLimitsParams | null;
+export type V2NullableGetAccountRateLimitsParams =
+  V2NullableGetAccountRateLimitsParams__GetAccountRateLimitsParams | null;
 export const V2NullableGetAccountRateLimitsParams = Schema.Union([
   V2NullableGetAccountRateLimitsParams__GetAccountRateLimitsParams,
   Schema.Null,
 ]).annotate({ title: "Nullable_GetAccountRateLimitsParams" });
 
-export type V2NullableGetAccountTokenUsageParams = V2NullableGetAccountTokenUsageParams__GetAccountTokenUsageParams | null;
+export type V2NullableGetAccountTokenUsageParams =
+  V2NullableGetAccountTokenUsageParams__GetAccountTokenUsageParams | null;
 export const V2NullableGetAccountTokenUsageParams = Schema.Union([
   V2NullableGetAccountTokenUsageParams__GetAccountTokenUsageParams,
   Schema.Null,
 ]).annotate({ title: "Nullable_GetAccountTokenUsageParams" });
 
-export type V2NullableRemoteControlDisableParams = V2NullableRemoteControlDisableParams__RemoteControlDisableParams | null;
+export type V2NullableRemoteControlDisableParams =
+  V2NullableRemoteControlDisableParams__RemoteControlDisableParams | null;
 export const V2NullableRemoteControlDisableParams = Schema.Union([
   V2NullableRemoteControlDisableParams__RemoteControlDisableParams,
   Schema.Null,
 ]).annotate({ title: "Nullable_RemoteControlDisableParams" });
 
-export type V2NullableRemoteControlEnableParams = V2NullableRemoteControlEnableParams__RemoteControlEnableParams | null;
+export type V2NullableRemoteControlEnableParams =
+  V2NullableRemoteControlEnableParams__RemoteControlEnableParams | null;
 export const V2NullableRemoteControlEnableParams = Schema.Union([
   V2NullableRemoteControlEnableParams__RemoteControlEnableParams,
   Schema.Null,
