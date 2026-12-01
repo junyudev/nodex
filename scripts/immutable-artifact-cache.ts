@@ -268,11 +268,31 @@ function errorChain(error: unknown): string {
   return messages.join(": ") || String(error);
 }
 
-async function downloadAndPublish(input: EnsureImmutableArtifactInput): Promise<void> {
+async function fetchArchive(input: EnsureImmutableArtifactInput): Promise<Response> {
   const fetchImplementation = input.fetch ?? globalThis.fetch;
+  const request = { redirect: "follow" } as const;
+  const response = await fetchImplementation(input.url, request);
+  if (response.status !== 618) return response;
+
+  const source = URL.parse(input.url);
+  if (
+    source?.origin !== "https://github.com" ||
+    !/^\/[^/]+\/[^/]+\/releases\/download\//u.test(source.pathname) ||
+    URL.parse(response.url)?.origin !== "https://release-assets.githubusercontent.com"
+  ) {
+    return response;
+  }
+
+  // A cached release redirect can outlive the signed asset URL. Resolve a fresh one from GitHub.
+  await response.body?.cancel();
+  source.searchParams.set("nodex-download", randomUUID());
+  return fetchImplementation(source.href, request);
+}
+
+async function downloadAndPublish(input: EnsureImmutableArtifactInput): Promise<void> {
   let response: Response;
   try {
-    response = await fetchImplementation(input.url, { redirect: "follow" });
+    response = await fetchArchive(input);
   } catch (error) {
     throw new Error(`Failed to download ${input.label}: ${errorChain(error)}`, { cause: error });
   }

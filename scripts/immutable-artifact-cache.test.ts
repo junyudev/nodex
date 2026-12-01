@@ -247,6 +247,41 @@ describe("immutable artifact cache", () => {
     expect(fs.existsSync(destinationPath)).toBe(false);
   });
 
+  test("resolves a fresh GitHub release redirect after the signed asset expires", async () => {
+    const root = makeRoot();
+    const destinationPath = path.join(root, "runtime.tar.gz");
+    const url = new URL("https://github.com/owner/repo/releases/download/v1/runtime.tar.gz");
+    const contents = Buffer.from("verified runtime");
+    // Fetch can receive 618 from GitHub, but Response's public constructor rejects it.
+    const expired = Object.defineProperties(new Response("jwt:expired", { status: 403 }), {
+      status: { value: 618 },
+      url: { value: "https://release-assets.githubusercontent.com/old-signed-asset" },
+    });
+    const fetchArchive = vi
+      .fn<(requestUrl: string) => Promise<Response>>()
+      .mockResolvedValueOnce(expired)
+      .mockImplementation(async (requestUrl) => {
+        const refreshed = new URL(requestUrl);
+        expect(refreshed.origin + refreshed.pathname).toBe(url.href);
+        expect(refreshed.searchParams.size).toBe(1);
+        return new Response(contents);
+      });
+
+    await ensureImmutableArtifact({
+      destinationPath,
+      expectedSize: contents.length,
+      fetch: fetchArchive,
+      label: "Test runtime",
+      retryDelaysMs: [],
+      url: url.href,
+      validate: contentValidator(contents),
+    });
+
+    expect(fetchArchive).toHaveBeenCalledTimes(2);
+    expect(expired.bodyUsed).toBe(true);
+    expect(fs.readFileSync(destinationPath)).toEqual(contents);
+  });
+
   test("publishes one verified build across concurrent callers", async () => {
     const root = makeRoot();
     const destinationPath = path.join(root, "cache", HASH, "runtime.tar.gz");
