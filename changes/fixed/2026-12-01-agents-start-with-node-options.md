@@ -1,0 +1,1 @@
+Agents start again on computers whose `NODE_OPTIONS` sets an option Nodex's Node rejects or loads a preload it cannot find. Before, every Agent failed to start and Nodex reported only that startup transport failed. The commands your Agents run still receive your `NODE_OPTIONS` unchanged.

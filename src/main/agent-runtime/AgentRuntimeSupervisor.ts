@@ -28,7 +28,7 @@ import {
 import {
   AGENT_RUNTIME_START_OPERATION,
   agentRuntimeStartReasons,
-  type AgentRuntimeStartFailure,
+  type AgentRuntimeStartFailureReport,
   type HostDiagnostics,
 } from "../../host/HostDiagnostics";
 
@@ -96,20 +96,19 @@ export const agentRuntimeUnavailableMessage = (
   return undefined;
 };
 
-const classifyStartFailure = (error: unknown, activating: boolean): AgentRuntimeStartFailure => {
-  if (Cause.isTimeoutError(error)) return "startup-timeout";
-  if (activating) return "host-activation-failed";
-  if (!(error instanceof AgentRuntimeProcessError)) return "host-preparation-failed";
-  switch (error.code) {
-    case "runtime-entrypoint-missing":
-    case "process-spawn-failed":
-    case "bootstrap-rejected":
-    case "initialization-failed":
-    case "transport-failed":
-      return error.code;
-    default:
-      return error.reason === "closed" ? "exited-before-ready" : "transport-failed";
-  }
+/** The process names its own pre-readiness failures; anything else failed before it existed. */
+const classifyStartFailure = (
+  error: unknown,
+  activating: boolean,
+): AgentRuntimeStartFailureReport => {
+  if (Cause.isTimeoutError(error)) return { failure: "startup-timeout" };
+  if (activating) return { failure: "host-activation-failed" };
+  if (!(error instanceof AgentRuntimeProcessError) || !error.startFailure)
+    return { failure: "host-preparation-failed" };
+  return {
+    failure: error.startFailure,
+    ...(error.exitCode === undefined ? {} : { exitCode: error.exitCode }),
+  };
 };
 
 interface Usage {
@@ -347,16 +346,16 @@ export const make = Effect.fn("AgentRuntimeSupervisor.make")(function* <Requirem
           if (!interrupted && !shuttingDown && profileBusyMessage === undefined) {
             // One exit is observed under the gate per attempted generation, even before a child
             // has an identity. Requests, including rejected IPC reads, do not report it again.
-            const failure = classifyStartFailure(error, activating);
+            const report = classifyStartFailure(error, activating);
             yield* Effect.logError("Agent execution process could not start").pipe(
               Effect.annotateLogs({
                 operation: AGENT_RUNTIME_START_OPERATION,
-                failure,
-                reason: agentRuntimeStartReasons[failure],
+                ...report,
+                reason: agentRuntimeStartReasons[report.failure],
                 recovering,
               }),
             );
-            yield* Effect.suspend(() => options.reportStartFailure?.(failure) ?? Effect.void).pipe(
+            yield* Effect.suspend(() => options.reportStartFailure?.(report) ?? Effect.void).pipe(
               Effect.ignoreCause,
             );
           }

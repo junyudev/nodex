@@ -163,8 +163,8 @@ const conversationGraph = ConversationApplicationLive.live.pipe(
 const executionGraph = AgentRuntimeApplicationLive.runtime.pipe(
   Layer.provide(
     Layer.succeed(HostDiagnostics, {
-      reportAgentRuntimeStartFailure: (failure) =>
-        Effect.sync(() => captureAgentRuntimeStartFailure(failure)),
+      reportAgentRuntimeStartFailure: (report) =>
+        Effect.sync(() => captureAgentRuntimeStartFailure(report)),
     }),
   ),
   Layer.provide(HostDesktopToolsLive.live),

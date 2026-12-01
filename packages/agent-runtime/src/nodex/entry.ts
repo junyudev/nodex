@@ -1,10 +1,12 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import { Console } from "node:console";
 import { workerData } from "node:worker_threads";
+import { restoreChildNodeOptions } from "./NodeStartup.ts";
 
 // Standard output carries the Host protocol, so every diagnostic shares stderr, including native SDK
-// helpers loaded below. It runs before any engine module loads or starts a child.
+// helpers loaded below. Both steps run before any engine module loads or starts a child.
 globalThis.console = new Console({ stdout: process.stderr, stderr: process.stderr });
+restoreChildNodeOptions();
 
 /** Internal ACP tool helpers stay off the full engine startup path. */
 const command = process.argv[2];

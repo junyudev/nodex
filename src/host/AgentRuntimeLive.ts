@@ -832,7 +832,7 @@ const supervisor = Layer.effectContext(
           if (!(yield* fs.exists(entryPath)))
             return yield* new AgentRuntimeProcessError({
               reason: "start",
-              code: "runtime-entrypoint-missing",
+              startFailure: "runtime-entrypoint-missing",
               message: `Agent execution is not built: ${entryPath} is missing (vp run build:agent-runtime)`,
             });
           const connection = yield* acquireAgentRuntimeProcess({

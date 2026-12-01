@@ -1,5 +1,4 @@
 import { ASYNC_WAIT_TIMEOUT_MS } from "../../../config/test-timeouts";
-import { fileURLToPath } from "node:url";
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -28,6 +27,7 @@ import { HostInvocation } from "../../host/HostInvocation";
 import { DEFAULT_MODEL_POLICY, setModelOn } from "../../shared/model-policy";
 import { make as makeApplicationSettings } from "../settings/ApplicationSettings";
 import { make } from "./AgentRuntimeSupervisor";
+import { agentRuntimeSourceLaunch } from "../platform/node/agent-runtime-source.test-support";
 
 const fixture = Effect.gen(function* () {
   const started = yield* Queue.unbounded<AgentRuntimeProcessConnection>();
@@ -91,13 +91,10 @@ const startProcess = (
   > = {},
 ) =>
   acquireAgentRuntimeProcess({
-    executable: process.execPath,
-    entryPath: fileURLToPath(
-      new URL("../../../packages/agent-runtime/src/nodex/entry.ts", import.meta.url),
-    ),
+    ...agentRuntimeSourceLaunch,
     configuration: { home, cwd: home, providers: {}, ...configuration },
     profileHome: home,
-    environment: { ...process.env, NODE_OPTIONS: `--import=${import.meta.resolve("tsx")}` },
+    environment: process.env,
     host,
   });
 
@@ -159,7 +156,7 @@ it.live(
       const activating = yield* Deferred.make<AgentRuntimeProcessConnection>();
       const reports: string[] = [];
       const supervisor = yield* make({
-        reportStartFailure: (failure) => Effect.sync(() => void reports.push(failure)),
+        reportStartFailure: ({ failure }) => Effect.sync(() => void reports.push(failure)),
         acquire: () => acquireWriterLease(home).pipe(Effect.andThen(f.acquire)),
         activate: (connection) =>
           Effect.gen(function* () {
@@ -195,7 +192,7 @@ it.live("refuses an execution writer held by another Runtime process", () =>
     const supervisor = yield* make({
       acquire: (host) => startProcess(home, host),
       activate: () => Effect.succeed(() => Effect.void),
-      reportStartFailure: (failure) => Effect.sync(() => void reports.push(failure)),
+      reportStartFailure: ({ failure }) => Effect.sync(() => void reports.push(failure)),
     });
 
     const { profileBusyMessage } = yield* supervisor.get().pipe(Effect.flip);
@@ -224,7 +221,7 @@ it.live("reports a real pre-ready initialization failure from the execution proc
     const supervisor = yield* make({
       acquire: (host) => startProcess(home, host),
       activate: () => Effect.succeed(() => Effect.void),
-      reportStartFailure: (failure) => Effect.sync(() => void reports.push(failure)),
+      reportStartFailure: ({ failure }) => Effect.sync(() => void reports.push(failure)),
     });
 
     const error = yield* supervisor.get().pipe(Effect.flip);
@@ -336,13 +333,13 @@ it.effect("reports one safe startup failure per attempt despite concurrent Sessi
           return Effect.fail(
             new AgentRuntimeProcessError({
               reason: "start",
-              code: "bootstrap-rejected",
+              startFailure: "bootstrap-rejected",
               message: "C:\\private\\runtime with a private environment value",
             }),
           );
         }),
       activate: () => Effect.succeed(() => Effect.void),
-      reportStartFailure: (failure) => Effect.sync(() => void reports.push(failure)),
+      reportStartFailure: ({ failure }) => Effect.sync(() => void reports.push(failure)),
       restarts: { limit: 1, window: "5 minutes" },
     });
 

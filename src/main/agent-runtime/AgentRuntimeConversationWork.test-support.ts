@@ -48,6 +48,7 @@ import * as SessionActivity from "./AgentRuntimeSessionActivity";
 import { AgentRuntimeSessionActivity } from "./AgentRuntimeSessionActivity";
 import { AgentRuntimeSupervisor } from "./AgentRuntimeSupervisor";
 import { AgentRuntimeWorkLedger, windowRuntimeWorkId } from "./AgentRuntimeWork";
+import { agentRuntimeSourceLaunch } from "../platform/node/agent-runtime-source.test-support";
 
 /**
  * One Runtime conversation materialized from a corpus, read the way windows read it: the real
@@ -136,13 +137,9 @@ export const conversationWorkHarness = Effect.fn("test.conversationWorkHarness")
     (restore) => Effect.sync(restore),
   );
   const runtime = yield* acquireAgentRuntimeProcess({
-    executable: process.execPath,
-    entryPath: fileURLToPath(
-      new URL("../../../packages/agent-runtime/src/nodex/entry.ts", import.meta.url),
-    ),
+    ...agentRuntimeSourceLaunch,
     environment: {
       ...process.env,
-      NODE_OPTIONS: `--import=${import.meta.resolve("tsx")}`,
       NODEX_FAKE_CODEX_STATE_PATH: join(fake, "state.json"),
       NODEX_FAKE_CODEX_COMMAND_PATH: commands,
       NODEX_FAKE_CODEX_LOG_PATH: join(fake, "requests.jsonl"),

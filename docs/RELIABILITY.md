@@ -516,11 +516,19 @@ fatal diagnostics, so desktop state creation cannot block Windows startup on dir
 
 ### Local Agent Runtime conversations
 
+Agent execution starts on Nodex's verified Node with only Nodex's own Node options. A
+`NODE_OPTIONS` in the person's environment configures the commands their Agents run, never the
+execution process, so an option that Node rejects or a preload it cannot load does not stop every
+Agent. The process restores the value before it starts any child.
+
 The Host reports one diagnostic for each failed Agent Runtime startup attempt, even when the
 process exits before publishing a generation identity. Desktop sends an error event to Sentry when
 crash diagnostics are active. Search for `operation:agent-runtime.start` and filter by
-`failure_class` or `platform`. The event uses a fixed reason line for each class and excludes
-raw errors, environment values, paths, and inherited SDK context. Headless Hosts record the same
+`failure_class`, `exit_code` or `platform`. The process names each failure where it happens: an
+exit before readiness reports its exit code even when a pipe noticed first, output the Host cannot
+read is `protocol-failed`, and only a pipe that breaks while the process keeps running is
+`transport-failed`. The event uses a fixed reason line for each class and excludes raw errors,
+environment values, paths, and inherited SDK context. Headless Hosts record the same
 classification in their local logs. Normal shutdown, interruption, and an occupied Profile writer
 lease do not count as failed starts.
 

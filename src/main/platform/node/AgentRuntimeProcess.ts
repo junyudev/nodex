@@ -1,5 +1,6 @@
 import { NODEX_FAILURE_CODES } from "@nodex/agent-runtime/failure-cause";
 import { withoutAgentShell } from "./agent-shell-environment";
+import { deferChildNodeOptions } from "@nodex/agent-runtime/node-startup";
 import {
   AGENT_RUNTIME_STARTUP_FAILURE_REASONS,
   AGENT_RUNTIME_SHUTDOWN_TIMEOUT_MS,
@@ -52,6 +53,10 @@ import { MainStreamBursts } from "../../diagnostics/stream-bursts";
 import { processRoles } from "../../process-telemetry/process-roles";
 import { appToolsHostCallTimeoutMs } from "@nodex/app-tools-mcp/manifest";
 import { agentProcessLaunch, type AgentRunner } from "../../../host/HostAgentPolicy";
+import {
+  isAgentRuntimeStartFailure,
+  type AgentRuntimeStartFailure,
+} from "../../../host/HostDiagnostics";
 
 export const RUNTIME_HOME_BUSY = "runtime-home-busy";
 const runtimeHomeBusyFrame = z.object({
@@ -79,6 +84,8 @@ const HEALTH_REPORTS_PER_TICK = 5;
 /** The process's watchdog writes health reports here, apart from stdout and its backpressure. */
 const HEALTH_FD = 3;
 const SLOW_REQUEST_MS = 10_000;
+/** How long the end of a starting process may take to follow the end of its output or input. */
+const STARTUP_EXIT_GRACE = Duration.millis(500);
 // Scope release must finish even when the engine cannot answer shutdown.
 const SHUTDOWN_TIMEOUT = Duration.millis(AGENT_RUNTIME_SHUTDOWN_TIMEOUT_MS);
 
@@ -360,6 +367,15 @@ export class AgentRuntimeProcessError extends Schema.TaggedError<AgentRuntimePro
         (value): value is AgentAcpFailure => decodeAgentAcpFailure(value) !== null,
       ),
     ),
+    /**
+     * What the Host observed, in fixed terms, when this failure ends a start. Every failure the
+     * process raises before readiness sets it, so a failed start never needs inference.
+     */
+    startFailure: Schema.optional(
+      Schema.declare<AgentRuntimeStartFailure>(isAgentRuntimeStartFailure),
+    ),
+    /** The code the process exited with, when it ended on its own with one. */
+    exitCode: Schema.optional(Schema.Number),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}
@@ -368,10 +384,13 @@ const invalidTransportFrame = () =>
   new AgentRuntimeProcessError({
     reason: "protocol",
     message: "Agent Runtime returned an invalid transport frame",
+    startFailure: "protocol-failed",
   });
 
 export interface AgentRuntimeProcessOptions {
   readonly executable: string;
+  /** Node options for the execution process itself; the environment's never configure it. */
+  readonly nodeArguments?: readonly string[];
   readonly agentRunner?: AgentRunner;
   readonly entryPath: string;
   readonly configuration: AgentRuntimeConfiguration;
@@ -563,11 +582,22 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
           hostSessionPlugins: options.configuration.host.sessionPlugins,
         }
       : {}),
-  } satisfies AgentRuntimeBootstrap);
+  } satisfies AgentRuntimeBootstrap).pipe(
+    Effect.mapError(
+      (cause) =>
+        new AgentRuntimeProcessError({
+          reason: "start",
+          message: "Agent Runtime startup configuration could not be encoded",
+          startFailure: "host-preparation-failed",
+          cause,
+        }),
+    ),
+  );
   const launch = agentProcessLaunch(
     options.executable,
     [
       ...AGENT_RUNTIME_NODE_FLAGS,
+      ...(options.nodeArguments ?? []),
       options.entryPath,
       "--home",
       options.configuration.home,
@@ -589,10 +619,13 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
         killSignal: "SIGTERM",
         forceKillAfter: Duration.millis(AGENT_RUNTIME_FORCE_KILL_AFTER_MS),
         // Exactly the composed environment; provider credentials arrive over stdin instead.
-        env: {
-          ...withoutAgentShell({ ...options.environment }),
-          NODEX_AGENT_PROFILE_HOME: options.profileHome,
-        },
+        env: deferChildNodeOptions(
+          {
+            ...withoutAgentShell({ ...options.environment }),
+            NODEX_AGENT_PROFILE_HOME: options.profileHome,
+          },
+          globalThis.process.platform,
+        ),
         extendEnv: false,
         stdin: "pipe",
         stdout: "pipe",
@@ -607,7 +640,7 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
           new AgentRuntimeProcessError({
             reason: "start",
             message: "Agent Runtime could not start",
-            code: "process-spawn-failed",
+            startFailure: "process-spawn-failed",
             cause,
           }),
       ),
@@ -710,7 +743,7 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
       yield* close(
         new AgentRuntimeProcessError({
           reason: "start",
-          code: frame.reason,
+          startFailure: frame.reason,
           message: "Agent Runtime failed before readiness",
         }),
       );
@@ -765,6 +798,7 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
       return yield* new AgentRuntimeProcessError({
         reason: "pressure",
         message: "Agent Runtime Host request capacity is exhausted",
+        startFailure: "protocol-failed",
       });
     const work =
       notification.operation === "tool.call"
@@ -841,14 +875,30 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
         ),
       );
     });
+  /**
+   * A pipe that breaks before readiness usually means the process is ending: the bootstrap is
+   * larger than a pipe buffer, so its write is still pending when a process that cannot start
+   * exits. That exit says why, so the pipe fails the start only while the process keeps running.
+   */
+  const failPipe = (failure: AgentRuntimeProcessError) =>
+    Effect.suspend(() =>
+      receivedReady
+        ? failTransport(failure)
+        : Effect.exit(process.exitCode).pipe(
+            Effect.timeoutOption(STARTUP_EXIT_GRACE),
+            Effect.flatMap((exited) =>
+              Option.isSome(exited) ? Effect.void : failTransport(failure),
+            ),
+          ),
+    );
   yield* Stream.fromQueue(input).pipe(
     Stream.run(process.stdin),
     Effect.catch((cause) =>
-      failTransport(
+      failPipe(
         new AgentRuntimeProcessError({
           reason: "closed",
           message: "Could not write to Agent Runtime",
-          code: "transport-failed",
+          startFailure: "transport-failed",
           cause,
         }),
       ),
@@ -886,6 +936,7 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
           new AgentRuntimeProcessError({
             reason: "protocol",
             message: "Agent Runtime stream could not be decoded",
+            startFailure: "protocol-failed",
             cause,
           }),
       }),
@@ -903,15 +954,19 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
           }),
       }),
     ),
-    Effect.catch((cause) =>
-      failTransport(
-        new AgentRuntimeProcessError({
-          reason: "protocol",
-          message: "Agent Runtime connection ended",
-          cause,
-        }),
-      ),
-    ),
+    // Output the Host cannot read is the process's own; a stream that breaks or stops mid-frame
+    // is the pipe's, unless the process is ending.
+    Effect.catch((cause) => {
+      const unreadable =
+        cause instanceof AgentRuntimeProcessError && cause.startFailure === "protocol-failed";
+      const failure = new AgentRuntimeProcessError({
+        reason: "protocol",
+        message: "Agent Runtime connection ended",
+        startFailure: unreadable ? "protocol-failed" : "transport-failed",
+        cause,
+      });
+      return unreadable ? failTransport(failure) : failPipe(failure);
+    }),
     Effect.forkIn(scope),
   );
   // The exit observer and Scope finalizer join the same physical cleanup.
@@ -925,7 +980,7 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
       // A child may exit before the final startup failure frame reaches the pipe reader.
       (receivedReady
         ? Effect.void
-        : Fiber.await(output).pipe(Effect.timeoutOption("500 millis"), Effect.asVoid)
+        : Fiber.await(output).pipe(Effect.timeoutOption(STARTUP_EXIT_GRACE), Effect.asVoid)
       ).pipe(
         Effect.andThen(reapServers),
         Effect.andThen(
@@ -934,7 +989,8 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
               new AgentRuntimeProcessError({
                 reason: "closed",
                 message: "Agent Runtime process exited",
-                ...(Exit.isFailure(exit) ? { cause: exit.cause } : {}),
+                startFailure: "exited-before-ready",
+                ...(Exit.isSuccess(exit) ? { exitCode: exit.value } : { cause: exit.cause }),
               }),
           ),
         ),

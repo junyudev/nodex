@@ -2,7 +2,9 @@ import type { ElectronMainOptions } from "@sentry/electron/main";
 import {
   AGENT_RUNTIME_START_OPERATION,
   agentRuntimeStartReasons,
+  isAgentRuntimeStartFailure,
   type AgentRuntimeStartFailure,
+  type AgentRuntimeStartFailureReport,
 } from "../../host/HostDiagnostics";
 import { formatAppVersion } from "../../shared/app-version";
 import type { DiagnosticsSettings } from "../../shared/types";
@@ -111,8 +113,9 @@ function toBackendLogBreadcrumb(entry: BackendLogEntry): Record<string, unknown>
 const agentRuntimeStartMessage = (failure: AgentRuntimeStartFailure) =>
   `Agent execution process could not start: ${agentRuntimeStartReasons[failure]}`;
 
-const isAgentRuntimeStartFailure = (value: unknown): value is AgentRuntimeStartFailure =>
-  typeof value === "string" && Object.hasOwn(agentRuntimeStartReasons, value);
+/** An exit code is an integer the process returned; nothing else passes as one. */
+const exitCodeTag = (value: unknown) =>
+  typeof value === "string" && /^-?\d{1,10}$/u.test(value) ? { exit_code: value } : {};
 
 export async function initializeMainSentry(input: InitializeMainSentryInput): Promise<boolean> {
   if (activeAdapter) return true;
@@ -140,6 +143,7 @@ export async function initializeMainSentry(input: InitializeMainSentryInput): Pr
       tags: {
         operation: AGENT_RUNTIME_START_OPERATION,
         failure_class: failure,
+        ...exitCodeTag(event.tags.exit_code),
         platform: input.platform,
       },
       fingerprint: [AGENT_RUNTIME_START_OPERATION, failure],
@@ -171,10 +175,17 @@ export async function initializeMainSentry(input: InitializeMainSentryInput): Pr
   return true;
 }
 
-export function captureAgentRuntimeStartFailure(failure: AgentRuntimeStartFailure): void {
+export function captureAgentRuntimeStartFailure({
+  failure,
+  exitCode,
+}: AgentRuntimeStartFailureReport): void {
   activeAdapter?.captureMessage(agentRuntimeStartMessage(failure), {
     level: "error",
-    tags: { operation: AGENT_RUNTIME_START_OPERATION, failure_class: failure },
+    tags: {
+      operation: AGENT_RUNTIME_START_OPERATION,
+      failure_class: failure,
+      ...(exitCode === undefined ? {} : { exit_code: String(exitCode) }),
+    },
   });
 }
 

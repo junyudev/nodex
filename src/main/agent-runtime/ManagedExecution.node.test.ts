@@ -13,7 +13,6 @@ import { CoreAuthority, CoreSessionAccess } from "../core-runtime/CoreAuthority"
 import { make as makeHost } from "./AgentRuntimeHost";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -35,6 +34,7 @@ import { CodexNativeThreadLookup } from "../codex-application/CodexNativeThreadL
 import { CodexGateway } from "../codex-runtime/CodexGateway";
 import { make as makeFacts } from "../../host/work-observation/ManagedChatFacts";
 import { observeManagedChat } from "../../host/work-observation/managed-chat-observation";
+import { agentRuntimeSourceLaunch } from "../platform/node/agent-runtime-source.test-support";
 
 // Fresh Runtime startup has a 45s bound before the independently bounded workflows begin.
 const RUNTIME_SCENARIO_TIMEOUT_MS = 120_000;
@@ -60,14 +60,10 @@ void import(${JSON.stringify(new URL("../../../tests/e2e/fixtures/codex-queue-ap
   let hostRequest: (request: AgentHostRequest) => Effect.Effect<unknown, unknown> = () =>
     Effect.succeed({});
   const runtime = yield* acquireAgentRuntimeProcess({
-    executable: process.execPath,
-    entryPath: fileURLToPath(
-      new URL("../../../packages/agent-runtime/src/nodex/entry.ts", import.meta.url),
-    ),
+    ...agentRuntimeSourceLaunch,
     environment: {
       ...process.env,
       ...environment,
-      NODE_OPTIONS: `--import=${import.meta.resolve("tsx")}`,
     },
     configuration: {
       home,

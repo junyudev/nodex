@@ -11,6 +11,7 @@ export const agentRuntimeStartReasons = {
   "bootstrap-rejected": "Agent execution rejected its startup configuration",
   "initialization-failed": "Agent execution could not initialize before readiness",
   "transport-failed": "Agent execution startup transport failed",
+  "protocol-failed": "Agent execution wrote unreadable startup output",
   "exited-before-ready": "Agent execution process exited before readiness",
   "host-activation-failed": "Host could not activate Agent execution",
   "startup-timeout": "Agent execution startup timed out",
@@ -18,12 +19,21 @@ export const agentRuntimeStartReasons = {
 
 export type AgentRuntimeStartFailure = keyof typeof agentRuntimeStartReasons;
 
+export const isAgentRuntimeStartFailure = (value: unknown): value is AgentRuntimeStartFailure =>
+  typeof value === "string" && Object.hasOwn(agentRuntimeStartReasons, value);
+
+/** A failed start in fixed terms. An exit code is a number the process returned, never its text. */
+export interface AgentRuntimeStartFailureReport {
+  readonly failure: AgentRuntimeStartFailure;
+  readonly exitCode?: number;
+}
+
 /** A Host can provide a diagnostics sink for the same lifecycle used by desktop and headless. */
 export class HostDiagnostics extends Context.Service<
   HostDiagnostics,
   {
     readonly reportAgentRuntimeStartFailure: (
-      failure: AgentRuntimeStartFailure,
+      report: AgentRuntimeStartFailureReport,
     ) => Effect.Effect<void>;
   }
 >()("nodex/host/HostDiagnostics") {}

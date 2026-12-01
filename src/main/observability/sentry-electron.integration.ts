@@ -75,8 +75,8 @@ test("keeps crash diagnostics and streamed spans private in Electron", async () 
             Sentry.getCurrentScope().addAttachment({
               filename: "private-profile.txt", data: "private attachment",
             });
-            captureAgentRuntimeStartFailure("bootstrap-rejected");
-            captureAgentRuntimeStartFailure("bootstrap-rejected");
+            captureAgentRuntimeStartFailure({ failure: "exited-before-ready", exitCode: 9 });
+            captureAgentRuntimeStartFailure({ failure: "exited-before-ready", exitCode: 9 });
             Sentry.logger.info("private log");
             await shutdownMainSentry();
             return { envelopes, trace };
@@ -140,13 +140,14 @@ test("keeps crash diagnostics and streamed spans private in Electron", async () 
       expect(event).toMatchObject({
         level: "error",
         message:
-          "Agent execution process could not start: Agent execution rejected its startup configuration",
+          "Agent execution process could not start: Agent execution process exited before readiness",
         tags: {
           operation: "agent-runtime.start",
-          failure_class: "bootstrap-rejected",
+          failure_class: "exited-before-ready",
+          exit_code: "9",
           platform: process.platform,
         },
-        fingerprint: ["agent-runtime.start", "bootstrap-rejected"],
+        fingerprint: ["agent-runtime.start", "exited-before-ready"],
       });
       expect(event).not.toHaveProperty("breadcrumbs");
       expect(event).not.toHaveProperty("contexts");

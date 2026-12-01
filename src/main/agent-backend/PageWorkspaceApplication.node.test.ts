@@ -7,7 +7,6 @@ import { basename, dirname, join } from "node:path";
 import * as Effect from "effect/Effect";
 import { HostInvocation } from "../../host/HostInvocation";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { fileURLToPath } from "node:url";
 import { acquireAgentRuntimeProcess } from "../platform/node/AgentRuntimeProcess";
 import { expect, vi, test } from "vite-plus/test";
 import { it } from "@effect/vitest";
@@ -21,6 +20,7 @@ import { createManagedWorktree, removeManagedWorktree } from "../codex/git-workt
 import { NativeSessionWorkspace } from "./NativeSessionWorkspace";
 import { make, pageWorkspaceBranch, canonicalRepositoryUrl } from "./PageWorkspaceApplication";
 import type { AgentRuntimeApplicationConnection } from "../agent-runtime/AgentRuntimeApplication";
+import { agentRuntimeSourceLaunch } from "../platform/node/agent-runtime-source.test-support";
 const forge = vi.hoisted(() => ({ read: vi.fn() }));
 vi.mock("../github-pr-service", () => ({ readGhPrStatus: forge.read }));
 const exec = promisify(execFile);
@@ -375,11 +375,8 @@ it.live.each(["checkout", "nested", "base"] as const)(
           location === "base" ? f.repository : location === "nested" ? join(cwd, "packages") : cwd;
         if (location === "nested") yield* Effect.promise(() => mkdir(executionCwd));
         const runtime = yield* acquireAgentRuntimeProcess({
-          executable: process.execPath,
-          entryPath: fileURLToPath(
-            new URL("../../../packages/agent-runtime/src/nodex/entry.ts", import.meta.url),
-          ),
-          environment: { ...process.env, NODE_OPTIONS: `--import=${import.meta.resolve("tsx")}` },
+          ...agentRuntimeSourceLaunch,
+          environment: process.env,
           configuration: { home: f.home, cwd: f.repository, providers: {} },
           host: () => Effect.die("Cleanup must not start native work"),
         });

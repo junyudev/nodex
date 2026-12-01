@@ -39,6 +39,9 @@ if (Number.isInteger(healthFd) && healthFd > 2) {
   reportHealth();
   setInterval(reportHealth, Number(argument("--health-interval-ms") ?? 1000)).unref();
 }
+// Like a Node that cannot start this program, it exits without reading its bootstrap.
+const earlyExit = process.env.NODEX_FIXTURE_EXIT_BEFORE_BOOTSTRAP;
+if (earlyExit) process.exit(Number(earlyExit));
 const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
 const first = await lines.next();
 const bootstrap = first.done ? null : JSON.parse(first.value);

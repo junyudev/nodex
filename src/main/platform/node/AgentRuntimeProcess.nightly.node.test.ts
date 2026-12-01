@@ -34,6 +34,7 @@ import * as Stream from "effect/Stream";
 import type { AgentCommand } from "@nodex/agent-runtime/contracts";
 import { agentRuntimeHostEnvironment } from "../../agent-runtime/AgentRuntimeHostEnvironment";
 import { acquireAgentRuntimeProcess, AGENT_RUNTIME_NODE_FLAGS } from "./AgentRuntimeProcess";
+import { agentRuntimeSourceLaunch, sourceNodeArguments } from "./agent-runtime-source.test-support";
 
 let fixtureHome: string;
 beforeEach(async () => {
@@ -44,6 +45,9 @@ afterEach(async () => {
 });
 
 import { make as makeApplicationSettings } from "../../settings/ApplicationSettings";
+
+/** A stale option the bundled Node rejects at startup, as some machines still set globally. */
+const rejectedNodeOptions = "--no-experimental-fetch";
 
 const entryPath = fileURLToPath(
   new URL("../../../../tests/fixtures/agent-runtime-stdio.mjs", import.meta.url),
@@ -117,6 +121,28 @@ it.live("keeps the Profile writer diagnostic when the child exits before readine
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.live("reports a process that exits before reading its bootstrap by its exit code", () =>
+  Effect.gen(function* () {
+    const error = yield* acquireAgentRuntimeProcess({
+      executable: process.execPath,
+      entryPath,
+      configuration: {
+        home: fixtureHome,
+        cwd: fixtureHome,
+        providers: {},
+        // Larger than any pipe buffer, so the write is still pending when the process exits.
+        host: {
+          tools: [{ name: "padding", description: "x".repeat(256 * 1024), inputSchema: {} }],
+        },
+      },
+      environment: { ...process.env, NODEX_FIXTURE_EXIT_BEFORE_BOOTSTRAP: "9" },
+      host: () => Effect.void,
+    }).pipe(Effect.flip);
+    assert.equal(error.startFailure, "exited-before-ready");
+    assert.equal(error.exitCode, 9);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.live("withdraws an interrupted utility over the existing Runtime connection", () =>
   Effect.gen(function* () {
     const connection = yield* acquire();
@@ -145,7 +171,7 @@ it.live("withdraws an interrupted utility over the existing Runtime connection",
 );
 
 it.live.skipIf(process.platform === "win32")(
-  "finds Antigravity in the login-shell environment of a desktop-launched Runtime",
+  "starts a desktop Runtime its Node options would stop, keeping them and the login-shell PATH for its commands",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -153,7 +179,12 @@ it.live.skipIf(process.platform === "win32")(
       const shellBin = path.join(fixtureHome, "shell-bin");
       yield* fs.makeDirectory(shellBin);
       const agy = path.join(shellBin, "agy");
-      yield* fs.writeFileString(agy, "#!/bin/sh\nprintf 'agy 1.5.13\\n'\n", { mode: 0o700 });
+      // The person's Node options reach the commands Agents run, exactly as they set them.
+      yield* fs.writeFileString(
+        agy,
+        `#!/bin/sh\n[ "$NODE_OPTIONS" = "${rejectedNodeOptions}" ] && [ -z "$NODEX_AGENT_CHILD_NODE_OPTIONS" ] || exit 1\nprintf 'agy 1.5.13\\n'\n`,
+        { mode: 0o700 },
+      );
       const environment = yield* agentRuntimeHostEnvironment({
         host: {
           platform: process.platform,
@@ -163,14 +194,12 @@ it.live.skipIf(process.platform === "win32")(
         },
         loginEnvironment: { PATH: shellBin },
         additionalSearchPaths: [],
-        overrides: { NODE_OPTIONS: `--import=${import.meta.resolve("tsx")}` },
+        // Bundled Node refuses to start with this option, so it must not configure execution.
+        overrides: { NODE_OPTIONS: rejectedNodeOptions },
       });
       const instanceId = "antigravity_shell";
       const connection = yield* acquireAgentRuntimeProcess({
-        executable: process.execPath,
-        entryPath: fileURLToPath(
-          new URL("../../../../packages/agent-runtime/src/nodex/entry.ts", import.meta.url),
-        ),
+        ...agentRuntimeSourceLaunch,
         environment,
         configuration: {
           home: fixtureHome,
@@ -231,12 +260,9 @@ setInterval(() => {}, 1000);
         let runtimePid = 0;
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
         const connection = yield* acquireAgentRuntimeProcess({
-          executable: process.execPath,
+          ...agentRuntimeSourceLaunch,
           livenessTickMs: 100,
-          entryPath: fileURLToPath(
-            new URL("../../../../packages/agent-runtime/src/nodex/entry.ts", import.meta.url),
-          ),
-          environment: { ...process.env, NODE_OPTIONS: `--import=${import.meta.resolve("tsx")}` },
+          environment: process.env,
           configuration: {
             home,
             cwd: home,
@@ -1079,10 +1105,10 @@ for (const mode of ["shutdown", "unexpected exit", "shutdown overlapping crash c
           entryPath: fileURLToPath(
             new URL("../../../../tests/fixtures/agent-runtime-orphan.mts", import.meta.url),
           ),
+          nodeArguments: sourceNodeArguments,
           configuration: { home, cwd: home, providers: {} },
           environment: {
             ...process.env,
-            NODE_OPTIONS: `--import=${import.meta.resolve("tsx")}`,
             NODEX_FIXTURE_ORPHAN_GROUP: overlapping ? "1" : "0",
           },
           host: () => Effect.void,
