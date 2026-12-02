@@ -1024,6 +1024,9 @@ provides attribution, and removing it drops Agent authorship.
   attested browser families and extension IDs. Installation writes the signed
   host plus its bounded versioned registry atomically, preserves unrelated
   registry owners, and refuses malformed or unsafe existing registry files.
+  Every registry rewrite drops Nodex-layout entries whose host executable no
+  longer exists. Installation removes older host copies from the Profile once
+  no browser registration points at them and no running process uses them.
   Main determines real-home registration authority at launch. It belongs to
   the installed app using the personal Profile or an explicitly opted-in
   development launch. macOS scenarios register within their own Profile.
