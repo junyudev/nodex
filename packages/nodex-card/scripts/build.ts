@@ -1,7 +1,8 @@
-import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { rolldown, type OutputChunk, type RolldownOptions } from "vite/rolldown";
+import { rolldown, type OutputChunk } from "vite/rolldown";
 
 import {
   readCombinedLegalFiles,
@@ -9,26 +10,25 @@ import {
   renderThirdPartyNotices,
   type ThirdPartyLegalEntry,
 } from "../../../scripts/generate-third-party-notices";
-import { PREVIEW_DATA_SLOT } from "../src/page/data";
-import { PREVIEW_CSP } from "../src/server";
 
 const root = new URL("../", import.meta.url);
 const dist = new URL("dist/", root);
 
-async function bundle(
-  entry: string,
-  options: Omit<RolldownOptions, "input">,
-): Promise<OutputChunk> {
-  const build = await rolldown({ ...options, input: fileURLToPath(new URL(entry, root)) });
+async function bundleCli(): Promise<OutputChunk> {
+  const build = await rolldown({
+    input: fileURLToPath(new URL("src/cli.ts", root)),
+    platform: "node",
+    external: /^ccusage(?:\/|$)/,
+    transform: {
+      target: "node20",
+      define: { "process.env.NODE_ENV": JSON.stringify("production") },
+    },
+  });
   try {
-    const format = options.platform === "node" ? "es" : "iife";
-    const { output } = await build.generate({ format, codeSplitting: false, minify: true });
+    const { output } = await build.generate({ format: "es", codeSplitting: false, minify: true });
     const [chunk] = output;
     if (output.length !== 1 || chunk?.type !== "chunk") {
-      throw new Error(`Expected one JavaScript bundle for ${entry}`);
-    }
-    if (format === "iife" && (chunk.imports.length || chunk.dynamicImports.length)) {
-      throw new Error("The preview script must be self-contained");
+      throw new Error("Expected one CLI bundle");
     }
     return chunk;
   } finally {
@@ -36,16 +36,14 @@ async function bundle(
   }
 }
 
-function packageDirectories(chunks: readonly OutputChunk[]): string[] {
+function packageDirectories(chunk: OutputChunk): string[] {
   const directories = new Set<string>();
-  for (const chunk of chunks) {
-    for (const [id, module] of Object.entries(chunk.modules)) {
-      if (module.renderedLength === 0) continue;
-      // The last node_modules segment is the package root in both flat and pnpm installs.
-      const path = id.replaceAll("\\", "/");
-      const dependency = path.match(/^(.*\/node_modules\/(?:@[^/]+\/)?[^/.][^/]*)(?=\/)/);
-      if (dependency?.[1]) directories.add(dependency[1]);
-    }
+  for (const [id, module] of Object.entries(chunk.modules)) {
+    if (module.renderedLength === 0) continue;
+    // The last node_modules segment is the package root in both flat and pnpm installs.
+    const path = id.replaceAll("\\", "/");
+    const dependency = path.match(/^(.*\/node_modules\/(?:@[^/]+\/)?[^/.][^/]*)(?=\/)/);
+    if (dependency?.[1]) directories.add(dependency[1]);
   }
   return [...directories];
 }
@@ -68,10 +66,21 @@ async function npmNotice(directory: string): Promise<ThirdPartyLegalEntry> {
   };
 }
 
-async function notices(chunks: readonly OutputChunk[]): Promise<string> {
+async function notices(cli: OutputChunk): Promise<string> {
   const ccusage = dirname(fileURLToPath(import.meta.resolve("ccusage/package.json")));
   const geist = fileURLToPath(import.meta.resolve("@nodex/insights-cards/fonts/OFL.txt"));
-  const entries = await Promise.all([...packageDirectories(chunks), ccusage].map(npmNotice));
+  // The HTML also embeds React, React DOM with Scheduler, and the cards’ QR generator.
+  const insightsRequire = createRequire(import.meta.resolve("@nodex/insights/page"));
+  const react = insightsRequire.resolve("react/package.json");
+  const reactDom = insightsRequire.resolve("react-dom/package.json");
+  const scheduler = createRequire(reactDom).resolve("scheduler/package.json");
+  const cardsRequire = createRequire(import.meta.resolve("@nodex/insights-cards"));
+  const uqr = dirname(dirname(cardsRequire.resolve("uqr")));
+  const browserPackages = [dirname(react), dirname(reactDom), dirname(scheduler), uqr];
+  const packages = await Promise.all(
+    [...packageDirectories(cli), ccusage, ...browserPackages].map((path) => realpath(path)),
+  );
+  const entries = await Promise.all([...new Set(packages)].map(npmNotice));
   const legalText = await readCombinedLegalFiles([geist]);
   if (!legalText) throw new Error("No license text found for Geist");
   return renderThirdPartyNotices([
@@ -85,31 +94,11 @@ async function notices(chunks: readonly OutputChunk[]): Promise<string> {
   ]);
 }
 
-function makeHtml(template: string, css: string, script: string): string {
-  if (/<(?:!--|\/?script\b)/i.test(script) || /<\/style\b/i.test(css)) {
-    throw new Error("The preview contains content unsafe to inline in HTML");
-  }
-  if (!template.includes(PREVIEW_DATA_SLOT)) throw new Error("Missing preview data script");
-  return template
-    .replace("<!-- preview-csp -->", () => PREVIEW_CSP)
-    .replace("/* preview-styles */", () => css)
-    .replace("/* preview-script */", () => script);
+async function buildInsightsPage(): Promise<string> {
+  // Build from the current workspace, including when publishing from a clean checkout.
+  await import("../../insights/scripts/build");
+  return fileURLToPath(import.meta.resolve("@nodex/insights/page.html"));
 }
-
-const [cli, page, template, css] = await Promise.all([
-  bundle("src/cli.ts", {
-    platform: "node",
-    external: /^ccusage(?:\/|$)/,
-    transform: { target: "node20" },
-  }),
-  bundle("src/page/main.ts", {
-    platform: "browser",
-    moduleTypes: { ".woff2": "dataurl" },
-    transform: { target: "es2022" },
-  }),
-  readFile(new URL("src/page/template.html", root), "utf8"),
-  readFile(new URL("src/page/styles.css", root), "utf8"),
-]);
 
 /**
  * `dist/` is the package as published: the bundle, its page and notices, and a manifest that keeps
@@ -139,13 +128,13 @@ async function publishedManifest(): Promise<string> {
   return `${JSON.stringify(manifest, null, 2)}\n`;
 }
 
-const html = makeHtml(template, css, page.code);
-const legal = await notices([cli, page]);
+const [cli, pagePath] = await Promise.all([bundleCli(), buildInsightsPage()]);
+const legal = await notices(cli);
 await rm(dist, { recursive: true, force: true });
 await mkdir(dist);
 await Promise.all([
   writeFile(new URL("cli.js", dist), `#!/usr/bin/env node\n${cli.code}`, { mode: 0o755 }),
-  writeFile(new URL("preview.html", dist), html),
+  copyFile(pagePath, new URL("insights.html", dist)),
   writeFile(new URL("THIRD_PARTY_NOTICES.txt", dist), legal),
   publishedManifest().then((manifest) => writeFile(new URL("package.json", dist), manifest)),
   ...["LICENSE", "NOTICE", "README.md"].map((file) =>

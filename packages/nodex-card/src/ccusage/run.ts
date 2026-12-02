@@ -10,7 +10,6 @@ export interface CcusageTokens {
 
 interface CcusageDay extends CcusageTokens {
   readonly period: string;
-  readonly totalCost?: number;
   readonly agents: readonly (CcusageTokens & { readonly agent: string })[];
   readonly modelBreakdowns: readonly (CcusageTokens & {
     readonly modelName: string;
@@ -18,15 +17,15 @@ interface CcusageDay extends CcusageTokens {
   })[];
 }
 
-interface CcusageWindow {
-  readonly since: string;
-  readonly until: string;
+interface CcusageSession {
+  readonly agent: string;
+  readonly period: string;
+  readonly metadata?: { readonly lastActivity?: unknown };
 }
 
 export interface CcusageReport {
   readonly daily: readonly CcusageDay[];
-  readonly sessionCount: number;
-  readonly sessionWindow: CcusageWindow;
+  readonly session: readonly CcusageSession[];
 }
 
 export class CcusageError extends Error {
@@ -72,7 +71,7 @@ function isNonemptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
-function isIsoDay(value: unknown): boolean {
+export function isIsoDay(value: unknown): value is string {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(`${value}T00:00:00.000Z`);
   return Number.isFinite(date.getTime()) && date.toISOString().startsWith(value);
@@ -82,7 +81,6 @@ function isDailyRow(value: unknown): value is CcusageDay {
   return (
     hasTokens(value) &&
     isIsoDay(value.period) &&
-    isOptionalCost(value.totalCost) &&
     Array.isArray(value.agents) &&
     value.agents.every((agent) => hasTokens(agent) && isNonemptyString(agent.agent)) &&
     Array.isArray(value.modelBreakdowns) &&
@@ -93,15 +91,16 @@ function isDailyRow(value: unknown): value is CcusageDay {
   );
 }
 
-function isSessionRow(value: unknown): boolean {
-  return isRecord(value) && isNonemptyString(value.agent) && isNonemptyString(value.period);
+function isSessionRow(value: unknown): value is CcusageSession {
+  return (
+    isRecord(value) &&
+    isNonemptyString(value.agent) &&
+    isNonemptyString(value.period) &&
+    (value.metadata === undefined || isRecord(value.metadata))
+  );
 }
 
-export function parseCcusageReport(
-  stdout: string,
-  sessionWindow: CcusageWindow,
-  stderr = "",
-): CcusageReport {
+export function parseCcusageReport(stdout: string, stderr = ""): CcusageReport {
   let value: unknown;
   try {
     value = JSON.parse(stdout);
@@ -114,15 +113,13 @@ export function parseCcusageReport(
   if (!Array.isArray(value.session) || !value.session.every(isSessionRow)) {
     throw new CcusageError("ccusage returned an invalid session report.", "invalid-report", stderr);
   }
-  return { daily: value.daily, sessionCount: value.session.length, sessionWindow };
+  return { daily: value.daily, session: value.session };
 }
 
 export async function readCcusage({
-  since,
-  until,
   timeZone,
   cost,
-}: CcusageWindow & {
+}: {
   readonly timeZone: string;
   readonly cost: boolean;
 }): Promise<CcusageReport> {
@@ -144,10 +141,6 @@ export async function readCcusage({
     "--sections",
     "daily,session",
     "--offline",
-    "--since",
-    since,
-    "--until",
-    until,
     "--timezone",
     timeZone,
     // The cards show an API-price estimate. The default mode can use recorded costs.
@@ -184,5 +177,5 @@ export async function readCcusage({
       });
     },
   );
-  return parseCcusageReport(stdout, { since, until }, stderr);
+  return parseCcusageReport(stdout, stderr);
 }
