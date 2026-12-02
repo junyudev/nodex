@@ -24,7 +24,7 @@ const platform = () =>
   );
 
 testOnWindows(
-  "takes over and gives back a disposable registration shared by both Windows views",
+  "repairs and gives back a dangling registration shared by both Windows views",
   async () => {
     const root = await mkdtemp(path.join(tmpdir(), "nodex-browser-registration-"));
     try {
@@ -54,21 +54,18 @@ testOnWindows(
                 callbacks.runPromise(native.restoreRegistration(key, receipt)),
             },
           });
-          const prepare = async () => async () => {};
+          const install = {
+            prepare: async () => async () => {},
+            verifyForeignHost: async () => {
+              throw new Error("No trusted test publisher");
+            },
+          };
           try {
-            const observed = yield* Effect.promise(() => registration.reconcile(prepare));
-            expect(observed).toMatchObject({ status: "registration-in-use", owner: "app" });
-            if (observed.status !== "registration-in-use" || !observed.takeoverToken) {
-              throw new Error("Expected an existing browser registration");
-            }
-            const token = observed.takeoverToken;
-            const owned = yield* Effect.promise(() =>
-              registration.reconcile(prepare, { kind: "takeover", token }),
-            );
-            expect(owned).toEqual({ status: "owned", canGiveBack: true });
+            const repaired = yield* Effect.promise(() => registration.reconcile(install));
+            expect(repaired).toEqual({ status: "usable", canGiveBack: true });
             expect(yield* native.readRegistration(key)).not.toEqual(previous.installed);
           } finally {
-            yield* Effect.promise(() => registration.reconcile(prepare, { kind: "disable" }));
+            yield* Effect.promise(() => registration.reconcile(install, { kind: "disable" }));
             expect(yield* native.readRegistration(key)).toEqual(previous.installed);
             expect(yield* native.restoreRegistration(key, previous)).toBe(true);
             expect(yield* native.readRegistration({ ...key, browser: "edge" })).toBeNull();
@@ -88,13 +85,17 @@ testOnWindows("binds the outgoing pipe transport to the OS-reported server image
       const callbacks = yield* ScopedCallbackRuntime;
       const prefix = "nodex-test-" + randomUUID();
       const listener = yield* native.listenPipe(prefix);
-      const transport = (nativeHostPath: string) =>
+      const transport = (nativeHostPath: string, trustedImage?: string) =>
         createWindowsChromePipeTransport({
           callbacks,
           native,
           nativeHostPath,
-          ownsRegistration: async () => true,
           verifyHost: async () => {},
+          verifyForeignHost: async (image) => {
+            if (image.toLowerCase() !== trustedImage?.toLowerCase()) {
+              throw new Error("Untrusted native host publisher");
+            }
+          },
         });
       const wrong = transport(process.execPath);
       expect(yield* Effect.promise(() => wrong.enumerate(prefix, 4))).toContain(listener.endpoint);
@@ -105,13 +106,13 @@ testOnWindows("binds the outgoing pipe transport to the OS-reported server image
             wrong.withPeer(listener.endpoint, AbortSignal.timeout(5000), async () => {
               throw new Error("Wrong peer received a request");
             }),
-          ).rejects.toThrow("different native host"),
+          ).rejects.toThrow("Untrusted native host publisher"),
         );
       } finally {
         const connection = yield* Fiber.join(accepted);
         connection.stream.destroy();
       }
-      const expected = transport(requiredNativeExecutable("core-server"));
+      const expected = transport(process.execPath, requiredNativeExecutable("core-server"));
       const second = yield* listener.accept.pipe(Effect.forkScoped);
       yield* Effect.promise(() =>
         expected.withPeer(listener.endpoint, AbortSignal.timeout(5000), async () => true),

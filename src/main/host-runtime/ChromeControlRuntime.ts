@@ -33,6 +33,7 @@ import {
 } from "../browser-use/chrome/WindowsChromeRegistration";
 import {
   createWindowsChromeNativeHost,
+  matchWindowsChromeHostPublisher,
   releaseWindowsChromeNativeHost,
   windowsChromeFileSecurity,
 } from "../browser-use/chrome/WindowsChromeNativeHost";
@@ -61,6 +62,7 @@ import type {
   VerifiedBrowserRuntimeBundle,
 } from "../codex/browser-runtime-bundle";
 import { createBrowserRuntimePlatformArtifactVerifier } from "../codex/browser-runtime-platform-verifier";
+import type { WindowsBrowserRuntimeVerifierPort } from "../codex/browser-runtime-windows-verifier-port";
 import { getLogger } from "../logging/logger";
 
 export type {
@@ -466,17 +468,14 @@ function makeWindowsChromeControlRuntime(
       const current = registry?.snapshot() ?? EMPTY_REGISTRY_SNAPSHOT;
       const inUse = registration?.status === "registration-in-use" ? registration : null;
       const disabled = registration?.status === "disabled";
-      const ready = !failure && registration?.status === "owned" && current.providerReady;
+      const usable = registration?.status === "usable" ? registration : null;
+      const ready = !failure && usable !== null && current.providerReady;
       return {
         bundleSupported: ports.bundleSupported,
         extensionConnected: ready,
-        nativeHostInstalled: registration?.status === "owned",
+        nativeHostInstalled: usable !== null,
         providerReady: ready,
-        reason:
-          failure ??
-          (ports.registrationKind === "development" && registration?.status === "owned"
-            ? "Registered for this development instance."
-            : null),
+        reason: failure,
         requested: !disabled,
         revision,
         status: failure
@@ -492,7 +491,7 @@ function makeWindowsChromeControlRuntime(
           owner: inUse?.owner ?? null,
           manifestPaths: inUse?.manifestPaths ?? [],
           takeoverToken: inUse?.takeoverToken ?? null,
-          canGiveBack: registration?.status === "owned" && registration.canGiveBack,
+          canGiveBack: (usable ?? inUse)?.canGiveBack ?? false,
         },
       };
     };
@@ -527,7 +526,7 @@ function makeWindowsChromeControlRuntime(
         if (action?.kind === "disable" || action?.kind === "repair") stopRegistry();
         registration = await windows.reconcile(action);
         failure = null;
-        if (registration.status !== "owned") stopRegistry();
+        if (registration.status !== "usable") stopRegistry();
         else if (!registry) {
           registry = windows.makeRegistry();
           await registry.start();
@@ -835,14 +834,28 @@ const chromeControlLayer = (
                 ({ path }) => path === chromeCapability.nativeHost.path,
               );
               const nativeHostPath = bundle.paths.chromeNativeHost;
-              if (!artifact || !nativeHostPath || !Object.hasOwn(manifest.trust.pe, artifact.path))
-                return undefined;
+              if (!artifact || !nativeHostPath) return undefined;
+              const policy = Object.hasOwn(manifest.trust.pe, artifact.path)
+                ? manifest.trust.pe[artifact.path]
+                : undefined;
+              if (!policy) return undefined;
               const browsers = authority.families.flatMap(({ windows }) =>
                 windows?.registrationBrowser ? [windows.registrationBrowser] : [],
               );
               if (!browsers.includes("chrome") || !browsers.includes("edge")) return undefined;
               const { callbacks, localAppData, native, registration, security, statePath } =
                 yield* windowsRegistration(options, registrationPolicy);
+              const verifyAuthenticode: WindowsBrowserRuntimeVerifierPort["verifyAuthenticode"] =
+                async (candidate, publisher, signal) =>
+                  matchWindowsChromeHostPublisher(
+                    await callbacks.runPromise(native.verifyAuthenticode(candidate), { signal }),
+                    publisher,
+                  );
+              const verifyForeignHost = async (candidate: string, signal?: AbortSignal) => {
+                await security.verify(candidate);
+                const signature = await verifyAuthenticode(candidate, policy.publisher, signal);
+                if (!signature.ok) throw new Error(signature.reason);
+              };
               const verifier = createBrowserRuntimePlatformArtifactVerifier({
                 platform: "win32",
                 windowsVerifier: {
@@ -850,26 +863,7 @@ const chromeControlLayer = (
                     ok: false,
                     reason: "Expected a single native host executable",
                   }),
-                  verifyAuthenticode: async (candidate, policy) => {
-                    const signature = await callbacks.runPromise(
-                      native.verifyAuthenticode(candidate),
-                    );
-                    if (
-                      signature.status !== "verified" ||
-                      !signature.codeSigningEku ||
-                      signature.revocation !== "cacheChecked"
-                    ) {
-                      return {
-                        ok: false,
-                        reason: "Browser native host signature could not be verified",
-                      };
-                    }
-                    const signer = signature.chain[0];
-                    if (signer?.subject !== policy.subject || signer.issuer !== policy.issuer) {
-                      return { ok: false, reason: "Browser native host publisher did not match" };
-                    }
-                    return { ok: true, value: signer };
-                  },
+                  verifyAuthenticode,
                 },
               });
               const installer = createWindowsChromeNativeHost({
@@ -912,7 +906,7 @@ const chromeControlLayer = (
                 callbacks,
                 native,
                 nativeHostPath: installer.nativeHostPath,
-                ownsRegistration: registration.ownsRegistration,
+                verifyForeignHost,
                 verifyHost: installer.verify,
               });
               let published = false;
@@ -920,15 +914,21 @@ const chromeControlLayer = (
                 releaseRegistration:
                   registrationPolicy.kind === "development" ? registration.release : undefined,
                 reconcile: async (action?: ChromeControlSettingsAction) => {
-                  const state = await registration.reconcile(async (target, repair) => {
-                    if (repair || !published) await installer.install(target);
-                    else await installer.checkInstallation(target);
-                    return async () => {
-                      if (repair || !published) await installer.publish();
-                      published = true;
-                    };
-                  }, action);
-                  if (state.status !== "owned") published = false;
+                  const state = await registration.reconcile(
+                    {
+                      verifyForeignHost,
+                      prepare: async (target, repair) => {
+                        if (repair || !published) await installer.install(target);
+                        else await installer.checkInstallation(target);
+                        return async (sharedHostPaths) => {
+                          if (repair || !published) await installer.publish(sharedHostPaths);
+                          published = true;
+                        };
+                      },
+                    },
+                    action,
+                  );
+                  if (state.status !== "usable") published = false;
                   return state;
                 },
                 makeRegistry: () =>
