@@ -55,11 +55,16 @@ export const ScopePickerScreen = () => {
 
 /** Where a new chat runs: its Project, and the checkout or a fresh worktree. */
 export const ProjectPickerScreen = ({ route }: ScreenProps<"ProjectPicker">) => {
-  const projectOnly = route.params?.projectOnly === true;
+  const forMessage = route.params?.forMessage;
+  const projectOnly = forMessage !== undefined || route.params?.projectOnly === true;
   const navigation = useRootNavigation();
   const { projects } = useProjects();
   const preferences = useNewChatPreferences();
   const current = projects.find((project) => project.id === preferences.projectId);
+  const selected = forMessage ? forMessage.projectId : preferences.projectId;
+  // A message's chat is chosen on its own screen, for that message alone.
+  const chooseForMessage = (pageId: string, projectId: string | null) =>
+    navigation.popTo("Message", { pageId, projectId }, { merge: true });
   return (
     <PickerSurface>
       <RowGroup>
@@ -67,8 +72,9 @@ export const ProjectPickerScreen = ({ route }: ScreenProps<"ProjectPicker">) => 
           icon="noProject"
           label="No project"
           detail="A chat that isn't about any folder"
-          trailing={preferences.projectId === null ? <Selected /> : null}
+          trailing={selected === null ? <Selected /> : null}
           onPress={() => {
+            if (forMessage) return chooseForMessage(forMessage.pageId, null);
             preferences.set({ projectId: null, location: "local" });
             navigation.goBack();
           }}
@@ -78,8 +84,9 @@ export const ProjectPickerScreen = ({ route }: ScreenProps<"ProjectPicker">) => 
             key={project.id}
             icon="folder"
             label={project.name}
-            trailing={preferences.projectId === project.id ? <Selected /> : null}
+            trailing={selected === project.id ? <Selected /> : null}
             onPress={() => {
+              if (forMessage) return chooseForMessage(forMessage.pageId, project.id);
               preferences.set({
                 projectId: project.id,
                 ...(project.supportsWorktree ? {} : { location: "local" as const }),

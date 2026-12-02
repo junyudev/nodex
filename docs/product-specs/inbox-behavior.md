@@ -145,12 +145,14 @@ hydrate only after the bounded fact window is selected.
   content, and it cannot be archived while it is the Inbox's.
 - A message sent to a Project's Inbox becomes a Page in that Project's Database,
   in Triage, with the Project's Page key. It is on the Project's Board at once.
-- Confirming a new chat in a Project puts its message Pages in that Project's
-  primary Database as part of the same decision. Sending a Library Inbox Page
-  to an existing Project chat moves it there too. The Page gets the Project's
-  key and appears on its Board. Handoff advances early Status to In Progress. Owner,
+- A message's Pages follow its work. Confirming a new chat in a Project puts
+  its message Pages in that Project's primary Database as part of the same
+  decision, whether they wait in the Library Inbox or in another Project's.
+  Sending them to an existing chat files them with that chat's Project. The Page
+  gets the Project's key and appears on its Board. Handoff advances early Status to In Progress. Owner,
   Assignee, Workspace and thread follows stay with the Page. A projectless chat
-  keeps the Page in the Library Inbox Database. A plan creates each step's card
+  keeps the Page in the Library Inbox Database, or files a Project's message
+  there. A plan creates each step's card
   directly in its chosen Project's Database.
 - Dispatch preserves the entry's original Inbox, authoring Member and origin
   Actor. Relocation and assignment history name the Actor confirming the handoff,
@@ -715,9 +717,14 @@ The tool schema and the Inbox validator constrain the output. The run can correc
 validation errors while the request is open.
 
 A Project's Inbox narrows that context to the Project. Its messages are already
-that Project's Pages, so a new chat starts in the Project, an existing chat must
-be one of the Project's own, and a move can only file the message in another
-Project. The same limits apply to dispatches written by hand.
+that Project's Pages, and the Project they arrived in is the clearest sign of
+where their work belongs, so its suggestions keep the work there: a new chat
+starts in the Project, an existing chat is one of the Project's own, and a move
+files the message in another Project. Only the person takes work elsewhere. A
+dispatch written by hand, or a suggestion changed before it is confirmed, can
+start a chat in any Project or none and send to any chat; the message Pages
+follow the work, with the same access a move needs. The dispatch editor starts a
+new chat in the messages' own Project and lists their own Project's chats first.
 
 Its single write records one proposal per message or group. Each proposal has
 one exact action:

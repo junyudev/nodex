@@ -150,7 +150,9 @@ Inbox that Space has, the other linked Spaces, and Settings.
   the Agent it chose. Plans include every Page, its Project and prerequisites.
   Opening the message lays out the same content in place.
 - Opening intake shows its whole message, with `Start chat`, `Mark done`, `Keep`, `Snooze`,
-  `Important`, `Ask for a suggestion` and `Delete`. `Snoozed` offers one hour, three hours, the next
+  `Important`, `Ask for a suggestion` and `Delete`. Its chat starts in the message's own Project,
+  or for a message without one in the phone's New chat Project. Choosing another Project there
+  applies to that message alone and takes the message along. `Snoozed` offers one hour, three hours, the next
   9:00 AM at least three hours away, and Monday at 9:00 AM of the following week.
   Duplicate times appear once. Decisions that can be undone offer `Undo` for a few seconds.
   On a team Space, its host starts the chat with your authority, even while your laptop is closed.

@@ -312,9 +312,28 @@ function PickerTrigger({
 }
 
 /**
+ * Where a draft points once its action changes. A new chat keeps a Project already chosen, else
+ * starts in the messages' own; moving keeps a choice only while it leaves their own Project.
+ */
+const projectForType = (
+  type: ActionType,
+  current: InboxDispatchDraft,
+  ownProjectId: string | null,
+): string | null => {
+  if (type === "new_chat") {
+    if (current.type === "new_chat") return current.projectId;
+    return current.type === "move_to_project" && current.projectId !== null
+      ? current.projectId
+      : ownProjectId;
+  }
+  if (type === "move_to_project" && current.projectId === ownProjectId) return null;
+  return current.projectId;
+};
+
+/**
  * Edits the exact action a user authorizes. The same form serves suggested and hand-written
- * dispatches, so there is one way to say where a message goes. In a Project's Inbox, chats
- * start or continue in that Project, and moving files the message into another Project.
+ * dispatches, so there is one way to say where a message goes. A new chat starts in the
+ * messages' own Project unless the person chooses another, and the messages follow their work.
  */
 export function InboxDispatchEditor({
   initial,
@@ -333,7 +352,10 @@ export function InboxDispatchEditor({
   /** Inside a message's strip the form takes the strip's frame instead of its own. */
   readonly embedded?: boolean;
   readonly projects: readonly Project[];
-  /** The Project whose Inbox holds the messages, or null for the Library Inbox. */
+  /**
+   * The Project whose Inbox owns the messages, or null for the Library's: where a new chat starts
+   * unless another is chosen, and where Move to Project cannot go.
+   */
   readonly inboxProjectId?: string | null;
   /** What the messages were assigned to do their work, which a new chat starts on. */
   readonly assigned?: AgentSelection | null;
@@ -349,11 +371,7 @@ export function InboxDispatchEditor({
 }) {
   const intl = useIntl();
   const baseAgent = assigned ? inboxAgentChoiceOf(assigned) : agents.settings.chatAgent;
-  const [draft, setDraft] = useState(() =>
-    inboxProjectId !== null && initial.type === "new_chat"
-      ? { ...initial, projectId: inboxProjectId }
-      : initial,
-  );
+  const [draft, setDraft] = useState(initial);
   const [submitting, setSubmitting] = useState(false);
   const activeProjects = useMemo(
     () => projects.filter((project) => project.lifecycle === "active"),
@@ -362,6 +380,7 @@ export function InboxDispatchEditor({
   const [chatQuery, setChatQuery] = useState("");
   const [chatOpen, setChatOpen] = useState(false);
   const [selectedChat, setSelectedChat] = useState(initial.chat ?? initial.proposal?.chat ?? null);
+  // Every chat can take the messages; their own Project's chats are listed first.
   const chatTargets = useInboxChatTargets(
     inboxProjectId === null ? LIBRARY_INBOX : projectInbox(inboxProjectId),
     chatQuery,
@@ -384,14 +403,7 @@ export function InboxDispatchEditor({
         : type === "send_to_chat" && current.sessionId === null
           ? { sessionId: sourceSessionId }
           : {}),
-      projectId:
-        inboxProjectId === null
-          ? current.projectId
-          : type === "new_chat"
-            ? inboxProjectId
-            : type === "move_to_project" && current.projectId === inboxProjectId
-              ? null
-              : current.projectId,
+      projectId: projectForType(type, current, inboxProjectId),
     }));
   const action = actionFromDraft(draft);
   const chatWorktree = useInboxChatWorktree(
@@ -486,8 +498,7 @@ export function InboxDispatchEditor({
         })}
       </div>
 
-      {draft.type === "new_chat" && inboxProjectId !== null ? null : draft.type === "new_chat" ||
-        draft.type === "move_to_project" ? (
+      {draft.type === "new_chat" || draft.type === "move_to_project" ? (
         <div className="flex items-center gap-2 px-1 text-sm text-token-description-foreground">
           <span>
             <FormattedMessage id="inbox.inboxDispatchEditor.project" defaultMessage="Project" />

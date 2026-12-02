@@ -18,6 +18,8 @@ export type RootStack = {
     readonly initial?: InboxEntry;
     /** A chat this message is starting; the screen opens it once its host has started it. */
     readonly openChat?: string;
+    /** The Project chosen for a chat started from this message, or null for none. */
+    readonly projectId?: string | null;
   };
   InboxViewPicker: undefined;
   InboxSnoozePicker: {
@@ -30,8 +32,16 @@ export type RootStack = {
   /** A message's or step's pictures, full screen, opened at one of them. */
   Images: { readonly images: readonly GalleryImage[]; readonly index: number };
   ScopePicker: undefined;
-  /** `projectOnly` when what is being started has no choice of where to run. */
-  ProjectPicker: { readonly projectOnly?: boolean } | undefined;
+  /**
+   * `projectOnly` when what is being started has no choice of where to run. `forMessage` chooses
+   * for one message's chat and leaves the phone's New chat default alone.
+   */
+  ProjectPicker:
+    | {
+        readonly projectOnly?: boolean;
+        readonly forMessage?: { readonly pageId: string; readonly projectId: string | null };
+      }
+    | undefined;
   AgentPicker: undefined;
   Settings: undefined;
 };

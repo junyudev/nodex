@@ -202,6 +202,37 @@ describe("Inbox destination and Agent selection", () => {
     );
   });
 
+  test("a Project's message starts its chat in its own Project unless another is chosen", async () => {
+    const projects = [
+      { id: "project:A", name: "Nodex", lifecycle: "active" },
+      { id: "project:B", name: "Site", lifecycle: "active" },
+    ] as Project[];
+    const onSubmit = vi.fn(async () => true);
+    renderQuery(
+      <InboxDispatchEditor
+        initial={draftFromAction({ type: "keep" }, "Fix the header")}
+        projects={projects}
+        agents={inboxAgentsFixture()}
+        inboxProjectId="project:A"
+        onSubmit={onSubmit}
+        onCancel={vi.fn()}
+      />,
+    );
+    await click("New chat", "radio");
+    expect(screen.getByRole("button", { name: "Project" }).textContent).toContain("Nodex");
+    await click("Project");
+    await click("Site", "option");
+    await click("Start chat");
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "new_chat",
+        projectId: "project:B",
+        prompt: "Fix the header",
+      }),
+      null,
+    );
+  });
+
   test("a hand-written new chat shows and changes what it runs on beside Start chat", async () => {
     const onSubmit = vi.fn(async () => true);
     renderQuery(

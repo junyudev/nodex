@@ -30,13 +30,21 @@ import { useDecide } from "./use-decide";
 /** A whole message, and everything that can be decided about it. */
 export const MessageScreen = ({ route, navigation }: ScreenProps<"Message">) => {
   const now = useNow();
-  const { pageId, initial, openChat } = route.params;
+  const { pageId, initial, openChat, projectId: chosenProjectId } = route.params;
   const [message, setMessage] = useInboxEntry(pageId, initial);
   const decide = useDecide();
   const { projects } = useProjects();
   const { catalog } = useAgentCatalog();
   const preferences = useNewChatPreferences();
-  const project = projects.find((candidate) => candidate.id === preferences.projectId);
+  // A chat started from a message works in the Project chosen for it here, else the message's
+  // own, else the phone's New chat default. Another Project takes the message along.
+  const chatProjectId =
+    chosenProjectId !== undefined
+      ? chosenProjectId
+      : message?.scope.kind === "project"
+        ? message.scope.projectId
+        : preferences.projectId;
+  const project = projects.find((candidate) => candidate.id === chatProjectId);
   const chat = message ? messageChat(message) : null;
   const startedChat = chat?.state === "open" && chat.sessionId === openChat ? openChat : null;
 
@@ -102,7 +110,7 @@ export const MessageScreen = ({ route, navigation }: ScreenProps<"Message">) => 
     lightTap();
     decideInbox(pageId, {
       type: "start_chat",
-      projectId: preferences.projectId,
+      projectId: chatProjectId,
       prompt: null,
       agent: effectiveAgentChoice(catalog, preferences.agent),
     })
@@ -142,7 +150,11 @@ export const MessageScreen = ({ route, navigation }: ScreenProps<"Message">) => 
           <Row
             icon="folder"
             label={project?.name ?? "No project"}
-            onPress={() => navigation.navigate("ProjectPicker", { projectOnly: true })}
+            onPress={() =>
+              navigation.navigate("ProjectPicker", {
+                forMessage: { pageId, projectId: chatProjectId },
+              })
+            }
           />
           <Row
             icon="agent"
