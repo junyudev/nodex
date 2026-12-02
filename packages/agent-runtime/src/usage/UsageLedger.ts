@@ -18,15 +18,15 @@ import {
   localCalendar,
   usageSlotOf,
   usageSlotStartMs,
-  type InsightsAgentDay,
-  type InsightsHistoryAccess,
-  type InsightsModelDay,
-  type InsightsOrigin,
-  type InsightsPricingStatus,
-  type InsightsScanProgress,
-  type InsightsUsageSnapshot,
-  type InsightsUsageSource,
-} from "../../../../src/shared/insights.ts";
+  type UsageAgentDay,
+  type AgentHistoryAccess,
+  type UsageModelDay,
+  type UsageOrigin,
+  type UsagePricingStatus,
+  type UsageScanProgress,
+  type UsageHistorySnapshot,
+  type UsageSource,
+} from "../../../../src/shared/usage-history.ts";
 import { claudeTranscriptFormat } from "./ClaudeTranscriptFormat.ts";
 import { codexTranscriptFormat } from "./CodexTranscriptFormat.ts";
 import {
@@ -95,7 +95,7 @@ export const transcriptKey = (provider: UsageProvider, path: string) =>
     ? `codex:${NodePath.basename(path).replace(/\.zst$/, "")}`
     : `claude:${path.replace(/\.zst$/, "")}`;
 
-const sourceRoots = (source: InsightsUsageSource) =>
+const sourceRoots = (source: UsageSource) =>
   source.provider === "claude"
     ? [NodePath.join(source.home, "projects")]
     : [NodePath.join(source.home, "sessions"), NodePath.join(source.home, "archived_sessions")];
@@ -117,7 +117,7 @@ export function selectCandidates(candidates: readonly Candidate[]): readonly Can
 export function readAgentDays(
   turns: readonly { readonly startedMs: number; readonly completedMs: number }[],
   timeZone: string,
-): readonly InsightsAgentDay[] {
+): readonly UsageAgentDay[] {
   const calendar = localCalendar(timeZone);
   const days = new Map<string, { turns: number; activeSeconds: number; peakAgents: number }>();
   const dayEntry = (day: string) => {
@@ -180,7 +180,7 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
   const http = yield* HttpClient.HttpClient;
   const ratesPath = NodePath.join(options.stateDir, "usage-model-rates.json");
 
-  const idle: InsightsScanProgress = {
+  const idle: UsageScanProgress = {
     state: "idle",
     filesDone: 0,
     filesTotal: 0,
@@ -195,7 +195,7 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
   const bump = Ref.update(revision, (value) => value + 1);
   const rates = yield* Ref.make<{
     readonly table: RateTable;
-    readonly status: InsightsPricingStatus;
+    readonly status: UsagePricingStatus;
     readonly fetchedAtMs: number;
     readonly attemptedAtMs: number;
   }>({
@@ -214,7 +214,7 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
         ON CONFLICT (key) DO UPDATE SET value = excluded.value`;
 
   const readAccess = readMeta(HISTORY_ACCESS_KEY).pipe(
-    Effect.map((value): InsightsHistoryAccess => (value === "granted" ? "granted" : "unset")),
+    Effect.map((value): AgentHistoryAccess => (value === "granted" ? "granted" : "unset")),
   );
   /** Whatever reaches the ledger commits only while access is still granted. */
   const whileGranted = <A, E, R>(write: Effect.Effect<A, E, R>) =>
@@ -226,8 +226,8 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
     );
 
   const readSources = readMeta(SOURCES_KEY).pipe(
-    Effect.map((value): readonly InsightsUsageSource[] =>
-      value === null ? [] : (JSON.parse(value) as readonly InsightsUsageSource[]),
+    Effect.map((value): readonly UsageSource[] =>
+      value === null ? [] : (JSON.parse(value) as readonly UsageSource[]),
     ),
   );
 
@@ -287,7 +287,7 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
   });
 
   const listCandidates = Effect.fn("UsageLedger.listCandidates")(function* (
-    sources: readonly InsightsUsageSource[],
+    sources: readonly UsageSource[],
   ) {
     const candidates: Candidate[] = [];
     let failed = 0;
@@ -571,7 +571,7 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
   const ensureScan = Effect.gen(function* () {
     if ((yield* readAccess) !== "granted") return;
     const now = yield* Clock.currentTimeMillis;
-    const start = yield* Ref.modify(progress, (value): readonly [boolean, InsightsScanProgress] => {
+    const start = yield* Ref.modify(progress, (value): readonly [boolean, UsageScanProgress] => {
       const stale = value.finishedAtMs === null || now - value.finishedAtMs >= RESCAN_AFTER_MS;
       return value.state === "idle" && stale
         ? [true, { ...value, state: "scanning" }]
@@ -586,7 +586,7 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
 
   const readUsage = Effect.fn("UsageLedger.readUsage")(function* (
     timeZone: string,
-    origin: InsightsOrigin,
+    origin: UsageOrigin,
   ) {
     const calendar = localCalendar(timeZone);
     const nodexOnly = origin === "nodex" ? 1 : 0;
@@ -612,10 +612,7 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
       GROUP BY file.provider, row.slot, row.model, row.speed
     `;
     const { table, status } = yield* Ref.get(rates);
-    const models = new Map<
-      string,
-      { -readonly [K in keyof InsightsModelDay]: InsightsModelDay[K] }
-    >();
+    const models = new Map<string, { -readonly [K in keyof UsageModelDay]: UsageModelDay[K] }>();
     const hours = new Map<string, number>();
     for (const row of requestRows) {
       const startMs = usageSlotStartMs(row.slot);
@@ -702,10 +699,10 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
         turnRows.map((row) => ({ startedMs: row.started_ms, completedMs: row.completed_ms })),
         timeZone,
       ),
-    } satisfies Omit<InsightsUsageSnapshot, "access" | "revision" | "scan">;
+    } satisfies Omit<UsageHistorySnapshot, "access" | "revision" | "scan">;
   });
 
-  const empty: Omit<InsightsUsageSnapshot, "access" | "revision" | "scan" | "pricing"> = {
+  const empty: Omit<UsageHistorySnapshot, "access" | "revision" | "scan" | "pricing"> = {
     models: [],
     messages: [],
     conversations: [],
@@ -731,7 +728,7 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
    */
   const cachedUsage = Effect.fn("UsageLedger.cachedUsage")(function* (
     timeZone: string,
-    origin: InsightsOrigin,
+    origin: UsageOrigin,
   ) {
     const key = `${timeZone}\u0000${origin}`;
     const now = yield* Clock.currentTimeMillis;
@@ -757,8 +754,8 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
   /** Reading is what keeps the ledger fresh while someone is looking at it. */
   const read = Effect.fn("UsageLedger.read")(function* (input: {
     readonly timeZone: string;
-    readonly origin: InsightsOrigin;
-    readonly sources: readonly InsightsUsageSource[];
+    readonly origin: UsageOrigin;
+    readonly sources: readonly UsageSource[];
   }) {
     const access = yield* readAccess;
     if (access === "granted") {
@@ -777,7 +774,7 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
       access,
       revision: yield* Ref.get(revision),
       scan: yield* Ref.get(progress),
-    } satisfies InsightsUsageSnapshot;
+    } satisfies UsageHistorySnapshot;
   });
 
   /** Withdrawing access stops the pass in flight, then forgets everything read through it. */
@@ -813,7 +810,7 @@ export const make = Effect.fn("UsageLedger.make")(function* (options: UsageLedge
     );
   }
 
-  return { read, setAccess, scanOnce };
+  return { read, readAccess, setAccess, scanOnce };
 });
 
 export type UsageLedger = Effect.Success<ReturnType<typeof make>>;

@@ -1,4 +1,4 @@
-import type { Session, WebContents, WebPreferences } from "electron";
+import type { Session, WebContents, WebFrameMain, WebPreferences } from "electron";
 
 interface GuestParams {
   nodeintegration?: string;
@@ -63,7 +63,7 @@ export function isSameGuestDocument(expected: string, candidate: string): boolea
 export function lockGuestNavigation(options: {
   readonly guest: WebContents;
   readonly documentUrl: string;
-  readonly allowSubframe: (url: string) => boolean;
+  readonly allowSubframe: (url: string, frame: WebFrameMain | null) => boolean;
   readonly onExternalAttempt?: (url: string) => void;
 }): void {
   const { guest, documentUrl, allowSubframe, onExternalAttempt } = options;
@@ -78,16 +78,29 @@ export function lockGuestNavigation(options: {
     onExternalAttempt?.(candidate);
   });
   guest.on("will-frame-navigate", (event) => {
-    if (event.isMainFrame ? isSameGuestDocument(documentUrl, event.url) : allowSubframe(event.url))
+    if (
+      event.isMainFrame
+        ? isSameGuestDocument(documentUrl, event.url)
+        : allowSubframe(event.url, event.frame)
+    )
       return;
     event.preventDefault();
     if (event.isMainFrame) onExternalAttempt?.(event.url);
   });
   guest.on("will-redirect", (event, url, _inPlace, isMainFrame) => {
-    const redirect = event as Electron.Event & { isMainFrame?: boolean; url?: string };
+    const redirect = event as Electron.Event & {
+      frame?: WebFrameMain | null;
+      isMainFrame?: boolean;
+      url?: string;
+    };
     const candidate = redirect.url ?? url;
     const mainFrame = redirect.isMainFrame ?? isMainFrame;
-    if (mainFrame ? isSameGuestDocument(documentUrl, candidate) : allowSubframe(candidate)) return;
+    if (
+      mainFrame
+        ? isSameGuestDocument(documentUrl, candidate)
+        : allowSubframe(candidate, redirect.frame ?? null)
+    )
+      return;
     event.preventDefault();
   });
 }

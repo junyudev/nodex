@@ -1,6 +1,6 @@
 /**
  * Nodex installs Mods into its own registry in the Profile. Codex reads the registry as one more
- * marketplace and installs each Mod natively; every other Agent receives Mods from Nodex. A Mod's
+ * marketplace and installs Agent plugins natively; every other Agent receives Mods from Nodex. A Mod's
  * identity is `name@nodex-mods`, the same id Codex uses for it.
  */
 export const MODS_MARKETPLACE = "nodex-mods";
@@ -29,16 +29,19 @@ export type ModSource =
    * A folder that is still being written, usually by an Agent. Nodex reads it in place and picks
    * up each change without another review.
    */
-  | { readonly kind: "develop"; readonly path: string };
+  | { readonly kind: "develop"; readonly path: string }
+  /** An in-place package distributed with Nodex. */
+  | { readonly kind: "bundled" };
 
 export type ModSourceKind = ModSource["kind"];
+export type ReviewedModSource = Extract<ModSource, { kind: "folder" | "git" }>;
 
 export interface ModRecord {
   readonly id: string;
   /** Package name; also the directory name under the registry. */
   readonly name: string;
   readonly version: string | null;
-  /** Hex SHA-256 of the reviewed package content. */
+  /** Hex SHA-256 of the package content. */
   readonly digest: string;
   readonly source: ModSource;
   readonly enabled: boolean;

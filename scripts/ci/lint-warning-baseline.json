@@ -626,10 +626,6 @@
   "tests/e2e/inline-visualization-window-close.spec.ts": {
     "nodex(no-explicit-test-timeout)": 1
   },
-  "tests/e2e/insights.spec.ts": {
-    "nodex(no-explicit-test-timeout)": 3,
-    "nodex(no-real-time-wait-in-tests)": 1
-  },
   "tests/e2e/library-files.spec.ts": {
     "nodex(no-explicit-test-timeout)": 2
   },

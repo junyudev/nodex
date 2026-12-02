@@ -440,6 +440,7 @@ export const createDevLaunchPlan = (input: {
     preparation: [
       prepareElectronRuntime,
       pnpmScript("build-resources:prepare"),
+      vitePlusCommand(["exec", "tsx", "packages/insights/scripts/build.ts"]),
       pnpmScript("core:build:dev"),
       pnpmScript("stage:codex-runtime:cached"),
       pnpmScript("sync:icons"),

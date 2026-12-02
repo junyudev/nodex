@@ -1,12 +1,14 @@
 import { ASYNC_WAIT_TIMEOUT_MS } from "../../../config/test-timeouts";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import { expect } from "vitest";
+import * as Layer from "effect/Layer";
+import type { BrowserWindow } from "electron";
+import { expect, vi } from "vitest";
 import { makeAgentPluginReader } from "../../host/agent-plugins/AgentPluginReader";
 import { makePluginMcpBroker } from "../../host/agent-plugins/broker";
 import { packageFilesNode } from "../../host/agent-plugins/PackageFilesNode";
@@ -17,14 +19,37 @@ import * as Stream from "effect/Stream";
 import type { PluginMcpLeaseScope } from "../../shared/agent-plugins/mcp-lease";
 import type { PluginAppViewEvent } from "../../shared/agent-plugins/ipc";
 import { readWorkspaceFileBinary } from "../workspace-files-service";
+import { MOD_VIEW_METHODS } from "../../shared/mods/nodex-tools";
+import { ModNodexTools, type ModNodexToolsService } from "../mods/ModNodexTools";
+import { ElectronClipboard } from "../platform/electron/ElectronClipboard";
+import { ElectronDesktop } from "../platform/electron/ElectronDesktop";
 import { modManifest } from "../../shared/mods/manifest";
 import { makePluginAppViews } from "./PluginAppViews";
+
+// The desktop services are supplied by layers; this suite runs on host Node.
+vi.mock("electron", () => ({}));
 
 const root = fileURLToPath(
   new URL("../../host/agent-plugins/fixtures/workbench-app/", import.meta.url),
 );
 const project = { spaceId: "space", projectId: "field" };
-const pluginId = "workbench-field-notes@nodex-local";
+const pluginId = "workbench-field-notes@nodex-mods";
+const unexpectedNativeCall = (): never => {
+  throw new Error("Unexpected native operation");
+};
+const unusedImageDecoders = {
+  createImageFromBuffer: unexpectedNativeCall,
+  createImageFromDataUrl: unexpectedNativeCall,
+};
+const desktopTestLayer = (showSaveDialog: ElectronDesktop["Service"]["dialog"]["showSaveDialog"]) =>
+  Layer.succeed(ElectronDesktop, {
+    dialog: { showSaveDialog },
+  } as ElectronDesktop["Service"]);
+const unusedHostMethods = Layer.mergeAll(
+  Layer.mock(ModNodexTools, {}),
+  Layer.mock(ElectronClipboard, unusedImageDecoders),
+  desktopTestLayer(unexpectedNativeCall),
+);
 
 it.live(
   "launches plugin and Mod apps in their configured placements with scoped context and revokes their broker grants",
@@ -84,6 +109,8 @@ it.live(
               Effect.tryPromise(() => readWorkspaceFileBinary(input)).pipe(Effect.orDie),
           },
           home: dataRoot,
+          documentsPath: dataRoot,
+          windowFor: () => null,
           catalog: () => Effect.sync(() => entries),
           changes: Stream.fromPubSub(changes),
           findSessionLocation: (sessionId) =>
@@ -118,6 +145,9 @@ it.live(
         expect(globalView.toolInput).toEqual({});
         expect(globalView.toolResult).toMatchObject({ structuredContent: { received: {} } });
         expect(globalView.resource.html).toContain("Field Notes");
+        expect(
+          yield* views.request(owner, globalView.viewId, "tools/call", { name: "open_notes" }),
+        ).toMatchObject({ structuredContent: { received: {} } });
         yield* views.close(owner, globalView.viewId);
 
         const thread = {
@@ -259,6 +289,11 @@ it.live(
         const pageView = yield* views.open(owner, pageBinding);
         expect(pageView.toolResult).toMatchObject({ structuredContent: { received: { page } } });
         expect(pageReads).toBe(2);
+        expect(
+          yield* Effect.flip(
+            views.request(owner, pageView.viewId, "tools/call", { name: "open_notes" }),
+          ),
+        ).toMatchObject({ code: "tool_not_granted" });
         pageProjectId = null;
         expect(yield* Effect.flip(views.open(owner, pageBinding))).toMatchObject({
           code: "app_unavailable",
@@ -280,5 +315,197 @@ it.live(
           code: "app_unavailable",
         });
       }),
-    ),
+    ).pipe(Effect.provide(unusedHostMethods)),
+);
+
+it.live("opens a static Mod view with a revocable generation and scoped host methods", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const dir = yield* Effect.acquireRelease(
+        Effect.promise(() => mkdtemp(join(tmpdir(), "nodex-static-mod-"))),
+        (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),
+      );
+      const packageRoot = join(dir, "package");
+      const manifestDirectory = join(packageRoot, "app.jyu.nodex");
+      const manifestPath = join(manifestDirectory, "mod.json");
+      const manifest = {
+        version: 1,
+        views: [{ id: "usage", title: "Usage", resource: "./usage.html", in: ["page"] }],
+      };
+      yield* Effect.promise(async () => {
+        await mkdir(manifestDirectory, { recursive: true });
+        await writeFile(
+          join(packageRoot, "plugin.json"),
+          await readFile(join(root, "plugin.json")),
+        );
+        await writeFile(join(packageRoot, "usage.html"), "<h1>Usage</h1>");
+        await writeFile(
+          manifestPath,
+          JSON.stringify({ ...manifest, nodex: ["get_usage_history"] }),
+        );
+      });
+      const reader = makeAgentPluginReader(packageFilesNode);
+      const readPackage = Effect.gen(function* () {
+        const result = yield* reader.read(packageRoot);
+        if (result.status !== "loaded") throw new Error("Fixture could not be loaded");
+        return result.package;
+      });
+      let plugin: CatalogPlugin = {
+        id: pluginId,
+        scope: { kind: "all" },
+        root: packageRoot,
+        package: yield* readPackage,
+      };
+      const broker = yield* makePluginMcpBroker({
+        executableSearchPath: [],
+        windowsSystemRoot: process.env.SYSTEMROOT,
+        resolveHeaders: () => Effect.succeed({}),
+      });
+      const changes = yield* PubSub.unbounded<void>();
+      const revoked = yield* Deferred.make<PluginAppViewEvent>();
+      const page = { id: "page", title: "Work", markdown: "A work log." };
+      const owner = {
+        windowId: 21,
+        generation: "renderer",
+        spaceId: project.spaceId,
+        emit: (event: PluginAppViewEvent) => {
+          Deferred.doneUnsafe(revoked, Effect.succeed(event));
+        },
+      };
+      const window = {} as BrowserWindow;
+      const savePath = join(dir, "chosen.txt");
+      const calls: Parameters<ModNodexToolsService["call"]>[] = [];
+      const clipboard: string[] = [];
+      const dialogs: unknown[] = [];
+      const ports = Layer.mergeAll(
+        Layer.succeed(ModNodexTools, {
+          call: (...args) =>
+            Effect.sync(() => {
+              calls.push(args);
+              return { content: [], structuredContent: { count: 7 } };
+            }),
+        }),
+        Layer.mock(ElectronClipboard, {
+          ...unusedImageDecoders,
+          writeText: (text) =>
+            Effect.sync(() => {
+              clipboard.push(text);
+            }),
+        }),
+        desktopTestLayer((...args: unknown[]) => {
+          dialogs.push(args);
+          return Promise.resolve({ canceled: false, filePath: savePath });
+        }),
+      );
+      const views = yield* makePluginAppViews({
+        broker: {
+          ...broker,
+          openLease: () => Effect.die("Static views do not need a broker lease"),
+        },
+        files: { binary: () => Effect.die("No file grant") },
+        home: dir,
+        documentsPath: dir,
+        windowFor: (id) => (id === owner.windowId ? window : null),
+        catalog: () => Effect.sync(() => [plugin]),
+        changes: Stream.fromPubSub(changes),
+        ownerIsCurrent: () => true,
+        projectIsActive: () => Effect.succeed(true),
+        findSessionLocation: () => Effect.succeed(null),
+        findPageLocation: () => Effect.succeed({ projectId: project.projectId }),
+        readPage: () => Effect.succeed(page),
+      }).pipe(Effect.provide(ports));
+      const [entry] = yield* views.list(project);
+      if (!entry) throw new Error("Static view is missing from the catalog");
+      const binding = {
+        kind: "page",
+        projectId: project.projectId,
+        pluginId,
+        pageId: page.id,
+        entryId: entry.entry.id,
+      } satisfies PluginAppBinding;
+      const launched = yield* views.open(owner, binding);
+      expect(launched).toMatchObject({
+        resource: {
+          html: "<h1>Usage</h1>",
+          mimeType: "text/html;profile=mcp-app",
+          metadata: { csp: { connectDomains: [], resourceDomains: [], frameDomains: [] } },
+        },
+        toolInput: { page },
+        toolResult: { content: [], structuredContent: { page } },
+      });
+      const request = (method: string, params: unknown) =>
+        views.request(owner, launched.viewId, method, params);
+      const usage = { name: "get_usage_history", arguments: { origin: "nodex" } };
+      expect(yield* request(MOD_VIEW_METHODS.callNodexTool, usage)).toEqual({
+        content: [],
+        structuredContent: { count: 7 },
+      });
+      expect(calls).toEqual([
+        [{ modId: pluginId, projectId: project.projectId }, usage.name, usage.arguments],
+      ]);
+      expect(yield* Effect.flip(request("tools/call", { name: "anything" }))).toMatchObject({
+        code: "unsupported",
+      });
+      // Main lets a Mod that declares usage history ask; the window asks the person.
+      expect(
+        yield* request(MOD_VIEW_METHODS.setAccess, { access: "agent-history", granted: true }),
+      ).toEqual({});
+      expect(
+        yield* Effect.flip(request(MOD_VIEW_METHODS.setAccess, { granted: true })),
+      ).toMatchObject({ code: "invalid_input" });
+      expect(
+        yield* Effect.flip(
+          request(MOD_VIEW_METHODS.writeClipboard, {
+            image: "data:image/png;base64,Zm9v",
+          }),
+        ),
+      ).toMatchObject({ code: "invalid_input" });
+      expect(
+        yield* Effect.flip(
+          request(MOD_VIEW_METHODS.saveFile, {
+            suggestedName: "fake.txt",
+            dataUrl: "data:text/plain;base64,not base64",
+          }),
+        ),
+      ).toMatchObject({ code: "invalid_input" });
+      expect(clipboard).toEqual([]);
+      expect(dialogs).toEqual([]);
+      expect(yield* request(MOD_VIEW_METHODS.writeClipboard, { text: "foo" })).toEqual({});
+      expect(clipboard).toEqual(["foo"]);
+      expect(
+        yield* request(MOD_VIEW_METHODS.saveFile, {
+          suggestedName: "../notes.txt",
+          dataUrl: "data:text/plain,work%20log",
+        }),
+      ).toEqual({ status: "saved" });
+      expect(dialogs).toEqual([[window, { defaultPath: join(dir, ".._notes.txt") }]]);
+      expect(yield* Effect.promise(() => readFile(savePath, "utf8"))).toBe("work log");
+
+      yield* Effect.promise(() => writeFile(manifestPath, JSON.stringify(manifest)));
+      plugin = { ...plugin, package: yield* readPackage };
+      yield* PubSub.publish(changes, undefined);
+      expect(yield* Deferred.await(revoked).pipe(Effect.timeout(ASYNC_WAIT_TIMEOUT_MS))).toEqual({
+        kind: "revoked",
+        viewId: launched.viewId,
+      });
+      const replacement = yield* views.open(owner, binding);
+      expect(
+        yield* Effect.flip(
+          views.request(owner, replacement.viewId, MOD_VIEW_METHODS.callNodexTool, usage),
+        ),
+      ).toMatchObject({ code: "tool_not_declared", message: expect.stringContaining(usage.name) });
+      expect(calls).toHaveLength(1);
+
+      if (process.platform === "win32") return; // File symlinks can require elevated privileges.
+      yield* Effect.promise(async () => {
+        const html = join(packageRoot, "usage.html");
+        await rm(html);
+        await symlink(savePath, html);
+      });
+      plugin = { ...plugin, package: yield* readPackage };
+      expect(yield* Effect.flip(views.open(owner, binding))).toMatchObject({
+        code: "app_unavailable",
+      });
+    }),
+  ),
 );

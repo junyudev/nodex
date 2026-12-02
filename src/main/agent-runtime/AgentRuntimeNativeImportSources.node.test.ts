@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { insightsUsageSources, nativeImportSources } from "./AgentRuntimeNativeImportSources";
+import { usageHistorySources, nativeImportSources } from "./AgentRuntimeNativeImportSources";
 
 describe("native conversation import sources", () => {
   it.each([
@@ -143,10 +143,10 @@ it("never substitutes the user Codex or Claude home for a managed account during
 
 describe("Insights usage sources", () => {
   const read = (
-    providers: Parameters<typeof insightsUsageSources>[0]["configuration"]["providers"],
+    providers: Parameters<typeof usageHistorySources>[0]["configuration"]["providers"],
     environment: Readonly<Record<string, string | undefined>> = { HOME: "/user" },
   ) =>
-    insightsUsageSources({
+    usageHistorySources({
       configuration: { home: "/profile/agent-runtime", cwd: "/repo", providers },
       environment,
       platform: "darwin",

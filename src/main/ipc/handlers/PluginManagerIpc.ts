@@ -14,6 +14,8 @@ import { ElectronIpc } from "../../platform/electron/ElectronIpc";
 import { requireTrustedAppRendererSender } from "../../platform/electron/TrustedRendererSender";
 import { WindowRuntime } from "../../window-runtime/WindowRuntime";
 import { safeSendToWindow } from "../../ipc-safe-send";
+import { modNameFromId } from "../../../shared/mods/registry";
+import { pluginPathComponent } from "../../../host/agent-plugins/PluginCatalog";
 
 const context = {
   hostId: Schema.Literal("local"),
@@ -77,6 +79,7 @@ export const pluginQuerySchemas = {
   "plugin-hooks": selector,
   list: Schema.Struct({ ...context, forceRefetch: Schema.optionalKey(Schema.Boolean) }),
   installed: ContextInput,
+  "available-from-nodex": ContextInput,
   read: Schema.Union([
     Schema.Struct({ ...localSelector, forceRefreshApps: Schema.optionalKey(Schema.Boolean) }),
     Schema.Struct({ ...remoteSelector, forceRefreshApps: Schema.optionalKey(Schema.Boolean) }),
@@ -202,7 +205,20 @@ export const pluginCommandSchemas = {
       installAttemptId: Schema.NonEmptyString,
     }),
   ]),
-  uninstall: Schema.Struct({ ...context, pluginId: Schema.NonEmptyString }),
+  uninstall: Schema.Struct({
+    ...context,
+    pluginId: Schema.NonEmptyString,
+    expectedSource: Schema.optionalKey(Schema.Literals(["bundled", "develop", "folder", "git"])),
+  }),
+  "install-from-nodex": Schema.Struct({
+    ...context,
+    pluginId: Schema.NonEmptyString.check(
+      Schema.makeFilter((id) => {
+        const name = modNameFromId(id);
+        return name !== null && pluginPathComponent(name);
+      }),
+    ),
+  }),
   "set-enabled": Schema.Struct({
     ...context,
     pluginId: Schema.NonEmptyString,

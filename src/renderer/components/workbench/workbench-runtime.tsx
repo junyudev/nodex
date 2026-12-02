@@ -48,6 +48,10 @@ import { useResolvedReducedMotion } from "@/lib/use-reduced-motion";
 import { PanelTabPresentationRegistry } from "./panel-tab-presentation-registry";
 import { WorkbenchSidebar, type WorkbenchSidebarBodyProps } from "./workbench-sidebar";
 import { WorkbenchAppRail } from "./workbench-app-rail";
+import {
+  useWorkbenchModRailEntries,
+  type WorkbenchModRailNavigation,
+} from "@/lib/workbench-mod-rail";
 import { WorkbenchRailFoot } from "./workbench-rail-account-controls";
 import { WorkbenchTitlebarProvider } from "./workbench-titlebar-context";
 import { WorkspaceFullViewToggle, WorkspaceTabsControl } from "./workspace-tabs-control";
@@ -66,7 +70,6 @@ import {
   resolveWorkbenchWorkspaceInsets,
 } from "@/lib/workbench-shell-geometry";
 import { getWorkbenchPrimaryDestination } from "../../../shared/workbench-layout";
-import { INSIGHTS_ROOT_PATH } from "@/features/insights/insights-routes";
 import { buildSettledChatsPath } from "@/features/settled-chats/settled-chats-routes";
 import { WorkbenchEmptyRoute, WorkbenchRouteHost } from "./workbench-route-host";
 import { inboxScopeProjectId, LIBRARY_INBOX, type InboxScope } from "../../../shared/inbox";
@@ -641,6 +644,7 @@ export interface WorkbenchRuntimeProps {
   projectPickerOpenTick?: number;
   taskSearchOpenTick?: number;
   onNavigationStateChange?: (state: WorkbenchNavigationCommandState) => void;
+  onRequestNewWindow?: () => Promise<void>;
   onRegisterCommandPort?: (port: WorkbenchCommandPort) => () => void;
   commandKeymapState?: CommandKeymapState | null;
 }
@@ -701,6 +705,7 @@ export function WorkbenchRuntime({
   setSidebarPreviewLines,
   setSidebarAutoSettleDays,
   onNavigationStateChange,
+  onRequestNewWindow,
   onRegisterCommandPort,
   commandKeymapState,
 }: WorkbenchRuntimeProps) {
@@ -729,6 +734,9 @@ export function WorkbenchRuntime({
         : null;
   const activeSessionId =
     !activePlugin && sceneLocation.kind === "session" ? sceneLocation.sessionId : null;
+  const modRailEntries = useWorkbenchModRailEntries(
+    activePlugin ? activePlugin.projectId : activeProjectId,
+  );
   const chatSearchReveal = useWorkbenchChatSearchReveal(activeSessionId);
   const searchByProject = workbenchWindow.databaseSearchByProject;
   const activeSearchQuery = activeProjectId ? (searchByProject[activeProjectId] ?? "") : "";
@@ -745,8 +753,6 @@ export function WorkbenchRuntime({
     workbenchWindow.location.kind === "automations" ? workbenchWindow.location.path : null;
   const pluginsPath =
     workbenchWindow.location.kind === "plugins" ? workbenchWindow.location.path : null;
-  const insightsPath =
-    workbenchWindow.location.kind === "insights" ? workbenchWindow.location.path : null;
   const settledPath =
     workbenchWindow.location.kind === "settled" ? workbenchWindow.location.path : null;
   const pendingWorktreeClientThreadId =
@@ -777,17 +783,16 @@ export function WorkbenchRuntime({
     [settingsPath, workbenchWindow],
   );
   /**
-   * Automations, Customize, Insights and Settled are path routes over the current Scene. Closing
+   * Automations, Customize and Settled are path routes over the current Scene. Closing
    * one returns to that Scene before another destination opens.
    */
   const setDestinationRoute = useCallback(
-    (kind: "automations" | "plugins" | "insights" | "settled", path: string | null) => {
+    (kind: "automations" | "plugins" | "settled", path: string | null) => {
       const location = workbenchWindow.location;
       if (path === null) {
         if (
           location.kind === "automations" ||
           location.kind === "plugins" ||
-          location.kind === "insights" ||
           location.kind === "settled"
         ) {
           workbenchWindow.closeRoute();
@@ -817,10 +822,6 @@ export function WorkbenchRuntime({
   );
   const setPluginsPath = useCallback(
     (path: string | null) => setDestinationRoute("plugins", path),
-    [setDestinationRoute],
-  );
-  const setInsightsPath = useCallback(
-    (path: string | null) => setDestinationRoute("insights", path),
     [setDestinationRoute],
   );
   const setSettledPath = useCallback(
@@ -1986,9 +1987,7 @@ export function WorkbenchRuntime({
     threadSummaryPanelLayoutMode,
   } = useWorkbenchChromeLayout({
     activeSessionId: activeSession?.id ?? null,
-    destinationRouteOpen: Boolean(
-      activePlugin ?? automationsPath ?? pluginsPath ?? insightsPath ?? settledPath,
-    ),
+    destinationRouteOpen: Boolean(activePlugin ?? automationsPath ?? pluginsPath ?? settledPath),
     bottomPanelOpen,
     bottomPanelRequestedHeight: bottomPanel?.size.heightPx ?? null,
     headerLeftWidth,
@@ -2415,14 +2414,6 @@ export function WorkbenchRuntime({
     },
     [closePendingWorktreeRoute, setPluginsPath, setSettingsPath],
   );
-
-  const openInsights = useCallback(() => {
-    closePendingWorktreeRoute();
-    setSettingsPath(null);
-    setReopenStableWorktreeAfterSettingsId(null);
-    setReopenPendingWorktreeAfterSettingsClientThreadId(null);
-    setInsightsPath(INSIGHTS_ROOT_PATH);
-  }, [closePendingWorktreeRoute, setInsightsPath, setSettingsPath]);
 
   const openSettledChats = useCallback(
     (projectId: string | null) => {
@@ -4434,7 +4425,31 @@ export function WorkbenchRuntime({
       case "closeTab":
         return panelCommands.closeBrowserTab(browserTab);
       case "settings":
+        if (source === "keyboard_shortcut") toggleSettings();
+        else openSettings();
+        return true;
+      case "newWindow":
+        if (!onRequestNewWindow) return false;
+        void onRequestNewWindow();
+        return true;
+      case "toggleSidebar":
+        toggleSidebarCollapsed();
+        return true;
+      case "navigateBack":
+      case "navigateForward":
+        navigateWindowHistory(commandId === "navigateBack" ? "back" : "forward");
+        return true;
+      case "goToPages":
+        workbenchWindow.selectLibrary();
+        return true;
+      case "goToSettled":
+        openSettledChats(sidebarScopeProjectId);
+        return true;
+      case "goToSettings":
         openSettings();
+        return true;
+      case "showKeyboardShortcuts":
+        openKeyboardShortcutHelp();
         return true;
       case "openInbox":
         if (!inboxScope) return false;
@@ -4452,9 +4467,18 @@ export function WorkbenchRuntime({
         void sessionCommands.startNewChatInProject(activeProjectId);
         return true;
       case "openCommandMenu":
+      case "searchAll":
         openCommandPalette({ mode: "root" });
         return true;
+      case "searchChats":
+      case "openChat":
+        openCommandPalette({ mode: "chats" });
+        return true;
+      case "searchFiles":
+        openCommandPalette({ mode: "files" });
+        return true;
       case "searchPages":
+      case "openPage":
         openCommandPalette({ mode: "pages" });
         return true;
       case "findInThread":
@@ -4509,7 +4533,6 @@ export function WorkbenchRuntime({
     },
     openCommandPalette,
     goToPages: workbenchWindow.selectLibrary,
-    goToInsights: openInsights,
     goToSettled: () => openSettledChats(sidebarScopeProjectId),
     goToSettings: openSettings,
     toggleSettings,
@@ -4892,11 +4915,10 @@ export function WorkbenchRuntime({
   ) : null;
 
   const showFloatingSidebar =
-    !activePlugin &&
     sidebarLogicalCollapsed &&
     !realSidebarMounted &&
     (peekArea !== null || floatingSidebarResizing);
-  const showInlineSidebar = !activePlugin && realSidebarMounted;
+  const showInlineSidebar = realSidebarMounted;
 
   const floatingSidebarOuterClassName =
     getCodexSidebarFloatingOuterClassName(applicationMenuBarEnabled);
@@ -4993,7 +5015,6 @@ export function WorkbenchRuntime({
   const {
     automationsRouteShell,
     pluginsRouteShell,
-    insightsRouteShell,
     settledRouteShell,
     pendingWorktreeRouteShell,
     settingsRouteShell,
@@ -5041,7 +5062,6 @@ export function WorkbenchRuntime({
       path: pluginsPath,
       props: { navigation: customizeNavigation },
     },
-    insights: { path: insightsPath },
     settled: {
       path: settledPath,
       props: {
@@ -5093,7 +5113,7 @@ export function WorkbenchRuntime({
       },
     },
   });
-  // Automations, Customize, Insights and Settled are page routes over the Scene; they own the
+  // Automations, Customize and Settled are page routes over the Scene; they own the
   // title row.
   const pluginAppRouteShell =
     workbenchWindow.location.kind === "plugin_app" ? (
@@ -5107,11 +5127,7 @@ export function WorkbenchRuntime({
       </WorkbenchSessionScopePath>
     ) : null;
   const destinationRouteShell =
-    pluginAppRouteShell ??
-    automationsRouteShell ??
-    pluginsRouteShell ??
-    insightsRouteShell ??
-    settledRouteShell;
+    pluginAppRouteShell ?? automationsRouteShell ?? pluginsRouteShell ?? settledRouteShell;
   // A full-width Scene panel covers the title row only while its Scene is showing,
   // never under a route such as Automations opened over it.
   const appShellHeaderCoveredByScene = rightPanelFullView && destinationRouteShell == null;
@@ -5210,13 +5226,13 @@ export function WorkbenchRuntime({
     (sceneLocation.kind === "session"
       ? { kind: "session", sessionId: sceneLocation.sessionId }
       : null);
+  const modRail: WorkbenchModRailNavigation = {
+    entries: modRailEntries,
+    open: (binding, title) => workbenchWindow.openRoute({ kind: "plugin_app", binding, title }),
+  };
   const openCommandModView = async (binding: PluginAppBinding) => {
     if (binding.kind === "global") {
-      workbenchWindow.openRoute({
-        kind: "plugin_app",
-        binding,
-        title: binding.presentation?.entryTitle ?? "App",
-      });
+      modRail.open(binding, binding.presentation?.entryTitle ?? "App");
       return;
     }
     if (binding.kind === "thread") {
@@ -5262,6 +5278,7 @@ export function WorkbenchRuntime({
         sessionId: modSessionId,
         file: modFile,
       }}
+      modRail={modRail}
       openModView={openCommandModView}
       recentPageSessions={recentPageSessions}
       canNavigateBack={windowCanNavigateBack}
@@ -7084,15 +7101,11 @@ export function WorkbenchRuntime({
                         <WorkbenchAppRail
                           contentOnly={isRemoteSpace()}
                           destination={getWorkbenchPrimaryDestination(workbenchWindow.location)}
-                          pluginProjectId={activePlugin ? activePlugin.projectId : activeProjectId}
+                          modRail={modRail}
                           activePlugin={activePlugin}
-                          onOpenPluginApp={(binding, title) =>
-                            workbenchWindow.openRoute({ kind: "plugin_app", binding, title })
-                          }
                           onHome={workbenchWindow.selectHome}
                           onSpace={workbenchWindow.selectLibrary}
                           onAutomations={() => openAutomations()}
-                          onInsights={openInsights}
                           onPlugins={() => openPlugins()}
                           onPluginsIntent={() => prefetchPluginsRoute(queryClient, activeProjectId)}
                           footer={
@@ -7192,17 +7205,6 @@ export function WorkbenchRuntime({
                               selected
                             >
                               {pluginsRouteShell}
-                            </WorkbenchSessionScopePath>
-                          ),
-                        }}
-                        insights={{
-                          content: () => (
-                            <WorkbenchSessionScopePath
-                              thread={APP_SHELL_ROUTE_THREAD_SCOPE_DESCRIPTOR}
-                              route={{ routeKey: insightsPath!, kind: "insights" }}
-                              selected
-                            >
-                              {insightsRouteShell}
                             </WorkbenchSessionScopePath>
                           ),
                         }}

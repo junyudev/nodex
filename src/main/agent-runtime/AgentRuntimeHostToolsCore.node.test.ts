@@ -12,6 +12,7 @@ import { hostToolTestServices } from "../app-tools/host-tools.test-support";
 import { CoreAuthority } from "../core-runtime/CoreAuthority";
 import type { ProjectWorkspaceRead, ProjectWorkspaceApplyInput } from "../core-client/types";
 import { CoreModules } from "../core-runtime/CoreModules";
+import { UsageHistory } from "../usage-history/UsageHistory";
 import { AgentRuntimeApplication } from "./AgentRuntimeApplication";
 import { make } from "./AgentRuntimeHostTools";
 
@@ -44,6 +45,7 @@ test("decision runs assess events and active work chats reply to the GitHub requ
       };
       const services = Layer.mergeAll(
         hostToolTestServices,
+        Layer.mock(UsageHistory, {}),
         Layer.mock(CoreAuthority, { identity: { profileId: provenance.profile_id } } as never),
         Layer.mock(CoreModules, {
           workspace: {

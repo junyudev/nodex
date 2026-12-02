@@ -770,13 +770,6 @@ const WorkbenchStableLocationSchema = z.discriminatedUnion("kind", [
     .strict(),
   z
     .object({
-      kind: z.literal("insights"),
-      path: z.string().min(1),
-      returnTo: WorkbenchSceneLocationSchema,
-    })
-    .strict(),
-  z
-    .object({
       kind: z.literal("settled"),
       path: z.string().min(1),
       returnTo: WorkbenchSceneLocationSchema,
@@ -1084,17 +1077,23 @@ const migrateWorkbenchLayoutSnapshotToV10 = (value: unknown): unknown => {
   if (typeof normalized !== "object" || normalized === null || Array.isArray(normalized))
     return normalized;
   const record = normalized as Record<string, unknown>;
-  if (record.version === 9) {
-    const location = record.location;
-    if (
-      typeof location === "object" &&
-      location !== null &&
-      !Array.isArray(location) &&
-      (location as Record<string, unknown>).kind === "pending-worktree"
-    ) {
-      return { ...record, version: 10, location: (location as Record<string, unknown>).returnTo };
+  if (record.version === 9 || record.version === 10) {
+    const location = UnknownRecordSchema.safeParse(record.location).data;
+    const upgraded = { ...record, version: 10 };
+    if (record.version === 9 && location?.kind === "pending-worktree") {
+      return { ...upgraded, location: location.returnTo };
     }
-    return { ...record, version: 10 };
+    // Saved Insights routes open on the window's remembered Home.
+    if (location?.kind === "insights") {
+      return { ...upgraded, location: record.homeLocation };
+    }
+    if (
+      location?.kind === "settings" &&
+      UnknownRecordSchema.safeParse(location.returnTo).data?.kind === "insights"
+    ) {
+      return { ...upgraded, location: { ...location, returnTo: record.homeLocation } };
+    }
+    return upgraded;
   }
 
   const parsed = WorkbenchLayoutSnapshotV8Schema.safeParse(normalized);

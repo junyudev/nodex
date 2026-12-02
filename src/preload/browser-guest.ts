@@ -1,8 +1,9 @@
 import {
   guestShortcutUsesNativeIngress,
-  isBrowserEditingChord,
-  type BrowserGuestShortcutBindings,
-} from "../shared/browser/browser-workbench-shortcuts";
+  isGuestEditingChord,
+  matchGuestShortcut,
+  type GuestShortcutBindings,
+} from "../shared/guest-workbench-shortcuts";
 import {
   captureBrowserAnnotationAnchor,
   resolveBrowserAnnotationAnchor,
@@ -15,6 +16,7 @@ import { browserAnnotationAvailability } from "../shared/browser-annotation-inte
 import { matchesKeyboardEventToAccelerator } from "../shared/command-keybindings";
 import type { RuntimePlatform } from "../shared/runtime-platform";
 import { ipcRenderer } from "electron";
+import { isGuestTextInput, mayUseGuestShortcut } from "./guest-workbench-shortcuts";
 import { installBrowserWebMcp } from "./browser-webmcp";
 import type {
   BrowserSavedAnnotation,
@@ -828,66 +830,37 @@ function suspendAnnotation(suspended: boolean): void {
   }
   ipcRenderer.send("browser-annotation-suspend", { suspended });
 }
-let workbenchShortcuts: BrowserGuestShortcutBindings | undefined;
+let workbenchShortcuts: GuestShortcutBindings | undefined;
 ipcRenderer.on("browser-workbench-shortcuts", (_event, shortcuts: typeof workbenchShortcuts) => {
   workbenchShortcuts = shortcuts;
 });
-
-function isGuestTextInput(event: KeyboardEvent): boolean {
-  return event.composedPath().some((target) => {
-    const element = target as HTMLElement;
-    return (
-      typeof element.closest === "function" &&
-      (element.isContentEditable || element.matches("input,textarea,select,[role='textbox']"))
-    );
-  });
-}
 
 function onWorkbenchGuestKeyDown(event: KeyboardEvent): void {
   const shortcuts = workbenchShortcuts;
   if (!shortcuts || !event.isTrusted || !mayUseGuestShortcut(event)) return;
   if (!event.metaKey && !event.ctrlKey && isGuestTextInput(event)) return;
-  if (isBrowserEditingChord(event)) return;
-
-  const match = (bindings: string[]) =>
-    bindings.find((binding) =>
-      matchesKeyboardEventToAccelerator(event, binding, shortcuts.platform),
-    );
+  if (isGuestEditingChord(event)) return;
 
   if (!guestShortcutUsesNativeIngress(event)) {
-    for (const item of shortcuts.reserved) {
-      const binding = match(item.bindings);
-      if (!binding) continue;
+    const reserved = matchGuestShortcut(event, shortcuts, "reserved");
+    if (reserved) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      ipcRenderer.send("browser-workbench-shortcut", item.commandId, binding);
+      ipcRenderer.send("browser-workbench-shortcut", reserved.commandId, reserved.binding);
       return;
     }
   }
 
-  for (const item of shortcuts.pageFirst) {
-    const binding = match(item.bindings);
-    if (!binding) continue;
-    // A task boundary lets even later page handlers decide whether to cancel the event.
-    setTimeout(() => {
-      if (!event.defaultPrevented)
-        ipcRenderer.send("browser-workbench-shortcut", item.commandId, binding);
-    }, 0);
-    return;
-  }
+  const pageFirst = matchGuestShortcut(event, shortcuts, "pageFirst");
+  if (!pageFirst) return;
+  // A task boundary lets even later page handlers decide whether to cancel the event.
+  setTimeout(() => {
+    if (!event.defaultPrevented)
+      ipcRenderer.send("browser-workbench-shortcut", pageFirst.commandId, pageFirst.binding);
+  }, 0);
 }
 
 window.addEventListener("keydown", onWorkbenchGuestKeyDown, true);
-
-function mayUseGuestShortcut(event: KeyboardEvent): boolean {
-  return (
-    !event.isComposing &&
-    !event.repeat &&
-    event.keyCode !== 229 &&
-    !["Process", "Dead", "AltGraph"].includes(event.key) &&
-    !event.getModifierState("AltGraph")
-  );
-}
 
 function onAnnotationKeyDown(event: KeyboardEvent): void {
   if (!event.isTrusted || event.defaultPrevented || !mayUseGuestShortcut(event)) return;

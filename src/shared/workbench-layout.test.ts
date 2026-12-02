@@ -69,7 +69,6 @@ describe("getWorkbenchPrimaryDestination", () => {
       "automations",
     ],
     [{ kind: "plugins", path: "/plugins", returnTo: { kind: "library" } }, "plugins"],
-    [{ kind: "insights", path: "/insights", returnTo: { kind: "library" } }, "insights"],
     [
       {
         kind: "settings",

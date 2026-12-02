@@ -135,9 +135,11 @@ A Mod declares what it adds to Nodex in `app.jyu.nodex/mod.json` inside its pack
 malformed file adds nothing to Nodex and leaves the Mod's skills and servers working; each
 problem is listed on the Mod's page.
 
-- **Views** are MCP Apps drawn by a tool on one of the Mod's servers. A view can open:
-  - in the rail, after the built-in destinations for the current Project, filling the
-    Workbench; the titlebar shows the Mod name and the view title when they differ;
+- **Views** are MCP Apps. A view is either drawn by a tool on one of the Mod's servers, or is
+  an HTML page in the package (`resource`), which runs no program of its own. A view can open:
+  - in the rail, after the built-in destinations for the current Project. It opens in the same
+    frame as a built-in destination, beside the Home sidebar. The titlebar shows the Mod name, and
+    the view title when they differ. The command palette offers **Go to <view>**;
   - beside a chat, from the right panel's surface menu under **Apps**; follow-up messages and
     model context belong to that chat;
   - beside a Page, from the Page menu under **Apps**; the view receives the Page's id, title
@@ -147,9 +149,27 @@ problem is listed on the Mod's page.
     tab that can read that file.
 
   Chats and Pages without a Project show only views of Mods that apply to all Projects.
-  A view whose tool declares no MCP App resource is not offered. Codex-native plugins keep
+  A server view whose tool declares no MCP App resource is not offered. Codex-native plugins keep
   declaring their views through their tools' app metadata.
 
+  How Nodex draws a view:
+  - **Its own sandbox.** Views using the MCP Apps profile render in Nodex's own sandbox: they
+    work offline and load no third-party code. A view reaches the network only through the
+    domains its resource declares; a page in the package declares none.
+  - **Storage.** Each Mod keeps its own storage, which lasts across restarts and is cleared
+    when the Mod is removed.
+  - **Appearance and language.** Views follow Nodex's appearance, fonts and display language,
+    and update when they change.
+  - **Icon.** A Mod's `glyph`, a one-color SVG, draws its rail entry and palette commands the way
+    Nodex draws its own icons; its `icon` stays the colored logo.
+
+- **Nodex tools.** A Mod lists the Nodex tools its views may call under `nodex`, for example
+  `get_usage_history`. Its page and review show them under **Reads from Nodex**, and Nodex
+  refuses any tool the installed version did not declare. A view can also ask Nodex to:
+  - copy an image or text;
+  - save a file through the system save dialog;
+  - allow Agent history access, which Nodex confirms with the person in its own dialog
+    ([usage history](usage-history-behavior.md#agent-history-access)).
 - **Commands** appear in the command palette under **Mods** as "<Command> · <Mod>", with the Mod's icon. Running one calls its
   tool with the context it declares, and only that: the current Page (id, title and
   Markdown), the current chat, or the current Project. The result's text appears as a
@@ -158,14 +178,38 @@ problem is listed on the Mod's page.
   timeouts name the Mod. A command's tool is for Nodex only; Agents never see it.
 - **Themes** add accent colors to Settings › Appearance, under the Mod's name. A chosen Mod
   theme follows the Mod's updates and returns to the default accent when the Mod is removed.
+- **Languages.** `localizations` translates a Mod's name, description and the titles of its views,
+  commands and themes, keyed by language tag. Nodex shows the strings for its display language,
+  trying the exact tag, then the bare language, then the first tag with the same language, then
+  the default strings. Every place that shows them follows a change of display language. A
+  translation for a contribution the Mod does not declare is reported at its field.
 - Disabling or removing a Mod, or changing which Projects it applies to, removes its
   contributions wherever it no longer applies. An open view shows an unavailable state with
   **Retry** and **Open in Mods**.
 
+## Mods that ship with Nodex
+
+Some Mods are part of Nodex, starting with [Insights](insights-behavior.md).
+
+- **Installed by default.** Customize marks them **Ships with Nodex**. They are installed and on
+  by default, update with Nodex, and need no review.
+- **Turn off or uninstall.** They offer **Turn off** and **Turn on**, and **Uninstall** in More
+  actions.
+  - Uninstalling removes the Mod and its view storage, and Nodex remembers the choice: restarts and
+    updates do not bring it back.
+  - The confirmation offers **Undo**.
+- **Adding it back.** The Mods page lists removed ones under **From Nodex**, where **Add** brings
+  one back on, without a review.
+- **New bundled Mods.** A Mod that ships in a later version is installed by default unless the
+  person removed it before.
+- **Same name.** A Mod the person installs under the same name takes the bundled Mod's place, and
+  removing it brings the bundled one back, unless the person had removed that too.
+- **Codex.** Codex receives a bundled Mod only when it gives Agents something.
+
 ## Writing Mods
 
 Any Agent can write a Mod. The `mods` application tool returns the
-[authoring guide](../../src/main/mods/authoring-guide.md) and lists installed Mods and their
+[authoring guide](../../src/main/mods/authoring-guide.ts) and lists installed Mods and their
 diagnostics. An Agent can load or reload a folder in place as a Developing Mod, check what
 Nodex read, and remove the Mod while keeping its source folder. An Agent tells the person
 before loading a Mod because its servers run as code on this computer.
@@ -460,25 +504,28 @@ MCP app data clearing is a local, Profile-wide sandbox capability. The renderer 
 sandbox IPC owner keeps this operation available without a native agent connection or
 ChatGPT authentication. Remote hosts report unavailable.
 
-Views of the same MCP App sandbox share one in-memory Session, including
-cookies, web storage, and communication between views of the same origin. The
-sandbox keeps its state across a view remount as long as another view is alive.
-Pending attachments hold the same Session until they attach, are cancelled, or
-expire. When the last view or pending attachment retires, Main denies requests
-from that Session, destroys its native guests, unhandles its protocol, closes
-connections, and clears its data before returning it to the pool. The next
-view for that sandbox starts with empty storage, including if it opens while
-the old Session is still being cleaned. A cleanup failure permanently excludes
-the Session from reuse. Each new lease installs the full sandbox policy.
+MCP App widgets in conversations share a pooled in-memory session with other views
+of the same sandbox. Same-origin views share cookies and web storage. Pending
+attachments keep the session alive until they attach, are cancelled, or expire.
+When the last view or pending attachment closes, Nodex blocks requests, closes
+the guests and their connections, removes the protocol handler, and clears the
+session before reusing it. A new view starts with empty storage even while the
+old session is being cleaned. A session whose cleanup failed is excluded from reuse.
+Every new lease installs the full sandbox policy.
 
-Clearing MCP App data covers leases present when the operation starts, waits for
-sessions already being retired, and retries data clearing on quarantined sessions.
-Idle sessions have already been cleared. Electron clears cookies, storage,
-HTTP and cache storage, shader caches, service workers, compiled code caches, and
-HTTP auth and DNS caches. The ordinary desktop and Browser sessions are outside
-this pool. Open apps may recreate data afterwards. Clear requests serialize and
-attempt every relevant session and cache even after a failure. Partial failure
-returns a typed failure instead of reporting success.
+Mod views use persistent storage isolated per installed Mod. Standard Mod views
+load through Nodex's local shell, and a Mod view that selects Skybridge keeps the
+same per-Mod storage boundary. Storage survives closing all views and restarting
+Nodex. Removing the Mod clears its view storage.
+
+Clearing MCP App data covers active sandbox sessions and all stored Mod partitions,
+including Mods whose views have yet to open after a restart. It waits for sessions
+being retired and retries clearing quarantined sessions. Idle pooled sessions have
+already been cleared. The operation clears cookies, site storage, service workers,
+and caches associated with the sandbox. The ordinary desktop and Browser sessions
+are outside its scope. Open apps may recreate data afterwards. Clear requests
+serialize, attempt every relevant session and cache even after a failure, and
+report partial failures.
 
 Hook event summaries include the native before-model-request and after-model-response events.
 Plugin hook inventory filters native hook metadata by the exact owning plugin ID and counts

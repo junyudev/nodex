@@ -104,6 +104,7 @@ export const layer: Layer.Layer<
             });
             // Backend logs also feed Sentry breadcrumbs, including with file logging off.
             backend.error("Main application failed", { incident });
+            console.error("DEBUG-EXIT", exit, (exit as { cause?: unknown }).cause);
             const storedPath = yield* incidents.write(incident).pipe(
               Effect.timeout("5 seconds"),
               Effect.catch(() =>

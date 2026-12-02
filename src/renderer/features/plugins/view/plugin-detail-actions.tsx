@@ -22,6 +22,7 @@ import { usePendingPluginActions } from "../model/install-sessions";
 import { pluginDisabledReasonLabel, pluginPrimaryAction } from "../model/plugin-detail-model";
 import type { PluginRow } from "../plugin-management";
 import { forcedInstallLabel } from "./installed-plugin-actions-menu";
+import { pluginTurnLabel } from "./use-plugin-row-actions";
 
 const WIDTH_EASE = [0.77, 0, 0.175, 1] as const;
 
@@ -103,7 +104,7 @@ function AnimatedPrimaryAction({
 
 export interface PluginDetailActionHandlers {
   readonly onInstall: () => void;
-  readonly onEnable: () => Promise<void>;
+  readonly onSetEnabled: (enabled: boolean) => Promise<void>;
   readonly onTryNow: () => void;
   readonly onUninstall: () => void;
   /** Opens the plugin's settings; omitted while there is no settings page for it. */
@@ -133,6 +134,50 @@ export function PluginDetailActions({
   const action = pluginPrimaryAction({ row, pending });
   const installed = row.summary.installed && pending !== "installing";
   const forcedLabel = forcedInstallLabel(row, intl);
+  const setEnabled = (enabled: boolean) => {
+    setEnabling(true);
+    void handlers.onSetEnabled(enabled).finally(() => setEnabling(false));
+  };
+
+  // A Mod that ships with Nodex turns off in place; uninstalling it is the rarer choice.
+  if (row.origin?.kind === "bundled") {
+    return (
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {installed && row.canUninstall ? (
+          <NodexDropdownMenu
+            align="end"
+            contentWidth="sm"
+            open={menuOpen}
+            onOpenChange={setMenuOpen}
+            triggerButton={<MoreActionsButton variant="toolbar" />}
+          >
+            <NodexDropdownItem
+              leftSlot={<TrashIcon />}
+              disabled={enabling || pending === "uninstalling"}
+              tone="danger"
+              onSelect={() => {
+                setMenuOpen(false);
+                handlers.onUninstall();
+              }}
+            >
+              {intl.formatMessage({
+                id: "plugins.pluginDetailActions.uninstall",
+                defaultMessage: "Uninstall",
+              })}
+            </NodexDropdownItem>
+          </NodexDropdownMenu>
+        ) : null}
+        <ToolbarButton
+          color="secondary"
+          disabled={!row.canSetEnabled || pending === "uninstalling"}
+          loading={enabling}
+          onClick={() => setEnabled(!row.summary.enabled)}
+        >
+          {pluginTurnLabel(row.summary.enabled, intl)}
+        </ToolbarButton>
+      </div>
+    );
+  }
 
   let primary: ReactNode;
   switch (action) {
@@ -232,10 +277,7 @@ export function PluginDetailActions({
           color="primary"
           loading={enabling}
           className="focus-visible:ring-inset"
-          onClick={() => {
-            setEnabling(true);
-            void handlers.onEnable().finally(() => setEnabling(false));
-          }}
+          onClick={() => setEnabled(true)}
         >
           {intl.formatMessage({
             id: "plugins.pluginDetailActions.enable",

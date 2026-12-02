@@ -20,10 +20,6 @@ export function prefetchPluginsRoute(
   void loadPluginsRoute().then((route) => route.prefetchPluginsRoute(...input));
 }
 
-const InsightsRoute = lazy(async () => ({
-  default: (await import("@/features/insights/insights-route")).InsightsRoute,
-}));
-
 const SettledChatsRoute = lazy(async () => ({
   default: (await import("@/features/settled-chats/settled-chats-route")).SettledChatsRoute,
 }));
@@ -47,9 +43,6 @@ interface WorkbenchRouteSurfacesInput {
     readonly path: string | null;
     readonly props: PluginsProps;
   };
-  readonly insights: {
-    readonly path: string | null;
-  };
   readonly settled: {
     readonly path: string | null;
     readonly props: SettledChatsProps;
@@ -68,7 +61,6 @@ export function useWorkbenchRouteSurfaces({
   settings,
   automations,
   plugins,
-  insights,
   settled,
   pendingWorktree,
 }: WorkbenchRouteSurfacesInput) {
@@ -114,16 +106,6 @@ export function useWorkbenchRouteSurfaces({
     </ApplicationSurface>
   ) : null;
 
-  const insightsRouteShell = insights.path ? (
-    <ApplicationSurface>
-      {isRemoteSpace() ? (
-        hostOnly(intl.formatMessage(SPACE_ACTION_REASON_MESSAGES.remoteAgent))
-      ) : (
-        <InsightsRoute />
-      )}
-    </ApplicationSurface>
-  ) : null;
-
   // Settled reads the Space's own chats, so a team window shows them too.
   const settledRouteShell = settled.path ? (
     <ApplicationSurface>
@@ -143,7 +125,6 @@ export function useWorkbenchRouteSurfaces({
   return {
     automationsRouteShell,
     pluginsRouteShell,
-    insightsRouteShell,
     settledRouteShell,
     pendingWorktreeRouteShell,
     settingsRouteShell,

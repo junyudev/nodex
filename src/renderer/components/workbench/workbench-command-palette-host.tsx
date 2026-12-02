@@ -1,7 +1,9 @@
+import type { WorkbenchModRailNavigation } from "@/lib/workbench-mod-rail";
 import type { PluginAppBinding } from "../../../shared/agent-plugins/app-binding";
 import type { ModCommandInvocation } from "../../../shared/agent-plugins/ipc";
 import { resourceLocationProjectId } from "../../../shared/resource-locations";
 import { useResourceLocation } from "@/lib/resource-location-queries";
+import { resolveModLocalization } from "@/lib/mod-localization";
 import { runPluginModCommand, useModCommands } from "@/lib/plugin-app-adapter";
 import { getIntl } from "@/lib/i18n";
 import { useOpenSkill } from "@/features/skills/open-skill";
@@ -91,6 +93,7 @@ interface WorkbenchCommandPaletteHostProps {
   readonly activeProjectId: string | null;
   readonly activeSession: ProjectSession | null;
   readonly modContext: Omit<ModCommandInvocation, "pluginId" | "commandId">;
+  readonly modRail: WorkbenchModRailNavigation;
   readonly openModView: (binding: PluginAppBinding) => Promise<void> | void;
   readonly recentPageSessions: readonly RecentPageSession[];
   readonly canNavigateBack: boolean;
@@ -132,6 +135,7 @@ export function WorkbenchCommandPaletteHost({
   activeProjectId,
   activeSession,
   modContext,
+  modRail,
   openModView,
   recentPageSessions,
   canNavigateBack,
@@ -172,6 +176,12 @@ export function WorkbenchCommandPaletteHost({
   const executeMod = async (id: string) => {
     const command = modCommands.find((entry) => modCommandPaletteId(entry) === id);
     if (!command) return;
+    const commandModName = () =>
+      resolveModLocalization(
+        command.localizations,
+        getIntl().locale,
+        (entry) => entry.displayName,
+      ) ?? command.pluginName;
     try {
       const result = await runPluginModCommand({
         ...modContext,
@@ -180,13 +190,13 @@ export function WorkbenchCommandPaletteHost({
         commandId: command.id,
       });
       if (!result.ok) {
-        toast.danger(command.pluginName, { description: result.error.message });
+        toast.danger(commandModName(), { description: result.error.message });
         return;
       }
       if (result.value.text.trim()) toast.info(result.value.text);
       if (result.value.view) await openModView(result.value.view);
     } catch {
-      toast.danger(command.pluginName, {
+      toast.danger(commandModName(), {
         description: getIntl().formatMessage({
           id: "workbench.workbenchCommandPaletteHost.modCommandFailed",
           defaultMessage: "Could not complete the command.",
@@ -419,6 +429,7 @@ export function WorkbenchCommandPaletteHost({
   return (
     <CommandPalette
       open={open}
+      modRail={modRail}
       modCommands={modCommands}
       onExecuteMod={(id) => void executeMod(id)}
       openTriggerTick={openRequest.tick}

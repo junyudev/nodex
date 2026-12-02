@@ -138,7 +138,7 @@ export function marketplaceRemovalState(
             id: "plugins.marketplaceModel.uninstallFailed",
             defaultMessage: "Unable to uninstall {plugin}. Retry to continue",
           },
-          { plugin: pluginDisplayName(failedPlugin) },
+          { plugin: pluginDisplayName(failedPlugin, intl.locale) },
         )
       : intl.formatMessage({
           id: "plugins.marketplaceModel.removeFailed",

@@ -1,3 +1,4 @@
+import { pluginDisplayName } from "../model/plugin-labels";
 import { defineMessage, useIntl } from "@/lib/i18n";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { PluginsIcon, SettingsSearchIcon } from "@/components/shared/icons";
@@ -87,7 +88,8 @@ function InstalledPluginRow({
   readonly onOpen: () => void;
   readonly onMenuOpenChange: (open: boolean) => void;
 }) {
-  const label = row.summary.interface?.displayName ?? row.summary.name;
+  const { locale } = useIntl();
+  const label = pluginDisplayName(row, locale);
   return (
     <div
       role="listitem"

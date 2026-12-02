@@ -25,11 +25,10 @@ import type {
 } from "./skill-inventory";
 import type { SpaceAdministrationIpcApi } from "./space-administration";
 import type {
-  InsightsContentSnapshot,
-  InsightsHistoryAccess,
-  InsightsOrigin,
-  InsightsUsageSnapshot,
-} from "./insights";
+  AgentHistoryAccessState,
+  UsageHistoryQuery,
+  UsageHistoryResult,
+} from "./usage-history";
 import type { SpaceConnectionIpcApi } from "./space-connection";
 import type { PluginManagementIpcApi, PluginManagementChanged } from "./codex-plugin-management";
 import type { WorkspaceFileSaveDataInput } from "./native-file-save";
@@ -2614,21 +2613,17 @@ export interface IpcApi
     args: [input: import("./codex-child-thread-summary").CodexCreatedThreadResolveInput];
     result: import("./codex-child-thread-summary").CodexCreatedThreadResolution | null;
   };
-  "insights:usage": {
-    args: [input: { readonly timeZone: string; readonly origin: InsightsOrigin }];
-    result: InsightsUsageSnapshot;
+  "usage-history:read": {
+    args: [input: UsageHistoryQuery];
+    result: UsageHistoryResult;
   };
-  "insights:content": {
-    args: [input: { readonly timeZone: string }];
-    result: InsightsContentSnapshot | null;
+  "usage-history:access:get": {
+    args: [];
+    result: AgentHistoryAccessState;
   };
-  "insights:access": {
+  "usage-history:access": {
     args: [input: { readonly granted: boolean }];
-    result: { readonly access: InsightsHistoryAccess };
-  };
-  "insights:card:save": {
-    args: [input: { readonly pngDataUrl: string; readonly suggestedName: string }];
-    result: { readonly status: "saved" | "cancelled" };
+    result: AgentHistoryAccessState;
   };
 
   "codex:thread:summary:get": {

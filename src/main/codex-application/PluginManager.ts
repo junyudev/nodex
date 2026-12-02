@@ -15,7 +15,7 @@ import type { LoadedPluginCatalog } from "../../host/agent-plugins/PluginCatalog
 import { ModRegistry, type ModRegistryError } from "../../host/mods/ModRegistry";
 import { MODS_MARKETPLACE, modId, modNameFromId } from "../../shared/mods/registry";
 import { makeModPluginReconciler } from "../codex/mod-plugin-reconciler";
-import { modDetail, modRow, modsMarketplace } from "./ModPluginModel";
+import { availableNodexMod, modDetail, modRow, modsMarketplace } from "./ModPluginModel";
 import { localProjectSourceRoots } from "../../shared/project-sources";
 import { MAIN_OBSERVATION_EVENT_CAPACITY } from "../runtime-limits";
 import { matchPluginDetailSkill, projectPluginMcpServers } from "./PluginDetailModel";
@@ -94,6 +94,8 @@ import { ChatGptDesktop } from "./ChatGptDesktop";
 import { decodeChatGptBackendIdentity } from "../codex/chatgpt-backend-auth";
 import { createPluginInventoryPolicy } from "./PluginInventoryPolicy";
 import { pluginError, pluginFailure, PluginManagementError } from "./PluginManagementError";
+
+type NativePluginQuery = Exclude<keyof PluginQueries, "available-from-nodex">;
 
 export class PluginManager extends Context.Service<
   PluginManager,
@@ -358,6 +360,7 @@ export const live = (options: {
       const hiddenNativeMod = (id: string) => modNameFromId(id) !== null;
       const rowPresentation = (row: PluginRow) => ({
         pluginName: row.summary.interface?.displayName ?? row.summary.name,
+        glyphUrl: row.glyphUrl,
         composerIconUrl: row.composerIconUrl,
         logoUrl: row.logoUrl,
         logoDarkUrl: row.logoDarkUrl,
@@ -1123,7 +1126,7 @@ export const live = (options: {
         );
       });
       const queryHandlers: {
-        [K in keyof PluginQueries]: (
+        [K in NativePluginQuery]: (
           context: ResolvedPluginContext,
           input: PluginQueries[K]["input"],
         ) => Effect.Effect<PluginQueries[K]["output"], PluginManagementError>;
@@ -1932,6 +1935,12 @@ export const live = (options: {
               );
               return localResult({ pluginId: record.id, selector: modSelector(record.name) });
             }
+            case "install-from-nodex": {
+              const record = yield* registry.installBundled(
+                (input as PluginCommands["install-from-nodex"]["input"]).pluginId,
+              );
+              return localResult({ pluginId: record.id, selector: modSelector(record.name) });
+            }
             case "folder-discard":
               return yield* registry.discard(
                 (input as PluginCommands["folder-discard"]["input"]).stagingId,
@@ -1951,9 +1960,11 @@ export const live = (options: {
               return localResult(
                 yield* registry.update((input as PluginCommands["update"]["input"]).pluginId, icon),
               );
-            case "uninstall":
-              yield* registry.uninstall((input as PluginCommands["uninstall"]["input"]).pluginId);
+            case "uninstall": {
+              const { pluginId, expectedSource } = input as PluginCommands["uninstall"]["input"];
+              yield* registry.uninstall(pluginId, expectedSource);
               return localResult(undefined);
+            }
             case "set-enabled": {
               const { pluginId, enabled } = input as PluginCommands["set-enabled"]["input"];
               yield* registry.setEnabled(pluginId, enabled);
@@ -1991,6 +2002,7 @@ export const live = (options: {
       const modCommandNames = [
         "folder-prepare",
         "folder-install",
+        "install-from-nodex",
         "folder-discard",
         "folder-update",
         "git-prepare",
@@ -2482,7 +2494,7 @@ export const live = (options: {
         refresh: (context) => applied(context, undefined),
       };
       const nativeQuery = Effect.fn("PluginManager.nativeQuery")(function* <
-        K extends keyof PluginQueries,
+        K extends NativePluginQuery,
       >(name: K, input: PluginQueries[K]["input"]) {
         yield* requireCodex;
         const lease = yield* auth.backendLease(input.hostId);
@@ -2575,11 +2587,26 @@ export const live = (options: {
           rows: [...mods, ...native.rows],
         };
       });
+      const availableFromNodex = Effect.fn("PluginManager.availableFromNodex")(function* (
+        input: PluginContext,
+      ) {
+        if (!registry) return yield* modsUnavailable();
+        yield* resolveLocal(input);
+        const mods = yield* registry.availableBundled;
+        return mods.map((mod) => availableNodexMod(mod, icon));
+      });
       return PluginManager.of({
         loadCatalog,
         catalogInvalidations: Stream.fromPubSub(catalogInvalidations),
         changes: Stream.fromPubSub(events),
         query: <K extends keyof PluginQueries>(name: K, input: PluginQueries[K]["input"]) => {
+          if (name === "available-from-nodex")
+            return availableFromNodex(input) as Effect.Effect<
+              PluginQueries[K]["output"],
+              PluginManagementError
+            >;
+          const nativeName = name as Exclude<K, "available-from-nodex">;
+          const nativeInput = input as PluginQueries[typeof nativeName]["input"];
           const selector = input as PluginQueries["read"]["input"];
           if (registry && name === "read" && registrySelector(selector))
             return Effect.gen(function* () {
@@ -2615,12 +2642,12 @@ export const live = (options: {
                   ),
                 )
               )
-                return yield* nativeQuery(name, input);
+                return yield* nativeQuery(nativeName, nativeInput);
               return yield* standaloneSkills
                 .contents(path)
                 .pipe(Effect.map((value) => ({ ...value, status: "success" as const })));
             }) as Effect.Effect<PluginQueries[K]["output"], PluginManagementError>;
-          return nativeQuery(name, input);
+          return nativeQuery(nativeName, nativeInput);
         },
         command: <K extends keyof PluginCommands>(name: K, input: PluginCommands[K]["input"]) => {
           if (targetsRegistry(name, input))

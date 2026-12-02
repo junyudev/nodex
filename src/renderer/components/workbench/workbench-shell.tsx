@@ -397,7 +397,6 @@ export function WorkbenchShell({
         },
     onRequestCommandPalette: workbenchCommands.openCommandPalette,
     onRequestGoToPages: workbenchCommands.goToPages,
-    onRequestGoToInsights: workbenchCommands.goToInsights,
     onRequestGoToSettled: workbenchCommands.goToSettled,
     onRequestGoToSettings: workbenchCommands.goToSettings,
     onRequestLatestToastAction: toast.runLatestAction,
@@ -487,6 +486,7 @@ export function WorkbenchShell({
       projectPickerOpenTick={projectPickerOpenTick}
       taskSearchOpenTick={0}
       threadSearchOpenTick={0}
+      onRequestNewWindow={handleRequestNewWindow}
       onRegisterCommandPort={workbenchCommands.register}
       onCreateProject={handleCreateProject}
       onArchiveProject={handleArchiveProject}

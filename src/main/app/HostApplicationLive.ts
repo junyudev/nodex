@@ -1,4 +1,4 @@
-import { makeModRegistryNode } from "../platform/node/ModRegistryNode";
+import { makeModRegistryNode, resolveBundledModRoots } from "../platform/node/ModRegistryNode";
 import { loadMacBrowserPeer } from "../platform/electron/MacBrowserPeer";
 import { readDefaultBrowserIdentity } from "../platform/electron/SystemDefaultBrowser";
 import { HostShellEnvironment } from "../host-runtime/HostShellEnvironment";
@@ -163,7 +163,11 @@ const plugins = Layer.unwrap(
               ModRegistry,
               makeModRegistry(
                 config.nodexHome,
-                makeModRegistryNode(config.environment, config.platform),
+                makeModRegistryNode(
+                  config.environment,
+                  config.platform,
+                  resolveBundledModRoots(config),
+                ),
               ).pipe(
                 Effect.mapError(
                   (cause) =>

@@ -1,0 +1,23 @@
+/**
+ * Nodex tools a Mod's views may call when its `mod.json` declares them. Each one runs on the
+ * person's authority rather than an Agent turn, so a tool joins this list only once it has an
+ * executor that needs no turn. The person approves the declared tools when they review the Mod.
+ */
+export const MOD_NODEX_TOOLS = ["get_usage_history"] as const;
+
+export type ModNodexToolName = (typeof MOD_NODEX_TOOLS)[number];
+
+export const isModNodexTool = (name: string): name is ModNodexToolName =>
+  (MOD_NODEX_TOOLS as readonly string[]).includes(name);
+
+/** Requests a Mod view sends Nodex beyond the MCP Apps protocol. */
+export const MOD_VIEW_METHODS = {
+  /** `{ name, arguments? }` → MCP `CallToolResult`, for a Nodex tool the Mod declares. */
+  callNodexTool: "app.jyu.nodex/tools/call",
+  /** `{ image: pngDataUrl } | { text }` → `{}`. */
+  writeClipboard: "app.jyu.nodex/clipboard/write",
+  /** `{ dataUrl } | { text }, suggestedName, mimeType?` → `{ status: "saved" | "cancelled" }`. */
+  saveFile: "app.jyu.nodex/files/save",
+  /** `{ access: "agent-history", granted }` → `{ access }`, after Nodex asks the person. */
+  setAccess: "app.jyu.nodex/access/set",
+} as const;

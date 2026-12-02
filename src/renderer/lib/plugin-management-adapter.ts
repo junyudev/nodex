@@ -25,6 +25,13 @@ const installFolderCommand = defineRendererCommand({
   owner: "PluginManager",
   protocol: { kind: "returned_value" },
 });
+const installFromNodexCommand = defineRendererCommand({
+  key: "plugins.install-from-nodex",
+  channel: "codex:plugins:install-from-nodex",
+  authority: "main",
+  owner: "PluginManager",
+  protocol: { kind: "returned_value" },
+});
 const discardFolderCommand = defineRendererCommand({
   key: "plugins.folder-discard",
   channel: "codex:plugins:folder-discard",
@@ -256,6 +263,7 @@ const commands: PluginCommandHandlers = {
   "folder-pick": (input) => invokePlainCommand(pickFolderCommand, input),
   "folder-prepare": (input) => invokePlainCommand(prepareFolderCommand, input),
   "folder-install": (input) => invokePlainCommand(installFolderCommand, input),
+  "install-from-nodex": (input) => invokePlainCommand(installFromNodexCommand, input),
   "folder-discard": (input) => invokePlainCommand(discardFolderCommand, input),
   "folder-update": (input) => invokePlainCommand(updateFromFolderCommand, input),
   "set-project-scope": (input) => invokePlainCommand(setProjectScopeCommand, input),

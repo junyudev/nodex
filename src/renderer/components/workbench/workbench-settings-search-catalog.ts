@@ -805,6 +805,15 @@ export const settingsMessages = defineMessages({
     defaultMessage: "Show what an agent plans to do after you send a message and move on",
   },
   generalPrivacy: { id: "settings.general.privacy.title", defaultMessage: "Privacy" },
+  generalAgentHistoryLabel: {
+    id: "usageHistory.settings.label",
+    defaultMessage: "Read agent history",
+  },
+  generalAgentHistoryDescription: {
+    id: "usageHistory.settings.description",
+    defaultMessage:
+      "Count tokens, models and messages from your Claude Code and Codex history on this computer, for Insights and your agents. Nodex keeps only the counts.",
+  },
   generalLinkFaviconLabel: {
     id: "settings.general.linkFavicons.label",
     defaultMessage: "Website icons for links",
@@ -1850,6 +1859,11 @@ export const SETTINGS_SEARCH_PANELS = {
             settingsMessages.generalShareUsageAnalytics,
             settingsMessages.generalSendAnonymousCountsOfHowNodex,
             ["Telemetry", "anonymous usage", "Statsig", settingsMessages.generalSeeWhatIsSent],
+          ),
+          entry(
+            settingsMessages.generalAgentHistoryLabel,
+            settingsMessages.generalAgentHistoryDescription,
+            ["Insights", "usage history", "tokens", "Claude Code", "Codex"],
           ),
           entry(
             settingsMessages.generalLinkFaviconLabel,

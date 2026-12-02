@@ -1,5 +1,6 @@
-import { modelDisplayName, shareCardCalendar, type ShareCardView } from "@nodex/insights-cards";
-import type { CcusageReport, CcusageTokens } from "./run";
+import type { DayCount, InsightsData } from "@nodex/insights/data";
+
+import { isIsoDay, type CcusageReport, type CcusageTokens } from "./run";
 
 // Display names from ccusage's supported-sources guide.
 export const ccusageSourceNames = {
@@ -32,16 +33,6 @@ function sourceName(id: string): string {
   return id.replace(/[-_]+/g, " ").replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
 }
 
-const dayMs = 24 * 60 * 60 * 1000;
-
-function dayTime(day: string): number {
-  return Date.parse(`${day}T00:00:00.000Z`);
-}
-
-function dayLabel(time: number): string {
-  return new Date(time).toISOString().slice(0, 10);
-}
-
 function processedTokens({
   inputTokens,
   cacheReadTokens,
@@ -52,92 +43,60 @@ function processedTokens({
   return inputTokens + cacheReadTokens + cacheCreationTokens + outputTokens;
 }
 
-export function ccusageCardView(
-  report: CcusageReport,
-  span: { period: "year" | "range"; firstDay: string; lastDay: string },
-): ShareCardView {
-  const { firstDay, lastDay } = span;
-  const tokensByDay = new Map<string, number>();
-  const tokensBySource = new Map<string, number>();
-  const modelsByLabel = new Map<string, { tokens: number; costUsd: number }>();
-  let tokens = 0;
-  let cacheReadTokens = 0;
-  let costUsd = 0;
-
-  for (const row of report.daily) {
-    if (row.period < firstDay || row.period > lastDay) continue;
-    const dayTokens = processedTokens(row);
-    tokensByDay.set(row.period, (tokensByDay.get(row.period) ?? 0) + dayTokens);
-    tokens += dayTokens;
-    cacheReadTokens += row.cacheReadTokens;
-    costUsd += row.totalCost ?? 0;
-
-    for (const agent of row.agents) {
-      const agentTokens = processedTokens(agent);
-      if (agentTokens === 0) continue;
-      tokensBySource.set(agent.agent, (tokensBySource.get(agent.agent) ?? 0) + agentTokens);
-    }
-    for (const model of row.modelBreakdowns) {
-      const label = modelDisplayName(model.modelName.replace(/^\[[^\]]+\]\s+/, ""));
-      const usage = modelsByLabel.get(label) ?? { tokens: 0, costUsd: 0 };
-      usage.tokens += processedTokens(model);
-      usage.costUsd += model.cost ?? 0;
-      modelsByLabel.set(label, usage);
-    }
+/** A session belongs to the local day of its reported last activity, when known. */
+function conversationDays(
+  sessions: CcusageReport["session"],
+  timeZone: string,
+): readonly DayCount[] | null {
+  const dayFormat = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  const counts = new Map<string, number>();
+  for (const session of sessions) {
+    const lastActivity = session.metadata?.lastActivity;
+    if (typeof lastActivity !== "string") continue;
+    const date = lastActivity.slice(0, 10);
+    if (!isIsoDay(date)) continue;
+    const time = Date.parse(lastActivity);
+    if (!Number.isFinite(time)) continue;
+    const day = lastActivity === date ? date : dayFormat.format(time);
+    counts.set(day, (counts.get(day) ?? 0) + 1);
   }
+  return counts.size === 0 ? null : [...counts].sort(([a], [b]) => a.localeCompare(b));
+}
 
-  const days: { day: string; tokens: number }[] = [];
-  let activeDays = 0;
-  let longestStreak = 0;
-  let streak = 0;
-  const lastTime = dayTime(lastDay);
-  for (let time = dayTime(firstDay); time <= lastTime; time += dayMs) {
-    const day = dayLabel(time);
-    const dayTokens = tokensByDay.get(day) ?? 0;
-    days.push({ day, tokens: dayTokens });
-    if (dayTokens === 0) {
-      streak = 0;
-      continue;
-    }
-    activeDays += 1;
-    streak += 1;
-    longestStreak = Math.max(longestStreak, streak);
-  }
-
-  const hours = Array.from({ length: 24 }, () => 0);
+export function ccusageInsightsData(report: CcusageReport, timeZone: string): InsightsData {
+  // Insights uses the first model and source dates to find the start of All time.
+  const days = report.daily.toSorted((a, b) => a.period.localeCompare(b.period));
   return {
-    ...span,
-    days,
-    calendar: shareCardCalendar(days),
-    recentHours: Array.from({ length: 7 }, (_, index) => ({
-      day: dayLabel(lastTime - (6 - index) * dayMs),
-      hours,
-    })),
-    hours,
-    tokens,
-    cachedShare: tokens > 0 ? cacheReadTokens / tokens : 0,
-    costUsd,
-    cacheSavingsUsd: null,
-    activeDays,
-    longestStreak,
-    // Session rows can omit activity dates. Their count belongs to the original query window.
-    conversations:
-      report.sessionWindow.since === firstDay && report.sessionWindow.until === lastDay
-        ? report.sessionCount
-        : 0,
-    messages: 0,
-    peakAgents: 0,
-    tasksDone: 0,
-    pagesCreated: 0,
-    models: Array.from(modelsByLabel, ([label, usage]) => ({
-      label,
-      ...usage,
-      share: tokens > 0 ? usage.tokens / tokens : 0,
-    }))
-      .filter((model) => model.tokens > 0)
-      .sort((a, b) => b.tokens - a.tokens),
-    sources: Array.from(tokensBySource)
-      .sort((a, b) => b[1] - a[1])
-      .map(([id]) => sourceName(id)),
+    models: days.flatMap(({ period: day, modelBreakdowns }) =>
+      modelBreakdowns.map((model) => ({
+        day,
+        model: model.modelName.replace(/^\[[^\]]+\]\s+/, ""),
+        uncachedInputTokens: model.inputTokens,
+        cachedInputTokens: model.cacheReadTokens,
+        cacheCreationTokens: model.cacheCreationTokens,
+        outputTokens: model.outputTokens,
+        requests: null,
+        costUsd: model.cost ?? 0,
+        cacheSavingsUsd: null,
+        priced: model.cost !== undefined,
+      })),
+    ),
+    sources: days.flatMap(({ period: day, agents }) =>
+      agents.map((agent) => ({
+        day,
+        source: sourceName(agent.agent),
+        tokens: processedTokens(agent),
+      })),
+    ),
+    messages: null,
+    conversations: conversationDays(report.session, timeZone),
+    hours: null,
+    agents: null,
+    library: null,
   };
 }

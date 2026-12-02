@@ -18,7 +18,6 @@ interface WorkbenchRouteHostProps {
   readonly automations: WorkbenchRouteSlot;
   readonly plugins: WorkbenchRouteSlot;
   readonly pluginApp?: ReactNode;
-  readonly insights: WorkbenchRouteSlot;
   readonly settled: WorkbenchRouteSlot;
   /** The selected Scene: a Project, a Session, the Library, the Library Inbox, or empty. */
   readonly session: WorkbenchRouteSlot;
@@ -98,7 +97,6 @@ export function WorkbenchRouteHost({
   automations,
   plugins,
   pluginApp,
-  insights,
   settled,
   session,
 }: WorkbenchRouteHostProps) {
@@ -129,7 +127,12 @@ export function WorkbenchRouteHost({
   }
 
   if (location.kind === "plugin_app") {
-    return <WorkbenchRouteMain sidebarMounted={false}>{pluginApp}</WorkbenchRouteMain>;
+    return (
+      <>
+        {sidebar}
+        <WorkbenchRouteMain sidebarMounted={sidebarMounted}>{pluginApp}</WorkbenchRouteMain>
+      </>
+    );
   }
 
   if (location.kind === "plugins") {
@@ -142,13 +145,12 @@ export function WorkbenchRouteHost({
     );
   }
 
-  if (location.kind === "insights" || location.kind === "settled") {
-    const slot = location.kind === "insights" ? insights : settled;
+  if (location.kind === "settled") {
     return (
       <>
         {sidebar}
-        <WorkbenchRouteMain sidebarMounted={sidebarMounted}>{slot.content()}</WorkbenchRouteMain>
-        {slot.afterMain}
+        <WorkbenchRouteMain sidebarMounted={sidebarMounted}>{settled.content()}</WorkbenchRouteMain>
+        {settled.afterMain}
       </>
     );
   }

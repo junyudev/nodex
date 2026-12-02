@@ -271,7 +271,9 @@ function RemoveMarketplaceDialog({
                   {state.plugins.map(({ row, status }) => (
                     <li key={row.nativeId} className="flex items-center gap-2">
                       <PluginLogoImage source={pluginLogoSource(row)} className="size-5 shrink-0" />
-                      <span className="min-w-0 flex-1 break-words">{pluginDisplayName(row)}</span>
+                      <span className="min-w-0 flex-1 break-words">
+                        {pluginDisplayName(row, intl.locale)}
+                      </span>
                       {status === "pending" ? null : (
                         <span className="flex shrink-0 items-center gap-1 text-xs text-(--color-text-secondary)">
                           {status === "uninstalled" ? (

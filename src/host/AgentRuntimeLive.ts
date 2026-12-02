@@ -112,7 +112,7 @@ import { CoreModules } from "../main/core-runtime/CoreModules";
 import { DatabaseNotifierRuntime } from "../main/host-runtime/DatabaseNotifierRuntime";
 import { subscribe as subscribeExecutionChanges } from "../main/agent-runtime/AgentRuntimeExecutionChanges";
 import {
-  insightsUsageSources,
+  usageHistorySources,
   nativeImportSources,
   nativeImportProviderId,
 } from "../main/agent-runtime/AgentRuntimeNativeImportSources";
@@ -470,13 +470,13 @@ const supervisor = Layer.effectContext(
         Effect.flatMap((runtime) => runtime.currentConnection),
       ),
       notifyExecutionHoldTarget,
-      insightsUsageSources: (connection) =>
+      usageHistorySources: (connection) =>
         Effect.try(() => {
           const configuration = prepared.get(connection.identity);
           const environment = preparedEnvironment.get(connection.identity);
           if (!configuration || !environment)
             throw new Error("Physical provider configuration is unavailable");
-          return insightsUsageSources({
+          return usageHistorySources({
             configuration,
             environment,
             platform: config.platform,

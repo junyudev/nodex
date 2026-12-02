@@ -26,6 +26,16 @@ Place this v1 manifest at \`app.jyu.nodex/mod.json\` in the package.
   "version": 1,
   "displayName": "Page Tools",
   "icon": "./icon.svg",
+  "glyph": "./glyph.svg",
+  "localizations": {
+    "zh-CN": {
+      "displayName": "页面工具",
+      "description": "查看页面大纲和字数。",
+      "views": { "outline": "页面大纲" },
+      "commands": { "count-words": "统计字数" },
+      "themes": { "fern": "蕨绿" }
+    }
+  },
   "views": [
     {
       "id": "outline",
@@ -33,6 +43,12 @@ Place this v1 manifest at \`app.jyu.nodex/mod.json\` in the package.
       "server": "page-tools",
       "tool": "page_outline",
       "in": ["rail", "chat", "page", { "files": [".outline"] }]
+    },
+    {
+      "id": "help",
+      "title": "Help",
+      "resource": "./views/help.html",
+      "in": ["rail"]
     }
   ],
   "commands": [
@@ -56,7 +72,16 @@ Place this v1 manifest at \`app.jyu.nodex/mod.json\` in the package.
 
 \`displayName\` and \`icon\` name the Mod in the rail and Customize when the package
 manifest has no display name or logo of its own; the icon is a package path to an
-SVG or PNG.
+SVG or PNG. Provide an optional \`glyph\` as a single-color SVG package path.
+Nodex tints the glyph for the rail, palette and menus.
+
+Use optional \`localizations\` to provide a Mod name, a description, and titles
+for declared view, command and theme IDs. Tags are BCP 47 language tags such as
+\`zh-CN\`. Each field is optional. Nodex looks for a value in the exact display
+language tag, then the bare language (such as \`zh\`), then the first declared tag
+with the same primary language that provides the value. Matches ignore case.
+Missing translations use the package's default description, name or title.
+Unknown contribution IDs are reported at the corresponding localization field.
 
 Each contribution needs a title and an id of up to 63 lowercase letters,
 digits or hyphens, starting with a letter or digit. Ids must be unique within
@@ -70,6 +95,13 @@ Themes use six-digit hex accent colors.
 \`accent.light\` is required and \`accent.dark\` is optional.
 
 ### Views
+
+Each view declares one source: a \`resource\` or a \`server\` and \`tool\` pair.
+A static resource is an HTML file relative to the package root. Bundle its
+scripts and styles into that HTML. It opens in the MCP App sandbox with no
+network or server process and a 10 MB HTML limit. Both sources receive the
+same launch context. A static view also receives
+\`{ content: [], structuredContent: <launch context> }\` as its tool result.
 
 The \`server\` matches a key in the package's MCP configuration and \`tool\`
 is the name returned by that server's \`tools/list\`. A view's tool declares
@@ -92,6 +124,45 @@ representation, plus \`resources/subscribe\` and \`resources/unsubscribe\` for
 supported files. A file update arrives as \`notifications/resources/updated\`.
 Chat views can use \`ui/message\` and \`ui/update-model-context\` when the
 composer is available. Use \`ui/open-link\` for links.
+
+### Nodex host methods
+
+Declare the Nodex tools the views need in the top-level \`nodex\` array,
+for example \`"nodex": ["get_usage_history"]\`. Each name appears in the
+Mod review. Omit tools the views do not use.
+
+- \`app.jyu.nodex/tools/call\` takes \`{ name, arguments? }\` and returns
+  an MCP tool result. The current Nodex tool is \`get_usage_history\`.
+- \`app.jyu.nodex/clipboard/write\` takes \`{ text }\` or
+  \`{ image: "data:image/png;base64,..." }\` and returns \`{}\`.
+- \`app.jyu.nodex/files/save\` takes \`{ text, suggestedName, mimeType? }\`
+  or \`{ dataUrl, suggestedName, mimeType? }\`. Nodex opens a native save
+  dialog and returns \`{ status: "saved" | "cancelled" }\`.
+- \`app.jyu.nodex/access/set\` takes \`{ access: "agent-history", granted }\`
+  and returns \`{ access }\` after Nodex asks the person.
+- A server-backed view can use \`tools/call\` for tools on its own server.
+  Command tools are reserved for commands in Nodex.
+
+After initializing the view, send host requests over the MCP App connection.
+For example, in an iframe using \`postMessage\`:
+
+\`\`\`js
+let nextRequest = 0;
+function request(method, params) {
+  const id = "mod:" + ++nextRequest;
+  return new Promise((resolve, reject) => {
+    function receive(event) {
+      const reply = event.data;
+      if (event.source !== parent || reply?.jsonrpc !== "2.0" || reply.id !== id) return;
+      window.removeEventListener("message", receive);
+      if (reply.error) reject(new Error(reply.error.message));
+      else resolve(reply.result);
+    }
+    window.addEventListener("message", receive);
+    parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
+  });
+}
+\`\`\`
 
 ### Commands
 

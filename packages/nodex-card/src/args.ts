@@ -1,7 +1,9 @@
 import { parseArgs } from "node:util";
+import type { InsightsPageData } from "@nodex/insights/page";
 
 import { terminal, type Locale } from "./locale";
-import { MAX_NAME_LENGTH } from "./page/data";
+
+const MAX_NAME_LENGTH = 32;
 
 const options = {
   year: { type: "string" },
@@ -76,11 +78,14 @@ export function resolveArgs(args: readonly string[], today: string, locale: Loca
 
   if (firstDay > lastDay) throw new ArgumentError(messages.reversedDates);
 
-  return {
-    command: "preview",
+  const span: NonNullable<InsightsPageData["span"]> = {
     period: customRange ? "range" : "year",
     firstDay,
     lastDay,
+  };
+  return {
+    command: "preview",
+    span,
     name,
     cost: !values["no-cost"],
     open: !values["no-open"],

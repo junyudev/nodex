@@ -45,7 +45,6 @@ an available command owns the prefix. A mismatch is tried as a fresh shortcut.
 | `/`                           | Search                     | Opens the command palette                                                                                                                                                                                                       |
 | `?` / `⌘/Ctrl+Shift+/`        | Keyboard shortcuts         | Opens the searchable contextual shortcut reference; its Customize action opens Settings                                                                                                                                         |
 | `G` then `P`                  | Go to Space                | Opens Space for Pages, Databases, and Canvases                                                                                                                                                                                  |
-| `G` then `I`                  | Go to Insights             | Opens Insights                                                                                                                                                                                                                  |
 | `G` then `E`                  | Go to Settled              | Opens the Settled page for the sidebar's Project, or every Project                                                                                                                                                              |
 | `G` then `S`                  | Go to Settings             | Opens Settings                                                                                                                                                                                                                  |
 | `O` then `P`                  | Open Page                  | Opens Page search in the command palette                                                                                                                                                                                        |
@@ -109,6 +108,16 @@ once it has an attached chat. Close and cycle remain available from a panel
 Page editor and the Browser address field. They act within the focused group.
 After closing, the group reveals its most recently active remaining tab, or the
 nearest neighbor when there is no selection history.
+
+### Inside Mod views and app widgets
+
+Workbench shortcuts keep working while focus is inside a Mod view or an app widget in a chat.
+
+- **Reserved for Nodex.** The command palette, new chat and new window, Settings, layout toggles,
+  Back and Forward, and Inbox capture.
+- **The view's first.** Search, Find, chat stepping and `G` sequences go to the view first, and
+  reach Nodex only when the view does not handle them.
+- **Always the view's.** Typing and editing chords such as copy, paste, undo and select all.
 
 ## Database View and Page Actions
 

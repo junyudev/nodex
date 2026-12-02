@@ -218,7 +218,7 @@ const AgentRequest = Schema.Union([
   request("execution.roots", ExecutionRoots.Input),
   request("execution.workspace-in-use", ExecutionRoots.WorkspaceInUseInput),
   request(
-    "insights.read",
+    "usage.history.read",
     Schema.Struct({
       timeZone: Schema.String.check(Schema.isMaxLength(128)),
       origin: Schema.Literals(["all", "nodex"]),
@@ -231,7 +231,8 @@ const AgentRequest = Schema.Union([
       ).check(Schema.isMaxLength(64)),
     }),
   ),
-  request("insights.access", Schema.Struct({ granted: Schema.Boolean })),
+  request("usage.history.access.read", Schema.Struct({})),
+  request("usage.history.access.set", Schema.Struct({ granted: Schema.Boolean })),
   request("store.coordinate.read", Schema.Struct({})),
   request("store.coordinate.record", Schema.Struct({ coordinate: Schema.String })),
   request("antigravity.history.list", AntigravityHistory.ListInput),
@@ -2320,9 +2321,11 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
         return yield* readSessionMetadata(input.input.threadIds, sessionMetadataOptions).pipe(
           Effect.provideService(SqlClient.SqlClient, sql),
         );
-      case "insights.read":
+      case "usage.history.read":
         return yield* usageLedger.read(input.input);
-      case "insights.access":
+      case "usage.history.access.read":
+        return { access: yield* usageLedger.readAccess };
+      case "usage.history.access.set":
         return yield* usageLedger.setAccess(input.input.granted);
       case "sessions.catalog":
         return yield* readSessionCatalog(input.input, sessionMetadataOptions).pipe(

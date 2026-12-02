@@ -709,20 +709,25 @@ describe("WorkbenchLayoutSnapshotSchema v10", () => {
 });
 
 describe("WorkbenchLayoutSnapshotSchema locations", () => {
-  test("reopens on Insights, and on Settings opened from it", () => {
+  test.each([9, 10])("v%s layouts with Insights return to Home", (version) => {
     const insights = {
       kind: "insights",
       path: "/insights",
       returnTo: { kind: "library" },
     } as const;
-    const snapshot = createDefaultWorkbenchLayoutSnapshot();
+    const snapshot = { ...createDefaultWorkbenchLayoutSnapshot(), version };
     expect(
       WorkbenchLayoutSnapshotSchema.parse({ ...snapshot, location: insights }).location,
-    ).toEqual(insights);
+    ).toEqual(snapshot.homeLocation);
+
+    const homeLocation = { kind: "project", projectId: "field" } as const;
     const settings = { kind: "settings", path: "/settings/general", returnTo: insights } as const;
-    expect(
-      WorkbenchLayoutSnapshotSchema.parse({ ...snapshot, location: settings }).location,
-    ).toEqual(settings);
+    const restored = WorkbenchLayoutSnapshotSchema.parse({
+      ...snapshot,
+      homeLocation,
+      location: settings,
+    });
+    expect(restored.location).toEqual({ ...settings, returnTo: homeLocation });
   });
 
   test.each([

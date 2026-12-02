@@ -1,5 +1,6 @@
 import type { ModCommandEntry } from "../../shared/agent-plugins/ipc";
 import { getIntl, type IntlShape, type MessageDescriptor } from "@/lib/i18n";
+import { localizeModContribution, resolveModLocalization } from "./mod-localization";
 import { isRemoteSpace } from "./renderer-space";
 import type { CommandKeymapState } from "../../shared/command-keybindings";
 import {
@@ -30,17 +31,25 @@ export const modCommandPaletteId = ({ pluginId, id }: ModCommandEntry) =>
 
 export function buildModPaletteCommands(
   commands: readonly ModCommandEntry[],
+  locale: string,
 ): CommandPaletteCommand[] {
-  return commands.map((command) => ({
-    kind: "command",
-    id: modCommandPaletteId(command),
-    title: `${command.title} · ${command.pluginName}`,
-    subtitle: "",
-    keywords: ["mod", command.pluginName],
-    group: "Mods",
-    priority: 100,
-    ...(command.logoUrl ? { iconUrl: command.logoUrl } : {}),
-  }));
+  return commands.map((command) => {
+    const { localizations } = command;
+    const name =
+      resolveModLocalization(localizations, locale, (entry) => entry.displayName) ??
+      command.pluginName;
+    const title = localizeModContribution(localizations, locale, "commands", command);
+    return {
+      kind: "command",
+      id: modCommandPaletteId(command),
+      title: `${title} · ${name}`,
+      subtitle: "",
+      keywords: ["mod", command.pluginName, command.title],
+      group: "Mods",
+      priority: 100,
+      ...(command.logoUrl ? { iconUrl: command.logoUrl } : {}),
+    };
+  });
 }
 
 export const OPEN_DB_VIEW_TAB_COMMAND_ID = "openDbViewTab";

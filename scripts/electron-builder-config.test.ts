@@ -68,6 +68,11 @@ describe("electron-builder runtime resources", () => {
       to: "agent-skills",
       filter: ["**/*"],
     });
+    expect(config.extraResources).toContainEqual({
+      from: "packages/insights/dist/mod",
+      to: "mods/insights",
+      filter: ["**/*"],
+    });
     expect(config.mac?.extraResources).toContainEqual({
       from: ".generated/sparkle-runtime/${arch}/nodex-sparkle.node",
       to: "native/nodex-sparkle.node",

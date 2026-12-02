@@ -132,7 +132,11 @@ function PluginDetailHero({
   const subtitle =
     view == null
       ? null
-      : pluginDeveloperSubtitle(view.summary.interface?.developerName, pluginTagline(view), intl);
+      : pluginDeveloperSubtitle(
+          view.summary.interface?.developerName,
+          pluginTagline(view, intl.locale),
+          intl,
+        );
   return (
     <DetailHeader
       asset={
@@ -153,7 +157,9 @@ function PluginDetailHero({
             <span className="h-4 w-24 rounded bg-text/10" />
           ) : (
             <>
-              <span className="min-w-0 wrap-break-word">{pluginDisplayName(view.row)}</span>
+              <span className="min-w-0 wrap-break-word">
+                {pluginDisplayName(view.row, intl.locale)}
+              </span>
               <PluginOriginBadge row={view.row} size="large" />
             </>
           )}
@@ -250,7 +256,7 @@ function PluginDetailReady({
   const fileReferences = useFileReferenceRouter();
   const [busy, setBusy] = useState(false);
   const prompts = pluginStarterPrompts(view);
-  const description = pluginLongDescription(view);
+  const description = pluginLongDescription(view, intl.locale);
   const blocked =
     row.summary.availability === "DISABLED_BY_ADMIN" ||
     (!row.summary.installed && row.actionState === "unavailable");
@@ -270,11 +276,11 @@ function PluginDetailReady({
         });
   const logo = pluginLogoSource(row);
 
-  const enable = async () => {
+  const setEnabled = async (enabled: boolean) => {
     setBusy(true);
     return runWithCleanup(
       async () => {
-        return await actions.setEnabled(row, true);
+        return await actions.setEnabled(row, enabled);
       },
       {
         cleanup: () => {
@@ -289,7 +295,7 @@ function PluginDetailReady({
       if (await actions.install(row, prompt)) actions.tryNow(row, prompt);
       return;
     }
-    if (!row.summary.enabled && !(await enable())) return;
+    if (!row.summary.enabled && !(await setEnabled(true))) return;
     actions.tryNow(row, prompt);
   };
 
@@ -302,11 +308,16 @@ function PluginDetailReady({
             row={row}
             handlers={{
               onInstall: () => void actions.install(row),
-              onEnable: async () => {
-                await enable();
+              onSetEnabled: async (enabled) => {
+                await setEnabled(enabled);
               },
               onTryNow: () => actions.tryNow(row),
-              onUninstall: () => void actions.uninstall(row),
+              // A Mod Nodex installed leaves nothing to show here; the Mods page is where it
+              // can come back from.
+              onUninstall: () =>
+                void actions.uninstall(row).then((removed) => {
+                  if (removed && row.origin) navigation.onNavigate(buildPluginDirectoryPath({}));
+                }),
               onManage: () => navigation.onOpenSettings(selectorToRouteTarget(row)),
               onUpdate: () => actions.update(row),
               onKeep: () => actions.keep(row),
@@ -341,7 +352,7 @@ function PluginDetailReady({
                       onClick={() => void activate(prompt)}
                     >
                       <PluginMentionChip
-                        name={pluginDisplayName(row)}
+                        name={pluginDisplayName(row, intl.locale)}
                         iconUrl={row.composerIconUrl ?? logo.logoUrl}
                         brandColor={row.summary.interface?.brandColor ?? null}
                       />{" "}
@@ -401,8 +412,8 @@ export function PluginDetailPage({
   });
   const [descriptionTransitioning, setDescriptionTransitioning] = useState(false);
   const title =
-    (detail.data == null ? null : pluginDisplayName(detail.data.row)) ??
-    pluginTitleHint(target.pluginId) ??
+    (detail.data == null ? null : pluginDisplayName(detail.data.row, intl.locale)) ??
+    pluginTitleHint(target.pluginId, intl.locale) ??
     intl.formatMessage({ id: "plugins.pluginDetailPage.plugin", defaultMessage: "Mod" });
 
   let content: ReactNode;

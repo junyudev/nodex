@@ -167,7 +167,8 @@ function PluginSettingsRow({
   const actions = usePluginRowActions(context, navigation);
   const pending = usePendingPluginActions().get(row.stableIdentity);
   const [updating, setUpdating] = useState(false);
-  const name = pluginDisplayName(row);
+  const name = pluginDisplayName(row, intl.locale);
+  const description = pluginShortDescription(row, intl.locale);
   const adminDisabled = row.summary.availability === "DISABLED_BY_ADMIN";
   const adminLabel = pluginDisabledReasonLabel(
     row.summary.disabledReason,
@@ -248,9 +249,7 @@ function PluginSettingsRow({
         </span>
       }
       description={
-        pluginShortDescription(row) == null ? undefined : (
-          <div className="line-clamp-1">{pluginShortDescription(row)}</div>
-        )
+        description == null ? undefined : <div className="line-clamp-1">{description}</div>
       }
       actions={action}
       onOpen={() => navigation.onOpenPluginSettings(selectorToRouteTarget(row))}

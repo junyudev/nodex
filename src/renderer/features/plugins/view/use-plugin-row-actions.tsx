@@ -1,5 +1,5 @@
 import { useModReview } from "./mod-review-dialog";
-import { useIntl } from "@/lib/i18n";
+import { getIntl, useIntl, type IntlShape } from "@/lib/i18n";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { toast } from "@/components/ui/toast";
 import type { CustomizeNavigation } from "../customize-navigation";
@@ -23,7 +23,12 @@ export function tryPluginPrompt(row: PluginRow, prompt: string | null): string {
   return `${markdownLink(`@${pluginDisplayName(row)}`, `plugin://${row.nativeId}`)} ${prompt?.trim() ?? ""}`;
 }
 
-/** Install, uninstall, Try now and folder updates for one plugin, with the outcome toasts. */
+export const pluginTurnLabel = (enabled: boolean, intl: IntlShape = getIntl()) =>
+  enabled
+    ? intl.formatMessage({ id: "mods.actions.turnOff", defaultMessage: "Turn off" })
+    : intl.formatMessage({ id: "mods.actions.turnOn", defaultMessage: "Turn on" });
+
+/** Install, uninstall, enable, Try now and update one plugin, with the outcome toasts. */
 export function usePluginRowActions(
   context: PluginContext,
   navigation: Pick<CustomizeNavigation, "onStartChat">,
@@ -40,7 +45,7 @@ export function usePluginRowActions(
    * are being offered for connection first, where Try now uses `prompt`.
    */
   const install = async (row: PluginRow, prompt?: string | null) => {
-    const name = pluginDisplayName(row);
+    const name = pluginDisplayName(row, intl.locale);
     const end = beginPluginAction(row.stableIdentity, "installing");
     return runWithCleanup(
       async () => {
@@ -115,12 +120,33 @@ export function usePluginRowActions(
     );
   };
 
-  const uninstall = async (row: PluginRow) => {
-    const name = pluginDisplayName(row);
+  /** Adds a Mod that ships with Nodex back, after the person removed it. */
+  const restoreFromNodex = async (pluginId: string, name: string) => {
+    const result = await management.installFromNodex({ pluginId });
+    if (pluginMutationSucceeded(result)) {
+      toast.success(
+        intl.formatMessage({ id: "mods.restore.done", defaultMessage: "{name} is back" }, { name }),
+      );
+      return;
+    }
+    toast.danger(
+      intl.formatMessage(
+        { id: "mods.restore.failed", defaultMessage: "Couldn’t add {name} back" },
+        { name },
+      ),
+    );
+  };
+
+  /** Resolves to whether the Mod is gone, so a page showing it can step back. */
+  const uninstall = async (row: PluginRow): Promise<boolean> => {
+    const name = pluginDisplayName(row, intl.locale);
     const end = beginPluginAction(row.stableIdentity, "uninstalling");
     return runWithCleanup(
       async () => {
-        const result = await management.uninstall({ pluginId: row.nativeId });
+        const result = await management.uninstall({
+          pluginId: row.nativeId,
+          ...(row.origin && { expectedSource: row.origin.kind }),
+        });
         if (pluginMutationSucceeded(result)) {
           if (result.refreshFailures.includes("skills")) {
             toast.warning(
@@ -130,10 +156,28 @@ export function usePluginRowActions(
                   "Mod changed, but skills couldn't refresh. Reload skills before starting a new chat",
               }),
             );
+          } else if (row.origin?.kind === "bundled") {
+            // A Mod that ships with Nodex can come straight back, so the toast offers it.
+            toast.success(
+              intl.formatMessage(
+                { id: "mods.uninstall.bundledDone", defaultMessage: "{name} uninstalled" },
+                { name },
+              ),
+              {
+                description: intl.formatMessage({
+                  id: "mods.uninstall.bundledHint",
+                  defaultMessage: "Add it back any time from Mods.",
+                }),
+                action: {
+                  label: intl.formatMessage({ id: "mods.uninstall.undo", defaultMessage: "Undo" }),
+                  onClick: () => void restoreFromNodex(row.nativeId, name),
+                },
+              },
+            );
           } else {
             toast.success(`${name} Mod uninstalled`);
           }
-          return;
+          return true;
         }
         toast.danger(
           intl.formatMessage({
@@ -141,6 +185,7 @@ export function usePluginRowActions(
             defaultMessage: "Failed to uninstall Mod",
           }),
         );
+        return false;
       },
       {
         onError: () => {
@@ -150,6 +195,7 @@ export function usePluginRowActions(
               defaultMessage: "Failed to uninstall Mod",
             }),
           );
+          return false;
         },
         cleanup: () => {
           end();
@@ -159,7 +205,7 @@ export function usePluginRowActions(
   };
 
   const setEnabled = async (row: PluginRow, enabled: boolean) => {
-    const name = pluginDisplayName(row);
+    const name = pluginDisplayName(row, intl.locale);
     return runWithCleanup(
       async () => {
         const result = await management.setPluginEnabled({ pluginId: row.nativeId, enabled });
@@ -223,5 +269,5 @@ export function usePluginRowActions(
     if (folder != null) review({ kind: "keep", folder });
   };
 
-  return { install, uninstall, setEnabled, tryNow, update, keep };
+  return { install, uninstall, setEnabled, tryNow, update, keep, restoreFromNodex };
 }

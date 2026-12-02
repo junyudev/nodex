@@ -87,9 +87,12 @@ const readGeometry = async (page: Page) =>
     const railButtons = Array.from(navigation.querySelectorAll("button"));
     return {
       rail: { width: railBounds.width, top: railBounds.top },
-      // The native account control appears above the Nodex menu once its state is known.
+      // The installed Mods and native account control can vary independently of this frame.
       buttons: railButtons
-        .filter((button) => !button.closest("[data-workbench-rail-account]"))
+        .filter(
+          (button) =>
+            button.hasAttribute("data-workbench-destination") || button === railButtons.at(-1),
+        )
         .map((button) => {
           const bounds = button.getBoundingClientRect();
           return {
@@ -342,7 +345,6 @@ test("keeps Home and Space navigation, tabs and chrome across Settings and resta
                 { label: "Space", width: 36, height: 36 },
                 { label: "Automations", width: 36, height: 36 },
                 { label: "Mods", width: 36, height: 36 },
-                { label: "Insights", width: 36, height: 36 },
                 { label: "Spaces and settings", width: 36, height: 36 },
               ],
               railFootBottomInset: 4,

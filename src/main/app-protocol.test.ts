@@ -30,7 +30,10 @@ import {
 } from "./ipc-safe-send";
 import { shouldGrantAppRendererPermission } from "./renderer-permissions";
 import { isTrustedAppRendererIpcSender } from "./app-renderer-ipc-authorization";
-import { MCP_APP_SANDBOX_SCHEME } from "../shared/mcp-app/mcp-app-sandbox-contract";
+import {
+  MCP_APP_LOCAL_SANDBOX_SCHEME,
+  MCP_APP_SANDBOX_SCHEME,
+} from "../shared/mcp-app/mcp-app-sandbox-contract";
 import { PAGE_FILE_HTML_SCHEME } from "../shared/page-file-html";
 import { registerNodexPrivilegedSchemes } from "./privileged-schemes";
 
@@ -860,6 +863,7 @@ describe("privileged application schemes", () => {
     expect(registered.map((entry) => entry.scheme)).toEqual([
       PAGE_FILE_HTML_SCHEME,
       APP_PROTOCOL_SCHEME,
+      MCP_APP_LOCAL_SANDBOX_SCHEME,
       MCP_APP_SANDBOX_SCHEME,
     ]);
   });

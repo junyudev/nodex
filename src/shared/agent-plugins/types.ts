@@ -67,6 +67,7 @@ export interface AgentPluginPresentation {
   readonly composerIcon?: string;
   readonly composerIconDark?: string;
   readonly logo?: string;
+  readonly glyph?: string;
   readonly logoDark?: string;
   readonly screenshots?: readonly string[];
 }
