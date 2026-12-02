@@ -204,6 +204,34 @@ describe("Codex models from a plain list", () => {
   });
 });
 
+test("hides effort when this connection explicitly offers no levels", async () => {
+  const binding = { driver: "codex", instanceId: "key_custom_gateway" } as const;
+  const model = {
+    ...MODELS[0]!,
+    supportedReasoningEfforts: [],
+    defaultReasoningEffort: "default",
+  };
+  const view = renderSelector({
+    // The same model slug on a different connection offers real effort controls.
+    agent: { binding, label: "Gateway" },
+    models: MODELS,
+    provider: {
+      label: "Gateway",
+      selection: binding.instanceId,
+      modelCatalog: {
+        entries: [{ binding, label: "Gateway", model, selection: { binding, model: model.id } }],
+        selected: { binding, model: model.id },
+        loading: false,
+        choose: () => {},
+      },
+    },
+    selection: { ...SELECTION, reasoningEffort: "default" },
+  });
+  await openSelector(view);
+  expect(view.queryByRole("slider", { name: "Effort" })).toBeNull();
+  expect(view.queryByRole("button", { name: "Fast" })).toBeNull();
+});
+
 describe("Claude models from a plain list", () => {
   test("keeps a supported effort on a model change and resets an unsupported one", async () => {
     const onSelectionChange = vi.fn();

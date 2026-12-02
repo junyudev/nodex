@@ -301,14 +301,30 @@ function appendCustomCodexModels(
     return models;
   }
 
-  const seen = new Set(models.map((model) => model.slug));
+  const listed = new Map(models.map((model) => [model.slug, model]));
   const fallbackCapabilities = models.find((model) => model.capabilities)?.capabilities ?? null;
   const customEntries: ServerProviderModel[] = [];
   for (const entry of readCustomModelEntries(customModels)) {
-    if (seen.has(entry.slug)) {
+    const existing = listed.get(entry.slug);
+    if (existing) {
+      // A configured option fills a gap in discovery. Advertised options always take precedence.
+      const options = existing.capabilities?.optionDescriptors ?? [];
+      const additional = entry.capabilities?.optionDescriptors?.filter(
+        (option) =>
+          option.type === "select" &&
+          option.manualOnly &&
+          !options.some((found) => found.id === option.id),
+      );
+      if (additional?.length)
+        listed.set(entry.slug, {
+          ...existing,
+          capabilities: {
+            ...existing.capabilities,
+            optionDescriptors: [...options, ...additional],
+          },
+        });
       continue;
     }
-    seen.add(entry.slug);
     customEntries.push({
       slug: entry.slug,
       name: entry.name,
@@ -316,7 +332,7 @@ function appendCustomCodexModels(
       capabilities: entry.capabilities ?? fallbackCapabilities,
     });
   }
-  return customEntries.length === 0 ? models : [...models, ...customEntries];
+  return [...listed.values(), ...customEntries];
 }
 
 function parseCodexSkillsListResponse(

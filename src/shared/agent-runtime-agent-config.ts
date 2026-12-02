@@ -111,6 +111,7 @@ export function resolveAgentRuntimeAgentConfig<
         displayName: model.name,
         hidden: false,
         isDefault: model.isDefault ?? false,
+        manualReasoningEffort: reasoning?.type === "select" && reasoning.manualOnly === true,
         supportedReasoningEfforts:
           reasoning?.type === "select"
             ? reasoning.options.map((entry) => ({

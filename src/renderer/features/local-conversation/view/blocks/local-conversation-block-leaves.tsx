@@ -1351,7 +1351,11 @@ export function UserMessageBubble({
                     align="end"
                     className={userActions?.alwaysVisible ? "opacity-100" : undefined}
                   >
-                    <MessageTimestamp sentAtMs={userActions?.sentAtMs ?? null} variant="user" />
+                    <MessageTimestamp
+                      sentAtMs={userActions?.sentAtMs ?? null}
+                      variant="user"
+                      modelSelection={userActions?.runtimeModelSelection}
+                    />
                     <div className="flex items-center gap-0.5">
                       {isNotSent && userActions?.hookStats ? (
                         <HookStatsIndicator stats={userActions.hookStats} />

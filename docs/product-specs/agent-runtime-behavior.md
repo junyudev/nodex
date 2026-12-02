@@ -714,13 +714,24 @@ Effort and speed are written under each model's own option names: Codex reasonin
 and service tier, Claude effort with its thinking, speed, Ultracode and context choices, an
 ACP Agent's thought level such as Antigravity's Thinking Level, and OpenCode's variant.
 Every model choice uses one menu: the models, then effort as one track of the model's
-levels on every Agent, with Fast and Ultracode as icon toggles beside it whose tooltips say
+advertised levels on every Agent, with Fast and Ultracode as icon toggles beside it whose tooltips say
 what each does. Levels read alike on every Agent, except that Codex calls its lowest Light.
 An Agent's other options, such as OpenCode's Agent, follow the track as rows of their own.
 A Claude model that can turn thinking off shows Off below its lowest level, and an effort
 the user never chose rests on the model default, marked Default. The model button shows the
 Fast and Ultracode icons while they are on, and `/fast` and `/ultracode` toggle them from the
 composer.
+
+Codex API key connections start at Provider default and can return to it to omit effort.
+When a custom Responses gateway omits effort metadata, Nodex checks its model group
+and, when necessary, sends short synthetic Responses requests in the background. An
+invalid control must be rejected before successful candidate values count. Discovered
+request values appear in a list, while a model's advertised ordered levels use the track.
+The connection stores results by model. Refreshing its catalog repeats discovery. During
+discovery or when no values can be verified, the model can run at Provider default.
+The gateway decides which requests it accepts and how it maps each level. The composer shows
+the next message’s choice. Hovering over a Run’s opening message shows its recorded model,
+followed by the explicit effort when present.
 
 Effort and mode choices appear immediately and stay interactive while a change is pending.
 Consecutive choices apply in order, including a return to the previous choice while an earlier

@@ -25,6 +25,8 @@ export const SelectProviderOptionDescriptor = Schema.Struct({
   ...ProviderOptionDescriptorBase,
   type: Schema.Literal("select"),
   options: Schema.Array(ProviderOptionChoice),
+  /** Accepted as an explicit request. Automatic selections must leave it unset. */
+  manualOnly: Schema.optional(Schema.Boolean),
   promptInjectedValues: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   /** The native reasoning control, independent of its id. */
   role: Schema.optional(Schema.Literal("reasoning")),

@@ -34,6 +34,7 @@ import {
 } from "./support/agent-smoke-harness";
 import { startBrowserHttpFixture } from "./support/browser-http-fixture";
 import { openNewChatDraft, waitForDraftScene } from "./support/new-chat-draft";
+import { chooseComposerModel, openComposerModelPicker } from "./support/composer-model-picker";
 import { openSubagentsList } from "./support/subagents-panel";
 
 const repositoryRoot = process.cwd();
@@ -315,6 +316,112 @@ for (const { rendererCpuRate, unversioned } of [
     );
   });
 }
+
+test("discovers and restores gateway reasoning effort @automatic", async ({}, testInfo) => {
+  const id = "gateway-deepseek-flash";
+  const turns = [
+    { prompt: "Use extra high effort", effort: "xhigh", reply: "First reply" },
+    { prompt: "Use the gateway default", effort: null, reply: "Second reply" },
+  ] as const;
+  await withScriptedModelServer(
+    {
+      modelsResponse: { data: [{ id }] },
+      exchanges: [
+        ...["nodex_unknown_effort", "low", "xhigh"].map((effort) => ({
+          name: `probe ${effort}`,
+          match: (request: ScriptedModelRequest) =>
+            request.body.input === "Reply OK." &&
+            (request.body.reasoning as { effort: string }).effort === effort,
+          respond:
+            effort === "nodex_unknown_effort"
+              ? {
+                  status: 400,
+                  chunks: [
+                    JSON.stringify({ error: { message: "effort must be one of 'low', 'xhigh'" } }),
+                  ],
+                }
+              : { chunks: [JSON.stringify({ object: "response", status: "completed" })] },
+        })),
+        ...turns.map(({ prompt, effort, reply }, index) => ({
+          name: prompt,
+          match: (request: ScriptedModelRequest) =>
+            request.body.model === id && request.hasUserInputText(prompt),
+          respond: (request: ScriptedModelRequest) => {
+            const reasoning = request.body.reasoning as { effort?: string } | undefined;
+            expect(reasoning?.effort ?? null).toBe(effort);
+            return responses.stream([
+              responses.created(`response_${index}`),
+              responses.assistantMessage(`message_${index}`, reply, "final_answer"),
+              responses.completed(`response_${index}`, true),
+            ]);
+          },
+        })),
+      ],
+    },
+    async (gateway) => {
+      const harness = await ElectronScenarioHarness.create({
+        label: "gateway-reasoning",
+        cwd: repositoryRoot,
+        prepareAgentRuntime: false,
+        isolateHostDirectories: true,
+        environment: gateway.loopbackEnvironment(),
+      });
+      try {
+        const page = await harness.launch();
+        // Only the disposable Electron process sees the fixture key.
+        await harness.application.evaluate(({ safeStorage }) => {
+          safeStorage.isEncryptionAvailable = () => true;
+          safeStorage.encryptString = (value) => Buffer.from(value);
+          safeStorage.decryptString = (value) => value.toString();
+        });
+        const connected = await invokeIpc(page, "provider-keys:connect", {
+          target: { preset: "custom", agent: "codex", baseUrl: `${gateway.baseUrl}/v1` },
+          apiKey: "gateway-fixture-key",
+          displayName: "Scripted gateway",
+        });
+        expect(connected).toMatchObject({ ok: true });
+
+        const draft = await createAgentSmokeDraft(
+          page,
+          harness.profile.projectsDirectory,
+          "Gateway reasoning",
+        );
+        await chooseComposerModel(page, id);
+        const search = await openComposerModelPicker(page);
+        const effortRow = (label: string) =>
+          page.getByRole("button", { name: `Effort ${label}`, exact: true });
+        await expect(effortRow("Provider default")).toBeVisible();
+        await effortRow("Provider default").click();
+        await expect(page.getByRole("menuitem", { name: "Extra High", exact: true })).toBeVisible();
+        await page.screenshot({ path: testInfo.outputPath("gateway-default.png") });
+        await page.getByRole("menuitem", { name: "Extra High", exact: true }).click();
+        await search.press("Escape");
+        await sendAgentPrompt(page, draft.projectSessionId, turns[0].prompt);
+        await waitForFinalMarker(page, turns[0].reply);
+        await page.reload();
+        await waitForFinalMarker(page, turns[0].reply);
+        const details = page.getByText(`${id} · xhigh`, { exact: true });
+        await expect(details).toHaveCount(1);
+        await page
+          .locator('[data-user-message-bubble="true"]', { hasText: turns[0].prompt })
+          .hover();
+        await page.screenshot({ path: testInfo.outputPath("requested-effort.png") });
+        await openComposerModelPicker(page);
+        await effortRow("Extra High").click();
+        await page.getByRole("menuitem", { name: "Provider default", exact: true }).click();
+        await search.press("Escape");
+        const composer = page.locator("[data-codex-composer='true']").first();
+        await composer.fill(turns[1].prompt);
+        await composer.press("Enter");
+        await waitForFinalMarker(page, turns[1].reply);
+        await expect(details).toHaveCount(1);
+        await expect(page.getByText(id, { exact: true })).toHaveCount(1);
+      } finally {
+        await harness.close();
+      }
+    },
+  );
+});
 
 test("runs a real shell tool through the scripted model boundary @automatic", async () => {
   const token = randomUUID();

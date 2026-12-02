@@ -882,7 +882,7 @@ describe("Agent Runtime Codex controls", () => {
       await first.result.current.actions.onIntelligenceSelectionChange!({
         kind: "codex",
         model: "gpt",
-        reasoningEffort: "medium",
+        reasoningEffort: first.result.current.selectedEffort,
         serviceTier: "fast",
       });
     });
@@ -904,6 +904,9 @@ describe("Agent Runtime Codex controls", () => {
       id: "serviceTier",
       value: "priority",
     });
+    expect(launch.mock.calls[0]![0].modelSelection.options).not.toContainEqual(
+      expect.objectContaining({ id: "reasoningEffort" }),
+    );
     await act(async () => unmount());
   });
 

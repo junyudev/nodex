@@ -56,6 +56,8 @@ export interface ProviderKeyModel {
   readonly contextWindow?: number;
   /** The provider's own reasoning effort names, lightest first. */
   readonly reasoningEfforts?: readonly string[];
+  /** Unordered request values discovered on this Responses connection. */
+  readonly requestEfforts?: readonly string[];
   readonly defaultReasoningEffort?: string;
   /** The model reads images as well as text. */
   readonly images?: boolean;
@@ -293,7 +295,8 @@ export const ProviderKeyModelSchema = z
     id: text(256),
     name: text(128),
     contextWindow: z.number().int().min(1024).max(100_000_000).optional(),
-    reasoningEfforts: z.array(effort).min(1).max(12).readonly().optional(),
+    reasoningEfforts: z.array(effort).max(12).readonly().optional(),
+    requestEfforts: z.array(effort).max(12).readonly().optional(),
     defaultReasoningEffort: effort.optional(),
     images: z.boolean().optional(),
   })

@@ -38,6 +38,7 @@ import type { AgentBackendBinding } from "../../../../shared/agent-backend";
 import { isClaudeEffortLevel } from "../../../../shared/claude-models";
 import { codexSpeed, type CodexSpeed } from "../../../../shared/codex-service-tier";
 import { isModelOn } from "../../../../shared/model-policy";
+import { isProviderKeyRuntimeInstanceId } from "../../../../shared/provider-keys";
 import type {
   AgentIntelligenceDropdownProps,
   AgentNativeIntelligencePatch,
@@ -446,13 +447,13 @@ export function useAgentIntelligenceMenu(
           id: "components.agentModelPicker.chooseModel",
           defaultMessage: "Choose model",
         }));
-  const currentModel = models.find((model) => model.id === selection.model);
-  // Codex offers its standard levels for a model the catalog does not describe.
-  const reasoningOptions = isCodex
-    ? resolveCodexReasoningEffortOptions(selection.model, models)
-    : (currentModel?.supportedReasoningEfforts ?? []);
+  const currentModel = active?.model ?? models.find((model) => model.id === selection.model);
+  const usesApiKey = isProviderKeyRuntimeInstanceId(catalog.selected.binding.instanceId);
+  const reasoningOptions =
+    currentModel?.supportedReasoningEfforts ??
+    (isCodex && !usesApiKey ? resolveCodexReasoningEffortOptions(selection.model, models) : []);
   // Every Agent's effort is the same ordinal choice, so it takes the same track.
-  const stops = modelOnly
+  const levels = modelOnly
     ? []
     : resolveIntelligenceEffortStops(
         {
@@ -462,14 +463,30 @@ export function useAgentIntelligenceMenu(
         },
         intl,
       );
+  const gatewayDefault = usesApiKey && isCodex && levels.length > 0;
+  const stops = gatewayDefault
+    ? [
+        {
+          value: "default",
+          label: intl.formatMessage({
+            id: "components.agentModelPicker.gatewayDefault",
+            defaultMessage: "Provider default",
+          }),
+        },
+        ...levels,
+      ]
+    : levels;
   const committedEffort = resolveIntelligenceEffortPosition({
     stops,
     selected: selection.reasoningEffort,
-    modelDefault: currentModel?.defaultReasoningEffort,
+    modelDefault: gatewayDefault ? "default" : currentModel?.defaultReasoningEffort,
     thinkingOff: native?.selected.thinking === false,
   });
   const codexTier = isCodex ? codexSpeed(selection.serviceTier) : null;
-  const speedTiers = isCodex && withModes ? resolveCodexSpeedTiers(selection.model, models) : [];
+  const speedTiers =
+    isCodex && withModes && (!usesApiKey || currentModel?.serviceTiers)
+      ? resolveCodexSpeedTiers(selection.model, currentModel ? [currentModel] : models)
+      : [];
   const committedFast = isCodex ? codexTier !== null : native?.selected.fast === true;
   const committedUltracode =
     native?.capabilities.ultracode === true && native.selected.ultracode === true;
@@ -492,9 +509,7 @@ export function useAgentIntelligenceMenu(
       ? (stops.find((stop) => stop.value === shown.effort)?.label ?? "")
       : native?.selected.thinking === false
         ? intl.formatMessage({ id: "components.agentModelPicker.off", defaultMessage: "Off" })
-        : selection.reasoningEffort !== "default" && selection.reasoningEffort !== "none"
-          ? agentEffortLabel(selection.kind, selection.reasoningEffort, intl)
-          : "";
+        : (levels.find((stop) => stop.value === selection.reasoningEffort)?.label ?? "");
   const reasoningEffort =
     shown.effort ??
     (native?.selected.thinking === false ? THINKING_OFF_EFFORT_STOP : selection.reasoningEffort);
@@ -508,7 +523,15 @@ export function useAgentIntelligenceMenu(
     return onSelectionChange({ ...selection, reasoningEffort: value }, "reasoningEffort");
   };
   const effortSlider =
-    stops.length > 1 ? { stops, ...position, flow: speedInForce, choose: chooseEffort } : null;
+    stops.length > 1
+      ? {
+          stops,
+          ...position,
+          isDefault: position.isDefault && !gatewayDefault,
+          flow: speedInForce,
+          choose: chooseEffort,
+        }
+      : null;
   const configOptions = !withModes || hasNativeOptions ? [] : projectConfigOptions(catalog, intl);
   const effort = effortSlider
     ? {
@@ -631,7 +654,7 @@ export function useAgentIntelligenceMenu(
     modelLabel,
     models: modelChoices(catalog, currentKey, intl),
     effort,
-    effortSlider,
+    effortSlider: currentModel?.manualReasoningEffort ? null : effortSlider,
     speed,
     fast,
     ultracode,

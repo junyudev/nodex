@@ -22,7 +22,7 @@ export type AgentConfigModel = Pick<
   | "supportedReasoningEfforts"
   | "serviceTiers"
   | "defaultServiceTier"
-> & { readonly defaultReasoningEffort: string | null };
+> & { readonly manualReasoningEffort?: boolean; readonly defaultReasoningEffort: string | null };
 
 export interface MergedAgentConfig {
   readonly mode?: string;
@@ -93,6 +93,7 @@ function resolveReasoningEffort(
   );
   if (requested && supported.has(requested)) return requested as CodexReasoningEffort;
   if (requested) throw new Error(`Effort '${requested}' is unavailable for ${model.displayName}`);
+  if (model.manualReasoningEffort) return null;
   if (model.defaultReasoningEffort && supported.has(model.defaultReasoningEffort)) {
     return model.defaultReasoningEffort;
   }

@@ -2351,7 +2351,9 @@ export function useAgentRuntimeConversationAdapter(input: {
   const resolvedEffort =
     typeof selectedEffort === "string"
       ? selectedEffort
-      : (models.find((model) => model.id === selectedModel)?.defaultReasoningEffort ?? "default");
+      : selection.binding.driver === "codex"
+        ? "default"
+        : (models.find((model) => model.id === selectedModel)?.defaultReasoningEffort ?? "default");
   const serviceTierDescriptor = modelOptions.find((option) => option.id === "serviceTier");
   const chosenServiceTier = readAgentRuntimeServiceTier(selection.options);
   const selectedServiceTier =

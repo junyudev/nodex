@@ -889,7 +889,7 @@ export function buildCodexTurnStartParams(input: {
     const orchestrationContext =
       input.hasAppTools === true
         ? buildCodexAdditionalContext(
-            { model: input.modelSelection.model, reasoningEffort: effort ?? "medium" },
+            { model: input.modelSelection.model, reasoningEffort: effort ?? undefined },
             input.hostOrchestrationInstructions,
           )
         : undefined;
@@ -912,7 +912,7 @@ export function buildCodexTurnStartParams(input: {
             mode: input.runtimePolicy.interactionMode === "plan" ? "plan" : "default",
             settings: {
               model: input.modelSelection.model,
-              reasoning_effort: effort ?? "medium",
+              reasoning_effort: effort ?? null,
               ...(developerInstructions === undefined
                 ? {}
                 : { developer_instructions: developerInstructions }),

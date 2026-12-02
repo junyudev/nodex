@@ -938,6 +938,8 @@ export interface CodexCanonicalTurnContext {
 }
 export interface CodexCanonicalTurnState
   extends CodexCanonicalTurnContext, CodexCanonicalTurnHeader {
+  /** The model and explicit effort recorded when Nodex admitted this Run. */
+  readonly runtimeModelSelection?: { readonly model: string; readonly effort: string | null };
   readonly permissionParamsSource?: "inferred";
   readonly localMetadata?: unknown;
   readonly mcpAppModelContextAttachments?: unknown;

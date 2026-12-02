@@ -75,7 +75,7 @@ const isAuthFailure = (value: unknown): boolean => {
   );
 };
 
-async function readJson(response: Response): Promise<unknown> {
+export async function readProviderJson(response: Response): Promise<unknown> {
   const reader = response.body?.getReader();
   if (!reader) return undefined;
   const chunks: Uint8Array[] = [];
@@ -154,7 +154,7 @@ export const providerKeyModelDiscovery =
             if (response.status === 404 || response.status === 405) return null;
             throw unreachable;
           }
-          const body = await readJson(response);
+          const body = await readProviderJson(response);
           if (isAuthFailure(body)) throw rejected;
           const page = ModelListSchema.safeParse(body);
           return page.success ? page.data : undefined;
@@ -205,7 +205,7 @@ export const providerKeyModelDiscovery =
                     ? label.slice(0, 128)
                     : null,
                 contextWindow: traits?.context_window,
-                reasoningEfforts: efforts?.length ? efforts : undefined,
+                reasoningEfforts: efforts,
                 defaultReasoningEffort: defaultEffort?.includes(apiKey) ? undefined : defaultEffort,
                 images: traits?.input_modalities?.includes("image"),
               },

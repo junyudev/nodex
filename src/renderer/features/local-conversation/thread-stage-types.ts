@@ -774,6 +774,7 @@ export interface ThreadUserMessageActionsModel {
   /** The person's own message cannot be edited, and why; Edit shows unavailable. */
   editUnavailableReason?: string;
   sentAtMs: number | null;
+  runtimeModelSelection?: import("@/lib/types").CodexTurnSummary["runtimeModelSelection"];
   /** The settled latest turn's closing message keeps its actions visible without hover. */
   alwaysVisible?: boolean;
 }

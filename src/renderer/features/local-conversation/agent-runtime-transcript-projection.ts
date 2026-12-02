@@ -39,6 +39,7 @@ import {
   replyPictureAttachmentId,
 } from "../../../shared/agent-runtime-attachments";
 import { projectAgentRuntimeSubagentDisplay } from "../../../shared/agent-runtime-subagent-display";
+import { readAgentRuntimeEffort } from "../../../shared/agent-runtime-provider";
 import { getDisplayCommand } from "../../../shared/codex-command-execution";
 import type { CodexTranscriptTurnDetails } from "../../../shared/codex-transcript-projection";
 import {
@@ -1188,6 +1189,12 @@ export function projectAgentRuntimeTurnDetails(input: {
 }): CodexTranscriptTurnDetails {
   const { thread, run, previous, openingItem } = input;
   const hookRuns = input.hookRuns ?? previous?.hookRuns;
+  const runtimeModelSelection = run
+    ? {
+        model: run.modelSelection.model,
+        effort: readAgentRuntimeEffort(run.modelSelection.options),
+      }
+    : previous?.runtimeModelSelection;
   const startedAt = agentRuntimeTime(
     run?.workStartedAt ?? run?.startedAt ?? run?.requestedAt ?? openingItem?.startedAt,
   );
@@ -1206,6 +1213,7 @@ export function projectAgentRuntimeTurnDetails(input: {
     completedAtMs: completedAt,
     finalAssistantStartedAtMs: previous?.finalAssistantStartedAtMs ?? null,
     lifecycleStatusByItemId: previous?.lifecycleStatusByItemId,
+    ...(runtimeModelSelection ? { runtimeModelSelection } : {}),
     ...(hookRuns?.length ? { hookRuns } : {}),
     params: openingItem
       ? {

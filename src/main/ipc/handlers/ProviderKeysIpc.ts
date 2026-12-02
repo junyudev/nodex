@@ -1,5 +1,7 @@
 import type { IpcMainInvokeEvent } from "electron";
 import * as Effect from "effect/Effect";
+import * as FiberMap from "effect/FiberMap";
+import * as Redacted from "effect/Redacted";
 import * as Layer from "effect/Layer";
 import * as Semaphore from "effect/Semaphore";
 import type { z } from "zod";
@@ -7,6 +9,7 @@ import {
   ProviderKeyConnectInputSchema,
   ProviderKeyIdInputSchema,
   ProviderKeyUpdateInputSchema,
+  type ProviderKeyConnection,
   type ProviderKeyResult,
   type ProviderKeySettings,
 } from "../../../shared/provider-keys";
@@ -15,6 +18,7 @@ import { MainConfig } from "../../app/MainConfig";
 import { safeBroadcastToWindows } from "../../ipc-safe-send";
 import { ElectronIpc } from "../../platform/electron/ElectronIpc";
 import { requireTrustedAppRendererSender } from "../../platform/electron/TrustedRendererSender";
+import { probeGatewayEfforts } from "../../platform/node/ProviderKeyEffortProbe";
 import { providerKeyModelDiscovery } from "../../platform/node/ProviderKeyModelDiscovery";
 import { makeProviderKeys } from "../../provider-keys/ProviderKeys";
 import { ApplicationSettings } from "../../settings/ApplicationSettings";
@@ -58,8 +62,80 @@ export const make = (discover = providerKeyModelDiscovery()) =>
             }),
           ),
         );
+      const probes = yield* FiberMap.make<string>();
+      const schedule = Effect.fn("ProviderKeys.scheduleEffortDiscovery")(function* (
+        connection: ProviderKeyConnection,
+      ) {
+        const { id, baseUrl } = connection;
+        yield* FiberMap.remove(probes, id);
+        if (
+          !connection.enabled ||
+          connection.preset !== "custom" ||
+          connection.agent !== "codex" ||
+          !baseUrl
+        )
+          return;
+        const pending = connection.models.filter(
+          (model) =>
+            model.reasoningEfforts === undefined &&
+            !model.defaultReasoningEffort &&
+            model.requestEfforts === undefined,
+        );
+        if (!pending.length) return;
+        const discoverEfforts = Effect.gen(function* () {
+          const key = yield* settings.providerKeySecret(id);
+          // Publish per model so an extensive catalog never holds up the first composer.
+          const retry: typeof pending = [];
+          for (const pass of [pending, retry] as const) {
+            if (!pass.length) break;
+            if (pass === retry) yield* Effect.sleep("30 seconds");
+            for (const model of pass) {
+              const levels = yield* Effect.tryPromise((signal) =>
+                probeGatewayEfforts(baseUrl, model.id, Redacted.value(key), signal),
+              ).pipe(Effect.catch(() => Effect.succeed(undefined)));
+              if (levels === undefined) {
+                if (pass !== retry) retry.push(model);
+                continue;
+              }
+              yield* writes.withPermit(
+                Effect.gen(function* () {
+                  const current = (yield* keys.read).connections.find((entry) => entry.id === id);
+                  if (!current?.enabled) return;
+                  const models = current.models.map((entry) =>
+                    entry.id === model.id ? { ...entry, requestEfforts: levels } : entry,
+                  );
+                  const saved = yield* settings.update({
+                    type: "update-provider-keys",
+                    input: { connection: { ...current, models } },
+                  });
+                  yield* publish(saved.providerKeys);
+                }),
+              );
+            }
+          }
+        });
+        yield* FiberMap.run(probes, id, discoverEfforts.pipe(Effect.ignore));
+      });
       const publishResult = (result: ProviderKeyResult) =>
-        result.ok ? publish(result.settings) : Effect.void;
+        result.ok
+          ? publish(result.settings).pipe(
+              Effect.andThen(
+                Effect.forEach(
+                  result.settings.connections.filter(
+                    (connection) => connection.id === result.connectionId,
+                  ),
+                  schedule,
+                  { discard: true },
+                ),
+              ),
+            )
+          : Effect.void;
+      yield* keys.read.pipe(
+        Effect.flatMap((snapshot) =>
+          Effect.forEach(snapshot.connections, schedule, { discard: true }),
+        ),
+        Effect.ignore,
+      );
 
       yield* ipc.handleQuery("provider-keys:read", (event) =>
         trusted(event).pipe(Effect.andThen(keys.read)),
@@ -91,7 +167,14 @@ export const make = (discover = providerKeyModelDiscovery()) =>
       yield* ipc.handlePlainCommand("provider-keys:remove", (event, input) =>
         trusted(event).pipe(
           Effect.andThen(parse(ProviderKeyIdInputSchema, input)),
-          Effect.flatMap(({ id }) => writes.withPermit(keys.remove(id).pipe(Effect.tap(publish)))),
+          Effect.flatMap(({ id }) =>
+            writes.withPermit(
+              keys.remove(id).pipe(
+                Effect.tap(() => FiberMap.remove(probes, id)),
+                Effect.tap(publish),
+              ),
+            ),
+          ),
         ),
       );
     }),

@@ -576,6 +576,18 @@ export function AgentModelPickerView({
                   <IntelligenceControlsHeader accessory={modeToggles} />
                 </div>
               ) : null}
+              {menu.effort && !effortSlider ? (
+                <OptionRow
+                  label={intl.formatMessage({
+                    id: "components.intelligenceControls.effort",
+                    defaultMessage: "Effort",
+                  })}
+                  value={reasoningEffort || "default"}
+                  options={menu.effort.choices}
+                  disabled={optionsDisabled}
+                  onChange={(value) => void run(() => menu.effort?.choose(value))}
+                />
+              ) : null}
               {context ? (
                 <OptionRow
                   label={context.label}

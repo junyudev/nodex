@@ -11,11 +11,13 @@ export type ManagedCodexComponent = {
   readonly codexSearchPath?: string;
 };
 
-export function managedCodexProvider(
+export function managedCodexProvider<
+  Model extends { readonly slug: string; readonly name: string },
+>(
   input: ManagedCodexComponent & {
     readonly homePath: string;
     readonly displayName: string;
-    readonly models: readonly { readonly slug: string; readonly name: string }[];
+    readonly models: readonly Model[];
     readonly key: Redacted.Redacted | undefined;
     readonly keyVariable: string;
     readonly providerId: string;

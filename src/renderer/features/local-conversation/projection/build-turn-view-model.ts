@@ -245,6 +245,12 @@ function applyUserMessageActions(
         block.entry.deliveryStatus === "not-sent" || input.isTurnPrefix === false
           ? null
           : (block.entry.startedAtMs ?? resolveUserMessageSentAt(input.turn, index)),
+      ...(index === 0 &&
+      input.isTurnPrefix !== false &&
+      block.entry.deliveryStatus !== "not-sent" &&
+      input.turn?.runtimeModelSelection
+        ? { runtimeModelSelection: input.turn.runtimeModelSelection }
+        : {}),
       ...(input.pinLastMessage === true && index === userItems.length - 1
         ? { alwaysVisible: true }
         : {}),

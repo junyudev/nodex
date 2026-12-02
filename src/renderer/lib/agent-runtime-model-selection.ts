@@ -315,6 +315,7 @@ export function projectAgentRuntimeModel(
     description: name,
     ...(model.creditMultiplier === undefined ? {} : { creditMultiplier: model.creditMultiplier }),
     hidden: false,
+    ...(effort?.manualOnly ? { manualReasoningEffort: true } : {}),
     supportedReasoningEfforts: choices.map((option) => ({
       reasoningEffort: option.id,
       description: option.description ?? "",

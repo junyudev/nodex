@@ -45,6 +45,8 @@ export type SessionRunSummary = Pick<
 > & {
   readonly runId: string;
   readonly model: string;
+  /** The effort explicitly selected for this Run, before any provider mapping. */
+  readonly requestedEffort: string | null;
   readonly interruptRequested: boolean;
   readonly failureMessage?: string | null;
 };
@@ -83,6 +85,10 @@ export const readSessionDetails = Effect.fn("SessionReadDetails.read")(function*
     SELECT run_id AS runId, ordinal, status,
       provider_instance_id AS providerInstanceId,
       COALESCE(json_extract(payload_json, '$.modelSelection.model'), '') AS model,
+      (SELECT json_extract(option.value, '$.value')
+        FROM json_each(runs.payload_json, '$.modelSelection.options') option
+        WHERE json_extract(option.value, '$.id') IN ('reasoningEffort','effort','variant','thought_level')
+          AND json_type(option.value, '$.value') = 'text' LIMIT 1) AS requestedEffort,
       requested_at AS requestedAt,
       json_extract(payload_json, '$.startedAt') AS startedAt,
       completed_at AS completedAt,

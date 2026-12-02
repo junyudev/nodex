@@ -6,6 +6,7 @@ import { providerKeyModelDiscovery } from "./ProviderKeyModelDiscovery";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import type { ProviderKeyConnection } from "../../../shared/provider-keys";
+import { probeGatewayEfforts } from "./ProviderKeyEffortProbe";
 import { providerKeyUsageReader } from "./ProviderKeyUsageReader";
 
 describe("ProviderKeyModelDiscovery", () => {
@@ -247,6 +248,44 @@ describe("ProviderKeyModelDiscovery", () => {
       });
     }),
   );
+});
+
+describe("Responses gateway effort discovery", () => {
+  const run = (request: typeof fetch) =>
+    probeGatewayEfforts(
+      "https://gateway.example/v1",
+      "custom",
+      "test-key",
+      new AbortController().signal,
+      request,
+    );
+  const accepted = () => Response.json({ object: "response", status: "completed" });
+  it("uses only the selected group's declared values, including an explicit empty set", async () => {
+    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      Response.json({
+        data: [
+          { model_group: "other", supported_reasoning_efforts: ["max"] },
+          { model_group: "custom", supported_reasoning_efforts: [] },
+        ],
+      }),
+    );
+    expect(await run(request)).toEqual([]);
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+  it("keeps permissive validators unknown and transient errors retryable", async () => {
+    const metadata = () => Response.json({ data: [] });
+    const permissive = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(metadata())
+      .mockResolvedValueOnce(accepted());
+    expect(await run(permissive)).toEqual([]);
+    expect(permissive).toHaveBeenCalledTimes(2);
+    const busy = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(metadata())
+      .mockResolvedValueOnce(new Response(null, { status: 429 }));
+    expect(await run(busy)).toBeUndefined();
+  });
 });
 
 describe("ProviderKeyUsageReader", () => {

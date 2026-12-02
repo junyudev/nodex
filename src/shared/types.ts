@@ -3122,6 +3122,7 @@ export interface CodexTurnSummary {
   turnId: string | null;
   /** Renderer submission identity used to correlate latency/visibility telemetry with this turn. */
   clientUserMessageId?: string | null;
+  runtimeModelSelection?: import("./codex-conversation-state/codex-conversation-state").CodexCanonicalTurnState["runtimeModelSelection"];
   /** Stable local occurrence identity while a nullable optimistic Turn binds to a server id. */
   entityKey?: string;
   status: CodexTurnStatus;

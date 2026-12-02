@@ -114,7 +114,7 @@ export const lightUtilityModelSelection = (
     (option) => option.type === "select" && /effort|reasoning|variant/i.test(option.id),
   );
   const light =
-    effort?.type === "select"
+    effort?.type === "select" && !effort.manualOnly
       ? LIGHT_EFFORTS.find((id) => effort.options.some((option) => option.id === id))
       : undefined;
   return {

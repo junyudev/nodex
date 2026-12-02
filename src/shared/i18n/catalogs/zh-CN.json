@@ -1672,6 +1672,7 @@
   "components.agentModelPicker.enableInSettings": "在设置中开启",
   "components.agentModelPicker.fastDescription": "加快输出速度。会消耗更多用量。",
   "components.agentModelPicker.free": "免费",
+  "components.agentModelPicker.gatewayDefault": "服务商默认",
   "components.agentModelPicker.inherit": "使用当前或默认设置",
   "components.agentModelPicker.intelligence": "智能体模型设置",
   "components.agentModelPicker.loading": "正在加载模型…",

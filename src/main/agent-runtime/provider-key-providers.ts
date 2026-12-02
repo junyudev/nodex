@@ -58,7 +58,30 @@ export function providerKeyProviders(
           codexSearchPath: input.codexSearchPath,
           homePath,
           displayName,
-          models: customModels,
+          models: models.map((model) => {
+            const entry = { slug: model.id, name: model.name };
+            if (
+              connection.preset !== "custom" ||
+              model.reasoningEfforts !== undefined ||
+              model.defaultReasoningEffort ||
+              !model.requestEfforts?.length
+            )
+              return entry;
+            return {
+              ...entry,
+              capabilities: {
+                optionDescriptors: [
+                  {
+                    id: "reasoningEffort",
+                    label: "Reasoning",
+                    type: "select" as const,
+                    manualOnly: true,
+                    options: model.requestEfforts.map((id) => ({ id, label: id })),
+                  },
+                ],
+              },
+            };
+          }),
           key: catalog ? key : undefined,
           keyVariable: codexKeyVariable,
           providerId: "key_connection",

@@ -11,6 +11,7 @@ import { useCopyFeedback } from "../../../../lib/use-copy-feedback";
 import { cn } from "../../../../lib/utils";
 import { getMessageCopyHtml, writeMessageToClipboard } from "./message-clipboard";
 import { useIntl } from "@/lib/i18n";
+import type { CodexTurnSummary } from "@/lib/types";
 import { formatThreadMessageTimestamp } from "./thread-message-timestamp";
 
 const USER_COPY_FEEDBACK_MS = 1500;
@@ -103,25 +104,36 @@ export function MessageTimestamp({
   nowMs,
   variant = "assistant",
   hoverOnly = false,
+  modelSelection,
 }: {
   sentAtMs: number | null | undefined;
   nowMs?: number;
   variant?: "assistant" | "user";
   hoverOnly?: boolean;
+  modelSelection?: CodexTurnSummary["runtimeModelSelection"];
 }) {
   const intl = useIntl();
   const timestampText = formatThreadMessageTimestamp(sentAtMs, nowMs, intl);
   if (timestampText === null) return null;
 
+  const modelDetails =
+    modelSelection && [modelSelection.model, modelSelection.effort].filter(Boolean).join(" · ");
+
   return (
     <span
       className={cn(
-        "flex h-full shrink-0 items-center opacity-0 group-hover:opacity-100",
+        "flex h-full items-center opacity-0 group-hover:opacity-100",
+        modelDetails ? "min-w-0 gap-1.5" : "shrink-0",
         variant === "assistant" && "ms-1.5",
         !hoverOnly && "group-focus-within:opacity-100",
       )}
     >
-      <span className="whitespace-nowrap text-xs leading-5 text-token-text-tertiary">
+      {modelDetails ? (
+        <NodexTooltip tooltipContent={modelDetails} side="top">
+          <span className="truncate text-xs text-token-text-tertiary">{modelDetails}</span>
+        </NodexTooltip>
+      ) : null}
+      <span className="shrink-0 whitespace-nowrap text-xs leading-5 text-token-text-tertiary">
         {timestampText}
       </span>
     </span>

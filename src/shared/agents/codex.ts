@@ -1,5 +1,17 @@
 import type { AgentDefinition } from "./definition.ts";
 
+/** Named request levels available for an explicit Codex reasoning override. */
+export const CODEX_REQUEST_EFFORTS = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+  "ultra",
+] as const;
+
 export const CODEX_BINDING = { driver: "codex", instanceId: "codex" } as const;
 
 export const codexAgent = {

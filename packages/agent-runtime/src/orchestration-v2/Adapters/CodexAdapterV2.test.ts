@@ -531,6 +531,12 @@ describe("CodexAdapterV2 runtime policy", () => {
       });
 
       assert.equal(params.collaborationMode?.mode, "default");
+      assert.isNull(params.collaborationMode?.settings.reasoning_effort);
+      assert.isUndefined(params.effort);
+      assert.notInclude(
+        params.additionalContext?.nodex_runtime?.value ?? "",
+        "with medium reasoning effort",
+      );
       assert.deepEqual(params.additionalContext?.nodex_tools, {
         kind: "application",
         value: "Use delegate_task for child work.",

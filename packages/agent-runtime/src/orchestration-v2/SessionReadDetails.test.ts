@@ -7,12 +7,13 @@ import { readSessionDetails } from "./SessionReadDetails.ts";
 it.effect("pages indexed Run summaries independently of later appends and other Threads", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const model = { model: "m", options: [{ id: "reasoningEffort", value: "xhigh" }] };
     const put = (ordinal: number, threadId = "thread:a") => sql`
       INSERT INTO orchestration_v2_projection_runs
         (run_id, thread_id, ordinal, provider, provider_instance_id, status, requested_at, completed_at, payload_json)
       VALUES (${`${threadId}:${ordinal}`}, ${threadId}, ${ordinal}, 'codex', 'codex', 'completed',
         '2026-10-27T00:00:00.000Z', '2026-10-27T00:01:00.000Z',
-        '{"modelSelection":{"model":"m"},"startedAt":"2026-10-27T00:00:01.000Z"}')`;
+        ${JSON.stringify({ modelSelection: ordinal === 1 ? model : { model: model.model }, startedAt: "2026-10-27T00:00:01.000Z" })})`;
     for (let ordinal = 1; ordinal <= 7; ordinal++) yield* put(ordinal);
     yield* put(100, "thread:other");
     yield* sql`INSERT INTO orchestration_v2_projection_turn_items(turn_item_id,thread_id,run_id,ordinal,type,status,updated_at,payload_json)
@@ -24,6 +25,7 @@ it.effect("pages indexed Run summaries independently of later appends and other 
     );
     assert.isNull(exact.nextOrdinal);
     assert.isTrue(exact.recentRuns[0]?.interruptRequested);
+    assert.equal(exact.recentRuns[0]?.requestedEffort, "xhigh");
     const first = yield* readSessionDetails("thread:a", 3);
     assert.equal(first.runCount, 7);
     assert.deepEqual(
@@ -32,6 +34,7 @@ it.effect("pages indexed Run summaries independently of later appends and other 
     );
     assert.equal(first.nextOrdinal, 5);
     assert.equal(first.recentRuns[0]?.model, "m");
+    assert.isNull(first.recentRuns[0]?.requestedEffort);
     assert.isFalse(first.recentRuns[0]?.interruptRequested);
     yield* put(8);
     yield* sql`INSERT INTO orchestration_v2_projection_runs

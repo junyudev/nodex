@@ -133,12 +133,14 @@ export function makeProviderKeys(
       };
       if (!input.apiKey) return yield* save(updated);
       const key = Redacted.make(input.apiKey);
-      const found = yield* discover(providerKeyTarget(current), key, updated.models);
+      // A replacement credential can route the same public model name to different deployments.
+      const manualModels = updated.models.map(({ requestEfforts: _cached, ...model }) => model);
+      const found = yield* discover(providerKeyTarget(current), key, manualModels);
       if (!found.ok) return found;
       return yield* save(
         {
           ...updated,
-          models: input.models ?? found.models,
+          models: input.models ? manualModels : found.models,
           keyHint: providerKeyHint(input.apiKey),
         },
         key,

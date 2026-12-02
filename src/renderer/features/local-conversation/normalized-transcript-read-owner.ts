@@ -577,6 +577,9 @@ export class CodexTranscriptReadOwner {
       itemIds: canonical.items.map((item) => item.id),
       items,
       turnStartedAtMs: canonical.turnStartedAtMs,
+      ...(canonical.runtimeModelSelection
+        ? { runtimeModelSelection: canonical.runtimeModelSelection }
+        : {}),
       firstTurnWorkItemStartedAtMs: canonical.firstTurnWorkItemStartedAtMs ?? null,
       finalAssistantStartedAtMs: canonical.finalAssistantStartedAtMs,
       assistantResponseWorkDurationMs: canonical.assistantResponseWorkDurationMs,

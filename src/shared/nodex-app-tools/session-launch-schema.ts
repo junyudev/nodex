@@ -1,4 +1,5 @@
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import { CODEX_REQUEST_EFFORTS } from "../agents/codex";
 import { z } from "zod";
 import { AgentRuntimeModeSchema } from "../schemas/agent-runtime-api";
 import { AgentWorktreeStartingStateSchema } from "../schemas/worktree-starting-state";
@@ -41,9 +42,7 @@ export const createSessionSchema = z.strictObject({
     .min(1)
     .max(256)
     .optional(),
-  reasoningEffort: z
-    .enum(["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"])
-    .optional(),
+  reasoningEffort: z.enum(CODEX_REQUEST_EFFORTS).optional(),
   runtimeMode: AgentRuntimeModeSchema.optional(),
   idempotencyKey: idempotencyKeySchema.optional(),
 });

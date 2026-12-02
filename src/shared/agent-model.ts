@@ -10,6 +10,7 @@ export interface AgentModelOption {
   readonly creditMultiplier?: number;
   readonly hidden: boolean;
   readonly supportedReasoningEfforts: Array<{ reasoningEffort: string; description: string }>;
+  readonly manualReasoningEffort?: boolean;
   readonly defaultReasoningEffort: string;
   readonly inputModalities: string[];
   readonly isDefault: boolean;
