@@ -9,7 +9,7 @@ import { HttpEffect, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as ExecutionHost from "@nodex/provider-core/server/ExecutionHost";
 import * as Invocation from "../mcp/McpInvocationContext.ts";
 import * as Projections from "../orchestration-v2/ProjectionStore.ts";
-import { HostBridge } from "./HostBridge.ts";
+import { HostBridge, type NativeSession } from "./HostBridge.ts";
 import { hostToolAuthorityRefusal } from "./HostToolAuthority.ts";
 
 const Request = Schema.Struct({
@@ -32,7 +32,6 @@ const decodeNativeExecution = Schema.decodeUnknownEffect(
   }),
 );
 const discovery = new Set(["list_agent_models"]);
-type NativeSession = { readonly providerSessionId: string; readonly nativeGeneration: number };
 const MAX_MCP_PROFILES = 4096;
 const sameNativeSession = (left: NativeSession | undefined, right: NativeSession | undefined) =>
   left !== undefined &&
@@ -88,27 +87,27 @@ export const make = Effect.gen(function* () {
     const caller = scope.thread;
     const profileId = request.headers["mcp-session-id"];
     const profile = profileId === undefined ? undefined : (yield* Ref.get(profiles)).get(profileId);
-    const profileActor =
-      caller === undefined ? undefined : yield* bridge.preparedTurn(caller.threadId, profile);
     const incarnations =
       caller === undefined ? [] : yield* bridge.nativeSessions(caller.providerSessionId);
-    const capturedNative = incarnations.find((candidate) =>
-      sameNativeSession(candidate, profile ?? profileActor),
-    );
+    const boundNative = incarnations.find((candidate) => sameNativeSession(candidate, profile));
+    // Without a bound profile, the credential must identify a single native incarnation.
+    const registeredNative =
+      boundNative ??
+      (profileId === undefined && incarnations.length === 1 ? incarnations[0] : undefined);
+    const profileActor =
+      caller === undefined || registeredNative === undefined
+        ? undefined
+        : yield* bridge.preparedTurn(caller.threadId, registeredNative);
     const body =
       request.method !== "POST"
         ? undefined
         : yield* request.json.pipe(Effect.orElseSucceed(() => undefined));
     const payload = yield* decodeRequest(body).pipe(Effect.orElseSucceed(() => undefined));
-    // Native MCP initialization can precede the first prepared Run. Its bearer still
-    // identifies one registered physical incarnation; ambiguity must stay unresolved.
+    // Native MCP initialization can precede the first prepared Run.
     const native =
-      capturedNative ??
-      (payload?.method === "initialize" &&
-      profileId === undefined &&
-      profileActor === undefined &&
-      incarnations.length === 1
-        ? incarnations[0]
+      boundNative ??
+      (payload?.method === "initialize" || profileActor !== undefined
+        ? registeredNative
         : undefined);
     const token = payload?.params?.arguments?.__nodexExecutionCall;
     const tagged =

@@ -618,14 +618,6 @@ it.live(
         providerSessionId: original.providerSessionId,
         nativeGeneration: original.nativeGeneration,
       });
-      const siblingScope = yield* Scope.make();
-      yield* bridge
-        .registerNativeSession({
-          credentialId: scope.thread!.providerSessionId,
-          providerSessionId: "native-session:ambiguous",
-          nativeGeneration: 2,
-        })
-        .pipe(Effect.provideService(Scope.Scope, siblingScope));
       let cancelled = false;
       let mutations = 0;
       let authorityReads = 0;
@@ -644,10 +636,18 @@ it.live(
             incoming,
           );
         });
-        yield* initialize("profile:ambiguous");
-        yield* Scope.close(siblingScope, Exit.void);
         yield* initialize("profile:codex");
         yield* bridge.prepareTurn(original);
+        const siblingScope = yield* Scope.fork(yield* Scope.Scope);
+        yield* bridge
+          .registerNativeSession({
+            credentialId: scope.thread!.providerSessionId,
+            providerSessionId: "native-session:ambiguous",
+            nativeGeneration: 2,
+          })
+          .pipe(Effect.provideService(Scope.Scope, siblingScope));
+        yield* initialize("profile:ambiguous");
+        yield* Scope.close(siblingScope, Exit.void);
         yield* bridge.captureNativeToolCall({
           identity: original,
           nativeCallId: "exec:original",
@@ -1028,6 +1028,114 @@ it.live(
                     nativeThreadRef: null,
                   },
                 ],
+                subagents: [],
+              } as never);
+            },
+          }),
+        ),
+      );
+    }).pipe(
+      Effect.provide(NodeServices.layer),
+      Effect.provide(
+        Layer.succeed(Environment.ServerEnvironmentIdentity, {
+          getEnvironmentId: Effect.succeed(EnvironmentId.make(actor.runtimeId)),
+        }),
+      ),
+    ),
+);
+
+it.live(
+  "admits Antigravity MCP initialized before its first Run after switching from Claude Code",
+  () =>
+    Effect.gen(function* () {
+      let bridge!: Effect.Success<ReturnType<typeof makeBridge>>;
+      bridge = yield* makeBridge(
+        { home: "/runtime", cwd: "/workspace", providers: {}, host: { tools: [] } },
+        (notification) =>
+          notification.type === "host.request"
+            ? Effect.suspend(() =>
+                bridge.accept({
+                  type: "host.result",
+                  id: notification.id,
+                  success: true,
+                  output: {},
+                }),
+              ).pipe(Effect.asVoid, Effect.orDie)
+            : Effect.void,
+      );
+      const claude = {
+        ...actor,
+        nativeDriver: ProviderDriverKind.make("claudeAgent"),
+        providerInstanceId: ProviderInstanceId.make("claude"),
+      };
+      const antigravity = {
+        ...actor,
+        nativeDriver: ProviderDriverKind.make("antigravity"),
+        providerInstanceId: ProviderInstanceId.make("antigravity"),
+        providerSessionId: ProviderSessionId.make("native-session:antigravity"),
+        providerThreadId: ProviderThreadId.make("provider-thread:antigravity"),
+        nativeGeneration: 2,
+        runId: RunId.make("run:antigravity"),
+        attemptId: RunAttemptId.make("attempt:antigravity"),
+      };
+      const caller = {
+        ...scope,
+        thread: {
+          ...scope.thread!,
+          providerInstanceId: antigravity.providerInstanceId,
+          providerSessionId: "credential:antigravity",
+        },
+      };
+      yield* bridge.registerNativeSession({ ...claude, credentialId: "credential:claude" });
+      yield* bridge.prepareTurn(claude);
+      yield* bridge.registerNativeSession({
+        ...antigravity,
+        credentialId: caller.thread.providerSessionId,
+      });
+      yield* Effect.gen(function* () {
+        const admit = yield* make;
+        const initialize = request({ method: "initialize", id: 1 });
+        const opened = yield* send(
+          admit(
+            Effect.succeed(
+              HttpServerResponse.empty({ headers: { "mcp-session-id": "profile:antigravity" } }),
+            ),
+            caller,
+            initialize,
+          ),
+          initialize,
+        );
+        const profileId = opened.headers["mcp-session-id"];
+        expect(profileId).toBe("profile:antigravity");
+        yield* bridge.prepareTurn(antigravity);
+        const response = yield* admit(
+          Effect.succeed(HttpServerResponse.empty()),
+          caller,
+          request(
+            { method: "tools/call", id: 2, params: { name: "get_app_capabilities" } },
+            profileId,
+          ),
+        );
+        expect(
+          response.status,
+          response.body._tag === "Uint8Array"
+            ? new TextDecoder().decode(response.body.body)
+            : undefined,
+        ).toBe(204);
+      }).pipe(
+        Effect.provideService(HostBridge, bridge),
+        Effect.provide(
+          Layer.mock(Projections.ProjectionStoreV2)({
+            getHostToolAuthorityContext: (threadId, runId, providerThreadId) => {
+              expect([threadId, runId, providerThreadId]).toEqual([
+                antigravity.threadId,
+                null,
+                antigravity.providerThreadId,
+              ]);
+              return Effect.succeed({
+                thread: { id: antigravity.threadId, deletedAt: null },
+                runs: [],
+                providerThreads: [{ ...antigravity, id: antigravity.providerThreadId }],
                 subagents: [],
               } as never);
             },

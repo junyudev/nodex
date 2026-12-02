@@ -23,6 +23,14 @@ type WithoutRequestId<Request> = Request extends { readonly id: string }
   ? Omit<Request, "id">
   : never;
 
+export type NativeSession = {
+  readonly providerSessionId: string;
+  readonly nativeGeneration: number;
+};
+
+const preparedTurnKey = (threadId: string, native: NativeSession) =>
+  JSON.stringify([threadId, native.providerSessionId, native.nativeGeneration]);
+
 const Result = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("host.result"),
@@ -282,13 +290,13 @@ export const make = Effect.fn("AgentRuntime.makeHostBridge")(function* (
       ),
     );
     yield* Ref.update(prepared, (current) =>
-      new Map(current).set(
-        JSON.stringify([identity.threadId, identity.providerSessionId, identity.nativeGeneration]),
-        identity,
-      ),
+      new Map(current).set(preparedTurnKey(identity.threadId, identity), identity),
     );
     return { ...result, identity };
   });
+
+  const preparedTurn = (threadId: string, native: NativeSession) =>
+    Ref.get(prepared).pipe(Effect.map((current) => current.get(preparedTurnKey(threadId, native))));
 
   const confirmTurn = (turn: ExecutionHost.HostTurnIdentity) =>
     configuration.host === undefined
@@ -675,11 +683,7 @@ export const make = Effect.fn("AgentRuntime.makeHostBridge")(function* (
       ),
     nativeSessionActor: (
       threadId: string,
-      identity: {
-        readonly providerSessionId: string;
-        readonly nativeGeneration: number;
-        readonly incarnationId?: string;
-      },
+      identity: NativeSession & { readonly incarnationId?: string },
     ) =>
       Effect.gen(function* () {
         const native = [...(yield* Ref.get(nativeSessions)).values()]
@@ -692,12 +696,7 @@ export const make = Effect.fn("AgentRuntime.makeHostBridge")(function* (
                 candidate.incarnationId === identity.incarnationId),
           );
         if (native === undefined) return undefined;
-        const frame = [...(yield* Ref.get(prepared)).values()].find(
-          (candidate) =>
-            candidate.threadId === threadId &&
-            candidate.providerSessionId === native.providerSessionId &&
-            candidate.nativeGeneration === native.nativeGeneration,
-        );
+        const frame = yield* preparedTurn(threadId, native);
         if (frame === undefined) return undefined;
         return {
           ...frame,
@@ -708,21 +707,7 @@ export const make = Effect.fn("AgentRuntime.makeHostBridge")(function* (
           admittedAtMs: native.openedAtMs,
         };
       }),
-    preparedTurn: (
-      threadId: string,
-      native?: { readonly providerSessionId: string; readonly nativeGeneration: number },
-    ) =>
-      Ref.get(prepared).pipe(
-        Effect.map((current) =>
-          [...current.values()].findLast(
-            (frame) =>
-              frame.threadId === threadId &&
-              (native === undefined ||
-                (frame.providerSessionId === native.providerSessionId &&
-                  frame.nativeGeneration === native.nativeGeneration)),
-          ),
-        ),
-      ),
+    preparedTurn,
     nativeSessionLive: (identity: {
       readonly providerSessionId: string;
       readonly nativeGeneration: number;

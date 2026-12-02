@@ -150,7 +150,7 @@ it.live("awaits the host, forwards exact identity and admits only the accepted T
     expect(request.operation).toBe("turn.prepare");
     expect(request.identity).toMatchObject({ ...turn, runtimeId: "runtime:test" });
     expect(request.identity.runtimeGeneration).toBeTruthy();
-    expect(yield* bridge.preparedTurn(turn.threadId)).toBeUndefined();
+    expect(yield* bridge.preparedTurn(turn.threadId, turn)).toBeUndefined();
     expect(
       yield* bridge.accept({ type: "host.result", id: "unrelated", success: true, output: {} }),
     ).toBe(false);
@@ -170,7 +170,7 @@ it.live("awaits the host, forwards exact identity and admits only the accepted T
       cliShell,
       identity: turn,
     });
-    expect(yield* bridge.preparedTurn(turn.threadId)).toEqual(request.identity);
+    expect(yield* bridge.preparedTurn(turn.threadId, turn)).toEqual(request.identity);
   }).pipe(Effect.provide(identity), Effect.provide(NodeServices.layer)),
 );
 
@@ -202,7 +202,7 @@ it.live("preserves the Claude Code refusal across Host transport without admitti
       code: NODEX_FAILURE_CODES.claudeCodeUnavailable,
       retryable: false,
     });
-    expect(yield* bridge.preparedTurn(turn.threadId)).toBeUndefined();
+    expect(yield* bridge.preparedTurn(turn.threadId, turn)).toBeUndefined();
   }).pipe(Effect.provide(identity), Effect.provide(NodeServices.layer)),
 );
 
