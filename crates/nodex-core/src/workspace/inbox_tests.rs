@@ -5749,7 +5749,10 @@ fn an_agent_suggestion_keeps_a_project_message_in_its_project() {
         )
     };
     // Only a person takes a Project's message elsewhere.
-    assert_eq!(suggest("other", Some("project:other")), CoreErrorCode::InvalidInput);
+    assert_eq!(
+        suggest("other", Some("project:other")),
+        CoreErrorCode::InvalidInput
+    );
     assert_eq!(suggest("projectless", None), CoreErrorCode::InvalidInput);
 }
 
