@@ -55,6 +55,8 @@ identifies Dia and Arc from their signed running applications. If it cannot veri
 Chrome-compatible browser's app, it reports the app identity as unknown. Tab focus stays
 bound to the exact connected extension and tab.
 
+Nodex verifies the native host's signing team and identifier on the live socket before sending requests. The host applies its own client policy. When a verified host closes the connection without responding, Browser Settings reports the failure and existing-browser control stays unavailable until a connection succeeds.
+
 An explicitly selected browser or tab remains in force for the task. For account work
 without a named browser, the Agent prefers a connected profile with the site open, then a
 connected profile of the system default browser, then the in-app Browser. An open tab

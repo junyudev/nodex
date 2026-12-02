@@ -3,10 +3,6 @@ import fs from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
 import type { Duplex } from "node:stream";
-import type {
-  BrowserUsePeerAuthorizationResult,
-  BrowserUseSocketPeerAuthorizer,
-} from "../browser-use-peer-authorizer";
 import {
   BrowserUseNativePipeFrameDecoder,
   encodeBrowserUseNativePipeFrame,
@@ -108,7 +104,7 @@ export interface ChromeExtensionPipeRegistryOptions {
   readonly onSnapshot?: (snapshot: ChromeExtensionPipeRegistrySnapshot) => void;
   readonly requestTimeoutMs?: number;
   readonly readBrowserPeer?: (socket: net.Socket) => ChromeBrowserPeerIdentity | null;
-  readonly socketPeerAuthorizer?: BrowserUseSocketPeerAuthorizer;
+  readonly readHostPeer?: (socket: net.Socket) => ChromeNativeHostPeerIdentity | null;
   readonly windows?: WindowsChromePipeTransport;
 }
 
@@ -161,26 +157,21 @@ function resolveBrowserApplication(
 }
 
 function authorizeExpectedPeer(
-  socket: net.Socket,
-  authorizer: BrowserUseSocketPeerAuthorizer,
+  identity: ChromeNativeHostPeerIdentity | null,
   expected: ChromeNativeHostPeerIdentity,
-): BrowserUsePeerAuthorizationResult {
-  const result = authorizer(socket);
-  if (result.teamId !== expected.teamId) {
+): void {
+  if (identity?.teamId !== expected.teamId) {
     throw new ChromeExtensionProbeError(
       "peer-rejected",
       "Chrome extension pipe peer signing team does not match the native host",
     );
   }
-  if (result.signingIdentifier !== expected.signingIdentifier) {
+  if (identity.signingIdentifier !== expected.signingIdentifier) {
     throw new ChromeExtensionProbeError(
       "peer-rejected",
       "Chrome extension pipe peer signing identifier does not match the native host",
     );
   }
-  // The bundled addon's generic allowlist names Codex app processes. For this reverse connection,
-  // its Security.framework-derived identity is instead bound to the exact attested native host.
-  return { ...result, authorized: true };
 }
 
 function safeErrorCode(error: unknown): string {
@@ -351,7 +342,7 @@ async function requestSocket(
   method: string,
   params: Record<string, unknown>,
   timeoutMs: number,
-  socketPeerAuthorizer: BrowserUseSocketPeerAuthorizer,
+  readHostPeer: NonNullable<ChromeExtensionPipeRegistryOptions["readHostPeer"]>,
   expectedPeerIdentity: ChromeNativeHostPeerIdentity,
   options?: {
     readonly onVerifiedSocket?: (socket: net.Socket) => void;
@@ -363,7 +354,7 @@ async function requestSocket(
     const response = await requestStream(socket, method, params, timeoutMs, (send) =>
       socket.once("connect", () => {
         try {
-          authorizeExpectedPeer(socket, socketPeerAuthorizer, expectedPeerIdentity);
+          authorizeExpectedPeer(readHostPeer(socket), expectedPeerIdentity);
           options?.onVerifiedSocket?.(socket);
           send();
         } catch (error) {
@@ -443,7 +434,7 @@ export class ChromeExtensionPipeRegistry {
   private readonly onSnapshot: NonNullable<ChromeExtensionPipeRegistryOptions["onSnapshot"]>;
   private readonly requestTimeoutMs: number;
   private readonly readBrowserPeer: ChromeExtensionPipeRegistryOptions["readBrowserPeer"];
-  private readonly socketPeerAuthorizer: BrowserUseSocketPeerAuthorizer | undefined;
+  private readonly readHostPeer: ChromeExtensionPipeRegistryOptions["readHostPeer"];
   private readonly windows: WindowsChromePipeTransport | undefined;
   private windowsStopped = false;
   private directoryWatcher: FSWatcher | null = null;
@@ -461,7 +452,7 @@ export class ChromeExtensionPipeRegistry {
   constructor(options: ChromeExtensionPipeRegistryOptions) {
     this.authority = options.authority;
     this.windows = options.windows;
-    if (!options.windows && (!options.expectedPeerIdentity || !options.socketPeerAuthorizer)) {
+    if (!options.windows && (!options.expectedPeerIdentity || !options.readHostPeer)) {
       throw new Error("Chrome extension peer authorization is unavailable");
     }
     if (
@@ -483,7 +474,7 @@ export class ChromeExtensionPipeRegistry {
     this.onDiagnostic = options.onDiagnostic ?? (() => undefined);
     this.onSnapshot = options.onSnapshot ?? (() => undefined);
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
-    this.socketPeerAuthorizer = options.socketPeerAuthorizer;
+    this.readHostPeer = options.readHostPeer;
     this.readBrowserPeer = options.readBrowserPeer;
   }
 
@@ -599,7 +590,7 @@ export class ChromeExtensionPipeRegistry {
       "getInfo",
       { session_id: sessionId, turn_id: "pip-focus" },
       remainingTimeout(),
-      this.socketPeerAuthorizer!,
+      this.readHostPeer!,
       this.expectedPeerIdentity!,
       {
         afterResponse: async (socket, response) => {
@@ -761,7 +752,7 @@ export class ChromeExtensionPipeRegistry {
               "getInfo",
               params,
               this.requestTimeoutMs,
-              this.socketPeerAuthorizer!,
+              this.readHostPeer!,
               this.expectedPeerIdentity!,
               {
                 onVerifiedSocket: (socket) => {

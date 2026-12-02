@@ -227,7 +227,6 @@ const chromeControl = Layer.unwrap(
       registration: config.chromeHostRegistration ?? { kind: "disabled" },
       windowsInstallationDirectory:
         config.isPackaged && platform === "win32" ? path.dirname(config.resourcesPath) : undefined,
-      peerAuthorizationMode: config.isPackaged ? "packaged" : "development",
       platform,
       runtimeStateHome: codex.runtimeStateHome,
     }).pipe(

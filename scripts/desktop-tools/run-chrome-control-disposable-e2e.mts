@@ -1014,10 +1014,11 @@ async function runSignedGate(config: ChromeControlDisposableE2EConfig): Promise<
           expectedPeerIdentity,
           healthCheckIntervalMs: 60_000,
           requestTimeoutMs: REQUEST_TIMEOUT_MS,
-          socketPeerAuthorizer: (socket) => {
+          readHostPeer: (socket) => {
             const result = rawAuthorizer(socket);
             if (authorizationEvidence.length < 16) authorizationEvidence.push(result);
-            return result;
+            const { signingIdentifier, teamId } = result;
+            return signingIdentifier && teamId ? { signingIdentifier, teamId } : null;
           },
         });
         const snapshot = await registry.start();
@@ -1208,6 +1209,7 @@ async function main(): Promise<void> {
     return;
   }
   const selection = await loadRuntimeSelection(gate.config.runtimeRoot);
+  // These results cover the runtime's client identity. Electron connections need their own probe.
   const signedNode = selection.paths.node;
   if (process.env[REEXEC_ENV] !== "1" || (await fs.realpath(process.execPath)) !== signedNode) {
     const scriptPath = process.argv[1];
