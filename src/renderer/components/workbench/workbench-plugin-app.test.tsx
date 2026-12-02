@@ -1,8 +1,16 @@
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { activateAppLocale, resetAppLocaleForTests } from "@/lib/i18n";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { WorkbenchAppRail } from "./workbench-app-rail";
 import { WorkspaceFilePluginActions } from "@/features/workspace-files/workspace-file-plugin-actions";
-import { PluginAppView } from "@/features/plugins/view/plugin-app-view";
+import { PluginAppBreadcrumb, PluginAppView } from "@/features/plugins/view/plugin-app-view";
+import { createMaitaiStore, MaitaiProvider } from "@/lib/maitai";
+import {
+  APP_SHELL_ROUTE_THREAD_SCOPE_DESCRIPTOR,
+  SelectedAppShellHeaderContent,
+  WorkbenchSessionScopePath,
+} from "@/lib/workbench-ui-scopes";
+import { useWorkbenchModRailEntries } from "@/lib/workbench-mod-rail";
 import { usePluginAppCatalogChanges } from "@/lib/plugin-app-adapter";
 import { renderWithQuery } from "../../test/query";
 import { derivePluginAppEntrypoints } from "../../../shared/agent-plugins/app-entrypoints";
@@ -31,7 +39,11 @@ vi.mock("@/lib/renderer-command", async (importOriginal) => ({
   }),
 }));
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  cleanup();
+  resetAppLocaleForTests();
+  vi.unstubAllGlobals();
+});
 
 const pluginId = "workbench-field-notes@nodex-local";
 const catalog = derivePluginAppEntrypoints("notes", [
@@ -48,20 +60,23 @@ const catalog = derivePluginAppEntrypoints("notes", [
 ]).map((entry) => ({ pluginId, entryTitle: entry.title, pluginName: "Field Notes", entry }));
 
 test("only the current Project's enabled global app appears in the rail", async () => {
-  list.mockImplementation(async (projectId) => (projectId === "field" ? catalog : []));
+  const translated = catalog.map((entry) => ({
+    ...entry,
+    localizations: { "zh-CN": { displayName: "笔记" } },
+  }));
+  list.mockImplementation(async (projectId) => (projectId === "field" ? translated : []));
   const onOpenPluginApp = vi.fn();
   const noop = () => {};
   const Rail = ({ projectId }: { projectId: string }) => {
     usePluginAppCatalogChanges();
+    const entries = useWorkbenchModRailEntries(projectId);
     return (
       <WorkbenchAppRail
-        pluginProjectId={projectId}
+        modRail={{ entries, open: onOpenPluginApp }}
         destination="home"
-        onOpenPluginApp={onOpenPluginApp}
         onHome={noop}
         onSpace={noop}
         onAutomations={noop}
-        onInsights={noop}
         onPlugins={noop}
       />
     );
@@ -82,6 +97,10 @@ test("only the current Project's enabled global app appears in the rail", async 
     },
     "Field Notes",
   );
+  await act(() => activateAppLocale("zh-CN"));
+  expect(screen.getByRole("button", { name: "笔记" })).toBe(button);
+  await act(() => activateAppLocale("en-US"));
+  expect(screen.getByRole("button", { name: "Field Notes" })).toBe(button);
   await act(async () => {
     view.rerender(<Rail projectId="other" />);
   });
@@ -98,6 +117,49 @@ test("only the current Project's enabled global app appears in the rail", async 
     invalidate({ kind: "catalog-changed" });
   });
   await waitFor(() => expect(screen.queryByRole("button", { name: "Field Notes" })).toBeNull());
+});
+
+test("the title bar keeps the Mod icon and localizes distinct view titles live", async () => {
+  const store = createMaitaiStore();
+  const tree = (entryTitle: string) => (
+    <MaitaiProvider store={store}>
+      <SelectedAppShellHeaderContent />
+      <WorkbenchSessionScopePath
+        thread={APP_SHELL_ROUTE_THREAD_SCOPE_DESCRIPTOR}
+        route={{ routeKey: "/plugin-app", kind: "plugin-app" }}
+        selected
+      >
+        <PluginAppBreadcrumb
+          binding={{
+            kind: "global",
+            pluginId,
+            projectId: "field",
+            entryId: "notes",
+            presentation: {
+              pluginName: "Field Notes",
+              entryTitle,
+              logoUrl: "/notes.svg",
+              modViewId: "notes",
+              localizations: { "zh-CN": { displayName: "笔记", views: { notes: "审阅" } } },
+            },
+          }}
+        />
+      </WorkbenchSessionScopePath>
+    </MaitaiProvider>
+  );
+  const view = renderWithQuery(tree("Field Notes"));
+  expect(screen.getByText("Field Notes")).toBeTruthy();
+  expect(view.container.querySelector("img")?.getAttribute("src")).toBe("/notes.svg");
+  view.rerender(tree("Review"));
+  expect(screen.getByText("Field Notes")).toBeTruthy();
+  expect(screen.getByText("Review")).toBeTruthy();
+
+  await act(() => activateAppLocale("zh-CN"));
+  expect(screen.getByText("笔记")).toBeTruthy();
+  expect(screen.getByText("审阅")).toBeTruthy();
+
+  await act(() => activateAppLocale("en-US"));
+  expect(screen.getByText("Review")).toBeTruthy();
 });
 
 test("the Files action opens the matching viewer with the original host-qualified target", async () => {

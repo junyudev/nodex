@@ -952,19 +952,6 @@ export const CODEX_COMMAND_REGISTRY = [
     commandMenuGroupKey: "navigation",
   }),
   command(
-    "goToInsights",
-    "Go to Insights",
-    "Open Insights",
-    241.5,
-    "app",
-    SURFACE_SHORTCUT,
-    ["G I"],
-    {
-      allowsSequences: true,
-      commandMenuGroupKey: "navigation",
-    },
-  ),
-  command(
     "goToSettled",
     "Go to Settled",
     "Browse and search settled chats",
@@ -1573,10 +1560,6 @@ const COMMAND_TITLE_MESSAGES = defineMessages({
     id: "command.goToPages.title",
     defaultMessage: "Go to Space",
   },
-  goToInsights: {
-    id: "command.goToInsights.title",
-    defaultMessage: "Go to Insights",
-  },
   goToSettled: {
     id: "command.goToSettled.title",
     defaultMessage: "Go to Settled",
@@ -1887,10 +1870,6 @@ const COMMAND_DESCRIPTION_MESSAGES = defineMessages({
   goToPages: {
     id: "command.goToPages.description",
     defaultMessage: "Open Space",
-  },
-  goToInsights: {
-    id: "command.goToInsights.description",
-    defaultMessage: "Open Insights",
   },
   goToSettled: {
     id: "command.goToSettled.description",

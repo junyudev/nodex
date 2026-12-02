@@ -81,6 +81,23 @@ export function PluginLogoTile({
   );
 }
 
+/** Paints a Mod's single-color navigation artwork with the surrounding text color. */
+export function PluginAppGlyph({
+  url,
+  className,
+}: {
+  readonly url: string;
+  readonly className: string;
+}) {
+  return (
+    <span
+      aria-hidden
+      className={cn("shrink-0 bg-current mask-contain mask-center mask-no-repeat", className)}
+      style={{ maskImage: `url(${JSON.stringify(url)})` }}
+    />
+  );
+}
+
 export function PluginAppLogo({
   presentation,
   className,

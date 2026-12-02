@@ -36,7 +36,6 @@ export interface RouteScopeDescriptor {
     | "automations"
     | "plugins"
     | "plugin-app"
-    | "insights"
     | "settled"
     | "inbox"
     | "settings"

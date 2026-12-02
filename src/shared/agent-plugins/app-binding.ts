@@ -1,4 +1,5 @@
 import type { PluginRouteTarget } from "../codex-plugin-management";
+import type { ModLocalizations } from "../mods/mod-localizations";
 import type { WorkspaceFileRequest } from "../types";
 
 // Where an open Mod or plugin view is bound. The Workbench Scene restores these before Main opens
@@ -7,6 +8,9 @@ import type { WorkspaceFileRequest } from "../types";
 export interface PluginAppPresentation {
   readonly pluginName: string;
   readonly entryTitle: string;
+  readonly modViewId?: string;
+  readonly localizations?: ModLocalizations;
+  readonly glyphUrl?: string | null;
   readonly logoUrl?: string | null;
   readonly logoDarkUrl?: string | null;
   readonly composerIconUrl?: string | null;

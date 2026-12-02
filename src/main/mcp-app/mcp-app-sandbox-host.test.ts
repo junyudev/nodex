@@ -11,11 +11,16 @@ import { assert, it } from "@effect/vitest";
 import type { NativeImage, Session, WebContents, WebPreferences } from "electron";
 import {
   appendMcpAppSandboxInitId,
+  deriveLocalMcpAppSandboxIdentity,
+  selectMcpAppSandboxHost,
   buildMcpAppSandboxPartition,
   buildMcpAppSandboxSourceUrl,
   deriveMcpAppSandboxIdentity,
   MCP_APP_SANDBOX_SCHEME,
 } from "../../shared/mcp-app/mcp-app-sandbox-contract";
+import { createCommandKeymapState } from "../../shared/command-keybindings";
+import { MCP_APP_PAGE_SHORTCUT_CHANNEL } from "../../shared/mcp-app/mcp-app-workbench-shortcuts";
+import { EXECUTE_WORKBENCH_COMMAND_HOST_CHANNEL } from "../../shared/workbench-commands";
 import type { BackendLogger } from "../logging/logger";
 import {
   makeMcpAppSandboxController as makeBase,
@@ -25,6 +30,50 @@ import { makeMcpAppSandboxProtocolCache } from "./mcp-app-sandbox-protocol";
 import { decideMcpAppWebviewAttachment } from "./mcp-app-webview-attachment-policy";
 
 describe("mcp-app-sandbox-host", () => {
+  test("selects local hosting only for standard Mod views and binds that origin to its Mod partition", () => {
+    expect(selectMcpAppSandboxHost({ modId: "notes", mimeType: "text/html;profile=mcp-app" })).toBe(
+      "local",
+    );
+    expect(selectMcpAppSandboxHost({ modId: "notes", mimeType: "text/html" })).toBe("local");
+    expect(selectMcpAppSandboxHost({ modId: "notes", mimeType: "text/html+skybridge" })).toBe(
+      "skybridge",
+    );
+    expect(selectMcpAppSandboxHost({ mimeType: "text/html;profile=mcp-app" })).toBe("skybridge");
+
+    const notes = deriveLocalMcpAppSandboxIdentity({ modId: "notes", originKey: "view" });
+    const anotherView = deriveLocalMcpAppSandboxIdentity({
+      modId: "notes",
+      originKey: "other",
+    });
+    const otherMod = deriveLocalMcpAppSandboxIdentity({
+      modId: "weather",
+      originKey: "view",
+    });
+    const src = appendMcpAppSandboxInitId(notes.sourceUrl, "fixture-init");
+    expect(anotherView.partition).toBe(notes.partition);
+    expect(anotherView.origin).not.toBe(notes.origin);
+    expect(otherMod.partition).not.toBe(notes.partition);
+    expect(otherMod.origin).not.toBe(notes.origin);
+    expect(decideMcpAppWebviewAttachment({ partition: notes.partition, src })).toMatchObject({
+      ok: true,
+      sandboxId: notes.sandboxId,
+      initId: "fixture-init",
+    });
+    expect(decideMcpAppWebviewAttachment({ partition: otherMod.partition, src })).toEqual({
+      ok: false,
+      reason: "invalid-source",
+    });
+    expect(
+      decideMcpAppWebviewAttachment({
+        partition: buildMcpAppSandboxPartition(notes.sandboxId),
+        src,
+      }),
+    ).toEqual({
+      ok: false,
+      reason: "invalid-source",
+    });
+  });
+
   function makeSession() {
     const events = new EventEmitter();
     const state = {
@@ -52,6 +101,7 @@ describe("mcp-app-sandbox-host", () => {
       },
       clearHostResolverCache: async () => {},
       closeAllConnections: async () => {},
+      isPersistent: () => false,
       getUserAgent: () => "Mozilla/5.0 Electron/40.0 Nodex/1.0 Chrome/140.0.0.0",
       on: events.on.bind(events),
       protocol: {
@@ -113,6 +163,7 @@ describe("mcp-app-sandbox-host", () => {
               fromPartition: () => makeSession().value,
               allContents: () => [],
               onGuestCreated: () => () => undefined,
+              listStoredModPartitions: Effect.succeed([]),
               onGuestMessage: () => () => undefined,
               showGuestContextMenu: () => undefined,
             },
@@ -186,10 +237,12 @@ describe("mcp-app-sandbox-host", () => {
       const defaultSession = makeSession();
       const sandboxSession = makeSession();
       const ownerEvents = new EventEmitter();
+      const sendOwner = vi.fn();
       const owner = Object.assign(ownerEvents, {
         id: 71,
         isDestroyed: () => false,
         postMessage: () => undefined,
+        send: sendOwner,
       }) as unknown as WebContents;
       let guestMessageReleases = 0;
       let expirationCancels = 0;
@@ -199,6 +252,7 @@ describe("mcp-app-sandbox-host", () => {
         fromPartition: () => sandboxSession.value,
         allContents: () => guests,
         onGuestCreated: () => () => undefined,
+        listStoredModPartitions: Effect.succeed([]),
         onGuestMessage: () => () => {
           guestMessageReleases += 1;
         },
@@ -276,6 +330,8 @@ describe("mcp-app-sandbox-host", () => {
       assert.isFunction(sandboxSession.state.beforeSendHeaders);
 
       const guestEvents = new EventEmitter();
+      const ipc = new EventEmitter();
+      const frame = { framesInSubtree: [] };
       let destroyed = false;
       const image = {} as NativeImage;
       const capturePage = vi.fn(async () => image);
@@ -286,6 +342,10 @@ describe("mcp-app-sandbox-host", () => {
         getURL: () => source,
         isDestroyed: () => destroyed,
         setWindowOpenHandler: () => undefined,
+        setIgnoreMenuShortcuts: () => undefined,
+        ipc,
+        mainFrame: frame,
+        focusedFrame: frame,
         focus,
         capturePage,
         close: () => {
@@ -295,6 +355,55 @@ describe("mcp-app-sandbox-host", () => {
       }) as unknown as WebContents;
       guests.push(guest);
       assert.isTrue(host.handleDidAttach(guest));
+
+      const press = (key: string, isAutoRepeat = false) => {
+        const preventDefault = vi.fn();
+        guestEvents.emit(
+          "before-input-event",
+          { preventDefault },
+          {
+            type: "keyDown",
+            key,
+            meta: true,
+            isAutoRepeat,
+          },
+        );
+        return preventDefault.mock.calls.length;
+      };
+      controller.configureGuestShortcuts(createCommandKeymapState({}, "macOS"));
+      assert.strictEqual(press("k"), 1);
+      assert.strictEqual(press("k", true), 1);
+      assert.strictEqual(press("p"), 0);
+      assert.strictEqual(press("c"), 0);
+      expect(sendOwner.mock.calls).toEqual([
+        [
+          EXECUTE_WORKBENCH_COMMAND_HOST_CHANNEL,
+          { commandId: "openCommandMenu", source: "keyboard_shortcut" },
+        ],
+      ]);
+
+      controller.configureGuestShortcuts(
+        createCommandKeymapState({ openCommandMenu: ["CmdOrCtrl+U"] }, "macOS"),
+      );
+      assert.strictEqual(press("k"), 0);
+      assert.strictEqual(press("u"), 1);
+      const reportPageShortcut = (
+        commandId: string,
+        revision = 2,
+        sender = guest,
+        senderFrame: object = frame,
+      ) => ipc.emit(MCP_APP_PAGE_SHORTCUT_CHANNEL, { sender, senderFrame }, revision, commandId);
+      reportPageShortcut("searchPages", 1);
+      reportPageShortcut("searchPages", 2, guest, {});
+      reportPageShortcut("searchPages", 2, owner);
+      reportPageShortcut("boardSetStatus");
+      assert.strictEqual(sendOwner.mock.calls.length, 2);
+      reportPageShortcut("searchPages");
+      expect(sendOwner.mock.lastCall).toEqual([
+        EXECUTE_WORKBENCH_COMMAND_HOST_CHANNEL,
+        { commandId: "searchPages", source: "keyboard_shortcut" },
+      ]);
+
       assert.isFalse(controller.consumeUserGesture(owner, sandboxId, "init-fixture"));
       guestEvents.emit("before-mouse-event", {}, { type: "mouseMove" });
       assert.isFalse(controller.consumeUserGesture(owner, sandboxId));
@@ -359,6 +468,9 @@ describe("mcp-app-sandbox-host", () => {
       assert.isFalse(controller.setGuestPresentation(owner, sandboxId, "init-fixture", false, 0));
       assert.isFalse(controller.setGuestPresentation(owner, sandboxId, "init-fixture", false, 1.5));
       assert.isTrue(controller.setGuestPresentation(owner, sandboxId, "init-fixture", false, 1));
+      assert.strictEqual(press("u"), 0);
+      reportPageShortcut("searchPages");
+      assert.strictEqual(sendOwner.mock.calls.length, 3);
       assert.isFalse(controller.consumeUserGesture(owner, sandboxId, "init-fixture"));
       guestEvents.emit("before-mouse-event", {}, { type: "mouseDown" });
       guestEvents.emit("before-input-event", {}, { type: "keyDown", key: "Enter" });
@@ -469,6 +581,7 @@ describe("mcp-app-sandbox-host", () => {
           onGuestCreated = listener;
           return () => undefined;
         },
+        listStoredModPartitions: Effect.succeed([]),
         onGuestMessage: () => () => undefined,
         showGuestContextMenu: () => undefined,
       },
@@ -508,6 +621,8 @@ describe("mcp-app-sandbox-host", () => {
         getURL: () => src,
         isDestroyed: () => closed,
         setWindowOpenHandler: () => undefined,
+        setIgnoreMenuShortcuts: () => undefined,
+        ipc: new EventEmitter(),
         close: () => {
           closed = true;
           events.emit("destroyed");

@@ -1,5 +1,6 @@
 import { WebContentsDestructionSubscriptions } from "../platform/electron/WebContentsDestructionSubscriptions";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -11,16 +12,30 @@ import type {
   WebContents,
   WebPreferences,
 } from "electron";
+import type { CommandKeymapState } from "../../shared/command-keybindings";
+import { installMcpAppGuestShortcuts, makeMcpAppGuestShortcuts } from "./mcp-app-guest-shortcuts";
 import type { BackendLogger } from "../logging/logger";
 import {
+  MCP_APP_LOCAL_DOCUMENT_CHANNEL,
+  MCP_APP_LOCAL_SANDBOX_SCHEME,
   MCP_APP_SANDBOX_HOST_MESSAGE_CHANNEL,
   MCP_APP_SANDBOX_PARTITION_PREFIX,
   MCP_APP_SANDBOX_REMOTE_HOST,
   MCP_APP_SANDBOX_SCHEME,
+  buildLocalMcpAppContentOrigin,
+  buildLocalMcpAppContentUrl,
+  buildMcpAppModPartition,
+  parseMcpAppModPartition,
   parseMcpAppSandboxGuestInitMessage,
   parseMcpAppSandboxSourceUrl,
   type McpAppSandboxHostInitMessage,
+  type ParsedMcpAppSandboxSource,
 } from "../../shared/mcp-app/mcp-app-sandbox-contract";
+import {
+  localMcpAppHtmlResponse,
+  localMcpAppShellResponse,
+  readLocalMcpAppDocument,
+} from "./mcp-app-local-document";
 import {
   type McpAppSandboxCacheState,
   type McpAppSandboxProtocolCache,
@@ -33,6 +48,7 @@ import {
 import {
   denyGuestPermissionsAndDownloads,
   forceIsolatedGuestPreferences,
+  isSameGuestDocument,
   lockGuestNavigation,
   trackGuestUserGesture,
 } from "../guests/isolated-guest-policy";
@@ -61,11 +77,13 @@ export class McpAppSandboxDataError extends Schema.TaggedError<McpAppSandboxData
   },
 ) {}
 
-interface McpAppPartition {
+type McpAppPartition = {
   readonly logicalPartition: string;
-  readonly lease: GuestSessionLease;
   guests: number;
-}
+} & (
+  | { readonly kind: "pooled"; readonly lease: GuestSessionLease }
+  | { readonly kind: "mod"; readonly lease: Pick<GuestSessionLease, "partition" | "session"> }
+);
 
 interface OwnedMcpAppAttachment {
   readonly ownerWebContents: WebContents;
@@ -74,7 +92,8 @@ interface OwnedMcpAppAttachment {
   readonly initId: string;
   readonly origin: string;
   readonly sandboxId: string;
-  readonly skybridgeCacheState: McpAppSandboxCacheState;
+  readonly skybridgeCacheState: McpAppSandboxCacheState | undefined;
+  readonly source: ParsedMcpAppSandboxSource;
   readonly sourceUrl: string;
 }
 
@@ -82,6 +101,7 @@ interface AttachedMcpAppGuest extends OwnedMcpAppAttachment {
   guest: WebContents;
   gesture?: ReturnType<typeof trackGuestUserGesture>;
   active: boolean;
+  shortcuts?: ReturnType<typeof installMcpAppGuestShortcuts>;
   presentationRevision: number;
   releaseDestruction: () => void;
 }
@@ -113,6 +133,7 @@ export interface McpAppSandboxPlatform {
   readonly fromPartition: (partition: string) => Session;
   readonly allContents: () => readonly WebContents[];
   readonly onGuestCreated: (listener: (guest: WebContents) => void) => () => void;
+  readonly listStoredModPartitions: Effect.Effect<string[], McpAppSandboxDataError>;
   readonly onGuestMessage: (
     listener: (event: IpcMainEvent, rawMessage: unknown) => void,
   ) => () => void;
@@ -130,8 +151,11 @@ export interface McpAppSandboxHost {
 }
 
 export interface McpAppSandboxController {
+  readonly configureGuestShortcuts: (keymap: CommandKeymapState) => void;
   readonly appDataAvailable: () => boolean;
   readonly clearAppData: Effect.Effect<void, McpAppSandboxDataError>;
+  /** Run after retiring the Mod's views so a closing view cannot repopulate storage. */
+  readonly clearModViewStorage: (modId: string) => Effect.Effect<void, McpAppSandboxDataError>;
   readonly createHost: (owner: WebContents) => McpAppSandboxHost;
   readonly consumeUserGesture: (owner: WebContents, sandboxId: string, initId?: string) => boolean;
   readonly releaseGuest: (owner: WebContents, sandboxId: string, initId: string) => boolean;
@@ -282,12 +306,18 @@ class McpAppSandboxControllerState {
   readonly #retiring = new Set<Promise<boolean>>();
   readonly #quarantined = new Set<Session>();
   readonly #manualClears = new Map<Session, Promise<void>>();
+  readonly #localDocuments = new Map<
+    string,
+    { session: Session; document: ReturnType<typeof readLocalMcpAppDocument> }
+  >();
   readonly #hosts = new Set<McpAppSandboxHostState>();
   readonly #hostsByGuestId = new Map<number, McpAppSandboxHostState>();
   readonly #options: McpAppSandboxHostOptions;
   readonly #pendingBySession = new Map<Session, Set<PendingMcpAppAttachment>>();
   readonly #protocolCache: McpAppSandboxProtocolCache;
   readonly #platform: McpAppSandboxPlatform;
+  #shortcutKeymap: CommandKeymapState | undefined;
+  #guestShortcuts: ReturnType<typeof makeMcpAppGuestShortcuts> | undefined;
   #installed = false;
   #releaseGuestCreated: (() => void) | null = null;
   #releaseGuestMessage: (() => void) | null = null;
@@ -381,30 +411,72 @@ class McpAppSandboxControllerState {
     return Effect.suspend(() => {
       if (!this.#installed)
         return Effect.fail(new McpAppSandboxDataError({ reason: "unavailable" }));
+      const retirements = [...this.#retiring];
+      const partitions = new Set(this.#partitions.keys());
+      const sessions = [...this.#partitions.values()].map(({ lease }) => lease.session);
+      const clears = Promise.allSettled(
+        [...sessions, ...this.#quarantined].map(this.#clearSession),
+      );
+      const storedClears = this.#platform.listStoredModPartitions.pipe(
+        Effect.flatMap((stored) =>
+          Effect.promise(() =>
+            Promise.allSettled(
+              stored
+                .filter((partition) => !partitions.has(partition))
+                .map(async (partition) =>
+                  this.#clearSession(this.#platform.fromPartition(partition)),
+                ),
+            ),
+          ),
+        ),
+        Effect.result,
+      );
+      return Effect.all(
+        [
+          Effect.promise(() => clears),
+          Effect.promise(() => Promise.all(retirements)),
+          storedClears,
+        ],
+        { concurrency: "unbounded" },
+      ).pipe(
+        Effect.flatMap(([cleared, retired, stored]) =>
+          retired.includes(false) ||
+          Result.isFailure(stored) ||
+          [...cleared, ...stored.success].some((result) => result.status === "rejected")
+            ? Effect.fail(new McpAppSandboxDataError({ reason: "failed" }))
+            : Effect.void,
+        ),
+      );
+    }).pipe(Effect.uninterruptible);
+  }
+
+  clearModViewStorage(modId: string): Effect.Effect<void, McpAppSandboxDataError> {
+    return Effect.suspend(() => {
+      if (!this.#installed)
+        return Effect.fail(new McpAppSandboxDataError({ reason: "unavailable" }));
       return Effect.tryPromise({
-        try: async () => {
-          const retirements = [...this.#retiring];
-          const sessions = [...this.#partitions.values()].map(({ lease }) => lease.session);
-          const clears = [...sessions, ...this.#quarantined].map(async (session) => {
-            const clear = clearGuestSessionData(session);
-            this.#manualClears.set(session, clear);
-            try {
-              await clear;
-            } finally {
-              this.#manualClears.delete(session);
-            }
-          });
-          const [results, retired] = await Promise.all([
-            Promise.allSettled(clears),
-            Promise.all(retirements),
-          ]);
-          if (results.some((result) => result.status === "rejected") || retired.includes(false))
-            throw new Error("Could not clear every MCP App Session");
-        },
+        try: async () =>
+          this.#clearSession(this.#platform.fromPartition(buildMcpAppModPartition(modId))),
         catch: () => new McpAppSandboxDataError({ reason: "failed" }),
       }).pipe(Effect.uninterruptible);
     });
   }
+
+  readonly #clearSession = async (session: Session): Promise<void> => {
+    // The storage API also clears the local shell's custom-scheme origins.
+    const clear = session.isPersistent()
+      ? clearGuestSessionData(session, [
+          () => session.clearStorageData(),
+          () => session.clearCache(),
+        ])
+      : clearGuestSessionData(session);
+    this.#manualClears.set(session, clear);
+    try {
+      await clear;
+    } finally {
+      this.#manualClears.delete(session);
+    }
+  };
 
   consumeUserGesture(owner: WebContents, sandboxId: string, initId?: string): boolean {
     if (!this.#installed || owner.isDestroyed()) return false;
@@ -450,6 +522,20 @@ class McpAppSandboxControllerState {
     return false;
   }
 
+  get guestShortcuts() {
+    return this.#guestShortcuts;
+  }
+
+  configureGuestShortcuts(keymap: CommandKeymapState): void {
+    if (keymap === this.#shortcutKeymap) return;
+    this.#shortcutKeymap = keymap;
+    this.#guestShortcuts = makeMcpAppGuestShortcuts(
+      keymap,
+      (this.#guestShortcuts?.revision ?? 0) + 1,
+    );
+    for (const host of this.#hosts) host.updateGuestShortcuts();
+  }
+
   release(): void {
     if (!this.#installed) return;
     this.#installed = false;
@@ -468,11 +554,28 @@ class McpAppSandboxControllerState {
     for (const host of [...this.#hosts]) releaseBestEffort(() => host.release());
     this.#releasePending();
     this.#hostsByGuestId.clear();
+    for (const [name, partition] of this.#partitions) {
+      if (partition.kind !== "mod") continue;
+      this.#partitions.delete(name);
+      releaseBestEffort(() => this.#releaseModSession(partition.lease.session));
+    }
+    this.#localDocuments.clear();
   }
 
   #openPartition(logicalPartition: string): McpAppPartition {
-    const lease = this.#pool.acquire();
-    const sandboxSession = lease.session;
+    const modToken = parseMcpAppModPartition(logicalPartition);
+    const partition: McpAppPartition = modToken
+      ? {
+          logicalPartition,
+          kind: "mod",
+          lease: {
+            partition: logicalPartition,
+            session: this.#platform.fromPartition(logicalPartition),
+          },
+          guests: 0,
+        }
+      : { logicalPartition, kind: "pooled", lease: this.#pool.acquire(), guests: 0 };
+    const { session: sandboxSession } = partition.lease;
     try {
       denyGuestPermissionsAndDownloads(sandboxSession);
       sandboxSession.webRequest.onBeforeSendHeaders((details, callback) => {
@@ -485,24 +588,63 @@ class McpAppSandboxControllerState {
         });
       });
       sandboxSession.protocol.handle(MCP_APP_SANDBOX_SCHEME, this.#protocolCache.createHandler());
+      if (modToken) {
+        sandboxSession.protocol.handle(MCP_APP_LOCAL_SANDBOX_SCHEME, (request) => {
+          if (request.method !== "GET") return new Response(null, { status: 405 });
+          const local = parseMcpAppSandboxSourceUrl(request.url)?.local;
+          if (local?.modToken === modToken) {
+            return localMcpAppShellResponse(buildLocalMcpAppContentOrigin(local));
+          }
+          const entry = this.#localDocuments.get(request.url);
+          return entry?.session === sandboxSession
+            ? localMcpAppHtmlResponse(entry.document.html, entry.document.policy)
+            : new Response(null, { status: 404 });
+        });
+      }
       sandboxSession.webRequest.onBeforeRequest((details, callback) => {
+        const guestId = details.webContentsId;
+        const host =
+          modToken && guestId !== undefined ? this.#hostsByGuestId.get(guestId) : undefined;
+        if (modToken && details.url.startsWith(`${MCP_APP_LOCAL_SANDBOX_SCHEME}:`)) {
+          const allowed =
+            guestId !== undefined && host?.allowsLocalDocumentRequest(guestId, details);
+          callback({ cancel: !allowed });
+          return;
+        }
         callback({
-          cancel: !isAllowedMcpAppSandboxRequestUrl(details.url, {
-            allowLocalDevelopment: this.#options.allowLocalDevelopment,
-          }),
+          cancel:
+            (guestId !== undefined &&
+              host?.isLocalGuest(guestId) === true &&
+              details.url.startsWith(`${MCP_APP_SANDBOX_SCHEME}:`)) ||
+            !isAllowedMcpAppSandboxRequestUrl(details.url, {
+              allowLocalDevelopment: this.#options.allowLocalDevelopment,
+            }),
         });
       });
     } catch (error) {
-      this.#retireLease(lease);
+      if (partition.kind === "pooled") this.#retireLease(partition.lease);
+      else this.#releaseModSession(sandboxSession);
       throw error;
     }
-    const partition = { logicalPartition, lease, guests: 0 };
     this.#partitions.set(logicalPartition, partition);
     return partition;
   }
 
+  #releaseModSession(session: Session): void {
+    session.webRequest.onBeforeRequest((_details, callback) => callback({ cancel: true }));
+    session.webRequest.onBeforeSendHeaders(null);
+    for (const scheme of [MCP_APP_LOCAL_SANDBOX_SCHEME, MCP_APP_SANDBOX_SCHEME]) {
+      if (session.protocol.isProtocolHandled(scheme)) session.protocol.unhandle(scheme);
+    }
+  }
+
   ownsSession(session: Session): boolean {
-    return this.#pool.owns(session);
+    return (
+      this.#pool.owns(session) ||
+      [...this.#partitions.values()].some(
+        (partition) => partition.kind === "mod" && partition.lease.session === session,
+      )
+    );
   }
 
   #retireLease(lease: GuestSessionLease): void {
@@ -539,14 +681,27 @@ class McpAppSandboxControllerState {
   }
 
   releaseView(partition: McpAppPartition, guest?: WebContents): void {
-    const { logicalPartition, lease } = partition;
+    const { logicalPartition } = partition;
     if (this.#partitions.get(logicalPartition) !== partition) return;
-    if (--partition.guests === 0) {
+    if (--partition.guests === 0 && partition.kind === "pooled") {
       this.#partitions.delete(logicalPartition);
-      this.#retireLease(lease);
+      this.#retireLease(partition.lease);
       return;
     }
+    // Mod partitions stay configured across view closes and keep their on-disk data.
     if (guest && !guest.isDestroyed()) guest.close({ waitForBeforeUnload: false });
+  }
+
+  allowLocalDocument(url: string, input: unknown, attached: OwnedMcpAppAttachment): void {
+    if (this.#localDocuments.has(url)) throw new Error("MCP App document already registered");
+    this.#localDocuments.set(url, {
+      session: attached.partition.lease.session,
+      document: readLocalMcpAppDocument(input, attached.origin),
+    });
+  }
+
+  releaseLocalDocument(url: string): void {
+    this.#localDocuments.delete(url);
   }
 
   getProtocolCacheState(sourceUrl: string): McpAppSandboxCacheState {
@@ -560,7 +715,7 @@ class McpAppSandboxControllerState {
   registerPendingAttachment(
     logicalPartition: string,
     attachment: Omit<OwnedMcpAppAttachment, "partition">,
-  ): GuestSessionLease {
+  ): McpAppPartition["lease"] {
     const partition =
       this.#partitions.get(logicalPartition) ?? this.#openPartition(logicalPartition);
     partition.guests++;
@@ -678,7 +833,7 @@ class McpAppSandboxHostState implements McpAppSandboxHost {
     }
 
     const sourceUrl = decision.source.sourceUrl;
-    let lease: GuestSessionLease;
+    let lease: McpAppPartition["lease"];
     try {
       lease = this.#coordinator.registerPendingAttachment(logicalPartition, {
         initId: decision.initId,
@@ -686,7 +841,10 @@ class McpAppSandboxHostState implements McpAppSandboxHost {
         origin: decision.source.origin,
         ownerWebContents: this.#owner,
         sandboxId: decision.sandboxId,
-        skybridgeCacheState: this.#coordinator.getProtocolCacheState(sourceUrl),
+        skybridgeCacheState: decision.source.local
+          ? undefined
+          : this.#coordinator.getProtocolCacheState(sourceUrl),
+        source: decision.source,
         sourceUrl,
       });
     } catch (error) {
@@ -694,12 +852,14 @@ class McpAppSandboxHostState implements McpAppSandboxHost {
       this.#options.logger.warn("MCP App guest Session could not be configured", { error });
       return;
     }
-    void this.#coordinator.prewarmProtocol(decision.source.locale).catch((error: unknown) => {
-      this.#options.logger.warn("MCP App sandbox prewarm failed", {
-        error,
-        sandboxId: decision.sandboxId,
+    if (!decision.source.local) {
+      void this.#coordinator.prewarmProtocol(decision.source.locale).catch((error: unknown) => {
+        this.#options.logger.warn("MCP App sandbox prewarm failed", {
+          error,
+          sandboxId: decision.sandboxId,
+        });
       });
-    });
+    }
 
     forceIsolatedGuestPreferences(
       webPreferences,
@@ -707,6 +867,9 @@ class McpAppSandboxHostState implements McpAppSandboxHost {
       lease.session,
       this.#options.guestPreloadPath,
     );
+    // Electron gates subframe preloads on this flag, even in sandboxed renderers.
+    // Subframes run our isolated key listener with no bridge exposed to the page.
+    webPreferences.nodeIntegrationInSubFrames = true;
     if (/^codex-inline-visualization-[0-9a-f]{16}$/u.test(decision.source.subdomain)) {
       webPreferences.focusOnNavigation = false;
     }
@@ -841,16 +1004,67 @@ class McpAppSandboxHostState implements McpAppSandboxHost {
     attached.presentationRevision = revision;
     attached.active = active;
     attached.gesture?.clear();
+    attached.shortcuts?.send();
     return true;
+  }
+
+  isLocalGuest(guestId: number): boolean {
+    return Boolean(this.#attachedGuests.get(guestId)?.source.local);
+  }
+
+  allowsLocalDocumentRequest(
+    guestId: number,
+    details: Electron.OnBeforeRequestListenerDetails,
+  ): boolean {
+    const attached = this.#attachedGuests.get(guestId);
+    if (!attached?.source.local || details.method !== "GET") return false;
+    if (details.resourceType === "mainFrame") {
+      return isSameGuestDocument(attached.sourceUrl, details.url);
+    }
+    return (
+      details.resourceType === "subFrame" &&
+      details.initiatorOrigin === attached.origin &&
+      details.url === buildLocalMcpAppContentUrl(attached.source.local, attached.initId)
+    );
+  }
+
+  updateGuestShortcuts(): void {
+    for (const attached of this.#attachedGuests.values()) attached.shortcuts?.send();
   }
 
   #installGuestPolicy(attached: AttachedMcpAppGuest): void {
     const { guest, sourceUrl } = attached;
     attached.gesture = trackGuestUserGesture(guest, () => attached.active);
+    attached.shortcuts = installMcpAppGuestShortcuts(guest, this.#owner, () =>
+      attached.active &&
+      !this.#owner.isDestroyed() &&
+      this.#attachedGuests.get(guest.id) === attached
+        ? this.#coordinator.guestShortcuts
+        : undefined,
+    );
+    const local = attached.source.local;
+    const contentUrl = local ? buildLocalMcpAppContentUrl(local, attached.initId) : null;
+    if (contentUrl) {
+      guest.ipc.handle(MCP_APP_LOCAL_DOCUMENT_CHANNEL, (event, document: unknown) => {
+        if (
+          event.senderFrame !== guest.mainFrame ||
+          !isSameGuestDocument(sourceUrl, event.senderFrame.url) ||
+          this.#attachedGuests.get(guest.id) !== attached
+        ) {
+          throw new Error("MCP App shell is unavailable");
+        }
+        this.#coordinator.allowLocalDocument(contentUrl, document, attached);
+        return contentUrl;
+      });
+    }
     lockGuestNavigation({
       guest,
       documentUrl: sourceUrl,
-      allowSubframe: (url) => !isBlockedSandboxSubframeUrl(url),
+      allowSubframe: (url, frame) => {
+        if (contentUrl && isSameGuestDocument(contentUrl, url)) return true;
+        if (contentUrl && (!frame?.parent || frame.parent === guest.mainFrame)) return false;
+        return !isBlockedSandboxSubframeUrl(url);
+      },
     });
     guest.on("did-fail-load", (_event, code, description, url, isMainFrame) => {
       if (code === -3) return;
@@ -879,14 +1093,22 @@ class McpAppSandboxHostState implements McpAppSandboxHost {
     guest.on("context-menu", () => {
       this.#showContextMenu(attached.ownerWebContents, guest);
     });
-    attached.releaseDestruction = this.#coordinator.rendererDestruction.subscribe(guest, () =>
+    const unsubscribe = this.#coordinator.rendererDestruction.subscribe(guest, () =>
       this.#retireGuest(attached),
     );
+    attached.releaseDestruction = () => {
+      unsubscribe();
+      attached.shortcuts?.release();
+      if (!contentUrl) return;
+      if (!guest.isDestroyed()) guest.ipc.removeHandler(MCP_APP_LOCAL_DOCUMENT_CHANNEL);
+      this.#coordinator.releaseLocalDocument(contentUrl);
+    };
   }
 
   handleGuestMessage(event: IpcMainEvent, rawMessage: unknown): void {
     const attached = this.#attachedGuests.get(event.sender.id);
-    if (!attached || this.#owner.isDestroyed()) return;
+    if (!attached || event.senderFrame !== attached.guest.mainFrame || this.#owner.isDestroyed())
+      return;
 
     const message = parseMcpAppSandboxGuestInitMessage(rawMessage);
     if (
@@ -937,8 +1159,10 @@ export const makeMcpAppSandboxController = (
     yield* Effect.addFinalizer(() => Effect.sync(() => state.release()));
     yield* Effect.sync(() => state.install());
     return {
+      configureGuestShortcuts: (keymap) => state.configureGuestShortcuts(keymap),
       appDataAvailable: () => state.appDataAvailable(),
       clearAppData: clearLane.withPermits(1)(state.clearAppData()),
+      clearModViewStorage: (modId) => clearLane.withPermits(1)(state.clearModViewStorage(modId)),
       createHost: (owner) => state.createHost(owner),
       consumeUserGesture: (owner, sandboxId, initId) =>
         state.consumeUserGesture(owner, sandboxId, initId),

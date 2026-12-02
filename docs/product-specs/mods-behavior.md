@@ -460,25 +460,28 @@ MCP app data clearing is a local, Profile-wide sandbox capability. The renderer 
 sandbox IPC owner keeps this operation available without a native agent connection or
 ChatGPT authentication. Remote hosts report unavailable.
 
-Views of the same MCP App sandbox share one in-memory Session, including
-cookies, web storage, and communication between views of the same origin. The
-sandbox keeps its state across a view remount as long as another view is alive.
-Pending attachments hold the same Session until they attach, are cancelled, or
-expire. When the last view or pending attachment retires, Main denies requests
-from that Session, destroys its native guests, unhandles its protocol, closes
-connections, and clears its data before returning it to the pool. The next
-view for that sandbox starts with empty storage, including if it opens while
-the old Session is still being cleaned. A cleanup failure permanently excludes
-the Session from reuse. Each new lease installs the full sandbox policy.
+MCP App widgets in conversations share a pooled in-memory session with other views
+of the same sandbox. Same-origin views share cookies and web storage. Pending
+attachments keep the session alive until they attach, are cancelled, or expire.
+When the last view or pending attachment closes, Nodex blocks requests, closes
+the guests and their connections, removes the protocol handler, and clears the
+session before reusing it. A new view starts with empty storage even while the
+old session is being cleaned. A session whose cleanup failed is excluded from reuse.
+Every new lease installs the full sandbox policy.
 
-Clearing MCP App data covers leases present when the operation starts, waits for
-sessions already being retired, and retries data clearing on quarantined sessions.
-Idle sessions have already been cleared. Electron clears cookies, storage,
-HTTP and cache storage, shader caches, service workers, compiled code caches, and
-HTTP auth and DNS caches. The ordinary desktop and Browser sessions are outside
-this pool. Open apps may recreate data afterwards. Clear requests serialize and
-attempt every relevant session and cache even after a failure. Partial failure
-returns a typed failure instead of reporting success.
+Mod views use persistent storage isolated per installed Mod. Standard Mod views
+load through Nodex's local shell, and a Mod view that selects Skybridge keeps the
+same per-Mod storage boundary. Storage survives closing all views and restarting
+Nodex. Removing the Mod clears its view storage.
+
+Clearing MCP App data covers active sandbox sessions and all stored Mod partitions,
+including Mods whose views have yet to open after a restart. It waits for sessions
+being retired and retries clearing quarantined sessions. Idle pooled sessions have
+already been cleared. The operation clears cookies, site storage, service workers,
+and caches associated with the sandbox. The ordinary desktop and Browser sessions
+are outside its scope. Open apps may recreate data afterwards. Clear requests
+serialize, attempt every relevant session and cache even after a failure, and
+report partial failures.
 
 Hook event summaries include the native before-model-request and after-model-response events.
 Plugin hook inventory filters native hook metadata by the exact owning plugin ID and counts

@@ -73,13 +73,18 @@ async function destroyGuest(guest: WebContents, subscribe: SubscribeDestruction)
 }
 
 /** Manual and automatic clearing both attempt every data store before reporting failure. */
-export async function clearGuestSessionData(session: Session): Promise<void> {
-  const results = await Promise.allSettled([
-    Promise.resolve().then(() => session.clearData()),
-    Promise.resolve().then(() => session.clearCodeCaches({})),
-    Promise.resolve().then(() => session.clearAuthCache()),
-    Promise.resolve().then(() => session.clearHostResolverCache()),
-  ]);
+export async function clearGuestSessionData(
+  session: Session,
+  siteDataClears: readonly (() => Promise<void>)[] = [() => session.clearData()],
+): Promise<void> {
+  const results = await Promise.allSettled(
+    [
+      ...siteDataClears,
+      () => session.clearCodeCaches({}),
+      () => session.clearAuthCache(),
+      () => session.clearHostResolverCache(),
+    ].map((clear) => Promise.resolve().then(clear)),
+  );
   const failures = results.flatMap((result) =>
     result.status === "rejected" ? [result.reason as unknown] : [],
   );

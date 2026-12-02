@@ -548,25 +548,6 @@
       "codex": 3
     }
   },
-  "src/renderer/features/insights/insights-charts.tsx": {
-    "reason": "Existing host or renderer contract exposes a provider-specific action or integration.",
-    "literals": {
-      "claude": 1
-    }
-  },
-  "src/renderer/features/insights/insights-format.ts": {
-    "reason": "Existing host or renderer contract exposes a provider-specific action or integration.",
-    "literals": {
-      "claude": 3,
-      "codex": 1
-    }
-  },
-  "src/renderer/features/insights/insights-route.tsx": {
-    "reason": "Existing host or renderer contract exposes a provider-specific action or integration.",
-    "literals": {
-      "claude": 1
-    }
-  },
   "src/renderer/features/local-conversation/agent-identity-presentation.ts": {
     "reason": "Retained composer, catalog, or conversation integration with provider-specific controls.",
     "literals": {
@@ -912,7 +893,7 @@
       "claude": 1
     }
   },
-  "src/shared/insights.ts": {
+  "src/shared/usage-history.ts": {
     "reason": "Existing host or renderer contract exposes a provider-specific action or integration.",
     "literals": {
       "claude": 2,

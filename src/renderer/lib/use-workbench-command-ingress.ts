@@ -38,7 +38,6 @@ export interface WorkbenchCommandPort {
   readonly execute: (invocation: WorkbenchCommandInvocation) => boolean;
   readonly openCommandPalette: (request?: CommandMenuOpenRequest) => void;
   readonly goToPages: () => void;
-  readonly goToInsights: () => void;
   readonly goToSettled: () => void;
   readonly goToSettings: () => void;
   readonly toggleSettings: () => void;
@@ -256,10 +255,6 @@ export function useWorkbenchCommandIngress(
     (request) => portRef.current?.openCommandPalette(request),
     [],
   );
-  const goToInsights = useCallback<WorkbenchCommandPort["goToInsights"]>(
-    () => portRef.current?.goToInsights(),
-    [],
-  );
   const goToSettled = useCallback<WorkbenchCommandPort["goToSettled"]>(
     () => portRef.current?.goToSettled(),
     [],
@@ -421,7 +416,6 @@ export function useWorkbenchCommandIngress(
       execute,
       openCommandPalette,
       goToPages,
-      goToInsights,
       goToSettled,
       goToSettings,
       toggleSettings,
@@ -433,7 +427,6 @@ export function useWorkbenchCommandIngress(
       cyclePanelTab,
       execute,
       goToPages,
-      goToInsights,
       goToSettled,
       goToSettings,
       navigate,

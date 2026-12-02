@@ -26,6 +26,7 @@ import {
   toElectronAccelerator,
   type KeyboardShortcutEventLike,
 } from "./command-keybindings";
+import { makeGuestShortcutBindings, matchGuestShortcut } from "./guest-workbench-shortcuts";
 import { resolveRuntimePlatform } from "./runtime-platform";
 
 import { TOGGLE_FULL_VIEW_COMMAND_ID } from "./workbench-commands";
@@ -727,5 +728,26 @@ describe("Open Mini", () => {
         "macOS",
       ),
     ).toThrow(/Single-tap shortcut/);
+  });
+});
+
+describe("guest Workbench shortcut matching", () => {
+  test("uses the platform and the current customization for the exact chord", () => {
+    const shortcuts = makeGuestShortcutBindings(
+      createCommandKeymapState({ openCommandMenu: ["CmdOrCtrl+U"] }, "windows"),
+      ["openCommandMenu"],
+      ["searchPages"],
+    );
+    expect(matchGuestShortcut(keyboardEvent("u", { ctrlKey: true }), shortcuts)).toEqual({
+      commandId: "openCommandMenu",
+      binding: "CmdOrCtrl+U",
+      pageFirst: false,
+    });
+    expect(matchGuestShortcut(keyboardEvent("k", { ctrlKey: true }), shortcuts)).toBeNull();
+    expect(matchGuestShortcut(keyboardEvent("u", { metaKey: true }), shortcuts)).toBeNull();
+    expect(matchGuestShortcut(keyboardEvent("p", { ctrlKey: true }), shortcuts)).toMatchObject({
+      commandId: "searchPages",
+      pageFirst: true,
+    });
   });
 });

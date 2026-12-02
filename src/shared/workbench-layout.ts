@@ -291,12 +291,6 @@ export type WorkbenchStableLocation =
       readonly returnTo: WorkbenchSceneLocation;
     }
   | {
-      /** What agents did across this machine, and the cards made from it. */
-      readonly kind: "insights";
-      readonly path: string;
-      readonly returnTo: WorkbenchSceneLocation;
-    }
-  | {
       /** Every chat the reader settled, newest first, to browse and search. */
       readonly kind: "settled";
       readonly path: string;
@@ -318,16 +312,16 @@ export type WorkbenchLocationV9 =
     };
 
 /**
- * Home remembers its own routes; Space, Automations, Customize and Insights restore their own
+ * Home remembers its own routes; Space, Automations, Customize and Mod views restore their own
  * state, and Settled is a page over Home that closes back to it.
  */
 export type WorkbenchHomeLocation = Exclude<
   WorkbenchStableLocation,
-  { readonly kind: "library" | "automations" | "plugins" | "insights" | "settled" | "plugin_app" }
+  { readonly kind: "library" | "automations" | "plugins" | "settled" | "plugin_app" }
 >;
 
-/** Rail destinations. Insights shares Home's sidebar; the others own a contextual sidebar. */
-export type WorkbenchPrimaryDestination = "home" | "space" | "automations" | "plugins" | "insights";
+/** Built-in rail destinations and sidebar types. Mod views share Home's sidebar. */
+export type WorkbenchPrimaryDestination = "home" | "space" | "automations" | "plugins";
 
 export interface WorkbenchLayoutSnapshotV10 {
   readonly version: 10;
@@ -441,7 +435,6 @@ export function getWorkbenchPrimaryDestination(
   if (location.kind === "settings") return getWorkbenchPrimaryDestination(location.returnTo);
   if (location.kind === "library") return "space";
   if (location.kind === "plugins") return "plugins";
-  if (location.kind === "insights") return "insights";
   return location.kind === "automations" ? "automations" : "home";
 }
 
@@ -455,7 +448,6 @@ export function getWorkbenchHomeLocation(
     location.kind === "automations" ||
     location.kind === "plugins" ||
     location.kind === "plugin_app" ||
-    location.kind === "insights" ||
     location.kind === "settled" ||
     location.kind === "pending-worktree"
   ) {

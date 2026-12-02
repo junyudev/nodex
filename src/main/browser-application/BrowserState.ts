@@ -1,7 +1,8 @@
 import {
   guestShortcutUsesNativeIngress,
-  isBrowserEditingChord,
-} from "../../shared/browser/browser-workbench-shortcuts";
+  isGuestEditingChord,
+  matchGuestShortcut,
+} from "../../shared/guest-workbench-shortcuts";
 import type { CommandKeymapState } from "../../shared/command-keybindings";
 import {
   EXECUTE_WORKBENCH_COMMAND_HOST_CHANNEL,
@@ -9,13 +10,14 @@ import {
 } from "../../shared/workbench-commands";
 import { safeSendToWebContents } from "../ipc-safe-send";
 import {
-  browserShortcutEvent,
   makeBrowserGuestShortcuts,
-  matchBrowserGuestShortcut,
-  mayRouteNativeShortcut,
   type BrowserGuestShortcutCommand,
   type BrowserGuestShortcuts,
 } from "./browser-guest-shortcuts";
+import {
+  mayRouteNativeShortcut,
+  nativeGuestShortcutEvent,
+} from "../guests/guest-workbench-shortcuts";
 import { BrowserAnnotations } from "../browser/BrowserAnnotations";
 import { randomUUID } from "node:crypto";
 import { BrowserPageDialogs } from "../browser/BrowserPageDialogs";
@@ -517,10 +519,10 @@ export class BrowserState {
     input: Electron.Input,
   ): void {
     const shortcuts = this.guestShortcuts;
-    const keyboardEvent = browserShortcutEvent(input);
+    const keyboardEvent = nativeGuestShortcutEvent(input);
     const match =
-      shortcuts && mayRouteNativeShortcut(input) && !isBrowserEditingChord(keyboardEvent)
-        ? matchBrowserGuestShortcut(keyboardEvent, shortcuts)
+      shortcuts && mayRouteNativeShortcut(input) && !isGuestEditingChord(keyboardEvent)
+        ? matchGuestShortcut(keyboardEvent, shortcuts)
         : null;
     // Page-owned first refusal requires bypassing Electron's application menu for this key.
     contents.setIgnoreMenuShortcuts?.(match !== null);

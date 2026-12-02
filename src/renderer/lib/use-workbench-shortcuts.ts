@@ -46,7 +46,6 @@ export interface WorkbenchShortcutActions {
   onRequestSettingsToggle?: () => void;
   onRequestKeyboardShortcuts?: () => void;
   onRequestGoToPages?: () => void;
-  onRequestGoToInsights?: () => void;
   onRequestGoToSettled?: () => void;
   onRequestGoToSettings?: () => void;
   onRequestLatestToastAction?: () => boolean;
@@ -109,7 +108,6 @@ function canExecuteShortcutCommand(
     return canExecuteContextualKeyboardAction(commandId);
   }
   if (commandId === "goToPages") return Boolean(actions.onRequestGoToPages);
-  if (commandId === "goToInsights") return Boolean(actions.onRequestGoToInsights);
   if (commandId === "goToSettled") return Boolean(actions.onRequestGoToSettled);
   if (commandId === "goToSettings") return Boolean(actions.onRequestGoToSettings);
   if (commandId === "openPage" || commandId === "openChat") {
@@ -124,10 +122,6 @@ function executeShortcutCommand(commandId: CommandId, actions: WorkbenchShortcut
   }
   if (commandId === "goToPages" && actions.onRequestGoToPages) {
     actions.onRequestGoToPages();
-    return true;
-  }
-  if (commandId === "goToInsights" && actions.onRequestGoToInsights) {
-    actions.onRequestGoToInsights();
     return true;
   }
   if (commandId === "goToSettled" && actions.onRequestGoToSettled) {

@@ -42,7 +42,6 @@ vi.mock("./pending-worktree-route", () => {
 });
 
 const input: Parameters<typeof useWorkbenchRouteSurfaces>[0] = {
-  insights: { path: null },
   settled: {
     path: null,
     props: {
@@ -110,7 +109,6 @@ function Routes(props: Parameters<typeof useWorkbenchRouteSurfaces>[0]) {
     settingsRouteShell,
     automationsRouteShell,
     pluginsRouteShell,
-    insightsRouteShell,
     pendingWorktreeRouteShell,
   } = useWorkbenchRouteSurfaces(props);
   return (
@@ -118,7 +116,6 @@ function Routes(props: Parameters<typeof useWorkbenchRouteSurfaces>[0]) {
       {settingsRouteShell}
       {automationsRouteShell}
       {pluginsRouteShell}
-      {insightsRouteShell}
       {pendingWorktreeRouteShell}
     </>
   );
@@ -195,21 +192,16 @@ test("a restored team Automations route shows the host boundary without mounting
   }
 });
 
-test("restored team Plugins and Insights routes say whose Agents they are, without mounting", async () => {
+test("a restored team Plugins route says whose Agents they are without mounting its manager", async () => {
   const remote = vi.spyOn(rendererSpace, "isRemoteSpace").mockReturnValue(true);
   try {
-    for (const route of [
-      { plugins: { ...input.plugins, path: "/plugins" } },
-      { insights: { ...input.insights, path: "/insights" } },
-    ]) {
-      let view!: ReturnType<typeof render>;
-      await act(async () => {
-        view = render(<Routes {...input} {...route} />);
-        await Promise.resolve();
-      });
-      expect(view.getByRole("status").textContent).toBe("Agents for this Space run on its host");
-      view.unmount();
-    }
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<Routes {...input} plugins={{ ...input.plugins, path: "/plugins" }} />);
+      await Promise.resolve();
+    });
+    expect(view.getByRole("status").textContent).toBe("Agents for this Space run on its host");
+    expect(view.queryByLabelText("Plugins route")).toBeNull();
   } finally {
     remote.mockRestore();
   }

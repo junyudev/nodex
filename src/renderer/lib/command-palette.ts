@@ -27,6 +27,8 @@ export interface CommandPaletteCommand {
   themePreview?: { surface: string; ink: string; accent: string };
   /** An image shown in place of the command's glyph, such as a Mod's logo. */
   iconUrl?: string;
+  /** Paint a single-color icon URL with the palette's text color. */
+  maskIcon?: boolean;
   themeAction?: "open" | "light" | "dark" | CodexAccentPreset;
   searchTitleSegments?: CommandPalettePageSearchPreviewSegment[] | null;
 }

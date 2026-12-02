@@ -1,4 +1,5 @@
 import { getIntl, type IntlShape } from "@/lib/i18n";
+import { localizePluginApp } from "@/lib/mod-localization";
 import { presentSessionTitle } from "@/lib/session-title-presentation";
 import type { WorkbenchLocation } from "../../shared/workbench-layout";
 import type { CodexRendererOs } from "./codex-window-runtime";
@@ -76,20 +77,19 @@ function resolveLocationTitleParts(
           defaultMessage: "Automations",
         }),
       ];
-    case "plugin_app":
-      return [location.title];
+    case "plugin_app": {
+      const { presentation } = location.binding;
+      return [
+        presentation?.localizations
+          ? (localizePluginApp(presentation, intl.locale).entryTitle ?? location.title)
+          : location.title,
+      ];
+    }
     case "plugins":
       return [
         intl.formatMessage({
           id: "lib.workbenchWindowTitle.plugins",
           defaultMessage: "Mods",
-        }),
-      ];
-    case "insights":
-      return [
-        intl.formatMessage({
-          id: "lib.workbenchWindowTitle.insights",
-          defaultMessage: "Insights",
         }),
       ];
     case "settled":

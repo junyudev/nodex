@@ -25,9 +25,13 @@ vi.mock("./workbench-settings-section-pages", () => ({
 const noop = () => {};
 const emptySlot = { content: () => null };
 
-test.each([true, false])(
-  "the surface rises under the titlebar while sidebar and content keep their own top edges (application menu: %s)",
-  (applicationMenu) => {
+test.each([
+  { applicationMenu: true, mod: false },
+  { applicationMenu: false, mod: false },
+  { applicationMenu: false, mod: true },
+])(
+  "the surface rises under the titlebar while sidebar and content keep their own top edges ($applicationMenu, Mod: $mod)",
+  ({ applicationMenu, mod }) => {
     const insets = resolveWorkbenchWorkspaceInsets(applicationMenu, true);
     const menuHeight = applicationMenu ? 36 : 0;
     const view = render(
@@ -45,13 +49,27 @@ test.each([true, false])(
           rail={<nav aria-label="App rail" style={{ width: 52, height: "100%" }} />}
         >
           <WorkbenchRouteHost
-            location={{ kind: "empty" }}
+            location={
+              mod
+                ? {
+                    kind: "plugin_app",
+                    binding: {
+                      kind: "global",
+                      pluginId: "notes@local",
+                      entryId: "notes",
+                      projectId: null,
+                    },
+                    title: "Field Notes",
+                    returnTo: { kind: "empty" },
+                  }
+                : { kind: "empty" }
+            }
+            pluginApp={<article>Mod content</article>}
             sidebar={<aside aria-label="Workspace sidebar" style={{ width: 300 }} />}
             sidebarMounted
             settings={null}
             pendingWorktree={emptySlot}
             plugins={emptySlot}
-            insights={emptySlot}
             settled={emptySlot}
             automations={emptySlot}
             session={{ content: () => <article>Page content</article> }}
@@ -67,7 +85,7 @@ test.each([true, false])(
       .getByRole("complementary", { name: "Workspace sidebar" })
       .getBoundingClientRect();
     const surface = view.getByRole("main").getBoundingClientRect();
-    const content = view.getByRole("article").getBoundingClientRect();
+    const content = view.getByText(mod ? "Mod content" : "Page content").getBoundingClientRect();
     const rail = view.getByRole("navigation").getBoundingClientRect();
     expect(sidebar.top).toBe(applicationMenu ? 36 : 46);
     expect(rail.top).toBe(sidebar.top);
