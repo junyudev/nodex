@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { getIntl, useIntl, type IntlShape } from "@/lib/i18n";
 import {
   FolderIcon,
@@ -19,7 +20,7 @@ import {
   ToolbarButton,
   type MoreActionsVariant,
 } from "@/components/ui/toolbar-button";
-import { usePluginRowActions } from "./use-plugin-row-actions";
+import { pluginTurnLabel, usePluginRowActions } from "./use-plugin-row-actions";
 import { developingModFolder, modUpdateLabel } from "../model/plugin-labels";
 
 /** Why an installed plugin cannot be uninstalled, or null when it can. */
@@ -56,6 +57,8 @@ export function InstalledPluginActionsMenu({
 }) {
   const intl = useIntl();
   const actions = usePluginRowActions(context, navigation);
+  const [toggling, setToggling] = useState(false);
+  const bundled = row.origin?.kind === "bundled";
   const pending = usePendingPluginActions().get(row.stableIdentity);
   const updateLabel = modUpdateLabel(row, intl);
   const isDisabledByAdmin = row.summary.availability === "DISABLED_BY_ADMIN";
@@ -87,50 +90,83 @@ export function InstalledPluginActionsMenu({
         onOpenChange={onOpenChange}
         triggerButton={<MoreActionsButton variant={variant} />}
       >
-        {canTry ? (
-          <NodexDropdownItem leftSlot={<TryNowIcon />} onSelect={() => actions.tryNow(row)}>
-            {intl.formatMessage({
-              id: "plugins.installedPluginActionsMenu.tryNow",
-              defaultMessage: "Try now",
-            })}
-          </NodexDropdownItem>
-        ) : null}
-        <NodexDropdownItem
-          leftSlot={<GearIcon />}
-          onSelect={() => navigation.onOpenSettings(selectorToRouteTarget(row))}
-        >
-          {intl.formatMessage({
-            id: "plugins.installedPluginActionsMenu.manage",
-            defaultMessage: "Manage",
-          })}
-        </NodexDropdownItem>
-        {developingModFolder(row) == null ? null : (
-          <NodexDropdownItem leftSlot={<FolderIcon />} onSelect={() => actions.keep(row)}>
-            {intl.formatMessage({ id: "mods.actions.keep", defaultMessage: "Keep" })}
-          </NodexDropdownItem>
+        {bundled ? (
+          <>
+            <NodexDropdownItem
+              disabled={toggling || !row.canSetEnabled}
+              onSelect={() => {
+                setToggling(true);
+                void actions
+                  .setEnabled(row, !row.summary.enabled)
+                  .finally(() => setToggling(false));
+              }}
+            >
+              {pluginTurnLabel(row.summary.enabled, intl)}
+            </NodexDropdownItem>
+            {row.canUninstall ? (
+              <>
+                <NodexDropdownSeparator />
+                <NodexDropdownItem
+                  leftSlot={<TrashIcon />}
+                  tone="danger"
+                  onSelect={() => void actions.uninstall(row)}
+                >
+                  {intl.formatMessage({
+                    id: "plugins.installedPluginActionsMenu.uninstall",
+                    defaultMessage: "Uninstall",
+                  })}
+                </NodexDropdownItem>
+              </>
+            ) : null}
+          </>
+        ) : (
+          <>
+            {canTry ? (
+              <NodexDropdownItem leftSlot={<TryNowIcon />} onSelect={() => actions.tryNow(row)}>
+                {intl.formatMessage({
+                  id: "plugins.installedPluginActionsMenu.tryNow",
+                  defaultMessage: "Try now",
+                })}
+              </NodexDropdownItem>
+            ) : null}
+            <NodexDropdownItem
+              leftSlot={<GearIcon />}
+              onSelect={() => navigation.onOpenSettings(selectorToRouteTarget(row))}
+            >
+              {intl.formatMessage({
+                id: "plugins.installedPluginActionsMenu.manage",
+                defaultMessage: "Manage",
+              })}
+            </NodexDropdownItem>
+            {developingModFolder(row) == null ? null : (
+              <NodexDropdownItem leftSlot={<FolderIcon />} onSelect={() => actions.keep(row)}>
+                {intl.formatMessage({ id: "mods.actions.keep", defaultMessage: "Keep" })}
+              </NodexDropdownItem>
+            )}
+            {updateLabel == null ? null : (
+              <NodexDropdownItem
+                leftSlot={<RefreshArrowsIcon />}
+                disabled={pending != null}
+                onSelect={() => actions.update(row)}
+              >
+                {updateLabel}
+              </NodexDropdownItem>
+            )}
+            <NodexDropdownSeparator />
+            <NodexDropdownItem
+              leftSlot={<TrashIcon />}
+              disabled={uninstallDisabled}
+              tone="danger"
+              onSelect={() => void actions.uninstall(row)}
+            >
+              {forcedLabel ??
+                intl.formatMessage({
+                  id: "plugins.installedPluginActionsMenu.uninstall",
+                  defaultMessage: "Uninstall",
+                })}
+            </NodexDropdownItem>
+          </>
         )}
-        {updateLabel == null ? null : (
-          <NodexDropdownItem
-            leftSlot={<RefreshArrowsIcon />}
-            disabled={pending != null}
-            onSelect={() => actions.update(row)}
-          >
-            {updateLabel}
-          </NodexDropdownItem>
-        )}
-        <NodexDropdownSeparator />
-        <NodexDropdownItem
-          leftSlot={<TrashIcon />}
-          disabled={uninstallDisabled}
-          tone="danger"
-          onSelect={() => void actions.uninstall(row)}
-        >
-          {forcedLabel ??
-            intl.formatMessage({
-              id: "plugins.installedPluginActionsMenu.uninstall",
-              defaultMessage: "Uninstall",
-            })}
-        </NodexDropdownItem>
       </NodexDropdownMenu>
     </div>
   );

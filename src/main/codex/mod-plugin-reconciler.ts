@@ -71,7 +71,7 @@ export const makeModPluginReconciler = (registry: ModRegistry["Service"], codexH
           marketplaces.find(({ name }) => name === MODS_MARKETPLACE),
         ),
       );
-    const desired = yield* registry.inventory;
+    const desired = yield* registry.codexInventory;
     let marketplace = yield* localMarketplace;
     if (!marketplace) {
       const added = yield* client.request("marketplace/add", { source: registry.root });

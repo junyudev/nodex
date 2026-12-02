@@ -1,4 +1,5 @@
-import { useIntl } from "@/lib/i18n";
+import { resolveModLocalization } from "@/lib/mod-localization";
+import { getIntl, useIntl } from "@/lib/i18n";
 import { useQuery } from "@tanstack/react-query";
 import {
   createContext,
@@ -35,7 +36,6 @@ import type {
   PluginRow,
   PluginSelector,
 } from "../../../../shared/codex-plugin-management";
-import type { ModSource } from "../../../../shared/mods/registry";
 import { pluginMutationSucceeded } from "../model/mutation-result";
 import { describeAgentSupport } from "../model/plugin-agent-support";
 import { pluginDisplayName } from "../model/plugin-labels";
@@ -91,9 +91,14 @@ function ReviewRow({ label, children }: { readonly label: string; readonly child
 }
 
 /** Where a reviewed copy came from, as one line. */
-function sourceLabel(source: Exclude<ModSource, { kind: "develop" }> | undefined, folder: string) {
+function sourceLabel(source: FolderPluginPreview["source"], folder: string) {
   return source?.kind === "git" ? modGitSourceLabel(source) : folder;
 }
+
+const previewName = (preview: FolderPluginPreview, locale: string) =>
+  resolveModLocalization(preview.mod?.localizations, locale, (entry) => entry.displayName) ??
+  preview.displayName ??
+  preview.name;
 
 function ReviewBody({
   preview,
@@ -103,13 +108,16 @@ function ReviewBody({
   readonly sourceText: string;
 }) {
   const intl = useIntl();
-  const title = preview.displayName ?? preview.name;
+  const title = previewName(preview, intl.locale);
+  const description =
+    resolveModLocalization(preview.mod?.localizations, intl.locale, (entry) => entry.description) ??
+    preview.description;
   const byline = [preview.version, preview.developer].filter(Boolean).join(" · ");
   const { agents, codexOnly } = describeAgentSupport(preview.agentSupport, undefined, intl);
   const contributions = modContributionLines(preview.mod, intl);
   const runsCode = preview.mcpServers.length > 0 || preview.hookCount > 0;
   const lines = (kind: string) => contributions.filter(({ key }) => key.startsWith(kind + ":"));
-  const contributionRow = (kind: "view" | "command" | "theme", label: string) =>
+  const contributionRow = (kind: "view" | "command" | "theme" | "nodex", label: string) =>
     lines(kind).length === 0 ? null : (
       <ReviewRow label={label}>
         <ul className="flex flex-col gap-1">
@@ -118,7 +126,9 @@ function ReviewBody({
               {swatch ? <ModThemeSwatch theme={swatch} size="sm" /> : null}
               <span className="min-w-0">
                 <span className="text-token-foreground">{name}</span>{" "}
-                <span className="text-token-description-foreground">{detail}</span>
+                {detail ? (
+                  <span className="text-token-description-foreground">{detail}</span>
+                ) : null}
               </span>
             </li>
           ))}
@@ -136,8 +146,8 @@ function ReviewBody({
           </span>
         </div>
       </div>
-      {preview.description == null ? null : (
-        <p className="line-clamp-3 text-sm text-token-text-secondary">{preview.description}</p>
+      {description == null ? null : (
+        <p className="line-clamp-3 text-sm text-token-text-secondary">{description}</p>
       )}
       {preview.replacesPluginId == null ? null : (
         <p className="text-sm text-token-text-secondary">
@@ -171,6 +181,13 @@ function ReviewBody({
         {contributionRow(
           "theme",
           intl.formatMessage({ id: "mods.review.themes", defaultMessage: "Themes" }),
+        )}
+        {contributionRow(
+          "nodex",
+          intl.formatMessage({
+            id: "mods.contributions.readsFromNodex",
+            defaultMessage: "Reads from Nodex",
+          }),
         )}
         {preview.skills.length === 0 ? null : (
           <ReviewRow
@@ -397,7 +414,7 @@ function ModReviewDialog({
   const intl = useIntl();
   const management = usePluginManagement(context);
   const pathContext = useQuery(localPathPresentationContextQueryOptions()).data ?? null;
-  const updating = request.kind === "update" ? pluginDisplayName(request.row) : null;
+  const updating = request.kind === "update" ? pluginDisplayName(request.row, intl.locale) : null;
   const [state, setState] = useState<ReviewState>(() =>
     request.kind === "github"
       ? { phase: "source", values: EMPTY_MOD_GIT_SOURCE, error: null }
@@ -502,14 +519,15 @@ function ModReviewDialog({
       return;
     }
     staged.current = null;
-    const name = preview.displayName ?? preview.name;
+    const currentIntl = getIntl();
+    const name = previewName(preview, currentIntl.locale);
     toast.success(
       updating
-        ? intl.formatMessage(
+        ? currentIntl.formatMessage(
             { id: "mods.review.updated", defaultMessage: "{name} updated" },
             { name },
           )
-        : intl.formatMessage(
+        : currentIntl.formatMessage(
             { id: "plugins.folderPluginDialog.installed", defaultMessage: "{name} Mod installed" },
             { name },
           ),
@@ -535,7 +553,11 @@ function ModReviewDialog({
         ? intl.formatMessage(
             { id: "mods.review.keepTitle", defaultMessage: "Keep {name}" },
             {
-              name: preview?.displayName ?? preview?.name ?? ("label" in state ? state.label : ""),
+              name: preview
+                ? previewName(preview, intl.locale)
+                : "label" in state
+                  ? state.label
+                  : "",
             },
           )
         : updating
@@ -568,7 +590,7 @@ function ModReviewDialog({
         <ActivitySpinnerIcon className="icon-xs" />
         {intl.formatMessage(
           { id: "plugins.folderPluginDialog.reading", defaultMessage: "Reading {folder}" },
-          { folder: state.label },
+          { folder: updating ?? state.label },
         )}
       </div>
     ) : preview != null ? (
@@ -589,7 +611,7 @@ function ModReviewDialog({
     ) : (
       <div className="flex flex-col gap-2 text-sm">
         <span className="font-mono text-xs break-all text-token-description-foreground">
-          {state.label}
+          {updating ?? state.label}
         </span>
         {state.phase === "failed" ? (
           <p role="alert" className="text-danger">

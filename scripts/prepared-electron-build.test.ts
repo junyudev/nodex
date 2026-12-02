@@ -102,6 +102,10 @@ const makeFixture = (): {
     "packages/effect-codex-app-server/value.ts",
     "packages/nodex-app-tools-mcp/value.ts",
     "packages/agent-runtime/value.ts",
+    "packages/insights/scripts/build.ts",
+    "packages/insights-cards/src/index.ts",
+    "packages/insights/dist/mod/plugin.json",
+    "packages/insights/dist/mod/app.jyu.nodex/mod.json",
     "resources/agent-runtime/codex-app-server.lock.json",
     "resources/icon.icon/value.json",
     "resources/icon.png",
@@ -242,6 +246,15 @@ describe("prepared Electron build", () => {
 
     fs.appendFileSync(path.join(fixture.repositoryRoot, "src/value.ts"), "changed\n");
     expect(() => verifyPreparedElectronBuild(fixture)).toThrow("inputs are stale");
+  });
+
+  test("rejects reuse after a bundled Mod asset changes", () => {
+    const fixture = makeFixture();
+    const asset = path.join(fixture.repositoryRoot, "packages/insights/dist/mod/view.html");
+    fs.writeFileSync(asset, "First view");
+    recordPreparedElectronBuild(fixture);
+    fs.writeFileSync(asset, "Changed view");
+    expect(() => verifyPreparedElectronBuild(fixture)).toThrow(/outputs are stale or damaged/);
   });
 
   test("invalidates prepared outputs when the bundled account pair or its presence changes", () => {

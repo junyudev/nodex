@@ -4,10 +4,14 @@ import type { PluginSummary } from "@nodex/codex-app-server-protocol/v2/PluginSu
 import type { PluginMarketplaceEntry } from "@nodex/codex-app-server-protocol/v2/PluginMarketplaceEntry";
 import type { AgentPluginPackage } from "../../shared/agent-plugins/types";
 import type { PluginProjectScope } from "../../shared/agent-plugins/session-plugins";
-import type { PluginDetailView, PluginRow } from "../../shared/codex-plugin-management";
-import { MODS_MARKETPLACE, MODS_MARKETPLACE_DISPLAY_NAME } from "../../shared/mods/registry";
+import type {
+  AvailableNodexMod,
+  PluginDetailView,
+  PluginRow,
+} from "../../shared/codex-plugin-management";
+import { MODS_MARKETPLACE, MODS_MARKETPLACE_DISPLAY_NAME, modId } from "../../shared/mods/registry";
 import { describeAgentSupport } from "../../host/agent-plugins/PluginCatalog";
-import type { RegisteredMod } from "../../host/mods/ModRegistry";
+import type { AvailableBundledMod, RegisteredMod } from "../../host/mods/ModRegistry";
 
 function projectInterface(root: string, pkg: AgentPluginPackage): PluginInterface {
   const ui = pkg.presentation;
@@ -31,6 +35,32 @@ function projectInterface(root: string, pkg: AgentPluginPackage): PluginInterfac
     logoUrlDark: null,
     screenshots: (ui?.screenshots ?? []).map((path) => join(root, path)),
     screenshotUrls: [],
+  };
+}
+
+const modDescription = (pkg: AgentPluginPackage | null, ui: PluginInterface | null) =>
+  pkg?.identity.description ?? ui?.longDescription ?? ui?.shortDescription ?? null;
+
+export function availableNodexMod(
+  { root, package: pkg, availability }: AvailableBundledMod,
+  authorizeAsset: (path: string) => string | null,
+): AvailableNodexMod {
+  const { name } = pkg.identity;
+  const ui = projectInterface(root, pkg);
+  return {
+    pluginId: modId(name),
+    name,
+    availability,
+    description: modDescription(pkg, ui),
+    presentation: {
+      ...ui,
+      composerIconUrl: ui.composerIcon ? authorizeAsset(ui.composerIcon) : null,
+      logoUrl: ui.logo ? authorizeAsset(ui.logo) : null,
+      logoUrlDark: ui.logoDark ? authorizeAsset(ui.logoDark) : null,
+      screenshotUrls: ui.screenshots.map(authorizeAsset).filter((url) => url !== null),
+    },
+    glyphUrl: pkg.presentation?.glyph ? authorizeAsset(join(root, pkg.presentation.glyph)) : null,
+    package: pkg,
   };
 }
 
@@ -72,7 +102,9 @@ export function modRow(
     stableIdentity: record.id,
     nativeId: record.id,
     origin: record.source,
+    ...(pkg?.mod?.localizations && { localizations: pkg.mod.localizations }),
     localFolder: record.source.kind === "folder" ? record.source.path : null,
+    glyphUrl: pkg?.presentation?.glyph ? authorizeLogo(join(root, pkg.presentation.glyph)) : null,
     logoUrl: ui?.logo ? authorizeLogo(ui.logo) : null,
     logoDarkUrl: ui?.logoDark ? authorizeLogo(ui.logoDark) : null,
     composerIconUrl: ui?.composerIcon ? authorizeLogo(ui.composerIcon) : null,
@@ -116,8 +148,7 @@ export function modDetail(
       iconUrl: null,
       installedSkill: null,
     }));
-  const description =
-    pkg?.identity.description ?? ui?.longDescription ?? ui?.shortDescription ?? null;
+  const description = modDescription(pkg, ui);
   const mcpServers = pkg?.mcpServers.map(({ key }) => key) ?? [];
   const apps =
     pkg?.apps.map(({ id, key, category }) => ({
@@ -130,6 +161,7 @@ export function modDetail(
   return {
     mod: pkg?.mod ?? null,
     modDiagnostics: mod.diagnostics,
+    ...(mod.nodexOnly && { nodexOnly: true }),
     row,
     summary,
     projectScope,

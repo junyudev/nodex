@@ -3,6 +3,7 @@ export type * from "./codex-plugin-settings";
 import type { PluginSearchScope } from "@nodex/codex-app-server-protocol/v2/PluginSearchScope";
 import type { PluginSummary } from "@nodex/codex-app-server-protocol/v2/PluginSummary";
 import type { PluginDetail } from "@nodex/codex-app-server-protocol/v2/PluginDetail";
+import type { PluginInterface } from "@nodex/codex-app-server-protocol/v2/PluginInterface";
 import type { PluginListResponse } from "@nodex/codex-app-server-protocol/v2/PluginListResponse";
 import type { PluginInstalledResponse } from "@nodex/codex-app-server-protocol/v2/PluginInstalledResponse";
 import type { PluginInstallResponse } from "@nodex/codex-app-server-protocol/v2/PluginInstallResponse";
@@ -14,9 +15,16 @@ import type { SkillsListResponse } from "@nodex/codex-app-server-protocol/v2/Ski
 import type { SkillMetadata } from "@nodex/codex-app-server-protocol/v2/SkillMetadata";
 import type { HooksListResponse } from "@nodex/codex-app-server-protocol/v2/HooksListResponse";
 import type { PluginAgentSupport, PluginProjectScope } from "./agent-plugins/session-plugins";
+import type { AgentPluginPackage } from "./agent-plugins/types";
 
-import type { ModDiagnostics, ModGitInput, ModSource } from "./mods/registry";
-import type { ModManifest } from "./mods/manifest";
+import type {
+  ModDiagnostics,
+  ModGitInput,
+  ModSource,
+  ModSourceKind,
+  ReviewedModSource,
+} from "./mods/registry";
+import type { ModLocalizations, ModManifest } from "./mods/manifest";
 
 export type { PluginSummary, PluginDetail, PluginSearchScope, PluginListResponse };
 export interface PluginContext {
@@ -72,6 +80,7 @@ export interface PluginRow {
   readonly selector: PluginSelector;
   readonly stableIdentity: string;
   readonly nativeId: string;
+  readonly glyphUrl?: string | null;
   readonly logoUrl: string | null;
   readonly logoDarkUrl: string | null;
   readonly composerIconUrl: string | null;
@@ -84,7 +93,9 @@ export interface PluginRow {
   readonly isOfficial: boolean;
   /** The folder a plugin was added from, for plugins installed from a local folder. */
   readonly localFolder: string | null;
+  /** Nodex registry source. Codex-native plugins have no Mod origin. */
   readonly origin?: ModSource;
+  readonly localizations?: ModLocalizations;
 }
 export interface PluginInventory<T = PluginListResponse | PluginInstalledResponse> {
   readonly response: T;
@@ -160,6 +171,7 @@ export interface PersonalPlugins {
 export interface PluginDetailView {
   readonly mod?: ModManifest | null;
   readonly modDiagnostics?: ModDiagnostics | null;
+  readonly nodexOnly?: true;
   /** What reaches Agents other than Codex. */
   readonly agentSupport: PluginAgentSupport;
   readonly projectScope: PluginProjectScope;
@@ -248,7 +260,7 @@ export interface PluginManagementChanged {
 export interface FolderPluginPreview {
   /** Identifies the reviewed copy; installing it installs exactly these bytes. */
   readonly stagingId: string;
-  readonly source?: Exclude<ModSource, { kind: "develop" }>;
+  readonly source?: ReviewedModSource;
   readonly mod?: ModManifest | null;
   readonly digest?: string;
   readonly folder: string;
@@ -275,12 +287,25 @@ export type FolderPluginPreviewResult =
 
 export type ModUpdateResult = { readonly status: "current" } | FolderPluginPreviewResult;
 
+/** A Mod shipped with Nodex that currently has no active bundled installation. */
+export interface AvailableNodexMod {
+  readonly pluginId: string;
+  readonly name: string;
+  /** A shadowed Mod becomes installable after the same-name personal Mod is removed. */
+  readonly availability: "removed" | "shadowed";
+  readonly description: string | null;
+  readonly presentation: PluginInterface;
+  readonly glyphUrl: string | null;
+  readonly package: AgentPluginPackage;
+}
+
 export interface PluginQueries extends PluginSettingsQueries {
   list: {
     input: PluginContext & { readonly forceRefetch?: boolean };
     output: PluginInventory<PluginListResponse>;
   };
   installed: { input: PluginContext; output: PluginInventory<PluginInstalledResponse> };
+  "available-from-nodex": { input: PluginContext; output: readonly AvailableNodexMod[] };
   read: {
     input: PluginContext & PluginSelector & { readonly forceRefreshApps?: boolean };
     output: PluginDetailView;
@@ -329,7 +354,18 @@ export interface PluginCommands extends PluginSettingsCommands {
     input: PluginContext & PluginSelector & { readonly installAttemptId: string };
     output: PluginMutationResult<PluginInstallResponse>;
   };
-  uninstall: { input: PluginContext & { readonly pluginId: string }; output: PluginMutationResult };
+  uninstall: {
+    input: PluginContext & {
+      readonly pluginId: string;
+      /** A stale Mod row may share its ID with the installation that now occupies it. */
+      readonly expectedSource?: ModSourceKind;
+    };
+    output: PluginMutationResult;
+  };
+  "install-from-nodex": {
+    input: PluginContext & { readonly pluginId: string };
+    output: PluginMutationResult<{ readonly pluginId: string; readonly selector: PluginSelector }>;
+  };
   "set-enabled": {
     input: PluginContext & { readonly pluginId: string; readonly enabled: boolean };
     output: PluginMutationResult;

@@ -52,6 +52,8 @@ const REQUIRED_INPUT_PATHS = [
   "packages/effect-codex-app-server",
   "packages/nodex-app-tools-mcp",
   "packages/agent-runtime",
+  "packages/insights",
+  "packages/insights-cards",
   "resources",
   "scripts",
   "src",
@@ -72,6 +74,8 @@ const REQUIRED_INPUT_PATHS = [
 
 const PREREQUISITE_SOURCE_PATHS = [
   "agent-skills",
+  "packages/insights",
+  "packages/insights-cards",
   "resources/icon.icon",
   "resources/nodex-icon.svg",
   "resources/third-party/codex",
@@ -354,13 +358,17 @@ const outputInventory = (root: string): FileDigest[] => {
   if (!existsSync(outputRoot)) {
     throw new Error("Prepared Electron output is missing; run the normal build first.");
   }
-  const files = collectFiles(root, outputRoot).sort((left, right) =>
-    left.path.localeCompare(right.path),
-  );
-  if (files.length === 0) {
+  const electronFiles = collectFiles(root, outputRoot);
+  if (electronFiles.length === 0) {
     throw new Error("Prepared Electron output is empty; run the normal build first.");
   }
+  const bundledInsights = "packages/insights/dist/mod";
+  const files = [...electronFiles, ...collectFiles(root, path.join(root, bundledInsights))].sort(
+    (left, right) => left.path.localeCompare(right.path),
+  );
   const requiredExecutionOutputs = [
+    `${bundledInsights}/plugin.json`,
+    `${bundledInsights}/app.jyu.nodex/mod.json`,
     "out/main/app-tools/server.mjs",
     "out/agent-runtime/entry.mjs",
     "out/agent-runtime/native-dependencies.json",
@@ -542,6 +550,7 @@ function runProductionBuild(): void {
       cwd: repositoryRoot,
     });
   }
+  runVitePlus(["exec", "tsx", "packages/insights/scripts/build.ts"], { cwd: repositoryRoot });
   if (beforePrerequisites !== currentPrerequisiteSourceDigest(repositoryRoot)) {
     throw new Error("Build prerequisite inputs changed while generated resources were prepared.");
   }

@@ -57,8 +57,10 @@ export const live = Layer.effect(
         const record = (yield* registry.list).find((candidate) => candidate.id === id);
         if (!record) return "not_found" as const;
         if (record.source.kind !== "develop") return "not_developing" as const;
-        yield* registry.uninstall(id).pipe(Effect.mapError(authoringError));
-        return "removed" as const;
+        const removed = yield* registry
+          .uninstall(id, "develop")
+          .pipe(Effect.mapError(authoringError));
+        return removed ? ("removed" as const) : ("not_found" as const);
       }),
     });
   }),

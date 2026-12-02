@@ -4,6 +4,7 @@ import { PORTABLE_1_0_MANIFEST_SCHEMA } from "../../shared/agent-plugins/portabl
 import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import * as PubSub from "effect/PubSub";
 import * as Fiber from "effect/Fiber";
 import { StandaloneSkills } from "./StandaloneSkills";
@@ -51,6 +52,7 @@ const make = (
   options: {
     plugins?: PluginSummary[];
     profileHome?: string;
+    bundledModRoots?: readonly string[];
     codexHome?: string;
     omitInventory?: boolean;
     failSkills?: boolean;
@@ -411,7 +413,10 @@ const make = (
   }).pipe(
     Layer.provide(
       options.profileHome
-        ? ModRegistry.live(options.profileHome, makeModRegistryNode(process.env, process.platform))
+        ? ModRegistry.live(
+            options.profileHome,
+            makeModRegistryNode(process.env, process.platform, options.bundledModRoots),
+          )
         : Layer.empty,
     ),
     Layer.provideMerge(databaseNotifierLive),
@@ -2311,6 +2316,68 @@ it.effect("manages and publishes Mods while Codex is unavailable", () =>
         assert.equal((yield* manager.query("installed", context)).rows[0]?.summary.enabled, false);
         assert.deepEqual(harness.calls, []);
       }),
+    );
+  }).pipe(Effect.scoped),
+);
+
+it.effect("uninstalls a bundled Mod from Customize and adds it back from Nodex", () =>
+  Effect.gen(function* () {
+    const profileHome = yield* Effect.acquireRelease(
+      Effect.promise(() => mkdtemp(join(tmpdir(), "nodex-bundled-mod-manager-"))),
+      (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),
+    );
+    const fixture = fileURLToPath(
+      new URL("../../host/mods/fixtures/bundled-theme/", import.meta.url),
+    );
+    yield* withManager(
+      make({ profileHome, bundledModRoots: [fixture], codexAvailable: false }),
+      (manager) =>
+        Effect.gen(function* () {
+          const [row] = (yield* manager.query("installed", context)).rows;
+          if (!row) throw new Error("Bundled Mod is absent from Customize");
+          assert.deepEqual(row.origin, { kind: "bundled" });
+          assert.isTrue(row.canUninstall);
+          assert.isTrue(row.canSetEnabled);
+          assert.deepEqual(yield* manager.query("available-from-nodex", context), []);
+          const detail = yield* manager.query("read", { ...context, ...row.selector });
+          assert.equal(detail.mod?.themes[0]?.id, "amber");
+          assert.isTrue(detail.nodexOnly);
+          const pluginId = row.nativeId;
+          const result = yield* manager.command("set-enabled", {
+            ...context,
+            pluginId,
+            enabled: false,
+          });
+          assert.equal(result.status, "success");
+          assert.deepEqual((yield* manager.loadCatalog(null)).snapshot.entries, []);
+          assert.isFalse((yield* manager.query("installed", context)).rows[0]?.summary.enabled);
+          assert.equal(
+            (yield* manager.command("set-enabled", { ...context, pluginId, enabled: true })).status,
+            "success",
+          );
+          assert.equal(
+            (yield* manager.command("uninstall", { ...context, pluginId })).status,
+            "success",
+          );
+          assert.deepEqual((yield* manager.query("installed", context)).rows, []);
+          assert.deepEqual((yield* manager.loadCatalog(null)).snapshot.entries, []);
+          const available = yield* manager.query("available-from-nodex", context);
+          assert.lengthOf(available, 1);
+          assert.include(available[0], {
+            pluginId,
+            name: row.summary.name,
+            availability: "removed",
+            description: detail.description,
+          });
+          assert.equal(available[0]?.presentation.shortDescription, detail.description);
+          assert.equal(available[0]?.package.mod?.themes[0]?.id, "amber");
+          const installed = yield* manager.command("install-from-nodex", { ...context, pluginId });
+          if (installed.status !== "success") throw new Error(JSON.stringify(installed));
+          assert.deepEqual(installed.value, { pluginId, selector: row.selector });
+          assert.deepEqual(yield* manager.query("available-from-nodex", context), []);
+          assert.isTrue((yield* manager.query("installed", context)).rows[0]?.summary.enabled);
+          assert.equal((yield* manager.loadCatalog(null)).snapshot.entries[0]?.id, pluginId);
+        }),
     );
   }).pipe(Effect.scoped),
 );
