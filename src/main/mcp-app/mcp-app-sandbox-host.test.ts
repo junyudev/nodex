@@ -11,6 +11,8 @@ import { assert, it } from "@effect/vitest";
 import type { NativeImage, Session, WebContents, WebPreferences } from "electron";
 import {
   appendMcpAppSandboxInitId,
+  deriveLocalMcpAppSandboxIdentity,
+  selectMcpAppSandboxHost,
   buildMcpAppSandboxPartition,
   buildMcpAppSandboxSourceUrl,
   deriveMcpAppSandboxIdentity,
@@ -25,6 +27,50 @@ import { makeMcpAppSandboxProtocolCache } from "./mcp-app-sandbox-protocol";
 import { decideMcpAppWebviewAttachment } from "./mcp-app-webview-attachment-policy";
 
 describe("mcp-app-sandbox-host", () => {
+  test("selects local hosting only for standard Mod views and binds that origin to its Mod partition", () => {
+    expect(selectMcpAppSandboxHost({ modId: "notes", mimeType: "text/html;profile=mcp-app" })).toBe(
+      "local",
+    );
+    expect(selectMcpAppSandboxHost({ modId: "notes", mimeType: "text/html" })).toBe("local");
+    expect(selectMcpAppSandboxHost({ modId: "notes", mimeType: "text/html+skybridge" })).toBe(
+      "skybridge",
+    );
+    expect(selectMcpAppSandboxHost({ mimeType: "text/html;profile=mcp-app" })).toBe("skybridge");
+
+    const notes = deriveLocalMcpAppSandboxIdentity({ modId: "notes", originKey: "view" });
+    const anotherView = deriveLocalMcpAppSandboxIdentity({
+      modId: "notes",
+      originKey: "other",
+    });
+    const otherMod = deriveLocalMcpAppSandboxIdentity({
+      modId: "weather",
+      originKey: "view",
+    });
+    const src = appendMcpAppSandboxInitId(notes.sourceUrl, "fixture-init");
+    expect(anotherView.partition).toBe(notes.partition);
+    expect(anotherView.origin).not.toBe(notes.origin);
+    expect(otherMod.partition).not.toBe(notes.partition);
+    expect(otherMod.origin).not.toBe(notes.origin);
+    expect(decideMcpAppWebviewAttachment({ partition: notes.partition, src })).toMatchObject({
+      ok: true,
+      sandboxId: notes.sandboxId,
+      initId: "fixture-init",
+    });
+    expect(decideMcpAppWebviewAttachment({ partition: otherMod.partition, src })).toEqual({
+      ok: false,
+      reason: "invalid-source",
+    });
+    expect(
+      decideMcpAppWebviewAttachment({
+        partition: buildMcpAppSandboxPartition(notes.sandboxId),
+        src,
+      }),
+    ).toEqual({
+      ok: false,
+      reason: "invalid-source",
+    });
+  });
+
   function makeSession() {
     const events = new EventEmitter();
     const state = {
@@ -52,6 +98,7 @@ describe("mcp-app-sandbox-host", () => {
       },
       clearHostResolverCache: async () => {},
       closeAllConnections: async () => {},
+      isPersistent: () => false,
       getUserAgent: () => "Mozilla/5.0 Electron/40.0 Nodex/1.0 Chrome/140.0.0.0",
       on: events.on.bind(events),
       protocol: {
@@ -113,6 +160,7 @@ describe("mcp-app-sandbox-host", () => {
               fromPartition: () => makeSession().value,
               allContents: () => [],
               onGuestCreated: () => () => undefined,
+              listStoredModPartitions: Effect.succeed([]),
               onGuestMessage: () => () => undefined,
               showGuestContextMenu: () => undefined,
             },
@@ -199,6 +247,7 @@ describe("mcp-app-sandbox-host", () => {
         fromPartition: () => sandboxSession.value,
         allContents: () => guests,
         onGuestCreated: () => () => undefined,
+        listStoredModPartitions: Effect.succeed([]),
         onGuestMessage: () => () => {
           guestMessageReleases += 1;
         },
@@ -469,6 +518,7 @@ describe("mcp-app-sandbox-host", () => {
           onGuestCreated = listener;
           return () => undefined;
         },
+        listStoredModPartitions: Effect.succeed([]),
         onGuestMessage: () => () => undefined,
         showGuestContextMenu: () => undefined,
       },

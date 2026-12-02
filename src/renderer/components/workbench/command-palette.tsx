@@ -1,3 +1,4 @@
+import type { WorkbenchModRailNavigation } from "@/lib/workbench-mod-rail";
 import type { ModCommandEntry } from "../../../shared/agent-plugins/ipc";
 import { useOfferedAppComponentIds } from "@/features/app-components/use-app-components";
 import { settingsSearchIndex } from "./workbench-settings-search-catalog";
@@ -83,6 +84,7 @@ interface CommandPaletteProps {
   recentPageSessions: readonly RecentPageSession[];
   commandContext: Omit<CommandPaletteShellCommandContext, "isMac" | "now">;
   commandHandlers: CommandPaletteShellCommandHandlers;
+  modRail?: WorkbenchModRailNavigation;
   modCommands?: readonly ModCommandEntry[];
   onExecuteMod?: (commandId: string) => void;
   /** Runs a chosen snooze on the chat on screen. */
@@ -255,6 +257,7 @@ function CommandPaletteContents({
     commandContext,
     commandHandlers,
     onSnooze,
+    modRail,
     modCommands,
     onExecuteMod,
     customizeResults,
@@ -321,7 +324,28 @@ function CommandPaletteContents({
       }),
     ),
     ...(spaceCommands?.commands ?? []),
-    ...buildModPaletteCommands(modCommands ?? []),
+    ...(modRail?.entries ?? []).map(({ id, label, binding }, index): CommandPaletteCommand => {
+      const presentation = binding.presentation;
+      const iconUrl =
+        presentation?.glyphUrl ??
+        presentation?.composerIconUrl ??
+        presentation?.logoUrl ??
+        presentation?.logoDarkUrl;
+      return {
+        kind: "command",
+        id,
+        title: intl.formatMessage(
+          { id: "workbench.commandPalette.goToModView", defaultMessage: "Go to {label}" },
+          { label },
+        ),
+        subtitle: "",
+        keywords: ["mod", "open", label],
+        group: "Navigation",
+        priority: 610 - index,
+        ...(iconUrl ? { iconUrl, maskIcon: Boolean(presentation?.glyphUrl) } : {}),
+      };
+    }),
+    ...buildModPaletteCommands(modCommands ?? [], intl.locale),
   ];
 
   const handleExecute = (item: PaletteItem, query: string) => {
@@ -352,6 +376,11 @@ function CommandPaletteContents({
     }
     if (item.id.startsWith("mod:")) {
       onExecuteMod?.(item.id);
+      return;
+    }
+    const modView = modRail?.entries.find(({ id }) => id === item.id);
+    if (modView) {
+      modRail?.open(modView.binding, modView.label);
       return;
     }
     if (spaceCommands?.execute(item.id)) return;

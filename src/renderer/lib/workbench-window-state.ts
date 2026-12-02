@@ -263,7 +263,6 @@ export function openWorkbenchRoute(
     | { readonly kind: "settings"; readonly path: string }
     | { readonly kind: "automations"; readonly path: string }
     | Omit<Extract<WorkbenchStableLocation, { kind: "plugin_app" }>, "returnTo">
-    | { readonly kind: "insights"; readonly path: string }
     | { readonly kind: "settled"; readonly path: string }
     | {
         readonly kind: "pending-worktree";
@@ -565,7 +564,7 @@ export function replaceWorkbenchWindowSnapshot(
 export function snapshotWorkbenchWindowState(state: WorkbenchWindowState): WorkbenchLayoutSnapshot {
   const location = getRestorableWorkbenchLocation(state.location);
   return {
-    version: 13,
+    version: 14,
     location,
     homeLocation: getWorkbenchHomeLocation(location) ?? state.homeLocation,
     homeScope: state.homeScope,

@@ -1,4 +1,6 @@
 import { WebContentsDestructionSubscriptions } from "../platform/electron/WebContentsDestructionSubscriptions";
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -19,12 +21,16 @@ import {
 } from "electron";
 import {
   makeMcpAppSandboxController,
+  McpAppSandboxDataError,
   type McpAppSandboxHost,
   type McpAppSandboxHostOptions,
   type McpAppSandboxController,
 } from "../mcp-app/mcp-app-sandbox-host";
 import { makeMcpAppSandboxProtocolCache } from "../mcp-app/mcp-app-sandbox-protocol";
-import { MCP_APP_SANDBOX_GUEST_MESSAGE_CHANNEL } from "../../shared/mcp-app/mcp-app-sandbox-contract";
+import {
+  MCP_APP_SANDBOX_GUEST_MESSAGE_CHANNEL,
+  parseMcpAppModPartition,
+} from "../../shared/mcp-app/mcp-app-sandbox-contract";
 
 export type McpAppSandboxRuntimeOptions = Omit<
   McpAppSandboxHostOptions,
@@ -36,6 +42,7 @@ export class McpAppSandboxRuntime extends Context.Service<
   {
     readonly createHost: (owner: WebContents) => McpAppSandboxHost;
     readonly appDataAvailable: McpAppSandboxController["appDataAvailable"];
+    readonly clearModViewStorage: McpAppSandboxController["clearModViewStorage"];
     readonly clearAppData: McpAppSandboxController["clearAppData"];
     readonly consumeUserGesture: (
       owner: WebContents,
@@ -47,6 +54,23 @@ export class McpAppSandboxRuntime extends Context.Service<
     readonly setGuestPresentation: McpAppSandboxController["setGuestPresentation"];
   }
 >()("nodex/main/host-runtime/McpAppSandboxRuntime") {}
+
+// Electron stores persistent Session directories by partition name under the scoped session path.
+const listStoredModPartitions = Effect.tryPromise({
+  try: async () => {
+    const entries = await readdir(join(app.getPath("sessionData"), "Partitions"), {
+      withFileTypes: true,
+    }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    });
+    return entries.flatMap((entry) => {
+      const partition = `persist:${entry.name}`;
+      return entry.isDirectory() && parseMcpAppModPartition(partition) ? [partition] : [];
+    });
+  },
+  catch: () => new McpAppSandboxDataError({ reason: "failed" }),
+});
 
 export const live = (options: McpAppSandboxRuntimeOptions): Layer.Layer<McpAppSandboxRuntime> =>
   Layer.effect(
@@ -84,6 +108,7 @@ export const live = (options: McpAppSandboxRuntimeOptions): Layer.Layer<McpAppSa
             app.on("web-contents-created", onCreated);
             return () => app.removeListener("web-contents-created", onCreated);
           },
+          listStoredModPartitions,
           onGuestMessage: (listener) => {
             const onMessage = listener as (event: IpcMainEvent, rawMessage: unknown) => void;
             ipcMain.on(MCP_APP_SANDBOX_GUEST_MESSAGE_CHANNEL, onMessage);
@@ -110,6 +135,7 @@ export const live = (options: McpAppSandboxRuntimeOptions): Layer.Layer<McpAppSa
       return McpAppSandboxRuntime.of({
         appDataAvailable: controller.appDataAvailable,
         clearAppData: controller.clearAppData,
+        clearModViewStorage: controller.clearModViewStorage,
         createHost: controller.createHost,
         consumeUserGesture: controller.consumeUserGesture,
         captureImage: controller.captureImage,

@@ -462,7 +462,7 @@ describe("WorkbenchLayoutSnapshotV6Schema", () => {
     });
 
     expect(migrated).toMatchObject({
-      version: 13,
+      version: 14,
       location: { kind: "project", projectId: "alpha" },
       databaseSearchByProject: { alpha: "owner:me" },
     });
@@ -615,7 +615,7 @@ describe("WorkbenchLayoutSnapshotV6Schema", () => {
   });
 });
 
-describe("WorkbenchLayoutSnapshotSchema v13", () => {
+describe("WorkbenchLayoutSnapshotSchema v14", () => {
   test("adds default Home scopes when restoring a v11 window", () => {
     const previous = {
       version: 11,
@@ -627,7 +627,7 @@ describe("WorkbenchLayoutSnapshotSchema v13", () => {
 
     expect(WorkbenchLayoutSnapshotSchema.parse(previous)).toEqual({
       ...previous,
-      version: 13,
+      version: 14,
       homeScope: ALL_HOME_SCOPE,
       lastHomeScope: null,
     });
@@ -646,7 +646,7 @@ describe("WorkbenchLayoutSnapshotSchema v13", () => {
     ).toEqual({ ...layout, location, homeLocation: location });
     expect(
       WorkbenchLayoutSnapshotSchema.parse({
-        version: 13,
+        version: 14,
         location: layout.location,
         homeLocation: layout.homeLocation,
         databaseSearchByProject: {},
@@ -733,7 +733,7 @@ describe("WorkbenchLayoutSnapshotSchema v13", () => {
       },
     });
 
-    expect(restored.version).toBe(13);
+    expect(restored.version).toBe(14);
     expect(restored.scenesByOwnerKey.library).toEqual(current);
   });
 
@@ -749,7 +749,7 @@ describe("WorkbenchLayoutSnapshotSchema v13", () => {
 
     const parsed = WorkbenchLayoutSnapshotSchema.parse(v8);
 
-    expect(parsed.version).toBe(13);
+    expect(parsed.version).toBe(14);
     expect(parsed.location).toEqual({ kind: "inbox" });
     expect(parsed.homeLocation).toEqual({ kind: "inbox" });
     expect(parsed.scenesByOwnerKey).toEqual({ library });
@@ -793,20 +793,25 @@ describe("WorkbenchLayoutSnapshotSchema v13", () => {
 });
 
 describe("WorkbenchLayoutSnapshotSchema locations", () => {
-  test("reopens on Insights, and on Settings opened from it", () => {
+  test.each([10, 13])("v%s layouts on the old Insights route open on Home", (version) => {
     const insights = {
       kind: "insights",
       path: "/insights",
       returnTo: { kind: "library" },
     } as const;
-    const snapshot = createDefaultWorkbenchLayoutSnapshot();
+    const snapshot = { ...createDefaultWorkbenchLayoutSnapshot(), version };
     expect(
       WorkbenchLayoutSnapshotSchema.parse({ ...snapshot, location: insights }).location,
-    ).toEqual(insights);
+    ).toEqual(snapshot.homeLocation);
+
+    const homeLocation = { kind: "project", projectId: "field" } as const;
     const settings = { kind: "settings", path: "/settings/general", returnTo: insights } as const;
-    expect(
-      WorkbenchLayoutSnapshotSchema.parse({ ...snapshot, location: settings }).location,
-    ).toEqual(settings);
+    const restored = WorkbenchLayoutSnapshotSchema.parse({
+      ...snapshot,
+      homeLocation,
+      location: settings,
+    });
+    expect(restored.location).toEqual({ ...settings, returnTo: homeLocation });
   });
 
   test.each([
@@ -867,7 +872,7 @@ describe("WorkbenchLayoutSnapshotSchema locations", () => {
         ...createDefaultWorkbenchLayoutSnapshotV7(),
         location: legacy,
       });
-      expect(parsed.version).toBe(13);
+      expect(parsed.version).toBe(14);
       expect(parsed.location).toEqual(current);
       expect(parsed.homeLocation).toEqual(current);
       expect(WorkbenchLayoutSnapshotSchema.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(

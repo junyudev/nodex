@@ -48,10 +48,6 @@
       "reason": "Each formation's delegation bus is a diagram drawn from live subagent relationships and status: trunk, rails, stems and live routes."
     },
     "src/renderer/features/browser-sidebar/browser-tab-favicon.tsx": 2,
-    "src/renderer/features/insights/insights-charts.tsx": {
-      "count": 3,
-      "reason": "Insights charts draw data-driven marks whose geometry encodes usage over time; they are not reusable control icons."
-    },
     "src/renderer/features/local-conversation/view/composer/image-attachments/composer-image-data-transfer.jsdom.test.ts": 1,
     "src/renderer/features/local-conversation/view/shared/context-window.tsx": 1,
     "src/renderer/features/local-conversation/view/shared/image-view-surface.browser.test.tsx": {

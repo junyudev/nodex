@@ -52,6 +52,10 @@ import { useResolvedReducedMotion } from "@/lib/use-reduced-motion";
 import { PanelTabPresentationRegistry } from "./panel-tab-presentation-registry";
 import { WorkbenchSidebar, type WorkbenchSidebarBodyProps } from "./workbench-sidebar";
 import { WorkbenchAppRail } from "./workbench-app-rail";
+import {
+  useWorkbenchModRailEntries,
+  type WorkbenchModRailNavigation,
+} from "@/lib/workbench-mod-rail";
 import { WorkbenchRailFoot } from "./workbench-rail-account-controls";
 import { WorkbenchTitlebarProvider } from "./workbench-titlebar-context";
 import { WorkspaceFullViewToggle, WorkspaceTabsControl } from "./workspace-tabs-control";
@@ -81,7 +85,6 @@ import {
   type HomeSoloGroup,
 } from "../../../shared/home-scope";
 import { resolveHomeNewChatProjectId } from "@/lib/home-scope-view";
-import { INSIGHTS_ROOT_PATH } from "@/features/insights/insights-routes";
 import { SETTLED_CHATS_ROOT_PATH } from "@/features/settled-chats/settled-chats-routes";
 import { WorkbenchEmptyRoute, WorkbenchRouteHost } from "./workbench-route-host";
 import { inboxScopeProjectId, LIBRARY_INBOX, type InboxScope } from "../../../shared/inbox";
@@ -795,6 +798,9 @@ export function WorkbenchRuntime({
           : null;
   const activeSessionId =
     !activePlugin && sceneLocation.kind === "session" ? sceneLocation.sessionId : null;
+  const modRailEntries = useWorkbenchModRailEntries(
+    activePlugin ? activePlugin.projectId : activeProjectId,
+  );
   const chatSearchReveal = useWorkbenchChatSearchReveal(activeSessionId);
   const searchByProject = workbenchWindow.databaseSearchByProject;
   const activeSearchQuery = activeProjectId ? (searchByProject[activeProjectId] ?? "") : "";
@@ -813,8 +819,6 @@ export function WorkbenchRuntime({
     !isRemoteSpace() && sceneLocation.kind === "customize" ? sceneLocation : null;
   const customizePath =
     workbenchWindow.location.kind === "customize" ? (customizeLocation?.path ?? null) : null;
-  const insightsPath =
-    workbenchWindow.location.kind === "insights" ? workbenchWindow.location.path : null;
   const settledPath =
     workbenchWindow.location.kind === "settled" ? workbenchWindow.location.path : null;
   const pendingWorktreeClientThreadId =
@@ -845,18 +849,14 @@ export function WorkbenchRuntime({
     [settingsPath, workbenchWindow],
   );
   /**
-   * Automations, Insights and Settled are path routes over the current Scene. Closing
+   * Automations and Settled are path routes over the current Scene. Closing
    * one returns to that Scene before another destination opens.
    */
   const setDestinationRoute = useCallback(
-    (kind: "automations" | "insights" | "settled", path: string | null) => {
+    (kind: "automations" | "settled", path: string | null) => {
       const location = workbenchWindow.location;
       if (path === null) {
-        if (
-          location.kind === "automations" ||
-          location.kind === "insights" ||
-          location.kind === "settled"
-        ) {
+        if (location.kind === "automations" || location.kind === "settled") {
           workbenchWindow.closeRoute();
         }
         return;
@@ -880,10 +880,6 @@ export function WorkbenchRuntime({
   );
   const setAutomationsPath = useCallback(
     (path: string | null) => setDestinationRoute("automations", path),
-    [setDestinationRoute],
-  );
-  const setInsightsPath = useCallback(
-    (path: string | null) => setDestinationRoute("insights", path),
     [setDestinationRoute],
   );
   const setSettledPath = useCallback(
@@ -1454,7 +1450,7 @@ export function WorkbenchRuntime({
   const codexAccountActions = useCodexAccountActions();
   const reducedMotion = useResolvedReducedMotion();
   const sidebarChrome = useWorkbenchSidebarChrome({
-    routeHostsSidebar: workbenchWindow.location.kind !== "settings" && !activePlugin,
+    routeHostsSidebar: workbenchWindow.location.kind !== "settings",
     persistedCollapsed: sidebar?.collapsed,
     persistedWidth: sidebar?.width,
     reducedMotion,
@@ -2072,7 +2068,7 @@ export function WorkbenchRuntime({
   } = useWorkbenchChromeLayout({
     panelOwnerKey: activePanelOwnerKey,
     hasActiveSession: Boolean(activeSession),
-    destinationRouteOpen: Boolean(activePlugin ?? automationsPath ?? insightsPath ?? settledPath),
+    destinationRouteOpen: Boolean(activePlugin ?? automationsPath ?? settledPath),
     bottomPanelOpen,
     bottomPanelRequestedHeight: bottomPanel?.size.heightPx ?? null,
     headerLeftWidth,
@@ -2489,14 +2485,6 @@ export function WorkbenchRuntime({
     [closePendingWorktreeRoute, setAutomationsPath, setSettingsPath],
   );
 
-  const openInsights = useCallback(() => {
-    closePendingWorktreeRoute();
-    setSettingsPath(null);
-    setReopenStableWorktreeAfterSettingsId(null);
-    setReopenPendingWorktreeAfterSettingsClientThreadId(null);
-    setInsightsPath(INSIGHTS_ROOT_PATH);
-  }, [closePendingWorktreeRoute, setInsightsPath, setSettingsPath]);
-
   const openSettledChats = useCallback(() => {
     closePendingWorktreeRoute();
     setSettingsPath(null);
@@ -2836,7 +2824,7 @@ export function WorkbenchRuntime({
   // The scope list lives in Home's sidebar, so asking for it brings that sidebar into view.
   const chooseHomeScope = () => {
     const destination = getWorkbenchPrimaryDestination(workbenchWindow.location);
-    if (destination !== "home" && destination !== "insights") workbenchWindow.selectHome();
+    if (destination !== "home") workbenchWindow.selectHome();
     if (sidebarLogicalCollapsed) setSidebarCollapsedWithCodexState(false);
     setHomeScopePickerOpen(true);
   };
@@ -4863,7 +4851,6 @@ export function WorkbenchRuntime({
     },
     openCommandPalette,
     goToPages: workbenchWindow.selectLibrary,
-    goToInsights: openInsights,
     goToSettled: openSettledChats,
     goToSettings: openSettings,
     toggleSettings,
@@ -5250,12 +5237,11 @@ export function WorkbenchRuntime({
 
   const primaryDestination = getWorkbenchPrimaryDestination(workbenchWindow.location);
   const showFloatingSidebar =
-    !activePlugin &&
     sidebarLogicalCollapsed &&
     !realSidebarMounted &&
     (peekArea !== null || floatingSidebarResizing);
   const floatingSidebarDestination = peekDestination ?? primaryDestination;
-  const showInlineSidebar = !activePlugin && realSidebarMounted;
+  const showInlineSidebar = realSidebarMounted;
 
   const floatingSidebarOuterClassName =
     getCodexSidebarFloatingOuterClassName(applicationMenuBarEnabled);
@@ -5353,7 +5339,6 @@ export function WorkbenchRuntime({
   );
   const {
     automationsRouteShell,
-    insightsRouteShell,
     settledRouteShell,
     pendingWorktreeRouteShell,
     settingsRouteShell,
@@ -5397,7 +5382,6 @@ export function WorkbenchRuntime({
         onOpenLocalEnvironmentsSettings: openLocalEnvironmentsSettings,
       },
     },
-    insights: { path: insightsPath },
     settled: {
       path: settledPath,
       props: {
@@ -5449,8 +5433,7 @@ export function WorkbenchRuntime({
       },
     },
   });
-  // Automations, Insights and Settled are page routes over the Scene; they own the
-  // title row.
+  // Automations and Settled are page routes over the Scene; they own the title row.
   const pluginAppRouteShell =
     workbenchWindow.location.kind === "plugin_app" ? (
       <WorkbenchSessionScopePath
@@ -5462,8 +5445,7 @@ export function WorkbenchRuntime({
         <PluginAppView binding={workbenchWindow.location.binding} onOpenPlugins={openCustomize} />
       </WorkbenchSessionScopePath>
     ) : null;
-  const destinationRouteShell =
-    pluginAppRouteShell ?? automationsRouteShell ?? insightsRouteShell ?? settledRouteShell;
+  const destinationRouteShell = pluginAppRouteShell ?? automationsRouteShell ?? settledRouteShell;
   // A full-width Scene panel covers the title row only while its Scene is showing,
   // never under a route such as Automations opened over it.
   const appShellHeaderCoveredByScene = rightPanelFullView && destinationRouteShell == null;
@@ -5563,13 +5545,13 @@ export function WorkbenchRuntime({
     (sceneLocation.kind === "session"
       ? { kind: "session", sessionId: sceneLocation.sessionId }
       : null);
+  const modRail: WorkbenchModRailNavigation = {
+    entries: modRailEntries,
+    open: (binding, title) => workbenchWindow.openRoute({ kind: "plugin_app", binding, title }),
+  };
   const openCommandModView = async (binding: PluginAppBinding) => {
     if (binding.kind === "global") {
-      workbenchWindow.openRoute({
-        kind: "plugin_app",
-        binding,
-        title: binding.presentation?.entryTitle ?? "App",
-      });
+      modRail.open(binding, binding.presentation?.entryTitle ?? "App");
       return;
     }
     if (binding.kind === "thread") {
@@ -5627,6 +5609,7 @@ export function WorkbenchRuntime({
         sessionId: modSessionId,
         file: modFile,
       }}
+      modRail={modRail}
       openModView={openCommandModView}
       recentPageSessions={recentPageSessions}
       canNavigateBack={windowCanNavigateBack}
@@ -7442,17 +7425,11 @@ export function WorkbenchRuntime({
                             peekedDestination={
                               showFloatingSidebar ? floatingSidebarDestination : null
                             }
-                            pluginProjectId={
-                              activePlugin ? activePlugin.projectId : activeProjectId
-                            }
+                            modRail={modRail}
                             activePlugin={activePlugin}
-                            onOpenPluginApp={(binding, title) =>
-                              workbenchWindow.openRoute({ kind: "plugin_app", binding, title })
-                            }
                             onHome={workbenchWindow.selectHome}
                             onSpace={workbenchWindow.selectLibrary}
                             onAutomations={() => openAutomations()}
-                            onInsights={openInsights}
                             onCustomize={() =>
                               showCustomizeHome(buildInstructionsPath(), { activate: true })
                             }
@@ -7561,17 +7538,6 @@ export function WorkbenchRuntime({
                                   {automationsRouteShell}
                                 </WorkbenchSessionScopePath>
                               ),
-                          }}
-                          insights={{
-                            content: () => (
-                              <WorkbenchSessionScopePath
-                                thread={APP_SHELL_ROUTE_THREAD_SCOPE_DESCRIPTOR}
-                                route={{ routeKey: insightsPath!, kind: "insights" }}
-                                selected
-                              >
-                                {insightsRouteShell}
-                              </WorkbenchSessionScopePath>
-                            ),
                           }}
                           settled={{
                             content: () => (

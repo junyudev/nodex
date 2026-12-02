@@ -8,6 +8,7 @@ import {
 } from "./workbench-customize";
 import { gitHubThreadSurfaceConfigSchema, gitHubThreadSurfaceStateSchema } from "../github-thread";
 import type { PluginAppBinding } from "../agent-plugins/app-binding";
+import { modLocalizations } from "../mods/mod-localizations";
 
 import { WorkbenchSkillSurfaceConfigSchema } from "./workbench-skill";
 import { z } from "zod";
@@ -252,6 +253,9 @@ const pluginAppBindingFields = {
     .strictObject({
       pluginName: z.string(),
       entryTitle: z.string(),
+      modViewId: z.string().optional(),
+      localizations: modLocalizations.optional(),
+      glyphUrl: z.string().nullable().optional(),
       logoUrl: z.string().nullable().optional(),
       logoDarkUrl: z.string().nullable().optional(),
       composerIconUrl: z.string().nullable().optional(),
