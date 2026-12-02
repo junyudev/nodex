@@ -1,8 +1,6 @@
 import { getMainIntl } from "../../i18n/main-intl";
 import { FileExportRuntime } from "../../library-application/FileExportRuntime";
 import { readFileBytesSchema, saveFileSchema } from "../../../shared/library-files-transport";
-import * as fs from "node:fs/promises";
-import { constants as fsConstants } from "node:fs";
 import path from "node:path";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -16,6 +14,7 @@ import { LibraryModule } from "../../library-application/LibraryModule";
 import { ElectronDesktop } from "../../platform/electron/ElectronDesktop";
 import { ElectronIpc } from "../../platform/electron/ElectronIpc";
 import { requireTrustedAppRendererSender } from "../../platform/electron/TrustedRendererSender";
+import { writeRegularFile } from "../../platform/node/write-regular-file";
 import { WindowRuntime } from "../../window-runtime/WindowRuntime";
 import { collectLocalFileCandidates, readLocalFile } from "./file-local-import";
 
@@ -32,22 +31,6 @@ const assertPreparedBytes = (bytes: Uint8Array): Uint8Array => {
     throw new Error("File exceeds the 64 MiB limit");
   }
   return bytes;
-};
-
-const writeRegularFile = async (filePath: string, bytes: Uint8Array): Promise<void> => {
-  const handle = await fs.open(
-    filePath,
-    fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK,
-    0o600,
-  );
-  try {
-    if (!(await handle.stat()).isFile()) throw new Error("File output must be a regular file");
-    await handle.truncate(0);
-    await handle.writeFile(bytes);
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
 };
 
 export const live: Layer.Layer<
