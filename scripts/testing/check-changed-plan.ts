@@ -271,6 +271,7 @@ export function planFastCheckSteps(
   present: readonly string[],
   tests: FastTestPlan,
   rustPackages: readonly string[],
+  base: string,
 ) {
   const compiler = focusedCompilerCommands(
     present.filter((file) => file.startsWith("src/renderer/") && isCodeFile(file)),
@@ -308,6 +309,19 @@ export function planFastCheckSteps(
     }),
     ...(compiler.length
       ? [{ name: "static ui-contracts", kind: "command" as const, commands: compiler }]
+      : []),
+    ...(classifyChangedPaths(files).staticGroups.includes("dependency-security")
+      ? [
+          command("static dependency-security", [
+            "exec",
+            "tsx",
+            "scripts/ci/verify-static.ts",
+            "--group",
+            "dependency-security",
+            "--base",
+            base,
+          ]),
+        ]
       : []),
     rustPackages.length
       ? {

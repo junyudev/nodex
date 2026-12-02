@@ -27,6 +27,7 @@ jobs:
     name: classify
     runs-on: ubuntu-latest
     outputs:
+      base_sha: ${{ steps.changes.outputs.base_sha }}
       changed_paths: ${{ steps.outputs.outputs.changed_paths }}
       plan: ${{ steps.outputs.outputs.plan }}
       app_lanes: ${{ steps.outputs.outputs.app_lanes }}
@@ -45,17 +46,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          base_sha="${BASE_SHA}"
-          if [[ -z "${base_sha}" || "${base_sha}" =~ ^0+$ ]]; then
-            if [[ "${GITHUB_EVENT_NAME}" != "workflow_dispatch" ]]; then
-              echo "::error::The event did not provide a comparison base."
-              exit 1
-            fi
-            base_sha="$(git rev-list --max-parents=0 "${HEAD_SHA}")"
-          fi
-          arguments=(--base "${base_sha}" --head "${HEAD_SHA}" --output "${RUNNER_TEMP}/classification.json")
+          arguments=(--head "${HEAD_SHA}" --output "${RUNNER_TEMP}/classification.json")
           if [[ "${FORCE_FULL}" == "true" ]]; then
             arguments+=(--full)
+          elif [[ -n "${BASE_SHA}" && ! "${BASE_SHA}" =~ ^0+$ ]]; then
+            arguments+=(--base "${BASE_SHA}")
+            printf 'base_sha=%s\n' "${BASE_SHA}" >> "${GITHUB_OUTPUT}"
+          elif [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            arguments+=(--base "$(git rev-list --max-parents=0 "${HEAD_SHA}")")
+          else
+            echo "::error::The event did not provide a comparison base."
+            exit 1
           fi
           if [[ "${DRAFT_PLAN}" == "true" ]]; then
             arguments+=(--draft)
@@ -71,6 +72,7 @@ jobs:
     needs: classify
     uses: ./.github/workflows/_static-checks.yml
     with:
+      base_sha: ${{ needs.classify.outputs.base_sha }}
       groups_json: ${{ toJSON(fromJSON(needs.classify.outputs.plan).staticGroups) }}
       timing_prefix: pr-static
 

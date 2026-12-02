@@ -38,6 +38,7 @@ const requireExactEntries = (
 };
 
 const FULL_PLAN_WORKFLOW = "./.github/workflows/_full-ci-plan.yml";
+const STATIC_WORKFLOW = "./.github/workflows/_static-checks.yml";
 const PLAN_OUTPUT = "${{ needs.plan.outputs.plan }}";
 const SOURCE_INPUT = "${{ inputs.source_sha }}";
 
@@ -153,13 +154,16 @@ export const verifyFullCiContracts = (
     workflow,
     "static-contracts",
     workflowName,
-    "./.github/workflows/_static-checks.yml",
+    STATIC_WORKFLOW,
     source,
   );
   if (
     staticInputs.groups_json !== "${{ toJSON(fromJSON(needs.plan.outputs.plan).staticGroups) }}"
   ) {
     throw new Error(`${workflowName} must run every static group from the source plan.`);
+  }
+  if (Object.hasOwn(staticInputs, "base_sha")) {
+    throw new Error(`${workflowName} must audit the complete dependency graph.`);
   }
   const rustInputs = requireFullGateCaller(
     workflow,
@@ -305,6 +309,34 @@ const verifySelectedWindowsGate = (jobs: UnknownRecord, workflowName: string): v
   }
 };
 
+const verifyChangedStaticAudit = (
+  jobs: UnknownRecord,
+  classify: UnknownRecord,
+  workflowName: string,
+  baseOutput: string,
+): void => {
+  const label = `${workflowName} static contracts`;
+  const job = requireRecord(jobs["static-contracts"], label);
+  const inputs = requireRecord(job.with, `${label} inputs`);
+  const outputs = requireRecord(classify.outputs, `${workflowName} classify outputs`);
+  const changes = Array.isArray(classify.steps)
+    ? classify.steps.filter(isRecord).find((step) => step.id === "changes")
+    : undefined;
+  const classifiedBase =
+    /arguments\+=\(--base "\$\{BASE_SHA\}"\)\n\s+printf 'base_sha=%s\\n' "\$\{BASE_SHA\}" >> "\$\{GITHUB_OUTPUT\}"/u;
+  if (
+    job.uses !== STATIC_WORKFLOW ||
+    !declaredNeeds(job.needs, label).has("classify") ||
+    inputs.base_sha !== `\${{ needs.classify.outputs.${baseOutput} }}` ||
+    outputs[baseOutput] !== "${{ steps.changes.outputs.base_sha }}" ||
+    changes?.if !== undefined ||
+    typeof changes?.run !== "string" ||
+    !classifiedBase.test(changes.run)
+  ) {
+    throw new Error(`${label} must audit against the same base as change classification.`);
+  }
+};
+
 export const verifyMainCiBaseContract = (workflow: UnknownRecord): void => {
   const concurrency = requireRecord(workflow.concurrency, "Main CI concurrency");
   if (
@@ -324,6 +356,7 @@ export const verifyMainCiBaseContract = (workflow: UnknownRecord): void => {
   if (base?.run !== MAIN_CI_BASE_COMMAND || base.if !== undefined) {
     throw new Error("Main CI classify must always run the last-green comparison base resolver.");
   }
+  verifyChangedStaticAudit(jobs, classify, "Main CI", "audit_base_sha");
 
   const complete = requireRecord(jobs.complete, "Main CI complete job");
   requireExactEntries(
@@ -480,6 +513,7 @@ export const verifyPreMergeCiContract = (workflow: UnknownRecord): void => {
   }
 
   verifySelectedWindowsGate(jobs, "Pre-merge CI");
+  verifyChangedStaticAudit(jobs, classify, "Pre-merge CI", "base_sha");
 
   const required = requireRecord(jobs.required, "Pre-merge CI required job");
   requireExactEntries(
