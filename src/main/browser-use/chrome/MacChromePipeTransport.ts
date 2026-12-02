@@ -355,9 +355,12 @@ async function openVerifiedPeer<T>(input: {
         );
       }
       if (spawnError !== null || stderr.length > 0) {
+        const detail = stderr.trim().split("\n")[0]?.slice(0, 120);
         throw new ChromeExtensionPipeError(
           "probe-failed",
-          "Chrome extension peer bridge did not start",
+          detail
+            ? `Chrome extension peer bridge failed (${detail})`
+            : "Chrome extension peer bridge did not start",
         );
       }
       throw new ChromeExtensionPipeError(
@@ -444,6 +447,10 @@ export function createMacChromePipeTransport(
   const directory = path.resolve(
     options.directory ?? resolveBrowserUseNativePipeDirectory("darwin"),
   );
+  // A socket's peer is fixed for its lifetime, so one successful attestation
+  // keeps later health checks to the single connection the bridge needs. Key by
+  // device and inode so a recreated socket at the same path is attested again.
+  const attestedEndpoints = new Map<string, string>();
   return {
     enumerate: async (limit) => {
       const directoryStats = await fs.lstat(directory);
@@ -458,20 +465,48 @@ export function createMacChromePipeTransport(
           "Chrome extension socket directory failed ownership checks",
         );
       }
-      return (await fs.readdir(directory))
+      const endpoints = (await fs.readdir(directory))
         .sort()
         .slice(0, limit)
         .map((name) => path.join(directory, name));
+      const present = new Set(endpoints);
+      for (const endpoint of attestedEndpoints.keys()) {
+        if (!present.has(endpoint)) attestedEndpoints.delete(endpoint);
+      }
+      return endpoints;
     },
     subscribe: (listener) => watchPipeDirectory(directory, listener),
-    withPeer: (endpoint, signal, use) =>
-      openVerifiedPeer({
-        ...options,
-        bridgeScriptPath: options.bridgeScriptPath,
-        directory,
-        endpoint,
-        signal,
-        use,
-      }),
+    withPeer: async (endpoint, signal, use) => {
+      // Include the inode change time: the filesystem can reuse an inode for a
+      // socket recreated at the same path, but the recreated file has a new
+      // ctime. Without it a fast recreate would reuse a stale attestation.
+      const socketIdentity = await fs.lstat(endpoint, { bigint: true }).then(
+        (stats) => `${stats.dev}:${stats.ino}:${stats.ctimeNs}`,
+        () => null,
+      );
+      const shouldAttest =
+        options.readHostPeer !== undefined &&
+        (socketIdentity === null || attestedEndpoints.get(endpoint) !== socketIdentity);
+      try {
+        const result = await openVerifiedPeer({
+          addonPath: options.addonPath,
+          bridgeScriptPath: options.bridgeScriptPath,
+          directory,
+          endpoint,
+          expectedPeerIdentity: options.expectedPeerIdentity,
+          nodePath: options.nodePath,
+          ...(shouldAttest && options.readHostPeer ? { readHostPeer: options.readHostPeer } : {}),
+          signal,
+          use,
+        });
+        if (shouldAttest && socketIdentity !== null) {
+          attestedEndpoints.set(endpoint, socketIdentity);
+        }
+        return result;
+      } catch (error) {
+        attestedEndpoints.delete(endpoint);
+        throw error;
+      }
+    },
   };
 }

@@ -984,6 +984,8 @@ const chromeControlLayer = (
                 providerReady: snapshot.providerReady,
                 revision: snapshot.revision,
               }),
+            // The signed bridge starts two Node processes before the host answers.
+            requestTimeoutMs: 4000,
           });
         },
         requested,
