@@ -31,7 +31,7 @@ import {
   resolveCodexPageSearchShortcutLabel,
   type CodexProjectRowDndCapability,
 } from "./codex-sidebar";
-import { SidebarDropIndicator } from "./sidebar-drop-indicator";
+import { SidebarDropIndicator, SidebarTileDropIndicator } from "./sidebar-drop-indicator";
 import type { SidebarLibraryDragResource } from "./sidebar-library-dnd";
 import {
   SIDEBAR_SCROLL_AREA_CLASS,
@@ -199,13 +199,21 @@ const IDLE_SESSION_COLLECTION_STATE = { kind: "idle" } as const;
 
 /**
  * Projects side by side as tiles, each at least 110px wide: a narrow sidebar sets fewer than were
- * asked for. The list itself is the container they measure.
+ * asked for. The list itself is the container they measure; the tile drop indicator stands upright
+ * from the same 13.75rem width the second column appears at.
  */
 const PROJECT_TILE_GRID_CLASS: Readonly<Record<SidebarProjectsPerRow, string>> = {
   1: "flex flex-col",
   2: "grid grid-cols-1 gap-x-2 @min-[13.75rem]:grid-cols-2",
   3: "grid grid-cols-1 gap-x-2 @min-[13.75rem]:grid-cols-2 @min-[20.625rem]:grid-cols-3",
 };
+
+/** How many columns a tile grid lays out now: its container decides, not the setting. */
+function tileGridColumnCount(grid: HTMLElement | null): number {
+  if (!grid) return 1;
+  const columns = getComputedStyle(grid).gridTemplateColumns;
+  return columns === "none" ? 1 : columns.split(" ").filter(Boolean).length;
+}
 
 function SidebarSessionCollectionFallback({
   state,
@@ -383,9 +391,12 @@ function SidebarProjectGroupRowsContent({
   reorderGroups,
   renderProjectGroup,
   perRow = 1,
+  segmentOf,
 }: {
   /** Projects set side by side as tiles; one is the plain list of rows. */
   perRow?: SidebarProjectsPerRow;
+  /** Runs a Project keeps to while it moves, such as the pinned ones that lead the list. */
+  segmentOf?: (projectId: string) => string;
   visibleItems: CodexSidebarProjectGroup[];
   pager: ReactNode;
   emptyText: string;
@@ -405,9 +416,14 @@ function SidebarProjectGroupRowsContent({
     () => new Map(visibleItems.map((group) => [group.project.id, group] as const)),
     [visibleItems],
   );
+  const tiled = perRow > 1;
+  const gridRef = useRef<HTMLDivElement>(null);
   const reorder = useSidebarGroupReorderController({
     groupIds: visibleGroupIds,
     reorderGroups,
+    segmentOf,
+    // Tiles side by side take their place left or right of a tile, in reading order.
+    getAxis: () => (tiled && tileGridColumnCount(gridRef.current) > 1 ? "inline" : "block"),
   });
   const orderedVisibleItems = useMemo(
     () =>
@@ -419,7 +435,7 @@ function SidebarProjectGroupRowsContent({
 
   return (
     <div className="isolate flex flex-col [contain:layout]">
-      <SidebarProjectSortableContext groupIds={reorder.groupIds}>
+      <SidebarProjectSortableContext groupIds={reorder.groupIds} layout={tiled ? "grid" : "list"}>
         <div
           className="flex flex-col"
           role="list"
@@ -431,13 +447,24 @@ function SidebarProjectGroupRowsContent({
           <SidebarPaginatedRows>
             {orderedVisibleItems.length > 0 ? (
               <div className="@container">
-                <div className={PROJECT_TILE_GRID_CLASS[perRow]}>
-                  {orderedVisibleItems.map((group, index) => (
-                    <Fragment key={group.project.id}>
-                      {reorder.dropIndicatorIndex === index ? <SidebarDropIndicator /> : null}
-                      {renderProjectGroup(group, reorder.controller)}
-                    </Fragment>
-                  ))}
+                <div ref={gridRef} className={PROJECT_TILE_GRID_CLASS[perRow]}>
+                  {orderedVisibleItems.map((group, index) =>
+                    tiled ? (
+                      // A tile carries the rail on the side the drop lands, so the grid's cells
+                      // stay the tiles alone.
+                      <div key={group.project.id} className="relative min-w-0">
+                        {renderProjectGroup(group, reorder.controller)}
+                        {reorder.dropTarget?.anchor.groupId === group.project.id ? (
+                          <SidebarTileDropIndicator edge={reorder.dropTarget.anchor.edge} />
+                        ) : null}
+                      </div>
+                    ) : (
+                      <Fragment key={group.project.id}>
+                        {reorder.dropIndicatorIndex === index ? <SidebarDropIndicator /> : null}
+                        {renderProjectGroup(group, reorder.controller)}
+                      </Fragment>
+                    ),
+                  )}
                 </div>
               </div>
             ) : (
@@ -453,7 +480,7 @@ function SidebarProjectGroupRowsContent({
                   : emptyText}
               </div>
             )}
-            {reorder.dropIndicatorIndex === orderedVisibleItems.length ? (
+            {!tiled && reorder.dropIndicatorIndex === orderedVisibleItems.length ? (
               <SidebarDropIndicator />
             ) : null}
           </SidebarPaginatedRows>
@@ -1583,6 +1610,28 @@ function SidebarThreadOrganizerSections({
     },
     [onSetPinnedProjectOrder, pinnedProjectIds],
   );
+  const pinnedProjectIdSet = useMemo(() => new Set(pinnedProjectIds), [pinnedProjectIds]);
+  const placeSegmentOf = useCallback(
+    (projectId: string) => (pinnedProjectIdSet.has(projectId) ? "pinned" : "projects"),
+    [pinnedProjectIdSet],
+  );
+  // Attention view leads with the pinned Projects; a move stays among its own, so one order changes.
+  const reorderVisiblePlaceGroups = useCallback(
+    (visibleGroupIds: string[], nextVisibleGroupIds: string[]) => {
+      const pinned = (projectId: string) => pinnedProjectIdSet.has(projectId);
+      const visiblePinned = visibleGroupIds.filter(pinned);
+      const nextPinned = nextVisibleGroupIds.filter(pinned);
+      if (visiblePinned.some((projectId, index) => projectId !== nextPinned[index])) {
+        return reorderVisiblePinnedProjectGroups(visiblePinned, nextPinned);
+      }
+      const unpinned = (projectId: string) => !pinned(projectId);
+      return reorderVisibleProjectGroups(
+        visibleGroupIds.filter(unpinned),
+        nextVisibleGroupIds.filter(unpinned),
+      );
+    },
+    [pinnedProjectIdSet, reorderVisiblePinnedProjectGroups, reorderVisibleProjectGroups],
+  );
   const hasVisiblePinnedStandaloneThreads = visiblePinnedStandaloneThreadKeys.length > 0;
   const hasVisiblePinnedSectionItems =
     hasVisiblePinnedStandaloneThreads || listedPinnedProjectGroups.length > 0;
@@ -2127,7 +2176,8 @@ function SidebarThreadOrganizerSections({
   const renderProjectGroupRows = (
     groups: CodexSidebarProjectGroup[],
     options: {
-      reorderScope: "projects" | "pinned";
+      /** Places are Attention view's Projects: the pinned ones, then the rest. */
+      reorderScope: "projects" | "pinned" | "places";
       extraPages: number;
       onExtraPagesChange: (extraPages: number) => void;
       emptyText?: string;
@@ -2169,16 +2219,20 @@ function SidebarThreadOrganizerSections({
               })
             }
             loading={loadingMoreProjects}
+            segmentOf={options.reorderScope === "places" ? placeSegmentOf : undefined}
             reorderGroups={(nextVisibleGroupIds) => {
               if (options.reorderScope === "pinned") {
                 return reorderVisiblePinnedProjectGroups(visibleGroupIds, nextVisibleGroupIds);
+              }
+              if (options.reorderScope === "places") {
+                return reorderVisiblePlaceGroups(visibleGroupIds, nextVisibleGroupIds);
               }
               return reorderVisibleProjectGroups(visibleGroupIds, nextVisibleGroupIds);
             }}
             renderProjectGroup={(group, groupDndController) =>
               renderProjectGroup(
                 group,
-                arrangedByAttention ? undefined : { controller: groupDndController },
+                { controller: groupDndController },
                 null,
                 false,
                 (options.perRow ?? 1) > 1,
@@ -2418,7 +2472,7 @@ function SidebarThreadOrganizerSections({
               onOpen={onOpenStableWorktree}
             />
             {renderProjectGroupRows(placeProjectGroups, {
-              reorderScope: "projects",
+              reorderScope: "places",
               extraPages: sidebarListExtraPages.projectInboxes ?? 0,
               onExtraPagesChange: (extraPages) =>
                 onSidebarListExtraPagesChange("projectInboxes", extraPages),

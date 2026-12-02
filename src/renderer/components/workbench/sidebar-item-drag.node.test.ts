@@ -64,8 +64,8 @@ describe("sidebar library dnd", () => {
 });
 
 describe("sidebar project group dnd", () => {
-  const SOURCE_RECT = { top: 60, bottom: 90 };
-  const TARGET_RECT = { top: 0, bottom: 30 };
+  const SOURCE_RECT = { top: 60, bottom: 90, left: 0, right: 100 };
+  const TARGET_RECT = { top: 0, bottom: 30, left: 0, right: 100 };
 
   describe("project group insertion targeting", () => {
     test("places the insertion target before the hovered row above its midpoint", () => {
@@ -76,9 +76,13 @@ describe("sidebar project group dnd", () => {
         activeRect: SOURCE_RECT,
         overRect: TARGET_RECT,
         pointerY: 4,
+        pointerX: null,
       });
 
-      expect(target?.beforeGroupId).toBe("alpha");
+      expect(target).toEqual({
+        beforeGroupId: "alpha",
+        anchor: { groupId: "alpha", edge: "start" },
+      });
       expect(
         JSON.stringify(
           moveSidebarGroupBefore(
@@ -98,9 +102,13 @@ describe("sidebar project group dnd", () => {
         activeRect: SOURCE_RECT,
         overRect: TARGET_RECT,
         pointerY: 26,
+        pointerX: null,
       });
 
-      expect(target?.beforeGroupId).toBe("beta");
+      expect(target).toEqual({
+        beforeGroupId: "beta",
+        anchor: { groupId: "alpha", edge: "end" },
+      });
     });
 
     test("uses the translated active midpoint for keyboard sorting", () => {
@@ -108,12 +116,16 @@ describe("sidebar project group dnd", () => {
         groupIds: ["alpha", "beta", "gamma"],
         activeGroupId: "gamma",
         overGroupId: "alpha",
-        activeRect: { top: 2, bottom: 28 },
+        activeRect: { ...SOURCE_RECT, top: 2, bottom: 28 },
         overRect: TARGET_RECT,
         pointerY: null,
+        pointerX: null,
       });
 
-      expect(target?.beforeGroupId).toBe("beta");
+      expect(target).toEqual({
+        beforeGroupId: "beta",
+        anchor: { groupId: "alpha", edge: "end" },
+      });
     });
 
     test("suppresses an indicator and write when the resolved order is unchanged", () => {
@@ -122,11 +134,105 @@ describe("sidebar project group dnd", () => {
         activeGroupId: "gamma",
         overGroupId: "beta",
         activeRect: SOURCE_RECT,
-        overRect: { top: 30, bottom: 60 },
+        overRect: { ...TARGET_RECT, top: 30, bottom: 60 },
         pointerY: 58,
+        pointerX: null,
       });
 
       expect(target).toBe(null);
+    });
+
+    test.each([
+      { position: "left half", pointerX: 140, beforeGroupId: "beta", edge: "start" },
+      { position: "right half", pointerX: 200, beforeGroupId: "gamma", edge: "end" },
+      { position: "keyboard midpoint", pointerX: null, beforeGroupId: "gamma", edge: "end" },
+    ])("anchors inline drops on the hovered tile using the $position", (placement) => {
+      const target = resolveSidebarGroupDropTarget({
+        groupIds: ["alpha", "beta", "gamma", "delta"],
+        activeGroupId: "delta",
+        overGroupId: "beta",
+        activeRect: { top: 2, bottom: 12, left: 194, right: 214 },
+        overRect: { ...TARGET_RECT, left: 120, right: 220 },
+        pointerY: placement.pointerX === null ? null : 7,
+        pointerX: placement.pointerX,
+        axis: "inline",
+      });
+
+      expect(target).toEqual({
+        beforeGroupId: placement.beforeGroupId,
+        anchor: { groupId: "beta", edge: placement.edge },
+      });
+    });
+
+    describe("segment boundaries", () => {
+      const groupIds = ["pinned-a", "pinned-b", "alpha", "beta"];
+      const segmentOf = (groupId: string) => (groupId.startsWith("pinned-") ? "pinned" : "rest");
+
+      test("clamps a drop over a pinned Project to the start of the unpinned segment", () => {
+        const target = resolveSidebarGroupDropTarget({
+          groupIds,
+          activeGroupId: "beta",
+          overGroupId: "pinned-a",
+          activeRect: SOURCE_RECT,
+          overRect: TARGET_RECT,
+          pointerY: 4,
+          pointerX: null,
+          segmentOf,
+        });
+
+        expect(target).toEqual({
+          beforeGroupId: "alpha",
+          anchor: { groupId: "alpha", edge: "start" },
+        });
+      });
+
+      test("clamps a pinned Project to the end of the pinned segment", () => {
+        const target = resolveSidebarGroupDropTarget({
+          groupIds,
+          activeGroupId: "pinned-a",
+          overGroupId: "beta",
+          activeRect: SOURCE_RECT,
+          overRect: TARGET_RECT,
+          pointerY: 26,
+          pointerX: null,
+          segmentOf,
+        });
+
+        expect(target).toEqual({
+          beforeGroupId: "alpha",
+          anchor: { groupId: "pinned-b", edge: "end" },
+        });
+      });
+
+      test("suppresses a clamped drop at the active Project's current position", () => {
+        expect(
+          resolveSidebarGroupDropTarget({
+            groupIds,
+            activeGroupId: "alpha",
+            overGroupId: "pinned-a",
+            activeRect: SOURCE_RECT,
+            overRect: TARGET_RECT,
+            pointerY: 4,
+            pointerX: null,
+            segmentOf,
+          }),
+        ).toBeNull();
+      });
+
+      test("suppresses a drop when the active Project is alone in its contiguous segment", () => {
+        expect(
+          resolveSidebarGroupDropTarget({
+            groupIds: ["pinned-a", "alpha", "pinned-b"],
+            activeGroupId: "pinned-a",
+            overGroupId: "pinned-b",
+            activeRect: SOURCE_RECT,
+            overRect: TARGET_RECT,
+            pointerY: 26,
+            pointerX: null,
+            segmentOf,
+          }),
+        ).toBeNull();
+      });
     });
   });
 

@@ -19,6 +19,22 @@ const projectStatus = (page: Page, name: string) =>
     .locator(`[data-app-action-sidebar-project-label="${name}"]`)
     .locator("[data-app-action-sidebar-project-status]");
 
+/** Drags a Project tile by its name with real pointer steps, past the 6px activation distance. */
+async function dragProjectTile(page: Page, tile: Locator, target: { x: number; y: number }) {
+  const box = await tile.boundingBox();
+  if (!box) throw new Error("The dragged Project tile is not on screen");
+  const start = { x: box.x + 30, y: box.y + box.height / 2 };
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(start.x + 12, start.y, { steps: 4 });
+    await page.mouse.move(target.x, target.y, { steps: 12 });
+    await page.mouse.move(target.x + 1, target.y);
+  } finally {
+    await page.mouse.up();
+  }
+}
+
 async function expandSection(section: Locator) {
   const toggle = section.locator("[data-app-action-sidebar-section-toggle]");
   await expect(toggle).toBeVisible();
@@ -190,6 +206,23 @@ test("lists chats in Attention view and applies sidebar actions to their live la
         await expect(hidden).toHaveCount(0);
         await expect(inbox.getByLabel("3 in Inbox")).toBeVisible();
         await expect(review).toBeVisible();
+      });
+
+      await test.step("drag a Project tile into a new place", async () => {
+        const tiles = section(page, "Projects").locator("[data-app-action-sidebar-project-row]");
+        const order = () =>
+          tiles.evaluateAll((rows) =>
+            rows.map((row) => row.getAttribute("data-app-action-sidebar-project-label")),
+          );
+        const before = await order();
+        // Tiles sit side by side, so the first tile's left half places the last one before it.
+        const first = await tiles.first().boundingBox();
+        if (!first) throw new Error("The first Project tile is not on screen");
+        await dragProjectTile(page, tiles.last(), {
+          x: first.x + 20,
+          y: first.y + first.height / 2,
+        });
+        await expect.poll(order).toEqual([before.at(-1), ...before.slice(0, -1)]);
       });
 
       await test.step("accept the review, undo it, then accept it for good", async () => {

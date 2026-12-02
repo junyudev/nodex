@@ -5,7 +5,11 @@ import {
   type DragOverEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
-import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import {
+  rectSortingStrategy,
+  SortableContext,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 import { useCanonicalOrderHandoff } from "@/lib/use-canonical-order-handoff";
 
@@ -14,9 +18,13 @@ export const PINNED_PROJECT_CONTAINER_ID = "pinned";
 
 export interface SidebarGroupDndController {
   handleDragStart?: (event: DragStartEvent) => void;
-  handleDragOver?: (event: DragMoveEvent | DragOverEvent, pointerY: number | null) => void;
+  handleDragOver?: (
+    event: DragMoveEvent | DragOverEvent,
+    pointerY: number | null,
+    pointerX?: number | null,
+  ) => void;
   handleDragCancel?: (event?: DragCancelEvent | DragEndEvent) => void;
-  handleDragEnd: (event: DragEndEvent, pointerY: number | null) => void;
+  handleDragEnd: (event: DragEndEvent, pointerY: number | null, pointerX?: number | null) => void;
 }
 
 export interface SidebarGroupDndPayload {
@@ -48,11 +56,17 @@ const SidebarProjectDndContext = createContext<SidebarProjectDndContextValue>({
 
 interface SidebarDropRect {
   bottom: number;
+  left: number;
+  right: number;
   top: number;
 }
 
+export type SidebarGroupDropAxis = "block" | "inline";
+
 export interface SidebarGroupDropTarget {
   beforeGroupId: string | null;
+  /** The group the indicator sits against and which side of it, in reading order. */
+  anchor: { groupId: string; edge: "start" | "end" };
 }
 
 export function getSidebarGroupDndId(projectId: string): string {
@@ -68,11 +82,6 @@ export function parseSidebarGroupDndId(id: string): string | null {
 export function readSidebarGroupDndPayload(value: unknown): SidebarGroupDndPayload | null {
   if (!value || typeof value !== "object") return null;
   return Reflect.get(value, "kind") === "sidebar-group" ? (value as SidebarGroupDndPayload) : null;
-}
-
-function sameStringOrder(left: readonly string[], right: readonly string[]): boolean {
-  if (left.length !== right.length) return false;
-  return left.every((item, index) => item === right[index]);
 }
 
 export function moveSidebarGroupBefore(
@@ -101,6 +110,9 @@ export function resolveSidebarGroupDropTarget({
   activeRect,
   overRect,
   pointerY,
+  pointerX = null,
+  axis = "block",
+  segmentOf,
 }: {
   groupIds: readonly string[];
   activeGroupId: string | null;
@@ -108,23 +120,59 @@ export function resolveSidebarGroupDropTarget({
   activeRect: SidebarDropRect | null;
   overRect: SidebarDropRect | null;
   pointerY: number | null;
+  /** Read only across a row of tiles. */
+  pointerX?: number | null;
+  axis?: SidebarGroupDropAxis;
+  segmentOf?: (groupId: string) => string;
 }): SidebarGroupDropTarget | null {
   if (!activeGroupId || !overGroupId) return null;
   if (activeGroupId === overGroupId) return null;
   if (!activeRect || !overRect) return null;
 
-  const remainingGroupIds = groupIds.filter((groupId) => groupId !== activeGroupId);
+  const activeIndex = groupIds.indexOf(activeGroupId);
+  if (activeIndex < 0) return null;
+  const remainingGroupIds = groupIds.toSpliced(activeIndex, 1);
   const overIndex = remainingGroupIds.indexOf(overGroupId);
   if (overIndex < 0) return null;
 
-  const activeMidpoint = (activeRect.top + activeRect.bottom) / 2;
-  const overMidpoint = (overRect.top + overRect.bottom) / 2;
-  const placement = (pointerY ?? activeMidpoint) < overMidpoint ? "before" : "after";
-  const beforeGroupId = remainingGroupIds[overIndex + (placement === "after" ? 1 : 0)] ?? null;
-  const nextGroupIds = moveSidebarGroupBefore(groupIds, activeGroupId, beforeGroupId);
-  if (sameStringOrder(groupIds, nextGroupIds)) return null;
+  const inline = axis === "inline";
+  const start = inline ? "left" : "top";
+  const end = inline ? "right" : "bottom";
+  const pointer = inline ? pointerX : pointerY;
+  const activeMidpoint = (activeRect[start] + activeRect[end]) / 2;
+  const overMidpoint = (overRect[start] + overRect[end]) / 2;
+  const edge = (pointer ?? activeMidpoint) < overMidpoint ? "start" : "end";
+  const overSlot = overIndex + (edge === "end" ? 1 : 0);
 
-  return { beforeGroupId };
+  let firstSlot = 0;
+  let lastSlot = remainingGroupIds.length;
+  if (segmentOf) {
+    // With the active group removed, its original index is the slot it left in the run.
+    const activeSegment = segmentOf(activeGroupId);
+    firstSlot = activeIndex;
+    lastSlot = activeIndex;
+    while (firstSlot > 0 && segmentOf(remainingGroupIds[firstSlot - 1]) === activeSegment) {
+      firstSlot -= 1;
+    }
+    while (
+      lastSlot < remainingGroupIds.length &&
+      segmentOf(remainingGroupIds[lastSlot]) === activeSegment
+    ) {
+      lastSlot += 1;
+    }
+  }
+
+  const placementSlot = Math.min(lastSlot, Math.max(firstSlot, overSlot));
+  if (placementSlot === activeIndex) return null;
+
+  let anchor: SidebarGroupDropTarget["anchor"] = { groupId: overGroupId, edge };
+  if (overSlot < firstSlot) {
+    anchor = { groupId: remainingGroupIds[firstSlot], edge: "start" };
+  } else if (overSlot > lastSlot) {
+    anchor = { groupId: remainingGroupIds[lastSlot - 1], edge: "end" };
+  }
+
+  return { beforeGroupId: remainingGroupIds[placementSlot] ?? null, anchor };
 }
 
 export function SidebarProjectDndStateProvider({
@@ -167,12 +215,17 @@ function sameStringSet(left: readonly string[], right: readonly string[]): boole
 export function useSidebarGroupReorderController({
   groupIds,
   reorderGroups,
+  getAxis,
+  segmentOf,
 }: {
   groupIds: string[];
   reorderGroups: (nextGroupIds: string[]) => void | Promise<void>;
+  getAxis?: () => SidebarGroupDropAxis;
+  segmentOf?: (groupId: string) => string;
 }): {
   controller: SidebarGroupDndController;
   dropIndicatorIndex: number | null;
+  dropTarget: SidebarGroupDropTarget | null;
   groupIds: string[];
 } {
   const { reportError } = useContext(SidebarProjectDndContext);
@@ -187,7 +240,7 @@ export function useSidebarGroupReorderController({
   );
 
   const resolveDropTarget = useCallback(
-    (event: DragOverEvent | DragEndEvent, pointerY: number | null) =>
+    (event: DragOverEvent | DragEndEvent, pointerY: number | null, pointerX: number | null) =>
       resolveSidebarGroupDropTarget({
         groupIds: displayedGroupIds,
         activeGroupId: parseSidebarGroupDndId(String(event.active.id)),
@@ -195,21 +248,24 @@ export function useSidebarGroupReorderController({
         activeRect: event.active.rect.current.translated,
         overRect: event.over?.rect ?? null,
         pointerY,
+        pointerX,
+        axis: getAxis?.(),
+        segmentOf,
       }),
-    [displayedGroupIds],
+    [displayedGroupIds, getAxis, segmentOf],
   );
 
   const controller = useMemo<SidebarGroupDndController>(
     () => ({
-      handleDragOver(event, pointerY) {
-        setDropTarget(resolveDropTarget(event, pointerY));
+      handleDragOver(event, pointerY, pointerX = null) {
+        setDropTarget(resolveDropTarget(event, pointerY, pointerX));
       },
       handleDragCancel() {
         setDropTarget(null);
       },
-      handleDragEnd(event, pointerY) {
+      handleDragEnd(event, pointerY, pointerX = null) {
         const activeId = parseSidebarGroupDndId(String(event.active.id));
-        const target = resolveDropTarget(event, pointerY);
+        const target = resolveDropTarget(event, pointerY, pointerX);
         setDropTarget(null);
         if (!activeId || !target) {
           return;
@@ -236,6 +292,7 @@ export function useSidebarGroupReorderController({
   return {
     controller,
     dropIndicatorIndex,
+    dropTarget,
     groupIds: displayedGroupIds,
   };
 }
@@ -246,15 +303,17 @@ export function useSidebarProjectDndState(): SidebarProjectDndContextValue {
 
 export function SidebarProjectSortableContext({
   groupIds,
+  layout = "list",
   children,
 }: {
   groupIds: string[];
+  layout?: "list" | "grid";
   children: ReactNode;
 }) {
   return (
     <SortableContext
       items={groupIds.map(getSidebarGroupDndId)}
-      strategy={verticalListSortingStrategy}
+      strategy={layout === "grid" ? rectSortingStrategy : verticalListSortingStrategy}
     >
       {children}
     </SortableContext>
