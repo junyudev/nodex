@@ -66,7 +66,7 @@ export const codexAgent = {
   },
   capabilities: {
     automation: { modelSource: "appServer" },
-    insightsLedger: "codex",
+    usageLedger: "codex",
     utilityModels: {
       beforeCatalog: "gpt-6-luna",
       writing: [codexUtilityFamily("luna")],

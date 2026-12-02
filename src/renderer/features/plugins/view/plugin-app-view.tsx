@@ -1,4 +1,5 @@
-import { useIntl } from "@/lib/i18n";
+import { localizePluginApp } from "@/lib/mod-localization";
+import { getIntl, useIntl } from "@/lib/i18n";
 import { ActivitySpinnerIcon } from "@/components/shared/icons";
 import { ChevronRightMdIcon } from "@/components/shared/icons/customize-action-icons";
 import { PageEmptyState } from "@/components/ui/section-header";
@@ -19,6 +20,9 @@ import { pluginAppAdapter } from "@/lib/plugin-app-adapter";
 import { resourceLocationProjectId } from "../../../../shared/resource-locations";
 import { useResourceLocation } from "@/lib/resource-location-queries";
 import { rendererSpaceId } from "@/lib/renderer-space";
+import { modNameFromId } from "../../../../shared/mods/registry";
+import { MOD_VIEW_METHODS } from "../../../../shared/mods/nodex-tools";
+import { useAgentHistoryAccessQuestion } from "@/features/usage-history/agent-history-access";
 import type { PluginAppBinding } from "../../../../shared/agent-plugins/app-binding";
 
 type AppProps = {
@@ -34,10 +38,11 @@ type AppProps = {
 export function PluginAppBreadcrumb({ binding }: Pick<AppProps, "binding">) {
   const intl = useIntl();
   const { presentation } = binding;
+  const localized = localizePluginApp(presentation, intl.locale);
   const name =
-    presentation?.pluginName ??
+    localized.pluginName ??
     intl.formatMessage({ id: "plugins.pluginAppView.plugin", defaultMessage: "Mod" });
-  const title = presentation?.entryTitle;
+  const title = localized.entryTitle;
   return (
     <AppShellHeaderContentRegistrar
       content={
@@ -139,6 +144,8 @@ function PluginAppAttempt({
     binding.kind === "thread" ? binding.sessionId : undefined,
   );
   const [status, setStatus] = useState<"loading" | "ready" | "unavailable" | "failed">("loading");
+  const accessQuestion = useAgentHistoryAccessQuestion();
+  const askAccess = accessQuestion.ask;
 
   useEffect(() => {
     const container = host.current;
@@ -188,6 +195,7 @@ function PluginAppAttempt({
               }
             : undefined,
           pluginApp: {
+            modId: modNameFromId(binding.pluginId) ? binding.pluginId : undefined,
             fullscreen: binding.kind === "global",
             originKey: JSON.stringify([
               "plugin",
@@ -197,7 +205,16 @@ function PluginAppAttempt({
               pluginAppBindingKey(binding),
             ]),
             fileResource: binding.kind === "file",
-            request: (method, params) => pluginAppAdapter.request(launch.viewId, method, params),
+            request: async (method, params) => {
+              const result = await pluginAppAdapter.request(launch.viewId, method, params);
+              if (method !== MOD_VIEW_METHODS.setAccess) return result;
+              // Main said this Mod may ask; Nodex asks the person and makes the change itself.
+              const granted = (params as { readonly granted: boolean }).granted;
+              const name = localizePluginApp(binding.presentation, getIntl().locale).pluginName;
+              const access = await askAccess(granted, name ?? null);
+              if (retired) throw new McpAppRpcError("The app is unavailable.", -32000);
+              return { access };
+            },
           },
         });
         container.append(runtime.element);
@@ -233,11 +250,12 @@ function PluginAppAttempt({
       retired = true;
       release();
     };
-  }, [binding, conversation, unavailable, openNodexReference]);
+  }, [binding, conversation, unavailable, openNodexReference, askAccess]);
 
   return (
     <div className="relative h-full min-h-0 min-w-0 flex-1">
       <div ref={host} className="h-full min-h-0" />
+      {accessQuestion.dialog}
       {status !== "ready" || unavailable ? (
         <div className="absolute inset-0 grid place-items-center bg-surface">
           {status === "loading" && !unavailable ? (

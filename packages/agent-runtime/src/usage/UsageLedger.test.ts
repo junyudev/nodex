@@ -10,7 +10,7 @@ import * as Scope from "effect/Scope";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import type { InsightsUsageSource } from "../../../../src/shared/insights.ts";
+import type { UsageSource } from "../../../../src/shared/usage-history.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { parseRateTable } from "./UsagePricing.ts";
 import {
@@ -69,7 +69,7 @@ const lines = (...values: readonly string[]) => `${values.join("\n")}\n`;
 const withLedger = <A, E>(
   use: (input: {
     readonly home: string;
-    readonly sources: readonly InsightsUsageSource[];
+    readonly sources: readonly UsageSource[];
     readonly ledger: Effect.Success<ReturnType<typeof make>>;
     readonly read: () => Effect.Effect<
       Awaited<Effect.Success<ReturnType<Effect.Success<ReturnType<typeof make>>["read"]>>>,
@@ -84,7 +84,7 @@ const withLedger = <A, E>(
     const scope = yield* Scope.make();
     const ledger = yield* make({ stateDir: home, scope, background: false, rates });
     yield* ledger.setAccess(true);
-    const sources: readonly InsightsUsageSource[] = [
+    const sources: readonly UsageSource[] = [
       { provider: "claude", home: NodePath.join(home, "claude"), origin: "external" },
       { provider: "codex", home: NodePath.join(home, "codex"), origin: "external" },
     ];
@@ -318,7 +318,7 @@ describe("usage ledger", () => {
             lines(...codexLines("mine", "2026-10-31T10:00:00.000Z", 5)),
           );
         });
-        const sources: readonly InsightsUsageSource[] = [
+        const sources: readonly UsageSource[] = [
           { provider: "claude", home: NodePath.join(home, "claude"), origin: "external" },
           { provider: "codex", home: NodePath.join(home, "nodex-codex"), origin: "nodex" },
         ];
@@ -430,12 +430,14 @@ describe("withdrawing access", () => {
         // Asking again starts over, and the next read starts the pass in the background.
         yield* ledger.setAccess(false);
         yield* ledger.setAccess(true);
+        assert.equal(yield* ledger.readAccess, "granted");
         let scan = (yield* read()).scan;
         while (scan.state === "scanning" && scan.filesDone === 0) scan = (yield* read()).scan;
         assert.equal(scan.state, "scanning");
         assert.isBelow(scan.filesDone, scan.filesTotal);
 
         yield* ledger.setAccess(false);
+        assert.equal(yield* ledger.readAccess, "unset");
         assert.equal(yield* ledgerRows, 0);
         // oxlint-disable-next-line nodex/no-real-time-wait-in-tests -- proves no pass goes on writing; a stopped one has no event to await
         yield* Effect.sleep("300 millis");
