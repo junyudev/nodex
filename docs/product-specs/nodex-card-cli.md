@@ -2,9 +2,10 @@
 
 ## Intent
 
-`npx nodex-card` gives anyone who uses coding agents the [Insights share cards](insights-behavior.md#sharing)
-without installing Nodex: one command reads their local agent history and opens their Skyline and
-Receipt, ready to copy, save or post. The cards carry `nodex.jyu.app` and its QR code back to Nodex.
+`npx nodex-card` gives anyone who uses coding agents [Insights](insights-behavior.md) without
+installing Nodex. One command reads their local agent history and opens the same page Nodex shows:
+their Skyline and Receipt, ready to copy, save or post, and the overview below them. The cards carry
+`nodex.jyu.app` and its QR code back to Nodex.
 
 ## Reading history
 
@@ -13,16 +14,20 @@ detects every agent ccusage supports (Claude Code, Codex, OpenCode, Gemini CLI, 
 Qwen, DeepSeek Harness and the rest). It always runs it offline, which also keeps ccusage from
 reporting its own use, and the CLI itself makes no network requests.
 
-- **Span.** The current calendar year through today by default, in the device's time zone. `--year`
-  picks another year (a past year runs to December 31); `--since` and `--until` pick any range, both
-  days included.
+- **Span.** The page opens on the current calendar year through today by default, in the device's
+  time zone.
+  - `--year` picks another year; a past year runs to December 31.
+  - `--since` and `--until` pick any range, both days included.
+  - The CLI reads all history, so the page's rolling periods (`7 days` … `All time`) work too.
 - **Tokens processed** is input, cache reads, cache writes and output, each counted once, the same
   definition Insights uses.
 - **Cost** is ccusage's estimate from tokens at API list price and is always labelled so. `--no-cost`
   leaves it out entirely.
-- **Conversations** are the sessions ccusage reports for the span.
+- **Conversations** are sessions counted on the local day of their last activity. A session without
+  a date is not counted, so coverage depends on the agent.
 - History cannot say how many messages a person sent, how many agents ran at once, tasks, Pages or
-  the hour of day, so those numbers are not shown; a rule that needs them simply never applies.
+  the hour of day. Those numbers and the parts of the page built on them are left out, and a rule
+  that needs them never applies.
 
 ## The terminal
 
@@ -41,13 +46,22 @@ With no history in the span it says so and opens nothing.
 
 ## The preview
 
-The preview is one local page served on `127.0.0.1` until the person stops the command. It loads
-nothing from anywhere: fonts, script and copy are inside it. It shows both cards side by side with
-the same hover actions as Insights: `Copy image`, `Save PNG` and `Post on X`, which copies the image
-and opens a compose window whose text carries the numbers, and the cost when the card shows it.
-Below the cards are `Name on card` and `Show cost`. The page also switches between dark and light
-cards, following the system at first, and between English and 中文, starting from the terminal's
-language (`LC_ALL`, `LC_MESSAGES`, then `LANG`; a `C` or `POSIX` value defers to the system).
+The preview is the Insights page, served as one local document on `127.0.0.1` until the person
+stops the command.
+
+- **Offline.** It loads nothing from anywhere: fonts, script, copy and history are inside it, and
+  its content security policy allows no connections.
+- **Periods.** It opens on the span as the first period choice and offers the rolling periods
+  beside it, even when the span has no activity.
+- **Cards.** Both cards sit side by side with the same hover actions as in Nodex:
+  - `Copy image`;
+  - `Save PNG`, which downloads it;
+  - `Post on X`, which copies the image and opens a compose window whose text carries the numbers,
+    and the cost when the card shows it.
+- **Card controls.** Below the cards are `Name on card` (starting from `--name`), `Show cost`
+  (off with `--no-cost`) and the dark or light card style, which the page wears too.
+- **Language.** A switch offers English and 中文. The page starts from the terminal's language
+  (`LC_ALL`, `LC_MESSAGES`, then `LANG`; a `C` or `POSIX` value defers to the system).
 
 ## The cards
 

@@ -21,6 +21,7 @@ const SOURCE_CATALOGS = [
     source: "packages/insights-cards/src",
     catalog: "packages/insights-cards/src/catalogs/zh-CN.json",
   },
+  { source: "packages/insights/src", catalog: "packages/insights/src/catalogs/zh-CN.json" },
 ] as const;
 
 export interface SourceMessage {

@@ -67,10 +67,12 @@ refreshes at its next safe point.
 
 ### What a Mod can add to Nodex
 
-A Mod's runtime is its own MCP server, run by the Nodex broker with revocable leases. It adds:
+A Mod's runtime is its own MCP server, run by the Nodex broker with revocable leases, or none at
+all when its views are pages in its package. It adds:
 
 - **Views**: MCP Apps that open in the rail, beside a chat, beside a Page (which they receive
-  as context), or as a viewer for file extensions.
+  as context), or as a viewer for file extensions. Nodex draws them in its own sandbox, offline
+  and without third-party code; each Mod keeps its own storage across restarts.
 - **Commands**: command palette entries that call a tool on the Mod's server with the context
   they declare (the current Page, chat or Project), only when the person runs them. These tools
   are for Nodex only and are hidden from Agents.
@@ -82,9 +84,14 @@ new kind of contribution and still work there. `version` changes only when a kno
 its meaning; a Nodex that does not know the version uses none of the file and says it needs to be
 updated.
 
-Page slash actions, a generic Page embed block, sidebar sections, event subscriptions and a
-scoped Nodex content API are later contributions. A Mod never adds a persisted Block type:
-Pages stay readable when a Mod is removed.
+A Mod reads Nodex through **Nodex tools** it declares, approved when the person reviews it. A
+tool qualifies once it can run on the person's authority rather than an Agent turn; the first is
+`get_usage_history` ([ADR 0099](0099-insights-is-a-mod.md)). Page slash actions, a generic Page
+embed block, sidebar sections, event subscriptions and more Nodex tools are later
+contributions. A Mod never adds a persisted Block type: Pages stay readable when a Mod is removed.
+
+Nodex ships some Mods itself. A bundled Mod is read in place from the app, is on by default and
+updates with Nodex. The person can turn it off or remove it, and add a removed one back.
 
 ### Writing Mods
 

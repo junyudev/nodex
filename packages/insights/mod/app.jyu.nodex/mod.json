@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "displayName": "Insights",
+  "icon": "./icon.svg",
+  "glyph": "./glyph.svg",
+  "views": [
+    {
+      "id": "insights",
+      "title": "Insights",
+      "resource": "./views/insights.html",
+      "in": ["rail"]
+    }
+  ],
+  "nodex": ["get_usage_history"],
+  "localizations": {
+    "zh-CN": {
+      "displayName": "统计",
+      "description": "查看智能体做了什么、带来了什么，并分享成卡片。",
+      "views": { "insights": "统计" }
+    }
+  }
+}

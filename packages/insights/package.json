@@ -1,0 +1,29 @@
+{
+  "name": "@nodex/insights",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Insights: what your agents did and what came of it, drawn the same in Nodex and nodex-card",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    "./mod": "./dist/mod",
+    "./page.html": "./dist/insights.html",
+    "./page": "./src/hosts/page.ts",
+    "./data": "./src/data.ts"
+  },
+  "scripts": {
+    "build": "tsx scripts/build.ts",
+    "typecheck": "tsc-rs --project tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@formatjs/intl": "6.1.5",
+    "@nodex/insights-cards": "workspace:*",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0"
+  }
+}

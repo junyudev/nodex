@@ -5156,7 +5156,7 @@ describe("local-conversation-store", () => {
       dispatchTestThreadStreamStateChanged(undefined, {
         hostId: "local",
         conversationId: "thread-resume-follower",
-        version: 13,
+        version: 14,
         sourceClientId: "renderer-existing-owner",
         change: { type: "snapshot", revision: 13, conversationState: acceptedBaseline },
       });
