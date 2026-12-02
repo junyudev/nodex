@@ -75,6 +75,68 @@ test("a mistake, or a part from a newer Nodex, costs only itself", () => {
   expect(isModHostOnlyTool(manifest, "notes", "outline")).toBe(false);
 });
 
+test("each Nodex tool, view source and translated string is read on its own", () => {
+  const { manifest, issues } = read({
+    version: 1,
+    glyph: "./glyph.png",
+    nodex: ["get_usage_history", "future_tool", "get_usage_history"],
+    views: [
+      { id: "help", title: "Help", resource: "./help.html", in: ["rail"] },
+      { id: "torn", title: "Torn", resource: "./torn.html", server: "notes", in: ["rail"] },
+    ],
+    localizations: {
+      "zh-CN": {
+        displayName: "笔记",
+        description: 7,
+        tone: "calm",
+        views: { help: "帮助", torn: "残缺", missing: "不存在" },
+        commands: ["not a map"],
+      },
+      "not a tag": { displayName: "Notes" },
+      fr: "Notes",
+    },
+  });
+
+  expect(manifest).toEqual({
+    version: 1,
+    nodex: ["get_usage_history"],
+    views: [{ id: "help", title: "Help", resource: "./help.html", in: ["rail"] }],
+    commands: [],
+    themes: [],
+    localizations: { "zh-CN": { displayName: "笔记", views: { help: "帮助", torn: "残缺" } } },
+  });
+  // A title for a view Nodex left out is not a second mistake.
+  expect(issues.map(({ kind, field }) => `${kind} ${field}`).toSorted()).toEqual([
+    "skipped glyph",
+    "skipped localizations.fr",
+    "skipped localizations.not a tag",
+    "skipped localizations.zh-CN.commands",
+    "skipped localizations.zh-CN.description",
+    "skipped localizations.zh-CN.views.missing",
+    "skipped nodex.2",
+    "skipped views.1.resource",
+    "unknown localizations.zh-CN.tone",
+    "unknown nodex.1",
+  ]);
+});
+
+test("a view names exactly one source", () => {
+  const base = { id: "usage", title: "Usage", in: ["rail"] };
+  const resource = "./views/usage.html";
+  const cases = [
+    [base, "resource", "Declare a resource"],
+    [{ ...base, resource, server: "usage", tool: "open" }, "resource", "either"],
+    [{ ...base, server: "usage" }, "tool", "launch tool"],
+    [{ ...base, tool: "open" }, "server", "MCP server"],
+    [{ ...base, resource: "./../outside.html" }, "resource", "inside"],
+  ] as const;
+  for (const [item, field, message] of cases)
+    expect(read({ version: 1, views: [item] })).toMatchObject({
+      manifest: { views: [] },
+      issues: [{ field: `views.0.${field}`, message: expect.stringContaining(message) }],
+    });
+});
+
 test("a newer manifest version adds nothing and asks for a newer Nodex", () => {
   const views = [view("outline", ["rail"])];
   expect(parseModManifest({ version: 2, views })).toMatchObject({

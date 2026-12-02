@@ -1,5 +1,6 @@
 import { presentAccentPresetLabel } from "./accent-color-presentation";
 import { settingsMessages } from "./workbench-settings-search-catalog";
+import { localizeModContribution, resolveModLocalization } from "@/lib/mod-localization";
 import { useIntl } from "@/lib/i18n";
 import { useState } from "react";
 import { HexColorPicker } from "react-colorful";
@@ -125,7 +126,13 @@ export function AccentColorSettingControl({ variant }: { variant?: ResolvedTheme
       : accent.kind === "custom"
         ? "custom"
         : accent.name;
-  const themeLabel = (theme: (typeof themes)[number]) => `${theme.title} · ${theme.pluginName}`;
+  const themeLabel = (theme: (typeof themes)[number]) => {
+    const name =
+      resolveModLocalization(theme.localizations, intl.locale, (entry) => entry.displayName) ??
+      theme.pluginName;
+    const title = localizeModContribution(theme.localizations, intl.locale, "themes", theme);
+    return `${title} · ${name}`;
+  };
   const label = chosenTheme
     ? themeLabel(chosenTheme)
     : accent.kind === "custom"

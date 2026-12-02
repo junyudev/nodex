@@ -4,14 +4,18 @@ import type { PluginAppBinding, PluginAppPresentation } from "./app-binding";
 
 export type PluginAppEntrypoint = {
   readonly id: string;
-  readonly serverKey: string;
-  readonly toolName: string;
+  readonly modViewIndex?: number;
+  readonly modViewId?: string;
   readonly title: string;
   readonly resourceUri: string;
 } & (
-  | { readonly kind: "global" | "thread" | "page" }
-  | { readonly kind: "file"; readonly extensions: readonly string[] }
-);
+  | { readonly serverKey: string; readonly toolName: string }
+  | { readonly serverKey: null; readonly toolName: null; readonly resourcePath: string }
+) &
+  (
+    | { readonly kind: "global" | "thread" | "page" }
+    | { readonly kind: "file"; readonly extensions: readonly string[] }
+  );
 
 export interface PluginAppCatalogEntry extends PluginAppPresentation {
   readonly pluginId: string;
@@ -75,8 +79,8 @@ export function derivePluginAppEntrypoints(
   });
 }
 
-export const modViewEntryId = (server: string, viewId: string, kind: PluginAppBinding["kind"]) =>
-  JSON.stringify([server, "mod", viewId, kind]);
+export const modViewEntryId = (view: ModView, kind: PluginAppBinding["kind"]) =>
+  JSON.stringify(["resource" in view ? null : view.server, "mod", view.id, kind]);
 
 export function modViewPlacements(view: ModView) {
   const extensions = [
@@ -94,31 +98,64 @@ export function modViewPlacements(view: ModView) {
   ];
 }
 
-/** Mod view ids are durable across a launch tool rename. */
+/** Mod view ids are durable across a launch tool or resource path rename. */
 export function deriveModAppEntrypoints(
-  serverKey: string,
+  serverKey: string | null,
   tools: readonly Tool[],
   views: readonly ModView[],
   diagnose: (message: string) => void,
 ): PluginAppEntrypoint[] {
-  return views
-    .filter((view) => view.server === serverKey)
-    .flatMap((view) => {
-      const tool = tools.find(({ name }) => name === view.tool);
-      const resourceUri = tool && pluginAppResourceUri(tool);
-      if (!resourceUri) {
-        diagnose(`View "${view.id}" requires an MCP App resource on ${serverKey}/${view.tool}.`);
-        return [];
-      }
-      return modViewPlacements(view).map((placement) => ({
+  return views.flatMap((view, modViewIndex): PluginAppEntrypoint[] => {
+    const placements = modViewPlacements(view);
+    const base = { title: view.title, modViewIndex, modViewId: view.id };
+    if ("resource" in view) {
+      if (serverKey !== null) return [];
+      const resourcePath = view.resource;
+      return placements.map((placement) => ({
         ...placement,
-        id: modViewEntryId(serverKey, view.id, placement.kind),
-        serverKey,
-        toolName: view.tool,
-        title: view.title,
-        resourceUri,
+        ...base,
+        id: modViewEntryId(view, placement.kind),
+        serverKey: null,
+        toolName: null,
+        resourcePath,
+        resourceUri: `ui://mod/${view.id}`,
       }));
-    });
+    }
+    if (serverKey === null || view.server !== serverKey) return [];
+    const toolName = view.tool;
+    const tool = tools.find(({ name }) => name === toolName);
+    const resourceUri = tool && pluginAppResourceUri(tool);
+    if (!resourceUri) {
+      diagnose(`View "${view.id}" requires an MCP App resource on ${serverKey}/${toolName}.`);
+      return [];
+    }
+    return placements.map((placement) => ({
+      ...placement,
+      ...base,
+      id: modViewEntryId(view, placement.kind),
+      serverKey,
+      toolName,
+      resourceUri,
+    }));
+  });
+}
+
+const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+export function sortPluginAppEntries(
+  catalog: readonly PluginAppCatalogEntry[],
+  kind?: PluginAppEntrypoint["kind"],
+) {
+  return [...catalog].sort(
+    (a, b) =>
+      a.pluginName.localeCompare(b.pluginName) ||
+      compare(a.pluginId, b.pluginId) ||
+      (a.entry.modViewIndex ?? Number.MAX_SAFE_INTEGER) -
+        (b.entry.modViewIndex ?? Number.MAX_SAFE_INTEGER) ||
+      (kind !== "file" ? a.entry.title.localeCompare(b.entry.title) : 0) ||
+      compare(a.entry.serverKey ?? "", b.entry.serverKey ?? "") ||
+      compare(a.entry.toolName ?? "", b.entry.toolName ?? ""),
+  );
 }
 
 /** Each navigation entry stays selectable. File actions choose one matching viewer per plugin. */
@@ -126,27 +163,17 @@ export function selectPluginAppEntries(
   catalog: readonly PluginAppCatalogEntry[],
   target: { kind: "global" | "thread" | "page" } | { kind: "file"; name: string },
 ) {
-  const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-  const sorted = [...catalog].sort(
-    (a, b) =>
-      compare(a.entry.serverKey, b.entry.serverKey) || compare(a.entry.toolName, b.entry.toolName),
-  );
-  const matching = sorted.filter(({ entry }) =>
+  const matching = catalog.filter(({ entry }) =>
     target.kind === "file" ? pluginAppMatchesFile(entry, target.name) : entry.kind === target.kind,
   );
-  const selected =
-    target.kind === "file"
-      ? matching.filter(
-          (item, index) =>
-            matching.findIndex(({ pluginId }) => pluginId === item.pluginId) === index,
-        )
-      : matching;
-  return selected.sort(
-    (a, b) =>
-      a.pluginName.localeCompare(b.pluginName) ||
-      a.pluginId.localeCompare(b.pluginId) ||
-      a.entry.title.localeCompare(b.entry.title),
-  );
+  const sorted = sortPluginAppEntries(matching, target.kind);
+  if (target.kind !== "file") return sorted;
+  const seen = new Set<string>();
+  return sorted.filter(({ pluginId }) => {
+    if (seen.has(pluginId)) return false;
+    seen.add(pluginId);
+    return true;
+  });
 }
 
 export function pluginAppMatchesFile(entry: PluginAppEntrypoint, name: string) {

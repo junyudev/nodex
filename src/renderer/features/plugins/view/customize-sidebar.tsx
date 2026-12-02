@@ -1,3 +1,4 @@
+import { pluginDisplayName } from "../model/plugin-labels";
 import { defineMessage, useIntl } from "@/lib/i18n";
 import { lazy, Suspense, useId, useRef, useState, type ReactNode } from "react";
 import { InstructionsIcon, PluginsIcon, SettingsSearchIcon } from "@/components/shared/icons";
@@ -95,7 +96,8 @@ function InstalledPluginRow({
   readonly context: CustomizeNavigation;
   readonly onOpen: () => void;
 }) {
-  const label = row.summary.interface?.displayName ?? row.summary.name;
+  const { locale } = useIntl();
+  const label = pluginDisplayName(row, locale);
   return (
     <div
       role="listitem"

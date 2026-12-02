@@ -103,3 +103,24 @@ test("uses the Mod declaration to place its MCP App and diagnoses a tool without
   ]);
   expect(diagnostics).toEqual(['View "missing-ui" requires an MCP App resource on notes/no-ui.']);
 });
+
+test("orders a Mod's static and server views by its manifest after discovery", () => {
+  const { views } = modManifestFixture({
+    version: 1,
+    views: [
+      { id: "one", title: "Zebra", resource: "./views/zebra.html", in: ["rail"] },
+      { id: "two", title: "Second", server: "notes", tool: "open", in: ["rail"] },
+      { id: "three", title: "Aardvark", resource: "./views/aardvark.html", in: ["rail"] },
+    ],
+  });
+  const entries = [
+    ...deriveModAppEntrypoints("notes", [tool("open", [])], views, () => {}),
+    ...deriveModAppEntrypoints(null, [], views, () => {}),
+  ].map((entry) => ({ pluginId: "notes", pluginName: "Notes", entryTitle: entry.title, entry }));
+  const selected = selectPluginAppEntries(entries.reverse(), { kind: "global" });
+  expect(selected.map(({ entry }) => entry.id)).toEqual([
+    '[null,"mod","one","global"]',
+    '["notes","mod","two","global"]',
+    '[null,"mod","three","global"]',
+  ]);
+});
