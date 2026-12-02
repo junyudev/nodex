@@ -215,7 +215,7 @@ mod tests {
             &workspace.module,
             ProjectWorkspaceRead::TaskWindow {
                 project_id: Some("project:default".into()),
-                whole_library: false,
+                library_scope: None,
                 include_archived: Some(false),
                 placement_scope: Default::default(),
                 lifecycle: Default::default(),
@@ -567,7 +567,7 @@ mod tests {
                     contract_version: nodex_core_contracts::PROJECT_WORKSPACE_CONTRACT_VERSION,
                     read: ProjectWorkspaceRead::TaskWindow {
                         project_id: Some("project:default".into()),
-                        whole_library: false,
+                        library_scope: None,
                         include_archived: Some(false),
                         placement_scope: Default::default(),
                         lifecycle: Default::default(),

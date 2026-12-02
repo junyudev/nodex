@@ -1174,7 +1174,7 @@ mod tests {
             &workspace.module,
             ProjectWorkspaceRead::TaskWindow {
                 project_id: binding.project_id.clone(),
-                whole_library: false,
+                library_scope: None,
                 include_archived: Some(false),
                 placement_scope: Default::default(),
                 lifecycle: Default::default(),

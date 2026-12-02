@@ -1,10 +1,11 @@
 import { NEW_CHAT_TITLE } from "../../shared/session-title";
+import type { HomeScope } from "../../shared/home-scope";
 import { getIntl } from "@/lib/i18n";
 import type { ChatSearchReveal } from "./chat-search-reveal";
 import { runWithCleanup } from "./run-with-cleanup";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { dispatchWorkbenchCodexNavigation } from "../features/local-conversation/use-workbench-codex-navigation";
-import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   Project,
   ProjectSession,
@@ -46,6 +47,7 @@ import {
   projectSessionSummariesQueryOptions,
 } from "./query-options";
 import { queryKeys } from "./query-keys";
+import { librarySessionSummaryLaneInput } from "./session-summary-lanes";
 import {
   presentWorkbenchSession,
   projectSessionSummaryToDomain,
@@ -472,14 +474,14 @@ const IDLE_LIBRARY_SESSION_COLLECTION: WorkbenchSessionCollection = {
  * A hidden lane does not fetch.
  */
 export function useWorkbenchLibrarySessionLane({
-  projectId,
+  scope,
   order,
   lifecycle,
   enabled,
   resolveScene,
   query: queryText,
 }: {
-  projectId: string | null;
+  scope: HomeScope;
   order: NonNullable<ProjectSessionSummaryWindowInput["order"]>;
   lifecycle: NonNullable<ProjectSessionSummaryWindowInput["lifecycle"]>;
   enabled: boolean;
@@ -489,16 +491,21 @@ export function useWorkbenchLibrarySessionLane({
   const queryClient = useQueryClient();
   const search = normalizeProjectSessionSummaryQuery(queryText);
   const options = useMemo(
-    () => librarySessionSummariesQueryOptions(projectId, order, lifecycle, search),
-    [projectId, order, lifecycle, search],
+    () => librarySessionSummariesQueryOptions(scope, order, lifecycle, search),
+    [scope, order, lifecycle, search],
   );
-  // A searchable lane keeps its last rows while the next search or scope reads.
+  const { queryKey } = options;
+  const scopeKey = JSON.stringify(queryKey[4]);
+  // A searchable lane keeps its last rows while the next search in this scope reads.
   const query = useQuery({
     ...options,
     enabled,
-    placeholderData: queryText === undefined ? undefined : keepPreviousData,
+    placeholderData:
+      queryText === undefined
+        ? undefined
+        : (previous, previousQuery) =>
+            JSON.stringify(previousQuery?.queryKey[4]) === scopeKey ? previous : undefined,
   });
-  const { queryKey } = options;
   const laneKey = JSON.stringify(queryKey);
   const loadingRef = useRef(new Set<string>());
   const [continuations, setContinuations] = useState<ReadonlyMap<string, "loading" | number>>(
@@ -541,14 +548,10 @@ export function useWorkbenchLibrarySessionLane({
     await runWithCleanup(
       async () => {
         await loadNextProjectSessionSummaryWindow(queryClient, queryKey, (after, first) =>
-          listWorkbenchSessions(projectId, {
+          listWorkbenchSessions(null, {
+            ...librarySessionSummaryLaneInput(scope, order, lifecycle, search),
             after,
             first,
-            wholeLibrary: projectId === null,
-            placementScope: "all",
-            order,
-            lifecycle,
-            ...(search === undefined ? {} : { query: search }),
           }),
         );
         setContinuation();
@@ -560,17 +563,7 @@ export function useWorkbenchLibrarySessionLane({
         },
       },
     );
-  }, [
-    enabled,
-    laneKey,
-    lifecycle,
-    order,
-    projectId,
-    queryClient,
-    queryKey,
-    search,
-    setContinuation,
-  ]);
+  }, [enabled, laneKey, lifecycle, order, scope, queryClient, queryKey, search, setContinuation]);
   const retry = useCallback(async (): Promise<void> => {
     if (!loadingRef.current.has(laneKey)) setContinuation();
     await queryClient.refetchQueries({ queryKey, exact: true });

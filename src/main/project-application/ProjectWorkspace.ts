@@ -17,6 +17,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
 import type { CodexExecutionProfile } from "../../shared/codex-execution-profile";
+import { canonicalHomeScope, type HomeScope } from "../../shared/home-scope";
 import { ProjectSessionClaimDraftCommandSchema } from "../../shared/schemas/project-session-commands";
 import {
   PageChatActivitySummaryInputSchema,
@@ -618,9 +619,9 @@ export const make: Effect.Effect<ProjectWorkspaceService, never, CoreModules | S
                   request.kind === "task_window" || request.kind === "task_windows"
                     ? request.project_id
                     : undefined,
-                wholeLibrary:
+                libraryScope:
                   request.kind === "task_window" || request.kind === "task_windows"
-                    ? request.whole_library
+                    ? request.library_scope?.kind
                     : undefined,
                 hasCursor:
                   request.kind === "task_window"
@@ -858,18 +859,27 @@ export const make: Effect.Effect<ProjectWorkspaceService, never, CoreModules | S
       ...(input?.query ? { query: input.query } : {}),
       window: { after: input?.after ?? null, first: input?.first },
     });
-    /** One read spans a single scope, so its lanes agree on whether it is the whole Library. */
-    const wholeLibrary = (
+    /** One read spans a single scope, regardless of the selection order in each lane. */
+    const taskLibraryScope = (
       projectId: string | null,
-      lanes: readonly (ProjectSessionSummaryWindowInput | undefined)[],
-    ): ProjectWorkspaceEffect<boolean> =>
+      lanes: readonly ProjectSessionSummaryWindowInput[],
+    ): ProjectWorkspaceEffect<
+      Extract<ProjectWorkspaceRead, { kind: "task_window" }>["library_scope"]
+    > =>
       evaluate("session.window.scope", () => {
-        const whole = lanes[0]?.wholeLibrary === true;
-        if (lanes.some((lane) => (lane?.wholeLibrary === true) !== whole))
+        const scope = (input?: HomeScope) => (input && canonicalHomeScope(input)) ?? null;
+        const first = scope(lanes[0]?.libraryScope);
+        const fingerprint = JSON.stringify(first);
+        if (lanes.some((lane) => JSON.stringify(scope(lane.libraryScope)) !== fingerprint))
           throw new Error("Session lanes of one read share its scope");
-        if (whole && projectId !== null)
-          throw new Error("A whole-Library session read names no Project");
-        return whole;
+        if (first && projectId !== null)
+          throw new Error("A Library session read cannot also name a single Project");
+        if (first?.kind !== "chosen") return first;
+        return {
+          kind: "chosen",
+          project_ids: [...first.projectIds],
+          projectless: first.projectless,
+        };
       });
     const summaryWindowFromCore = (
       tasks: Extract<ProjectWorkspaceReadSnapshot["value"], { kind: "task_window" }>["tasks"],
@@ -895,7 +905,7 @@ export const make: Effect.Effect<ProjectWorkspaceService, never, CoreModules | S
         {
           kind: "task_window",
           project_id: projectId,
-          whole_library: yield* wholeLibrary(projectId, [parsed]),
+          library_scope: yield* taskLibraryScope(projectId, [parsed]),
           ...taskLane(parsed),
         },
         revision,
@@ -919,7 +929,7 @@ export const make: Effect.Effect<ProjectWorkspaceService, never, CoreModules | S
         {
           kind: "task_windows",
           project_id: projectId,
-          whole_library: yield* wholeLibrary(projectId, lanes),
+          library_scope: yield* taskLibraryScope(projectId, lanes),
           lanes: lanes.map(taskLane),
         },
         revision,
@@ -1331,14 +1341,18 @@ export const make: Effect.Effect<ProjectWorkspaceService, never, CoreModules | S
         });
         return yield* evaluate("project.activity.read", () => {
           const value = expectVariant(snapshot, "project_activity_summaries");
+          const countsFromCore = (counts: typeof value.projectless) => ({
+            taskCount: counts.task_count,
+            waitingCount: counts.waiting_count,
+            unreadCount: counts.unread_count,
+            activeCount: counts.active_count,
+          });
           return {
             summaries: value.summaries.map((summary) => ({
               projectId: summary.project_id,
-              taskCount: summary.task_count,
-              waitingCount: summary.waiting_count,
-              unreadCount: summary.unread_count,
-              activeCount: summary.active_count,
+              ...countsFromCore(summary),
             })),
+            projectless: countsFromCore(value.projectless),
             projectionRevision: value.projection_revision,
           } satisfies ProjectActivitySummaryResult;
         });

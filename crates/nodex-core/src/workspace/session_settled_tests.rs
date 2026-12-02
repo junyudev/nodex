@@ -7,8 +7,9 @@ use nodex_core_contracts::collection::CollectionWindowRequest;
 use nodex_core_contracts::workspace::{
     ProjectSessionIntent, ProjectSessionInvalidationScope, ProjectWorkspaceIntent,
     ProjectWorkspaceRead, ProjectWorkspaceReadValue, ProjectWorkspaceSessionSummary,
-    ProjectWorkspaceSidebarSectionItemRef, ProjectWorkspaceTaskLane, ProjectWorkspaceTaskLifecycle,
-    ProjectWorkspaceTaskOrder, ProjectWorkspaceTaskWindow,
+    ProjectWorkspaceSidebarSectionItemRef, ProjectWorkspaceTaskLane,
+    ProjectWorkspaceTaskLibraryScope, ProjectWorkspaceTaskLifecycle, ProjectWorkspaceTaskOrder,
+    ProjectWorkspaceTaskWindow,
 };
 use nodex_core_contracts::{
     AdapterKind, BoundModuleContext, CoreError, CoreErrorCode, CoreModuleEventPayload,
@@ -88,7 +89,7 @@ fn sql(workspace: &TestWorkspace, statements: &str) {
 #[derive(Clone, Copy)]
 struct Listing<'a> {
     project_id: Option<&'a str>,
-    whole_library: bool,
+    library_scope: Option<&'a ProjectWorkspaceTaskLibraryScope>,
     lifecycle: ProjectWorkspaceTaskLifecycle,
     order: ProjectWorkspaceTaskOrder,
     query: Option<&'a str>,
@@ -100,7 +101,7 @@ const fn chats(
 ) -> Listing<'static> {
     Listing {
         project_id: None,
-        whole_library: false,
+        library_scope: None,
         lifecycle,
         order,
         query: None,
@@ -113,7 +114,7 @@ const fn library(
 ) -> Listing<'static> {
     Listing {
         project_id: None,
-        whole_library: true,
+        library_scope: Some(&ProjectWorkspaceTaskLibraryScope::All),
         lifecycle,
         order,
         query: None,
@@ -134,7 +135,7 @@ fn try_page(
                 contract_version: PROJECT_WORKSPACE_CONTRACT_VERSION,
                 read: ProjectWorkspaceRead::TaskWindow {
                     project_id: listing.project_id.map(str::to_owned),
-                    whole_library: listing.whole_library,
+                    library_scope: listing.library_scope.cloned(),
                     include_archived: Some(false),
                     placement_scope: Default::default(),
                     lifecycle: listing.lifecycle,
@@ -536,7 +537,7 @@ fn task_search_counts_matches_and_scopes_its_cursor() {
 
     let project = Listing {
         project_id: Some("project:a"),
-        whole_library: false,
+        library_scope: None,
         ..filtered
     };
     assert_eq!(listed(&w, project), names(&["title"]));
@@ -656,7 +657,7 @@ fn whole_library_lists_span_every_project_and_validate_their_shape() {
         &w.module,
         ProjectWorkspaceRead::TaskWindows {
             project_id: None,
-            whole_library: true,
+            library_scope: Some(ProjectWorkspaceTaskLibraryScope::All),
             lanes: vec![lane(Open, Attention), lane(Settled, Settlement)],
         },
     ) else {
@@ -697,6 +698,85 @@ fn whole_library_lists_span_every_project_and_validate_their_shape() {
     assert!(cursor.is_some());
     for listing in [library(All, Attention), chats(Open, Attention)] {
         assert!(try_page(&w.module, &context(), listing, cursor.clone(), 1).is_err());
+    }
+}
+
+#[test]
+fn chosen_library_scope_filters_before_counting_and_keyset_paging() {
+    let w = seeded_workspace();
+    for project in ["a", "b", "excluded", "archived"] {
+        let id = format!("project:{project}");
+        create_project(&w.module, &format!("create-{project}"), &id);
+    }
+    for (name, project, activity) in [
+        ("a1", Some("project:a"), 500),
+        ("outside", Some("project:excluded"), 450),
+        ("loose", None, 400),
+        ("b1", Some("project:b"), 350),
+        ("archived", Some("project:archived"), 300),
+        ("a2", Some("project:a"), 250),
+    ] {
+        chat(&w, name, project, activity);
+    }
+    sql(
+        &w,
+        "UPDATE projects SET lifecycle = 'archived' WHERE id = 'project:archived'",
+    );
+    let chosen = |projects: &[&str], projectless| ProjectWorkspaceTaskLibraryScope::Chosen {
+        project_ids: projects.iter().map(|id| format!("project:{id}")).collect(),
+        projectless,
+    };
+    let page = |scope, after, first| {
+        try_page(
+            &w.module,
+            &context(),
+            Listing {
+                library_scope: Some(&scope),
+                ..chats(Open, Attention)
+            },
+            after,
+            first,
+        )
+    };
+
+    let first = page(chosen(&["a", "b", "archived"], true), None, 2).unwrap();
+    assert_eq!(ids(&first), names(&["a1", "loose"]));
+    assert_eq!(first.total_count, 4);
+    assert!(first.next_cursor.is_some());
+
+    let next = page(
+        chosen(&["archived", "b", "a"], true),
+        first.next_cursor.clone(),
+        2,
+    )
+    .unwrap();
+    assert_eq!(ids(&next), names(&["b1", "a2"]));
+    assert_eq!(next.total_count, 4);
+    assert!(next.next_cursor.is_none());
+    assert!(
+        page(
+            chosen(&["a", "b", "archived"], false),
+            first.next_cursor.clone(),
+            2
+        )
+        .is_err()
+    );
+    assert!(page(chosen(&["a"], true), first.next_cursor, 2).is_err());
+
+    let projects = page(chosen(&["a", "b"], false), None, 10).unwrap();
+    assert_eq!(ids(&projects), names(&["a1", "b1", "a2"]));
+    assert_eq!(projects.total_count, 3);
+    let projectless = page(chosen(&[], true), None, 10).unwrap();
+    assert_eq!(ids(&projectless), names(&["loose"]));
+    assert_eq!(projectless.total_count, 1);
+
+    for invalid_scope in [chosen(&[], false), chosen(&["a", "a"], true)] {
+        assert_eq!(
+            page(invalid_scope, None, 1)
+                .expect_err("invalid scope")
+                .code,
+            CoreErrorCode::InvalidInput
+        );
     }
 }
 
@@ -950,7 +1030,9 @@ fn builtin_windows_leave_placed_chats_to_their_sections_and_scope_the_settled_sh
             &w.module,
             ProjectWorkspaceRead::TaskWindow {
                 project_id: project.map(str::to_owned),
-                whole_library: project.is_none(),
+                library_scope: project
+                    .is_none()
+                    .then_some(ProjectWorkspaceTaskLibraryScope::All),
                 include_archived: Some(false),
                 placement_scope: if lifecycle == Open {
                     nodex_core_contracts::workspace::ProjectWorkspaceTaskPlacementScope::Builtin

@@ -2,6 +2,7 @@ import { imageSourceIdentity } from "./content-image/image-source-identity";
 import { normalizeProjectSessionSummaryQuery } from "./project-session-summary-window";
 import { spaceQueryKey } from "./renderer-space";
 import { DEFAULT_CODEX_HOST_ID } from "../../shared/codex-host";
+import { canonicalHomeScope, homeScopeKey, type HomeScope } from "../../shared/home-scope";
 import type { AgentRuntimeAttachmentReference } from "../../shared/agent-runtime-attachments";
 import type {
   ProjectSessionSummaryWindowInput,
@@ -193,10 +194,10 @@ export const queryKeys = {
     /** A chat's latest reply as row text, as of when the chat last came back to a person. */
     replyPreview: (sessionId: string, attentionAt: number) =>
       spaceQueryKey(["projectSessions", "replyPreview", sessionId, attentionAt] as const),
-    /** Every Project's chats and the projectless ones in one list; any chat's change touches it. */
+    /** Library lanes for every Home scope. */
     librarySummariesAll: () => spaceQueryKey(["projectSessions", "librarySummaries"] as const),
     librarySummaries: (
-      projectId: string | null,
+      scope: HomeScope,
       order: NonNullable<ProjectSessionSummaryWindowInput["order"]>,
       lifecycle: NonNullable<ProjectSessionSummaryWindowInput["lifecycle"]>,
       query?: string | null,
@@ -204,7 +205,7 @@ export const queryKeys = {
       spaceQueryKey([
         "projectSessions",
         "librarySummaries",
-        projectId,
+        [homeScopeKey(scope), canonicalHomeScope(scope)],
         order,
         normalizeProjectSessionSummaryQuery(query) ?? null,
         lifecycle,

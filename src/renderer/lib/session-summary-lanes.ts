@@ -1,4 +1,5 @@
 import { MAX_PROJECT_SESSION_SUMMARY_LANES } from "../../shared/schemas/session-order";
+import { canonicalHomeScope, type HomeScope } from "../../shared/home-scope";
 import type { ProjectSessionSummaryWindow, ProjectSessionSummaryWindowInput } from "./types";
 import { invokeRendererQuery } from "./renderer-command";
 import { retainProjectSessionContinuation } from "./project-session-summary-window";
@@ -22,9 +23,19 @@ interface PendingScope {
 const pendingByScope = new Map<string, PendingScope>();
 let flushScheduled = false;
 
-function scopeKey(projectId: string | null, input: ProjectSessionSummaryWindowInput): string {
-  if (input.wholeLibrary) return "library";
-  return projectId === null ? "projectless" : `project:${projectId}`;
+export function librarySessionSummaryLaneInput(
+  scope: HomeScope,
+  order: NonNullable<ProjectSessionSummaryWindowInput["order"]>,
+  lifecycle: NonNullable<ProjectSessionSummaryWindowInput["lifecycle"]>,
+  query?: string,
+): ProjectSessionSummaryWindowInput {
+  return {
+    libraryScope: scope,
+    placementScope: "all",
+    order,
+    lifecycle,
+    ...(query === undefined ? {} : { query }),
+  };
 }
 
 async function readLanes(
@@ -78,7 +89,11 @@ export function readSessionSummaryLane(
   revision?: number,
 ): Promise<ProjectSessionSummaryWindow> {
   return new Promise((resolve, reject) => {
-    const key = `${scopeKey(projectId, input)}:${revision ?? ""}`;
+    const key = JSON.stringify([
+      projectId,
+      input.libraryScope && canonicalHomeScope(input.libraryScope),
+      revision,
+    ]);
     const scope = pendingByScope.get(key);
     if (scope) scope.lanes.push({ input, resolve, reject });
     else pendingByScope.set(key, { projectId, revision, lanes: [{ input, resolve, reject }] });

@@ -2,6 +2,28 @@ import { z } from "zod";
 import { isBoundedOperationId } from "../operation-identity";
 
 const sessionId = z.string().trim().min(1).max(512);
+const scopeProjectId = z
+  .string()
+  .refine(
+    (id) => id.length > 0 && id.trim() === id && new TextEncoder().encode(id).length <= 512,
+    "Project ID is invalid",
+  );
+const taskLibraryScope = z
+  .discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("all") }),
+    z.strictObject({
+      kind: z.literal("chosen"),
+      projectIds: z.array(scopeProjectId),
+      projectless: z.boolean(),
+    }),
+  ])
+  .refine(
+    (scope) =>
+      scope.kind === "all" ||
+      ((scope.projectless || scope.projectIds.length > 0) &&
+        new Set(scope.projectIds).size === scope.projectIds.length),
+    "A chosen Library scope must name at least one place, each only once",
+  );
 export const ProjectSessionPlacementSchema = z
   .object({
     kind: z.enum(["before", "after"]),
@@ -19,7 +41,7 @@ export const ProjectSessionSummaryWindowInputSchema = z
     order: z.enum(["activity", "manual", "attention", "settlement"]).optional(),
     placementScope: z.enum(["all", "builtin"]).optional(),
     lifecycle: z.enum(["all", "open", "settled"]).optional(),
-    wholeLibrary: z.boolean().optional(),
+    libraryScope: taskLibraryScope.optional(),
     query: z
       .string()
       .trim()

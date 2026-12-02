@@ -419,7 +419,7 @@ fn remote_members_read_and_reply_to_turns_with_member_bound_receipts() {
                 reader,
                 ProjectWorkspaceRead::TaskWindow {
                     project_id: Some(PROJECT.into()),
-                    whole_library: false,
+                    library_scope: None,
                     include_archived: None,
                     placement_scope:
                         nodex_core_contracts::workspace::ProjectWorkspaceTaskPlacementScope::All,

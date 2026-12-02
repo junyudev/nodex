@@ -10440,25 +10440,20 @@ export interface components {
                 readonly include_archived?: boolean | null;
                 /** @enum {string} */
                 readonly kind: "task_window";
+                readonly library_scope?: components["schemas"]["ProjectWorkspaceTaskLibraryScope"] | null;
                 readonly lifecycle?: components["schemas"]["ProjectWorkspaceTaskLifecycle"];
                 readonly order?: components["schemas"]["ProjectWorkspaceTaskOrder"];
                 readonly placement_scope?: components["schemas"]["ProjectWorkspaceTaskPlacementScope"];
                 readonly project_id?: string | null;
                 /** @description Case-insensitive substring of the chat title or preview. */
                 readonly query?: string | null;
-                /**
-                 * @description Every Project's chats and every chat outside a Project, instead of one scope's.
-                 *     `project_id` must then be absent.
-                 */
-                readonly whole_library?: boolean;
                 readonly window: components["schemas"]["CollectionWindowRequest"];
             } | {
                 /** @enum {string} */
                 readonly kind: "task_windows";
                 readonly lanes: readonly components["schemas"]["ProjectWorkspaceTaskLane"][];
+                readonly library_scope?: components["schemas"]["ProjectWorkspaceTaskLibraryScope"] | null;
                 readonly project_id?: string | null;
-                /** @description Every Project's chats and every chat outside a Project, as in a task window read. */
-                readonly whole_library?: boolean;
             } | {
                 readonly include_archived?: boolean | null;
                 /** @enum {string} */
@@ -11430,6 +11425,16 @@ export interface components {
             /** Format: int64 */
             readonly order: number;
             readonly remote: string;
+        };
+        readonly ProjectWorkspaceActivityCounts: {
+            /** Format: int32 */
+            readonly active_count: number;
+            /** Format: int32 */
+            readonly task_count: number;
+            /** Format: int32 */
+            readonly unread_count: number;
+            /** Format: int32 */
+            readonly waiting_count: number;
         };
         readonly ProjectWorkspaceAgentConfigOption: {
             readonly id: string;
@@ -13004,16 +13009,8 @@ export interface components {
             readonly sources: readonly components["schemas"]["ProjectSource"][];
             readonly updated_at: string;
         };
-        readonly ProjectWorkspaceProjectActivitySummary: {
-            /** Format: int32 */
-            readonly active_count: number;
+        readonly ProjectWorkspaceProjectActivitySummary: components["schemas"]["ProjectWorkspaceActivityCounts"] & {
             readonly project_id: string;
-            /** Format: int32 */
-            readonly task_count: number;
-            /** Format: int32 */
-            readonly unread_count: number;
-            /** Format: int32 */
-            readonly waiting_count: number;
         };
         readonly ProjectWorkspaceReadRequest: components["schemas"]["ModuleReadRequest_ProjectWorkspaceRead"];
         readonly ProjectWorkspaceReadResponse: components["schemas"]["ResponseEnvelope_ModuleReadSnapshot_ProjectWorkspaceReadValue"];
@@ -13273,6 +13270,16 @@ export interface components {
             /** @description Case-insensitive substring of the chat title or preview. */
             readonly query?: string | null;
             readonly window: components["schemas"]["CollectionWindowRequest"];
+        };
+        /** @description An explicit Library selection for a task window. */
+        readonly ProjectWorkspaceTaskLibraryScope: {
+            /** @enum {string} */
+            readonly kind: "all";
+        } | {
+            /** @enum {string} */
+            readonly kind: "chosen";
+            readonly project_ids: readonly string[];
+            readonly projectless: boolean;
         };
         /**
          * @description Which chats a task list shows by the reader's own settlement state.
@@ -15048,6 +15055,7 @@ export interface components {
                     readonly kind: "project_activity_summaries";
                     /** Format: int64 */
                     readonly projection_revision: number;
+                    readonly projectless: components["schemas"]["ProjectWorkspaceActivityCounts"];
                     readonly summaries: readonly components["schemas"]["ProjectWorkspaceProjectActivitySummary"][];
                 } | {
                     /** @enum {string} */

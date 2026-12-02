@@ -43704,6 +43704,17 @@
                       "task_window"
                     ]
                   },
+                  "library_scope": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/components/schemas/ProjectWorkspaceTaskLibraryScope",
+                        "description": "A Library selection. `project_id` must be absent when supplied."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "lifecycle": {
                     "$ref": "#/components/schemas/ProjectWorkspaceTaskLifecycle"
                   },
@@ -43726,10 +43737,6 @@
                     ],
                     "description": "Case-insensitive substring of the chat title or preview.",
                     "maxLength": 200
-                  },
-                  "whole_library": {
-                    "type": "boolean",
-                    "description": "Every Project's chats and every chat outside a Project, instead of one scope's.\n`project_id` must then be absent."
                   },
                   "window": {
                     "$ref": "#/components/schemas/CollectionWindowRequest"
@@ -43756,15 +43763,22 @@
                       "$ref": "#/components/schemas/ProjectWorkspaceTaskLane"
                     }
                   },
+                  "library_scope": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/components/schemas/ProjectWorkspaceTaskLibraryScope",
+                        "description": "A Library selection, as in a task window read."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "project_id": {
                     "type": [
                       "string",
                       "null"
                     ]
-                  },
-                  "whole_library": {
-                    "type": "boolean",
-                    "description": "Every Project's chats and every chat outside a Project, as in a task window read."
                   }
                 }
               },
@@ -47525,6 +47539,37 @@
             }
           }
         ]
+      },
+      "ProjectWorkspaceActivityCounts": {
+        "type": "object",
+        "required": [
+          "task_count",
+          "waiting_count",
+          "unread_count",
+          "active_count"
+        ],
+        "properties": {
+          "active_count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "task_count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "unread_count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "waiting_count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
       },
       "ProjectWorkspaceAgentConfigOption": {
         "type": "object",
@@ -54422,39 +54467,22 @@
         }
       },
       "ProjectWorkspaceProjectActivitySummary": {
-        "type": "object",
-        "required": [
-          "project_id",
-          "task_count",
-          "waiting_count",
-          "unread_count",
-          "active_count"
-        ],
-        "properties": {
-          "active_count": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ProjectWorkspaceActivityCounts"
           },
-          "project_id": {
-            "type": "string"
-          },
-          "task_count": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
-          },
-          "unread_count": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
-          },
-          "waiting_count": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
+          {
+            "type": "object",
+            "required": [
+              "project_id"
+            ],
+            "properties": {
+              "project_id": {
+                "type": "string"
+              }
+            }
           }
-        }
+        ]
       },
       "ProjectWorkspaceReadRequest": {
         "$ref": "#/components/schemas/ModuleReadRequest_ProjectWorkspaceRead"
@@ -55398,6 +55426,50 @@
             "$ref": "#/components/schemas/CollectionWindowRequest"
           }
         }
+      },
+      "ProjectWorkspaceTaskLibraryScope": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "all"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "project_ids",
+              "projectless",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "chosen"
+                ]
+              },
+              "project_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "projectless": {
+                "type": "boolean"
+              }
+            }
+          }
+        ],
+        "description": "An explicit Library selection for a task window."
       },
       "ProjectWorkspaceTaskLifecycle": {
         "type": "string",
@@ -64004,6 +64076,7 @@
                         "type": "object",
                         "required": [
                           "summaries",
+                          "projectless",
                           "projection_revision",
                           "kind"
                         ],
@@ -64017,6 +64090,9 @@
                           "projection_revision": {
                             "type": "integer",
                             "format": "int64"
+                          },
+                          "projectless": {
+                            "$ref": "#/components/schemas/ProjectWorkspaceActivityCounts"
                           },
                           "summaries": {
                             "type": "array",

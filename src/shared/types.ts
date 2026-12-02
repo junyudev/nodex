@@ -11,6 +11,7 @@ import type { PageTurn } from "./page-turn";
 import type { PageAssignee, PageWork, WorkSummary } from "./work-graph";
 import type { RemoteSignalBlock } from "./product-analytics/remote-signals";
 import type { WorkflowStatusValue } from "./workflow-status";
+import type { HomeScope } from "./home-scope";
 import type { components as CoreProtocolComponents } from "@nodex/core-protocol";
 import type { CodexTurnPresentationTicket } from "./schemas/agent-runtime-api";
 import type {
@@ -617,16 +618,20 @@ export interface ProjectWindow {
   projectionRevision: number;
 }
 
-export interface ProjectActivitySummary {
-  projectId: string;
+export interface ChatActivityCounts {
   taskCount: number;
   waitingCount: number;
   unreadCount: number;
   activeCount: number;
 }
 
+export interface ProjectActivitySummary extends ChatActivityCounts {
+  projectId: string;
+}
+
 export interface ProjectActivitySummaryResult {
   summaries: ProjectActivitySummary[];
+  projectless: ChatActivityCounts;
   projectionRevision: number;
 }
 
@@ -1304,8 +1309,8 @@ export interface ProjectSessionSummaryWindowInput extends ProjectSessionListOpti
   /** Builtin sidebar lanes exclude direct custom Section placements before pagination. */
   placementScope?: CoreProtocolComponents["schemas"]["ProjectWorkspaceTaskPlacementScope"];
   lifecycle?: ProjectSessionLifecycle;
-  /** List every Project's chats and the projectless ones together; the Project must be null. */
-  wholeLibrary?: boolean;
+  /** Explicit Library selection; the separate Project coordinate must be null. */
+  libraryScope?: HomeScope;
   /** A substring of the displayed chat title or preview. */
   query?: string;
   after?: string | null;

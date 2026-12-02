@@ -292,7 +292,7 @@ mod tests {
             module,
             ProjectWorkspaceRead::TaskWindow {
                 project_id: None,
-                whole_library: false,
+                library_scope: None,
                 include_archived: None,
                 placement_scope: Default::default(),
                 lifecycle: Default::default(),

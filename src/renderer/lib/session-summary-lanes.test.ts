@@ -1,4 +1,5 @@
 import { beforeEach, expect, test, vi } from "vite-plus/test";
+import { chosenHomeScope } from "../../shared/home-scope";
 import type { ProjectSessionSummaryWindow, ProjectSessionSummaryWindowInput } from "./types";
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
@@ -29,16 +30,31 @@ beforeEach(() => {
 });
 
 test("reads lanes asked for together per scope, at most four to a request", async () => {
+  const mixed = chosenHomeScope(["alpha", "beta", null]);
+  const reordered = chosenHomeScope(["beta", "alpha", null]);
+  const projects = chosenHomeScope(["alpha", "beta"]);
   const windows = await Promise.all([
     ...[1, 2, 3, 4, 5].map((first) => readSessionSummaryLane("alpha", { first })),
     readSessionSummaryLane(null, { first: 6 }),
+    readSessionSummaryLane(null, { first: 7, libraryScope: mixed }),
+    readSessionSummaryLane(null, { first: 8, libraryScope: projects }),
+    readSessionSummaryLane(null, { first: 9, libraryScope: reordered }),
   ]);
 
-  expect(windows.map((window) => window.projectionRevision)).toEqual([1, 2, 3, 4, 5, 6]);
+  expect(windows.map((window) => window.projectionRevision)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
   expect(invokeMock.mock.calls).toEqual([
     ["workspace:tasks:lanes", "alpha", [{ first: 1 }, { first: 2 }, { first: 3 }, { first: 4 }]],
     ["workspace:tasks:list", "alpha", { first: 5 }],
     ["workspace:tasks:list", null, { first: 6 }],
+    [
+      "workspace:tasks:lanes",
+      null,
+      [
+        { first: 7, libraryScope: mixed },
+        { first: 9, libraryScope: reordered },
+      ],
+    ],
+    ["workspace:tasks:list", null, { first: 8, libraryScope: projects }],
   ]);
 });
 

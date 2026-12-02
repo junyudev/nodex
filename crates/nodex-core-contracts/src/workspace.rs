@@ -16,7 +16,7 @@ use crate::inbox::{
 };
 use crate::{ModuleMutationReceipt, ModuleName, VersionedModuleContract};
 
-pub const PROJECT_WORKSPACE_CONTRACT_VERSION: u32 = 93;
+pub const PROJECT_WORKSPACE_CONTRACT_VERSION: u32 = 94;
 
 /// Retry-key admission shared by the application tools and native CLI.
 pub const RETRY_KEY_MAX_SCALARS: usize = 128;
@@ -63,6 +63,17 @@ pub enum ProjectWorkspaceTaskPlacementScope {
     #[default]
     All,
     Builtin,
+}
+
+/// An explicit Library selection for a task window.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ProjectWorkspaceTaskLibraryScope {
+    All,
+    Chosen {
+        project_ids: Vec<String>,
+        projectless: bool,
+    },
 }
 
 /// Which chats a task list shows by the reader's own settlement state.
@@ -246,10 +257,9 @@ pub enum ProjectWorkspaceRead {
     },
     TaskWindow {
         project_id: Option<String>,
-        /// Every Project's chats and every chat outside a Project, instead of one scope's.
-        /// `project_id` must then be absent.
-        #[serde(default)]
-        whole_library: bool,
+        /// A Library selection. `project_id` must be absent when supplied.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        library_scope: Option<ProjectWorkspaceTaskLibraryScope>,
         include_archived: Option<bool>,
         #[serde(default)]
         placement_scope: ProjectWorkspaceTaskPlacementScope,
@@ -266,9 +276,9 @@ pub enum ProjectWorkspaceRead {
     /// order, from one snapshot.
     TaskWindows {
         project_id: Option<String>,
-        /// Every Project's chats and every chat outside a Project, as in a task window read.
-        #[serde(default)]
-        whole_library: bool,
+        /// A Library selection, as in a task window read.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        library_scope: Option<ProjectWorkspaceTaskLibraryScope>,
         lanes: Vec<ProjectWorkspaceTaskLane>,
     },
     SidebarOverview {
@@ -589,6 +599,7 @@ pub enum ProjectWorkspaceReadValue {
     },
     ProjectActivitySummaries {
         summaries: Vec<ProjectWorkspaceProjectActivitySummary>,
+        projectless: ProjectWorkspaceActivityCounts,
         projection_revision: i64,
     },
     SessionSidebarPlacements {
@@ -1723,6 +1734,12 @@ impl Default for ProjectAppearance {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 pub struct ProjectWorkspaceProjectActivitySummary {
     pub project_id: String,
+    #[serde(flatten)]
+    pub counts: ProjectWorkspaceActivityCounts,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+pub struct ProjectWorkspaceActivityCounts {
     pub task_count: u32,
     pub waiting_count: u32,
     pub unread_count: u32,

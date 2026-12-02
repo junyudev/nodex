@@ -1,11 +1,13 @@
 use std::collections::BTreeSet;
 
-use nodex_core_contracts::workspace::ProjectWorkspaceProjectActivitySummary;
-use rusqlite::types::Value as SqlValue;
-use rusqlite::{Connection, params_from_iter};
+use nodex_core_contracts::workspace::{
+    ProjectWorkspaceActivityCounts, ProjectWorkspaceProjectActivitySummary,
+};
+use rusqlite::{Connection, Row, params};
 
 use crate::infrastructure::sqlite::{StoreError, StoreErrorCode};
 
+use super::member_attention::{settled_at_sql, unread_sql};
 use super::session_activity::NATIVE_THREAD_WAITING_PREDICATE;
 
 const MAX_PROJECT_ACTIVITY_SUMMARY_PROJECTS: usize = 200;
@@ -15,85 +17,71 @@ pub(super) fn read_project_activity_summaries(
     library_id: &str,
     member: &str,
     project_ids: &[String],
-) -> Result<Vec<ProjectWorkspaceProjectActivitySummary>, StoreError> {
+) -> Result<
+    (
+        Vec<ProjectWorkspaceProjectActivitySummary>,
+        ProjectWorkspaceActivityCounts,
+    ),
+    StoreError,
+> {
     validate_project_ids(project_ids)?;
-    if project_ids.is_empty() {
-        return Ok(Vec::new());
-    }
 
-    let mut parameters = vec![
-        SqlValue::Text(library_id.to_owned()),
-        SqlValue::Text(member.to_owned()),
-    ];
-    let requested_values = project_ids
-        .iter()
-        .enumerate()
-        .map(|(ordinal, project_id)| {
-            let project_parameter = parameters.len() + 1;
-            parameters.push(SqlValue::Text(project_id.clone()));
-            let ordinal_parameter = parameters.len() + 1;
-            parameters.push(SqlValue::Integer(
-                i64::try_from(ordinal).expect("Project activity ordinal fits i64"),
-            ));
-            format!("(?{project_parameter}, ?{ordinal_parameter})")
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    let waiting_predicate = NATIVE_THREAD_WAITING_PREDICATE;
+    let waiting = NATIVE_THREAD_WAITING_PREDICATE;
+    let unread = unread_sql("session.id", "?2");
+    let settled = settled_at_sql("session.id", "?2");
     let sql = format!(
-        "WITH requested(project_id, ordinal) AS (VALUES {requested_values}) \
+        "WITH requested(project_id, ordinal) AS (\
+           SELECT NULL, -1 \
+           UNION ALL \
+           SELECT project.id, selection.key FROM json_each(?3) selection \
+           JOIN projects project ON project.id = selection.value AND project.library_id = ?1\
+         ) \
          SELECT requested.project_id, \
            COUNT(session.id) AS task_count, \
-           COALESCE(SUM(CASE WHEN session.id IS NOT NULL AND {waiting_predicate} \
-             THEN 1 ELSE 0 END), 0) AS waiting_count, \
-           COALESCE(SUM(CASE WHEN session.id IS NOT NULL \
-             AND NOT ({waiting_predicate}) AND EXISTS(SELECT 1 FROM member_session_unread attention WHERE attention.session_id=session.id AND attention.member_id=?2) \
-             THEN 1 ELSE 0 END), 0) AS unread_count, \
-           COALESCE(SUM(CASE WHEN session.id IS NOT NULL \
-             AND NOT ({waiting_predicate}) AND NOT EXISTS(SELECT 1 FROM member_session_unread attention WHERE attention.session_id=session.id AND attention.member_id=?2) \
-             AND thread.status_type = 'active' THEN 1 ELSE 0 END), 0) AS active_count \
+           COUNT(*) FILTER (WHERE {waiting}) AS waiting_count, \
+           COUNT(*) FILTER (WHERE NOT ({waiting}) AND {unread}) AS unread_count, \
+           COUNT(*) FILTER (WHERE NOT ({waiting}) AND NOT {unread} \
+             AND thread.status_type = 'active') AS active_count \
          FROM requested \
-         JOIN projects project \
-           ON project.id = requested.project_id AND project.library_id = ?1 \
          LEFT JOIN project_sessions session \
-           ON session.project_id = project.id AND session.archived = 0 \
+           ON session.project_id IS requested.project_id \
+           AND session.archived = 0 AND {settled} IS NULL \
          LEFT JOIN project_session_threads link ON link.session_id = session.id \
          LEFT JOIN codex_threads thread ON thread.thread_id = link.thread_id \
          GROUP BY requested.project_id, requested.ordinal \
          ORDER BY requested.ordinal"
     );
-    let rows = connection
-        .prepare(&sql)?
-        .query_map(params_from_iter(parameters.iter()), |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, i64>(1)?,
-                row.get::<_, i64>(2)?,
-                row.get::<_, i64>(3)?,
-                row.get::<_, i64>(4)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    if rows.len() != project_ids.len() {
+    let mut statement = connection.prepare(&sql)?;
+    let mut rows = statement.query(params![
+        library_id,
+        member,
+        serde_json::json!(project_ids).to_string()
+    ])?;
+    let projectless = read_counts(rows.next()?.ok_or(rusqlite::Error::QueryReturnedNoRows)?)?;
+    let mut summaries = Vec::with_capacity(project_ids.len());
+    while let Some(row) = rows.next()? {
+        summaries.push(ProjectWorkspaceProjectActivitySummary {
+            project_id: row.get(0)?,
+            counts: read_counts(row)?,
+        });
+    }
+    if summaries.len() != project_ids.len() {
         return Err(StoreError::new(
             StoreErrorCode::NotFound,
             "One or more Projects are unavailable in this Library",
             false,
         ));
     }
-    rows.into_iter()
-        .map(
-            |(project_id, task_count, waiting_count, unread_count, active_count)| {
-                Ok(ProjectWorkspaceProjectActivitySummary {
-                    project_id,
-                    task_count: bounded_count(task_count)?,
-                    waiting_count: bounded_count(waiting_count)?,
-                    unread_count: bounded_count(unread_count)?,
-                    active_count: bounded_count(active_count)?,
-                })
-            },
-        )
-        .collect()
+    Ok((summaries, projectless))
+}
+
+fn read_counts(row: &Row<'_>) -> Result<ProjectWorkspaceActivityCounts, StoreError> {
+    Ok(ProjectWorkspaceActivityCounts {
+        task_count: bounded_count(row.get(1)?)?,
+        waiting_count: bounded_count(row.get(2)?)?,
+        unread_count: bounded_count(row.get(3)?)?,
+        active_count: bounded_count(row.get(4)?)?,
+    })
 }
 
 fn validate_project_ids(project_ids: &[String]) -> Result<(), StoreError> {
@@ -132,7 +120,10 @@ fn invalid(message: &str) -> StoreError {
 
 #[cfg(test)]
 mod tests {
-    use nodex_core_contracts::workspace::{ProjectWorkspaceRead, ProjectWorkspaceReadValue};
+    use nodex_core_contracts::workspace::{
+        ProjectWorkspaceActivityCounts, ProjectWorkspaceProjectActivitySummary,
+        ProjectWorkspaceRead, ProjectWorkspaceReadValue,
+    };
     use nodex_core_contracts::{
         CoreErrorCode, ModuleReadRequest, PROJECT_WORKSPACE_CONTRACT_VERSION,
     };
@@ -197,6 +188,7 @@ mod tests {
 
         let ProjectWorkspaceReadValue::ProjectActivitySummaries {
             summaries,
+            projectless,
             projection_revision,
         } = read(
             &workspace.module,
@@ -208,22 +200,27 @@ mod tests {
             panic!("Project activity summaries");
         };
         assert!(projection_revision > 0);
+        assert_eq!(projectless.task_count, 0);
         assert_eq!(
             summaries,
             vec![
-                nodex_core_contracts::workspace::ProjectWorkspaceProjectActivitySummary {
+                ProjectWorkspaceProjectActivitySummary {
                     project_id: "project:b".to_owned(),
-                    task_count: 0,
-                    waiting_count: 0,
-                    unread_count: 0,
-                    active_count: 0,
+                    counts: ProjectWorkspaceActivityCounts {
+                        task_count: 0,
+                        waiting_count: 0,
+                        unread_count: 0,
+                        active_count: 0,
+                    },
                 },
-                nodex_core_contracts::workspace::ProjectWorkspaceProjectActivitySummary {
+                ProjectWorkspaceProjectActivitySummary {
                     project_id: "project:a".to_owned(),
-                    task_count: 65,
-                    waiting_count: 1,
-                    unread_count: 1,
-                    active_count: 1,
+                    counts: ProjectWorkspaceActivityCounts {
+                        task_count: 65,
+                        waiting_count: 1,
+                        unread_count: 1,
+                        active_count: 1,
+                    },
                 },
             ]
         );
@@ -232,7 +229,7 @@ mod tests {
             &workspace.module,
             ProjectWorkspaceRead::TaskWindow {
                 project_id: Some("project:a".to_owned()),
-                whole_library: false,
+                library_scope: None,
                 include_archived: Some(false),
                 placement_scope: Default::default(),
                 lifecycle: Default::default(),
@@ -247,7 +244,89 @@ mod tests {
             panic!("Task window");
         };
         assert_eq!(tasks.items.len(), 5);
-        assert_eq!(summaries[1].task_count, 65);
+        assert_eq!(summaries[1].counts.task_count, 65);
+    }
+
+    #[test]
+    fn counts_projectless_open_chats_with_the_same_member_attention_precedence() {
+        let workspace = seeded_workspace();
+        let module = &workspace.module;
+        for (name, project) in [
+            ("waiting", None),
+            ("unread", None),
+            ("active", None),
+            ("settled", None),
+            ("archived", None),
+            ("project", Some("project:default")),
+        ] {
+            create_session_thread(
+                module,
+                &format!("create-{name}"),
+                &format!("session:{name}"),
+                &format!("thread:{name}"),
+                project,
+                100,
+            );
+        }
+        workspace
+            .kernel
+            .writer()
+            .call(|connection| {
+                connection.execute_batch(
+                    "UPDATE codex_threads SET status_type = 'active', status_active_flags_json = '[]';
+                     UPDATE codex_threads SET status_active_flags_json = '[\"waitingOnUserInput\"]'
+                       WHERE thread_id = 'thread:waiting';
+                     INSERT INTO member_session_unread
+                       SELECT member_id, session.id FROM local_profile_members, project_sessions session
+                       WHERE session.id IN ('session:waiting', 'session:unread');
+                     INSERT INTO member_session_settled (member_id, session_id, settled_at)
+                       SELECT member_id, session.id, 100 FROM local_profile_members, project_sessions session
+                       WHERE session.id IN ('session:settled', 'session:project');
+                     UPDATE project_sessions SET archived = 1, archived_at = 100
+                       WHERE id = 'session:archived';",
+                )?;
+                Ok(())
+            })
+            .expect("seed projectless activity");
+
+        let ProjectWorkspaceReadValue::ProjectActivitySummaries {
+            summaries,
+            projectless,
+            ..
+        } = read(
+            module,
+            ProjectWorkspaceRead::ProjectActivitySummaries {
+                project_ids: vec!["project:default".into()],
+            },
+        )
+        else {
+            panic!("Project activity summaries");
+        };
+        assert_eq!(summaries[0].counts.task_count, 0);
+        assert_eq!(
+            projectless,
+            ProjectWorkspaceActivityCounts {
+                task_count: 3,
+                waiting_count: 1,
+                unread_count: 1,
+                active_count: 1,
+            }
+        );
+        let ProjectWorkspaceReadValue::ProjectActivitySummaries {
+            summaries,
+            projectless: only_projectless,
+            ..
+        } = read(
+            module,
+            ProjectWorkspaceRead::ProjectActivitySummaries {
+                project_ids: vec![],
+            },
+        )
+        else {
+            panic!("Projectless activity summary");
+        };
+        assert!(summaries.is_empty());
+        assert_eq!(only_projectless, projectless);
     }
 
     #[test]

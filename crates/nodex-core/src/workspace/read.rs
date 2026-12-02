@@ -459,13 +459,16 @@ pub(super) fn read(
             })
         }
         ProjectWorkspaceRead::ProjectActivitySummaries { project_ids } => {
-            Ok(ProjectWorkspaceReadValue::ProjectActivitySummaries {
-                summaries: super::project_activity_summary::read_project_activity_summaries(
+            let (summaries, projectless) =
+                super::project_activity_summary::read_project_activity_summaries(
                     connection,
                     library_id,
                     &member,
                     &project_ids,
-                )?,
+                )?;
+            Ok(ProjectWorkspaceReadValue::ProjectActivitySummaries {
+                summaries,
+                projectless,
                 projection_revision: commit_head,
             })
         }
@@ -583,7 +586,7 @@ pub(super) fn read(
         }),
         ProjectWorkspaceRead::TaskWindow {
             project_id,
-            whole_library,
+            library_scope,
             include_archived,
             placement_scope,
             lifecycle,
@@ -598,7 +601,7 @@ pub(super) fn read(
                 commit_head,
                 super::task_window::TaskListing {
                     project_id: project_id.as_deref(),
-                    whole_library,
+                    library_scope: library_scope.as_ref(),
                     include_archived: include_archived.unwrap_or(false),
                     placement_scope,
                     lifecycle,
@@ -610,7 +613,7 @@ pub(super) fn read(
         }),
         ProjectWorkspaceRead::TaskWindows {
             project_id,
-            whole_library,
+            library_scope,
             lanes,
         } => Ok(ProjectWorkspaceReadValue::TaskWindows {
             lanes: super::task_window::read_task_lanes(
@@ -619,7 +622,7 @@ pub(super) fn read(
                 &member,
                 commit_head,
                 project_id.as_deref(),
-                whole_library,
+                library_scope.as_ref(),
                 &lanes,
             )?,
         }),
@@ -1612,7 +1615,7 @@ mod tests {
             &module,
             ProjectWorkspaceRead::TaskWindow {
                 project_id: Some("project-1".to_owned()),
-                whole_library: false,
+                library_scope: None,
                 include_archived: Some(true),
                 placement_scope: Default::default(),
                 lifecycle: Default::default(),
@@ -1647,7 +1650,7 @@ mod tests {
             &module,
             ProjectWorkspaceRead::TaskWindow {
                 project_id: None,
-                whole_library: false,
+                library_scope: None,
                 include_archived: None,
                 placement_scope: Default::default(),
                 lifecycle: Default::default(),

@@ -3,6 +3,12 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { installWindowApi } from "@/test/browser-globals";
+import {
+  ALL_HOME_SCOPE,
+  chosenHomeScope,
+  homeScopeIncludes,
+  homeScopeOnly,
+} from "../../shared/home-scope";
 import * as codexNavigation from "../features/local-conversation/use-workbench-codex-navigation";
 import { makeAttachedSession } from "../components/workbench/workbench-testkit/workbench-shell-fixtures";
 import type {
@@ -38,6 +44,7 @@ import {
 import { queryKeys } from "./query-keys";
 import {
   applyProjectSessionChangeBatch,
+  applyProjectSessionSettled,
   invalidateProjectSessionScope,
 } from "./project-session-query-cache";
 import { appendProjectSessionSummaryWindow } from "./project-session-summary-window";
@@ -249,7 +256,7 @@ describe("useWorkbenchSessionCatalog", () => {
     const { result, rerender } = renderHook(
       ({ search }) =>
         useWorkbenchLibrarySessionLane({
-          projectId: null,
+          scope: ALL_HOME_SCOPE,
           order: "settlement",
           lifecycle: "settled",
           enabled: true,
@@ -1347,6 +1354,131 @@ describe("useWorkbenchSessionCatalog", () => {
 });
 
 describe("live chat catalog repairs", () => {
+  test("settlement moves chats into only the unsearched settled lanes that include their place", () => {
+    const client = new QueryClient();
+    const scope = chosenHomeScope(["alpha", "beta", null]);
+    const other = homeScopeOnly("gamma");
+    const loose = homeScopeOnly(null);
+    const open = queryKeys.projectSessions.librarySummaries(scope, "attention", "open");
+    const matching = queryKeys.projectSessions.librarySummaries(scope, "settlement", "settled");
+    const projectless = queryKeys.projectSessions.librarySummaries(loose, "settlement", "settled");
+    const unrelated = queryKeys.projectSessions.librarySummaries(other, "settlement", "settled");
+    const searched = queryKeys.projectSessions.librarySummaries(
+      scope,
+      "settlement",
+      "settled",
+      "road",
+    );
+    const old = makeWindow([makeSummary("project-chat", "beta"), makeSummary("loose-chat", null)]);
+    client.setQueryData(open, old);
+    for (const key of [matching, projectless, unrelated, searched])
+      client.setQueryData(key, makeWindow([]));
+    const lane = (key: typeof matching) => client.getQueryData<ProjectSessionSummaryWindow>(key)!;
+    const ids = (key: typeof matching) => lane(key).items.map(({ id }) => id);
+    try {
+      const undo = applyProjectSessionSettled(client, ["project-chat", "loose-chat"], 100);
+      expect(ids(open)).toEqual([]);
+      expect(ids(matching)).toEqual(["project-chat", "loose-chat"]);
+      expect(lane(matching).totalCount).toBe(2);
+      expect(ids(projectless)).toEqual(["loose-chat"]);
+      expect(ids(unrelated)).toEqual([]);
+      expect(ids(searched)).toEqual([]);
+      undo();
+      expect(lane(open)).toEqual(old);
+      expect(ids(matching)).toEqual([]);
+    } finally {
+      client.clear();
+    }
+  });
+
+  test("a chat moved out of the projectless place repairs both Home scopes through loaded pages", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    const departing = queryKeys.projectSessions.librarySummaries(
+      chosenHomeScope(["alpha", null]),
+      "attention",
+      "open",
+    );
+    const arriving = queryKeys.projectSessions.librarySummaries(
+      chosenHomeScope(["alpha", "beta"]),
+      "attention",
+      "open",
+    );
+    const unrelated = queryKeys.projectSessions.librarySummaries(
+      homeScopeOnly("gamma"),
+      "attention",
+      "open",
+    );
+    const anchor = makeSummary("loaded-head", "alpha", { activityAt: 100 });
+    const oldChat = makeSummary("moved-chat", null, { activityAt: 50 });
+    const moved = { ...oldChat, projectId: "beta" };
+    const tail = makeSummary("loaded-tail", "alpha", { activityAt: 10 });
+    const loaded = {
+      nextCursor: "loaded-prefix",
+      hasMore: true,
+      hasLoadedContinuation: true,
+    } satisfies Partial<ProjectSessionSummaryWindow>;
+    client.setQueryData(
+      departing,
+      makeWindow([anchor, oldChat, tail], { ...loaded, totalCount: 6 }),
+    );
+    client.setQueryData(arriving, makeWindow([anchor, tail], { ...loaded, totalCount: 5 }));
+    const outside = makeWindow([makeSummary("other-chat", "gamma")]);
+    client.setQueryData(unrelated, outside);
+    const observe = (queryKey: typeof departing) =>
+      new QueryObserver(client, { queryKey }).subscribe(() => {});
+    const subscriptions = [departing, arriving, unrelated].map(observe);
+    invokeMock.mockImplementation((channel, _, input: ProjectSessionSummaryWindowInput) => {
+      if (channel === "workspace:tasks:rows") {
+        return Promise.resolve({
+          projectionRevision: 2,
+          rows: [
+            {
+              summary: moved,
+              listed: true,
+              builtin: true,
+              sideChat: null,
+              pageIds: [],
+              hasMorePages: false,
+            },
+          ],
+        });
+      }
+      if (channel === "workspace:tasks:list") {
+        const scope = input.libraryScope!;
+        expect(homeScopeIncludes(scope, "alpha")).toBe(true);
+        return Promise.resolve(
+          makeWindow([anchor], {
+            nextCursor: "new-head",
+            hasMore: true,
+            totalCount: homeScopeIncludes(scope, "beta") ? 6 : 5,
+            projectionRevision: 2,
+          }),
+        );
+      }
+      throw new Error(`Unexpected channel: ${channel}`);
+    });
+    try {
+      await invalidateProjectSessionScope(client, {
+        catalog: { kind: "structure", revision: 2, pageIds: [], threadIds: [] },
+        summaryScopes: [{ kind: "projectless" }, { kind: "project", projectId: "beta" }],
+        detailInvalidation: { kind: "sessions", sessionIds: [moved.id] },
+        changeType: "update",
+      });
+      expect(client.getQueryData(departing)).toMatchObject({
+        items: [anchor, tail],
+        totalCount: 5,
+      });
+      expect(client.getQueryData(arriving)).toMatchObject({
+        items: [anchor, moved, tail],
+        totalCount: 6,
+      });
+      expect(client.getQueryData(unrelated)).toBe(outside);
+    } finally {
+      subscriptions.forEach((unsubscribe) => unsubscribe());
+      client.clear();
+    }
+  });
+
   test("one renderer batch patches only the named rows and preserves the original keyset boundary", async () => {
     const client = new QueryClient();
     const key = queryKeys.projectSessions.summaries("alpha");

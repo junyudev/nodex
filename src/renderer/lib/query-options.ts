@@ -1,5 +1,6 @@
 import { readModelCatalogForHost } from "../features/local-conversation/renderer-native-catalog";
 import { DEFAULT_CODEX_HOST_ID } from "../../shared/codex-host";
+import type { HomeScope } from "../../shared/home-scope";
 import {
   infiniteQueryOptions,
   queryOptions,
@@ -14,7 +15,7 @@ import {
   readProjectSessionSummaryWindowThrough,
   shareProjectSessionSummaryWindow,
 } from "./project-session-summary-window";
-import { readSessionSummaryLane } from "./session-summary-lanes";
+import { librarySessionSummaryLaneInput, readSessionSummaryLane } from "./session-summary-lanes";
 import type {
   AutomationRunsInboxResponse,
   CodexComposerChatGptConversationListResult,
@@ -88,7 +89,6 @@ export function projectActivitySummariesQueryOptions(projectIds: readonly string
       invoke("projects:activity-summaries", [
         ...projectIds,
       ]) as Promise<ProjectActivitySummaryResult>,
-    enabled: projectIds.length > 0,
     staleTime: 30_000,
   });
 }
@@ -147,24 +147,22 @@ export function projectSessionSummariesQueryOptions(
   });
 }
 
-/** One list of every Project's chats and the projectless ones, for the reader's lifecycle. */
+/** One list of chats in the Home scope, for the reader's lifecycle. */
 export function librarySessionSummariesQueryOptions(
-  projectId: string | null,
+  scope: HomeScope,
   order: NonNullable<ProjectSessionSummaryWindowInput["order"]>,
   lifecycle: NonNullable<ProjectSessionSummaryWindowInput["lifecycle"]>,
   query?: string | null,
 ) {
   const search = normalizeProjectSessionSummaryQuery(query);
   return queryOptions({
-    queryKey: queryKeys.projectSessions.librarySummaries(projectId, order, lifecycle, search),
+    queryKey: queryKeys.projectSessions.librarySummaries(scope, order, lifecycle, search),
     queryFn: (context) =>
-      fetchSessionSummaryWindow(context, projectId, {
-        wholeLibrary: projectId === null,
-        placementScope: "all",
-        order,
-        lifecycle,
-        ...(search === undefined ? {} : { query: search }),
-      }),
+      fetchSessionSummaryWindow(
+        context,
+        null,
+        librarySessionSummaryLaneInput(scope, order, lifecycle, search),
+      ),
     ...sessionSummaryCacheOptions,
   });
 }

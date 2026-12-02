@@ -1270,7 +1270,7 @@ fn chat_windows_and_inbox_counts_follow_the_same_current_turn() {
             m,
             ProjectWorkspaceRead::TaskWindow {
                 project_id: Some(PROJECT.into()),
-                whole_library: false,
+                library_scope: None,
                 include_archived: None,
                 placement_scope: ProjectWorkspaceTaskPlacementScope::All,
                 lifecycle: ProjectWorkspaceTaskLifecycle::Open,

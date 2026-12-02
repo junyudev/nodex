@@ -190,9 +190,13 @@ it.effect("keeps Session directories complete and scopes sidebar pages explicitl
       first: 50,
       query: "  roadmap ",
     });
-    // Every Project's open chats, ordered by when each came back to a person.
+    // A selection's open chats, ordered by when each came back to a person.
     yield* workspace.listProjectSessionSummaryWindow(null, {
-      wholeLibrary: true,
+      libraryScope: {
+        kind: "chosen",
+        projectIds: ["project:two", "project:one"],
+        projectless: true,
+      },
       lifecycle: "open",
       order: "attention",
       first: 50,
@@ -201,7 +205,7 @@ it.effect("keeps Session directories complete and scopes sidebar pages explicitl
       {
         kind: "task_window",
         project_id: "project:one",
-        whole_library: false,
+        library_scope: null,
         include_archived: false,
         placement_scope: "all",
         lifecycle: "all",
@@ -211,7 +215,7 @@ it.effect("keeps Session directories complete and scopes sidebar pages explicitl
       {
         kind: "task_window",
         project_id: null,
-        whole_library: false,
+        library_scope: null,
         include_archived: false,
         placement_scope: "builtin",
         lifecycle: "all",
@@ -222,7 +226,11 @@ it.effect("keeps Session directories complete and scopes sidebar pages explicitl
       {
         kind: "task_window",
         project_id: null,
-        whole_library: true,
+        library_scope: {
+          kind: "chosen",
+          project_ids: ["project:one", "project:two"],
+          projectless: true,
+        },
         include_archived: false,
         placement_scope: "all",
         lifecycle: "open",
@@ -230,9 +238,9 @@ it.effect("keeps Session directories complete and scopes sidebar pages explicitl
         window: { after: null, first: 50 },
       },
     ]);
-    // A list of the whole Library names no Project, so the read never reaches Core.
+    // A Library selection cannot be combined with a separate Project coordinate.
     const scoped = yield* workspace
-      .listProjectSessionSummaryWindow("project:one", { wholeLibrary: true })
+      .listProjectSessionSummaryWindow("project:one", { libraryScope: { kind: "all" } })
       .pipe(Effect.flip);
     assert.equal(scoped._tag, "ProjectWorkspaceError");
     assert.equal(observed.length, 3);
@@ -276,7 +284,7 @@ it.effect("reads several lanes of one scope's chat list from one Core read", () 
       {
         kind: "task_windows",
         project_id: "project:one",
-        whole_library: false,
+        library_scope: null,
         lanes: [
           {
             include_archived: false,

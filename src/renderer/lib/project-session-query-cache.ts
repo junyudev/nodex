@@ -1,4 +1,5 @@
 import type { InfiniteData, QueryClient, QueryKey } from "@tanstack/react-query";
+import { homeScopeIncludes } from "../../shared/home-scope";
 import { mergeProjectSessionChanges } from "../../shared/project-session-invalidation";
 import type {
   PageChatActivitySummaryResult,
@@ -24,7 +25,7 @@ import {
   reconcileProjectSessionSummaryHead,
   withinProjectSessionSummaryWindow,
 } from "./project-session-summary-window";
-import { readSessionSummaryLane } from "./session-summary-lanes";
+import { librarySessionSummaryLaneInput, readSessionSummaryLane } from "./session-summary-lanes";
 
 export function sortProjectSessionSummariesForSidebar(
   summaries: readonly ProjectSessionSummary[],
@@ -179,14 +180,10 @@ export function applyProjectSessionSettled(
   const shouldChange = (session: ProjectSessionSummary) =>
     ids.has(session.id) && !session.archived && (session.settledAt != null) !== settled;
   const projectRoot = [...queryKeys.projectSessions.all(), "summaries"];
-  const groups = [
-    { prefix: projectRoot, wholeLibraryKey: false },
-    { prefix: queryKeys.projectSessions.librarySummariesAll(), wholeLibraryKey: true },
-  ];
-  const lists = groups.flatMap(({ prefix, wholeLibraryKey }) =>
+  const lists = [projectRoot, queryKeys.projectSessions.librarySummariesAll()].flatMap((prefix) =>
     queryClient
       .getQueriesData<ProjectSessionSummaryWindow>({ queryKey: prefix })
-      .map(([key, window]) => ({ key, window, scope: key[prefix.length], wholeLibraryKey })),
+      .map(([key, window]) => ({ key, window, lane: catalogLane(key) })),
   );
   const changes = new Map<string, ProjectSessionSummary>();
   for (const { window } of lists) {
@@ -211,22 +208,21 @@ export function applyProjectSessionSettled(
     const summary = changes.get(id);
     return summary ? [summary] : [];
   });
-  for (const { key, window, scope, wholeLibraryKey } of lists) {
+  for (const { key, window, lane } of lists) {
     if (!window) continue;
-    const lifecycle = key.at(-1);
-    const inScope = (item: ProjectSessionSummary) =>
-      wholeLibraryKey
-        ? scope === null || scope === item.projectId
-        : scope === (item.projectId ?? "");
+    const { lifecycle, query } = lane.input;
     const items = window.items.flatMap((item) => {
       if (!changes.has(item.id)) return [item];
       if ((lifecycle === "open" && settled) || (lifecycle === "settled" && !settled)) return [];
       return [{ ...item, ...patch }];
     });
-    const filtered = wholeLibraryKey && typeof key.at(-2) === "string";
-    if (lifecycle === "settled" && settled && !filtered) {
+    if (lifecycle === "settled" && settled && query === undefined) {
       const known = new Set(items.map((item) => item.id));
-      items.unshift(...changedSummaries.filter((item) => inScope(item) && !known.has(item.id)));
+      items.unshift(
+        ...changedSummaries.filter(
+          (item) => laneIncludesProject(lane, item.projectId) && !known.has(item.id),
+        ),
+      );
     }
     if (
       items.length === window.items.length &&
@@ -284,28 +280,26 @@ interface CatalogLane {
 
 /** Decode the two catalog query owners' keys into their shared Core lane. */
 function catalogLane(key: QueryKey): CatalogLane {
-  const [, , , family, scope, placementOrOrder, orderOrSearch, lifecycle] = key;
-  const projectId = typeof scope === "string" && scope ? scope : null;
-  if (family === "librarySummaries") {
+  const catalogKey = key as
+    | ReturnType<typeof queryKeys.projectSessions.summaries>
+    | ReturnType<typeof queryKeys.projectSessions.librarySummaries>;
+  if (catalogKey[3] === "librarySummaries") {
+    const [, , , , [, scope], order, search, lifecycle] = catalogKey;
     return {
-      projectId,
-      input: {
-        wholeLibrary: projectId === null,
-        placementScope: "all",
-        order: placementOrOrder as ProjectSessionSummaryWindowInput["order"],
-        lifecycle: lifecycle as ProjectSessionSummaryWindowInput["lifecycle"],
-        ...(typeof orderOrSearch === "string" ? { query: orderOrSearch } : {}),
-      },
+      projectId: null,
+      input: librarySessionSummaryLaneInput(scope, order, lifecycle, search ?? undefined),
     };
   }
+  const [, , , , projectId, placementScope, order, lifecycle] = catalogKey;
   return {
-    projectId,
-    input: {
-      placementScope: placementOrOrder as ProjectSessionSummaryWindowInput["placementScope"],
-      order: orderOrSearch as ProjectSessionSummaryWindowInput["order"],
-      lifecycle: lifecycle as ProjectSessionSummaryWindowInput["lifecycle"],
-    },
+    projectId: projectId || null,
+    input: { placementScope, order, lifecycle },
   };
+}
+
+function laneIncludesProject(lane: CatalogLane, projectId: string | null): boolean {
+  const { libraryScope } = lane.input;
+  return libraryScope ? homeScopeIncludes(libraryScope, projectId) : projectId === lane.projectId;
 }
 
 async function refreshCatalogHead(
@@ -357,7 +351,7 @@ function catalogRowMatchesLane(row: ProjectSessionCatalogRows["rows"][number], l
   return (
     listed &&
     !summary.archived &&
-    (lane.input.wholeLibrary || summary.projectId === lane.projectId) &&
+    laneIncludesProject(lane, summary.projectId) &&
     (lane.input.placementScope !== "builtin" || builtin) &&
     (lane.input.lifecycle !== "open" || summary.settledAt == null) &&
     (lane.input.lifecycle !== "settled" || summary.settledAt != null)
@@ -435,11 +429,10 @@ export async function invalidateProjectSessionScope(
   const change = event.catalog ?? { kind: "structure", revision: 0, pageIds: [], threadIds: [] };
   const catalog = client.getQueryCache();
   const catalogKey = [...queryKeys.projectSessions.all(), "summaries"];
-  const projectIds = new Set(
-    event.summaryScopes.flatMap((scope) =>
-      scope.kind === "project" ? [scope.projectId] : scope.kind === "projectless" ? [null] : [],
-    ),
+  const changedPlaces = event.summaryScopes.flatMap((scope) =>
+    scope.kind === "project" ? [scope.projectId] : scope.kind === "projectless" ? [null] : [],
   );
+  const projectIds = new Set(changedPlaces);
   const everyScope = event.summaryScopes.some((scope) => scope.kind === "all");
   const everyId = event.detailInvalidation.kind === "all";
   const sessionIds = new Set(
@@ -452,12 +445,7 @@ export async function invalidateProjectSessionScope(
     ...catalog.findAll({ queryKey: queryKeys.projectSessions.librarySummariesAll() }),
   ]
     .map((query) => ({ key: query.queryKey, lane: catalogLane(query.queryKey) }))
-    .filter(
-      ({ lane }) =>
-        everyScope ||
-        projectIds.has(lane.projectId) ||
-        (projectIds.size > 0 && lane.input.wholeLibrary),
-    );
+    .filter(({ lane }) => everyScope || changedPlaces.some((id) => laneIncludesProject(lane, id)));
   const sidePrefix = [...queryKeys.projectSessions.all(), "sideChats"];
   const wantsRelations =
     catalog.findAll({ queryKey: queryKeys.pageChats.all(), type: "active" }).length > 0 ||
@@ -573,6 +561,7 @@ export async function invalidateProjectSessionScope(
         queryKey: projectPrefix,
         predicate: (query) =>
           everyScope ||
+          projectIds.has(null) ||
           query.queryKey
             .slice(projectPrefix.length + 1)
             .some((id) => typeof id === "string" && projectIds.has(id)),

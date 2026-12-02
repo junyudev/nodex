@@ -4,9 +4,9 @@ use nodex_core_contracts::collection::{
 use nodex_core_contracts::workspace::{
     CodexThreadActiveFlag, CodexThreadStatusType, MAX_PROJECT_WORKSPACE_TASK_LANES,
     ProjectWorkspaceSessionExecutionRef, ProjectWorkspaceSessionSummary, ProjectWorkspaceTaskLane,
-    ProjectWorkspaceTaskLifecycle, ProjectWorkspaceTaskOrder, ProjectWorkspaceTaskPlacementScope,
-    ProjectWorkspaceTaskRow, ProjectWorkspaceTaskSummary, ProjectWorkspaceTaskThreadSummary,
-    ProjectWorkspaceTaskWindow, ProjectWorkspaceThreadStatus,
+    ProjectWorkspaceTaskLibraryScope, ProjectWorkspaceTaskLifecycle, ProjectWorkspaceTaskOrder,
+    ProjectWorkspaceTaskPlacementScope, ProjectWorkspaceTaskRow, ProjectWorkspaceTaskSummary,
+    ProjectWorkspaceTaskThreadSummary, ProjectWorkspaceTaskWindow, ProjectWorkspaceThreadStatus,
 };
 use rusqlite::functions::FunctionFlags;
 use rusqlite::types::Value as SqlValue;
@@ -141,8 +141,7 @@ const COUNT_FIELD_JSON_BYTES: usize = ",\"total_count\":4294967295".len();
 #[derive(Clone, Copy)]
 pub(super) struct TaskListing<'a> {
     pub(super) project_id: Option<&'a str>,
-    /// Every Project's chats and every chat outside a Project; `project_id` is then absent.
-    pub(super) whole_library: bool,
+    pub(super) library_scope: Option<&'a ProjectWorkspaceTaskLibraryScope>,
     pub(super) include_archived: bool,
     pub(super) placement_scope: ProjectWorkspaceTaskPlacementScope,
     pub(super) lifecycle: ProjectWorkspaceTaskLifecycle,
@@ -248,7 +247,7 @@ pub(super) fn read_task_lanes(
     member: &str,
     commit_head: i64,
     project_id: Option<&str>,
-    whole_library: bool,
+    library_scope: Option<&ProjectWorkspaceTaskLibraryScope>,
     lanes: &[ProjectWorkspaceTaskLane],
 ) -> Result<Vec<ProjectWorkspaceTaskWindow>, StoreError> {
     if lanes.is_empty() || lanes.len() > MAX_PROJECT_WORKSPACE_TASK_LANES {
@@ -266,7 +265,7 @@ pub(super) fn read_task_lanes(
                 commit_head,
                 TaskListing {
                     project_id,
-                    whole_library,
+                    library_scope,
                     include_archived: lane.include_archived.unwrap_or(false),
                     placement_scope: lane.placement_scope,
                     lifecycle: lane.lifecycle,
@@ -294,7 +293,7 @@ pub(super) fn read_pinned_task_window(
         commit_head,
         TaskListing {
             project_id: None,
-            whole_library: false,
+            library_scope: None,
             include_archived,
             placement_scope: ProjectWorkspaceTaskPlacementScope::All,
             lifecycle: ProjectWorkspaceTaskLifecycle::All,
@@ -317,15 +316,17 @@ fn read_task_window_in_scope(
 ) -> Result<ProjectWorkspaceTaskWindow, StoreError> {
     let TaskListing {
         project_id,
-        whole_library,
+        library_scope,
         include_archived,
         placement_scope,
         lifecycle,
         order,
         query,
     } = listing;
-    if whole_library && project_id.is_some() {
-        return Err(invalid("A whole-Library task list names no Project"));
+    if library_scope.is_some() && project_id.is_some() {
+        return Err(invalid(
+            "A Library task list cannot also name a single Project",
+        ));
     }
     if order == ProjectWorkspaceTaskOrder::Settlement
         && lifecycle != ProjectWorkspaceTaskLifecycle::Settled
@@ -344,6 +345,28 @@ fn read_task_window_in_scope(
             return Err(not_found("Project task lane is unavailable"));
         }
     }
+    let chosen = match library_scope {
+        Some(ProjectWorkspaceTaskLibraryScope::Chosen {
+            project_ids,
+            projectless,
+        }) => {
+            if project_ids.is_empty() && !projectless {
+                return Err(invalid(
+                    "A chosen Library scope must include at least one place",
+                ));
+            }
+            for id in project_ids {
+                validate_id(id, "project_id")?;
+            }
+            let mut ids = project_ids.iter().map(String::as_str).collect::<Vec<_>>();
+            ids.sort_unstable();
+            if ids.windows(2).any(|pair| pair[0] == pair[1]) {
+                return Err(invalid("A chosen Library scope names each Project once"));
+            }
+            Some((ids, *projectless))
+        }
+        _ => None,
+    };
     let query = query.map(str::trim).filter(|query| !query.is_empty());
     if query.is_some_and(|query| query.chars().count() > 200) {
         return Err(invalid("Task listing query exceeds 200 characters"));
@@ -352,10 +375,11 @@ fn read_task_window_in_scope(
     let normalized = normalize_request(request)?;
     // Pins and settlement order each Member's lanes, so a cursor belongs to its reader.
     let fingerprint = cursor::query_fingerprint(&(
-        "workspace_task_window_v10",
+        "workspace_task_window_v11",
         member,
         project_id,
-        whole_library,
+        library_scope.is_some(),
+        &chosen,
         pinned_only,
         include_archived,
         placement_scope,
@@ -390,8 +414,12 @@ fn read_task_window_in_scope(
             Ok((*pin_bucket, *lane_order, coordinate.stable_id))
         })
         .transpose()?;
+    let scope_parameter = match &chosen {
+        Some((ids, _)) => SqlValue::Text(serde_json::json!(ids).to_string()),
+        None => project_id.map_or(SqlValue::Null, |id| SqlValue::Text(id.to_owned())),
+    };
     let mut parameters = vec![
-        project_id.map_or(SqlValue::Null, |value| SqlValue::Text(value.to_owned())),
+        scope_parameter,
         SqlValue::Text(library_id.to_owned()),
         SqlValue::Integer(i64::from(include_archived)),
     ];
@@ -416,10 +444,17 @@ fn read_task_window_in_scope(
     let settled_at = super::member_attention::settled_at_sql("session.id", member_parameter);
     let scope_predicate = if pinned_only {
         pinned.clone()
-    } else if whole_library {
-        "1".to_owned()
     } else {
-        "((?1 IS NULL AND session.project_id IS NULL) OR session.project_id = ?1)".to_owned()
+        match (&chosen, library_scope) {
+            (Some((ids, true)), _) if ids.is_empty() => "session.project_id IS NULL",
+            (Some((_, true)), _) => {
+                "(session.project_id IS NULL OR session.project_id IN (SELECT value FROM json_each(?1)))"
+            }
+            (Some((_, false)), _) => "session.project_id IN (SELECT value FROM json_each(?1))",
+            (None, Some(_)) => "1",
+            (None, None) => "((?1 IS NULL AND session.project_id IS NULL) OR session.project_id = ?1)",
+        }
+        .to_owned()
     };
     let lifecycle_predicate = match lifecycle {
         ProjectWorkspaceTaskLifecycle::All => String::new(),
@@ -756,7 +791,7 @@ mod tests {
             &workspace.module,
             ProjectWorkspaceRead::TaskWindow {
                 project_id: project_id.map(str::to_owned),
-                whole_library: false,
+                library_scope: None,
                 include_archived: Some(false),
                 placement_scope: ProjectWorkspaceTaskPlacementScope::All,
                 lifecycle: Default::default(),
@@ -784,7 +819,7 @@ mod tests {
             &workspace.module,
             ProjectWorkspaceRead::TaskWindow {
                 project_id: project_id.map(str::to_owned),
-                whole_library: false,
+                library_scope: None,
                 include_archived: Some(false),
                 placement_scope,
                 lifecycle: Default::default(),
@@ -915,7 +950,7 @@ mod tests {
             module,
             ProjectWorkspaceRead::TaskWindows {
                 project_id: None,
-                whole_library: false,
+                library_scope: None,
                 lanes: vec![
                     lane(ProjectWorkspaceTaskPlacementScope::All),
                     lane(ProjectWorkspaceTaskPlacementScope::Builtin),
@@ -945,7 +980,7 @@ mod tests {
                         contract_version: nodex_core_contracts::PROJECT_WORKSPACE_CONTRACT_VERSION,
                         read: ProjectWorkspaceRead::TaskWindows {
                             project_id: None,
-                            whole_library: false,
+                            library_scope: None,
                             lanes: vec![lane(ProjectWorkspaceTaskPlacementScope::All); count],
                         },
                     },
@@ -972,7 +1007,7 @@ mod tests {
                                 nodex_core_contracts::PROJECT_WORKSPACE_CONTRACT_VERSION,
                             read: ProjectWorkspaceRead::TaskWindow {
                                 project_id: None,
-                                whole_library: false,
+                                library_scope: None,
                                 include_archived: Some(false),
                                 placement_scope,
                                 lifecycle: Default::default(),
