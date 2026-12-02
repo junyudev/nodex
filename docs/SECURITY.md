@@ -1041,11 +1041,15 @@ provides attribution, and removing it drops Agent authorship.
   The macOS extension reverse-pipe directory may be current-user private or
   current-user-owned sticky shared storage; every candidate must still be a
   non-symlink Unix socket owned by the current user with no group/world write
-  permission. Before sending a frame, Nodex verifies the running peer on the
-  connected socket through its kernel audit token and matches the signature's
-  team and identifier to the attested native host. The pipe rejects frames above
-  8 MiB, malformed host-endian lengths, and a different extension instance from
-  the one selected for an operation. PiP click focus resolves a live Main-owned
+  permission. Nodex first attests the connected peer in-process and starts a
+  short-lived bridge only for a socket owned by the attested native host. The
+  host accepts a signed `node` client only when its immediate parent is also a
+  runtime the host trusts, so the signed bridge starts the connecting process as
+  its own child before opening the socket. That connection re-attests the host
+  through the kernel audit token, and Nodex matches the signature's team and
+  identifier before the bridge sends a frame. The pipe rejects frames above 8 MiB, malformed host-endian
+  lengths, and a different extension instance from the one selected for an
+  operation. PiP click focus resolves a live Main-owned
   descriptor before targeting the exact instance, session, and numeric tab
   within one total deadline; family-level fallback is not an authorization path.
 - Remote Hosted PiP renderer IPC is limited to trusted primary windows owned by

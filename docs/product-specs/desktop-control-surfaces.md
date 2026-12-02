@@ -55,7 +55,7 @@ identifies Dia and Arc from their signed running applications. If it cannot veri
 Chrome-compatible browser's app, it reports the app identity as unknown. Tab focus stays
 bound to the exact connected extension and tab.
 
-Nodex verifies the native host's signing team and identifier on the live socket before sending requests. The host applies its own client policy. When a verified host closes the connection without responding, Browser Settings reports the failure and existing-browser control stays unavailable until a connection succeeds.
+Nodex verifies the native host's signing team and identifier on the live connection, then reaches it through the attested OpenAI-signed Node runtime from Desktop Tools. The host permits that runtime's client only when it runs under the signed runtime too, so the bridge connects from a child of the signed Node process. Sockets owned by other hosts are skipped without spawning that runtime. The host applies its own client policy. When a verified host closes the connection without responding, Browser Settings reports the failure and existing-browser control stays unavailable until a connection succeeds.
 
 An explicitly selected browser or tab remains in force for the task. For account work
 without a named browser, the Agent prefers a connected profile with the site open, then a

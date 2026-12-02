@@ -83,7 +83,7 @@ testOnWindows("binds the outgoing pipe transport to the OS-reported server image
     Effect.gen(function* () {
       const native = yield* WindowsDesktopTools;
       const callbacks = yield* ScopedCallbackRuntime;
-      const prefix = "nodex-test-" + randomUUID();
+      const prefix = "codex-browser-use-" + randomUUID();
       const listener = yield* native.listenPipe(prefix);
       const transport = (nativeHostPath: string, trustedImage?: string) =>
         createWindowsChromePipeTransport({
@@ -98,7 +98,7 @@ testOnWindows("binds the outgoing pipe transport to the OS-reported server image
           },
         });
       const wrong = transport(process.execPath);
-      expect(yield* Effect.promise(() => wrong.enumerate(prefix, 4))).toContain(listener.endpoint);
+      expect(yield* Effect.promise(() => wrong.enumerate(4))).toContain(listener.endpoint);
       const accepted = yield* listener.accept.pipe(Effect.forkScoped);
       try {
         yield* Effect.promise(() =>

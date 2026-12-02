@@ -113,6 +113,8 @@ mac:
       to: native/nodex-sparkle.node
     - from: .generated/sparkle-runtime/${arch}/sparkle-runtime.json
       to: native/sparkle-runtime.json
+    - from: resources/browser-peer-bridge.cjs
+      to: browser-peer-bridge.cjs
     - from: .generated/browser-peer-runtime/${arch}/nodex-browser-peer.node
       to: native/nodex-browser-peer.node
     - from: .generated/clipboard-runtime/${arch}/nodex-clipboard.node

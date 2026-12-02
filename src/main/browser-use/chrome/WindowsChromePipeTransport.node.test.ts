@@ -112,7 +112,7 @@ test("discovers a trusted foreign host and focuses the exact instance on the sam
         },
       })),
     },
-    windows,
+    transport: windows,
   });
   try {
     expect(

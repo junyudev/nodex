@@ -2,20 +2,17 @@ import { createRequire } from "node:module";
 import type { Socket } from "node:net";
 import path from "node:path";
 import { readSocketFileDescriptor } from "../../browser-use/browser-use-peer-authorizer";
-import type {
-  ChromeBrowserPeerIdentity,
-  ChromeNativeHostPeerIdentity,
-} from "../../browser-use/chrome/ChromeExtensionPipeRegistry";
+import type { ChromeNativeHostPeerIdentity } from "../../browser-use/chrome/ChromeExtensionPipeTransport";
 
-interface MacBrowserPeerPlatform {
+export interface MacBrowserPeerPlatform {
+  readonly addonPath: string;
+  readonly bridgeScriptPath: string;
   readonly isBrowserRunning: (bundleId: string) => boolean | null;
-  readonly readBrowserPeer: (socket: Socket) => ChromeBrowserPeerIdentity | null;
   readonly readHostPeer: (socket: Socket) => ChromeNativeHostPeerIdentity | null;
 }
 
 interface NativeMacBrowserPeerAddon {
   isBrowserRunning(bundleId: string): boolean | null;
-  readBrowserIdentity(fd: number): ChromeBrowserPeerIdentity | null;
   readPeerIdentity(fd: number): ChromeNativeHostPeerIdentity | null;
 }
 
@@ -34,24 +31,29 @@ export function loadMacBrowserPeer(options: {
         process.arch,
         "nodex-browser-peer.node",
       );
+  const bridgeScriptPath = options.isPackaged
+    ? path.join(options.resourcesPath, "browser-peer-bridge.cjs")
+    : path.join(options.projectRootPath, "resources", "browser-peer-bridge.cjs");
   try {
     const addon = createRequire(import.meta.url)(addonPath) as NativeMacBrowserPeerAddon;
     if (
-      typeof addon.readBrowserIdentity !== "function" ||
-      typeof addon.readPeerIdentity !== "function" ||
-      typeof addon.isBrowserRunning !== "function"
+      typeof addon.isBrowserRunning !== "function" ||
+      typeof addon.readPeerIdentity !== "function"
     ) {
       return undefined;
     }
     return {
+      addonPath,
+      bridgeScriptPath,
       isBrowserRunning: (bundleId) => addon.isBrowserRunning(bundleId),
-      readBrowserPeer: (socket) => {
-        const fd = readSocketFileDescriptor(socket);
-        return fd === null ? null : addon.readBrowserIdentity(fd);
-      },
       readHostPeer: (socket) => {
         const fd = readSocketFileDescriptor(socket);
-        return fd === null ? null : addon.readPeerIdentity(fd);
+        if (fd === null) return null;
+        try {
+          return addon.readPeerIdentity(fd);
+        } catch {
+          return null;
+        }
       },
     };
   } catch {

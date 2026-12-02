@@ -6,17 +6,19 @@ import {
   BrowserUseNativePipeFrameDecoder,
   encodeBrowserUseNativePipeFrame,
 } from "../native-pipe-framing";
+import { ChromeExtensionPipeRegistry } from "./ChromeExtensionPipeRegistry";
 import {
-  ChromeExtensionPipeRegistry,
-  isSafeChromeExtensionSocketDirectoryMetadata,
-} from "./ChromeExtensionPipeRegistry";
+  ChromeExtensionPipeError,
+  type ChromeBrowserPeerIdentity,
+  type ChromeExtensionPipeTransport,
+  type ChromeNativeHostPeerIdentity,
+} from "./ChromeExtensionPipeTransport";
 import { withMacChromiumFamilies } from "./ChromeBrowserFamilyRegistry";
 import { TEST_CHROME_AUTHORITY } from "./chrome-test-fixture";
 
 const roots: string[] = [];
 const servers: Server[] = [];
 const peerIdentity = { signingIdentifier: "com.openai.chrome-host", teamId: "TESTTEAM" };
-const readHostPeer = () => peerIdentity;
 
 afterEach(async () => {
   for (const server of servers.splice(0)) {
@@ -99,6 +101,49 @@ async function makeBackend(
   return socketPath;
 }
 
+interface TestTransportOptions {
+  readonly browser?: () => ChromeBrowserPeerIdentity | null;
+  readonly directory: string;
+  readonly host?: () => ChromeNativeHostPeerIdentity | null;
+  readonly onConnection?: () => void;
+}
+
+function makeTransport(options: TestTransportOptions): ChromeExtensionPipeTransport {
+  return {
+    enumerate: async (limit) =>
+      (await fs.readdir(options.directory))
+        .sort()
+        .slice(0, limit)
+        .map((name) => path.join(options.directory, name)),
+    withPeer: async (endpoint, signal, use) => {
+      const host = options.host ? options.host() : peerIdentity;
+      if (
+        host?.teamId !== peerIdentity.teamId ||
+        host.signingIdentifier !== peerIdentity.signingIdentifier
+      ) {
+        throw new ChromeExtensionPipeError(
+          "peer-rejected",
+          "Chrome extension pipe peer signing team does not match the native host",
+        );
+      }
+      options.onConnection?.();
+      const socket = net.createConnection(endpoint);
+      const onAbort = () => socket.destroy();
+      signal.addEventListener("abort", onAbort, { once: true });
+      try {
+        await new Promise<void>((resolve, reject) => {
+          socket.once("connect", resolve);
+          socket.once("error", reject);
+        });
+        return await use(socket, options.browser?.() ?? null);
+      } finally {
+        signal.removeEventListener("abort", onAbort);
+        socket.destroy();
+      }
+    },
+  };
+}
+
 async function makeDirectory(): Promise<string> {
   const directory = await fs.mkdtemp(path.join("/tmp", "nodex-chrome-pipes-"));
   roots.push(directory);
@@ -107,52 +152,6 @@ async function makeDirectory(): Promise<string> {
 }
 
 describe("Chrome extension pipe registry", () => {
-  test("accepts only private or current-user sticky socket directories", () => {
-    const currentUserId = 501;
-    expect(
-      isSafeChromeExtensionSocketDirectoryMetadata(
-        { mode: 0o40700, uid: currentUserId },
-        currentUserId,
-      ),
-    ).toBe(true);
-    expect(
-      isSafeChromeExtensionSocketDirectoryMetadata(
-        { mode: 0o41777, uid: currentUserId },
-        currentUserId,
-      ),
-    ).toBe(true);
-    expect(
-      isSafeChromeExtensionSocketDirectoryMetadata(
-        { mode: 0o40777, uid: currentUserId },
-        currentUserId,
-      ),
-    ).toBe(false);
-    expect(
-      isSafeChromeExtensionSocketDirectoryMetadata(
-        { mode: 0o41777, uid: currentUserId + 1 },
-        currentUserId,
-      ),
-    ).toBe(false);
-  });
-
-  test("discovers an attested backend in the official current-user sticky directory shape", async () => {
-    if (process.platform === "win32") return;
-    const directory = await makeDirectory();
-    await fs.chmod(directory, 0o1777);
-    const requests: Array<{ readonly method: string; readonly params: unknown }> = [];
-    await makeBackend(directory, "extension.sock", {}, requests);
-    const registry = new ChromeExtensionPipeRegistry({
-      authority: TEST_CHROME_AUTHORITY,
-      directory,
-      expectedPeerIdentity: peerIdentity,
-      requestTimeoutMs: 500,
-      readHostPeer,
-    });
-
-    expect((await registry.refresh()).providerReady).toBe(true);
-    expect(requests.map(({ method }) => method)).toEqual(["getInfo"]);
-  });
-
   test("admits only allowlisted extension endpoints and focuses the exact instance", async () => {
     if (process.platform === "win32") return;
     const directory = await makeDirectory();
@@ -167,11 +166,9 @@ describe("Chrome extension pipe registry", () => {
     );
     const registry = new ChromeExtensionPipeRegistry({
       authority: TEST_CHROME_AUTHORITY,
-      directory,
-      expectedPeerIdentity: peerIdentity,
       healthCheckIntervalMs: 60_000,
       requestTimeoutMs: 500,
-      readHostPeer,
+      transport: makeTransport({ directory }),
     });
 
     const snapshot = await registry.start();
@@ -209,20 +206,16 @@ describe("Chrome extension pipe registry", () => {
     await makeBackend(directory, "extension.sock", { extensionInstanceId: "profile" }, requests);
     let bundleId = "company.thebrowser.dia";
     let teamId = "S6N382Y83G";
-    let authorized = 0;
-    let attributed = 0;
+    let connections = 0;
     const registry = new ChromeExtensionPipeRegistry({
-      directory,
       authority: withMacChromiumFamilies(TEST_CHROME_AUTHORITY),
-      expectedPeerIdentity: peerIdentity,
-      readHostPeer: () => {
-        authorized += 1;
-        return readHostPeer();
-      },
-      readBrowserPeer: () => {
-        expect(authorized).toBe(++attributed);
-        return { bundleId, teamId, iconPath: "/AppIcon.icns" };
-      },
+      transport: makeTransport({
+        browser: () => ({ bundleId, teamId, iconPath: "/AppIcon.icns" }),
+        directory,
+        onConnection: () => {
+          connections += 1;
+        },
+      }),
     });
 
     expect((await registry.refresh()).instances).toMatchObject([
@@ -232,10 +225,10 @@ describe("Chrome extension pipe registry", () => {
     expect((await registry.refresh()).instances).toMatchObject([
       { family: "chrome", extensionInstanceId: "profile", application: { family: "arc" } },
     ]);
-    const beforeFocus = authorized;
+    const beforeFocus = connections;
     const focus = { extensionInstanceId: "profile", sessionId: "owner", tabId: "1" };
     await registry.focusPresentation(focus);
-    expect(authorized - beforeFocus).toBe(1);
+    expect(connections - beforeFocus).toBe(1);
     expect(requests.at(-1)).toMatchObject({ method: "focusTab", params: { tabId: 1 } });
 
     bundleId = "company.thebrowser.dia";
@@ -257,12 +250,10 @@ describe("Chrome extension pipe registry", () => {
     const diagnostics: string[] = [];
     const registry = new ChromeExtensionPipeRegistry({
       authority: TEST_CHROME_AUTHORITY,
-      directory,
-      expectedPeerIdentity: peerIdentity,
       healthCheckIntervalMs: 60_000,
       onDiagnostic: ({ code }) => diagnostics.push(code),
       requestTimeoutMs: 500,
-      readHostPeer,
+      transport: makeTransport({ directory }),
     });
 
     expect(await registry.refresh()).toEqual({ instances: [], providerReady: false, revision: 0 });
@@ -288,11 +279,9 @@ describe("Chrome extension pipe registry", () => {
     );
     const registry = new ChromeExtensionPipeRegistry({
       authority: TEST_CHROME_AUTHORITY,
-      directory,
-      expectedPeerIdentity: peerIdentity,
       healthCheckIntervalMs: 60_000,
       requestTimeoutMs: 500,
-      readHostPeer,
+      transport: makeTransport({ directory }),
     });
     await registry.start();
 
@@ -316,38 +305,9 @@ describe("Chrome extension pipe registry", () => {
     const directory = path.join("/tmp", `nodex-chrome-missing-${process.pid}-${Date.now()}`);
     const registry = new ChromeExtensionPipeRegistry({
       authority: TEST_CHROME_AUTHORITY,
-      directory,
-      expectedPeerIdentity: peerIdentity,
-      readHostPeer,
+      transport: makeTransport({ directory }),
     });
     expect(await registry.refresh()).toEqual({ instances: [], providerReady: false, revision: 0 });
-  });
-
-  test("rejects same-UID fake sockets before getInfo and logs the failure class once", async () => {
-    if (process.platform === "win32") return;
-    const directory = await makeDirectory();
-    const requests: Array<{ readonly method: string; readonly params: unknown }> = [];
-    await makeBackend(directory, "fake.sock", { extensionInstanceId: "forged" }, requests);
-    await makeBackend(directory, "another-fake.sock", {}, requests);
-    const diagnostics: string[] = [];
-    const registry = new ChromeExtensionPipeRegistry({
-      authority: TEST_CHROME_AUTHORITY,
-      directory,
-      expectedPeerIdentity: peerIdentity,
-      onDiagnostic: ({ code }) => diagnostics.push(code),
-      requestTimeoutMs: 500,
-      readHostPeer: () => null,
-    });
-
-    const fault = await registry.refresh();
-    expect(fault).toMatchObject({
-      instances: [],
-      providerReady: false,
-      probeFailure: expect.any(String),
-    });
-    expect(await registry.refresh()).toEqual(fault);
-    expect(diagnostics).toEqual(["peer-rejected"]);
-    expect(requests).toEqual([]);
   });
 
   test("reports early connection closure and clears the fault when the host answers again", async () => {
@@ -364,10 +324,8 @@ describe("Chrome extension pipe registry", () => {
     );
     const registry = new ChromeExtensionPipeRegistry({
       authority: TEST_CHROME_AUTHORITY,
-      directory,
-      expectedPeerIdentity: peerIdentity,
       onDiagnostic: ({ code }) => diagnostics.push(code),
-      readHostPeer,
+      transport: makeTransport({ directory }),
     });
 
     expect(await registry.refresh()).toMatchObject({
@@ -393,10 +351,8 @@ describe("Chrome extension pipe registry", () => {
     const registry = new ChromeExtensionPipeRegistry({
       authority: TEST_CHROME_AUTHORITY,
       candidateSocketNames: ["probe.sock"],
-      directory,
-      expectedPeerIdentity: peerIdentity,
       requestTimeoutMs: 500,
-      readHostPeer,
+      transport: makeTransport({ directory }),
     });
 
     expect(await registry.refresh()).toEqual({
@@ -419,25 +375,5 @@ describe("Chrome extension pipe registry", () => {
         },
       },
     ]);
-  });
-
-  test.each([
-    { ...peerIdentity, teamId: "OTHERTEAM" },
-    { ...peerIdentity, signingIdentifier: "other-host" },
-  ])("rejects a signed peer whose native-host identity does not match", async (wrongIdentity) => {
-    if (process.platform === "win32") return;
-    const directory = await makeDirectory();
-    const requests: Array<{ readonly method: string; readonly params: unknown }> = [];
-    await makeBackend(directory, "wrong-peer.sock", {}, requests);
-    const registry = new ChromeExtensionPipeRegistry({
-      authority: TEST_CHROME_AUTHORITY,
-      directory,
-      expectedPeerIdentity: peerIdentity,
-      requestTimeoutMs: 500,
-      readHostPeer: () => wrongIdentity,
-    });
-
-    expect(await registry.refresh()).toMatchObject({ instances: [], providerReady: false });
-    expect(requests).toEqual([]);
   });
 });

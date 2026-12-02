@@ -1,0 +1,1 @@
+Existing-browser control on macOS can connect to the ChatGPT extension again. Nodex now reaches the extension's native host from a child of its signed Node runtime, which is the process lineage the host trusts, so Browser Use works in the production app instead of the host closing the connection after the first request.
