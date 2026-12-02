@@ -139,15 +139,19 @@ describe("materializeBundledDesktopToolMarketplace", () => {
       JSON.parse(
         fs.readFileSync(path.join(result.chrome!.rootPath, ".codex-plugin", "plugin.json"), "utf8"),
       ),
-    ).toMatchObject({ name: "chrome", version: "1.0.0-test" });
+    ).toMatchObject({ name: "chrome", version: "1.0.0-test+nodex.1" });
     expect(
       fs.readFileSync(path.join(result.chrome!.rootPath, "scripts", "extension-ids.json"), "utf8"),
     ).toContain("fixture:marketplace/plugins/chrome/scripts/extension-ids.json");
-    expect(fs.existsSync(path.join(result.chrome!.rootPath, "client.js"))).toBe(false);
+    // The Chrome plugin's own skill imports the shared Browser client from its root.
+    expect(fs.existsSync(path.join(result.chrome!.rootPath, "client.js"))).toBe(true);
+    expect(fs.existsSync(path.join(result.chrome!.rootPath, "service.js"))).toBe(true);
     expect(fs.existsSync(path.join(result.browser.rootPath, "client.js"))).toBe(true);
     expect(relativeFiles(result.chrome!.rootPath)).toEqual(
       [
         path.join(".claude-plugin", "plugin.json"),
+        "client.js",
+        "service.js",
         ...relativeFiles(fixture.bundle.paths.chromePluginRoot!),
       ].sort(),
     );
@@ -173,9 +177,11 @@ describe("materializeBundledDesktopToolMarketplace", () => {
     expect(JSON.parse(result.materializationKey)).toMatchObject({
       chromePluginClosure: expect.arrayContaining([
         expect.objectContaining({ relativePath: ".codex-plugin/plugin.json" }),
+        expect.objectContaining({ relativePath: "client.js" }),
         expect.objectContaining({ relativePath: "scripts/installManifest.mjs" }),
+        expect.objectContaining({ relativePath: "service.js" }),
       ]),
-      chromePluginVersion: "1.0.0-test",
+      chromePluginVersion: "1.0.0-test+nodex.1",
       computerUsePluginVersion: "1.0.0-test+nodex.1",
       schemaVersion: 6,
     });

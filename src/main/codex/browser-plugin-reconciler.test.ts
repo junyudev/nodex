@@ -121,6 +121,7 @@ async function makeRuntime() {
 }
 
 const MATERIALIZED_BROWSER_VERSION = "1.0.0-test+nodex.6";
+const MATERIALIZED_CHROME_VERSION = "1.0.0-test+nodex.1";
 const MATERIALIZED_COMPUTER_USE_VERSION = "1.0.0-test+nodex.1";
 const MATERIALIZED_VERSIONS = {
   browser: MATERIALIZED_BROWSER_VERSION,
@@ -854,7 +855,7 @@ describe("BrowserPluginReconciler", () => {
                       enabled: false,
                       installed: installed.has("chrome"),
                       name: "chrome",
-                      version: "1.0.0-test",
+                      version: MATERIALIZED_CHROME_VERSION,
                     }),
                   ],
                 },
@@ -903,7 +904,7 @@ describe("BrowserPluginReconciler", () => {
           expect(yield* reconciler.ensureInstalled).toMatchObject({
             chrome: {
               enabled: true,
-              installedVersion: "1.0.0-test",
+              installedVersion: MATERIALIZED_CHROME_VERSION,
               pluginRoot: path.join(fixture.marketplaceRoot, "plugins", "chrome"),
               status: "ready",
             },
