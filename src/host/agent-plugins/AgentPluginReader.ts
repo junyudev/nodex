@@ -108,12 +108,13 @@ function withModPresentation(
   presentation: AgentPluginPresentation | undefined,
   mod: ModManifest | null,
 ): { presentation?: AgentPluginPresentation } {
-  if (!mod?.displayName && !mod?.icon) return presentation ? { presentation } : {};
+  if (!mod?.displayName && !mod?.icon && !mod?.glyph) return presentation ? { presentation } : {};
   return {
     presentation: {
       ...presentation,
       ...(presentation?.displayName || !mod.displayName ? {} : { displayName: mod.displayName }),
       ...(presentation?.logo || !mod.icon ? {} : { logo: mod.icon }),
+      ...(mod.glyph && { glyph: mod.glyph }),
     },
   };
 }
