@@ -3,8 +3,9 @@ import path from "node:path";
 import * as Effect from "effect/Effect";
 import type { ScopedCallbackRuntime } from "../../app/ScopedCallbackRuntime";
 import type { WindowsDesktopToolsService } from "../../platform/node/WindowsDesktopTools";
-import type { WindowsChromePipeTransport } from "./ChromeExtensionPipeRegistry";
+import type { ChromeExtensionPipeTransport } from "./ChromeExtensionPipeTransport";
 
+const WINDOWS_CHROME_PIPE_PREFIX = "codex-browser-use";
 const maxVerifiedImages = 64;
 const normalizeImagePath = (image: string) => path.win32.normalize(image).toLowerCase();
 
@@ -20,7 +21,7 @@ export function createWindowsChromePipeTransport(options: {
   readonly nativeHostPath: string;
   readonly verifyHost: () => Promise<void>;
   readonly verifyForeignHost: (image: string, signal: AbortSignal) => Promise<void>;
-}): WindowsChromePipeTransport {
+}): ChromeExtensionPipeTransport {
   const { callbacks, native, nativeHostPath, verifyHost, verifyForeignHost } = options;
   const ownImage = normalizeImagePath(nativeHostPath);
   const verifiedImages = new Map<string, string>();
@@ -48,8 +49,21 @@ export function createWindowsChromePipeTransport(options: {
   };
 
   return {
-    enumerate: async (prefix, limit) =>
-      (await callbacks.runPromise(native.enumeratePipes(prefix, limit))).names,
+    enumerate: async (limit) => {
+      const prefix = `\\\\.\\pipe\\${WINDOWS_CHROME_PIPE_PREFIX}`;
+      return [
+        ...new Set(
+          (await callbacks.runPromise(native.enumeratePipes(WINDOWS_CHROME_PIPE_PREFIX, limit)))
+            .names,
+        ),
+      ]
+        .filter(
+          (endpoint) =>
+            endpoint.toLowerCase().startsWith(prefix) &&
+            /^[a-z0-9_.-]*$/iu.test(endpoint.slice(prefix.length)),
+        )
+        .slice(0, limit);
+    },
     withPeer: (endpoint, signal, use) =>
       callbacks.runPromise(
         Effect.gen(function* () {
@@ -61,7 +75,7 @@ export function createWindowsChromePipeTransport(options: {
             try: async () => {
               await authorize(peer.imagePath, signal);
               signal.throwIfAborted();
-              return use(stream);
+              return use(stream, null);
             },
             catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
           });

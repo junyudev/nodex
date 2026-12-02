@@ -1,12 +1,10 @@
 import { createHash, randomUUID, verify as verifySignature } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { constants as fsConstants, promises as fs } from "node:fs";
-import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium, type BrowserContext, type Worker } from "playwright";
-import { createBrowserUsePeerAuthorizer } from "../../src/main/browser-use/browser-use-peer-authorizer";
 import {
   BrowserUseNativePipeFrameDecoder,
   encodeBrowserUseNativePipeFrame,
@@ -17,10 +15,13 @@ import {
 } from "../../src/main/browser-use/chrome/ChromeBrowserFamilyRegistry";
 import {
   ChromeExtensionPipeRegistry,
-  isSafeChromeExtensionSocketDirectoryMetadata,
   type ChromeExtensionPipeRegistrySnapshot,
-  type ChromeNativeHostPeerIdentity,
 } from "../../src/main/browser-use/chrome/ChromeExtensionPipeRegistry";
+import {
+  createMacChromePipeTransport,
+  isSafeChromeExtensionSocketDirectoryMetadata,
+} from "../../src/main/browser-use/chrome/MacChromePipeTransport";
+import type { ChromeExtensionPipeTransport } from "../../src/main/browser-use/chrome/ChromeExtensionPipeTransport";
 import {
   installChromeNativeHost,
   readChromeNativeHostIdentity,
@@ -41,6 +42,15 @@ const BROWSER_EXECUTABLE_ENV = "NODEX_CHROME_CONTROL_E2E_BROWSER_EXECUTABLE";
 const EVIDENCE_PATH_ENV = "NODEX_CHROME_CONTROL_E2E_EVIDENCE_PATH";
 const REEXEC_ENV = "NODEX_CHROME_CONTROL_E2E_SIGNED_NODE";
 const SOCKET_DIRECTORY = "/tmp/codex-browser-use";
+const REPOSITORY_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const MAC_PEER_ADDON_PATH = path.join(
+  REPOSITORY_ROOT,
+  ".generated",
+  "browser-peer-runtime",
+  process.arch,
+  "nodex-browser-peer.node",
+);
+const MAC_PEER_BRIDGE_PATH = path.join(REPOSITORY_ROOT, "resources", "browser-peer-bridge.cjs");
 const REQUEST_TIMEOUT_MS = 2_000;
 const RUN_TIMEOUT_MS = 20_000;
 const MAX_CRX_BYTES = 64 * 1024 * 1024;
@@ -736,59 +746,54 @@ async function requestAttestedSocket(
   socketPath: string,
   method: string,
   params: Record<string, unknown>,
-  authorizer: ReturnType<typeof createBrowserUsePeerAuthorizer>,
-  expectedIdentity: ChromeNativeHostPeerIdentity,
+  transport: ChromeExtensionPipeTransport,
 ): Promise<unknown> {
   const id = requestId;
   requestId += 1;
-  const socket = net.createConnection(socketPath);
-  const decoder = new BrowserUseNativePipeFrameDecoder();
-  try {
-    return await new Promise((resolve, reject) => {
-      let settled = false;
-      const finish = (error: unknown, result?: unknown): void => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timeout);
-        socket.removeAllListeners();
-        if (error) reject(error);
-        else resolve(result);
-      };
-      const timeout = setTimeout(
-        () => finish(new Error(`${method} timed out`)),
-        REQUEST_TIMEOUT_MS,
-      );
-      socket.once("connect", () => {
-        const authorization = authorizer(socket);
-        if (
-          authorization.teamId !== expectedIdentity.teamId ||
-          authorization.signingIdentifier !== expectedIdentity.signingIdentifier
-        ) {
-          finish(new Error("Socket peer did not match the attested native host"));
-          return;
-        }
-        socket.write(
+  return await transport.withPeer(
+    socketPath,
+    AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    async (stream) => {
+      const decoder = new BrowserUseNativePipeFrameDecoder();
+      return await new Promise((resolve, reject) => {
+        let settled = false;
+        const finish = (error: unknown, result?: unknown): void => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timeout);
+          stream.off("data", onData);
+          stream.off("error", onError);
+          stream.off("close", onClose);
+          if (error) reject(error);
+          else resolve(result);
+        };
+        const timeout = setTimeout(
+          () => finish(new Error(`${method} timed out`)),
+          REQUEST_TIMEOUT_MS,
+        );
+        const onData = (chunk: Buffer) => {
+          try {
+            for (const message of decoder.push(chunk)) {
+              const response: unknown = JSON.parse(message);
+              if (!isRecord(response) || response.id !== id) continue;
+              if (response.error !== undefined) finish(new Error(`${method} failed`));
+              else finish(null, response.result);
+            }
+          } catch (error) {
+            finish(error);
+          }
+        };
+        const onError = (error: unknown) => finish(error);
+        const onClose = () => finish(new Error(`${method} socket closed`));
+        stream.on("data", onData);
+        stream.once("error", onError);
+        stream.once("close", onClose);
+        stream.write(
           encodeBrowserUseNativePipeFrame(JSON.stringify({ id, jsonrpc: "2.0", method, params })),
         );
       });
-      socket.on("data", (chunk) => {
-        try {
-          for (const message of decoder.push(chunk)) {
-            const response: unknown = JSON.parse(message);
-            if (!isRecord(response) || response.id !== id) continue;
-            if (response.error !== undefined) finish(new Error(`${method} failed`));
-            else finish(null, response.result);
-          }
-        } catch (error) {
-          finish(error);
-        }
-      });
-      socket.once("error", (error) => finish(error));
-      socket.once("close", () => finish(new Error(`${method} socket closed`)));
-    });
-  } finally {
-    socket.destroy();
-  }
+    },
+  );
 }
 
 async function writeJsonAtomically(filePath: string, value: unknown): Promise<void> {
@@ -990,17 +995,13 @@ async function runSignedGate(config: ChromeControlDisposableE2EConfig): Promise<
     const newSocketNames = await waitForNewSocketNames(beforeSockets);
     createdSocketNames = newSocketNames;
     const expectedPeerIdentity = install.peerIdentity;
-    const rawAuthorizer = createBrowserUsePeerAuthorizer({
-      addonPath: selection.paths.peerAuthorization,
-      mode: "development",
-      platform: "darwin",
+    const transport = createMacChromePipeTransport({
+      addonPath: MAC_PEER_ADDON_PATH,
+      bridgeScriptPath: MAC_PEER_BRIDGE_PATH,
+      directory: SOCKET_DIRECTORY,
+      expectedPeerIdentity,
+      nodePath: selection.paths.node,
     });
-    const authorizationEvidence: Array<{
-      readonly authorized: boolean;
-      readonly reason?: string;
-      readonly signingIdentifier?: string;
-      readonly teamId?: string;
-    }> = [];
     let registries: Array<{
       readonly name: string;
       readonly registry: ChromeExtensionPipeRegistry;
@@ -1010,16 +1011,9 @@ async function runSignedGate(config: ChromeControlDisposableE2EConfig): Promise<
         const registry = new ChromeExtensionPipeRegistry({
           authority: selection.authority,
           candidateSocketNames: [name],
-          directory: SOCKET_DIRECTORY,
-          expectedPeerIdentity,
           healthCheckIntervalMs: 60_000,
           requestTimeoutMs: REQUEST_TIMEOUT_MS,
-          readHostPeer: (socket) => {
-            const result = rawAuthorizer(socket);
-            if (authorizationEvidence.length < 16) authorizationEvidence.push(result);
-            const { signingIdentifier, teamId } = result;
-            return signingIdentifier && teamId ? { signingIdentifier, teamId } : null;
-          },
+          transport,
         });
         const snapshot = await registry.start();
         return { name, registry, snapshot };
@@ -1055,7 +1049,6 @@ async function runSignedGate(config: ChromeControlDisposableE2EConfig): Promise<
         },
         provider: {
           candidateCount: registries.length,
-          peerAuthorizations: authorizationEvidence,
           readyCount: ready.length,
         },
         runtime: {
@@ -1095,8 +1088,7 @@ async function runSignedGate(config: ChromeControlDisposableE2EConfig): Promise<
       path.join(SOCKET_DIRECTORY, selected.name),
       "getTabs",
       { session_id: "nodex-disposable-focus", turn_id: "nodex-disposable-focus-turn" },
-      rawAuthorizer,
-      expectedPeerIdentity,
+      transport,
     );
     let wrongInstanceRejected = false;
     try {
@@ -1170,7 +1162,6 @@ async function runSignedGate(config: ChromeControlDisposableE2EConfig): Promise<
       },
       provider: {
         instance,
-        peerAuthorizations: authorizationEvidence,
         ready: readySnapshot.providerReady,
         revision: readySnapshot.revision,
       },

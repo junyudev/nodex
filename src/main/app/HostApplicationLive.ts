@@ -188,6 +188,7 @@ const chromeControl = Layer.unwrap(
     const components = yield* AppComponents;
     const activation = codex.desktopTools.browserRuntimeActivation;
     const component = activation?.source === "component" ? activation : undefined;
+    const macBrowserPeer = platform === "darwin" ? loadMacBrowserPeer(config) : undefined;
     const windowsComponentChanges =
       platform === "win32" && component && codex.windowsDesktopTools
         ? components.changes.pipe(
@@ -223,7 +224,9 @@ const chromeControl = Layer.unwrap(
         codex.desktopTools.browserRuntime.status !== "available"
           ? component.available.pipe(Effect.asVoid)
           : undefined,
-      ...(platform === "darwin" ? loadMacBrowserPeer(config) : undefined),
+      ...(macBrowserPeer
+        ? { isBrowserRunning: macBrowserPeer.isBrowserRunning, macBrowserPeer }
+        : {}),
       registration: config.chromeHostRegistration ?? { kind: "disabled" },
       windowsInstallationDirectory:
         config.isPackaged && platform === "win32" ? path.dirname(config.resourcesPath) : undefined,

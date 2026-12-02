@@ -38,6 +38,11 @@ import {
 } from "../browser-use/chrome/WindowsChromeNativeHost";
 import { createWindowsChromePipeTransport } from "../browser-use/chrome/WindowsChromePipeTransport";
 import {
+  createMacChromePipeTransport,
+  type MacChromePipeTransportOptions,
+} from "../browser-use/chrome/MacChromePipeTransport";
+import type { ChromeNativeHostPeerIdentity } from "../browser-use/chrome/ChromeExtensionPipeTransport";
+import {
   loadChromeBrowserAuthority,
   type ChromeBrowserAuthority,
 } from "../browser-use/chrome/ChromeBrowserFamilyRegistry";
@@ -46,7 +51,6 @@ import {
   type ChromeExtensionFocusInput,
   type ChromeExtensionInstanceSnapshot,
   type ChromeExtensionPipeRegistrySnapshot,
-  type ChromeNativeHostPeerIdentity,
 } from "../browser-use/chrome/ChromeExtensionPipeRegistry";
 import {
   ChromeHostRegistrationInUse,
@@ -607,12 +611,11 @@ export interface ChromeControlRuntimeOptions {
   readonly platform: NodeJS.Platform;
   readonly architecture?: string;
   readonly isBrowserRunning?: ChromeControlRuntimePorts["isBrowserRunning"];
-  readonly readBrowserPeer?: ConstructorParameters<
-    typeof ChromeExtensionPipeRegistry
-  >[0]["readBrowserPeer"];
-  readonly readHostPeer?: ConstructorParameters<
-    typeof ChromeExtensionPipeRegistry
-  >[0]["readHostPeer"];
+  readonly macBrowserPeer?: {
+    readonly addonPath: string;
+    readonly bridgeScriptPath: string;
+    readonly readHostPeer: MacChromePipeTransportOptions["readHostPeer"];
+  };
   readonly localAppData?: string;
   readonly runtimeStateHome: string;
   readonly windowsInstallationDirectory?: string;
@@ -727,11 +730,14 @@ const chromeControlLayer = (
             )
           : { error: null, value: null };
       const authority = authorityResult.value;
+      const peerTransportAvailable =
+        options.platform !== "darwin" || options.macBrowserPeer !== undefined;
       const bundleSupported =
         platformSupported &&
         bundle !== null &&
         chromeCapability?.status === "available" &&
-        authority !== null;
+        authority !== null &&
+        peerTransportAvailable;
       const requested = platformSupported && chromeCapability?.status === "available";
       const browserIconPaths =
         bundleSupported && bundle && authority
@@ -936,7 +942,7 @@ const chromeControlLayer = (
                 makeRegistry: () =>
                   new ChromeExtensionPipeRegistry({
                     authority,
-                    windows: transport,
+                    transport,
                     requestTimeoutMs: 4000,
                     onDiagnostic: (diagnostic) =>
                       logger.warn("Chrome provider diagnostic", diagnostic),
@@ -959,10 +965,18 @@ const chromeControlLayer = (
         registrationKind: options.registration.kind,
         makeRegistry: (peerIdentity) => {
           if (!authority || !bundle) throw new Error("Chrome authority is unavailable");
+          if (options.platform !== "darwin" || !options.macBrowserPeer) {
+            throw new Error("Chrome peer transport is unavailable");
+          }
           return new ChromeExtensionPipeRegistry({
             authority,
-            expectedPeerIdentity: peerIdentity,
-            readBrowserPeer: options.readBrowserPeer,
+            transport: createMacChromePipeTransport({
+              addonPath: options.macBrowserPeer.addonPath,
+              bridgeScriptPath: options.macBrowserPeer.bridgeScriptPath,
+              expectedPeerIdentity: peerIdentity,
+              nodePath: bundle.paths.node,
+              readHostPeer: options.macBrowserPeer.readHostPeer,
+            }),
             onDiagnostic: (diagnostic) => logger.warn("Chrome provider diagnostic", diagnostic),
             onSnapshot: (snapshot) =>
               logger.info("Chrome provider connection changed", {
@@ -970,7 +984,6 @@ const chromeControlLayer = (
                 providerReady: snapshot.providerReady,
                 revision: snapshot.revision,
               }),
-            readHostPeer: options.readHostPeer ?? (() => null),
           });
         },
         requested,
