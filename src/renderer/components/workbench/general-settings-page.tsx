@@ -11,6 +11,7 @@ import { useTipsState } from "@/features/tips/tips-state";
 import { CodexRequestDiagnostics } from "@/features/local-conversation/codex-request-diagnostics";
 import { AppUpdateSettingRows } from "./app-update-settings-control";
 import { AppComponentsSettingsSection } from "@/features/app-components/app-components-settings-section";
+import { AgentHistorySettingRow } from "@/features/usage-history/agent-history-access";
 import { MiniSettingRow } from "./mini-setting-row";
 import { OpenAtLoginSettingRow } from "./open-at-login-setting-row";
 import {
@@ -86,6 +87,7 @@ export function GeneralSettingsPage({ onPathChange, open }: SettingsSectionPageP
       <SectionBlock id="privacy" title={intl.formatMessage(settingsMessages.generalPrivacy)}>
         <DiagnosticsSettingRows open={open} />
         <TelemetrySettingRows open={open} />
+        <AgentHistorySettingRow open={open} />
         <SettingRow
           label={linkFaviconsLabel}
           description={intl.formatMessage(settingsMessages.generalLinkFaviconDescription)}

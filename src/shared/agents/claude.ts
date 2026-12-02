@@ -207,7 +207,7 @@ export const claudeAgent = {
   capabilities: {
     predictions: "native",
     automation: { modelSource: "native" },
-    insightsLedger: "claude",
+    usageLedger: "claude",
     cliBootstrap: true,
     utilityModels: {
       beforeCatalog: "haiku",

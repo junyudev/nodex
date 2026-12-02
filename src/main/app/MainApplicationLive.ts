@@ -32,7 +32,9 @@ import * as HostKernel from "../../host/HostKernel";
 import { SpacePageFileHosts } from "../page-files/SpacePageFileHosts";
 import { SessionSnoozeRuntime } from "../host-runtime/SessionSnoozeRuntime";
 import { ChatSearch, live as chatSearchLive } from "../chat-search/ChatSearch";
-import { live as insightsLive } from "../insights/Insights";
+import { live as usageHistoryLive } from "../usage-history/UsageHistory";
+import { live as modNodexToolsLive } from "../mods/ModNodexToolsLive";
+import { live as modViewStorageCleanupLive } from "../mods/ModViewStorageCleanup";
 import * as Effect from "effect/Effect";
 import * as HostMarkdown from "../../host/HostMarkdown";
 import * as Exit from "effect/Exit";
@@ -197,9 +199,15 @@ const interactionsGraph = ConversationApplicationLive.interactions.pipe(
       runtimeHealthMonitor,
       memoryRecorder,
       gitActions,
+      modViewStorageCleanupLive,
     ).pipe(Layer.provideMerge(executionGraph)),
   ),
-  Layer.provideMerge(insightsLive.pipe(Layer.provideMerge(executionGraph))),
+  Layer.provideMerge(
+    modNodexToolsLive.pipe(
+      Layer.provideMerge(usageHistoryLive),
+      Layer.provideMerge(executionGraph),
+    ),
+  ),
 );
 const protocolGraph = ConversationApplicationLive.protocol.pipe(
   Layer.provideMerge(interactionsGraph),

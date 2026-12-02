@@ -1,7 +1,7 @@
 import { agentDefinition } from "../../shared/agents/registry";
 import { posix, win32 } from "node:path";
 import type { AgentRuntimeConfiguration } from "@nodex/agent-runtime/contracts";
-import type { InsightsUsageSource } from "../../shared/insights";
+import type { UsageSource } from "../../shared/usage-history";
 import { z } from "zod";
 import type { NativeSessionSource } from "../../shared/native-session-catalog";
 import { antigravityAgent } from "../../shared/agents/antigravity";
@@ -103,15 +103,15 @@ export function nativeImportSources(
  * even without a configured provider, since that history predates Nodex. Homes only Nodex writes
  * to, managed accounts and the Profile's own Agent home, hold nothing but Nodex's work.
  */
-export function insightsUsageSources(
+export function usageHistorySources(
   input: NativeHistoryHost & {
     readonly configuration: AgentRuntimeConfiguration;
     readonly codexHome: string;
   },
-): readonly InsightsUsageSource[] {
+): readonly UsageSource[] {
   const paths = nativeHistoryPaths(input);
-  const sources = new Map<string, InsightsUsageSource>();
-  const add = (source: InsightsUsageSource) => {
+  const sources = new Map<string, UsageSource>();
+  const add = (source: UsageSource) => {
     const key = `${source.provider}\u0000${source.home}`;
     if (source.origin === "nodex" || !sources.has(key)) sources.set(key, source);
   };
@@ -132,7 +132,7 @@ export function insightsUsageSources(
     );
     const configured = claudeHome.safeParse(provider.config).data?.homePath?.trim() ?? "";
     const origin = provider.source === "nodex" ? "nodex" : "external";
-    const ledger = agentDefinition(provider.driver).capabilities.insightsLedger;
+    const ledger = agentDefinition(provider.driver).capabilities.usageLedger;
     if (ledger === "claude") {
       const home = paths.instanceClaudeDirectory(configured, variables);
       if (home) add({ provider: "claude", home, origin });

@@ -1,17 +1,26 @@
-/** What Insights reads and shows. Transport-neutral: Agent Runtime, Main and renderer share these. */
+/** Aggregate usage and Library counts shared by the Runtime, Main, and their readers. */
 
-export type InsightsOrigin = "all" | "nodex";
+export type UsageOrigin = "all" | "nodex";
 
-/** A provider home whose transcripts count toward Insights. `nodex` homes hold only Nodex's own work. */
-export interface InsightsUsageSource {
+/** A provider home whose transcripts contribute to usage history. `nodex` homes hold only Nodex's own work. */
+export interface UsageSource {
   readonly provider: "claude" | "codex";
   readonly home: string;
   readonly origin: "nodex" | "external";
 }
 
-export type InsightsHistoryAccess = "unset" | "granted";
+export type AgentHistoryAccess = "unset" | "granted";
 
-export interface InsightsModelDay {
+export interface AgentHistoryAccessState {
+  readonly access: AgentHistoryAccess;
+}
+
+export interface UsageHistoryQuery {
+  readonly timeZone: string;
+  readonly origin: UsageOrigin;
+}
+
+export interface UsageModelDay {
   /** Calendar day in the requested time zone, `YYYY-MM-DD`. */
   readonly day: string;
   readonly provider: "claude" | "codex";
@@ -27,7 +36,7 @@ export interface InsightsModelDay {
   readonly priced: boolean;
 }
 
-export interface InsightsAgentDay {
+export interface UsageAgentDay {
   readonly day: string;
   readonly turns: number;
   readonly activeSeconds: number;
@@ -35,7 +44,7 @@ export interface InsightsAgentDay {
   readonly peakAgents: number;
 }
 
-export interface InsightsScanProgress {
+export interface UsageScanProgress {
   readonly state: "idle" | "scanning";
   readonly filesDone: number;
   readonly filesTotal: number;
@@ -44,29 +53,32 @@ export interface InsightsScanProgress {
   readonly finishedAtMs: number | null;
 }
 
-export type InsightsPricingStatus = "fresh" | "cached" | "unavailable";
+export type UsagePricingStatus = "fresh" | "cached" | "unavailable";
 
-export interface InsightsUsageSnapshot {
-  readonly access: InsightsHistoryAccess;
+export interface UsageHistorySnapshot extends AgentHistoryAccessState {
   /** Advances whenever the numbers below may have changed. */
   readonly revision: number;
-  readonly scan: InsightsScanProgress;
-  readonly pricing: InsightsPricingStatus;
-  readonly models: readonly InsightsModelDay[];
+  readonly scan: UsageScanProgress;
+  readonly pricing: UsagePricingStatus;
+  readonly models: readonly UsageModelDay[];
   readonly messages: readonly (readonly [day: string, count: number])[];
   readonly conversations: readonly (readonly [day: string, count: number])[];
   /** Sparse: a day and hour with no tokens is absent. */
   readonly hours: readonly (readonly [day: string, hour: number, tokens: number])[];
-  readonly agents: readonly InsightsAgentDay[];
+  readonly agents: readonly UsageAgentDay[];
 }
 
-export interface InsightsContentSnapshot {
+export interface UsageHistoryLibrarySnapshot {
   readonly pageTotal: number;
   readonly blockTotal: number;
   readonly taskTotal: number;
   readonly tasksDoneTotal: number;
   readonly pagesCreated: readonly (readonly [day: string, count: number])[];
   readonly tasksDone: readonly (readonly [day: string, count: number])[];
+}
+
+export interface UsageHistoryResult extends UsageHistorySnapshot {
+  readonly library: UsageHistoryLibrarySnapshot | null;
 }
 
 const QUARTER_HOUR_MS = 15 * 60 * 1000;
