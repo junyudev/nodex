@@ -16,7 +16,7 @@ import { ModDevelopReviews } from "../../host/mods/ModDevelopReviews";
 import { ModRegistry, type ModRegistryError } from "../../host/mods/ModRegistry";
 import { MODS_MARKETPLACE, modId, modNameFromId } from "../../shared/mods/registry";
 import { makeModPluginReconciler } from "../codex/mod-plugin-reconciler";
-import { modDetail, modRow, modsMarketplace } from "./ModPluginModel";
+import { availableNodexMod, modDetail, modRow, modsMarketplace } from "./ModPluginModel";
 import { localProjectSourceRoots } from "../../shared/project-sources";
 import { MAIN_OBSERVATION_EVENT_CAPACITY } from "../runtime-limits";
 import { matchPluginDetailSkill, projectPluginMcpServers } from "./PluginDetailModel";
@@ -101,6 +101,9 @@ import { decodeChatGptBackendIdentity } from "../codex/chatgpt-backend-auth";
 import { createPluginInventoryPolicy } from "./PluginInventoryPolicy";
 import { pluginError, pluginFailure, PluginManagementError } from "./PluginManagementError";
 
+/** Queries that read Codex. Nodex answers the rest from its own Mod registry. */
+type NativePluginQuery = Exclude<keyof PluginQueries, "available-from-nodex" | "develop-reviews">;
+
 export class PluginManager extends Context.Service<
   PluginManager,
   {
@@ -119,8 +122,6 @@ export class PluginManager extends Context.Service<
     readonly changes: Stream.Stream<PluginManagementChanged>;
   }
 >()("nodex/main/codex-application/PluginManager") {}
-/** Queries that read Codex. Nodex answers the rest from its own Mod registry. */
-type NativePluginQuery = Exclude<keyof PluginQueries, "develop-reviews">;
 const failed = (error: PluginManagementError): PluginMutationResult<never> => ({
   status:
     error.code === "protected"
@@ -367,6 +368,7 @@ export const live = (options: {
       const hiddenNativeMod = (id: string) => modNameFromId(id) !== null;
       const rowPresentation = (row: PluginRow) => ({
         pluginName: row.summary.interface?.displayName ?? row.summary.name,
+        glyphUrl: row.glyphUrl,
         composerIconUrl: row.composerIconUrl,
         logoUrl: row.logoUrl,
         logoDarkUrl: row.logoDarkUrl,
@@ -1967,6 +1969,12 @@ export const live = (options: {
               );
               return localResult({ pluginId: record.id, selector: modSelector(record.name) });
             }
+            case "install-from-nodex": {
+              const record = yield* registry.installBundled(
+                (input as PluginCommands["install-from-nodex"]["input"]).pluginId,
+              );
+              return localResult({ pluginId: record.id, selector: modSelector(record.name) });
+            }
             case "folder-discard":
               return yield* registry.discard(
                 (input as PluginCommands["folder-discard"]["input"]).stagingId,
@@ -1982,9 +1990,11 @@ export const live = (options: {
               return localResult(
                 yield* registry.update((input as PluginCommands["update"]["input"]).pluginId, icon),
               );
-            case "uninstall":
-              yield* registry.uninstall((input as PluginCommands["uninstall"]["input"]).pluginId);
+            case "uninstall": {
+              const { pluginId, expectedSource } = input as PluginCommands["uninstall"]["input"];
+              yield* registry.uninstall(pluginId, expectedSource);
               return localResult(undefined);
+            }
             case "set-enabled": {
               const { pluginId, enabled } = input as PluginCommands["set-enabled"]["input"];
               yield* registry.setEnabled(pluginId, enabled);
@@ -2022,6 +2032,7 @@ export const live = (options: {
       const modCommandNames = [
         "folder-prepare",
         "folder-install",
+        "install-from-nodex",
         "folder-discard",
         "folder-update",
         "git-prepare",
@@ -2606,17 +2617,32 @@ export const live = (options: {
           rows: [...mods, ...native.rows],
         };
       });
+      const availableFromNodex = Effect.fn("PluginManager.availableFromNodex")(function* (
+        input: PluginContext,
+      ) {
+        if (!registry) return yield* modsUnavailable();
+        yield* resolveLocal(input);
+        const mods = yield* registry.availableBundled;
+        return mods.map((mod) => availableNodexMod(mod, icon));
+      });
       return PluginManager.of({
         loadCatalog,
         catalogInvalidations: Stream.fromPubSub(catalogInvalidations),
         changes: Stream.fromPubSub(events),
         query: <K extends keyof PluginQueries>(name: K, input: PluginQueries[K]["input"]) => {
-          const selector = input as PluginQueries["read"]["input"];
+          if (name === "available-from-nodex")
+            return availableFromNodex(input) as Effect.Effect<
+              PluginQueries[K]["output"],
+              PluginManagementError
+            >;
           if (name === "develop-reviews")
             return listDevelopReviews(input) as Effect.Effect<
               PluginQueries[K]["output"],
               PluginManagementError
             >;
+          const nativeName = name as Exclude<K, "available-from-nodex" | "develop-reviews">;
+          const nativeInput = input as PluginQueries[typeof nativeName]["input"];
+          const selector = input as PluginQueries["read"]["input"];
           if (registry && name === "read" && registrySelector(selector))
             return Effect.gen(function* () {
               yield* resolveLocal(input);
@@ -2651,12 +2677,12 @@ export const live = (options: {
                   ),
                 )
               )
-                return yield* nativeQuery("skill-contents", input as never);
+                return yield* nativeQuery(nativeName, nativeInput);
               return yield* standaloneSkills
                 .contents(path)
                 .pipe(Effect.map((value) => ({ ...value, status: "success" as const })));
             }) as Effect.Effect<PluginQueries[K]["output"], PluginManagementError>;
-          return nativeQuery(name as Exclude<K, "develop-reviews">, input);
+          return nativeQuery(nativeName, nativeInput);
         },
         command: <K extends keyof PluginCommands>(name: K, input: PluginCommands[K]["input"]) => {
           if (targetsRegistry(name, input))

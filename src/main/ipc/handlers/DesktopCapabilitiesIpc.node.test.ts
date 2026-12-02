@@ -82,6 +82,8 @@ describe("PluginManagerIpc", () => {
       for (const [command, input] of [
         ["folder-prepare", { folder: "relative" }],
         ["folder-install", { stagingId: "../unreviewed" }],
+        ["install-from-nodex", { pluginId: "../unreviewed@nodex-mods" }],
+        ["install-from-nodex", { pluginId: "fixture@local" }],
         ["folder-discard", { stagingId: "../unreviewed" }],
         [
           "set-project-scope",

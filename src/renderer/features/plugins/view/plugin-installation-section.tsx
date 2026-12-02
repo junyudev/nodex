@@ -98,7 +98,8 @@ export function PluginInstallationSection({
   const scope = pendingScope ?? view.projectScope;
   const { agents, codexOnly } = describeAgentSupport(view.agentSupport, "kinds", intl);
   const origin = view.row.origin;
-  const folder = origin?.kind === "git" ? null : (origin?.path ?? view.row.localFolder);
+  const folder =
+    origin?.kind === "folder" || origin?.kind === "develop" ? origin.path : view.row.localFolder;
 
   const changeScope = async (next: PluginProjectScope) => {
     setPendingScope(next);
@@ -122,7 +123,13 @@ export function PluginInstallationSection({
       })}
     >
       <dl>
-        {origin?.kind === "git" ? (
+        {origin?.kind === "bundled" ? (
+          <DetailProperty
+            label={intl.formatMessage({ id: "mods.installation.source", defaultMessage: "Source" })}
+          >
+            {intl.formatMessage({ id: "mods.origin.bundled", defaultMessage: "Ships with Nodex" })}
+          </DetailProperty>
+        ) : origin?.kind === "git" ? (
           <DetailProperty
             label={intl.formatMessage({
               id: "mods.installation.repository",
@@ -182,20 +189,22 @@ export function PluginInstallationSection({
             onChange={(next) => void changeScope(next)}
           />
         </DetailProperty>
-        <DetailProperty
-          label={intl.formatMessage({
-            id: "plugins.pluginInstallationSection.agents",
-            defaultMessage: "Agents",
-          })}
-          align={codexOnly == null ? "center" : "start"}
-        >
-          <div className="flex min-w-0 flex-col">
-            <span>{agents}</span>
-            {codexOnly == null ? null : (
-              <span className="text-sm text-token-description-foreground">{codexOnly}</span>
-            )}
-          </div>
-        </DetailProperty>
+        {view.nodexOnly ? null : (
+          <DetailProperty
+            label={intl.formatMessage({
+              id: "plugins.pluginInstallationSection.agents",
+              defaultMessage: "Agents",
+            })}
+            align={codexOnly == null ? "center" : "start"}
+          >
+            <div className="flex min-w-0 flex-col">
+              <span>{agents}</span>
+              {codexOnly == null ? null : (
+                <span className="text-sm text-token-description-foreground">{codexOnly}</span>
+              )}
+            </div>
+          </DetailProperty>
+        )}
       </dl>
     </DetailSection>
   );

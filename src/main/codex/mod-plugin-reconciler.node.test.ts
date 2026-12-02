@@ -3,6 +3,7 @@ import { PORTABLE_1_0_MANIFEST_SCHEMA } from "../../shared/agent-plugins/portabl
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import * as Effect from "effect/Effect";
 import { it } from "@effect/vitest";
 import { expect } from "vitest";
@@ -26,10 +27,19 @@ it.live(
         const source = join(home, "source");
         const codexHome = join(home, "codex");
         const cache = join(codexHome, "plugins", "cache", MODS_MARKETPLACE, name, "local");
+        const bundledFolder = fileURLToPath(
+          new URL("../../host/mods/fixtures/bundled-theme/", import.meta.url),
+        );
         const registry = yield* makeModRegistry(
           home,
-          makeModRegistryNode(process.env, process.platform),
+          makeModRegistryNode(process.env, process.platform, [bundledFolder]),
         );
+        expect((yield* registry.inventory).map(({ record }) => record.id)).toEqual([
+          modId("bundled-theme"),
+        ]);
+        expect(
+          catalogEntries(yield* Effect.promise(() => readFile(registry.catalogPath, "utf8"))),
+        ).toEqual([]);
         yield* Effect.promise(() => mkdir(source));
         const installGeneration = Effect.fnUntraced(function* (description: string) {
           yield* Effect.promise(() =>
@@ -52,7 +62,9 @@ it.live(
           Effect.promise(async () => {
             switch (method) {
               case "plugin/list": {
-                const current = catalogEntries(await readFile(registry.catalogPath, "utf8"))[0];
+                const entries = catalogEntries(await readFile(registry.catalogPath, "utf8"));
+                expect(entries.every((entry) => entry.name === name)).toBe(true);
+                const current = entries[0];
                 return {
                   marketplaces: !added
                     ? []
@@ -92,6 +104,7 @@ it.live(
                 added = true;
                 return { marketplaceName: MODS_MARKETPLACE };
               case "plugin/install": {
+                expect(params.pluginName).toBe(name);
                 const entry = catalogEntries(await readFile(registry.catalogPath, "utf8"))[0]!;
                 writes.push(method);
                 await rm(cache, { recursive: true, force: true });
@@ -146,5 +159,5 @@ it.live(
 );
 
 function catalogEntries(raw: string) {
-  return (JSON.parse(raw) as { plugins: { source: { path: string } }[] }).plugins;
+  return (JSON.parse(raw) as { plugins: { name: string; source: { path: string } }[] }).plugins;
 }

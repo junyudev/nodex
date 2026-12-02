@@ -67,6 +67,10 @@ extraResources:
     to: agent-skills
     filter:
       - "**/*"
+  - from: packages/insights/dist/mod
+    to: mods/insights
+    filter:
+      - "**/*"
   - from: resources/icon.png
     to: icon.png
   - from: resources/artifact-template-picker

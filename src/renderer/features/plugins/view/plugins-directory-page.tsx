@@ -37,6 +37,7 @@ import { useModReview } from "./mod-review-dialog";
 import { CodexRequiredState, useCodexPluginsUnavailable } from "./codex-required-state";
 import { CustomizeHeaderActions } from "./customize-header-actions";
 import { usePluginHelperActions } from "./use-plugin-helper-actions";
+import { FromNodexSection } from "./from-nodex-section";
 import {
   LoadMoreSentinel,
   NoPluginsFound,
@@ -275,6 +276,7 @@ export function PluginsDirectoryPage({
         }
       >
         <div className="-mx-2 flex min-h-0 flex-1 flex-col gap-8">
+          {overrideContent ? null : <FromNodexSection context={context} navigation={navigation} />}
           {overrideContent ??
             (tab === "personal" ? (
               <PersonalDirectory context={context} navigation={navigation} />
@@ -535,7 +537,10 @@ function SeeMoreLink({
   const withLogos = plugins
     .filter((row) => row.logoUrl != null || row.logoDarkUrl != null)
     .slice(0, 3);
-  const names = plugins.slice(0, 2).map(pluginDisplayName).join(", ");
+  const names = plugins
+    .slice(0, 2)
+    .map((row) => pluginDisplayName(row, intl.locale))
+    .join(", ");
   return (
     <button
       type="button"
