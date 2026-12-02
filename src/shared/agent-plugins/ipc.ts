@@ -5,13 +5,15 @@ import type {
   PluginAppLaunchInput,
 } from "./app-entrypoints";
 import type { PluginAppBinding } from "./app-binding";
-import type { ModTheme } from "../mods/manifest";
+import type { ModLocalizations, ModTheme } from "../mods/manifest";
 
 export interface ModCommandEntry {
   readonly pluginId: string;
   readonly pluginName: string;
+  readonly localizations?: ModLocalizations;
   /** The Mod's authorized logo, shown beside its commands. */
   readonly logoUrl: string | null;
+  readonly glyphUrl?: string | null;
   readonly id: string;
   readonly title: string;
 }
@@ -39,6 +41,7 @@ export interface ModCommandResult {
 export interface ModThemeEntry extends ModTheme {
   readonly pluginId: string;
   readonly pluginName: string;
+  readonly localizations?: ModLocalizations;
 }
 
 export type AgentPluginFailure = {

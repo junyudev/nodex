@@ -10,7 +10,7 @@ export function useOpenPluginDetail(
   return (row, options) => {
     const target = selectorToRouteTarget(row);
     const title = pluginDisplayName(row);
-    rememberPluginTitle(target.pluginId, title);
+    rememberPluginTitle(target.pluginId, row);
     navigation.openItem({ kind: "plugin", target }, { title, ...options });
   };
 }

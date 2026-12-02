@@ -1,6 +1,7 @@
 import { useIntl } from "@/lib/i18n";
 import { useQuery } from "@tanstack/react-query";
 import { NodexButton } from "@/components/ui/button";
+import { localizePluginApp } from "@/lib/mod-localization";
 import { pluginAppCatalogOptions } from "@/lib/plugin-app-adapter";
 import {
   pluginAppFileName,
@@ -46,7 +47,7 @@ export function WorkspaceFilePluginActions({
         id: "workspaceFiles.workspaceFilePluginActions.openWith",
         defaultMessage: "Open with",
       })}{" "}
-      {presentation.pluginName}
+      {localizePluginApp(presentation, intl.locale).pluginName}
     </NodexButton>
   ));
 }

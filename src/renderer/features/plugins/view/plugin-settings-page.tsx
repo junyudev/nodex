@@ -204,12 +204,12 @@ function PluginSettingsContent({
   const meta = view.summary.interface;
   const version = (view.summary.localVersion ?? view.summary.version)?.trim();
   const installedAt = view.summary.installedAt;
-  const name = pluginDisplayName(row);
+  const name = pluginDisplayName(row, intl.locale);
 
   return (
     <NodexSettingsPageSurface
       title={name}
-      subtitle={pluginTagline(view)}
+      subtitle={pluginTagline(view, intl.locale)}
       backSlot={backSlot}
       action={
         <div className="flex max-w-[42vw] flex-wrap justify-end gap-2">
@@ -218,7 +218,7 @@ function PluginSettingsContent({
             variant="secondary"
             onClick={() => {
               const target = selectorToRouteTarget(row);
-              rememberPluginTitle(target.pluginId, name);
+              rememberPluginTitle(target.pluginId, row);
               navigation.onOpenCustomize(buildPluginDetailPath(target));
             }}
           >
@@ -383,7 +383,7 @@ export function PluginSettingsPage({
           onSelect: onBack,
         },
       ]}
-      current={detail.data ? pluginDisplayName(detail.data.row) : undefined}
+      current={detail.data ? pluginDisplayName(detail.data.row, intl.locale) : undefined}
     />
   );
 

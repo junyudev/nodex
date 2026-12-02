@@ -1,5 +1,15 @@
 import { z } from "zod";
 import { NODEX_PLUGIN_NAMESPACE } from "../agent-plugins/types";
+import {
+  MOD_LOCALIZED_KINDS,
+  modContributionId as contributionId,
+  modDescription,
+  modLanguageTag,
+  modTitle as title,
+  type ModLocalization,
+  type ModLocalizations,
+} from "./mod-localizations";
+import { isModNodexTool, type ModNodexToolName } from "./nodex-tools";
 
 /**
  * A Mod's Nodex contributions: where it appears in Nodex and what it runs there. The file lives
@@ -9,17 +19,13 @@ import { NODEX_PLUGIN_NAMESPACE } from "../agent-plugins/types";
 export const MOD_MANIFEST_PATH = `${NODEX_PLUGIN_NAMESPACE}/mod.json`;
 export const MOD_MANIFEST_VERSION = 1;
 
-const contributionId = z
-  .string()
-  .regex(/^[a-z0-9][a-z0-9-]{0,62}$/u, "Use lowercase letters, digits and hyphens.");
-const title = z.string().trim().min(1).max(80);
 const fileExtension = z
   .string()
   .regex(/^\.[A-Za-z0-9][A-Za-z0-9.+_-]{0,31}$/u, "Use a file extension such as .csv.");
 const packagePath = z
   .string()
   .regex(
-    /^\.\/(?!.*(?:^|\/)\.\.(?:\/|$))[^\0\\]+$/u,
+    /^\.(?![^\\]*\/\.\.(?:\/|$))\/[^\\\p{Cc}]+$/u,
     "Use a path inside the package, such as ./icon.svg.",
   );
 const hexColor = z
@@ -44,17 +50,41 @@ const modViewSurface = z.enum(["rail", "chat", "page"]);
 const modViewFiles = z.strictObject({ files: z.array(fileExtension).min(1).max(32) });
 
 /**
- * An interactive view. Its tool declares the MCP App resource it draws (`_meta.ui.resourceUri`),
- * and Nodex calls it when the view opens.
+ * An interactive view. It is drawn from an HTML file in the package, or from the MCP App resource
+ * that its tool declares (`_meta.ui.resourceUri`), which Nodex calls when the view opens.
  */
-const modView = z.strictObject({
-  id: contributionId,
-  title,
-  ...toolReference,
-  icon: packagePath.optional(),
-  /** Read one by one, so a view keeps the placements this Nodex has. */
-  in: z.array(z.unknown()).min(1).max(32),
-});
+const modView = z
+  .strictObject({
+    id: contributionId,
+    title,
+    server: toolReference.server.optional(),
+    tool: toolReference.tool.optional(),
+    resource: packagePath.regex(/\.html?$/i, "Use an HTML file.").optional(),
+    icon: packagePath.optional(),
+    /** Read one by one, so a view keeps the placements this Nodex has. */
+    in: z.array(z.unknown()).min(1).max(32),
+  })
+  .transform(({ resource, server, tool, ...view }, ctx) => {
+    if (resource !== undefined && server === undefined && tool === undefined)
+      return { ...view, resource };
+    if (resource === undefined && server !== undefined && tool !== undefined)
+      return { ...view, server, tool };
+    const neither = server === undefined && tool === undefined;
+    ctx.addIssue(
+      resource !== undefined || neither
+        ? {
+            code: "custom",
+            path: ["resource"],
+            message: neither
+              ? "Declare a resource or both server and tool for a view."
+              : "Use either resource or server and tool for a view.",
+          }
+        : server === undefined
+          ? { code: "custom", path: ["server"], message: "Declare the tool’s MCP server." }
+          : { code: "custom", path: ["tool"], message: "Declare the server’s launch tool." },
+    );
+    return z.NEVER;
+  });
 
 /** What Nodex hands a command's tool about where the person ran it. */
 const modCommandContext = z.enum(["page", "chat", "project"]);
@@ -78,23 +108,30 @@ const modTheme = z.strictObject({
 });
 
 export type ModViewPlacement = z.infer<typeof modViewSurface> | z.infer<typeof modViewFiles>;
-export type ModView = Omit<z.infer<typeof modView>, "in"> & {
-  readonly in: readonly ModViewPlacement[];
-};
+type Placed<View> = View extends unknown
+  ? Omit<View, "in"> & { readonly in: readonly ModViewPlacement[] }
+  : never;
+export type ModView = Placed<z.infer<typeof modView>>;
 export type ModCommandContext = z.infer<typeof modCommandContext>;
 export type ModCommand = z.infer<typeof modCommand>;
 export type ModTheme = z.infer<typeof modTheme>;
+export type { ModLocalization, ModLocalizations };
 
 /** What Nodex uses of a `mod.json`. Parts it could not read are left out. */
 export interface ModManifest {
   readonly version: typeof MOD_MANIFEST_VERSION;
   /** How Nodex names the Mod, when its package manifest has no display name of its own. */
   readonly displayName?: string;
-  /** The Mod's icon in the rail and Customize, when its package manifest has no logo. */
+  /** The Mod's colored logo, when its package manifest has no logo. */
   readonly icon?: string;
+  /** A single-color SVG Nodex can tint to match its controls. */
+  readonly glyph?: string;
+  /** The Nodex tools its views may call. */
+  readonly nodex?: readonly ModNodexToolName[];
   readonly views: readonly ModView[];
   readonly commands: readonly ModCommand[];
   readonly themes: readonly ModTheme[];
+  readonly localizations?: ModLocalizations;
   /** Tools of commands Nodex skipped. They stay hidden from Agents like every command's tool. */
   readonly skippedCommandTools?: readonly { readonly server: string; readonly tool: string }[];
 }
@@ -209,6 +246,80 @@ function readView(value: unknown, field: string, report: Report): ModView | unde
   return undefined;
 }
 
+function readNodexTools(value: unknown, report: Report): readonly ModNodexToolName[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) {
+    report("skipped", "nodex", "Expected a list.");
+    return undefined;
+  }
+  const tools = new Set<ModNodexToolName>();
+  value.forEach((name: unknown, index) => {
+    const field = `nodex.${index}`;
+    if (typeof name !== "string") report("skipped", field, "Name a Nodex tool.");
+    else if (!isModNodexTool(name)) report("unknown", field, UNKNOWN_PART);
+    else if (tools.has(name)) report("skipped", field, `"${name}" is already declared.`);
+    else tools.add(name);
+  });
+  return tools.size > 0 ? [...tools] : undefined;
+}
+
+/** Every id a list declares, including entries Nodex left out. Those are reported once, there. */
+const declaredIds = (value: unknown): ReadonlySet<unknown> =>
+  new Set(Array.isArray(value) ? value.map((item) => (isRecord(item) ? item.id : undefined)) : []);
+
+/** Reads each language, and each string in it, on its own. */
+function readLocalizations(
+  manifest: Readonly<Record<string, unknown>>,
+  report: Report,
+): ModLocalizations | undefined {
+  const value = manifest.localizations;
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) {
+    report("skipped", "localizations", "Expected an object with a language tag for each key.");
+    return undefined;
+  }
+  const localizations: Record<string, ModLocalization> = {};
+  for (const [tag, strings] of Object.entries(value)) {
+    const field = `localizations.${tag}`;
+    if (readPart(modLanguageTag, tag, field, report) === undefined) continue;
+    if (!isRecord(strings)) {
+      report("skipped", field, "Expected an object.");
+      continue;
+    }
+    const { displayName, description, ...rest } = strings;
+    const localization: ModLocalization = {};
+    if (displayName !== undefined)
+      localization.displayName = readPart(title, displayName, `${field}.displayName`, report);
+    if (description !== undefined)
+      localization.description = readPart(
+        modDescription,
+        description,
+        `${field}.description`,
+        report,
+      );
+    for (const [key, titles] of Object.entries(rest)) {
+      const kind = MOD_LOCALIZED_KINDS.find((candidate) => candidate === key);
+      if (!kind) report("unknown", `${field}.${key}`, UNKNOWN_PART);
+      else if (!isRecord(titles)) report("skipped", `${field}.${kind}`, "Expected an object.");
+      else {
+        const declared = declaredIds(manifest[kind]);
+        const read: Record<string, string> = {};
+        for (const [id, translated] of Object.entries(titles)) {
+          const item = `${field}.${kind}.${id}`;
+          if (!declared.has(id)) report("skipped", item, `No ${kind.slice(0, -1)} uses "${id}".`);
+          else {
+            const text = readPart(title, translated, item, report);
+            if (text !== undefined) read[id] = text;
+          }
+        }
+        localization[kind] = read;
+      }
+    }
+    localizations[tag] = localization;
+  }
+  return localizations;
+}
+
 /**
  * Reads a decoded `mod.json` part by part, so one mistake, or a part from a newer Nodex, costs
  * only itself. A newer manifest version can give known parts another meaning, so it is rejected.
@@ -231,6 +342,8 @@ export function parseModManifest(value: unknown): ModManifestParse {
 
   const displayName = readField(title, "displayName");
   const icon = readField(packagePath, "icon");
+  const glyph = readField(packagePath.regex(/\.svg$/i, "Use an SVG file."), "glyph");
+  const nodex = readNodexTools(value.nodex, report);
   const views = readEntries(
     value,
     "views",
@@ -261,6 +374,7 @@ export function parseModManifest(value: unknown): ModManifestParse {
     (item, field) => readPart(modTheme, item, field, report),
     report,
   );
+  const localizations = readLocalizations(value, report);
   for (const key of Object.keys(value))
     if (!MANIFEST_PARTS.has(key)) report("unknown", key, UNKNOWN_PART);
   return {
@@ -269,9 +383,12 @@ export function parseModManifest(value: unknown): ModManifestParse {
       version: MOD_MANIFEST_VERSION,
       ...(displayName === undefined ? {} : { displayName }),
       ...(icon === undefined ? {} : { icon }),
+      ...(glyph === undefined ? {} : { glyph }),
+      ...(nodex === undefined ? {} : { nodex }),
       views,
       commands,
       themes,
+      ...(localizations === undefined ? {} : { localizations }),
       ...(skippedCommandTools.length ? { skippedCommandTools } : {}),
     },
     issues,
@@ -282,9 +399,12 @@ const MANIFEST_PARTS: ReadonlySet<string> = new Set([
   "version",
   "displayName",
   "icon",
+  "glyph",
+  "nodex",
   "views",
   "commands",
   "themes",
+  "localizations",
 ] satisfies readonly (keyof ModManifest)[]);
 
 /** Tools Nodex calls for itself. Agents never see them. */

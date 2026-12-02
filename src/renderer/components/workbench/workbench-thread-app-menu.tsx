@@ -5,6 +5,7 @@ import {
   NodexDropdownSeparator,
 } from "@/components/ui/dropdown";
 import { PluginAppLogo } from "@/features/plugins/view/plugin-logo";
+import { localizePluginApp } from "@/lib/mod-localization";
 import { usePluginAppEntries } from "@/lib/plugin-app-adapter";
 import { selectPluginAppEntries } from "../../../shared/agent-plugins/app-entrypoints";
 import type { PluginAppBinding } from "../../../shared/agent-plugins/app-binding";
@@ -49,7 +50,7 @@ export function WorkbenchPanelAppMenu<Anchor extends PanelAppAnchor>({
             })
           }
         >
-          {entry.title}
+          {localizePluginApp(presentation, intl.locale).entryTitle}
         </NodexDropdownItem>
       ))}
     </>

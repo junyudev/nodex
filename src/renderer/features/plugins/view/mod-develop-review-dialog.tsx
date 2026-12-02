@@ -18,7 +18,7 @@ import type { ModDevelopReview } from "../../../../shared/codex-plugin-managemen
 import { abbreviateHomeDirectory } from "../../../../shared/local-path-presentation";
 import { pluginMutationSucceeded } from "../model/mutation-result";
 import type { PluginManagement } from "../plugin-management";
-import { ReviewBody } from "./mod-review-dialog";
+import { previewName, ReviewBody } from "./mod-review-dialog";
 
 /**
  * Asks the person whether an Agent may load a folder as a Developing Mod. Closing it declines.
@@ -36,7 +36,7 @@ export function ModDevelopReviewDialog({
   const pathContext = useQuery(localPathPresentationContextQueryOptions()).data ?? null;
   const [answering, setAnswering] = useState(false);
   const { preview, chatTitle } = review;
-  const name = preview.displayName ?? preview.name;
+  const name = previewName(preview, intl.locale);
 
   const answer = async (approved: boolean) => {
     if (answering) return;

@@ -1,16 +1,27 @@
 import { getIntl, type IntlShape } from "@/lib/i18n";
+import { resolveModLocalization } from "@/lib/mod-localization";
 import type { PluginRow } from "../plugin-management";
 
 /** The name people see: the manifest's display name, else the plugin's name. */
-export function pluginDisplayName(row: Pick<PluginRow, "summary">): string {
-  const displayName = row.summary.interface?.displayName?.trim();
-  return displayName && displayName.length > 0 ? displayName : row.summary.name;
+export function pluginDisplayName(
+  row: Pick<PluginRow, "summary" | "localizations">,
+  locale = getIntl().locale,
+): string {
+  return (
+    resolveModLocalization(row.localizations, locale, (entry) => entry.displayName) ??
+    (row.summary.interface?.displayName?.trim() || row.summary.name)
+  );
 }
 
 /** The one-line description shown under a plugin's name in lists. */
-export function pluginShortDescription(row: Pick<PluginRow, "summary">): string | null {
-  const description = row.summary.interface?.shortDescription?.trim();
-  return description && description.length > 0 ? description : null;
+export function pluginShortDescription(
+  row: Pick<PluginRow, "summary" | "localizations">,
+  locale: string,
+): string | null {
+  return (
+    resolveModLocalization(row.localizations, locale, (entry) => entry.description) ??
+    (row.summary.interface?.shortDescription?.trim() || null)
+  );
 }
 
 /** How a Mod updates from its source, or null when it has none to check. */
