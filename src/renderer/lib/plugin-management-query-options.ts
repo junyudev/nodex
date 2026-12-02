@@ -43,6 +43,7 @@ const freshness = {
   "plugin-hooks": 5 * MINUTE,
   list: 360 * MINUTE,
   installed: MINUTE,
+  "available-from-nodex": MINUTE,
   read: MINUTE,
   search: MINUTE,
   skills: 5 * MINUTE,

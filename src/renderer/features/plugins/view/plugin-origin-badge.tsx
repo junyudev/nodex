@@ -1,4 +1,5 @@
 import { defineMessage, getIntl, type MessageDescriptor, useIntl } from "@/lib/i18n";
+import { NodexLogoMarkIcon } from "@/components/shared/icons/app-icons";
 import type { ComponentType } from "react";
 import {
   BranchIcon,
@@ -27,7 +28,13 @@ type PluginOrigin =
   | "folder-marketplace"
   | "mod-folder"
   | "mod-git"
-  | "mod-develop";
+  | "mod-develop"
+  | "mod-bundled";
+
+/** The Nodex mark drawn as a line icon, so it sits with the other origin badges. */
+function NodexOriginIcon({ className }: IconGlyphProps) {
+  return <NodexLogoMarkIcon className={className} monochrome ariaHidden />;
+}
 
 /** Where a plugin comes from, when that is worth a badge: official plugins have none. */
 export function pluginOrigin(row: PluginRow): PluginOrigin | null {
@@ -44,7 +51,7 @@ export function pluginOrigin(row: PluginRow): PluginOrigin | null {
 const ORIGIN_PRESENTATION: Record<
   PluginOrigin,
   {
-    readonly label: MessageDescriptor;
+    readonly label: MessageDescriptor | string;
     readonly icons: Record<"default" | "large", ComponentType<IconGlyphProps>>;
     readonly tooltip: (marketplaceName: string) => string;
     readonly showsPath: boolean;
@@ -135,6 +142,16 @@ const ORIGIN_PRESENTATION: Record<
       }),
     showsPath: true,
   },
+  "mod-bundled": {
+    label: defineMessage({ id: "mods.origin.bundled", defaultMessage: "Ships with Nodex" }),
+    icons: { default: NodexOriginIcon, large: NodexOriginIcon },
+    tooltip: () =>
+      getIntl().formatMessage({
+        id: "mods.origin.bundledDescription",
+        defaultMessage: "Part of Nodex and updated with it",
+      }),
+    showsPath: false,
+  },
   "mod-develop": {
     label: defineMessage({ id: "mods.origin.develop", defaultMessage: "Developing Mod" }),
     icons: { default: LaptopSmallIcon, large: LaptopIcon },
@@ -150,6 +167,7 @@ const ORIGIN_PRESENTATION: Record<
 /** The path or repository an origin tooltip shows beneath its description. */
 function originPath(row: PluginRow): string | null {
   if (row.origin?.kind === "git") return modGitSourceLabel(row.origin);
+  if (row.origin?.kind === "bundled") return null;
   if (row.origin) return row.origin.path;
   return row.marketplace.path;
 }
@@ -166,6 +184,7 @@ export function PluginOriginBadge({
   const origin = pluginOrigin(row);
   if (origin == null) return null;
   const presentation = ORIGIN_PRESENTATION[origin];
+  const { label } = presentation;
   const Icon = presentation.icons[size];
   const tooltip = presentation.tooltip(row.marketplace.displayName ?? row.marketplace.name);
   return (
@@ -183,7 +202,7 @@ export function PluginOriginBadge({
       }
     >
       <button type="button" onClick={(event) => event.stopPropagation()}>
-        <span role="img" aria-label={intl.formatMessage(presentation.label)}>
+        <span role="img" aria-label={typeof label === "string" ? label : intl.formatMessage(label)}>
           <Icon className="text-(--color-text-secondary)" />
         </span>
       </button>

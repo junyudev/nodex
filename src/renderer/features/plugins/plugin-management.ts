@@ -83,6 +83,7 @@ export interface PluginManagement {
   readonly updateMod: Command<"update">;
   readonly prepareFolder: Command<"folder-prepare">;
   readonly installFolder: Command<"folder-install">;
+  readonly installFromNodex: Command<"install-from-nodex">;
   readonly discardFolder: Command<"folder-discard">;
   readonly updateFromFolder: Command<"folder-update">;
   readonly setProjectScope: Command<"set-project-scope">;
@@ -166,6 +167,9 @@ export function useInstalledPlugins(
     placeholderData: () => otherProjectReply(client, context, "installed", {}),
     select: (inventory) => selectInstalledPlugins(inventory.rows, input.search),
   });
+}
+export function useAvailableNodexMods(context: PluginContext) {
+  return useQuery(pluginQueryOptions(context, "available-from-nodex", {}));
 }
 export function usePluginSearch(
   context: PluginContext,
@@ -320,6 +324,7 @@ export function usePluginManagement(context: PluginContext): PluginManagement {
     updateMod: (input) => commandPluginManagement("update", { ...context, ...input }),
     prepareFolder: (input) => commandPluginManagement("folder-prepare", { ...context, ...input }),
     installFolder: (input) => runPluginMutation(client, context, "folder-install", input),
+    installFromNodex: (input) => runPluginMutation(client, context, "install-from-nodex", input),
     updateFromFolder: (input) => commandPluginManagement("folder-update", { ...context, ...input }),
     setProjectScope: (input) => runPluginMutation(client, context, "set-project-scope", input),
     install: (input) => runPluginMutation(client, context, "install", input),

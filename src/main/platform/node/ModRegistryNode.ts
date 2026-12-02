@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { watch, type FSWatcher } from "node:fs";
 import { symlink } from "node:fs/promises";
-import { basename, dirname } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -94,14 +94,28 @@ function folderChanges(root: string) {
   );
 }
 
+export function resolveBundledModRoots(config: {
+  readonly isPackaged: boolean;
+  readonly resourcesPath: string;
+  readonly projectRootPath: string;
+}): readonly string[] {
+  return [
+    config.isPackaged
+      ? join(config.resourcesPath, "mods", "insights")
+      : join(config.projectRootPath, "packages", "insights", "dist", "mod"),
+  ];
+}
+
 export function makeModRegistryNode(
   environment: NodeJS.ProcessEnv,
   platform: string,
+  bundledModRoots: readonly string[] = [],
 ): ModRegistryPlatform {
   const gitEnvironment = Object.fromEntries(
     Object.entries(environment).filter(([key]) => !/^GIT_/iu.test(key)),
   );
   return {
+    bundledModRoots,
     folderChanges,
     git: systemModGit(gitEnvironment, platform),
     linkDirectory: (source, link) =>
