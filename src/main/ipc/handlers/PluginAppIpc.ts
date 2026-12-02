@@ -102,6 +102,8 @@ export const live = Layer.effectDiscard(
       files,
       changes,
       home: config.nodexHome,
+      documentsPath: config.documentsPath,
+      windowFor: windows.get,
       // App access follows the current catalog, never one a change has made stale.
       catalog: (projectId) =>
         catalog
