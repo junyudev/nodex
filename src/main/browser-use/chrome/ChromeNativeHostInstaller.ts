@@ -31,6 +31,8 @@ export interface ChromeNativeHostIdentity {
 }
 
 export interface ChromeNativeHostInstallResult {
+  readonly blockedManifestPaths: readonly string[];
+  /** Usable registrations, including manifests shared with another owner. */
   readonly manifestPaths: readonly string[];
   readonly nativeHostPath: string;
   readonly peerIdentity: ChromeNativeHostIdentity;
@@ -53,6 +55,8 @@ export interface ChromeNativeHostInstallerOptions {
     readonly size: number;
   };
   readonly homeDirectory: string;
+  /** Reads the signing identity of a host another owner registered. Defaults to codesign. */
+  readonly readNativeHostIdentity?: (nativeHostPath: string) => Promise<ChromeNativeHostIdentity>;
   readonly temporaryRegistration?: boolean;
   readonly runtimePaths: ChromeNativeHostRuntimePaths;
   readonly runtimeStateHome: string;
@@ -295,6 +299,13 @@ interface ExistingManifest {
   readonly mode: number;
   readonly temporary: boolean;
 }
+
+type ManifestDecision = { readonly manifestPath: string } & (
+  | { readonly kind: "claim"; readonly existing: ExistingManifest | null }
+  | { readonly kind: "shared" }
+  | { readonly kind: "takeover"; readonly existing: ExistingManifest }
+  | { readonly kind: "blocked" }
+);
 
 async function readManifest(
   manifestPath: string,
@@ -569,6 +580,13 @@ function requireIdentity(
   return identity;
 }
 
+function sameNativeHostIdentity(
+  left: ChromeNativeHostIdentity,
+  right: ChromeNativeHostIdentity,
+): boolean {
+  return left.teamId === right.teamId && left.signingIdentifier === right.signingIdentifier;
+}
+
 export function createChromeNativeHostManifest(
   authority: ChromeBrowserAuthority,
   nativeHostPath: string,
@@ -675,8 +693,8 @@ export function readChromeNativeHostIdentity(
 }
 
 /**
- * Materializes the attested native host into a Profile-owned versioned closure, then installs
- * browser manifests that point only at that immutable identity. No packaged Resource is mutated.
+ * Materializes the attested native host into a Profile-owned versioned closure and makes
+ * compatible browser registrations available to the Profile.
  */
 export async function installChromeNativeHost(
   options: ChromeNativeHostInstallerOptions,
@@ -799,10 +817,7 @@ export async function installChromeNativeHost(
     await options.verifyNativeHost(nativeHostPath),
     options.expectedNativeHost.signingTeamId,
   );
-  if (
-    peerIdentity.signingIdentifier !== sourceIdentity.signingIdentifier ||
-    peerIdentity.teamId !== sourceIdentity.teamId
-  ) {
+  if (!sameNativeHostIdentity(peerIdentity, sourceIdentity)) {
     throw new Error("Materialized Chrome native host changed its code-signing identity");
   }
 
@@ -815,30 +830,53 @@ export async function installChromeNativeHost(
   );
   const manifestBytes = jsonBytes(manifest);
   const ownedClosure = path.join(canonicalRuntimeStateHome, NATIVE_HOST_CLOSURE_DIRECTORY);
-  const existingManifests = await Promise.all(
-    manifestPaths.map(async (manifestPath) => {
+  const foreignIdentities = new Map<string, Promise<ChromeNativeHostIdentity | null>>();
+  const readNativeHostIdentity =
+    options.readNativeHostIdentity ?? (async (target) => readChromeNativeHostIdentity(target));
+  const readForeignIdentity = async (target: string): Promise<ChromeNativeHostIdentity | null> => {
+    const cached = foreignIdentities.get(target);
+    if (cached) return cached;
+    const identity = Promise.resolve()
+      .then(() => readNativeHostIdentity(target))
+      .catch(() => null);
+    foreignIdentities.set(target, identity);
+    return identity;
+  };
+  const manifestDecisions = await Promise.all(
+    manifestPaths.map(async (manifestPath): Promise<ManifestDecision> => {
       requireContained(canonicalHome, manifestPath, "Chrome native messaging manifest");
       await ensureContainedDirectory(
         canonicalHome,
         path.relative(canonicalHome, path.dirname(manifestPath)),
       );
       const existing = await readManifest(manifestPath, manifest.name);
-      const owned =
-        existing?.target.startsWith(`${ownedClosure}${path.sep}`) === true &&
-        path.normalize(existing.target) === existing.target;
-      const dangling = existing ? await isDangling(existing.target) : false;
-      if (
-        existing &&
-        !dangling &&
-        !owned &&
-        (!options.temporaryRegistration || existing.temporary)
-      ) {
-        throw new ChromeHostRegistrationInUse();
+      if (!existing || (await isDangling(existing.target))) {
+        return { kind: "claim", manifestPath, existing };
       }
-      // A temporary registration only gives back an existing, different owner.
-      const previous = existing && !dangling && !owned ? existing : null;
-      return { manifestPath, existing, previous };
+      const owned =
+        existing.target.startsWith(`${ownedClosure}${path.sep}`) &&
+        path.normalize(existing.target) === existing.target;
+      if (owned) return { kind: "claim", manifestPath, existing };
+
+      // This lookup is advisory. The socket peer authorizer authenticates each connection.
+      const identity = await readForeignIdentity(existing.target);
+      if (identity && sameNativeHostIdentity(identity, sourceIdentity)) {
+        return { kind: "shared", manifestPath };
+      }
+      if (options.temporaryRegistration && !existing.temporary) {
+        return { kind: "takeover", manifestPath, existing };
+      }
+      return { kind: "blocked", manifestPath };
     }),
+  );
+  const blockedManifestPaths = manifestDecisions
+    .filter(({ kind }) => kind === "blocked")
+    .map(({ manifestPath }) => manifestPath);
+  if (blockedManifestPaths.length === manifestDecisions.length) {
+    throw new ChromeHostRegistrationInUse();
+  }
+  const manifestsToWrite = manifestDecisions.filter(
+    (decision) => decision.kind === "claim" || decision.kind === "takeover",
   );
 
   const registryPaths = resolveChromeNativeHostRegistryPaths(
@@ -855,15 +893,15 @@ export async function installChromeNativeHost(
   });
   const { entryId, updatedAt } = registryEntry;
   const publishedRegistries: string[] = [];
-  const publishedManifests: typeof existingManifests = [];
+  const publishedManifests: typeof manifestsToWrite = [];
   const releaseRegistration = async () => {
     // Only give back a manifest if the registration we published is still present.
     const outcomes = await Promise.allSettled([
-      ...publishedManifests.map(async ({ manifestPath, previous }) => {
+      ...publishedManifests.map(async ({ kind, manifestPath, existing }) => {
         const current = await readManifest(manifestPath, manifest.name);
         if (!current?.bytes.equals(manifestBytes)) return;
-        if (previous && !(await isDangling(previous.target))) {
-          await writeAtomically(manifestPath, previous.bytes, previous.mode);
+        if (kind === "takeover" && !(await isDangling(existing.target))) {
+          await writeAtomically(manifestPath, existing.bytes, existing.mode);
         } else {
           await fs.rm(manifestPath, { force: true });
         }
@@ -900,7 +938,7 @@ export async function installChromeNativeHost(
       publishedRegistries.push(registryPath);
       await writeNativeHostRegistry(registryPath, registryEntry);
     }
-    for (const candidate of existingManifests) {
+    for (const candidate of manifestsToWrite) {
       const { manifestPath, existing } = candidate;
       const current = await readManifest(manifestPath, manifest.name);
       if (existing ? !current?.bytes.equals(existing.bytes) : current !== null) {
@@ -910,17 +948,18 @@ export async function installChromeNativeHost(
       await writeAtomically(manifestPath, manifestBytes, 0o644);
     }
     await Promise.all(
-      [nativeHostPath, ...registryPaths, ...manifestPaths].map(verifyInstalledFile),
+      [
+        nativeHostPath,
+        ...registryPaths,
+        ...publishedManifests.map(({ manifestPath }) => manifestPath),
+      ].map(verifyInstalledFile),
     );
     await readAttestedFile(nativeHostPath, options.expectedNativeHost);
     const finalIdentity = requireIdentity(
       await options.verifyNativeHost(nativeHostPath),
       options.expectedNativeHost.signingTeamId,
     );
-    if (
-      finalIdentity.signingIdentifier !== peerIdentity.signingIdentifier ||
-      finalIdentity.teamId !== peerIdentity.teamId
-    ) {
+    if (!sameNativeHostIdentity(finalIdentity, peerIdentity)) {
       throw new Error("Installed Chrome native host changed its code-signing identity");
     }
   } catch (error) {
@@ -928,7 +967,10 @@ export async function installChromeNativeHost(
     throw error;
   }
   return {
-    manifestPaths,
+    blockedManifestPaths,
+    manifestPaths: manifestDecisions
+      .filter(({ kind }) => kind !== "blocked")
+      .map(({ manifestPath }) => manifestPath),
     nativeHostPath,
     peerIdentity,
     registryPaths,

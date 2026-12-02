@@ -1028,7 +1028,10 @@ provides attribution, and removing it drops Agent authorship.
   the installed app using the personal Profile or an explicitly opted-in
   development launch. macOS scenarios register within their own Profile.
   Windows scenarios leave HKCU untouched. On macOS the installed app preserves
-  a different existing host and repairs dangling registrations. On Windows
+  a different existing host and repairs dangling registrations. Nodex counts a
+  preserved host as usable only when its code signature names the attested
+  signing team and identifier. That classification only selects the settings
+  state; the reverse-pipe peer check below remains the authority. On Windows
   takeover requires consent tied to the observed HKCU values and cannot displace
   a different Nodex Profile. Temporary registration restores a prior value or
   manifest only while the published registration is still present.

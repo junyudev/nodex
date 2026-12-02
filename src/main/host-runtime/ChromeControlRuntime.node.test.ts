@@ -47,6 +47,7 @@ describe("ChromeControlRuntime", () => {
   const extensionId = "hehggadaopoacecdllhhajmbjkdcmajg";
   const peerIdentity = { signingIdentifier: "com.openai.chrome-host", teamId: "TESTTEAM1A" };
   const installResult: ChromeNativeHostInstallResult = {
+    blockedManifestPaths: [],
     manifestPaths: ["/profile/chrome/native-messaging.json"],
     nativeHostPath: "/profile/chrome/native-host",
     peerIdentity,

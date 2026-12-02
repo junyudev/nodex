@@ -11,13 +11,20 @@ releases its files the next time it starts.
 
 The built-in Browser is available to local Agents on macOS and Windows when the verified runtime and its transport are ready. Control of an existing browser profile additionally requires a supported browser family, the installed native host, and a connected allowed extension instance. Browser Settings reports the live provider state as checking, unavailable, not registered, registered elsewhere, needs repair, waiting for extension, or ready. Agents can select the existing-browser backend only in the ready state.
 
-On macOS, the installed app registers the host for the personal Profile and repairs registrations
-whose host executable has disappeared. A registration pointing to another
-existing host stays with that owner. Development instances leave the user's
-registration alone by default. An explicitly opted-in development instance
-registers for the duration of that launch and gives back its registration on
-clean exit if it still owns it. On macOS, disposable Electron scenarios use a
-registration home inside their own Profile. Windows scenarios leave HKCU untouched.
+On macOS, Nodex needs a reachable browser host with the trusted signature. It
+does not need to own the browser's registration. The installed app registers
+the host for the personal Profile in each browser that has no registration, and
+repairs registrations whose host executable has disappeared. A registration
+pointing to another existing host stays with that owner. When that host carries
+the same signature as Nodex's host, Nodex connects through it, and Browser
+Settings shows the usual waiting-for-extension and ready states. **Registered
+elsewhere** appears only when no browser has a registration Nodex can use.
+Development instances leave the user's registration alone by default. An
+explicitly opted-in development instance shares a trusted existing registration
+and registers anywhere else for the duration of that launch. On clean exit it
+gives back any registration it still owns. On macOS, disposable Electron
+scenarios use a registration home inside their own Profile. Windows scenarios
+leave HKCU untouched.
 
 Computer Use is available only when its verified helper and operating-system requirements are ready. Its service uses the Desktop Tools runtime and the owning Profile without requiring a separately installed Codex app or sharing another Profile’s configuration. A failure in one control backend does not weaken or implicitly enable another. Desktop tools are available to local Agent execution. Remote and WSL execution do not receive local desktop tools. Native picture-in-picture is available on macOS.
 
