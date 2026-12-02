@@ -1,6 +1,9 @@
 import { protocol } from "electron";
 import { APP_PROTOCOL_SCHEME } from "../shared/app-protocol";
-import { MCP_APP_SANDBOX_SCHEME } from "../shared/mcp-app/mcp-app-sandbox-contract";
+import {
+  MCP_APP_LOCAL_SANDBOX_SCHEME,
+  MCP_APP_SANDBOX_SCHEME,
+} from "../shared/mcp-app/mcp-app-schemes";
 
 import { PAGE_FILE_HTML_SCHEME } from "../shared/page-file-html";
 
@@ -27,6 +30,10 @@ export function registerNodexPrivilegedSchemes(
         stream: true,
         supportFetchAPI: true,
       },
+    },
+    {
+      scheme: MCP_APP_LOCAL_SANDBOX_SCHEME,
+      privileges: { standard: true, secure: true },
     },
     {
       scheme: MCP_APP_SANDBOX_SCHEME,

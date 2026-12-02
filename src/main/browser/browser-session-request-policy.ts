@@ -1,6 +1,9 @@
 import { APP_PROTOCOL_SCHEME } from "../../shared/app-protocol";
 import { PAGE_FILE_HTML_SCHEME } from "../../shared/page-file-html";
-import { MCP_APP_SANDBOX_SCHEME } from "../../shared/mcp-app/mcp-app-sandbox-contract";
+import {
+  MCP_APP_LOCAL_SANDBOX_SCHEME,
+  MCP_APP_SANDBOX_SCHEME,
+} from "../../shared/mcp-app/mcp-app-sandbox-contract";
 import type { ApplicationNetworkRequirements } from "@nodex/codex-app-server-protocol/v2/ApplicationNetworkRequirements";
 
 /** Application network requirements compose with, rather than replace, page navigation policy. */
@@ -20,6 +23,7 @@ export function allowsBrowserSessionRequest(input: {
       `${APP_PROTOCOL_SCHEME}:`,
       `${PAGE_FILE_HTML_SCHEME}:`,
       `${MCP_APP_SANDBOX_SCHEME}:`,
+      `${MCP_APP_LOCAL_SANDBOX_SCHEME}:`,
       "nodex:",
       "nodex-dev:",
       "codex-sandbox:",
