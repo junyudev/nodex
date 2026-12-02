@@ -12,7 +12,8 @@ export type BrowserPageDialogCallback = (accept: boolean, userInput: string) => 
  * Replaces Electron's internal -run-dialog / -cancel-dialogs events for Browser page guests.
  * There is no public deferred-answer alternative: disableDialogs answers immediately and
  * CDP cannot suppress the native box. src/main/browser-platform.nightly.integration.ts guards this seam.
- * The caller's guest listener Scope owns release; a released guest keeps a dismiss-only listener.
+ * The caller's guest listener Scope owns release. A guest that outlives its Scope keeps a
+ * dismiss-only listener.
  */
 export function installBrowserPageDialogAdapter(
   contents: BrowserWebContentsLike,
@@ -26,14 +27,16 @@ export function installBrowserPageDialogAdapter(
   };
   const dismiss = (_info: unknown, callback: unknown) =>
     (callback as BrowserPageDialogCallback)(false, "");
+  // The native debugger getter is invalid by the time the guest emits "destroyed".
+  const debuggerEvents = contents.debugger;
   contents.removeAllListeners("-run-dialog");
   contents.on("-run-dialog", run);
   contents.on("-cancel-dialogs", cancel);
-  contents.debugger?.on?.("message", closed);
+  debuggerEvents?.on?.("message", closed);
   return () => {
     contents.removeListener("-run-dialog", run);
-    contents.on("-run-dialog", dismiss);
     contents.removeListener("-cancel-dialogs", cancel);
-    contents.debugger?.removeListener?.("message", closed);
+    debuggerEvents?.removeListener?.("message", closed);
+    if (!contents.isDestroyed()) contents.on("-run-dialog", dismiss);
   };
 }

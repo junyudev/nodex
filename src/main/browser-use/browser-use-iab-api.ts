@@ -1264,8 +1264,7 @@ class BrowserUseIabApiState implements BrowserUseIabApi {
     const tab = this.controlledTabs.get(tabId);
     if (!tab) return;
     const contents = this.browser.getWebContents(toIdentity(this.route, tab.browserTabId));
-    if (!contents?.debugger?.isAttached()) return;
-    this.browser.releaseDebugger(contents);
+    if (contents) this.browser.releaseDebugger(contents);
   }
 
   private releaseControlledTab(tab: ControlledBrowserUseTab): void {

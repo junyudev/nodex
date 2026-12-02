@@ -1205,5 +1205,32 @@ describe("browser-page-emulation", () => {
         }),
       ),
     );
+
+    it.effect("releases emulation when the native guest is destroyed first", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fixture = target();
+          let destroyed = false;
+          const guest = {
+            get debugger() {
+              if (destroyed) throw new TypeError("Object has been destroyed");
+              return fixture.target.debugger;
+            },
+            isDestroyed: () => destroyed,
+          };
+          const runtime = yield* makeBrowserPageEmulationRuntime;
+          assert.deepEqual(yield* runtime.retainDebugger(guest), { ok: true });
+
+          destroyed = true;
+          assert.deepEqual(yield* runtime.clearDeviceMetrics(guest), {
+            ok: false,
+            reason: "target-destroyed",
+          });
+          yield* runtime.release(guest);
+          assert.isFalse(runtime.isDebuggerRetained(guest));
+          assert.isEmpty(fixture.commands);
+        }),
+      ),
+    );
   });
 });

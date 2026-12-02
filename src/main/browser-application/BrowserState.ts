@@ -826,17 +826,10 @@ export class BrowserState {
   }
 
   releaseBrowserUseDebugger(contents: BrowserWebContentsLike): void {
-    const debuggerPort = contents.debugger;
-    if (
-      !debuggerPort ||
-      contents.isDestroyed() ||
-      !debuggerPort.isAttached() ||
-      this.pageEmulation.isDebuggerRetained(contents)
-    ) {
-      return;
-    }
+    if (contents.isDestroyed() || this.pageEmulation.isDebuggerRetained(contents)) return;
     try {
-      debuggerPort.detach?.();
+      const debuggerPort = contents.debugger;
+      if (debuggerPort?.isAttached()) debuggerPort.detach?.();
     } catch {
       // The WebContents lifecycle remains authoritative during teardown.
     }

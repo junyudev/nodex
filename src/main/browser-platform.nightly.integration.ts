@@ -365,12 +365,18 @@ describe("Browser Platform Electron substrate", () => {
       await expect
         .poll(
           async () =>
-            await application?.evaluate(({ webContents }, guestId) => {
-              const guest = webContents.fromId(guestId);
-              return !guest || guest.isDestroyed();
+            await application?.evaluate((_, guestId) => {
+              const state = (
+                globalThis as unknown as {
+                  browserPlatformPageDialogs: {
+                    disposalByGuestId: Map<number, { released: boolean; error?: string }>;
+                  };
+                }
+              ).browserPlatformPageDialogs;
+              return state.disposalByGuestId.get(guestId);
             }, firstGuestId),
         )
-        .toBe(true);
+        .toEqual({ released: true });
       await expect(
         application.evaluate(({ webContents }, guestId) => {
           const guest = webContents.fromId(guestId);

@@ -26,9 +26,12 @@ export interface BrowserPageEmulationTarget {
   isDestroyed(): boolean;
 }
 
-export type BrowserPageEmulationResult =
-  | { ok: true }
-  | { ok: false; reason: "debugger-unavailable" | "target-destroyed" | "cdp-failed" };
+type BrowserPageEmulationFailure = {
+  ok: false;
+  reason: "debugger-unavailable" | "target-destroyed" | "cdp-failed";
+};
+
+export type BrowserPageEmulationResult = { ok: true } | BrowserPageEmulationFailure;
 
 class BrowserPageEmulationCommandError extends Schema.TaggedError<BrowserPageEmulationCommandError>()(
   "BrowserPageEmulationCommandError",
@@ -83,6 +86,20 @@ interface RegisteredTarget {
   accepting: boolean;
 }
 
+function acquireDebugger(
+  target: BrowserPageEmulationTarget,
+): { ok: true; port: BrowserDebuggerPort } | BrowserPageEmulationFailure {
+  if (target.isDestroyed()) return { ok: false, reason: "target-destroyed" };
+  try {
+    const port = target.debugger;
+    if (!port) return { ok: false, reason: "debugger-unavailable" };
+    if (!port.isAttached()) port.attach("1.3");
+    return { ok: true, port };
+  } catch {
+    return { ok: false, reason: "cdp-failed" };
+  }
+}
+
 const sessionLayer = (
   key: EmulationSessionKey,
   onRetained: () => void,
@@ -90,55 +107,46 @@ const sessionLayer = (
 ): Layer.Layer<BrowserPageEmulationSession> =>
   Layer.effect(
     BrowserPageEmulationSession,
-    Effect.acquireRelease(
-      Effect.gen(function* () {
-        const debuggerPort = key.target.debugger;
-        const available =
-          debuggerPort === undefined
-            ? ({ ok: false, reason: "debugger-unavailable" } as const)
-            : key.target.isDestroyed()
-              ? ({ ok: false, reason: "target-destroyed" } as const)
-              : yield* Effect.try({
-                  try: () => {
-                    if (!debuggerPort.isAttached()) debuggerPort.attach("1.3");
-                    onRetained();
-                    return { ok: true } as const;
-                  },
-                  catch: () => ({ ok: false, reason: "cdp-failed" }) as const,
-                }).pipe(Effect.catch((result) => Effect.succeed(result)));
-        const lane = yield* Semaphore.make(1);
-        const run = (
-          operation: (
-            port: BrowserDebuggerPort,
-          ) => Effect.Effect<void, BrowserPageEmulationCommandError>,
-        ): Effect.Effect<BrowserPageEmulationResult> => {
-          if (!available.ok || debuggerPort === undefined) return Effect.succeed(available);
-          return lane.withPermits(1)(
-            Effect.gen(function* () {
-              if (key.target.isDestroyed()) {
-                return { ok: false, reason: "target-destroyed" } as const;
-              }
-              return yield* operation(debuggerPort).pipe(
-                Effect.as({ ok: true } as const),
-                Effect.catch(() => Effect.succeed({ ok: false, reason: "cdp-failed" } as const)),
-              );
-            }),
-          );
-        };
-        return BrowserPageEmulationSession.of({ awaitIdle: lane.withPermits(1)(Effect.void), run });
-      }),
-      () =>
+    Effect.gen(function* () {
+      const debuggerSession = yield* Effect.acquireRelease(
         Effect.sync(() => {
-          onReleased();
-          const debuggerPort = key.target.debugger;
-          if (!debuggerPort || key.target.isDestroyed() || !debuggerPort.isAttached()) return;
-          try {
-            debuggerPort.detach?.();
-          } catch {
-            // WebContents destruction remains the physical lifecycle authority.
-          }
+          const acquired = acquireDebugger(key.target);
+          if (acquired.ok) onRetained();
+          return acquired;
         }),
-    ),
+        (acquired) =>
+          Effect.sync(() => {
+            if (!acquired.ok) return;
+            onReleased();
+            if (key.target.isDestroyed()) return;
+            try {
+              if (acquired.port.isAttached()) acquired.port.detach?.();
+            } catch {
+              // WebContents destruction remains the physical lifecycle authority.
+            }
+          }),
+      );
+      const lane = yield* Semaphore.make(1);
+      const run = (
+        operation: (
+          port: BrowserDebuggerPort,
+        ) => Effect.Effect<void, BrowserPageEmulationCommandError>,
+      ): Effect.Effect<BrowserPageEmulationResult> => {
+        if (!debuggerSession.ok) return Effect.succeed(debuggerSession);
+        return lane.withPermits(1)(
+          Effect.gen(function* () {
+            if (key.target.isDestroyed()) {
+              return { ok: false, reason: "target-destroyed" } as const;
+            }
+            return yield* operation(debuggerSession.port).pipe(
+              Effect.as({ ok: true } as const),
+              Effect.catch(() => Effect.succeed({ ok: false, reason: "cdp-failed" } as const)),
+            );
+          }),
+        );
+      };
+      return BrowserPageEmulationSession.of({ awaitIdle: lane.withPermits(1)(Effect.void), run });
+    }),
   );
 
 /**
@@ -185,6 +193,7 @@ export const makeBrowserPageEmulationRuntime: Effect.Effect<
     ) => Effect.Effect<BrowserPageEmulationResult>,
   ): Effect.Effect<BrowserPageEmulationResult> =>
     Effect.suspend(() => {
+      if (target.isDestroyed()) return Effect.succeed({ ok: false, reason: "target-destroyed" });
       const current = registration(target);
       if (!current) return Effect.succeed({ ok: false, reason: "target-destroyed" } as const);
       return Effect.gen(function* () {
@@ -299,17 +308,10 @@ export const makeBrowserPageEmulationRuntimeUnsafe = (): BrowserPageEmulationRun
     operation?: (debuggerPort: BrowserDebuggerPort) => Effect.Effect<unknown>,
   ): Effect.Effect<BrowserPageEmulationResult> =>
     Effect.gen(function* () {
-      const debuggerPort = target.debugger;
-      if (!debuggerPort) return { ok: false, reason: "debugger-unavailable" } as const;
-      if (target.isDestroyed()) return { ok: false, reason: "target-destroyed" } as const;
-      const attached = yield* Effect.exit(
-        Effect.sync(() => {
-          if (!debuggerPort.isAttached()) debuggerPort.attach("1.3");
-          retained.add(target);
-        }),
-      );
-      if (attached._tag === "Failure") return { ok: false, reason: "cdp-failed" } as const;
-      const executed = yield* Effect.exit(operation?.(debuggerPort) ?? Effect.void);
+      const acquired = acquireDebugger(target);
+      if (!acquired.ok) return acquired;
+      retained.add(target);
+      const executed = yield* Effect.exit(operation?.(acquired.port) ?? Effect.void);
       return executed._tag === "Success"
         ? ({ ok: true } as const)
         : ({ ok: false, reason: "cdp-failed" } as const);
