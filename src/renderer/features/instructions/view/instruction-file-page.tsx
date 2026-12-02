@@ -55,6 +55,7 @@ function LoadedFile({
     host.surfaceKey,
   );
   const readers = useReaderNames(entry.readers);
+  const readerNamesWithLinks = useReaderNames(entry.readers, { withLinks: true });
   const list = (names: readonly string[]) =>
     new Intl.ListFormat(intl.locale, { style: "long" }).format(names);
   const readerList = list(readers);
@@ -154,7 +155,7 @@ function LoadedFile({
         {" · "}
         {intl.formatMessage(
           { id: "instructions.file.readers", defaultMessage: "Read by {agents} on every turn" },
-          { agents: readerList },
+          { agents: list(readerNamesWithLinks) },
         )}
       </div>
       {notice}

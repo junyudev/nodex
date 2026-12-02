@@ -327,13 +327,6 @@
       "codex": 1
     }
   },
-  "src/main/host-runtime/SkillInventory.ts": {
-    "reason": "Existing host or renderer contract exposes a provider-specific action or integration.",
-    "literals": {
-      "codex": 5,
-      "claude": 3
-    }
-  },
   "src/main/host-runtime/ThreadExecution.ts": {
     "reason": "Existing host or renderer contract exposes a provider-specific action or integration.",
     "literals": {
@@ -703,17 +696,10 @@
       "codex": 3
     }
   },
-  "src/renderer/features/skills/skill-presentation.ts": {
-    "reason": "Existing host or renderer contract exposes a provider-specific action or integration.",
-    "literals": {
-      "codex": 2
-    }
-  },
   "src/renderer/features/skills/skill-test-fixtures.ts": {
     "reason": "Existing host or renderer contract exposes a provider-specific action or integration.",
     "literals": {
-      "codex": 2,
-      "claude": 1
+      "codex": 2
     }
   },
   "src/renderer/features/skills/use-page-skill-mentions.ts": {
@@ -939,13 +925,6 @@
       "opencode": 1,
       "antigravity": 1,
       "acp": 1
-    }
-  },
-  "src/shared/skill-inventory.ts": {
-    "reason": "Existing host or renderer contract exposes a provider-specific action or integration.",
-    "literals": {
-      "codex": 1,
-      "claude": 1
     }
   }
 }

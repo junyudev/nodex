@@ -48,6 +48,12 @@ test("opens and edits skills in their Project folders", async ({}, testInfo) => 
       const skillPath = path.join(projectRoot, RELEASE_SKILL_PATH);
       await page.getByRole("button", { name: `Open ${SKILLS_PAGES_PROJECT}`, exact: true }).click();
       await navigation.getByRole("button", { name: "Customize", exact: true }).click();
+      const links = process.platform !== "win32";
+      if (links)
+        // CLAUDE.md links to AGENTS.md, so the list shows the one file both Agents read.
+        await expect(
+          page.getByRole("img", { name: /^Linked from .*release-engineering\/CLAUDE\.md$/u }),
+        ).toBeVisible();
       await openSkillsList();
       await expect(page.getByText(/\.agents\/skills$/u).first()).toBeVisible();
       await expect(page.getByText(/\.claude\/skills$/u).first()).toBeVisible();
@@ -63,7 +69,15 @@ test("opens and edits skills in their Project folders", async ({}, testInfo) => 
       await expect(page.getByLabel("Source of status-template")).toBeVisible();
       await openSkillsList();
 
-      await page.getByRole("button", { name: /release-checklist/u }).click();
+      const sharedSkills = page.getByRole("region", { name: /\.agents\/skills$/u });
+      if (links)
+        // Claude's folder links to the shared skill, which it lists as a link to its real folder.
+        await expect(
+          page
+            .getByRole("region", { name: /\.claude\/skills$/u })
+            .getByRole("img", { name: /^Links to .*\.agents\/skills\/release-checklist$/u }),
+        ).toBeVisible();
+      await sharedSkills.getByRole("button", { name: /release-checklist/u }).click();
       const title = page.getByRole("textbox", { name: "Skill name" });
       await expect(title).toHaveValue("release-checklist");
       const updatedParagraph = "Review the signed changes since the last release tag.";

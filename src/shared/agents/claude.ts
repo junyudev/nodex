@@ -187,8 +187,15 @@ export const claudeAgent = {
         { path: ".claude/CLAUDE.md" },
         { path: "CLAUDE.local.md", listed: true },
       ],
+      fallback: ["AGENTS.md", ".claude/AGENTS.md"],
       rules: [{ folder: ".claude/rules", recursive: true }],
     },
+  },
+  skillFolders: {
+    folders: [
+      { path: "skills", base: "home", destination: true },
+      { path: ".claude/skills", base: "project", destination: true },
+    ],
   },
   capabilities: {
     automation: { modelSource: "native" },

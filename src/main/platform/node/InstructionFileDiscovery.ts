@@ -1,4 +1,5 @@
 import path from "node:path";
+import type { AgentInstanceHome } from "../../agent-instance-home";
 import type {
   InstructionFileEntry,
   InstructionFileReader,
@@ -6,33 +7,22 @@ import type {
 import {
   canonicalBase,
   inspectInstructionFile,
+  InstructionFileError,
+  instructionFileFailure,
   instructionFileId,
   listRuleFiles,
+  resolveInstructionPath,
   sharedInstructionTarget,
   type InstructionFileTarget,
 } from "./InstructionFilesNode";
 import { fileIdentity, isContained } from "./ScopedFilesNode";
 import { agentDefinition } from "../../../shared/agents/registry";
 
-/** One Agent instance and where it reads; its Agent definition says which files it reads there. */
-type Provider = Pick<InstructionFileReader, "agent" | "instanceId"> & {
-  readonly home: string | null;
-  /** A home the instance shares files with, such as the CLI home of an app that reads it too. */
-  readonly sharedHome?: string;
-  /** Links a missing shared file into the instance's home, where the platform cannot share it. */
-  readonly linkSharedFile?: () => void;
-  /** Where the instance's own fallback files are, such as OpenCode reading Claude's home. */
-  readonly fallbackHome?: string;
-  /** Whether the instance reads fallback files at all. */
-  readonly fallback?: boolean;
-  readonly projectFiles?: boolean;
-};
-
 export interface InstructionFilesScope {
   readonly binding: string;
   readonly home: string;
   /** In Agent settings order, with each Agent's profiles and connections together. */
-  readonly providers: readonly Provider[];
+  readonly instances: readonly AgentInstanceHome[];
   readonly projectRoots: readonly string[];
 }
 
@@ -44,20 +34,39 @@ type Candidate = {
   readonly readers: Map<string, InstructionFileReader>;
   visible: boolean;
 };
+type ReadPath = { readonly file: Candidate; readonly via: string | null };
+
+const existsOrUnreadable = ({ file: { info } }: ReadPath) => info.exists || info.readError !== null;
 
 export async function discoverInstructionFiles(scope: InstructionFilesScope) {
-  const canonicalize = (directory: string) => canonicalBase(directory).catch(() => null);
-  const home = (await canonicalize(scope.home)) ?? scope.home;
+  const configuredHome = path.resolve(scope.home);
+  const home = (await canonicalBase(configuredHome).catch(() => null)) ?? configuredHome;
+  const displayPath = (file: string) => {
+    const base = isContained(home, file) ? home : configuredHome;
+    return isContained(base, file) ? ["~", path.relative(base, file)].join(path.sep) : file;
+  };
   const candidates = new Map<string, Candidate>();
   const watches = new Map<string, boolean>();
   const watch = (file: string, recursive = false) =>
     watches.set(file, recursive || watches.get(file) === true);
-  const watchConfiguredBase = (configured: string, canonical: string) => {
-    watch(canonical);
-    if (path.resolve(configured) !== canonical) watch(configured);
+  const watchLocation = async (directory: string, name = "") => {
+    const resolved = await resolveInstructionPath(directory, watch).catch(() => null);
+    if (resolved) watch(path.join(resolved.path, name));
   };
 
-  const candidate = async (target: InstructionFileTarget, root: string | null) => {
+  const candidate = async (
+    source: InstructionFileTarget,
+    root: string | null,
+    readerPath = source.path,
+  ): Promise<ReadPath> => {
+    const target = await resolveInstructionPath(source.path, watch).then(
+      ({ path }) => ({ ...source, path }),
+      (cause: unknown) => {
+        const { code, message } = instructionFileFailure(cause);
+        return { ...source, resolutionError: new InstructionFileError(code, message) };
+      },
+    );
+    const via = readerPath === target.path ? null : displayPath(readerPath);
     const before = candidates.get(target.path);
     if (before) {
       if (target.readOnly && !before.target.readOnly) {
@@ -66,96 +75,119 @@ export async function discoverInstructionFiles(scope: InstructionFilesScope) {
       }
       if (target.linkAfterPublish)
         before.target = { ...before.target, linkAfterPublish: target.linkAfterPublish };
-      return before;
+      return { file: before, via };
     }
     const info = await inspectInstructionFile(target);
     const added: Candidate = { target, root, info, readers: new Map(), visible: false };
     candidates.set(target.path, added);
     watch(target.path);
-    return added;
+    return { file: added, via };
   };
   const addReader = (
-    file: Candidate,
-    { agent, instanceId }: Provider,
+    { file, via }: ReadPath,
+    { agent, instanceId }: AgentInstanceHome,
     readsInstead: InstructionFileReader["readsInstead"] = null,
   ) => {
     file.visible = true;
-    file.readers.set(JSON.stringify([agent, instanceId]), { agent, instanceId, readsInstead });
+    file.readers.set(JSON.stringify([agent, instanceId, via]), {
+      agent,
+      instanceId,
+      readsInstead,
+      via,
+    });
   };
 
   const collect = async (
-    provider: Provider,
+    instance: AgentInstanceHome,
     directory: string,
     root: string | null,
     sharedHome?: string,
   ) => {
-    const conventions = agentDefinition(provider.agent).instructionFiles;
+    const conventions = agentDefinition(instance.agent).instructionFiles;
     if (!conventions) return;
     const layout = root === null ? conventions.home : conventions.project;
-    const target = (name: string) => ({ path: path.join(directory, name) });
-    const shared = async (name: string) => {
-      const native = target(name);
+    const shared = async (native: InstructionFileTarget, name: string) => {
       if (!sharedHome || sharedHome === directory) return native;
-      watch(native.path);
       const source = { path: path.join(sharedHome, name) };
-      watch(source.path);
-      return sharedInstructionTarget(native, source, provider.linkSharedFile).catch(() => native);
+      await watchLocation(path.dirname(native.path), path.basename(native.path));
+      await watchLocation(path.dirname(source.path), path.basename(source.path));
+      return sharedInstructionTarget(native, source, instance.linkSharedFile).catch(() => native);
     };
-    const file = (name: string) => candidate(target(name), root);
+    const file = async (name: string, useShared = false) => {
+      const native = { path: path.join(directory, name) };
+      const target = useShared ? await shared(native, name) : native;
+      return candidate(target, root, native.path);
+    };
 
+    const primaryFiles = [];
     for (const entry of layout.files) {
-      const found = entry.shared
-        ? await candidate(await shared(entry.path), root)
-        : await file(entry.path);
+      primaryFiles.push({ entry, found: await file(entry.path, entry.shared) });
+    }
+    let layoutFallbackId: InstructionFileReader["readsInstead"] = null;
+    if (!primaryFiles.some(({ found }) => existsOrUnreadable(found))) {
+      for (const name of layout.fallback ?? []) {
+        const fallback = await file(name);
+        if (!existsOrUnreadable(fallback)) continue;
+        addReader(fallback, instance);
+        layoutFallbackId ??= instructionFileId(fallback.file.target);
+      }
+    }
+
+    for (const { entry, found } of primaryFiles) {
       if (entry.overriddenBy !== undefined) {
         const alternate = await file(entry.overriddenBy);
         // An empty override supplies no instructions. Keep the file visible so it can be edited.
-        if (alternate.info.exists) alternate.visible = true;
-        const readsInstead =
-          alternate.info.hasContent || (alternate.info.exists && alternate.info.readError)
-            ? instructionFileId(alternate.target)
-            : null;
-        addReader(found, provider, readsInstead);
-        if (readsInstead !== null) addReader(alternate, provider);
-        continue;
+        const { info, target } = alternate.file;
+        if (existsOrUnreadable(alternate)) alternate.file.visible = true;
+        const overrides = info.hasContent || (info.exists && info.readError !== null);
+        if (overrides) {
+          addReader(
+            found,
+            instance,
+            alternate.file !== found.file ? instructionFileId(target) : null,
+          );
+          addReader(alternate, instance);
+          continue;
+        }
       }
-      if (entry.listed || found.info.exists) addReader(found, provider);
-      const fallbackHome = root === null ? provider.fallbackHome : directory;
-      if (entry.fallback && !found.info.exists && provider.fallback && fallbackHome) {
-        const fallback = await candidate({ path: path.join(fallbackHome, entry.fallback) }, root);
-        if (fallback.info.exists) addReader(fallback, provider);
+      const exists = existsOrUnreadable(found);
+      let readsInstead = layoutFallbackId;
+      if (!exists && entry.fallback && instance.compatibility.instructions) {
+        const fromUserHome = entry.fallback.base === "user";
+        const base = fromUserHome
+          ? instance.userHome
+          : path.dirname(path.join(directory, entry.path));
+        const fallback = await candidate(
+          { path: path.join(base, entry.fallback.path) },
+          fromUserHome ? null : root,
+        );
+        if (existsOrUnreadable(fallback)) {
+          addReader(fallback, instance);
+          readsInstead = instructionFileId(fallback.file.target);
+        }
+      }
+      if (entry.listed || entry.overriddenBy !== undefined || exists) {
+        addReader(found, instance, readsInstead);
       }
     }
     for (const { folder, recursive = false } of layout.rules ?? []) {
-      const rules = target(folder).path;
-      watch(rules, true);
-      for (const name of await listRuleFiles(rules, recursive)) {
+      const rules = path.join(directory, folder);
+      for (const name of await listRuleFiles(rules, recursive, watch)) {
         const found = await file(path.join(folder, name));
-        if (found.info.exists) addReader(found, provider);
+        if (existsOrUnreadable(found)) addReader(found, instance);
       }
     }
   };
 
-  for (const provider of scope.providers) {
-    if (!provider.home) continue;
-    const base = await canonicalize(provider.home);
-    if (!base) continue;
-    watchConfiguredBase(provider.home, base);
-    const sharedHome = provider.sharedHome ? await canonicalize(provider.sharedHome) : null;
-    const fallbackHome = provider.fallbackHome ? await canonicalize(provider.fallbackHome) : null;
-    await collect(
-      { ...provider, fallbackHome: fallbackHome ?? undefined },
-      base,
-      null,
-      sharedHome ?? undefined,
-    );
+  for (const instance of scope.instances) {
+    if (!instance.home) continue;
+    await watchLocation(instance.home);
+    await collect(instance, instance.home, null, instance.sharedHome);
   }
   for (const root of scope.projectRoots) {
-    const base = await canonicalize(root);
-    if (!base) continue;
-    watchConfiguredBase(root, base);
-    for (const provider of scope.providers) {
-      if (provider.projectFiles !== false) await collect(provider, base, root);
+    await watchLocation(root);
+    for (const instance of scope.instances) {
+      if (instance.projectFiles !== false) await collect(instance, root, root);
     }
   }
 
@@ -165,9 +197,7 @@ export async function discoverInstructionFiles(scope: InstructionFilesScope) {
           {
             id: instructionFileId(file.target),
             path: file.target.path,
-            displayPath: isContained(home, file.target.path)
-              ? ["~", path.relative(home, file.target.path)].join(path.sep)
-              : file.target.path,
+            displayPath: displayPath(file.target.path),
             scope: file.root === null ? "user" : "project",
             root: file.root,
             readers: [...file.readers.values()],

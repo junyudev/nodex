@@ -1,6 +1,7 @@
 import { getIntl, useIntl } from "@/lib/i18n";
 import { useState } from "react";
 import { PlusMdIcon } from "@/components/shared/icons/plugin-detail-icons";
+import { LinkedPathMark } from "@/components/shared/linked-path-mark";
 import { toast } from "@/components/ui/toast";
 import { NodexTooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -78,8 +79,12 @@ function LocationHeader({
         {skillLocationKind(location, intl)}
       </span>
       <NodexTooltip tooltipContent={location.directory} side="top">
-        <span className="min-w-0 truncate font-mono text-xs text-token-description-foreground">
-          {displaySkillLocation(location)}
+        {/* Trimmed from the start: folders differ in the end of their paths. */}
+        <span
+          dir="rtl"
+          className="min-w-0 truncate text-left font-mono text-xs text-token-description-foreground"
+        >
+          <bdi dir="ltr">{displaySkillLocation(location)}</bdi>
         </span>
       </NodexTooltip>
       <SkillReaderMarks readers={location.readers} />
@@ -134,6 +139,7 @@ function SkillRow({
   readonly onOpenSkill: SkillLocationsListProps["onOpenSkill"];
   readonly onTry?: (skill: SkillInventoryEntry) => void;
 }) {
+  const intl = useIntl();
   const [menuOpen, setMenuOpen] = useState(false);
   const off = skill.agents.length > 0 && skill.agents.every((agent) => agent.state === "disabled");
   return (
@@ -161,6 +167,17 @@ function SkillRow({
         >
           {skill.name}
         </span>
+        {skill.id in location.links ? (
+          // The link shares the skill's name, so the folder it leads into says where it lives.
+          <LinkedPathMark
+            className="max-w-[40%] shrink self-center"
+            paths={[displaySkillDirectory(skill.directory.replace(/[\\/][^\\/]+$/u, ""))]}
+            label={intl.formatMessage(
+              { id: "skills.skillLocationsList.linkedTo", defaultMessage: "Links to {folder}" },
+              { folder: displaySkillDirectory(skill.directory) },
+            )}
+          />
+        ) : null}
         <span className="min-w-0 truncate text-sm leading-9 text-token-description-foreground">
           {skill.parseError ?? skill.description}
         </span>

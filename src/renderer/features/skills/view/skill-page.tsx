@@ -7,6 +7,7 @@ import { PageEmptyState } from "@/components/ui/section-header";
 import { toast } from "@/components/ui/toast";
 import { ToolbarButton } from "@/components/ui/toolbar-button";
 import { NodexTooltip } from "@/components/ui/tooltip";
+import { LinkedPathMark } from "@/components/shared/linked-path-mark";
 import { useFileReferenceRouter } from "@/lib/file-reference-router";
 import { cn } from "@/lib/utils";
 import type {
@@ -349,6 +350,18 @@ function LoadedSkillPage({
         <NodexTooltip tooltipContent={location.directory} side="bottom">
           <span>{displaySkillLocation(location)}</span>
         </NodexTooltip>
+        <LinkedPathMark
+          className="ms-2"
+          paths={skill.linkedFrom.map(displaySkillDirectory)}
+          label={intl.formatMessage(
+            { id: "skills.skillPage.linkedFrom", defaultMessage: "Linked from {paths}" },
+            {
+              paths: new Intl.ListFormat(intl.locale, { style: "long" }).format(
+                skill.linkedFrom.map(displaySkillDirectory),
+              ),
+            },
+          )}
+        />
       </div>
       <div className="px-0.5 pt-3">
         <SkillDescription file={file} controller={controller} />

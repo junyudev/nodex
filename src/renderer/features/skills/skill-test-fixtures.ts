@@ -1,3 +1,4 @@
+import { claudeAgent } from "../../../shared/agents/claude";
 import type {
   SkillDocument,
   SkillInventoryEntry,
@@ -14,6 +15,7 @@ export const skill: SkillInventoryEntry = {
   manifestPath: "/workspace/.agents/skills/inspect/SKILL.md",
   writable: true,
   parseError: null,
+  linkedFrom: [],
   agents: [
     {
       agent: "codex",
@@ -33,6 +35,7 @@ export const projectSkills: SkillLocation = {
   exists: true,
   readers: [{ agent: "codex", instanceId: "codex-default" }],
   skills: [skill],
+  links: {},
 };
 export const personalSkills: SkillLocation = {
   id: "personal-skills",
@@ -40,8 +43,11 @@ export const personalSkills: SkillLocation = {
   scope: "user",
   writable: true,
   exists: false,
-  readers: [{ agent: "claude", instanceId: "claude_DwwtN-gWKTuDgY0CipiA2mDkEAwUiZeUsBeQSfYr0Ks" }],
+  readers: [
+    { agent: claudeAgent.driver, instanceId: "claude_DwwtN-gWKTuDgY0CipiA2mDkEAwUiZeUsBeQSfYr0Ks" },
+  ],
   skills: [],
+  links: {},
 };
 export const skillInventory: SkillInventorySnapshot = {
   generation: "1",

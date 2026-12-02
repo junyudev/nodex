@@ -1,5 +1,6 @@
 import { getIntl, type IntlShape } from "@/lib/i18n";
 import { asciiSlug } from "../../../shared/ascii-name";
+import { agentDefinition, agentDefinitions } from "../../../shared/agents/registry";
 import type {
   SkillAgentAvailability,
   SkillInventoryEntry,
@@ -8,7 +9,11 @@ import type {
   SkillReader,
 } from "../../../shared/skill-inventory";
 
-export const AGENT_LABEL = { codex: "Codex", claude: "Claude" } as const;
+/** An Agent as its skills name it: Claude rather than Claude Code. */
+export function skillAgentLabel(driver: string): string {
+  const definition = agentDefinition(driver);
+  return definition.attributionLabel ?? definition.label;
+}
 
 /** A directory as a person would write it: the home folder becomes `~`. */
 export function displaySkillDirectory(directory: string): string {
@@ -56,19 +61,23 @@ export function skillLocationKind(
   });
 }
 
-/** Codex first, then Claude, so marks keep one order everywhere. */
+const settingsOrder = (driver: string) => {
+  const index = agentDefinitions.indexOf(agentDefinition(driver));
+  return index < 0 ? agentDefinitions.length : index;
+};
+
+/** Agents in their settings order, so marks keep one order everywhere. */
 export function orderSkillReaders<Reader extends SkillReader>(
   readers: readonly Reader[],
 ): readonly Reader[] {
   return readers.toSorted(
     (a, b) =>
-      Number(a.agent !== "codex") - Number(b.agent !== "codex") ||
-      a.instanceId.localeCompare(b.instanceId),
+      settingsOrder(a.agent) - settingsOrder(b.agent) || a.instanceId.localeCompare(b.instanceId),
   );
 }
 
 export function skillReaderNames(readers: readonly SkillReader[]): string[] {
-  return [...new Set(orderSkillReaders(readers).map((reader) => AGENT_LABEL[reader.agent]))];
+  return [...new Set(orderSkillReaders(readers).map((reader) => skillAgentLabel(reader.agent)))];
 }
 
 export function describeSkillReaders(
@@ -95,7 +104,7 @@ export function describeSkillAvailability(
   agent: SkillAgentAvailability,
   intl: IntlShape = getIntl(),
 ): string {
-  const name = AGENT_LABEL[agent.agent];
+  const name = skillAgentLabel(agent.agent);
   if (agent.discovery === "shadowed") {
     return intl.formatMessage(
       {
@@ -161,17 +170,38 @@ export function findSkill(
   snapshot: Pick<SkillInventorySnapshot, "locations"> | undefined,
   skillId: string,
 ): { readonly location: SkillLocation; readonly skill: SkillInventoryEntry } | null {
+  let linked: { readonly location: SkillLocation; readonly skill: SkillInventoryEntry } | null =
+    null;
   for (const location of snapshot?.locations ?? []) {
     const skill = location.skills.find((candidate) => candidate.id === skillId);
-    if (skill) return { location, skill };
+    if (!skill) continue;
+    // A skill belongs to the folder it lives in; a folder that only links to it comes second.
+    if (!(skillId in location.links)) return { location, skill };
+    linked ??= { location, skill };
   }
-  return null;
+  return linked;
+}
+
+/** Every skill once, though links list one skill under several folders. */
+export function inventorySkills(
+  snapshot: Pick<SkillInventorySnapshot, "locations">,
+): SkillInventoryEntry[] {
+  const skills = new Map<string, SkillInventoryEntry>();
+  for (const location of snapshot.locations)
+    for (const skill of location.skills) if (!skills.has(skill.id)) skills.set(skill.id, skill);
+  return [...skills.values()];
 }
 
 /** A free directory name in a location: `base`, then `base-2`, `base-3`… */
-export function availableSkillSlug(location: Pick<SkillLocation, "skills">, base: string): string {
+export function availableSkillSlug(
+  location: Pick<SkillLocation, "skills" | "links">,
+  base: string,
+): string {
+  // A link takes its own name in the folder, whatever its skill's folder is called.
   const taken = new Set(
-    location.skills.map((skill) => skill.directory.split(/[\\/]/u).at(-1)?.toLowerCase()),
+    location.skills.map((skill) =>
+      (location.links[skill.id] ?? skill.directory).split(/[\\/]/u).at(-1)?.toLowerCase(),
+    ),
   );
   if (!taken.has(base)) return base;
   for (let index = 2; ; index += 1) {

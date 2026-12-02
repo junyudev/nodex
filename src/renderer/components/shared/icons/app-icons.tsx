@@ -2780,6 +2780,11 @@ export function FormattingToolbarLinkIcon({ className }: IconProps) {
   return <Link16Glyph className={cn("size-4 shrink-0", className)} />;
 }
 
+/** A path that leads elsewhere through a link, such as an Agent's file linked to a shared one. */
+export function LinkedPathIcon({ className }: IconProps) {
+  return <Link16Glyph className={cn("size-3 shrink-0", className)} />;
+}
+
 export function TextActionBoldIcon({ className }: IconProps) {
   return <TextBoldSm20Glyph className={cn("size-5 shrink-0", className)} />;
 }

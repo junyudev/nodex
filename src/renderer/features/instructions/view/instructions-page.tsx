@@ -59,6 +59,7 @@ import { deliveryFor, skipReasonLabel } from "../instruction-delivery-presentati
 import { fileName, useInstructionFiles } from "../instruction-files";
 import { useAgentInstructions } from "../use-agent-instructions";
 import {
+  InstructionFileLinks,
   InstructionFileReaderMarks,
   instructionFileGroups,
   readsFile,
@@ -378,9 +379,16 @@ function InstructionFileRow({
     <ListRow
       icon={<InstructionFileReaderMarks readers={file.readers} />}
       label={
-        <NodexTooltip tooltipContent={file.path} side="top">
-          <span className="font-mono text-xs">{file.displayPath}</span>
-        </NodexTooltip>
+        // A long path gives way first, so the link it is read through stays in view.
+        <span className="flex min-w-0 items-center gap-2">
+          <NodexTooltip tooltipContent={file.path} side="top">
+            {/* Trimmed from the start: the group names the folder, the end names the file. */}
+            <span dir="rtl" className="min-w-0 truncate text-left font-mono text-xs">
+              <bdi dir="ltr">{file.displayPath}</bdi>
+            </span>
+          </NodexTooltip>
+          <InstructionFileLinks file={file} className="max-w-[45%] shrink-0" />
+        </span>
       }
       detail={detail}
       detailTone={file.readError ? "warning" : "quiet"}

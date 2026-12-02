@@ -13,10 +13,10 @@ import type {
 } from "../../../../shared/skill-inventory";
 import { useSkillCommands } from "../skill-inventory";
 import {
-  AGENT_LABEL,
   describeSkillAvailability,
   describeSkillReaders,
   orderSkillReaders,
+  skillAgentLabel,
 } from "../skill-presentation";
 
 const MARK_CLASS = "flex size-6 shrink-0 items-center justify-center rounded-md";
@@ -62,7 +62,7 @@ function AgentMark({
       className={cn("size-3.5 transition-opacity", dimmed && "opacity-35")}
     />
   );
-  const label = AGENT_LABEL[agent.agent];
+  const label = skillAgentLabel(agent.agent);
 
   if (agent.toggle.status !== "available") {
     const explanation =

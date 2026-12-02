@@ -12,7 +12,8 @@ export type SkillRevision = string;
 export type SkillScope = "user" | "project" | "plugin" | "system";
 
 export const SkillReaderSchema = z.object({
-  agent: z.enum(["codex", "claude"]),
+  /** The driver of the reader's Agent definition, which says where that Agent reads skills. */
+  agent: z.string().min(1).max(128),
   instanceId: z.string().min(1),
 });
 export type SkillReader = z.infer<typeof SkillReaderSchema>;
@@ -29,6 +30,7 @@ export interface SkillAgentAvailability extends SkillReader {
 
 export interface SkillInventoryEntry {
   readonly id: SkillId;
+  /** The skill's real folder. A link to it in another folder is the same skill. */
   readonly directory: string;
   readonly manifestPath: string;
   readonly name: string;
@@ -36,6 +38,8 @@ export interface SkillInventoryEntry {
   readonly writable: boolean;
   readonly agents: readonly SkillAgentAvailability[];
   readonly parseError: string | null;
+  /** Links to this skill in folders Agents read, such as `~/.claude/skills/<name>`. */
+  readonly linkedFrom: readonly string[];
 }
 
 export interface SkillLocation {
@@ -45,7 +49,10 @@ export interface SkillLocation {
   readonly readers: readonly SkillReader[];
   readonly writable: boolean;
   readonly exists: boolean;
+  /** Skills in this folder, including those linked into it from their real folder elsewhere. */
   readonly skills: readonly SkillInventoryEntry[];
+  /** The skills in this folder that are links, each with the link's own path. */
+  readonly links: Readonly<Record<SkillId, string>>;
 }
 
 export interface SkillInventorySnapshot {
