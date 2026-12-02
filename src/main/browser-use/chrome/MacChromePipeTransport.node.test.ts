@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import net, { type Server } from "node:net";
+import type { Duplex } from "node:stream";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import {
@@ -57,10 +58,17 @@ module.exports = {
   return addonPath;
 }
 
-async function makeBackend(root: string): Promise<{ requests: string[]; socketPath: string }> {
+async function makeBackend(root: string): Promise<{
+  close: () => Promise<void>;
+  connections: { count: number };
+  requests: string[];
+  socketPath: string;
+}> {
   const socketPath = path.join(root, "extension.sock");
+  const connections = { count: 0 };
   const requests: string[] = [];
   const server = net.createServer((socket) => {
+    connections.count += 1;
     const decoder = new BrowserUseNativePipeFrameDecoder();
     socket.on("error", () => undefined);
     socket.on("data", (chunk) => {
@@ -92,7 +100,38 @@ async function makeBackend(root: string): Promise<{ requests: string[]; socketPa
     server.listen(socketPath, () => resolve());
   });
   await fs.chmod(socketPath, 0o600);
-  return { requests, socketPath };
+  return {
+    close: async () => {
+      const index = servers.indexOf(server);
+      if (index >= 0) servers.splice(index, 1);
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await fs.rm(socketPath, { force: true });
+    },
+    connections,
+    requests,
+    socketPath,
+  };
+}
+
+function requestInfo(stream: Duplex): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const decoder = new BrowserUseNativePipeFrameDecoder();
+    stream.on("error", reject);
+    stream.on("data", (chunk) => {
+      const [message] = decoder.push(chunk);
+      if (message) resolve(message);
+    });
+    stream.write(
+      encodeBrowserUseNativePipeFrame(
+        JSON.stringify({
+          id: 1,
+          jsonrpc: "2.0",
+          method: "getInfo",
+          params: { session_id: "probe", turn_id: "probe" },
+        }),
+      ),
+    );
+  });
 }
 
 describe("macOS Chrome extension pipe transport", () => {
@@ -171,24 +210,7 @@ describe("macOS Chrome extension pipe transport", () => {
           iconPath: "/Icon.icns",
           teamId: "BROWSERTEAM",
         });
-        stream.write(
-          encodeBrowserUseNativePipeFrame(
-            JSON.stringify({
-              id: 1,
-              jsonrpc: "2.0",
-              method: "getInfo",
-              params: { session_id: "probe", turn_id: "probe" },
-            }),
-          ),
-        );
-        return await new Promise<string>((resolve, reject) => {
-          const decoder = new BrowserUseNativePipeFrameDecoder();
-          stream.on("error", reject);
-          stream.on("data", (chunk) => {
-            const [message] = decoder.push(chunk);
-            if (message) resolve(message);
-          });
-        });
+        return await requestInfo(stream);
       },
     );
 
@@ -212,29 +234,60 @@ describe("macOS Chrome extension pipe transport", () => {
       readHostPeer: () => expectedPeerIdentity,
     });
 
-    await transport.withPeer(socketPath, AbortSignal.timeout(5_000), async (stream) => {
-      stream.write(
-        encodeBrowserUseNativePipeFrame(
-          JSON.stringify({
-            id: 1,
-            jsonrpc: "2.0",
-            method: "getInfo",
-            params: { session_id: "probe", turn_id: "probe" },
-          }),
-        ),
-      );
-      await new Promise<void>((resolve, reject) => {
-        const decoder = new BrowserUseNativePipeFrameDecoder();
-        stream.on("error", reject);
-        stream.on("data", (chunk) => {
-          if (decoder.push(chunk).length > 0) resolve();
-        });
-      });
-    });
+    await transport.withPeer(socketPath, AbortSignal.timeout(5_000), requestInfo);
 
     const parentPid = Number(await fs.readFile(recordParentPath, "utf8"));
     expect(Number.isInteger(parentPid)).toBe(true);
     expect(parentPid).not.toBe(process.pid);
+  });
+
+  test("attests a socket once and keeps later health checks to the bridge connection", async () => {
+    const root = await makeRoot();
+    const { connections, socketPath } = await makeBackend(root);
+    let attestations = 0;
+    const transport = createMacChromePipeTransport({
+      addonPath: await makeAddon(expectedPeerIdentity),
+      bridgeScriptPath,
+      directory: root,
+      expectedPeerIdentity,
+      nodePath: process.execPath,
+      readHostPeer: () => {
+        attestations += 1;
+        return expectedPeerIdentity;
+      },
+    });
+
+    await transport.withPeer(socketPath, AbortSignal.timeout(5_000), requestInfo);
+    await transport.withPeer(socketPath, AbortSignal.timeout(5_000), requestInfo);
+
+    expect(attestations).toBe(1);
+    expect(connections.count).toBe(3);
+  });
+
+  test("re-attests a socket recreated at the same path", async () => {
+    const root = await makeRoot();
+    const first = await makeBackend(root);
+    let attestations = 0;
+    const transport = createMacChromePipeTransport({
+      addonPath: await makeAddon(expectedPeerIdentity),
+      bridgeScriptPath,
+      directory: root,
+      expectedPeerIdentity,
+      nodePath: process.execPath,
+      readHostPeer: () => {
+        attestations += 1;
+        return expectedPeerIdentity;
+      },
+    });
+
+    await transport.withPeer(first.socketPath, AbortSignal.timeout(5_000), requestInfo);
+    expect(attestations).toBe(1);
+
+    await first.close();
+    const second = await makeBackend(root);
+    await transport.withPeer(second.socketPath, AbortSignal.timeout(5_000), requestInfo);
+
+    expect(attestations).toBe(2);
   });
 
   test("rejects a bridge whose host identity does not match the attested native host", async () => {

@@ -127,6 +127,17 @@ function safeErrorCode(error: unknown): string {
   return "error";
 }
 
+function safeErrorDetail(error: unknown): string {
+  const code = safeErrorCode(error);
+  const message =
+    error instanceof ChromeExtensionPipeError
+      ? error.message
+      : isObject(error) && typeof error.message === "string"
+        ? error.message
+        : null;
+  return message ? `${code}: ${message}`.slice(0, 200) : code;
+}
+
 function probeFailureCode(error: unknown): ChromeExtensionPipeFailureCode {
   if (error instanceof ChromeExtensionPipeError) return error.code;
   switch (safeErrorCode(error)) {
@@ -464,7 +475,7 @@ export class ChromeExtensionPipeRegistry {
     const candidates = endpoints
       .filter((endpoint) => this.candidateSocketNames?.has(path.basename(endpoint)) ?? true)
       .slice(0, MAX_CANDIDATE_SOCKETS);
-    const failures = new Set<ChromeExtensionPipeFailureCode>();
+    const failures = new Map<ChromeExtensionPipeFailureCode, string>();
     const inspected = await mapConcurrent(candidates, MAX_CONCURRENT_PROBES, async (socketPath) => {
       const params = { session_id: PROBE_SESSION_ID, turn_id: PROBE_SESSION_ID };
       try {
@@ -486,7 +497,8 @@ export class ChromeExtensionPipeRegistry {
           ...(application ? { application } : {}),
         } satisfies RegisteredChromeExtension;
       } catch (error) {
-        failures.add(probeFailureCode(error));
+        const code = probeFailureCode(error);
+        if (!failures.has(code)) failures.set(code, safeErrorDetail(error));
         return null;
       }
     });
@@ -512,10 +524,12 @@ export class ChromeExtensionPipeRegistry {
     let probeFailure: string | undefined;
     for (const [code, reason] of PROBE_FAILURE_REASONS) {
       if (!failures.has(code)) continue;
-      if (!this.probeFailureCodes.has(code)) this.onDiagnostic({ code });
+      if (!this.probeFailureCodes.has(code)) {
+        this.onDiagnostic({ code, detail: failures.get(code) });
+      }
       probeFailure ??= reason;
     }
-    this.probeFailureCodes = failures;
+    this.probeFailureCodes = new Set(failures.keys());
     return this.replaceInstances(instances, instances.length === 0 ? probeFailure : undefined);
   }
 
