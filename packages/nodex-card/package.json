@@ -2,7 +2,7 @@
   "name": "nodex-card",
   "version": "0.1.1",
   "private": true,
-  "description": "Turn your AI coding agents' usage into a card worth sharing. Reads local history through ccusage; nothing leaves your computer.",
+  "description": "Explore your AI coding agents' usage and make cards worth sharing. Reads local history through ccusage; nothing leaves your computer.",
   "keywords": [
     "ai-agents",
     "ccusage",
@@ -28,6 +28,7 @@
   },
   "devDependencies": {
     "@formatjs/intl": "6.1.5",
+    "@nodex/insights": "workspace:*",
     "@nodex/insights-cards": "workspace:*"
   },
   "engines": {

@@ -1,79 +1,87 @@
 import { describe, expect, it } from "vitest";
 
-import { ccusageCardView } from "./adapter";
+import { ccusageInsightsData } from "./adapter";
 import dailyByAgent from "./fixtures/daily-by-agent.json";
 import noCost from "./fixtures/no-cost.json";
 import { CcusageError, parseCcusageReport } from "./run";
 
-const span = { period: "range", firstDay: "2025-12-27", lastDay: "2025-12-31" } as const;
-const sessionWindow = { since: span.firstDay, until: span.lastDay };
+describe("ccusage Insights data", () => {
+  it("keeps every day and maps model token buckets and source display names", () => {
+    const report = parseCcusageReport(JSON.stringify(dailyByAgent));
+    const data = ccusageInsightsData({ ...report, daily: report.daily.toReversed() }, "UTC");
 
-describe("ccusage share cards", () => {
-  it("counts the four processed token categories and fills gaps between active days", () => {
-    const report = parseCcusageReport(JSON.stringify(dailyByAgent), sessionWindow);
-    const card = ccusageCardView(report, span);
-
-    // The selected Goose and Copilot rows include 50 additional tokens outside these categories.
-    expect(card.tokens).toBe(47_232);
-    expect(card.cachedShare).toBeCloseTo(7_913 / 47_232);
-    expect(card.costUsd).toBeCloseTo(3.7921505);
-    expect(card.activeDays).toBe(3);
-    expect(card.longestStreak).toBe(2);
-    expect(card.days).toEqual([
-      { day: "2025-12-27", tokens: 7_831 },
-      { day: "2025-12-28", tokens: 0 },
-      { day: "2025-12-29", tokens: 0 },
-      { day: "2025-12-30", tokens: 27_774 },
-      { day: "2025-12-31", tokens: 11_627 },
+    expect([...new Set(data.models.map(({ day }) => day))]).toEqual([
+      "1970-01-21",
+      "2025-12-27",
+      "2025-12-30",
+      "2025-12-31",
+      "2026-04-21",
     ]);
-    expect(card.sources).toEqual(["Codex", "pi-agent", "GitHub Copilot CLI", "Goose"]);
-    expect(card.models[0]).toMatchObject({
-      label: "GPT-5",
-      tokens: 22_441,
-      share: expect.closeTo(22_441 / 47_232),
-      costUsd: expect.closeTo(0.1480475, 7),
-    });
-    expect(card.models).toContainEqual(
-      expect.objectContaining({ label: "Claude Sonnet 4", tokens: 3_850 }),
-    );
-    expect(card.models.every((model) => model.tokens > 0)).toBe(true);
-    expect(card.models.reduce((total, model) => total + model.share, 0)).toBeCloseTo(1);
-    expect(card.conversations).toBe(3);
-  });
-
-  it("uses a session count only for the window ccusage queried", () => {
-    const report = parseCcusageReport(JSON.stringify(dailyByAgent), sessionWindow);
-    const card = ccusageCardView(report, { ...span, firstDay: "2025-12-30" });
-
-    expect(card.tokens).toBe(39_401);
-    expect(card.sources).toEqual(["Codex", "GitHub Copilot CLI"]);
-    expect(card.conversations).toBe(0);
-  });
-
-  it("accepts omitted cost fields and still counts tokens and sessions", () => {
-    const day = "2026-04-21";
-    const report = parseCcusageReport(JSON.stringify(noCost), { since: day, until: day });
-    const card = ccusageCardView(report, { period: "range", firstDay: day, lastDay: day });
-
-    expect(card).toMatchObject({
-      tokens: 3_500,
-      costUsd: 0,
+    expect(data.models).toContainEqual({
+      day: "2025-12-27",
+      model: "pi-mystery-1",
+      uncachedInputTokens: 2802,
+      cachedInputTokens: 353,
+      cacheCreationTokens: 127,
+      outputTokens: 281,
+      requests: null,
+      costUsd: 3.25,
       cacheSavingsUsd: null,
-      conversations: 1,
-      sources: ["Kimi"],
-      models: [{ label: "Kimi For Coding", tokens: 3_500, share: 1, costUsd: 0 }],
+      priced: true,
     });
+    expect(data.models).toContainEqual(
+      expect.objectContaining({ model: "pi-mystery-2", costUsd: 0, priced: true }),
+    );
+    expect(data.sources).toEqual(
+      expect.arrayContaining([
+        { day: "2025-12-27", source: "pi-agent", tokens: 7531 },
+        { day: "2025-12-27", source: "Codex", tokens: 150 },
+        // Goose's totalTokens includes 30 extra tokens outside the four buckets.
+        { day: "2025-12-27", source: "Goose", tokens: 150 },
+        expect.objectContaining({ source: "GitHub Copilot CLI" }),
+      ]),
+    );
+    expect(data).toMatchObject({ messages: null, hours: null, agents: null, library: null });
   });
 
-  it("accepts empty ccusage sections", () => {
-    const report = parseCcusageReport('{"daily":[],"session":[]}', sessionWindow);
-    const card = ccusageCardView(report, span);
+  it("counts dated sessions on their last-active day in the report time zone", () => {
+    const report = parseCcusageReport(JSON.stringify(dailyByAgent));
 
-    expect(card.tokens).toBe(0);
-    expect(card.cachedShare).toBe(0);
-    expect(card.conversations).toBe(0);
-    expect(card.models).toEqual([]);
-    expect(card.sources).toEqual([]);
+    expect(ccusageInsightsData(report, "UTC").conversations).toEqual([
+      ["2025-12-27", 1],
+      ["2025-12-30", 1],
+    ]);
+    expect(ccusageInsightsData(report, "Asia/Singapore").conversations).toEqual([
+      ["2025-12-27", 1],
+      ["2025-12-31", 1],
+    ]);
+  });
+
+  it("distinguishes absent prices and leaves undated sessions unknown", () => {
+    const report = parseCcusageReport(JSON.stringify(noCost));
+
+    expect(ccusageInsightsData(report, "UTC")).toEqual({
+      models: [
+        {
+          day: "2026-04-21",
+          model: "kimi-for-coding",
+          uncachedInputTokens: 1000,
+          cachedInputTokens: 2000,
+          cacheCreationTokens: 0,
+          outputTokens: 500,
+          requests: null,
+          costUsd: 0,
+          cacheSavingsUsd: null,
+          priced: false,
+        },
+      ],
+      sources: [{ day: "2026-04-21", source: "Kimi", tokens: 3500 }],
+      conversations: null,
+      messages: null,
+      hours: null,
+      agents: null,
+      library: null,
+    });
   });
 });
 
@@ -96,7 +104,7 @@ describe("ccusage JSON boundary", () => {
       }),
     ],
   ])("reports %s as a typed error with stderr", (_, stdout) => {
-    const parse = () => parseCcusageReport(stdout, sessionWindow, "ccusage diagnostic\n");
+    const parse = () => parseCcusageReport(stdout, "ccusage diagnostic\n");
 
     expect(parse).toThrow(CcusageError);
     expect(parse).toThrow(
