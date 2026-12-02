@@ -79,16 +79,50 @@ export interface AgentInstructionFile {
   /** A file the Agent reads in this one's place while that file has content. */
   readonly overriddenBy?: string;
   /**
-   * A file the Agent reads in this one's place while this one is missing, when its instance
-   * allows it: in the instance's fallback home for its own files, beside it in a Project folder.
+   * Another Agent's file read in this one's place while this one is missing, when the instance
+   * reads that Agent's files: beside it, or relative to the home its process sees (`~`).
    */
-  readonly fallback?: string;
+  readonly fallback?: { readonly path: string; readonly base?: "user" };
 }
 
 /** What an Agent reads from one folder: its files in order, then every file in its rule folders. */
 export interface AgentInstructionFileLayout {
   readonly files: readonly AgentInstructionFile[];
+  /**
+   * Files read in place of all of `files` while none of them exists, as Claude Code reads a
+   * Project's `AGENTS.md` when it has no `CLAUDE.md`.
+   */
+  readonly fallback?: readonly string[];
   readonly rules?: readonly { readonly folder: string; readonly recursive?: true }[];
+}
+
+/** One folder an Agent reads skills from. */
+export interface AgentSkillFolder {
+  /** Relative to its base. */
+  readonly path: string;
+  /**
+   * `home` is the instance's own home, such as `CODEX_HOME` or Claude's configuration folder;
+   * `user` is the home folder its process sees as `~`; `project` is each Project folder.
+   */
+  readonly base: "home" | "user" | "project";
+  /** Skills may sit in nested folders. */
+  readonly recursive?: true;
+  /** Read only while the instance reads another Agent's skills, as OpenCode does Claude's. */
+  readonly compatibility?: true;
+  /**
+   * Offered as a place for a new skill while it holds none. Other folders appear once they hold
+   * skills, so an Agent with many folders still offers one place per kind.
+   */
+  readonly destination?: true;
+}
+
+/**
+ * Where an Agent reads skills, highest precedence first: a skill named like one in an earlier
+ * folder is shadowed for that Agent, unless its same-name skills coexist.
+ */
+export interface AgentSkillFolders {
+  readonly folders: readonly AgentSkillFolder[];
+  readonly sameNameSkillsCoexist?: true;
 }
 
 /** Where an Agent reads instruction files: in its own home and in each Project folder. */
@@ -122,4 +156,6 @@ export interface AgentDefinition {
   readonly capabilities: AgentCapabilities;
   /** The instruction files the Agent reads, which Customize lists and edits. */
   readonly instructionFiles?: AgentInstructionFiles;
+  /** The folders the Agent reads skills from, which Customize lists. */
+  readonly skillFolders?: AgentSkillFolders;
 }

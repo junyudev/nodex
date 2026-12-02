@@ -280,6 +280,15 @@ export const antigravityAgent = {
       rules: [{ folder: ".agents/rules" }, { folder: ".agent/rules" }],
     },
   },
+  skillFolders: {
+    folders: [
+      { path: "antigravity-cli/skills", base: "home" },
+      { path: "skills", base: "home" },
+      { path: ".agents/skills", base: "project", destination: true },
+      { path: "config/skills", base: "home" },
+      { path: ".agents/skills", base: "user", destination: true },
+    ],
+  },
   capabilities: {
     automation: { modelSource: "account" },
     cliBootstrap: true,

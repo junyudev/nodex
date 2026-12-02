@@ -24,6 +24,7 @@ import { useSkillCommands } from "../skill-inventory";
 import {
   availableSkillSlug,
   describeSkillReaders,
+  displaySkillDirectory,
   displaySkillLocation,
   skillSlugFromInput,
 } from "../skill-presentation";
@@ -73,6 +74,11 @@ export function SkillActionsMenu({
   const [busy, setBusy] = useState(false);
   const local = context.hostId === "local";
   const others = destinations.filter((candidate) => candidate.id !== location.id);
+  // A link here is the skill itself, which lives elsewhere: moving or deleting belongs there.
+  const linkHere = skill.id in location.links;
+  // Moving a skill other folders link to would leave their links leading nowhere.
+  const movable = skill.writable && !linkHere && skill.linkedFrom.length === 0;
+  const deletable = skill.writable && !linkHere;
 
   const transfer = async (target: SkillLocation, mode: "copy" | "move") => {
     setBusy(true);
@@ -266,7 +272,7 @@ export function SkillActionsMenu({
           {destinationItems("copy")}
         </NodexDropdownFlyoutSubmenuItem>
       ) : null}
-      {others.length > 0 && skill.writable ? (
+      {others.length > 0 && movable ? (
         <NodexDropdownFlyoutSubmenuItem
           leftSlot={<MoveToIcon />}
           label={intl.formatMessage({
@@ -278,13 +284,30 @@ export function SkillActionsMenu({
           {destinationItems("move")}
         </NodexDropdownFlyoutSubmenuItem>
       ) : null}
-      {skill.writable ? (
+      {deletable ? (
         <>
           <NodexDropdownSeparator />
           <NodexDropdownItem
             leftSlot={<DeleteIcon />}
             tone="danger"
             disabled={busy}
+            subText={
+              skill.linkedFrom.length > 0
+                ? intl.formatMessage(
+                    {
+                      id: "skills.skillActionsMenu.deleteLinked",
+                      defaultMessage: "Also gone from {folders}, which link to it",
+                    },
+                    {
+                      folders: new Intl.ListFormat(intl.locale, { style: "long" }).format(
+                        skill.linkedFrom.map((link) =>
+                          displaySkillDirectory(link.replace(/[\\/][^\\/]+$/u, "")),
+                        ),
+                      ),
+                    },
+                  )
+                : undefined
+            }
             onSelect={() => void trash()}
           >
             {intl.formatMessage({ id: "skills.skillActionsMenu.delete", defaultMessage: "Delete" })}

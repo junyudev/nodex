@@ -194,8 +194,22 @@ export const openCodeAgent = {
   registryAgentIds: ["opencode", "opencode-v2"],
   setup: { installation: { kind: "managed", id: "opencode" }, firstRun: { order: 6 } },
   instructionFiles: {
-    home: { files: [{ path: "AGENTS.md", listed: true, fallback: "CLAUDE.md" }] },
-    project: { files: [{ path: "AGENTS.md", listed: true, fallback: "CLAUDE.md" }] },
+    home: {
+      files: [
+        { path: "AGENTS.md", listed: true, fallback: { path: ".claude/CLAUDE.md", base: "user" } },
+      ],
+    },
+    project: { files: [{ path: "AGENTS.md", listed: true, fallback: { path: "CLAUDE.md" } }] },
+  },
+  skillFolders: {
+    folders: [
+      { path: ".opencode/skills", base: "project" },
+      { path: "skills", base: "home", destination: true },
+      { path: ".agents/skills", base: "project", destination: true },
+      { path: ".agents/skills", base: "user" },
+      { path: ".claude/skills", base: "project", compatibility: true },
+      { path: ".claude/skills", base: "user", compatibility: true },
+    ],
   },
   capabilities: {
     cliBootstrap: true,

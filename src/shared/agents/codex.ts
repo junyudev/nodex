@@ -28,6 +28,15 @@ export const codexAgent = {
     },
     project: { files: [{ path: "AGENTS.md", listed: true, overriddenBy: "AGENTS.override.md" }] },
   },
+  skillFolders: {
+    folders: [
+      { path: ".agents/skills", base: "project", recursive: true, destination: true },
+      { path: ".codex/skills", base: "project", recursive: true },
+      { path: "skills", base: "home", recursive: true },
+      { path: ".agents/skills", base: "user", recursive: true, destination: true },
+    ],
+    sameNameSkillsCoexist: true,
+  },
   capabilities: {
     automation: { modelSource: "appServer" },
     insightsLedger: "codex",

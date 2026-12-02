@@ -235,12 +235,35 @@ returned by installation for the caller's setup workflow.
 ## Skills
 
 A skill is a directory containing `SKILL.md`. Its location determines which Agents read it.
-The inventory includes Codex's `~/.agents/skills` and active Codex home's `skills`, each enabled
-Claude Profile's `skills`, and the Project source folders' `.agents/skills` and `.claude/skills`
-for the corresponding Agents. Personal locations are available without a Project. An absent
-Project skill directory is available as a destination when its source folder is writable.
+Each Agent's definition declares the folders it reads, in its own order of precedence,
+relative to its own home, to the home its process sees as `~`, or to each Project source folder:
+
+| Agent       | Own home                                            | `~`                                | Project                                                |
+| ----------- | --------------------------------------------------- | ---------------------------------- | ------------------------------------------------------ |
+| Codex       | `skills`                                            | `.agents/skills`                   | `.agents/skills`, `.codex/skills`                      |
+| Claude Code | `skills`                                            |                                    | `.claude/skills`                                       |
+| Antigravity | `antigravity-cli/skills`, `skills`, `config/skills` | `.agents/skills`                   | `.agents/skills`                                       |
+| OpenCode    | `skills`                                            | `.agents/skills`, `.claude/skills` | `.opencode/skills`, `.agents/skills`, `.claude/skills` |
+
+`~/.agents/skills` and a Project's `.agents/skills` are the shared Agent Skills folders, read
+by every Agent here except Claude Code. A local OpenCode profile's `~` is its own profile
+folder. OpenCode reads Claude's folders while its Claude compatibility is on. Model connections
+that run on an Agent, such as API keys, read through that Agent and are not listed separately.
+Personal locations are available without a Project. A folder that holds no skill appears only
+where its Agent offers it for new skills: the shared `.agents/skills` folders for Codex and
+Antigravity, Claude Code's own folders, and OpenCode's own folder and a Project's
+`.agents/skills`; an absent one is offered when its parent folder is writable. Other folders
+appear once they hold a skill.
 A shared physical directory has one location with all its readers. Same-name skills in
-different directories have separate entries, including skills shadowed by another directory.
+different directories have separate entries. A skill named like one in a folder the same Agent
+reads with higher precedence is shadowed for that Agent; Codex keeps same-name skills apart.
+Agents follow links, and so does the inventory: a skill folder linked into a location, such as
+`~/.claude/skills/<name>` leading to `~/.agents/skills/<name>`, is the skill it leads to. It is
+listed under that location marked as a link, shares the skill's identity and availability with
+every Agent that reaches it, and edits change the skill's real folder. A linked location reads
+its real directory under the path the Agent reads. Moving or deleting happens where the skill
+lives; deleting a skill other folders link to says which folders lose it, and moving it is
+unavailable while links lead to it.
 Nodex uses the Agents' existing discovery rules and leaves cross-location copies and moves
 to the user.
 

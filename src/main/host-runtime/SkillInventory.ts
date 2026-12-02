@@ -10,6 +10,10 @@ import * as Stream from "effect/Stream";
 import path from "node:path";
 import type { SkillsListResponse } from "@nodex/codex-app-server-protocol/v2/SkillsListResponse";
 import type { SkillMetadata } from "@nodex/codex-app-server-protocol/v2/SkillMetadata";
+import { claudeAgent } from "../../shared/agents/claude";
+import { CODEX_BINDING, codexAgent } from "../../shared/agents/codex";
+import { agentDefinition } from "../../shared/agents/registry";
+import type { AgentSkillFolder } from "../../shared/agents/definition";
 import type {
   SkillAgentAvailability,
   SkillDocument,
@@ -25,6 +29,7 @@ import type {
   SkillToggle,
   SkillTransferResult,
 } from "../../shared/skill-inventory";
+import type { AgentInstanceHome } from "../agent-instance-home";
 import * as files from "../platform/node/SkillFilesNode";
 import { localFileWatchHost, type FileWatchHost } from "../file-watch-host";
 import { observeInventoryFiles } from "./InventoryFileWatch";
@@ -42,18 +47,15 @@ export type ClaudeSkillSettings = {
 export interface SkillInventoryScope {
   readonly binding: string;
   readonly projectRoots: readonly string[];
-  readonly claude: readonly {
-    readonly instanceId: string;
-    readonly home: string | null;
-    readonly configuration: (cwd: string | null) => Effect.Effect<ClaudeSkillSettings, unknown>;
-  }[];
+  readonly instances: readonly AgentInstanceHome[];
+  readonly claudeConfigurations: ReadonlyMap<
+    string,
+    (cwd: string | null) => Effect.Effect<ClaudeSkillSettings, unknown>
+  >;
 }
 
 interface SkillInventoryPorts {
   readonly hostId: string;
-  readonly home: string;
-  readonly codexHome: string;
-  readonly codexSharedHome: string;
   readonly resolve: (
     context: SkillInventoryContext,
   ) => Effect.Effect<SkillInventoryScope, files.SkillFileError>;
@@ -96,39 +98,52 @@ class InventoryRead implements Equal.Equal {
 
 interface RootReader {
   readonly reader: SkillReader;
+  readonly folderOrder: number;
   readonly cwd?: string;
   readonly claudeHome?: string;
 }
 
-type Location = Omit<SkillLocation, "skills" | "readers"> & {
+interface SkillObservation extends RootReader {
+  readonly folderName: string;
+  readonly link: string | null;
+}
+
+type Location = Omit<SkillLocation, "skills" | "links" | "readers"> & {
+  readonly realDirectory: string;
+  readonly entries: Map<string, string | null>;
   readers: RootReader[];
   writable: boolean;
+  /** An Agent offers it for new skills, so it is listed while it holds none. */
+  destination: boolean;
 };
 
 interface Candidate {
-  readonly location: Location;
+  readonly id: string;
   readonly directory: string;
-  readonly observations: Map<string, RootReader>;
+  readonly locations: Set<Location>;
+  readonly linkedFrom: Set<string>;
+  readonly observations: Map<string, SkillObservation>;
   readonly native: SkillMetadata[];
   protected: boolean;
 }
 
-interface Target {
-  readonly row: SkillInventoryEntry;
-  readonly location: Location;
-  readonly codexPath: string | undefined;
-  readonly claudeSettings: ReadonlyMap<
-    string,
-    {
-      readonly file: string;
-      readonly policy: string;
-      readonly expectedOverride: string | undefined;
-    }
-  >;
+interface ClaudeToggleSettings {
+  readonly file: string;
+  readonly name: string;
+  readonly policy: string;
+  readonly expectedOverride: string | undefined;
 }
 
-const codex = { agent: "codex", instanceId: "codex" } as const satisfies SkillReader;
+interface Target {
+  readonly row: SkillInventoryEntry;
+  readonly codexPath: string | undefined;
+  readonly claudeSettings: ReadonlyMap<string, ClaudeToggleSettings>;
+}
+
+const codex = { agent: codexAgent.driver, instanceId: CODEX_BINDING.instanceId } as const;
+const nativeCodexReader = { reader: codex, folderOrder: Number.POSITIVE_INFINITY };
 const readerKey = ({ agent, instanceId }: SkillReader) => `${agent}:${instanceId}`;
+const skillGroupKey = (reader: string, name: string) => JSON.stringify([reader, name]);
 const unavailable = (reason: string): SkillToggle => ({ status: "unavailable", reason });
 const ok = <T>(value: T) => ({ status: "ok" as const, value });
 const error = (code: files.SkillFileError["code"], message: string) =>
@@ -249,6 +264,11 @@ export const makeSkillInventory = (ports: SkillInventoryPorts) =>
     ) {
       const locations = new Map<string, Location>();
       const candidates = new Map<string, Candidate>();
+      const skillGroups = new Map<string, { firstFolder: number; directories: Set<string> }>();
+      const watchPaths = new Map<string, boolean>();
+      const watchPath = (file: string, recursive = false) => {
+        watchPaths.set(file, recursive || watchPaths.get(file) === true);
+      };
       const health = new Map<string, SkillInventorySnapshot["sources"][number]>();
       const report = (reader: SkillReader, error: string | null) => {
         if (!health.has(readerKey(reader)) || error)
@@ -259,117 +279,178 @@ export const makeSkillInventory = (ports: SkillInventoryPorts) =>
         scope: SkillScope,
         exists: boolean,
         writable: boolean,
+        realDirectory = directory,
       ) => {
-        const previous = locations.get(directory);
+        const previous = locations.get(realDirectory);
         if (previous) {
           if (scope === "plugin" || scope === "system") previous.writable = false;
           return previous;
         }
         const value: Location = {
-          id: files.skillIdentity("location", input.hostId, directory),
+          id: files.skillIdentity("location", input.hostId, realDirectory),
           directory,
+          realDirectory,
           scope,
           exists,
           writable,
           readers: [],
+          entries: new Map(),
+          destination: false,
         };
-        locations.set(directory, value);
+        locations.set(realDirectory, value);
         return value;
       };
       const add = (
         location: Location,
         directory: string,
         observation: RootReader,
+        link: string | null,
         native?: SkillMetadata,
       ) => {
         let candidate = candidates.get(directory);
         if (!candidate) {
           candidate = {
-            location,
+            id: skillId(input.hostId, directory),
             directory,
+            locations: new Set(),
+            linkedFrom: new Set(),
             observations: new Map(),
             native: [],
             protected: false,
           };
           candidates.set(directory, candidate);
         }
+        candidate.locations.add(location);
+        const previousLink = location.entries.get(candidate.id);
+        if (previousLink === undefined || (link && (!previousLink || link < previousLink)))
+          location.entries.set(candidate.id, link);
+        if (link) candidate.linkedFrom.add(link);
+        if (native) {
+          candidate.native.push(native);
+          candidate.protected = true;
+        }
+
+        const folderName = path.basename(link ?? directory);
         const key = readerKey(observation.reader);
         const previous = candidate.observations.get(key);
-        if (!previous || previous.cwd !== undefined) candidate.observations.set(key, observation);
-        if (native) candidate.native.push(native);
-        if (location.scope === "system" || location.scope === "plugin") candidate.protected = true;
+        const { folderOrder } = observation;
+        // A reader gets one invocation per real skill. Within a folder, prefer a direct path.
+        if (
+          !previous ||
+          folderOrder < previous.folderOrder ||
+          (folderOrder === previous.folderOrder && previous.link && !link)
+        )
+          candidate.observations.set(key, { ...observation, folderName, link });
+        if (agentDefinition(observation.reader.agent).skillFolders?.sameNameSkillsCoexist) return;
+        const groupKey = skillGroupKey(key, folderName);
+        const group = skillGroups.get(groupKey) ?? {
+          firstFolder: folderOrder,
+          directories: new Set(),
+        };
+        group.firstFolder = Math.min(group.firstFolder, folderOrder);
+        group.directories.add(directory);
+        skillGroups.set(groupKey, group);
       };
       const scan = Effect.fn("SkillInventory.scan")(function* (
-        directory: string,
+        root: Awaited<ReturnType<typeof files.resolveSkillRoot>>,
         kind: "user" | "project",
         observation: RootReader,
+        recursive: boolean,
+        destination: boolean,
       ) {
-        const exists = yield* io(() => files.checkDirectory(directory));
-        const writable = yield* io(() => files.canWrite(directory));
-        const location = locationFor(directory, kind, exists, writable);
+        const { directory, realDirectory, exists, links } = root;
+        for (const link of links) watchPath(link);
+        if (!realDirectory)
+          return yield* Effect.fail(error("unsafe", "The skill location is not a directory."));
+        watchPath(realDirectory, true);
+        const writable = yield* io(() => files.canWrite(realDirectory));
+        const location = locationFor(directory, kind, exists, writable, realDirectory);
         location.readers.push(observation);
-        const directories = yield* io(() =>
-          files.scanSkillDirectories(directory, observation.reader.agent === "codex"),
+        location.destination ||= destination;
+        if (!exists) return;
+        const scanned = yield* io(() =>
+          files.scanSkillDirectories(realDirectory, directory, recursive),
         );
-        for (const skill of directories) add(location, skill, observation);
+        for (const [link, target] of scanned.links) {
+          watchPath(link);
+          if (target && target !== realDirectory && !files.isContained(realDirectory, target))
+            watchPath(target, true);
+        }
+        for (const skill of scanned.skills) add(location, skill.directory, observation, skill.link);
       });
       const scanRoot = (
         base: string,
-        segments: string[],
+        relative: string,
         kind: "user" | "project",
         reader: RootReader,
+        folder: Pick<AgentSkillFolder, "recursive" | "destination">,
       ) =>
-        io(() => files.containedRoot(base, segments)).pipe(
-          Effect.flatMap((directory) => scan(directory, kind, reader)),
+        io(() => files.resolveSkillRoot(base, relative)).pipe(
+          Effect.flatMap((root) =>
+            scan(root, kind, reader, !!folder.recursive, !!folder.destination),
+          ),
           Effect.catch(() =>
             Effect.sync(() => report(reader.reader, "A skill location could not be read safely.")),
           ),
         );
 
-      report(codex, null);
-      yield* scanRoot(ports.home, [".agents", "skills"], "user", { reader: codex });
-      // Codex account overlays bind this exact shared skills root. Reject other link targets.
-      yield* io(async () => {
-        const active = path.join(await files.canonicalBase(ports.codexHome), "skills");
-        const shared = await files.containedRoot(ports.codexSharedHome, ["skills"]);
-        const physical = await files.canonicalBase(active);
-        if (physical !== active && physical !== shared)
-          throw error("unsafe", "The Codex skills directory is redirected.");
-        return physical;
-      }).pipe(
-        Effect.flatMap((directory) => scan(directory, "user", { reader: codex })),
-        Effect.catch(() =>
-          Effect.sync(() => report(codex, "The Codex skills directory could not be read safely.")),
-        ),
-      );
-
-      const projectRoots = yield* Effect.forEach(scope.projectRoots, (root) =>
-        io(() => files.canonicalBase(root)).pipe(Effect.orElseSucceed(() => null)),
-      );
-      for (const cwd of projectRoots) {
-        if (cwd) yield* scanRoot(cwd, [".agents", "skills"], "project", { reader: codex, cwd });
-      }
-
+      const canonical = (root: string) =>
+        io(() => files.canonicalBase(root)).pipe(Effect.orElseSucceed(() => null));
+      const projectRoots = yield* Effect.forEach(scope.projectRoots, canonical);
+      const cwds = [...new Set(projectRoots.filter((cwd) => cwd !== null))];
       const configurations = new Map<string, ClaudeSkillSettings>();
       const claudeProbes: Effect.Effect<void>[] = [];
-      for (const profile of scope.claude) {
-        const reader = { agent: "claude", instanceId: profile.instanceId } as const;
-        report(reader, profile.home ? null : "The Claude Profile directory could not be resolved.");
-        if (profile.home)
-          yield* scanRoot(profile.home, ["skills"], "user", { reader, claudeHome: profile.home });
-        const cwds = [...new Set(projectRoots.filter((cwd) => cwd !== null))];
-        for (const cwd of cwds) {
-          yield* scanRoot(cwd, [".claude", "skills"], "project", {
-            reader,
-            cwd,
-            ...(profile.home ? { claudeHome: profile.home } : {}),
-          });
+      for (const instance of scope.instances) {
+        const { agent, instanceId, home, userHome, sharedHome } = instance;
+        const definition = agentDefinition(agent);
+        const folders = definition.skillFolders?.folders;
+        if (instance.connection || !folders) continue;
+        const reader = { agent, instanceId };
+        const claudeHome = agent === claudeAgent.driver && home ? yield* canonical(home) : null;
+        report(
+          reader,
+          agent === claudeAgent.driver && !claudeHome
+            ? "The Claude Profile directory could not be resolved."
+            : null,
+        );
+
+        for (const [folderOrder, folder] of folders.entries()) {
+          if (folder.compatibility && !instance.compatibility.skills) continue;
+          const observation = { reader, folderOrder, claudeHome: claudeHome ?? undefined };
+          if (folder.base === "project") {
+            if (instance.projectFiles === false) continue;
+            for (const cwd of cwds) {
+              yield* scanRoot(cwd, folder.path, "project", { ...observation, cwd }, folder);
+            }
+            continue;
+          }
+          const base = folder.base === "home" ? home : userHome;
+          if (!base) continue;
+          yield* scanRoot(base, folder.path, "user", observation, folder);
+
+          if (
+            agent === codexAgent.driver &&
+            folder.base === "home" &&
+            sharedHome &&
+            base !== sharedHome
+          ) {
+            // The account overlay points to the shared root, which can itself be retargeted.
+            yield* io(() => files.resolveSkillRoot(sharedHome, folder.path)).pipe(
+              Effect.tap(({ directory }) => Effect.sync(() => watchPath(directory))),
+              Effect.ignore,
+            );
+          }
         }
-        if (!profile.home) continue;
+
+        const configurationFor =
+          claudeHome && agent === claudeAgent.driver
+            ? scope.claudeConfigurations.get(instanceId)
+            : undefined;
+        if (!configurationFor) continue;
         const probeCwds = cwds.length ? cwds : [null];
         for (const cwd of probeCwds) {
           claudeProbes.push(
-            profile.configuration(cwd).pipe(
+            configurationFor(cwd).pipe(
               Effect.match({
                 onFailure: () =>
                   report(reader, "Claude's effective skill settings are unavailable."),
@@ -402,13 +483,9 @@ export const makeSkillInventory = (ports: SkillInventoryPorts) =>
       for (const skill of native) {
         if (skill.scope === "repo" && !scope.projectRoots.length) continue;
         if (!path.isAbsolute(skill.path) || path.basename(skill.path) !== "SKILL.md") continue;
-        const directory = yield* io(async () => {
-          const raw = path.dirname(skill.path);
-          const real = await files.canonicalBase(raw);
-          if (real !== path.join(await files.canonicalBase(path.dirname(raw)), path.basename(raw)))
-            return null;
-          return (await files.checkDirectory(real)) ? real : null;
-        }).pipe(Effect.orElseSucceed(() => null));
+        const directory = yield* io(() =>
+          files.resolveSkillDirectory(path.dirname(skill.path)),
+        ).pipe(Effect.orElseSucceed(() => null));
         if (!directory) continue;
         const candidate = candidates.get(directory);
         const protectedScope = skill.pluginId
@@ -418,125 +495,138 @@ export const makeSkillInventory = (ports: SkillInventoryPorts) =>
             : null;
         if (protectedScope) {
           const location = locationFor(path.dirname(directory), protectedScope, true, false);
-          location.readers.push({ reader: codex });
-          add(location, directory, { reader: codex }, skill);
+          location.readers.push(nativeCodexReader);
+          watchPath(location.realDirectory, true);
+          add(location, directory, nativeCodexReader, null, skill);
         } else if (candidate?.observations.has(readerKey(codex))) {
           candidate.native.push(skill);
         }
       }
 
-      const groups = new Map<string, Candidate[]>();
-      for (const candidate of candidates.values()) {
-        for (const [reader, observation] of candidate.observations) {
-          if (observation.reader.agent !== "claude") continue;
-          const key = JSON.stringify([reader, path.basename(candidate.directory)]);
-          const list = groups.get(key) ?? [];
-          list.push(candidate);
-          groups.set(key, list);
-        }
-      }
       const targets = new Map<string, Target>();
-      const rows = new Map<Location, SkillInventoryEntry[]>();
       for (const candidate of candidates.values()) {
-        const { directory, location } = candidate;
+        const { id, directory } = candidate;
         const name = path.basename(directory);
         const manifest = yield* io(() => files.readManifest(directory)).pipe(Effect.result);
         const metadata =
           manifest._tag === "Success"
             ? files.manifestMetadata(manifest.success.markdown, name)
             : { name, description: "", parseError: manifest.failure.message };
+        const parent = path.dirname(directory);
+        const direct = [...candidate.locations].some(
+          (location) => location.writable && parent === location.realDirectory,
+        );
         const writable =
           manifest._tag === "Success" &&
-          location.writable &&
           !candidate.protected &&
-          path.dirname(directory) === location.directory &&
+          (direct ||
+            (candidate.linkedFrom.size > 0 && (yield* io(() => files.canWrite(parent))))) &&
           (yield* io(() => files.canWrite(directory)));
-        const claudeSettings = new Map<
-          string,
-          { file: string; policy: string; expectedOverride: string | undefined }
-        >();
-        const agents = [...candidate.observations.entries()].map(([key, observation]) => {
-          if (observation.reader.agent === "codex") return summarizeCodex(candidate, metadata.name);
-          const group = groups.get(JSON.stringify([key, name])) ?? [];
-          const shadowed =
-            observation.cwd !== undefined &&
-            group.some((other) => other.observations.get(key)?.cwd === undefined);
-          const cwds = observation.cwd
-            ? [observation.cwd]
-            : projectRoots.filter((cwd) => cwd !== null);
-          const effectiveCwds = cwds.length ? cwds : [null];
-          const policies = effectiveCwds.map((cwd) =>
-            configurations.get(JSON.stringify([observation.reader.instanceId, cwd])),
-          );
-          const summaries = policies.map((settings) =>
-            summarizeClaude(
-              candidate,
-              observation,
-              name,
-              settings,
-              shadowed,
-              group.length > 1,
-              metadata.parseError === null,
-            ),
-          );
-          const primary = summaries[0];
-          const sameState = summaries.every(
-            ({ availability }) => availability.state === primary.availability.state,
-          );
-          const sameFile =
-            primary.settingsFile &&
-            summaries.every(({ settingsFile }) => settingsFile === primary.settingsFile);
-          if (sameFile && primary.settingsFile)
-            claudeSettings.set(key, {
-              file: primary.settingsFile,
-              policy: JSON.stringify(policies),
-              expectedOverride: overrideFor(
-                policies[0]?.skillOverrideSources?.find(({ path }) => path === primary.settingsFile)
-                  ?.skillOverrides,
+        const claudeSettings = new Map<string, ClaudeToggleSettings>();
+        const agents = [...candidate.observations.entries()].map(
+          ([key, observation]): SkillAgentAvailability => {
+            const name = observation.folderName;
+            const { reader } = observation;
+            if (reader.agent === codexAgent.driver)
+              return summarizeCodex(candidate, observation.link ? name : metadata.name);
+            const group = skillGroups.get(skillGroupKey(key, name));
+            const shadowed = group !== undefined && group.firstFolder < observation.folderOrder;
+            if (reader.agent !== claudeAgent.driver) {
+              return {
+                ...reader,
+                invocationName: name,
+                state: "unknown",
+                discovery: shadowed ? "shadowed" : "available",
+                toggle: unavailable(
+                  `Turn this skill on or off in ${agentDefinition(reader.agent).label}`,
+                ),
+              };
+            }
+            const skillCwds = observation.cwd ? [observation.cwd] : cwds;
+            const effectiveCwds = skillCwds.length ? skillCwds : [null];
+            const policies = effectiveCwds.map((cwd) =>
+              configurations.get(JSON.stringify([observation.reader.instanceId, cwd])),
+            );
+            const summaries = policies.map((settings) =>
+              summarizeClaude(
+                candidate,
+                observation,
                 name,
+                settings,
+                shadowed,
+                (group?.directories.size ?? 0) > 1,
+                metadata.parseError === null,
               ),
-            });
-          return {
-            ...primary.availability,
-            state: sameState ? primary.availability.state : ("unknown" as const),
-            toggle: sameFile
-              ? primary.availability.toggle
-              : primary.availability.toggle.status === "available"
-                ? unavailable("Claude settings differ across the Project's source directories.")
-                : primary.availability.toggle,
-          };
-        });
-        const id = skillId(input.hostId, directory);
+            );
+            const primary = summaries[0];
+            const sameState = summaries.every(
+              ({ availability }) => availability.state === primary.availability.state,
+            );
+            const sameFile =
+              primary.settingsFile &&
+              summaries.every(({ settingsFile }) => settingsFile === primary.settingsFile);
+            if (sameFile && primary.settingsFile)
+              claudeSettings.set(key, {
+                file: primary.settingsFile,
+                name,
+                policy: JSON.stringify(policies),
+                expectedOverride: overrideFor(
+                  policies[0]?.skillOverrideSources?.find(
+                    ({ path }) => path === primary.settingsFile,
+                  )?.skillOverrides,
+                  name,
+                ),
+              });
+            return {
+              ...primary.availability,
+              state: sameState ? primary.availability.state : ("unknown" as const),
+              toggle: sameFile
+                ? primary.availability.toggle
+                : primary.availability.toggle.status === "available"
+                  ? unavailable("Claude settings differ across the Project's source directories.")
+                  : primary.availability.toggle,
+            };
+          },
+        );
         const row = {
           id,
           directory,
           manifestPath: path.join(directory, "SKILL.md"),
           writable,
           agents,
+          linkedFrom: [...candidate.linkedFrom].toSorted(),
           ...metadata,
         };
-        const entries = rows.get(location) ?? [];
-        entries.push(row);
-        rows.set(location, entries);
-        targets.set(id, { row, location, codexPath: candidate.native[0]?.path, claudeSettings });
+        targets.set(id, { row, codexPath: candidate.native[0]?.path, claudeSettings });
       }
       const snapshot: SkillInventorySnapshot = {
         generation: scope.binding,
-        locations: [...locations.values()].map((location) => ({
-          ...location,
-          readers: [
-            ...new Map(location.readers.map(({ reader }) => [readerKey(reader), reader])).values(),
-          ],
-          skills: (rows.get(location) ?? []).toSorted((a, b) =>
-            a.directory.localeCompare(b.directory),
-          ),
-        })),
+        // A folder that holds no skill is listed only where an Agent offers it for new ones.
+        locations: [...locations.values()]
+          .filter(({ entries, destination }) => entries.size > 0 || destination)
+          .map(({ id, directory, scope, exists, writable, readers, entries }) => ({
+            id,
+            directory,
+            scope,
+            exists,
+            writable,
+            readers: [
+              ...new Map(readers.map(({ reader }) => [readerKey(reader), reader])).values(),
+            ],
+            skills: [...entries.keys()]
+              .map((id) => targets.get(id)!.row)
+              .toSorted((a, b) => a.directory.localeCompare(b.directory)),
+            links: Object.fromEntries(
+              [...entries].filter((entry): entry is [string, string] => entry[1] !== null),
+            ),
+          })),
         sources: [...health.values()],
       };
       return {
         snapshot,
         targets,
         locations: new Map([...locations.values()].map((root) => [root.id, root])),
+        watchPaths,
         scope,
       };
     });
@@ -631,7 +721,7 @@ export const makeSkillInventory = (ports: SkillInventoryPorts) =>
       operation: (stage: files.StagedSkill) => Effect.Effect<A, files.SkillFileError>,
     ) =>
       Effect.acquireUseRelease(
-        io(() => files.stageSkill(root.directory, slug)),
+        io(() => files.stageSkill(root.realDirectory, slug)),
         operation,
         (stage) => io(() => files.discardSkillStage(stage)).pipe(Effect.ignore),
       );
@@ -697,6 +787,7 @@ export const makeSkillInventory = (ports: SkillInventoryPorts) =>
             );
           }),
         ),
+      // Rename, move, and trash affect the real folder and leave inbound symlinks dangling.
       rename: (input: SkillInput<"rename">): Effect.Effect<SkillSaveResult> =>
         mutate(
           input,
@@ -720,8 +811,8 @@ export const makeSkillInventory = (ports: SkillInventoryPorts) =>
             const root = yield* destination(current, input.locationId);
             yield* recheck(input, current.scope.binding);
             if (
-              root.directory === row.directory ||
-              files.isContained(row.directory, root.directory)
+              root.realDirectory === row.directory ||
+              files.isContained(row.directory, root.realDirectory)
             )
               return yield* Effect.fail(
                 error("unsafe", "A skill cannot be transferred inside itself."),
@@ -788,7 +879,7 @@ export const makeSkillInventory = (ports: SkillInventoryPorts) =>
               );
             if (agent.state === (input.enabled ? "enabled" : "disabled")) return ok(undefined);
             yield* recheck(input, current.scope.binding);
-            if (input.reader.agent === "codex" && entry.codexPath) {
+            if (input.reader.agent === codexAgent.driver && entry.codexPath) {
               yield* ports.codexSetEnabled(input, entry.codexPath, input.enabled);
               return ok(undefined);
             }
@@ -800,13 +891,17 @@ export const makeSkillInventory = (ports: SkillInventoryPorts) =>
             const latest = yield* inventory({ ...input, forceRefresh: true });
             const latestEntry = yield* target(latest, input.skillId);
             const verified = latestEntry.claudeSettings.get(key);
-            if (verified?.file !== settings.file || verified.policy !== settings.policy)
+            if (
+              verified?.file !== settings.file ||
+              verified.name !== settings.name ||
+              verified.policy !== settings.policy
+            )
               return yield* Effect.fail(error("unavailable", "The Claude settings changed."));
             yield* recheck(input, current.scope.binding);
             yield* io(() =>
               files.writeClaudeSkillOverride(
                 settings.file,
-                agent.invocationName,
+                settings.name,
                 input.enabled,
                 settings.expectedOverride,
               ),
@@ -819,12 +914,11 @@ export const makeSkillInventory = (ports: SkillInventoryPorts) =>
         observeInventoryFiles(
           (forceRefresh) =>
             readInventory({ ...input, forceRefresh }).pipe(
-              Effect.map(({ locations, targets }) => {
-                const watched = new Map<string, boolean>();
+              Effect.map(({ locations, targets, watchPaths }) => {
+                const watched = new Map(watchPaths);
                 for (const location of locations.values()) {
-                  watched.set(location.directory, true);
                   for (const { reader, cwd, claudeHome } of location.readers) {
-                    if (reader.agent !== "claude") continue;
+                    if (reader.agent !== claudeAgent.driver) continue;
                     if (claudeHome) watched.set(path.join(claudeHome, "settings.json"), false);
                     if (cwd) {
                       watched.set(path.join(cwd, ".claude", "settings.json"), false);

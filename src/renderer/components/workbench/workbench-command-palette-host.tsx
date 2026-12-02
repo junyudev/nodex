@@ -1,5 +1,5 @@
 import { getIntl, useIntl } from "@/lib/i18n";
-import { displaySkillDirectory } from "@/features/skills/skill-presentation";
+import { displaySkillDirectory, inventorySkills } from "@/features/skills/skill-presentation";
 import { useAgentInstructions } from "@/features/instructions/use-agent-instructions";
 import { fileName, useInstructionFiles } from "@/features/instructions/instruction-files";
 import {
@@ -525,14 +525,12 @@ function LocalCommandPalette({
             }))
           : []),
         ...(localHost && skills.data?.status === "ok"
-          ? skills.data.value.locations.flatMap((location) =>
-              location.skills.map((skill): CustomizePaletteResult => ({
-                item: { kind: "skill", skillId: skill.id, manifestPath: skill.manifestPath },
-                title: skill.name,
-                subtitle: displaySkillDirectory(skill.directory),
-                description: skill.description,
-              })),
-            )
+          ? inventorySkills(skills.data.value).map((skill): CustomizePaletteResult => ({
+              item: { kind: "skill", skillId: skill.id, manifestPath: skill.manifestPath },
+              title: skill.name,
+              subtitle: displaySkillDirectory(skill.directory),
+              description: skill.description,
+            }))
           : []),
       ]
     : [];

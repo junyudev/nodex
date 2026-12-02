@@ -26,6 +26,12 @@ export interface InstructionFileReader {
    * affected, so this belongs to the reader, not the file.
    */
   readonly readsInstead: InstructionFileId | null;
+  /**
+   * The path the reader opens when it is a link to this file, or lies in a linked folder, as
+   * people read it: an Agent follows links, so a link is the file it leads to. Null when the
+   * reader opens the file at its own path.
+   */
+  readonly via: string | null;
 }
 
 export interface InstructionFileEntry {

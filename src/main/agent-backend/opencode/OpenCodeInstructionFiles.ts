@@ -1,24 +1,26 @@
 import { join } from "node:path";
+import { openCodeAgent } from "../../../shared/agents/opencode";
+import type { AgentInstanceHome } from "../../agent-instance-home";
 import { hostEnvironmentValue } from "../../platform/node/HostExecutableSearch";
 
-/**
- * Where an OpenCode profile reads instruction files. Its profile directory stands in for the home
- * OpenCode would use, and its launch environment can turn off Claude's files and Project files.
- */
-export function openCodeInstructionHome(input: {
+/** The local profile supplies OpenCode's process home and its XDG configuration directory. */
+export function openCodeInstanceHome(input: {
   readonly profileDirectory: string;
   readonly environment: Readonly<Record<string, string | undefined>>;
   readonly platform: string;
 }) {
-  const flag = (name: string) => {
-    const value = hostEnvironmentValue(input.environment, name, input.platform)?.toLowerCase();
-    return value === "1" || value === "true";
-  };
+  const env = (name: string) => hostEnvironmentValue(input.environment, name, input.platform);
+  const truthy = (value: string | undefined) => value === "1" || value?.toLowerCase() === "true";
+  const claude = !truthy(env("OPENCODE_DISABLE_CLAUDE_CODE"));
   return {
-    home: join(input.profileDirectory, "config", "opencode"),
-    fallbackHome: join(input.profileDirectory, ".claude"),
-    fallback: !flag("OPENCODE_DISABLE_CLAUDE_CODE") && !flag("OPENCODE_DISABLE_CLAUDE_CODE_PROMPT"),
+    home: join(input.profileDirectory, "config", openCodeAgent.driver),
+    userHome: input.profileDirectory,
+    compatibility: {
+      instructions: claude && !truthy(env("OPENCODE_DISABLE_CLAUDE_CODE_PROMPT")),
+      skills: claude && !truthy(env("OPENCODE_DISABLE_CLAUDE_CODE_SKILLS")),
+    },
     projectFiles:
-      !flag("OPENCODE_DISABLE_PROJECT_CONFIG") && !flag("OPENCODE_CONFIG_PROJECT_DISABLE"),
-  };
+      !truthy(env("OPENCODE_DISABLE_PROJECT_CONFIG")) &&
+      !truthy(env("OPENCODE_CONFIG_PROJECT_DISABLE")),
+  } satisfies Pick<AgentInstanceHome, "home" | "userHome" | "compatibility" | "projectFiles">;
 }

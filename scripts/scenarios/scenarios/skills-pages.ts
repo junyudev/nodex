@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseScenarioFacts, type ScenarioDomainRecipe } from "../contracts";
 
@@ -6,6 +6,8 @@ export const SKILLS_PAGES_SCENARIO_ID = "skills-pages";
 export const SKILLS_PAGES_PROJECT = "Release Engineering";
 export const RELEASE_SKILL_PATH = ".agents/skills/release-checklist/SKILL.md";
 export const RELEASE_PARAGRAPH = "Review the changes since the last release tag.";
+/** The Project's AGENTS.md, which its CLAUDE.md links to so both Agents read one file. */
+export const PROJECT_INSTRUCTIONS = "# Release Engineering\n\nTag releases only from main.\n";
 export const RELEASE_SKILL = [
   "---",
   "name: release-checklist",
@@ -28,7 +30,7 @@ const manifest = (name: string, description: string, body: string) =>
 
 export const skillsPagesScenario: ScenarioDomainRecipe = {
   id: SKILLS_PAGES_SCENARIO_ID,
-  revision: 1,
+  revision: 2,
   async materialize(port, workspace) {
     const projectRoot = path.join(workspace, "release-engineering");
     const fixtures = {
@@ -47,6 +49,7 @@ export const skillsPagesScenario: ScenarioDomainRecipe = {
         "Draft the release status using the team's HTML template.",
         '<aside data-status="pending">Release checks are pending.</aside>',
       ),
+      "AGENTS.md": PROJECT_INSTRUCTIONS,
       ".claude/skills/verify-runbook/SKILL.md": manifest(
         "verify-runbook",
         "Check a runbook for missing recovery steps.",
@@ -58,6 +61,15 @@ export const skillsPagesScenario: ScenarioDomainRecipe = {
       await mkdir(path.dirname(filePath), { recursive: true });
       await writeFile(filePath, text, { flag: "wx" });
     }
+    // One file and one skill shared through links, as people share them between Agents. Windows
+    // needs a privilege to create links, so its Project keeps only the files themselves.
+    if (process.platform !== "win32") {
+      await symlink("AGENTS.md", path.join(projectRoot, "CLAUDE.md"));
+      await symlink(
+        "../../.agents/skills/release-checklist",
+        path.join(projectRoot, ".claude/skills/release-checklist"),
+      );
+    }
     const project = await port.createProject({
       name: SKILLS_PAGES_PROJECT,
       sources: [projectRoot],
@@ -66,7 +78,7 @@ export const skillsPagesScenario: ScenarioDomainRecipe = {
     return {
       version: 1,
       scenarioId: SKILLS_PAGES_SCENARIO_ID,
-      scenarioRevision: 1,
+      scenarioRevision: 2,
       projectId: project.id,
       databaseViewId: project.defaultDatabaseViewId,
       pageIdsByKey: {},

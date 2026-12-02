@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import { skillInventoryAdapter } from "@/lib/skill-inventory-adapter";
+import { inventorySkills } from "./skill-presentation";
 import type { SkillInventoryContext, SkillInventoryEntry } from "../../../shared/skill-inventory";
 
 type SkillTarget = { readonly skillId: string } | { readonly name: string; readonly path?: string };
@@ -26,7 +27,7 @@ export async function resolveLocalSkill(
   if (context.hostId !== "local") return null;
   const result = await skillInventoryAdapter.list(context).catch(() => null);
   if (result?.status !== "ok") return null;
-  const entries = result.value.locations.flatMap((location) => location.skills);
+  const entries = inventorySkills(result.value);
   if ("skillId" in target) return entries.find((skill) => skill.id === target.skillId) ?? null;
   // An explicit path identifies a specific skill even if another folder contains the same name.
   if (target.path) return entries.find((skill) => skill.manifestPath === target.path) ?? null;

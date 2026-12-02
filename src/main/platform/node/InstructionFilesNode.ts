@@ -1,4 +1,4 @@
-import { constants } from "node:fs";
+import { constants, type Stats } from "node:fs";
 import * as fs from "node:fs/promises";
 import path from "node:path";
 import {
@@ -40,6 +40,10 @@ export const instructionFileFailure = (cause: unknown): InstructionFileFailure =
 });
 
 const redirected = () => new InstructionFileError("unsafe", "The instruction path was redirected.");
+const notRegular = () =>
+  new InstructionFileError("unsafe", "The instruction path is not a regular file.");
+const tooManyLinks = () =>
+  new InstructionFileError("unsafe", "The instruction path has a link loop or too many links.");
 const tooLarge = () =>
   new InstructionFileError("too_large", "The instruction file exceeds 512 KiB.");
 const decode = (bytes: Buffer) =>
@@ -50,12 +54,62 @@ const fileMissing = () =>
 export interface InstructionFileTarget {
   readonly path: string;
   readonly readOnly?: boolean;
+  readonly resolutionError?: InstructionFileError;
   /** The account-home owner can install a missing alias once the source exists. */
   readonly linkAfterPublish?: () => void;
 }
 
 export const instructionFileId = ({ path }: InstructionFileTarget) =>
   fileIdentity("instruction-file", path);
+
+type WatchPath = (file: string, recursive?: boolean) => void;
+const maxLinkHops = 40;
+
+function pathParts(file: string) {
+  const { root } = path.parse(file);
+  const parts = file.slice(root.length).split(path.sep === "\\" ? /[\\/]+/u : /\/+/u);
+  // A trailing separator requires a directory, just as a final "." would.
+  if (parts.at(-1) === "") parts[parts.length - 1] = ".";
+  return { root, parts };
+}
+
+/** Resolve each component so dangling targets and intermediate link watches survive. */
+export async function resolveInstructionPath(
+  file: string,
+  watch: WatchPath,
+): Promise<{ path: string; info: Stats | null }> {
+  const start = pathParts(path.resolve(file));
+  let directory = start.root;
+  let pending = start.parts.reverse();
+  let hops = 0;
+  while (pending.length) {
+    const name = pending.pop()!;
+    if (name === ".") continue;
+    if (name === "..") {
+      directory = path.dirname(directory);
+      continue;
+    }
+    const next = path.join(directory, name);
+    const info = await statIfPresent(next);
+    if (!info) {
+      // Traversal cannot reach ".." or a final "." through a missing directory.
+      if (pending.includes("..") || pending[0] === ".") throw fileMissing();
+      return { path: path.join(await fs.realpath(directory), name, ...pending.reverse()), info };
+    }
+    if (info.isSymbolicLink()) {
+      watch(next);
+      if (++hops > maxLinkHops) throw tooManyLinks();
+      const destination = pathParts(await fs.readlink(next));
+      if (destination.root) directory = path.resolve(directory, destination.root);
+      pending = pending.concat(destination.parts.reverse());
+      continue;
+    }
+    if (!pending.length) return { path: await fs.realpath(next), info };
+    if (!info.isDirectory()) throw notRegular();
+    directory = next;
+  }
+  return { path: await fs.realpath(directory), info: await fs.stat(directory) };
+}
 
 async function checkedDirectory(directory: string, create = false) {
   try {
@@ -78,6 +132,7 @@ async function writable(target: InstructionFileTarget, exists: boolean) {
 }
 
 async function read(target: InstructionFileTarget) {
+  if (target.resolutionError) throw target.resolutionError;
   const file = target.path;
   const directory = path.dirname(file);
   // Check the canonical parent even when part of it does not exist yet.
@@ -97,6 +152,7 @@ async function read(target: InstructionFileTarget) {
       case "missing":
         return fileMissing();
       case "not_regular":
+        return notRegular();
       case "replaced":
         return redirected();
       case "too_large":
@@ -205,7 +261,7 @@ export async function writeInstructionDocument(
     : { status: "conflict", document };
 }
 
-/** Only the exact aliases declared by Nodex's launchers can lead outside a scoped directory. */
+/** Account overlays also share missing files and Windows hard links. */
 export async function sharedInstructionTarget(
   native: InstructionFileTarget,
   shared: InstructionFileTarget,
@@ -213,10 +269,6 @@ export async function sharedInstructionTarget(
 ) {
   const info = await statIfPresent(native.path);
   if (!info) return linkIfMissing ? { ...shared, linkAfterPublish: linkIfMissing } : shared;
-  if (info.isSymbolicLink()) {
-    const destination = path.resolve(path.dirname(native.path), await fs.readlink(native.path));
-    return destination === shared.path ? shared : native;
-  }
   if (info.isFile() && info.nlink > 1) {
     const other = await statIfPresent(shared.path);
     if (other?.isFile() && other.dev === info.dev && other.ino === info.ino)
@@ -225,8 +277,18 @@ export async function sharedInstructionTarget(
   return native;
 }
 
-export async function listRuleFiles(directory: string, recursive: boolean): Promise<string[]> {
-  const pending = [{ directory, depth: 0 }];
+export async function listRuleFiles(
+  directory: string,
+  recursive: boolean,
+  watch: WatchPath,
+): Promise<string[]> {
+  const resolve = (file: string) => resolveInstructionPath(file, watch).catch(() => null);
+  const root = await resolve(directory);
+  if (!root) return [];
+  watch(root.path, true);
+  if (!root.info?.isDirectory()) return [];
+
+  const pending = [{ directory: root.path, name: "", ancestors: [root.path] }];
   const names: string[] = [];
   let count = 0;
   while (pending.length) {
@@ -236,10 +298,22 @@ export async function listRuleFiles(directory: string, recursive: boolean): Prom
     if (!entries) continue;
     for await (const entry of entries) {
       if (++count > 4096) return names.toSorted();
+      const name = path.join(current.name, entry.name);
+      const linked = entry.isSymbolicLink();
+      if ((entry.isFile() || linked) && entry.name.endsWith(".md")) names.push(name);
+      if (!recursive || current.ancestors.length > 16 || !(entry.isDirectory() || linked)) continue;
       const file = path.join(current.directory, entry.name);
-      if (entry.isFile() && entry.name.endsWith(".md")) names.push(path.relative(directory, file));
-      if (recursive && entry.isDirectory() && current.depth < 16)
-        pending.push({ directory: file, depth: current.depth + 1 });
+      const resolved = linked ? await resolve(file) : null;
+      const subdirectory = resolved?.path ?? file;
+      if (current.ancestors.includes(subdirectory)) continue;
+      if (linked && resolved && (!resolved.info || resolved.info.isDirectory()))
+        watch(subdirectory, true);
+      if (linked && !resolved?.info?.isDirectory()) continue;
+      pending.push({
+        directory: subdirectory,
+        name,
+        ancestors: [...current.ancestors, subdirectory],
+      });
     }
   }
   return names.toSorted();

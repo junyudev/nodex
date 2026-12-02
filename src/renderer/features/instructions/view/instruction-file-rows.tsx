@@ -1,6 +1,7 @@
 import type { IntlShape } from "@/lib/i18n";
 import { useIntl } from "@/lib/i18n";
 import { AgentInstanceIcon } from "@/components/shared/icons";
+import { LinkedPathMark } from "@/components/shared/linked-path-mark";
 import { NodexTooltip } from "@/components/ui/tooltip";
 import { useAgentRuntimeProviders } from "@/lib/use-agent-runtime-providers";
 import { agentDefinition } from "../../../../shared/agents/registry";
@@ -10,8 +11,6 @@ import type {
   InstructionFileId,
   InstructionFileReader,
 } from "../../../../shared/instruction-files";
-
-/** A file's own name, the last part of its path. */
 
 /** Whether an Agent reads a file on its turns: it exists, and the Agent reads no other in its place. */
 export function readsFile(file: InstructionFileEntry, instanceId: string): boolean {
@@ -29,14 +28,58 @@ export function setAsideFor(file: InstructionFileEntry): InstructionFileId | nul
     : null;
 }
 
+/** The links Agents open to read this file, each once, as people read them. */
+export function linksTo(file: InstructionFileEntry): string[] {
+  return [...new Set(file.readers.flatMap(({ via }) => (via === null ? [] : [via])))];
+}
+
 /** Names the Agents that read a file, as people know them. */
-export function useReaderNames(readers: readonly InstructionFileReader[]): string[] {
+export function useReaderNames(
+  readers: readonly InstructionFileReader[],
+  { withLinks = false }: { readonly withLinks?: boolean } = {},
+): string[] {
+  const intl = useIntl();
   const providers = useAgentRuntimeProviders().data ?? [];
   return [...new Set(readers.map(({ instanceId }) => instanceId))].map((instanceId) => {
     const provider = providers.find((candidate) => candidate.instanceId === instanceId);
     const reader = readers.find((candidate) => candidate.instanceId === instanceId)!;
-    return provider ? instructionAgentLabel(provider) : agentDefinition(reader.agent).label;
+    const name = provider ? instructionAgentLabel(provider) : agentDefinition(reader.agent).label;
+    return withLinks && reader.via !== null
+      ? intl.formatMessage(
+          { id: "instructions.files.readerVia", defaultMessage: "{agent} through {path}" },
+          { agent: name, path: reader.via },
+        )
+      : name;
   });
+}
+
+/** A link's path beside its file: only its name when both are in the same folder. */
+function besideFile(link: string, file: string): string {
+  const folder = (path: string) =>
+    path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")));
+  return folder(link) === folder(file) ? link.slice(folder(link).length + 1) : link;
+}
+
+/** The links Agents open to read a file that lives elsewhere, beside the file's own path. */
+export function InstructionFileLinks({
+  file,
+  className,
+}: {
+  readonly file: InstructionFileEntry;
+  readonly className?: string;
+}) {
+  const intl = useIntl();
+  const links = linksTo(file);
+  return (
+    <LinkedPathMark
+      paths={links.map((link) => besideFile(link, file.displayPath))}
+      className={className}
+      label={intl.formatMessage(
+        { id: "instructions.files.linkedFrom", defaultMessage: "Linked from {paths}" },
+        { paths: listNames(intl, links) },
+      )}
+    />
+  );
 }
 
 function listNames(intl: Pick<IntlShape, "locale">, names: readonly string[]): string {

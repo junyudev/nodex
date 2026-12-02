@@ -75,15 +75,6 @@ export async function checkDirectory(directory: string, create = false): Promise
   return true;
 }
 
-export async function containedRoot(base: string, segments: readonly string[]): Promise<string> {
-  let directory = await canonicalBase(base);
-  for (const segment of segments) {
-    directory = path.join(directory, segment);
-    await checkDirectory(directory);
-  }
-  return directory;
-}
-
 export async function canWrite(directory: string): Promise<boolean> {
   try {
     await fs.access(await existingAncestor(directory), constants.W_OK);
@@ -98,25 +89,108 @@ export async function existingAncestor(directory: string): Promise<string> {
   return existingAncestor(path.dirname(directory));
 }
 
-export async function scanSkillDirectories(root: string, recursive: boolean): Promise<string[]> {
-  if (!(await checkDirectory(root))) return [];
-  const pending = [{ directory: root, depth: 0 }];
-  const skills: string[] = [];
-  let entries = 0;
-  while (pending.length) {
-    const { directory, depth } = pending.pop()!;
-    const children = await fs.opendir(directory);
-    for await (const child of children) {
-      if (++entries > maxEntries)
-        throw new SkillFileError("io", "This skill location contains too many entries.");
-      if (!child.isDirectory() || child.name.startsWith(".")) continue;
-      const candidate = path.join(directory, child.name);
-      if (!(await checkDirectory(candidate))) continue;
-      if (await statIfPresent(path.join(candidate, "SKILL.md"))) skills.push(candidate);
-      if (recursive && depth < maxDepth) pending.push({ directory: candidate, depth: depth + 1 });
+export async function resolveSkillDirectory(directory: string): Promise<string | null> {
+  const real = await fs.realpath(directory).catch((cause: unknown) => {
+    const code = (cause as NodeJS.ErrnoException)?.code;
+    if (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP") return null;
+    throw cause;
+  });
+  return real && (await statIfPresent(real))?.isDirectory() ? real : null;
+}
+
+export async function resolveSkillRoot(base: string, relative: string) {
+  const segments = relative.split("/");
+  let realDirectory = await canonicalBase(base);
+  const directory = path.join(realDirectory, ...segments);
+  const links = base === realDirectory ? [] : [base];
+  let exists = true;
+  for (const segment of segments) {
+    const child = path.join(realDirectory, segment);
+    const info = await statIfPresent(child);
+    if (!info || info.isDirectory()) {
+      realDirectory = child;
+      exists = info !== null;
+      continue;
     }
+    links.push(child);
+    const target = info.isSymbolicLink() ? await resolveSkillDirectory(child) : null;
+    if (!target) return { directory, realDirectory: null, exists: false, links };
+    realDirectory = target;
+    exists = true;
   }
-  return skills.toSorted();
+  return { directory, realDirectory, exists, links };
+}
+
+interface ScannedSkill {
+  readonly directory: string;
+  readonly link: string | null;
+}
+
+interface SkillDirectoryChild {
+  readonly name: string;
+  readonly directory: string;
+  readonly symlink: boolean;
+  readonly hasManifest: boolean;
+}
+
+export async function scanSkillDirectories(root: string, location: string, recursive: boolean) {
+  const skills: ScannedSkill[] = [];
+  const links = new Map<string, string | null>();
+  const ancestors = new Set<string>();
+  const visited = new Map<string, { children: SkillDirectoryChild[]; count: number }>();
+  let entries = 0;
+  const countEntries = (count: number) => {
+    entries += count;
+    if (entries > maxEntries)
+      throw new SkillFileError("io", "This skill location contains too many entries.");
+  };
+  const readChildren = async (directory: string) => {
+    const earlier = visited.get(directory);
+    if (earlier) {
+      countEntries(earlier.count);
+      return earlier.children;
+    }
+    const children: SkillDirectoryChild[] = [];
+    if (!(await checkDirectory(directory))) return children;
+    let count = 0;
+    for await (const child of await fs.opendir(directory)) {
+      count += 1;
+      countEntries(1);
+      const symlink = child.isSymbolicLink();
+      if ((!child.isDirectory() && !symlink) || child.name.startsWith(".")) continue;
+      const childPath = path.join(directory, child.name);
+      const candidate = symlink ? await resolveSkillDirectory(childPath) : childPath;
+      if (symlink) links.set(childPath, candidate);
+      if (!candidate || !(await checkDirectory(candidate))) continue;
+      children.push({
+        name: child.name,
+        directory: candidate,
+        symlink,
+        hasManifest: (await statIfPresent(path.join(candidate, "SKILL.md"))) !== null,
+      });
+    }
+    visited.set(directory, { children, count });
+    return children;
+  };
+  // Read each physical directory once, preserving distinct paths up to the first loop.
+  const visit = async (directory: string, visiblePath: string, depth: number, linked: boolean) => {
+    if (ancestors.has(directory)) return;
+    ancestors.add(directory);
+    for (const child of await readChildren(directory)) {
+      const visibleChild = path.join(visiblePath, child.name);
+      const throughLink = linked || child.symlink;
+      if (child.hasManifest)
+        skills.push({ directory: child.directory, link: throughLink ? visibleChild : null });
+      if (recursive && depth < maxDepth)
+        await visit(child.directory, visibleChild, depth + 1, throughLink);
+    }
+    ancestors.delete(directory);
+  };
+  await visit(root, location, 0, false);
+  return {
+    skills: skills.toSorted((a, b) => (a.link ?? a.directory).localeCompare(b.link ?? b.directory)),
+    links,
+  };
 }
 
 function decode(bytes: Buffer): string {
