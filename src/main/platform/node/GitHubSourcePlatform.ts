@@ -7,6 +7,7 @@ import * as Redacted from "effect/Redacted";
 import { FetchHttpClient } from "effect/http";
 import { sourceApiLayer, GitHubNotSignedInError } from "@nodex/agent-runtime/github-source";
 import { MainConfig } from "../../app/MainConfig";
+import { HostShellEnvironment } from "../../host-runtime/HostShellEnvironment";
 /** CLI output is credential material: never retain the process error, stdout or stderr. */
 export const readGitHubSourceToken =
   (environment: Readonly<Record<string, string | undefined>>) =>
@@ -39,8 +40,11 @@ export const readGitHubSourceToken =
 export const live = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* MainConfig;
-    return sourceApiLayer(readGitHubSourceToken(config.environment)).pipe(
-      Layer.provide(FetchHttpClient.layer),
-    );
+    const shell = yield* HostShellEnvironment;
+    // A desktop launch can have a minimal PATH. A headless host is configured by its service environment.
+    const environment = config.headless ? Effect.succeed(config.environment) : shell.load;
+    return sourceApiLayer((host, account) =>
+      Effect.flatMap(environment, (env) => readGitHubSourceToken(env)(host, account)),
+    ).pipe(Layer.provide(FetchHttpClient.layer));
   }),
 );

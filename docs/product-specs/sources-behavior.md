@@ -21,9 +21,11 @@ Project repositories while preserving saved switches. Assigned to me, Review
 requests and Mentions are initially on. Disabling a Source or repository stops
 polling and retains its positions, history and problems.
 
-GitHub CLI must be installed and signed in with `gh auth login`. When it cannot
-supply the selected account, Settings offers Reconnect with that hint. Nodex
-never silently substitutes the CLI's other account or an environment token.
+GitHub CLI must be installed and signed in with `gh auth login`. The desktop
+uses the login shell environment to find the CLI, including when launched from
+Finder. If the CLI cannot supply the selected account, Settings offers Reconnect
+with a sign-in hint. Nodex never silently substitutes the CLI's other account
+or an environment token.
 
 In the personal Space, GitHub tabs read issues and pull requests and act as the
 connected account in any repository it can access. Opening or acting in a tab
