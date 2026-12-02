@@ -1,4 +1,7 @@
-import { withMacChromiumFamilies } from "./ChromeBrowserFamilyRegistry";
+import {
+  resolveChromeNativeMessagingManifestPaths,
+  withMacChromiumFamilies,
+} from "./ChromeBrowserFamilyRegistry";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -6,6 +9,8 @@ import path from "node:path";
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import { TEST_CHROME_AUTHORITY, TEST_CHROME_HOST_NAME } from "./chrome-test-fixture";
 import {
+  ChromeHostRegistrationInUse,
+  createChromeNativeHostManifest,
   installChromeNativeHost,
   readChromeNativeHostIdentity,
   resolveChromeNativeHostRegistryPaths,
@@ -58,6 +63,24 @@ async function makeInstallerOptions(
     runtimeVersion: "26.901.20858",
     verifyNativeHost: async () => peerIdentity,
   };
+}
+
+async function makeInstallRoot(scenario: string): Promise<string> {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), `nodex-chrome-${scenario}-`));
+  temporaryRoots.push(root);
+  return await fs.realpath(root);
+}
+
+async function writeForeignManifest(
+  manifestPath: string,
+  target: string,
+  temporary = false,
+): Promise<Buffer> {
+  const manifest = createChromeNativeHostManifest(TEST_CHROME_AUTHORITY, target, temporary);
+  const bytes = Buffer.from(JSON.stringify(manifest));
+  await fs.mkdir(path.dirname(manifestPath), { mode: 0o700, recursive: true });
+  await fs.writeFile(manifestPath, bytes, { mode: 0o600 });
+  return bytes;
 }
 
 // This installer publishes the signed macOS Chrome host; Windows has no native Chrome control capability.
@@ -204,33 +227,135 @@ describe.skipIf(process.platform === "win32")("Chrome native host installer", ()
     expect(secondRegistry.entries[0]?.entryId).toBe(firstEntryId);
   });
 
-  test("preserves a live owner and repairs registration after its Profile disappears", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "nodex-chrome-repair-"));
-    temporaryRoots.push(root);
+  test("shares trusted registrations in production and claims the free paths", async () => {
+    const root = await makeInstallRoot("share");
     const options = await makeInstallerOptions(root);
-    const priorHome = path.join(root, "deleted-profile", "agent");
-    const prior = await installChromeNativeHost({ ...options, runtimeStateHome: priorHome });
-    const manifestPath = prior.manifestPaths[0]!;
-    const manifest = await fs.readFile(manifestPath, "utf8");
-    await expect(installChromeNativeHost(options)).rejects.toThrow("another app or Profile");
-    expect(await fs.readFile(manifestPath, "utf8")).toBe(manifest);
+    const authority = withMacChromiumFamilies(options.authority);
+    const manifestPaths = resolveChromeNativeMessagingManifestPaths(
+      options.homeDirectory,
+      authority,
+    );
+    const sharedPaths = manifestPaths.slice(0, 2);
+    const foreignHost = await makeRuntimeFile(root, "foreign-native-host", true);
+    const original = await Promise.all(
+      sharedPaths.map((file) => writeForeignManifest(file, foreignHost)),
+    );
+    const identityReads: string[] = [];
 
-    await fs.rm(priorHome, { recursive: true });
-    const repaired = await installChromeNativeHost(options);
-    expect(JSON.parse(await fs.readFile(manifestPath, "utf8")).path).toBe(repaired.nativeHostPath);
+    const result = await installChromeNativeHost({
+      ...options,
+      authority,
+      readNativeHostIdentity: async (file) => {
+        identityReads.push(file);
+        return peerIdentity;
+      },
+    });
+
+    expect(result.manifestPaths).toEqual(manifestPaths);
+    expect(result.blockedManifestPaths).toEqual([]);
+    expect(identityReads).toEqual([foreignHost]);
+    expect(await Promise.all(sharedPaths.map((file) => fs.readFile(file)))).toEqual(original);
+    for (const file of manifestPaths.slice(2)) {
+      expect(JSON.parse(await fs.readFile(file, "utf8")).path).toBe(result.nativeHostPath);
+    }
+  });
+
+  test.each(["teamId", "signingIdentifier"] as const)(
+    "rejects a foreign owner with a different %s on every path and repairs dangling registrations",
+    async (field) => {
+      const root = await makeInstallRoot("repair");
+      const options = await makeInstallerOptions(root);
+      const manifestPaths = resolveChromeNativeMessagingManifestPaths(
+        options.homeDirectory,
+        options.authority,
+      );
+      const foreignHost = await makeRuntimeFile(root, "foreign-native-host", true);
+      const original = await Promise.all(
+        manifestPaths.map((file) => writeForeignManifest(file, foreignHost)),
+      );
+      const readNativeHostIdentity = async () => ({ ...peerIdentity, [field]: "different" });
+
+      await expect(
+        installChromeNativeHost({ ...options, readNativeHostIdentity }),
+      ).rejects.toBeInstanceOf(ChromeHostRegistrationInUse);
+      expect(await Promise.all(manifestPaths.map((file) => fs.readFile(file)))).toEqual(original);
+
+      await fs.rm(foreignHost);
+      const repaired = await installChromeNativeHost({ ...options, readNativeHostIdentity });
+      expect(repaired.manifestPaths).toEqual(manifestPaths);
+      for (const file of manifestPaths) {
+        expect(JSON.parse(await fs.readFile(file, "utf8")).path).toBe(repaired.nativeHostPath);
+      }
+    },
+  );
+
+  test.each([false, true])(
+    "reports an unreadable foreign owner and claims a free path (temporary registration: %s)",
+    async (temporaryRegistration) => {
+      const root = await makeInstallRoot("partially-blocked");
+      const options = await makeInstallerOptions(root);
+      const [blocked, free] = resolveChromeNativeMessagingManifestPaths(
+        options.homeDirectory,
+        options.authority,
+      ) as readonly [string, string];
+      const foreignHost = await makeRuntimeFile(root, "foreign-native-host", true);
+      const original = await writeForeignManifest(blocked, foreignHost, temporaryRegistration);
+
+      const result = await installChromeNativeHost({
+        ...options,
+        temporaryRegistration,
+        readNativeHostIdentity: async () => {
+          throw new Error("code-signing identity unavailable");
+        },
+      });
+
+      expect(result.manifestPaths).toEqual([free]);
+      expect(result.blockedManifestPaths).toEqual([blocked]);
+      expect(await fs.readFile(blocked)).toEqual(original);
+      expect(JSON.parse(await fs.readFile(free, "utf8")).path).toBe(result.nativeHostPath);
+    },
+  );
+
+  test("shares a trusted foreign owner for a temporary registration and leaves it on release", async () => {
+    const root = await makeInstallRoot("dev-share");
+    const options = await makeInstallerOptions(root);
+    const manifestPaths = resolveChromeNativeMessagingManifestPaths(
+      options.homeDirectory,
+      options.authority,
+    );
+    const foreignHost = await makeRuntimeFile(root, "foreign-native-host", true);
+    const original = await Promise.all(
+      manifestPaths.map((file) => writeForeignManifest(file, foreignHost)),
+    );
+
+    const development = await installChromeNativeHost({
+      ...options,
+      temporaryRegistration: true,
+      readNativeHostIdentity: async () => peerIdentity,
+    });
+
+    expect(development.manifestPaths).toEqual(manifestPaths);
+    expect(development.blockedManifestPaths).toEqual([]);
+    expect(await Promise.all(manifestPaths.map((file) => fs.readFile(file)))).toEqual(original);
+    await development.releaseRegistration!();
+    expect(await Promise.all(manifestPaths.map((file) => fs.readFile(file)))).toEqual(original);
   });
 
   test("temporarily registers a development instance and gives back only its own manifests", async () => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "nodex-chrome-dev-registration-"));
-    temporaryRoots.push(root);
+    const root = await makeInstallRoot("dev-registration");
     const options = await makeInstallerOptions(root);
-    const production = await installChromeNativeHost(options);
+    const [restored, replaced] = resolveChromeNativeMessagingManifestPaths(
+      options.homeDirectory,
+      options.authority,
+    ) as readonly [string, string];
+    const foreignHost = await makeRuntimeFile(root, "foreign-native-host", true);
+    const original = await writeForeignManifest(restored, foreignHost);
+    await writeForeignManifest(replaced, foreignHost);
     const development = await installChromeNativeHost({
       ...options,
-      runtimeStateHome: path.join(root, "dev", "agent"),
       temporaryRegistration: true,
+      readNativeHostIdentity: async () => ({ ...peerIdentity, signingIdentifier: "different" }),
     });
-    const [restored, replaced] = production.manifestPaths as readonly [string, string];
     expect(JSON.parse(await fs.readFile(restored, "utf8")).path).toBe(development.nativeHostPath);
     const replacement = {
       ...JSON.parse(await fs.readFile(replaced, "utf8")),
@@ -238,8 +363,33 @@ describe.skipIf(process.platform === "win32")("Chrome native host installer", ()
     };
     await fs.writeFile(replaced, JSON.stringify(replacement));
     await development.releaseRegistration!();
-    expect(JSON.parse(await fs.readFile(restored, "utf8")).path).toBe(production.nativeHostPath);
+    expect(await fs.readFile(restored)).toEqual(original);
+    expect((await fs.stat(restored)).mode & 0o777).toBe(0o600);
     expect(JSON.parse(await fs.readFile(replaced, "utf8"))).toEqual(replacement);
+  });
+
+  test("preserves a manifest replaced while its foreign host is being classified", async () => {
+    const root = await makeInstallRoot("manifest-race");
+    const options = await makeInstallerOptions(root);
+    const [manifestPath] = resolveChromeNativeMessagingManifestPaths(
+      options.homeDirectory,
+      options.authority,
+    );
+    const foreignHost = await makeRuntimeFile(root, "foreign-native-host", true);
+    const replacementHost = await makeRuntimeFile(root, "replacement-native-host", true);
+    await writeForeignManifest(manifestPath!, foreignHost);
+
+    await expect(
+      installChromeNativeHost({
+        ...options,
+        temporaryRegistration: true,
+        readNativeHostIdentity: async () => {
+          await writeForeignManifest(manifestPath!, replacementHost);
+          return { ...peerIdentity, signingIdentifier: "different" };
+        },
+      }),
+    ).rejects.toThrow("registration changed during installation");
+    expect(JSON.parse(await fs.readFile(manifestPath!, "utf8")).path).toBe(replacementHost);
   });
 
   test("fails closed before writing when the packaged native host is rejected", async () => {

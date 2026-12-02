@@ -1,0 +1,1 @@
+Control of existing browsers on macOS no longer stops at **Registered elsewhere** when another app has registered the ChatGPT browser extension's host. Nodex leaves that registration in place and connects through it when the host carries the same trusted signature, so each browser still reaches **Waiting for extension** and **Ready**.

@@ -762,7 +762,7 @@ const chromeControlLayer = (
         ) {
           throw new Error("The macOS native host signing policy is unavailable");
         }
-        return await installChromeNativeHost({
+        const result = await installChromeNativeHost({
           authority,
           channel:
             bundle.manifest.buildFlavor === "production"
@@ -802,6 +802,12 @@ const chromeControlLayer = (
             return readChromeNativeHostIdentity(candidatePath);
           },
         });
+        if (result.blockedManifestPaths.length > 0) {
+          logger.warn("Chrome native host registration is in use for some browsers", {
+            blockedManifestPaths: result.blockedManifestPaths,
+          });
+        }
+        return result;
       };
 
       const runtimeUnavailableReason =
