@@ -24,6 +24,11 @@ export interface ScriptedAcpRegistryFixture {
   readonly environment: NodeJS.ProcessEnv;
 }
 
+interface ScriptedAcpRegistryFixtureOptions {
+  readonly agent?: { readonly id: string; readonly name: string };
+  readonly scenario?: Partial<ScriptedAcpScenario>;
+}
+
 /**
  * Fixtures only the external Registry index and download. The real Runtime still searches,
  * verifies, installs, pins and executes the downloaded entrypoint, which runs the authoritative
@@ -34,6 +39,7 @@ export interface ScriptedAcpRegistryFixture {
  */
 export async function createScriptedAcpRegistryFixture(
   directory: string,
+  options: ScriptedAcpRegistryFixtureOptions = {},
 ): Promise<ScriptedAcpRegistryFixture> {
   if (!path.isAbsolute(directory))
     throw new Error("ACP Registry fixture requires an absolute path");
@@ -43,8 +49,8 @@ export async function createScriptedAcpRegistryFixture(
     throw new Error("ACP Registry fixture requires arm64 or x64");
   await mkdir(path.dirname(directory), { recursive: true });
   await mkdir(directory);
-  const agentId = "nodex-scripted-registry-agent";
-  const agentName = "Scripted Registry Agent";
+  const agentId = options.agent?.id ?? "nodex-scripted-registry-agent";
+  const agentName = options.agent?.name ?? "Scripted Registry Agent";
   const version = "1.0.0";
   const modelId = "scripted-registry-model";
   const reply = "ACP_REGISTRY_INSTALLED_PEER_REPLY";
@@ -63,6 +69,7 @@ export async function createScriptedAcpRegistryFixture(
     },
     beforePrompt: [`${reply}\n\n`],
     recordPromptText: true,
+    ...options.scenario,
   };
   const archive = [
     "#!/bin/sh",

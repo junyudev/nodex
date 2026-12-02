@@ -11,3 +11,9 @@ export const acpRegistryAgent = {
   setup: { signIn: { via: "dialog" }, models: "discover" },
   capabilities: { automation: { modelSource: "discovery" } },
 } as const satisfies AgentDefinition;
+
+/** The dedicated WorkBuddy connection has the same identity before and after setup. */
+export const WORKBUDDY_BINDING = {
+  driver: acpRegistryAgent.driver,
+  instanceId: "acp-workbuddy",
+} as const;

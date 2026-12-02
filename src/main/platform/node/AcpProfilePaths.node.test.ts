@@ -35,6 +35,7 @@ it("disabling preserves the canonical native identity while removing resolved cr
     acpProviderConfiguration({
       instance: { ...instance, enabled },
       homeDirectory: root,
+      profileDirectory: root,
       inheritedEnvironment: {},
       environment: enabled ? { CLAUDE_CONFIG_DIR: alias, API_KEY: "resolved-secret" } : {},
     });
@@ -111,6 +112,7 @@ const projectScopes = async (
   const provider = acpProviderConfiguration({
     instance,
     homeDirectory: root,
+    profileDirectory: root,
     inheritedEnvironment: { HOME: root, ...options.inheritedEnvironment },
     environment: {},
   });

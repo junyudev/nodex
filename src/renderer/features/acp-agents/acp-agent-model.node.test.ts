@@ -23,7 +23,11 @@ import {
   acpDraftInput,
   acpDraftProblem,
 } from "./acp-agent-draft";
-import { ACP_ARGUMENT_MAX_LENGTH } from "../../../shared/acp-agent-settings";
+import {
+  ACP_ARGUMENT_MAX_LENGTH,
+  WORKBUDDY_INSTANCE_ID,
+  WORKBUDDY_REGISTRY_AGENT_ID,
+} from "../../../shared/acp-agent-settings";
 import {
   localInstance,
   registryInstance,
@@ -116,6 +120,38 @@ describe("acp agent model", () => {
   });
 
   describe("ACP instance status", () => {
+    test("a connected WorkBuddy account counts only its currently free models", () => {
+      const instance = registryInstance({
+        id: WORKBUDDY_INSTANCE_ID,
+        preset: "workbuddy",
+        agentDefinitionId: WORKBUDDY_REGISTRY_AGENT_ID,
+        credentials: { kind: "managed-home" },
+      });
+      const base = { name: "DeepSeek V4.1 Flash", isCustom: false, capabilities: null };
+      const status = (rate?: number) =>
+        acpInstanceStatus({
+          instance,
+          inspection: ready,
+          provider: providerSnapshot({
+            ...discovered(),
+            auth: { status: "authenticated" },
+            models: [
+              {
+                ...base,
+                slug: "deepseek-v4.1-flash",
+                ...(rate === undefined ? {} : { creditMultiplier: rate }),
+              },
+              { ...base, slug: "deepseek-v4.1-flash-sg", creditMultiplier: 0.03 },
+            ],
+          }),
+          activity: undefined,
+        });
+
+      expect(status(0)).toMatchObject({ kind: "ready", selectableModelCount: 1 });
+      expect(status(0.2)).toMatchObject({ kind: "ready", selectableModelCount: 0 });
+      expect(status()).toMatchObject({ kind: "ready", selectableModelCount: 0 });
+    });
+
     test("a disabled instance is off regardless of its last known state", () => {
       expect(
         acpInstanceStatus({

@@ -36,6 +36,7 @@ import {
   normalizeAcpRegistryLiveConfiguration,
   normalizeAcpRegistryWebUrl,
 } from "./probe.ts";
+import { makeWorkbuddyPromptAdmission, readWorkbuddyPromptFailure } from "./workbuddyAcp.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpSessionRuntime from "@nodex/provider-acp/server/AcpSessionRuntime";
@@ -115,6 +116,15 @@ export function registerMistralVibeAcpExtensions(context: AcpAdapterV2ExtensionC
 // ─── End per-agent exceptions (Devin's gates are marked in makeAcpRegistryAdapterV2) ───
 
 export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
+  const workbuddyFailure = readWorkbuddyPromptFailure(cause);
+  if (workbuddyFailure !== undefined) {
+    return makeProviderFailure({
+      code: workbuddyFailure.code,
+      message: workbuddyFailure.message,
+      class: "validation_error",
+      retryable: false,
+    });
+  }
   return makeProviderFailure({
     cause,
     ...(isAcpRequestError(cause)
@@ -194,14 +204,19 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
   const startupKey =
     options.settings.source === "local" ? `local:${options.instanceId}` : registryAgentId;
   const isDevin = registryAgentId === "devin";
+  const isWorkbuddy = options.settings.preset === "workbuddy";
   const isCopilot = registryAgentId === "github-copilot-cli";
   const isClaude = registryAgentId === "claude-acp" || registryAgentId === "claude-agent-acp";
   const copilotRouting = isCopilot ? makeCopilotSubagentRouting() : undefined;
+  const assertPromptAdmission = isWorkbuddy
+    ? yield* makeWorkbuddyPromptAdmission(options, runtimeCoordinator)
+    : undefined;
   const flavor: AcpAdapterV2Flavor = {
     driver: ACP_REGISTRY_PROVIDER,
     capabilities: AcpProviderCapabilitiesV2,
     customModels: options.settings.customModels,
     startupModelId: "default",
+    ...(assertPromptAdmission === undefined ? {} : { assertPromptAdmission }),
     promptFailure: (cause) => acpRegistryPromptFailure(registryAgentId, cause),
     ...(registryAgentId === "factory-droid"
       ? { extractElicitationForm: extractDroidElicitationForm }
@@ -251,15 +266,18 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
             supportsImagePrompts,
             modelState,
           ) =>
-            runtimeCoordinator.publishLiveConfiguration(
-              options.instanceId,
-              normalizeAcpRegistryLiveConfiguration(
-                configOptions,
-                modeState,
-                supportsImagePrompts,
-                modelState,
-              ),
-            ),
+            // A conversation's older catalogue must not overwrite current WorkBuddy rates.
+            isWorkbuddy
+              ? Effect.void
+              : runtimeCoordinator.publishLiveConfiguration(
+                  options.instanceId,
+                  normalizeAcpRegistryLiveConfiguration(
+                    configOptions,
+                    modeState,
+                    supportsImagePrompts,
+                    modelState,
+                  ),
+                ),
           onUrlElicitation: ({ elicitationId, url, message }) => {
             const normalizedUrl = normalizeAcpRegistryWebUrl(url);
             if (normalizedUrl === undefined || elicitationId.trim().length === 0) {

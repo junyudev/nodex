@@ -1,4 +1,10 @@
 import { defineMessages, getIntl, type IntlShape, type MessageDescriptor } from "@/lib/i18n";
+import {
+  WORKBUDDY_INSTANCE_ID,
+  WORKBUDDY_NAME,
+  WORKBUDDY_REGISTRY_AGENT_ID,
+} from "../../../shared/acp-agent-settings";
+import { WORKBUDDY_BINDING } from "../../../shared/agents/acp-registry";
 import type { AgentRuntimeOperations } from "@nodex/agent-runtime/contracts";
 import {
   isFreeModel,
@@ -194,6 +200,7 @@ export type FirstRunAgentAction =
   | "nodex-sign-in"
   | "nodex-cancel-sign-in"
   | "use-free-models"
+  | "workbuddy-setup"
   | "agent-settings"
   | "connect"
   | "inline-sign-in"
@@ -205,10 +212,9 @@ export type FirstRunAgentAction =
   | "check-again";
 
 export type FirstRunAgentMark =
-  | { readonly kind: "agent"; readonly driver: string }
+  | { readonly kind: "agent"; readonly driver: string; readonly instanceId?: string }
   | { readonly kind: "nodex" }
-  | { readonly kind: "key"; readonly preset: ProviderKeyPresetId | null }
-  | { readonly kind: "registry"; readonly agentDefinitionId: string; readonly driver: string };
+  | { readonly kind: "key"; readonly preset: ProviderKeyPresetId | null };
 
 export interface FirstRunAgentRow {
   readonly id: FirstRunAgentId;
@@ -700,7 +706,7 @@ function acpAgentRow(agent: FirstRunAcpAgent, intl: IntlShape): FirstRunAgentRow
   const base = {
     id: `acp:${agent.id}`,
     slot: acpSlot(agent.agentDefinitionId),
-    mark: { kind: "registry", agentDefinitionId: agent.agentDefinitionId, driver: binding.driver },
+    mark: { kind: "agent", ...binding },
     label: agent.label,
   } as const;
   if (status.kind === "ready")
@@ -719,6 +725,36 @@ function acpAgentRow(agent: FirstRunAcpAgent, intl: IntlShape): FirstRunAgentRow
   return status.action === "connect" || status.action === "sign-in"
     ? row
     : { ...row, action: null };
+}
+
+function workBuddyRow(input: FirstRunAgentInputs, intl: IntlShape): FirstRunAgentRow | null {
+  const instance = input.acpAgents?.find(({ id }) => id === WORKBUDDY_INSTANCE_ID);
+  if (instance?.status.kind === "off") return null;
+  const row = instance ? acpAgentRow(instance, intl) : null;
+  if (row?.state === "ready")
+    return instance?.status.selectableModelCount === 0 ? { ...row, state: "action" } : row;
+  if (row?.state === "waiting") return row;
+  if (row?.action) return { ...row, action: { ...row.action, kind: "workbuddy-setup" } };
+
+  return {
+    id: `acp:${WORKBUDDY_INSTANCE_ID}`,
+    slot: acpSlot(WORKBUDDY_REGISTRY_AGENT_ID),
+    mark: { kind: "agent", ...WORKBUDDY_BINDING },
+    label: WORKBUDDY_NAME,
+    detail: intl.formatMessage({
+      id: "firstRun.firstRunModel.workbuddyFreeModels",
+      defaultMessage: "Free models with your WorkBuddy account",
+    }),
+    state: "action",
+    found: instance !== undefined,
+    action: {
+      kind: "workbuddy-setup",
+      label: agentReadinessActionLabel(
+        instance ? { kind: "connect" } : { kind: "install", sourceId: WORKBUDDY_REGISTRY_AGENT_ID },
+        intl,
+      ),
+    },
+  };
 }
 
 function providerKeyRows(input: FirstRunAgentInputs, intl: IntlShape): readonly FirstRunAgentRow[] {
@@ -806,7 +842,10 @@ export function firstRunAgentRows(
   });
   const agents = [
     ...builtIns,
-    ...(input.acpAgents ?? []).map((agent) => ({ order: 3, row: acpAgentRow(agent, intl) })),
+    ...(input.acpAgents ?? [])
+      .filter(({ id }) => id !== WORKBUDDY_INSTANCE_ID)
+      .map((agent) => ({ order: 3, row: acpAgentRow(agent, intl) })),
+    { order: 7, row: workBuddyRow(input, intl) },
     ...providerKeyRows(input, intl).map((row) => ({ order: 5, row })),
   ]
     .toSorted((left, right) => left.order - right.order)

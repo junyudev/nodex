@@ -14,6 +14,7 @@ import { modelPolicyOwnerFor } from "@/features/model-policy/model-policy";
 import {
   agentModelKey,
   agentRuntimeQualifier,
+  formatAgentCreditMultiplier,
   flattenAgentConfigOptions,
 } from "@/lib/agent-model-selection";
 import { agentEffortLabel } from "@/lib/agent-runtime-model-selection";
@@ -287,6 +288,20 @@ function modelChoice(
   const { binding, label, model, unavailableReason } = entry;
   const key = agentModelKey(binding, model.id);
   const opensSettings = off && entry.spendsCredit === true;
+  const freeLabel =
+    model.creditMultiplier === 0
+      ? intl.formatMessage({ id: "components.agentModelPicker.free", defaultMessage: "Free" })
+      : null;
+  const rate =
+    model.creditMultiplier === undefined
+      ? null
+      : intl.formatMessage(
+          {
+            id: "components.agentModelPicker.creditMultiplier",
+            defaultMessage: "Credit multiplier {rate}",
+          },
+          { rate: formatAgentCreditMultiplier(model.creditMultiplier) },
+        );
   const stateLabel = off
     ? intl.formatMessage({ id: "components.agentModelPicker.off", defaultMessage: "Off" })
     : unavailableReason
@@ -295,24 +310,27 @@ function modelChoice(
           id: "components.agentModelPicker.unavailable",
           defaultMessage: "Unavailable",
         }))
-      : null;
+      : freeLabel;
+  const hint = off
+    ? opensSettings
+      ? intl.formatMessage({
+          id: "components.agentModelPicker.enableInSettings",
+          defaultMessage: "Turn on in Settings",
+        })
+      : intl.formatMessage({
+          id: "components.agentModelPicker.enableAndUse",
+          defaultMessage: "Turn on and use",
+        })
+    : (unavailableReason ?? (model.description || model.id));
   return {
     key: off ? `off:${key}` : key,
     binding,
     label: model.displayName,
     detail: [agentRuntimeQualifier(binding, label), stateLabel].filter(Boolean).join(" · ") || null,
-    tooltip: off
-      ? opensSettings
-        ? intl.formatMessage({
-            id: "components.agentModelPicker.enableInSettings",
-            defaultMessage: "Turn on in Settings",
-          })
-        : intl.formatMessage({
-            id: "components.agentModelPicker.enableAndUse",
-            defaultMessage: "Turn on and use",
-          })
-      : (unavailableReason ?? (model.description || model.id)),
-    searchText: `${model.displayName} ${model.id} ${label} ${binding.driver}`,
+    tooltip: rate ? `${hint} · ${rate}` : hint,
+    searchText: [model.displayName, model.id, label, binding.driver, freeLabel]
+      .filter(Boolean)
+      .join(" "),
     current: key === selectedKey,
     disabled: !off && unavailableReason !== undefined,
     off,

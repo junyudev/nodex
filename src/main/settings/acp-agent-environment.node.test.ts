@@ -6,6 +6,8 @@ import { parse, stringify } from "smol-toml";
 import { isProviderInstanceId } from "@nodex/agent-runtime/contracts";
 import {
   AcpAgentSettingsUpdateSchema,
+  WORKBUDDY_INSTANCE_ID,
+  WORKBUDDY_REGISTRY_AGENT_ID,
   type AcpAgentInstanceInput,
 } from "../../shared/acp-agent-settings";
 import {
@@ -230,6 +232,41 @@ it("rejects new ACP settings rows with invalid runtime IDs", () => {
     AcpAgentSettingsUpdateSchema.safeParse({ instances: [{ ...instance(), id: "a".repeat(64) }] })
       .success,
   ).toBe(true);
+});
+
+it("pins WorkBuddy's account identity while allowing Registry updates", () => {
+  const source = fixture();
+  const managed: AcpAgentInstanceInput = {
+    ...instance(),
+    id: WORKBUDDY_INSTANCE_ID,
+    preset: "workbuddy",
+    agentDefinitionId: WORKBUDDY_REGISTRY_AGENT_ID,
+    displayName: "WorkBuddy",
+    source: {
+      kind: "registry",
+      agentId: WORKBUDDY_REGISTRY_AGENT_ID,
+      distribution: "auto",
+    },
+    credentials: { kind: "managed-home" },
+  };
+  updateAcpAgentSettings({ instances: [managed] }, source);
+  const updated = {
+    ...managed,
+    enabled: false,
+    source: { ...managed.source, installationId: "worker-receipt" },
+  };
+  updateAcpAgentSettings({ instances: [updated] }, source);
+  expect(getAcpAgentSettings(source).instances).toEqual([updated]);
+
+  for (const candidate of [
+    { ...updated, credentials: { kind: "inherit-host-profile" } },
+    { ...updated, source: { ...updated.source, executableOverride: "/unrelated/acp" } },
+    { ...updated, authMethodId: "internal" },
+  ]) {
+    expect(AcpAgentSettingsUpdateSchema.safeParse({ instances: [candidate] }).success).toBe(false);
+    expect(() => readStoredAcpInstances([candidate])).toThrow("Invalid saved ACP Agent settings");
+  }
+  expect(getAcpAgentSettings(source).instances).toEqual([updated]);
 });
 
 it("encrypts each instance's secrets, retains redacted markers and preserves arguments exactly", () => {

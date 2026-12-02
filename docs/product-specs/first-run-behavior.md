@@ -65,6 +65,7 @@ existing rows.
 | An Agent added in Settings | Connected, with its models known                    | `Connect`, or its own `Sign in` under the row                          |
 | API key                    | One row per connected key                           | `Add key`, with the form under the row                                 |
 | OpenCode                   | A model is on                                       | `Install`, then `Use free models`. Absent where it can't run           |
+| WorkBuddy                  | Signed in with a free model available               | `Install`, then sign in to a WorkBuddy account                         |
 | Nodex credits              | Signed in with a credit to spend                    | `Get started`, then top-up tiers. Absent from a build without accounts |
 
 On Apple silicon, choosing the Codex sign-in or API key action installs the

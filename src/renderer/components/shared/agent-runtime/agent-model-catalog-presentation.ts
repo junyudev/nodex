@@ -42,9 +42,9 @@ export interface AgentModelSetupPresentation {
 
 /** The composer chooses one complete runtime/model tuple; options belong to the selected runtime. */
 export interface AgentModelCatalogPresentation {
-  /** This chat's own model is off, so it can't run until the person chooses or turns it on. */
+  /** This chat keeps its model while explaining why it cannot run. */
   readonly currentModelOff?: {
-    readonly code: "model_off" | "credit_requires_person";
+    readonly code: "model_off" | "credit_requires_person" | "model_not_free";
     readonly message: string;
     /** Names the condition in the person's words. */
     readonly title: string;

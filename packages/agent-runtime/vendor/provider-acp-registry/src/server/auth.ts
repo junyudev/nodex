@@ -16,6 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
+import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as AcpSchema from "effect-acp/compat";
 
@@ -36,7 +37,12 @@ type Runtime = Pick<
   AcpSessionRuntime.AcpSessionRuntime["Service"],
   "initialize" | "authenticate" | "start" | "handleElicitation" | "logout"
 > &
-  Partial<Pick<AcpSessionRuntime.AcpSessionRuntime["Service"], "closeSession" | "deleteSession">>;
+  Partial<
+    Pick<
+      AcpSessionRuntime.AcpSessionRuntime["Service"],
+      "closeSession" | "deleteSession" | "handleExtNotification"
+    >
+  >;
 
 /** A local executable shares credential ownership even when instances have different display identities. */
 export const acpRegistryCredentialBinding = (
@@ -217,11 +223,17 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
           ),
         )
     : discoverMethods;
-  const methods = options.knownMethods
-    ? options.knownMethods.pipe(
-        Effect.flatMap((known) => (known === undefined ? discover : Effect.succeed(known))),
-      )
-    : discover;
+  const methodsForAccount = (advertised: ReadonlyArray<ProviderAuthMethod>) =>
+    options.settings.preset === "workbuddy"
+      ? advertised.filter(({ id }) => id === options.settings.authMethodId)
+      : advertised;
+  const methods = (
+    options.knownMethods
+      ? options.knownMethods.pipe(
+          Effect.flatMap((known) => (known === undefined ? discover : Effect.succeed(known))),
+        )
+      : discover
+  ).pipe(Effect.map(methodsForAccount));
 
   const runTerminal = Effect.fnUntraced(function* (
     resolved: AcpRegistrySupport.ResolvedAcpRegistryAgent,
@@ -344,6 +356,23 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
                 : ({ action: "decline" } as const);
             }),
           );
+          // CodeBuddy opens the browser itself and publishes the same link for manual continuation.
+          // Expose only WorkBuddy's HTTPS sign-in origin during the managed account flow.
+          if (options.settings.preset === "workbuddy" && runtime.handleExtNotification)
+            yield* runtime.handleExtNotification(
+              "_codebuddy.ai/authUrl",
+              Schema.Struct({ authUrl: Schema.String }),
+              ({ authUrl }) => {
+                const url = normalizeAcpRegistryWebUrl(authUrl);
+                if (!url || new URL(url).origin !== "https://www.workbuddy.ai") return Effect.void;
+                return context.setInteraction({
+                  type: "browser",
+                  id: context.flowId,
+                  url,
+                  requiresConsent: false,
+                });
+              },
+            );
           const initialized = yield* runtime
             .initialize()
             .pipe(
@@ -441,7 +470,9 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
       platform,
     ),
     methods,
-    ...(options.knownMethods ? { initialMethods: (yield* options.knownMethods) ?? [] } : {}),
+    ...(options.knownMethods
+      ? { initialMethods: methodsForAccount((yield* options.knownMethods) ?? []) }
+      : {}),
     discoverMethodsOnCreate: options.settings.discovery !== "explicit",
     ...(options.settings.authMethodId ? { defaultMethodId: options.settings.authMethodId } : {}),
     authenticate,

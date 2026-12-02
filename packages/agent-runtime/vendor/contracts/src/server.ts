@@ -89,6 +89,7 @@ export const ServerProviderModel = Schema.Struct({
   subProvider: Schema.optional(TrimmedNonEmptyString),
   aliases: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   badge: Schema.optional(Schema.Literal("new")),
+  creditMultiplier: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
   isCustom: Schema.Boolean,
   isDefault: Schema.optional(Schema.Boolean),
   isLegacy: Schema.optional(Schema.Boolean),
@@ -267,6 +268,7 @@ export type ServerProviderUpdateState = typeof ServerProviderUpdateState.Type;
 export const ServerProvider = Schema.Struct({
   policy: Schema.optional(Schema.Struct({ key: Schema.String, on: Schema.Boolean })),
   source: Schema.optionalKey(Schema.Literal("nodex")),
+  preset: Schema.optionalKey(Schema.Literal("workbuddy")),
   // Routing key for the configured instance this snapshot represents. This
   // is the only stable identity consumers may use for provider routing.
   instanceId: ProviderInstanceId,

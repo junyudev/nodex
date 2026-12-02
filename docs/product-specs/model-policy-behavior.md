@@ -10,7 +10,9 @@ The Profile stores the Nodex switch and exceptions to each provider's model defa
 the only provider with a switch of its own, because it spends credits; every other provider is
 on while its Agent is, so turning an Agent or one of its profiles off is the one way to turn
 all of it off. OpenCode's models default off, free ones included, because third parties run
-them on their own terms; every other model defaults on. Turning Nodex off preserves its model
+them on their own terms. The free WorkBuddy connection offers models whose current rate is
+`x0.00`. A new zero-rate model is on by default, and a person can turn it off. Other models
+default on. Turning Nodex off preserves its model
 exceptions. New models follow the provider default. Nodex's model keys contain the Runtime
 driver and exact model ID, independent of the signed-in account. Other keys contain the
 configured instance and exact model ID. Changing accounts never moves an existing conversation
@@ -43,7 +45,9 @@ ACP instance inside it, has a **Models** row counting what is on (`8 of 13 on`);
 shows the models with their own switches and whole-list moves (All on, All off, and Free only
 for OpenCode). The row is absent until the Agent advertises models. **Filter models** in the
 page header replaces the cards with every matching model, under Nodex or the Agent that runs
-it. A discounted Nodex model carries its rate mark, as in Model prices.
+it. A discounted Nodex model carries its rate mark, as in Model prices. WorkBuddy shows the
+reported credit rate beside each model in Settings and in the model picker's tooltip. On the free
+connection, Settings keeps any other-rate models visible with disabled switches.
 
 With Nodex off its card is one quiet line, `Off. Nothing on this computer can spend your
 credits.`, and turning it back on restores each model's own switch.
@@ -144,6 +148,9 @@ ACP Agents use the model selected for the chat. Native model controls are reserv
 that selection. Antigravity's Default choice and legacy thinking variants use the
 corresponding advertised model's switch. Nodex checks the Agent's effective model again
 immediately before submitting a prompt, including when session preparation changes it.
+The free WorkBuddy connection checks the selected model's current account quote before a native
+prompt. A changed or missing quote blocks the turn and preserves the conversation's exact model
+choice. The person can choose an available model.
 
 Claude receives a managed exact `availableModels` list and `enforceAvailableModels`.
 An off model is absent from the list, so turning off an older version leaves newer

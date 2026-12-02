@@ -1,7 +1,7 @@
 import { isProviderInstanceId } from "@nodex/agent-runtime/contracts";
 import { z } from "zod";
 import { builtInAgentForRegistryId } from "./agents/registry";
-import { acpRegistryAgent } from "./agents/acp-registry";
+import { acpRegistryAgent, WORKBUDDY_BINDING } from "./agents/acp-registry";
 import { newAgentInstanceId } from "./agents/instance-id";
 import {
   AGENT_ENVIRONMENT_LIMIT,
@@ -13,6 +13,10 @@ import {
 } from "./agent-environment";
 
 export const ACP_AGENT_INSTANCE_LIMIT = 32;
+export const WORKBUDDY_INSTANCE_ID = WORKBUDDY_BINDING.instanceId;
+export const WORKBUDDY_REGISTRY_AGENT_ID = "codebuddy-code";
+export const WORKBUDDY_NAME = "WorkBuddy";
+export const WORKBUDDY_AUTH_METHOD_ID = "external";
 export const newAcpAgentInstanceId = (): string =>
   newAgentInstanceId(acpRegistryAgent.settingsAnchor);
 
@@ -112,11 +116,13 @@ export const AcpAgentInstanceFields = {
     .trim()
     .refine((id): boolean => isProviderInstanceId(id), "Invalid ACP Agent instance ID."),
   agentDefinitionId: text(256),
+  preset: z.literal("workbuddy").optional(),
   displayName: text(128),
   enabled: z.boolean(),
   source: AcpAgentSourceSchema,
   credentials: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("inherit-host-profile") }).strict(),
+    z.object({ kind: z.literal("managed-home") }).strict(),
     z.object({ kind: z.literal("isolated-home"), home: absolutePath }).strict(),
   ]),
   proxy: z.enum(["inherit-host", "isolated"]),
@@ -126,6 +132,28 @@ export const AcpAgentInstanceFields = {
     .max(128)
     .refine((values) => new Set(values).size === values.length),
 };
+/** The managed account and its execution identity are reserved together. */
+export function hasValidAcpAgentPreset(
+  instance: z.infer<z.ZodObject<typeof AcpAgentInstanceFields>> & {
+    readonly environment: readonly unknown[];
+  },
+): boolean {
+  if (instance.preset !== "workbuddy")
+    return instance.id !== WORKBUDDY_INSTANCE_ID && instance.credentials.kind !== "managed-home";
+  return (
+    instance.id === WORKBUDDY_INSTANCE_ID &&
+    instance.agentDefinitionId === WORKBUDDY_REGISTRY_AGENT_ID &&
+    instance.credentials.kind === "managed-home" &&
+    instance.source.kind === "registry" &&
+    instance.source.agentId === WORKBUDDY_REGISTRY_AGENT_ID &&
+    instance.source.distribution === "auto" &&
+    instance.source.executableOverride === undefined &&
+    instance.environment.length === 0 &&
+    instance.customModels.length === 0 &&
+    instance.authMethodId === undefined
+  );
+}
+
 export const AcpAgentSettingsUpdateSchema = z
   .object({
     instances: z
@@ -153,6 +181,8 @@ export const AcpAgentSettingsUpdateSchema = z
   )
   .superRefine(({ instances }, context) => {
     for (const instance of instances) {
+      if (!hasValidAcpAgentPreset(instance))
+        context.addIssue({ code: "custom", message: "Invalid WorkBuddy configuration." });
       const builtIn = acpInstanceBuiltInAgent(instance);
       if (builtIn)
         context.addIssue({

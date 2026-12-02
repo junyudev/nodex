@@ -5,7 +5,6 @@ import { useQuery } from "@tanstack/react-query";
 import {
   ActivitySpinnerIcon,
   AgentInstanceIcon,
-  AgentProviderIcon,
   NodexLogoMarkIcon,
   ProviderKeyIcon,
   ProviderKeyPresetsIcon,
@@ -25,6 +24,7 @@ import { AcpAgentAccount } from "../acp-agents/acp-agent-account";
 import { acpInstanceStatus } from "../acp-agents/acp-agent-model";
 import { acpAgentsOwner } from "../acp-agents/use-acp-agents";
 import { ProviderKeyForm } from "../provider-keys/provider-key-form";
+import { acpRegistryAgent } from "../../../shared/agents/acp-registry";
 import { profileAgentDefinition } from "../../../shared/agents/registry";
 import { useFirstRunAgents, useFirstRunTeam } from "./first-run-agents";
 import type { FirstRunAgentMark, FirstRunAgentRow, FirstRunEntry } from "./first-run-model";
@@ -42,10 +42,8 @@ function AgentMark({ mark }: { readonly mark: FirstRunAgentMark }) {
       ) : (
         <ProviderKeyPresetsIcon className="size-[26px] gap-[2px]" />
       );
-    case "registry":
-      return <AgentInstanceIcon binding={{ driver: mark.driver }} className={className} />;
     default:
-      return <AgentProviderIcon kind={mark.driver} className={className} />;
+      return <AgentInstanceIcon binding={mark} className={className} />;
   }
 }
 
@@ -223,7 +221,9 @@ export function FirstRunAgentsStep({
   readonly onOpenSettings: (destination: FirstRunSettingsDestination) => void;
 }) {
   const intl = useIntl();
-  const agents = useFirstRunAgents();
+  const agents = useFirstRunAgents((instanceId) =>
+    onOpenSettings({ kind: "agent", binding: { driver: acpRegistryAgent.driver, instanceId } }),
+  );
   const team = useFirstRunTeam();
   const [terminalSetup, setTerminalSetup] = useState<TerminalSetup | null>(null);
   const [apiKeyRow, setApiKeyRow] = useState<string | null>(null);

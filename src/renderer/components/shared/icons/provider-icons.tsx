@@ -1,4 +1,5 @@
 import { agentDefinition } from "../../../../shared/agents/registry";
+import { WORKBUDDY_BINDING } from "../../../../shared/agents/acp-registry";
 import type { ComponentType } from "react";
 import type { AgentBackendBinding } from "../../../../shared/agent-backend";
 import { isNodexProviderId } from "../../../../shared/nodex-models";
@@ -15,6 +16,7 @@ import {
   GlmIcon,
   KimiIcon,
   MiniMaxIcon,
+  WorkBuddyIcon,
 } from "./brand-marks";
 
 export * from "./brand-marks";
@@ -127,8 +129,7 @@ export function ProviderKeyPresetsIcon({ className }: ProviderIconProps) {
 }
 
 /**
- * The mark for one configured Agent: Nodex for credits, the provider's own for an API key, a
- * runtime's mark for every other Agent.
+ * Use the connection's mark when its identity has one. Other Agents use their runtime's mark.
  */
 export function AgentInstanceIcon({
   binding,
@@ -139,6 +140,8 @@ export function AgentInstanceIcon({
   };
 }) {
   const instanceId = binding.instanceId;
+  if (binding.driver === WORKBUDDY_BINDING.driver && instanceId === WORKBUDDY_BINDING.instanceId)
+    return <WorkBuddyIcon className={className} />;
   if (instanceId && isNodexProviderId(instanceId))
     return <NodexLogoMarkIcon monochrome className={cn("size-4 shrink-0", className)} />;
   const preset = instanceId ? providerKeyPresetOfInstanceId(instanceId) : null;

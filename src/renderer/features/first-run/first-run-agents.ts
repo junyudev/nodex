@@ -31,6 +31,7 @@ import { useAgentRuntimeProviders } from "@/lib/use-agent-runtime-providers";
 import { nodexCreditBalance } from "../../../shared/nodex-account";
 import { withFreeModelsOn } from "../../../shared/model-policy";
 import { acpInstanceStatus } from "../acp-agents/acp-agent-model";
+import { openWorkBuddySetupDialog } from "../acp-agents/workbuddy-setup-dialog";
 import { acpAgentsOwner, useAcpAgents } from "../acp-agents/use-acp-agents";
 import {
   antigravityRuntimeOwner,
@@ -77,7 +78,7 @@ export function useFirstRunTeam(): FirstRunTeam | null {
 }
 
 /** Every Agent the first step offers, read from the owners the rest of the app already uses. */
-export function useFirstRunAgents() {
+export function useFirstRunAgents(openWorkBuddySettings: (instanceId: string) => void) {
   const intl = useIntl();
   const client = useQueryClient();
   const appHandle = useScopeHandle(appScope);
@@ -228,6 +229,12 @@ export function useFirstRunAgents() {
           openOpenCodeInstallDialog(appHandle, { owner: openCodeSetupOwner });
         else if (action.sourceId === antigravityAgent.setup.installation.id)
           await antigravityRuntimeOwner.run("install");
+        return;
+      case "workbuddy-setup":
+        openWorkBuddySetupDialog(appHandle, {
+          owner: acpAgentsOwner,
+          onOpenSettings: openWorkBuddySettings,
+        });
         return;
       case "use-free-models":
         await policy.updateSettings(

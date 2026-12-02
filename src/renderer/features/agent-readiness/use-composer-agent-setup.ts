@@ -12,6 +12,11 @@ import { useWorkbenchWindowOwner } from "@/lib/use-workbench-window-state";
 import { buildSettingsAnchorPath } from "@/components/workbench/workbench-settings-routes";
 import type { AgentModelSetupPresentation } from "@/components/shared/agent-runtime/agent-model-catalog-presentation";
 import { agentRuntimeProviderLabel } from "@/lib/agent-runtime-model-selection";
+import {
+  WORKBUDDY_INSTANCE_ID,
+  WORKBUDDY_REGISTRY_AGENT_ID,
+} from "../../../shared/acp-agent-settings";
+import { acpRegistryAgent } from "../../../shared/agents/acp-registry";
 import type { AgentBackendBinding } from "../../../shared/agent-backend";
 import { agentDefinition } from "../../../shared/agents/registry";
 import {
@@ -26,6 +31,7 @@ import { isManagedRuntimeInstanceId } from "../../../shared/managed-runtime-inst
 import { isAppComponentId } from "../../../shared/app-components";
 import { acpAgentsOwner } from "../acp-agents/use-acp-agents";
 import { openAcpAgentSetupDialog } from "../acp-agents/acp-agent-setup-dialog";
+import { openWorkBuddySetupDialog } from "../acp-agents/workbuddy-setup-dialog";
 import { APP_COMPONENTS_SETTINGS_ANCHOR } from "../app-components/app-components-settings-section";
 import {
   componentInstallationReadiness,
@@ -85,6 +91,19 @@ export function useComposerAgentSetup({
     if (target.instanceId === undefined) openAgentSettings?.(target.kind);
     else openAgentSettings?.(target.kind, target.instanceId);
   };
+  const openWorkBuddy = (showModels?: () => void) =>
+    openWorkBuddySetupDialog(appHandle, {
+      owner: acpOwner,
+      ...(showModels
+        ? {
+            onShowModels: () => {
+              refreshCatalog();
+              showModels();
+            },
+          }
+        : {}),
+      onOpenSettings: (instanceId) => openSettings({ driver: acpRegistryAgent.driver, instanceId }),
+    });
   const read = (
     binding: AgentBackendBinding,
     provider?: AgentReadinessProvider,
@@ -132,6 +151,8 @@ export function useComposerAgentSetup({
     if (!action) return;
     if (action.kind === "check-again") return checkCatalogAgain();
     if (hosted) return;
+    if (binding.instanceId === WORKBUDDY_INSTANCE_ID && action.kind !== "settings")
+      return openWorkBuddy(showModels);
     switch (action.kind) {
       case "components":
         workbench.openRoute({
@@ -263,6 +284,25 @@ export function useComposerAgentSetup({
         },
       ];
     });
+    if (
+      !instances.some(({ binding }) => binding.instanceId === WORKBUDDY_INSTANCE_ID) &&
+      !providers.some(({ instanceId }) => instanceId === WORKBUDDY_INSTANCE_ID)
+    )
+      rows.push({
+        key: WORKBUDDY_INSTANCE_ID,
+        kind: acpRegistryAgent.driver,
+        instanceId: WORKBUDDY_INSTANCE_ID,
+        label: intl.formatMessage({
+          id: "agentReadiness.freeWorkBuddyModels",
+          defaultMessage: "Free WorkBuddy models",
+        }),
+        hint: agentReadinessActionLabel(
+          { kind: "install", sourceId: WORKBUDDY_REGISTRY_AGENT_ID },
+          intl,
+        ),
+        tone: "default",
+        action: { kind: "open", open: ({ showModels }) => openWorkBuddy(showModels) },
+      });
     // Host executable setup can be offered before the Runtime knows its model inventory.
     const hostReadiness = agentReadiness({
       definition: openCodeAgent,

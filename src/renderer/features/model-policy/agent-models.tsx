@@ -24,8 +24,11 @@ import { resolveNodexAccountView } from "@/features/nodex-account/nodex-account-
 import { useNodexAccount } from "@/features/nodex-account/use-nodex-account";
 import { creditWorkStoppedBy, type StoppedCreditWork } from "@/lib/model-policy-stopped-work";
 import { cn } from "@/lib/utils";
+import { formatAgentCreditMultiplier } from "@/lib/agent-model-selection";
+import { refreshWorkBuddyCatalog } from "@/lib/agent-catalog-refresh";
 import {
   isModelOn,
+  modelHasAllowedRate,
   isFreeModel,
   isModelSwitchOn,
   setModelOn,
@@ -107,16 +110,25 @@ function ModelRow({
   on,
   leading,
   multiplier,
+  nativeMultiplier,
+  disabled,
   onChange,
 }: {
   readonly label: string;
   readonly on: boolean;
   readonly leading?: ReactNode;
   readonly multiplier?: number | null;
+  readonly nativeMultiplier?: number | undefined;
+  readonly disabled?: boolean;
   readonly onChange: (on: boolean) => void;
 }) {
   return (
-    <label className="flex min-h-8 min-w-0 cursor-interaction break-inside-avoid items-center gap-2 rounded-md px-2 hover:bg-token-list-hover-background">
+    <label
+      className={cn(
+        "flex min-h-8 min-w-0 break-inside-avoid items-center gap-2 rounded-md px-2",
+        !disabled && "cursor-interaction hover:bg-token-list-hover-background",
+      )}
+    >
       {leading}
       <span
         className={cn(
@@ -127,8 +139,19 @@ function ModelRow({
         {label}
       </span>
       {multiplier != null && multiplier !== 1 ? <NodexRateMark multiplier={multiplier} /> : null}
+      {nativeMultiplier !== undefined ? (
+        <span className="shrink-0 text-xs text-token-text-secondary tabular-nums">
+          {formatAgentCreditMultiplier(nativeMultiplier)}
+        </span>
+      ) : null}
       <span className="ms-auto flex shrink-0 ps-2">
-        <NodexSwitch size="compact" ariaLabel={label} checked={on} onCheckedChange={onChange} />
+        <NodexSwitch
+          size="compact"
+          ariaLabel={label}
+          checked={on}
+          disabled={disabled}
+          onCheckedChange={onChange}
+        />
       </span>
     </label>
   );
@@ -588,10 +611,9 @@ function ProviderModelActions({ provider }: { readonly provider: CatalogProvider
   const { policy, apply } = useAgentModels();
   const setAll = (pick: (slug: string) => boolean) =>
     apply(
-      provider.models.reduce(
-        (next, model) => setModelOn(next, provider, model.slug, pick(model.slug)),
-        policy,
-      ),
+      provider.models
+        .filter((model) => modelHasAllowedRate(provider, model))
+        .reduce((next, model) => setModelOn(next, provider, model.slug, pick(model.slug)), policy),
     );
   return (
     <ListActions>
@@ -630,13 +652,21 @@ function ProviderModelGrid({
           <ModelRow
             key={model.slug}
             label={model.name}
-            on={isModelSwitchOn(policy, provider, model.slug)}
+            nativeMultiplier={model.creditMultiplier}
+            disabled={!modelHasAllowedRate(provider, model)}
+            on={providerModelIsOn(policy, provider, model)}
             onChange={(next) => apply(setModelOn(policy, provider, model.slug, next))}
           />
         ))}
     </ModelGrid>
   );
 }
+
+const providerModelIsOn = (
+  policy: ModelPolicy,
+  provider: CatalogProvider,
+  model: CatalogProvider["models"][number],
+) => modelHasAllowedRate(provider, model) && isModelSwitchOn(policy, provider, model.slug);
 
 function modelsOnSummary(
   policy: ModelPolicy,
@@ -649,8 +679,7 @@ function modelsOnSummary(
       defaultMessage: "{value1} of {value2} on",
     },
     {
-      value1: provider.models.filter((model) => isModelSwitchOn(policy, provider, model.slug))
-        .length,
+      value1: provider.models.filter((model) => providerModelIsOn(policy, provider, model)).length,
       value2: provider.models.length,
     },
   );
@@ -665,7 +694,7 @@ function modelsOnPreview(
   provider: CatalogProvider,
   intl: ReturnType<typeof useIntl>,
 ): string {
-  const on = provider.models.filter((model) => isModelSwitchOn(policy, provider, model.slug));
+  const on = provider.models.filter((model) => providerModelIsOn(policy, provider, model));
   const count = modelsOnSummary(policy, provider, intl);
   if (on.length === 0 || on.length === provider.models.length) return count;
   return `${count} · ${intl.formatList(
@@ -705,7 +734,11 @@ export function InstanceModels({
         expanded ? modelsOnSummary(policy, provider, intl) : modelsOnPreview(policy, provider, intl)
       }
       open={expanded}
-      onOpenChange={setExpanded}
+      onOpenChange={(open) => {
+        setExpanded(open);
+        if (open && provider.preset === "workbuddy" && provider.auth.status === "authenticated")
+          refreshWorkBuddyCatalog();
+      }}
       actions={expanded ? <ProviderModelActions provider={provider} /> : null}
     >
       <div className="pb-2">

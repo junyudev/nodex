@@ -708,6 +708,7 @@ const supervisor = Layer.effectContext(
               inheritedEnvironment: environment,
               environment: launch?.environment ?? {},
               homeDirectory: config.homeDirectory,
+              profileDirectory: config.nodexHome,
             });
             const storageScopes = yield* Effect.tryPromise(() =>
               acpProviderStorageScopes({

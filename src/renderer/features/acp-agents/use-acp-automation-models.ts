@@ -1,4 +1,5 @@
 import { agentDefinition } from "../../../shared/agents/registry";
+import { modelHasAllowedRate } from "../../../shared/model-policy";
 import { useEffect, useState } from "react";
 import { agentRuntimeRuntime } from "@/lib/agent-runtime-runtime";
 import type { AgentBackendBinding } from "../../../shared/agent-backend";
@@ -46,7 +47,9 @@ export const useAcpAutomationModels = (binding: AgentBackendBinding) => {
     discovered,
     models:
       provider && discovered
-        ? provider.models.map((model) => projectAgentRuntimeModel(provider, model))
+        ? provider.models
+            .filter((model) => modelHasAllowedRate(provider, model))
+            .map((model) => projectAgentRuntimeModel(provider, model))
         : [],
   };
 };

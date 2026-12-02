@@ -86,6 +86,16 @@ launch arguments, native profile or environment changes invalidate that state wi
 Agent. An Agent without a model API offers its startup Default only after a real session confirms
 that capability. Saved metadata excludes login URLs and masks echoed environment secrets.
 
+## WorkBuddy
+
+**Free WorkBuddy models** in the composer, or **WorkBuddy** in Settings → Agents, installs
+WorkBuddy's coding Agent and opens the WorkBuddy international sign-in. This connection has
+its own account storage and the same WorkBuddy mark in setup, Settings, and the model picker.
+After sign-in, each model offered at `x0.00` appears in the model
+picker with its current rate in the tooltip. Models with a different or unknown rate stay in
+Settings with the rate, when reported, and a disabled switch. Two entries with the same name
+keep their native model IDs. See [Model policy](model-policy-behavior.md).
+
 ## Models and execution
 
 The client negotiates stable ACP v1 and the pinned v2 schema. Wire shape participates in generation

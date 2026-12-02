@@ -1,0 +1,160 @@
+import { test, expect, type Page, type TestInfo } from "@playwright/test";
+import { readFile, writeFile } from "node:fs/promises";
+
+import { withElectronScenario } from "../../scripts/scenarios/harness/electron-e2e-harness";
+import { createScriptedAcpRegistryFixture } from "../../scripts/scenarios/runtime/scripted-acp-registry-fixture";
+import { AGENT_CLI_SCENARIO_ID } from "../../scripts/scenarios/scenarios/agent-cli-workflow";
+import { openComposerModelPicker } from "./support/composer-model-picker";
+import { openNewChatDraft } from "./support/new-chat-draft";
+import { closeWorkbenchSettings, openWorkbenchSettings } from "./support/workbench-settings";
+
+const deepseek = "deepseek-v4.1-flash";
+const paidDeepseek = "deepseek-v4.1-flash-sg";
+const hy3 = "hy3";
+const deepseekName = "DeepSeek V4.1 Flash";
+
+interface PeerObservation {
+  readonly method: string;
+  readonly configId?: string;
+  readonly value?: string;
+  readonly promptText?: readonly string[];
+}
+
+async function readObservations(path: string): Promise<readonly PeerObservation[]> {
+  const contents = await readFile(path, "utf8").catch((cause: unknown) => {
+    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return "";
+    throw cause;
+  });
+  return contents
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as PeerObservation);
+}
+
+async function captureThemes(page: Page, testInfo: TestInfo, surface: string): Promise<void> {
+  const document = page.locator("html");
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(document).not.toHaveClass(/\bdark\b/u);
+  await page.screenshot({ path: testInfo.outputPath(`${surface}-light.png`) });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(document).toHaveClass(/\bdark\b/u);
+  await page.screenshot({ path: testInfo.outputPath(`${surface}-dark.png`) });
+  await page.emulateMedia({ colorScheme: "light" });
+}
+
+test("sets up free WorkBuddy models and checks the advertised rate when sending @automatic", async ({}, testInfo) => {
+  test.skip(process.platform === "win32", "The scripted Registry executable needs a POSIX host.");
+  const ratesPath = testInfo.outputPath("workbuddy-rates.json");
+  const rates = { [deepseek]: "x0.00", [paidDeepseek]: "x0.03", [hy3]: "x0.00" };
+  const fixture = await createScriptedAcpRegistryFixture(testInfo.outputPath("registry-fixture"), {
+    agent: { id: "codebuddy-code", name: "CodeBuddy Code" },
+    scenario: {
+      appendObservations: true,
+      authMethodId: "external",
+      requireAuthenticationBeforeSession: true,
+      authenticationStatePath: testInfo.outputPath("workbuddy-authenticated"),
+      sessionConfig: {
+        id: "model",
+        category: "model",
+        currentValue: paidDeepseek,
+        values: [deepseek, paidDeepseek, hy3],
+        names: {
+          [deepseek]: deepseekName,
+          [paidDeepseek]: deepseekName,
+          [hy3]: "Hy3",
+        },
+        modelRatesPath: ratesPath,
+      },
+    },
+  });
+  await writeFile(ratesPath, JSON.stringify(rates));
+
+  await withElectronScenario(
+    {
+      label: "workbuddy-models",
+      scenarioId: AGENT_CLI_SCENARIO_ID,
+      environment: fixture.environment,
+      onFailure: async ({ page, readRuntimeLogs }) => {
+        await testInfo.attach("runtime", {
+          body: await readRuntimeLogs(),
+          contentType: "text/plain",
+        });
+        await testInfo.attach("workbuddy-peer", {
+          body: JSON.stringify(await readObservations(fixture.observationPath), null, 2),
+          contentType: "application/json",
+        });
+        if (page)
+          await testInfo.attach("page", {
+            body: await page.screenshot(),
+            contentType: "image/png",
+          });
+      },
+    },
+    async ({ page }) => {
+      await page.emulateMedia({ colorScheme: "light" });
+      const scene = await openNewChatDraft(page);
+      const search = await openComposerModelPicker(page);
+      await search.fill("WorkBuddy");
+      await page.getByRole("button", { name: /^Free WorkBuddy models\b/u }).click();
+
+      const dialog = page.getByRole("dialog", { name: "WorkBuddy", exact: true });
+      await dialog.getByRole("button", { name: "Install and connect", exact: true }).click();
+      await dialog.getByRole("button", { name: /Scripted authentication external/u }).click();
+      await dialog.getByRole("button", { name: "Show models", exact: true }).click();
+
+      await expect(search).toBeVisible();
+      await search.clear();
+      const models = page.getByRole("listbox");
+      const deepseekChoice = models.getByRole("option", { name: /^DeepSeek V4\.1 Flash\b/u });
+      await expect(deepseekChoice).toHaveCount(1);
+      await expect(deepseekChoice).toContainText("Free");
+      await expect(models.getByRole("option", { name: /^Hy3\b/u })).toBeVisible();
+      await deepseekChoice.hover();
+      await expect(page.getByRole("tooltip").getByText("Credit multiplier x0.00")).toBeVisible();
+      await captureThemes(page, testInfo, "picker");
+      await deepseekChoice.click();
+
+      const composer = scene.locator(
+        '[data-codex-composer="true"][contenteditable="true"]:visible',
+      );
+      const send = scene.getByRole("button", { name: "Send prompt", exact: true });
+      await composer.fill("Run the free model");
+      await send.click();
+      await expect(scene.getByText(fixture.reply, { exact: true })).toBeVisible();
+
+      const beforeChange = await readObservations(fixture.observationPath);
+      const firstPrompt = beforeChange.findIndex(({ method }) => method === "session/prompt");
+      expect(firstPrompt).toBeGreaterThan(0);
+      expect(beforeChange.slice(0, firstPrompt)).toContainEqual({
+        method: "session/set_config_option",
+        configId: "model",
+        value: deepseek,
+      });
+      expect(beforeChange[firstPrompt]?.promptText?.join("\n")).toContain("Run the free model");
+
+      await openWorkbenchSettings(page);
+      await page.getByRole("link", { name: "Agents", exact: true }).click();
+      const otherAgents = page.getByRole("region", { name: "Other agents", exact: true });
+      await otherAgents.getByRole("button", { name: "Other agents", exact: true }).click();
+      await otherAgents.getByRole("button", { name: /^WorkBuddy\b/u, expanded: false }).click();
+      await otherAgents.getByRole("button", { name: "Show Models", exact: true }).click();
+      await expect(otherAgents.getByText("x0.00", { exact: true }).first()).toBeVisible();
+      await expect(otherAgents.getByText("x0.03", { exact: true })).toBeVisible();
+      await captureThemes(page, testInfo, "settings");
+      await closeWorkbenchSettings(page);
+
+      // The previously selected ID now costs credits. The peer must never receive the next prompt.
+      await writeFile(ratesPath, JSON.stringify({ ...rates, [deepseek]: "x0.03" }));
+      await composer.fill("Keep this work from spending credits");
+      await send.click();
+      await expect(scene.getByText("No longer free on WorkBuddy", { exact: true })).toBeVisible();
+      await expect(scene.getByRole("button", { name: "Choose model", exact: true })).toBeVisible();
+      expect(
+        (await readObservations(fixture.observationPath)).filter(
+          ({ method }) => method === "session/prompt",
+        ),
+      ).toHaveLength(1);
+    },
+  );
+});

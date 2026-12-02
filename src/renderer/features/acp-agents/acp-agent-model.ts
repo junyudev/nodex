@@ -533,6 +533,8 @@ export interface AcpInstanceStatus {
   readonly detail: string | null;
   readonly tone: AcpStatusTone;
   readonly action: AcpStatusAction;
+  /** A connected WorkBuddy account may currently offer no selectable models. */
+  readonly selectableModelCount?: number;
 }
 
 const status = (
@@ -798,7 +800,29 @@ export function acpInstanceStatus(
       provider.message ?? null,
     );
   switch (provider?.discovery?.status) {
-    case "ready":
+    case "ready": {
+      if (instance.preset === "workbuddy") {
+        const count = provider.models.filter(
+          ({ creditMultiplier }) => creditMultiplier === 0,
+        ).length;
+        return {
+          ...status(
+            "ready",
+            intl.formatMessage({ id: "acpAgents.acpAgentModel.ready", defaultMessage: "Ready" }),
+            "info",
+            null,
+            intl.formatMessage(
+              {
+                id: "acpAgents.acpAgentModel.freeModelCount",
+                defaultMessage:
+                  "{count, plural, =0 {No free models} one {# free model} other {# free models}}",
+              },
+              { count },
+            ),
+          ),
+          selectableModelCount: count,
+        };
+      }
       return status(
         "ready",
         intl.formatMessage({ id: "acpAgents.acpAgentModel.ready", defaultMessage: "Ready" }),
@@ -811,6 +835,7 @@ export function acpInstanceStatus(
             })
           : modelCount(provider.models.length),
       );
+    }
     case "failed":
       return status(
         "failed",

@@ -10,7 +10,7 @@ import {
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { randomUUID } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { Readable, Writable } from "node:stream";
 import { z } from "zod";
 
@@ -50,11 +50,14 @@ const scenarioSchema = z.object({
       category: z.literal("model").optional(),
       currentValue: z.string(),
       values: z.array(z.string()).min(1),
+      names: z.record(z.string(), z.string()).optional(),
+      modelRatesPath: z.string().optional(),
     })
     .optional(),
   initializeProtocolVersion: z.number().int().optional(),
   beforePrompt: z.array(z.string()).default([]),
   recordPromptText: z.boolean().default(false),
+  appendObservations: z.boolean().default(false),
   foreignSessionUpdates: z.array(z.string()).default([]),
   replayUpdate: z.object({ text: z.string(), count: z.number().int().min(1).max(32) }).optional(),
   requestPermission: z.boolean().default(false),
@@ -63,6 +66,7 @@ const scenarioSchema = z.object({
   authMethodId: z.string().min(1).optional(),
   authMethodIds: z.array(z.string().min(1)).min(1).optional(),
   requireAuthenticationBeforeSession: z.boolean().default(false),
+  authenticationStatePath: z.string().optional(),
   authenticationResult: z.enum(["success", "failure", "cancelled"]).default("success"),
   fsRead: z
     .object({
@@ -165,7 +169,8 @@ export const runScriptedAcpAgent = (): void => {
   const observations: Observation[] = [];
   let phase: "boot" | "initialized" | "session" | "prompting" = "boot";
   let cancelPrompt: (() => void) | undefined;
-  let authenticated = false;
+  const { authenticationStatePath } = scenario;
+  let authenticated = authenticationStatePath !== undefined && existsSync(authenticationStatePath);
   let promptRequestFailed = false;
   let desktopServer: ConstructorParameters<typeof StdioClientTransport>[0] | undefined;
   const rememberDesktopServer = (servers: unknown) => {
@@ -272,10 +277,13 @@ export const runScriptedAcpAgent = (): void => {
   };
 
   const observe = (event: Observation): void => {
-    observations.push(event);
-    if (observationPath !== undefined) {
-      writeFileSync(observationPath, `${JSON.stringify(observations)}\n`, "utf8");
+    if (observationPath === undefined) return;
+    if (scenario.appendObservations) {
+      appendFileSync(observationPath, `${JSON.stringify(event)}\n`, "utf8");
+      return;
     }
+    observations.push(event);
+    writeFileSync(observationPath, `${JSON.stringify(observations)}\n`, "utf8");
   };
   const authMethodIds =
     scenario.authMethodIds ?? (scenario.authMethodId === undefined ? [] : [scenario.authMethodId]);
@@ -301,32 +309,67 @@ export const runScriptedAcpAgent = (): void => {
       Promise.resolve(),
     );
   let currentConfigValue = scenario.sessionConfig?.currentValue;
-  const sessionState = () => ({
-    ...(scenario.sessionModes === undefined
-      ? {}
-      : {
-          modes: {
-            currentModeId: scenario.sessionModes.currentModeId,
-            availableModes: scenario.sessionModes.availableModeIds.map((id) => ({ id, name: id })),
-          },
-        }),
-    ...(scenario.sessionConfig === undefined
-      ? {}
-      : {
-          configOptions: [
-            {
-              id: scenario.sessionConfig.id,
-              name: scenario.sessionConfig.id,
-              type: "select" as const,
-              ...(scenario.sessionConfig.category
-                ? { category: scenario.sessionConfig.category }
-                : {}),
-              currentValue: currentConfigValue!,
-              options: scenario.sessionConfig.values.map((value) => ({ value, name: value })),
+  const sessionConfiguration = () => {
+    const config = scenario.sessionConfig;
+    if (config === undefined) return { configOptions: [] };
+    const { id, category, modelRatesPath } = config;
+    const rates =
+      modelRatesPath === undefined
+        ? undefined
+        : z.record(z.string(), z.string()).parse(JSON.parse(readFileSync(modelRatesPath, "utf8")));
+    const options = config.values.map((value) => {
+      const rate = rates?.[value];
+      return {
+        value,
+        name: config.names?.[value] ?? value,
+        ...(rate === undefined ? {} : { description: rate }),
+      };
+    });
+    return {
+      configOptions: [
+        {
+          id,
+          name: id,
+          type: "select" as const,
+          ...(category === undefined ? {} : { category }),
+          currentValue: currentConfigValue!,
+          options,
+        },
+      ],
+      ...(rates === undefined || category !== "model"
+        ? {}
+        : {
+            models: {
+              currentModelId: currentConfigValue!,
+              availableModels: options.map(({ value, name, description }) => ({
+                modelId: value,
+                name,
+                ...(description === undefined
+                  ? {}
+                  : { description, _meta: { credits: description } }),
+              })),
             },
-          ],
-        }),
-  });
+          }),
+    };
+  };
+  const sessionState = () => {
+    const { configOptions, ...modelState } = sessionConfiguration();
+    return {
+      ...modelState,
+      ...(configOptions.length > 0 ? { configOptions } : {}),
+      ...(scenario.sessionModes === undefined
+        ? {}
+        : {
+            modes: {
+              currentModeId: scenario.sessionModes.currentModeId,
+              availableModes: scenario.sessionModes.availableModeIds.map((id) => ({
+                id,
+                name: id,
+              })),
+            },
+          }),
+    };
+  };
 
   const application = agent({ name: "nodex-scripted-acp-agent" })
     .onRequest(methods.agent.initialize, (context) => {
@@ -371,6 +414,7 @@ export const runScriptedAcpAgent = (): void => {
         throw RequestError.requestCancelled(undefined, "Scripted authentication cancelled");
       }
       authenticated = true;
+      if (authenticationStatePath !== undefined) writeFileSync(authenticationStatePath, "", "utf8");
       return {};
     })
     .onRequest(methods.agent.session.new, (context) => {
@@ -446,7 +490,7 @@ export const runScriptedAcpAgent = (): void => {
         configId: context.params.configId,
         value: context.params.value,
       });
-      return { configOptions: sessionState().configOptions ?? [] };
+      return { configOptions: sessionConfiguration().configOptions };
     })
     .onRequest(methods.agent.session.prompt, (context) => {
       assertPhase("session", "session/prompt");

@@ -3,7 +3,7 @@ import { agentReadiness } from "../../shared/agents/readiness";
 import { agentDefinition } from "../../shared/agents/registry";
 import { getIntl, type IntlShape } from "@/lib/i18n";
 import { agentReadinessView } from "@/lib/agent-readiness-view";
-import { modelIsOn, spendsNodexCredit } from "../../shared/model-policy";
+import { modelHasAllowedRate, modelIsOn, spendsNodexCredit } from "../../shared/model-policy";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   type AgentRuntimeOperations,
@@ -86,13 +86,19 @@ export function defaultAgentRuntimeModelSelection(
   if (
     rememberedProvider &&
     rememberedModel &&
+    modelHasAllowedRate(rememberedProvider, rememberedModel) &&
     (attended || !spendsNodexCredit(rememberedProvider)) &&
     (canChoose(rememberedProvider) ||
       (rememberedModel.policy?.on === false && rememberedProvider.availability !== "unavailable"))
   )
     return starting(rememberedProvider, rememberedModel, remembered?.options);
   const available = providers
-    .map((provider) => ({ ...provider, models: provider.models.filter(modelIsOn) }))
+    .map((provider) => ({
+      ...provider,
+      models: provider.models.filter(
+        (model) => modelHasAllowedRate(provider, model) && modelIsOn(model),
+      ),
+    }))
     .filter(
       (provider) =>
         !spendsNodexCredit(provider) && canChoose(provider) && provider.models.length > 0,
@@ -125,6 +131,15 @@ export function resolveAgentRuntimeChatModel(
   );
 }
 
+export const unavailableWorkBuddyRate = (model: string, intl: IntlShape = getIntl()) =>
+  intl.formatMessage(
+    {
+      id: "lib.agentRuntimeModelSelection.workbuddyRateUnavailable",
+      defaultMessage: "{model} is no longer available for free on WorkBuddy. Choose another model.",
+    },
+    { model },
+  );
+
 /** An explicit choice keeps its exact identity and options, or fails without choosing another. */
 export function requireAgentRuntimeModelSelection(
   providers: readonly Provider[],
@@ -139,6 +154,8 @@ export function requireAgentRuntimeModelSelection(
     );
   const provider = providers.find((entry) => entry.instanceId === selection.instanceId);
   const model = provider?.models.find((entry) => entry.slug === selection.model);
+  if (provider && model && !modelHasAllowedRate(provider, model))
+    throw new Error(unavailableWorkBuddyRate(model.name));
   if (model?.policy?.on === false)
     throw Object.assign(
       new Error(
@@ -240,7 +257,7 @@ export function agentRuntimePickerEntries(
     return provider.models
       .filter(
         (model) =>
-          modelIsOn(model) ||
+          (modelHasAllowedRate(provider, model) && modelIsOn(model)) ||
           (provider.instanceId === saved?.instanceId && model.slug === saved.model),
       )
       .map((model) => ({
@@ -248,6 +265,9 @@ export function agentRuntimePickerEntries(
         label,
         model: projectAgentRuntimeModel(provider, model),
         selection: { binding, model: model.slug },
+        ...(!modelHasAllowedRate(provider, model)
+          ? { unavailableReason: unavailableWorkBuddyRate(model.name) }
+          : {}),
       }));
   });
 }
@@ -265,6 +285,7 @@ export function projectAgentRuntimeModel(
     model: model.slug,
     displayName: name,
     description: name,
+    ...(model.creditMultiplier === undefined ? {} : { creditMultiplier: model.creditMultiplier }),
     hidden: false,
     supportedReasoningEfforts: choices.map((option) => ({
       reasoningEffort: option.id,

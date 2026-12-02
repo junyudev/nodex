@@ -365,7 +365,7 @@ describe("Agent Runtime composer readiness", () => {
     await act(async () => unmount());
   });
 
-  it("asks an unstarted chat for an Agent while offering Codex sign-in in the model picker", async () => {
+  it("offers Codex sign-in and WorkBuddy setup to an unstarted chat", async () => {
     vi.spyOn(agentRuntimeRuntime, "catalog").mockResolvedValue([signedOutCodex]);
     const { result, unmount } = mountChat(false);
     await waitFor(() => expect(result.current.provider.modelCatalog?.loading).toBe(false));
@@ -374,9 +374,12 @@ describe("Agent Runtime composer readiness", () => {
       model: "",
     });
     expect(result.current.provider.notice).toMatchObject({ title: "Connect an agent to start" });
-    expect(result.current.provider.modelCatalog?.setups).toEqual([
-      expect.objectContaining({ kind: "codex", label: "Codex", hint: "Sign in" }),
-    ]);
+    expect(result.current.provider.modelCatalog?.setups).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: "codex", label: "Codex", hint: "Sign in" }),
+        expect.objectContaining({ label: "Free WorkBuddy models", hint: "Install" }),
+      ]),
+    );
     await act(async () => unmount());
   });
 
@@ -778,9 +781,9 @@ it("shows one installation status when an earlier provider sharing the Component
 
   const { result, unmount } = mountDraft("draft-with-installing-claude");
   await waitFor(() => expect(result.current.provider.modelCatalog?.loading).toBe(false));
-  expect(result.current.provider.modelCatalog?.setups).toEqual([
-    expect.objectContaining({ kind: "claudeAgent", label: "Installing Claude Code…" }),
-  ]);
+  expect(
+    result.current.provider.modelCatalog?.setups?.filter(({ kind }) => kind === "claudeAgent"),
+  ).toEqual([expect.objectContaining({ kind: "claudeAgent", label: "Installing Claude Code…" })]);
   await act(async () => unmount());
 });
 
@@ -2729,9 +2732,13 @@ describe("Host OpenCode setup", () => {
         }),
       { wrapper: SavedSettingsWorkbench },
     );
-    await waitFor(() =>
-      expect(result.current.provider.modelCatalog?.setups?.[0]?.hint).toBe("Install"),
-    );
+    await waitFor(() => {
+      const modelCatalog = result.current.provider.modelCatalog;
+      expect(modelCatalog?.loading).toBe(false);
+      expect(modelCatalog?.setups?.find(({ kind }) => kind === binding.driver)?.hint).toBe(
+        "Install",
+      );
+    });
     await act(async () => {
       await result.current.provider.modelCatalog!.choose({
         binding: { driver: "codex", instanceId: "codex" },
@@ -2757,7 +2764,9 @@ describe("Host OpenCode setup", () => {
       ).toContain("opencode/glm-free"),
     );
     expect(catalog).toHaveBeenLastCalledWith({ refresh: true });
-    expect(result.current.provider.modelCatalog?.setups).toEqual([]);
+    expect(
+      result.current.provider.modelCatalog?.setups?.some(({ kind }) => kind === binding.driver),
+    ).toBe(false);
     expect(result.current.selectedModel).toBe("gpt-mini");
     await act(async () => unmount());
   });
