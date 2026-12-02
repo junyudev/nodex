@@ -67,7 +67,9 @@ const isRendererPath = (path: string): boolean =>
   path.startsWith("config/vitest.browser");
 
 const isDisplayLanguagePath = (path: string): boolean =>
-  path.startsWith("packages/insights-cards/src/") || path.startsWith("scripts/i18n/");
+  path.startsWith("packages/insights-cards/src/") ||
+  path.startsWith("packages/insights/src/") ||
+  path.startsWith("scripts/i18n/");
 
 const isElectronMainPath = (path: string): boolean =>
   path.startsWith("src/main/") ||

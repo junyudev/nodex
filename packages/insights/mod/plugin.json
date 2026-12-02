@@ -1,0 +1,11 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "insights",
+  "version": "1.0.0",
+  "description": "See what your agents did and what came of it, and share it as a card.",
+  "homepage": "https://nodex.jyu.app",
+  "author": {
+    "name": "Nodex"
+  },
+  "license": "Apache-2.0"
+}
