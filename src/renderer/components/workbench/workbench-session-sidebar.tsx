@@ -25,6 +25,7 @@ import {
   CodexSidebarActionButton,
   CodexSidebarSection,
   CodexSidebarThreadRow,
+  SidebarProjectlessPlaceRow,
   resolveCodexNewChatShortcutLabel,
   resolveCodexInboxShortcutLabel,
   resolveCodexPageSearchShortcutLabel,
@@ -101,8 +102,10 @@ import {
   type SidebarLifecycleChat,
   type SidebarOptionalShelf,
   type SidebarOrganize,
+  type SidebarProjectsPerRow,
 } from "@/lib/sidebar-chat-lifecycle";
-import { resolveSidebarGroupStatus } from "@/lib/sidebar-status";
+import { resolveSidebarGroupStatus, SIDEBAR_GROUP_STATUS_LABELS } from "@/lib/sidebar-status";
+import { SidebarStatusIndicator } from "./sidebar-status-indicator";
 import { projectSidebarThreadRowLiveView } from "@/lib/sidebar-thread-row-live-view";
 import {
   listExpandedVisibleProjectGroupIds,
@@ -156,11 +159,30 @@ import { pageTurnPhrase, type PageTurnHolder } from "@/lib/page-turn-phrase";
 import { reviewKey, useAcceptedReviews } from "@/lib/page-accept-undo";
 import { sidebarSectionChatIds } from "@/lib/sidebar-section-navigation";
 import { SidebarChatsSectionMenu } from "./sidebar-chats-section-menu";
+import { SidebarAttentionViewToggle, SidebarLaneViewMenu } from "./sidebar-view-menu";
 import {
-  SidebarAttentionViewToggle,
-  SidebarLaneViewMenu,
-  SidebarScopeChip,
-} from "./sidebar-view-menu";
+  HomeScopeContext,
+  PROJECTLESS_PLACE,
+  SidebarHiddenPlaces,
+  SidebarHomeScopeList,
+  useHomeScopePlaces,
+} from "./sidebar-home-scope";
+import {
+  ALL_HOME_SCOPE,
+  homeScopeIncludes,
+  homeScopeKey,
+  showInHomeScope,
+  type HomeScope,
+  type HomeScopeMember,
+} from "../../../shared/home-scope";
+import {
+  homeScopeInboxProjectId,
+  homeScopePlaceStatus,
+  homeScopeRowNamesProject,
+  resolveHomeNewChatProjectId,
+  type HomeScopePlaceActivity,
+} from "@/lib/home-scope-view";
+import { mergeRuntimeProjectActivity } from "@/lib/sidebar-runtime-group-activity";
 import {
   SidebarCustomSections,
   SidebarProjectSectionMenu,
@@ -174,6 +196,16 @@ import {
 import { WorkbenchSidebarFrame, type WorkbenchSidebarFrameProps } from "./workbench-sidebar-frame";
 type ProjectSession = ProjectSessionDomain;
 const IDLE_SESSION_COLLECTION_STATE = { kind: "idle" } as const;
+
+/**
+ * Projects side by side as tiles, each at least 110px wide: a narrow sidebar sets fewer than were
+ * asked for. The list itself is the container they measure.
+ */
+const PROJECT_TILE_GRID_CLASS: Readonly<Record<SidebarProjectsPerRow, string>> = {
+  1: "flex flex-col",
+  2: "grid grid-cols-1 gap-x-2 @min-[13.75rem]:grid-cols-2",
+  3: "grid grid-cols-1 gap-x-2 @min-[13.75rem]:grid-cols-2 @min-[20.625rem]:grid-cols-3",
+};
 
 function SidebarSessionCollectionFallback({
   state,
@@ -276,21 +308,39 @@ export interface SidebarChatLifecycle {
   readonly onAcceptSessionWork: (session: ProjectSessionDomain) => void | Promise<void>;
   /** Settles every chat named at once, with one Undo for all of them. */
   readonly onSettleSessions: (sessions: readonly ProjectSessionDomain[]) => void | Promise<void>;
-  /** Opens the Settled page, showing one Project's chats or every Project's. */
-  readonly onOpenSettledChats: (projectId: string | null) => void;
+  /** Opens the Settled page, which shows the settled chats of the places Home shows. */
+  readonly onOpenSettledChats: () => void;
   readonly snoozeShortcutLabel?: string;
   readonly settleShortcutLabel?: string;
   readonly onVisibleChatsChange: (chats: readonly SidebarVisibleChat[]) => void;
   readonly organizeShortcutLabel?: string;
-  /** The one Project the lanes and the Inbox entry show, or null for every Project. */
-  readonly scopeProjectId: string | null;
-  readonly onScopeChange: (projectId: string | null) => void;
+  /**
+   * The places this window's Home shows, already narrowed to the listed Projects. Both
+   * arrangements, the Settled shelf, the Inbox entry and New chat follow it.
+   */
+  readonly homeScope: HomeScope;
+  readonly onHomeScopeChange: (scope: HomeScope) => void;
+  /** Recent scopes of several places, most recent first. */
+  readonly recentHomeScopes: readonly HomeScope[];
+  readonly onRememberHomeScope: (scope: HomeScope) => void;
+  readonly homeScopePickerOpen: boolean;
+  readonly onHomeScopePickerOpenChange: (open: boolean) => void;
+  readonly homeScopeShortcutLabel?: string;
+  readonly homeScopeAllShortcutLabel?: string;
+  /**
+   * The open chat on screen when the scope leaves its place out. It keeps a row until another
+   * chat opens, so the sidebar always shows where the person is.
+   */
+  readonly visitingSession: ProjectSessionDomain | null;
   /** The lists Attention view leaves out. */
   readonly hiddenShelves: readonly SidebarOptionalShelf[];
   readonly onHiddenShelvesChange: (shelves: readonly SidebarOptionalShelf[]) => void;
   /** The lines its rows give to what each chat is about. */
   readonly previewLines: SidebarChatPreviewLines;
   readonly onPreviewLinesChange: (lines: SidebarChatPreviewLines) => void;
+  /** How many Projects Attention view sets side by side. */
+  readonly projectsPerRow: SidebarProjectsPerRow;
+  readonly onProjectsPerRowChange: (projectsPerRow: SidebarProjectsPerRow) => void;
 }
 
 /**
@@ -332,7 +382,10 @@ function SidebarProjectGroupRowsContent({
   loading,
   reorderGroups,
   renderProjectGroup,
+  perRow = 1,
 }: {
+  /** Projects set side by side as tiles; one is the plain list of rows. */
+  perRow?: SidebarProjectsPerRow;
   visibleItems: CodexSidebarProjectGroup[];
   pager: ReactNode;
   emptyText: string;
@@ -377,12 +430,16 @@ function SidebarProjectGroupRowsContent({
         >
           <SidebarPaginatedRows>
             {orderedVisibleItems.length > 0 ? (
-              orderedVisibleItems.map((group, index) => (
-                <Fragment key={group.project.id}>
-                  {reorder.dropIndicatorIndex === index ? <SidebarDropIndicator /> : null}
-                  {renderProjectGroup(group, reorder.controller)}
-                </Fragment>
-              ))
+              <div className="@container">
+                <div className={PROJECT_TILE_GRID_CLASS[perRow]}>
+                  {orderedVisibleItems.map((group, index) => (
+                    <Fragment key={group.project.id}>
+                      {reorder.dropIndicatorIndex === index ? <SidebarDropIndicator /> : null}
+                      {renderProjectGroup(group, reorder.controller)}
+                    </Fragment>
+                  ))}
+                </div>
+              </div>
             ) : (
               <div
                 className="px-row-x py-row-y text-sm text-token-description-foreground"
@@ -857,6 +914,7 @@ function SidebarProjectThreadRowsContent({
 
 function SidebarThreadOrganizerSections({
   laneHolding,
+  onProjectsHeadingChange,
   laneViewMenu,
   projectInboxes,
   activeProjectId,
@@ -921,6 +979,8 @@ function SidebarThreadOrganizerSections({
 }: {
   /** The reader points at or works in the sidebar, so its lanes hold still. */
   laneHolding: boolean;
+  /** Receives the Projects heading, which the list of every place hangs under. */
+  onProjectsHeadingChange: (heading: HTMLButtonElement | null) => void;
   /** Adjusts what Attention view shows; it leads the chat lanes. */
   laneViewMenu: ReactNode;
   /** What waits in each Project's own Inbox, and whether it waits on the reader's answer. */
@@ -1010,6 +1070,27 @@ function SidebarThreadOrganizerSections({
   const runtimeActivities = useAgentRuntimeActivities();
   const arrangedByAttention = lifecycle.organize === "attention";
   const hiddenShelves = lifecycle.hiddenShelves;
+  const homeScope = lifecycle.homeScope;
+  const visitingSession = lifecycle.visitingSession;
+  // Where the person is keeps its place when the scope leaves it out: the chat on screen, or the
+  // Project whose Scene is open. Lanes list the chat itself; the tree lists its Project or Chats.
+  const visitingSceneProjectId =
+    activeSessionId === null &&
+    activeProjectId !== null &&
+    !homeScopeIncludes(homeScope, activeProjectId)
+      ? activeProjectId
+      : null;
+  // Undefined while no chat visits; null when the visiting chat has no Project.
+  const visitingChatMember: HomeScopeMember | undefined = visitingSession
+    ? visitingSession.projectId
+    : undefined;
+  const listsPlace = useCallback(
+    (member: HomeScopeMember, unit: "lane" | "tree") =>
+      homeScopeIncludes(homeScope, member) ||
+      (member !== null && member === visitingSceneProjectId) ||
+      (unit === "tree" && visitingChatMember === member),
+    [homeScope, visitingChatMember, visitingSceneProjectId],
+  );
   // A review the reader accepted asks nothing more, even while its Undo window is open.
   const acceptedReviews = useAcceptedReviews();
   const readerTurn = useCallback(
@@ -1027,13 +1108,17 @@ function SidebarThreadOrganizerSections({
   const snoozeShortcutLabel = lifecycle.snoozeShortcutLabel;
   const settleShortcutLabel = lifecycle.settleShortcutLabel;
   const onVisibleChatsChange = lifecycle.onVisibleChatsChange;
-  const openLaneSessions = useMemo(
-    () =>
-      lifecycle.openLane.collection.projections.filter((session) =>
-        isCodexSidebarRootThread(session.thread),
-      ),
-    [lifecycle.openLane.collection.projections],
-  );
+  const openLaneSessions = useMemo(() => {
+    const sessions = lifecycle.openLane.collection.projections.filter((session) =>
+      isCodexSidebarRootThread(session.thread),
+    );
+    // The chat on screen keeps a row in its lane while the scope leaves its place out.
+    return visitingSession &&
+      isCodexSidebarRootThread(visitingSession.thread) &&
+      !sessions.some((session) => session.id === visitingSession.id)
+      ? [...sessions, visitingSession]
+      : sessions;
+  }, [lifecycle.openLane.collection.projections, visitingSession]);
   const settledLaneSessions = useMemo(
     () =>
       lifecycle.settledLane.collection.projections.filter((session) =>
@@ -1250,8 +1335,12 @@ function SidebarThreadOrganizerSections({
   );
   const visiblePinnedStandaloneThreadKeys = useMemo(
     () =>
-      pinnedStandaloneThreadKeys.filter((threadKey) => !sidebarArchivePendingKeys.has(threadKey)),
-    [pinnedStandaloneThreadKeys, sidebarArchivePendingKeys],
+      pinnedStandaloneThreadKeys.filter(
+        (threadKey) =>
+          !sidebarArchivePendingKeys.has(threadKey) &&
+          listsPlace(sidebarThreadItemsByKey.get(threadKey)?.projectId ?? null, "tree"),
+      ),
+    [listsPlace, pinnedStandaloneThreadKeys, sidebarArchivePendingKeys, sidebarThreadItemsByKey],
   );
   const allProjectGroups = useMemo(
     () =>
@@ -1356,17 +1445,79 @@ function SidebarThreadOrganizerSections({
     [pinnedProjectGroups],
   );
   const unpinnedProjectGroups = useMemo(
-    () => defaultProjectGroups.filter((group) => !group.project.pinned),
-    [defaultProjectGroups],
+    () =>
+      defaultProjectGroups.filter(
+        (group) => !group.project.pinned && listsPlace(group.project.id, "tree"),
+      ),
+    [defaultProjectGroups, listsPlace],
   );
-  /** Every Project as a place to open, the person's pinned ones first. */
-  const placeProjectGroups = useMemo(() => {
+  // Reordering keeps every pinned Project's place; only the ones in scope are listed.
+  const listedPinnedProjectGroups = useMemo(
+    () => pinnedProjectGroups.filter((group) => listsPlace(group.project.id, "tree")),
+    [listsPlace, pinnedProjectGroups],
+  );
+  /** Every Project as a place, the person's pinned ones first. */
+  const orderedProjectGroups = useMemo(() => {
     const pinnedIds = new Set(pinnedProjectGroups.map((group) => group.project.id));
     return [
       ...pinnedProjectGroups,
       ...allProjectGroups.filter((group) => !pinnedIds.has(group.project.id)),
     ];
   }, [allProjectGroups, pinnedProjectGroups]);
+  /** The Projects in scope as places to open, the person's pinned ones first. */
+  const placeProjectGroups = useMemo(
+    () => orderedProjectGroups.filter((group) => listsPlace(group.project.id, "lane")),
+    [listsPlace, orderedProjectGroups],
+  );
+  // The places the scope hides fold into the last row of the Projects list, in the same order.
+  const placeUnit = arrangedByAttention ? "lane" : "tree";
+  const hiddenProjectGroups = useMemo(
+    () =>
+      homeScope.kind === "all"
+        ? []
+        : orderedProjectGroups.filter((group) => !listsPlace(group.project.id, placeUnit)),
+    [homeScope.kind, listsPlace, orderedProjectGroups, placeUnit],
+  );
+  const projectlessHidden = homeScope.kind === "chosen" && !listsPlace(null, placeUnit);
+  const [hiddenPlacesExpanded, setHiddenPlacesExpanded] = useState(false);
+  const everyScopeMember = useMemo<readonly HomeScopeMember[]>(
+    () => [...allProjectGroups.map((group) => group.project.id), null],
+    [allProjectGroups],
+  );
+  const placeActivity = (projectId: string): HomeScopePlaceActivity => {
+    const summary = mergeRuntimeProjectActivity(
+      projectActivityById.get(projectId),
+      runtimeGroupActivity.projects.get(projectId),
+    );
+    return {
+      waiting: projectInboxes.waiting[projectId] === true || (summary?.waitingCount ?? 0) > 0,
+      unread: (summary?.unreadCount ?? 0) > 0,
+      running: (summary?.activeCount ?? 0) > 0,
+    };
+  };
+  const projectlessCounts = projectActivityQuery.data?.projectless;
+  const projectlessActivity: HomeScopePlaceActivity | null = projectlessCounts
+    ? {
+        waiting: projectlessCounts.waitingCount > 0,
+        unread: projectlessCounts.unreadCount > 0,
+        running: projectlessCounts.activeCount > 0,
+      }
+    : null;
+  const hiddenActivities = [
+    ...hiddenProjectGroups.map((group) => placeActivity(group.project.id)),
+    ...(projectlessHidden && projectlessActivity ? [projectlessActivity] : []),
+  ];
+  const hiddenPlacesStatus = resolveSidebarGroupStatus({
+    needsAttention: hiddenActivities.some((activity) => activity.waiting),
+    unread: hiddenActivities.some((activity) => activity.unread),
+    running: hiddenActivities.some((activity) => activity.running),
+  });
+  const hiddenPlaceNames = [
+    ...hiddenProjectGroups.map((group) => group.project.name),
+    ...(projectlessHidden ? [intl.formatMessage(PROJECTLESS_PLACE)] : []),
+  ];
+  // Once every place is back in view, the next places hidden start folded.
+  if (hiddenPlaceNames.length === 0 && hiddenPlacesExpanded) setHiddenPlacesExpanded(false);
   const visibleProjectGroupIds = useMemo(
     () => unpinnedProjectGroups.map((group) => group.project.id),
     [unpinnedProjectGroups],
@@ -1434,11 +1585,36 @@ function SidebarThreadOrganizerSections({
     },
     [onSetPinnedProjectOrder, pinnedProjectIds],
   );
-  const hasVisiblePinnedStandaloneThreads = pinnedStandaloneThreadKeys.some(
-    (threadKey) => !sidebarArchivePendingKeys.has(threadKey),
-  );
+  const hasVisiblePinnedStandaloneThreads = visiblePinnedStandaloneThreadKeys.length > 0;
   const hasVisiblePinnedSectionItems =
-    hasVisiblePinnedStandaloneThreads || pinnedProjectGroups.length > 0;
+    hasVisiblePinnedStandaloneThreads || listedPinnedProjectGroups.length > 0;
+  const listsTreePlace = useCallback(
+    (projectId: string | null) => listsPlace(projectId, "tree"),
+    [listsPlace],
+  );
+  // Choosing only some places, the Projects heading steps aside when none of its Projects show.
+  const listsProjectsSection =
+    homeScope.kind === "all" ||
+    unpinnedProjectGroups.length > 0 ||
+    pendingStableWorktrees.length > 0 ||
+    hiddenProjectGroups.length > 0 ||
+    projectlessHidden;
+  const scopedSectionItemsBySectionId = useMemo(
+    () =>
+      homeScope.kind === "all"
+        ? sectionCatalog.itemsBySectionId
+        : new Map(
+            [...sectionCatalog.itemsBySectionId].map(([sectionId, items]) => [
+              sectionId,
+              items.filter((item) =>
+                listsTreePlace(
+                  item.kind === "project" ? item.project.projectId : item.session.projectId,
+                ),
+              ),
+            ]),
+          ),
+    [homeScope.kind, listsTreePlace, sectionCatalog.itemsBySectionId],
+  );
   const projectlessThreadKeys = useMemo(() => {
     const canonicalThreadKeys = projectlessSessions
       .filter((session) => !session.pinned)
@@ -1735,6 +1911,8 @@ function SidebarThreadOrganizerSections({
     chats: lifecycleChats,
     activeSessionId,
     holding: laneHolding,
+    scopeKey: homeScopeKey(homeScope),
+    ready: lifecycle.openLane.collection.state.kind === "ready",
   });
   // The Snoozed lane reads each chat by its row's key.
   const snoozedLane = useSnoozedLanePresentation(
@@ -1784,7 +1962,7 @@ function SidebarThreadOrganizerSections({
     // their chats where they sit.
     const sectionChats = sidebarSectionChatIds({
       sectionIds: sectionCatalog.sections.map((section) => section.sectionId),
-      itemsBySectionId: sectionCatalog.itemsBySectionId,
+      itemsBySectionId: scopedSectionItemsBySectionId,
       collapsed: (sectionId) => sidebarCollapsibleSections[`custom:${sectionId}`] ?? false,
       projectChatIds: (projectId) =>
         expandedProjectThreadKeys(projectId).flatMap((threadKey) => {
@@ -1808,11 +1986,11 @@ function SidebarThreadOrganizerSections({
       ...chatsFor(
         projectsSectionCollapsed
           ? []
-          : [...pinnedProjectGroups, ...unpinnedProjectGroups].flatMap((group) =>
+          : [...listedPinnedProjectGroups, ...unpinnedProjectGroups].flatMap((group) =>
               expandedProjectThreadKeys(group.project.id),
             ),
       ),
-      ...chatsFor(chatsSectionCollapsed ? [] : projectlessThreadKeys),
+      ...chatsFor(chatsSectionCollapsed || !listsTreePlace(null) ? [] : projectlessThreadKeys),
     ];
     const seen = new Set<string>();
     return ordered.flatMap((chat) => {
@@ -1828,11 +2006,12 @@ function SidebarThreadOrganizerSections({
     describeLifecycleChat,
     expandedProjectIds,
     projectGroupById,
-    sectionCatalog.itemsBySectionId,
+    scopedSectionItemsBySectionId,
     sectionCatalog.sections,
     sidebarCollapsibleSections,
     sidebarThreadKeyBySessionId,
-    pinnedProjectGroups,
+    listedPinnedProjectGroups,
+    listsTreePlace,
     pinnedThreadsSectionCollapsed,
     projectlessThreadKeys,
     projectsSectionCollapsed,
@@ -1849,13 +2028,14 @@ function SidebarThreadOrganizerSections({
     { project, pinnedThreadKeys, threadKeys }: CodexSidebarProjectGroup,
     dnd?: CodexProjectRowDndCapability,
     currentSectionId: string | null = null,
+    // A Project Home hides is a place to open and to show again, with no chats to unfold.
+    hidden = false,
+    tile = false,
   ) => {
-    // In Attention view, a Project is its Inbox; its chats sit in their lanes unless the view
-    // shows another Project's.
-    const expanded = !arrangedByAttention && expandedProjectIds.has(project.id);
-    const chatsListed = arrangedByAttention
-      ? lifecycle.scopeProjectId === null || lifecycle.scopeProjectId === project.id
-      : expanded;
+    // In Attention view, a Project is its Inbox; its chats sit in their lanes unless Home's scope
+    // leaves them out.
+    const expanded = !hidden && !arrangedByAttention && expandedProjectIds.has(project.id);
+    const chatsListed = arrangedByAttention ? homeScopeIncludes(homeScope, project.id) : expanded;
     const threadListId = `project:${project.id}` as const;
     const projectThreadItems = Array.from(new Set([...pinnedThreadKeys, ...threadKeys]))
       .map((threadKey) => sidebarThreadItemsByKey.get(threadKey))
@@ -1875,14 +2055,17 @@ function SidebarThreadOrganizerSections({
         }
         active={activeSessionId === null && activeProjectId === project.id}
         expanded={expanded}
-        disclosure={!arrangedByAttention}
+        disclosure={!arrangedByAttention && !hidden}
         dnd={dnd}
         inboxCount={projectInboxes.counts[project.id] ?? 0}
         inboxWaiting={projectInboxes.waiting[project.id] === true}
         chatsListed={chatsListed}
+        tile={tile}
         threadItems={projectThreadItems}
         onActivate={() =>
-          arrangedByAttention ? onSelectProject(project.id) : onToggleProjectExpanded(project.id)
+          arrangedByAttention || hidden
+            ? onSelectProject(project.id)
+            : onToggleProjectExpanded(project.id)
         }
         onSelectProject={() => onSelectProject(project.id)}
         onStartNewChat={() => void onStartNewChatInProject(project.id)}
@@ -1909,7 +2092,7 @@ function SidebarThreadOrganizerSections({
           setSidebarHoverSurfaceOpen(`project:${project.id}`, open);
         }}
       >
-        {arrangedByAttention ? null : (
+        {arrangedByAttention || hidden ? null : (
           <SidebarProjectThreadRowsContent
             project={project}
             pinnedThreadKeys={pinnedThreadKeys}
@@ -1951,12 +2134,14 @@ function SidebarThreadOrganizerSections({
       onExtraPagesChange: (extraPages: number) => void;
       emptyText?: string;
       readsProjectWindow?: boolean;
+      /** Projects side by side as tiles; tiles show as many rows as the list shows Projects. */
+      perRow?: SidebarProjectsPerRow;
     },
   ) => (
     <SidebarPaginatedItems
       items={groups}
       getKey={(group) => group.project.id}
-      maxItems={CODEX_SIDEBAR_PROJECT_GROUP_MAX_GROUPS}
+      maxItems={CODEX_SIDEBAR_PROJECT_GROUP_MAX_GROUPS * (options.perRow ?? 1)}
       extraPages={options.extraPages}
       onExtraPagesChange={options.onExtraPagesChange}
       forcedVisibleKey={activeProjectId}
@@ -1975,6 +2160,7 @@ function SidebarThreadOrganizerSections({
         const visibleGroupIds = pagination.visibleItems.map((group) => group.project.id);
         return (
           <SidebarProjectGroupRowsContent
+            perRow={options.perRow}
             visibleItems={pagination.visibleItems}
             pager={pager}
             emptyText={
@@ -1995,12 +2181,47 @@ function SidebarThreadOrganizerSections({
               renderProjectGroup(
                 group,
                 arrangedByAttention ? undefined : { controller: groupDndController },
+                null,
+                false,
+                (options.perRow ?? 1) > 1,
               )
             }
           />
         );
       }}
     </SidebarPaginatedItems>
+  );
+
+  // Folded away, the Projects heading says what the hidden places ask of the person.
+  const projectsHeadingStatus = hiddenPlacesStatus ? (
+    <SidebarStatusIndicator
+      status={hiddenPlacesStatus}
+      label={SIDEBAR_GROUP_STATUS_LABELS[hiddenPlacesStatus]}
+    />
+  ) : null;
+  const chooseProjects = () => lifecycle.onHomeScopePickerOpenChange(true);
+  const renderHiddenPlaces = (perRow: SidebarProjectsPerRow) => (
+    <SidebarHiddenPlaces
+      names={hiddenPlaceNames}
+      status={hiddenPlacesStatus}
+      expanded={hiddenPlacesExpanded}
+      onExpandedChange={setHiddenPlacesExpanded}
+      onShowAll={() => lifecycle.onHomeScopeChange(ALL_HOME_SCOPE)}
+      showAllShortcutLabel={lifecycle.homeScopeAllShortcutLabel}
+      childrenClassName={perRow > 1 ? PROJECT_TILE_GRID_CLASS[perRow] : undefined}
+    >
+      {hiddenProjectGroups.map((group) =>
+        renderProjectGroup(group, undefined, null, true, perRow > 1),
+      )}
+      {projectlessHidden ? (
+        <SidebarProjectlessPlaceRow
+          status={homeScopePlaceStatus(projectlessActivity)}
+          onShow={() =>
+            lifecycle.onHomeScopeChange(showInHomeScope(homeScope, null, everyScopeMember))
+          }
+        />
+      ) : null}
+    </SidebarHiddenPlaces>
   );
 
   const renderPinnedSection = () => {
@@ -2077,8 +2298,8 @@ function SidebarThreadOrganizerSections({
               </div>
             </div>
           ) : null}
-          {pinnedProjectGroups.length > 0
-            ? renderProjectGroupRows(pinnedProjectGroups, {
+          {listedPinnedProjectGroups.length > 0
+            ? renderProjectGroupRows(listedPinnedProjectGroups, {
                 reorderScope: "pinned",
                 extraPages: sidebarListExtraPages.pinned ?? 0,
                 onExtraPagesChange: (extraPages) =>
@@ -2090,21 +2311,26 @@ function SidebarThreadOrganizerSections({
     );
   };
 
-  // Showing one Project, every row is that Project's; the name would only repeat.
-  const showLaneProject = !(arrangedByAttention && lifecycle.scopeProjectId);
+  // Showing one Project, every row is that Project's; the name would only repeat. A chat visiting
+  // from outside the scope still names its own.
+  const laneRowNamesProject = (threadKey: string) => {
+    const item = sidebarThreadItemsByKey.get(threadKey);
+    const session = item ? resolveSessionForItem(item) : null;
+    return homeScopeRowNamesProject(homeScope, session?.projectId ?? item?.projectId ?? null);
+  };
   // In Attention view, a row whose chat may need the reader says what it is about.
   const previewLines =
     arrangedByAttention && lifecycle.previewLines > 0
       ? (lifecycle.previewLines as 1 | 2)
       : undefined;
   const renderLaneThread = (threadKey: string) =>
-    renderThreadRow(threadKey, { showProject: showLaneProject, previewLines });
+    renderThreadRow(threadKey, { showProject: laneRowNamesProject(threadKey), previewLines });
   // Snoozed and settled chats ask nothing now; their rows keep to the title line.
   const renderRestingThread = (threadKey: string) =>
-    renderThreadRow(threadKey, { showProject: showLaneProject });
+    renderThreadRow(threadKey, { showProject: laneRowNamesProject(threadKey) });
   const renderSnoozedThread = (threadKey: string) =>
     renderThreadRow(threadKey, {
-      showProject: showLaneProject,
+      showProject: laneRowNamesProject(threadKey),
       wakeLabel: snoozedLane.wakeLabels.get(threadKey) ?? null,
       quiet: snoozedLane.later.has(threadKey),
     });
@@ -2134,7 +2360,7 @@ function SidebarThreadOrganizerSections({
         failed: lifecycle.settledLane.loadMoreFailed,
       }}
       total={lifecycle.settledLane.collection.totalCount}
-      onOpenPage={() => lifecycle.onOpenSettledChats(lifecycle.scopeProjectId)}
+      onOpenPage={lifecycle.onOpenSettledChats}
       extraPages={sidebarListExtraPages.settled ?? 0}
       onExtraPagesChange={(extraPages) => onSidebarListExtraPagesChange("settled", extraPages)}
       forcedVisibleKey={activeThreadKey}
@@ -2165,7 +2391,7 @@ function SidebarThreadOrganizerSections({
     return (
       <>
         {/* Each Project here is its Inbox, so the Projects follow the Inbox entry above them. */}
-        {shows("projects") ? (
+        {shows("projects") || homeScope.kind === "chosen" ? (
           <CodexSidebarSection
             heading={intl.formatMessage({
               id: "workbench.workbenchSessionSidebar.projects",
@@ -2173,6 +2399,8 @@ function SidebarThreadOrganizerSections({
             })}
             collapsed={sidebarCollapsibleSections.projectInboxes}
             onToggle={toggleShelf("projectInboxes")}
+            headingButtonRef={onProjectsHeadingChange}
+            status={projectsHeadingStatus}
             actions={
               <SidebarProjectsSectionActions
                 chatOrder={chatOrder}
@@ -2182,6 +2410,8 @@ function SidebarThreadOrganizerSections({
                 onAutoSettleDaysChange={lifecycle.onAutoSettleDaysChange}
                 onCreateProject={onCreateProject}
                 openCreateDialogTick={projectPickerOpenTick}
+                onChooseProjects={chooseProjects}
+                chooseProjectsShortcutLabel={lifecycle.homeScopeShortcutLabel}
               />
             }
           >
@@ -2195,7 +2425,9 @@ function SidebarThreadOrganizerSections({
               onExtraPagesChange: (extraPages) =>
                 onSidebarListExtraPagesChange("projectInboxes", extraPages),
               readsProjectWindow: true,
+              perRow: lifecycle.projectsPerRow,
             })}
+            {renderHiddenPlaces(lifecycle.projectsPerRow)}
           </CodexSidebarSection>
         ) : null}
         {pinnedLeads ? (
@@ -2288,6 +2520,7 @@ function SidebarThreadOrganizerSections({
     <>
       {renderPinnedSection()}
       <SidebarCustomSections
+        listsPlace={homeScope.kind === "chosen" ? listsTreePlace : undefined}
         runtimeActivities={runtimeGroupActivity.sections}
         catalog={sectionCatalog}
         sessionsByProject={sectionSessionsByProject}
@@ -2326,83 +2559,98 @@ function SidebarThreadOrganizerSections({
           sidebarThreadKeyBySessionId.get(sessionId) ?? `section-session:${sessionId}`
         }
       />
-      <CodexSidebarSection
-        heading={intl.formatMessage({
-          id: "workbench.workbenchSessionSidebar.projects",
-          defaultMessage: "Projects",
-        })}
-        collapsed={projectsSectionCollapsed}
-        onToggle={onToggleProjectsSectionCollapsed}
-        actions={
-          <SidebarProjectsSectionActions
-            chatOrder={chatOrder}
-            onChatOrderChange={onChatOrderChange}
-            organize={lifecycle.organize}
-            autoSettleDays={lifecycle.autoSettleDays}
-            onAutoSettleDaysChange={lifecycle.onAutoSettleDaysChange}
-            projectGroupCollapseAction={projectGroupCollapseAction}
-            onProjectGroupCollapseAction={runProjectGroupCollapseAction}
-            onCreateProject={onCreateProject}
-            openCreateDialogTick={projectPickerOpenTick}
-          />
-        }
-      >
-        <StableWorktreeSidebarRows entries={pendingStableWorktrees} onOpen={onOpenStableWorktree} />
-        {renderProjectGroupRows(unpinnedProjectGroups, {
-          reorderScope: "projects",
-          extraPages: sidebarListExtraPages.projects ?? 0,
-          onExtraPagesChange: (extraPages) => onSidebarListExtraPagesChange("projects", extraPages),
-          readsProjectWindow: true,
-        })}
-      </CodexSidebarSection>
-      <SidebarThreadDropContainer
-        containerId="chats"
-        targetProjectKind="local"
-        className="-mb-4 pb-4"
-      >
+      {listsProjectsSection ? (
         <CodexSidebarSection
           heading={intl.formatMessage({
-            id: "workbench.workbenchSessionSidebar.chats",
-            defaultMessage: "Chats",
+            id: "workbench.workbenchSessionSidebar.projects",
+            defaultMessage: "Projects",
           })}
-          collapsed={chatsSectionCollapsed}
-          onToggle={onToggleChatsSectionCollapsed}
+          collapsed={projectsSectionCollapsed}
+          onToggle={onToggleProjectsSectionCollapsed}
+          headingButtonRef={onProjectsHeadingChange}
+          status={projectsHeadingStatus}
           actions={
-            <>
-              <SidebarChatsSectionMenu />
-              <CodexSidebarActionButton
-                label={intl.formatMessage({
-                  id: "workbench.workbenchSessionSidebar.newProjectlessChat",
-                  defaultMessage: "New projectless chat",
-                })}
-                data-app-action-sidebar-projectless-new-chat=""
-                onClick={() => void onStartNewChatInProject(null)}
-              >
-                <NewChatIcon />
-              </CodexSidebarActionButton>
-            </>
+            <SidebarProjectsSectionActions
+              chatOrder={chatOrder}
+              onChatOrderChange={onChatOrderChange}
+              organize={lifecycle.organize}
+              autoSettleDays={lifecycle.autoSettleDays}
+              onAutoSettleDaysChange={lifecycle.onAutoSettleDaysChange}
+              projectGroupCollapseAction={projectGroupCollapseAction}
+              onProjectGroupCollapseAction={runProjectGroupCollapseAction}
+              onCreateProject={onCreateProject}
+              openCreateDialogTick={projectPickerOpenTick}
+              onChooseProjects={chooseProjects}
+              chooseProjectsShortcutLabel={lifecycle.homeScopeShortcutLabel}
+            />
           }
         >
-          <SidebarThreadContainerRowsContent
-            containerId="chats"
-            threadKeys={projectlessThreadKeys}
-            getSessionId={getSidebarSessionId}
-            getThreadId={getSidebarRealThreadId}
-            itemsByKey={sidebarThreadItemsByKey}
-            extraPages={sidebarListExtraPages.chats ?? 0}
-            onExtraPagesChange={(extraPages) => onSidebarListExtraPagesChange("chats", extraPages)}
-            forcedVisibleKey={activeThreadKey}
-            suppressedKeys={sidebarArchivePendingKeys}
-            collectionState={projectlessSessionCollection.state}
-            hasMoreAtSource={projectlessSessionCollection.hasMore}
-            onLoadMore={() => onLoadMoreTaskWindow(null)}
-            onRetry={() => onRetryTaskWindow(null)}
-            reorderable={sharedLanesReorderable}
-            onPlaceSession={onPlaceSession}
-            renderThread={renderThreadRow}
+          <StableWorktreeSidebarRows
+            entries={pendingStableWorktrees}
+            onOpen={onOpenStableWorktree}
           />
+          {renderProjectGroupRows(unpinnedProjectGroups, {
+            reorderScope: "projects",
+            extraPages: sidebarListExtraPages.projects ?? 0,
+            onExtraPagesChange: (extraPages) =>
+              onSidebarListExtraPagesChange("projects", extraPages),
+            readsProjectWindow: true,
+          })}
+          {renderHiddenPlaces(1)}
         </CodexSidebarSection>
-      </SidebarThreadDropContainer>
+      ) : null}
+      {listsTreePlace(null) ? (
+        <SidebarThreadDropContainer
+          containerId="chats"
+          targetProjectKind="local"
+          className="-mb-4 pb-4"
+        >
+          <CodexSidebarSection
+            heading={intl.formatMessage({
+              id: "workbench.workbenchSessionSidebar.chats",
+              defaultMessage: "Chats",
+            })}
+            collapsed={chatsSectionCollapsed}
+            onToggle={onToggleChatsSectionCollapsed}
+            actions={
+              <>
+                <SidebarChatsSectionMenu />
+                <CodexSidebarActionButton
+                  label={intl.formatMessage({
+                    id: "workbench.workbenchSessionSidebar.newProjectlessChat",
+                    defaultMessage: "New projectless chat",
+                  })}
+                  data-app-action-sidebar-projectless-new-chat=""
+                  onClick={() => void onStartNewChatInProject(null)}
+                >
+                  <NewChatIcon />
+                </CodexSidebarActionButton>
+              </>
+            }
+          >
+            <SidebarThreadContainerRowsContent
+              containerId="chats"
+              threadKeys={projectlessThreadKeys}
+              getSessionId={getSidebarSessionId}
+              getThreadId={getSidebarRealThreadId}
+              itemsByKey={sidebarThreadItemsByKey}
+              extraPages={sidebarListExtraPages.chats ?? 0}
+              onExtraPagesChange={(extraPages) =>
+                onSidebarListExtraPagesChange("chats", extraPages)
+              }
+              forcedVisibleKey={activeThreadKey}
+              suppressedKeys={sidebarArchivePendingKeys}
+              collectionState={projectlessSessionCollection.state}
+              hasMoreAtSource={projectlessSessionCollection.hasMore}
+              onLoadMore={() => onLoadMoreTaskWindow(null)}
+              onRetry={() => onRetryTaskWindow(null)}
+              reorderable={sharedLanesReorderable}
+              onPlaceSession={onPlaceSession}
+              renderThread={renderThreadRow}
+            />
+          </CodexSidebarSection>
+        </SidebarThreadDropContainer>
+      ) : null}
       {renderSettledShelf()}
     </>
   );
@@ -2741,17 +2989,27 @@ export function ProjectSessionSidebar({
     [sidebarThreadIdByKey],
   );
   const laneHold = useSidebarLaneHold();
-  const scopeProjects = sidebarThreadModel.projectGroups.map(({ project }) => ({
-    id: project.id,
-    name: project.name,
-    inboxCount: inboxCounts.projects[project.id] ?? 0,
-  }));
-  // The scope belongs to the attention lanes; a Project that left the list shows every Project.
-  const scopeProject =
-    lifecycle.organize === "attention"
-      ? (scopeProjects.find((project) => project.id === lifecycle.scopeProjectId) ?? null)
-      : null;
-  const scopeProjectId = scopeProject?.id ?? null;
+  const homeScope = lifecycle.homeScope;
+  const scopePlaces = useHomeScopePlaces({
+    projects: sidebarThreadModel.projectGroups.map(({ project }) => project),
+    inboxWaiting: inboxCounts.waiting.projects,
+  });
+  const inboxProjectId = homeScopeInboxProjectId(homeScope);
+  const newChatProjectId = resolveHomeNewChatProjectId(homeScope, activeProjectId);
+  const everyScopeMember = useMemo(
+    () => scopePlaces.places.map((place) => place.member),
+    [scopePlaces.places],
+  );
+  const homeScopeControls = useMemo(
+    () => ({
+      scope: homeScope,
+      everyMember: everyScopeMember,
+      change: lifecycle.onHomeScopeChange,
+    }),
+    [everyScopeMember, homeScope, lifecycle.onHomeScopeChange],
+  );
+  // The list of every place hangs under the Projects heading while the Projects list is shown.
+  const [projectsHeading, setProjectsHeading] = useState<HTMLButtonElement | null>(null);
   // Attention view's tip speaks once two chats ask for their reader at once, never from a sidebar
   // that only floats over the window for a moment, and never over a tip above the Composer.
   const [chatsAskingReader, setChatsAskingReader] = useState(0);
@@ -2778,161 +3036,166 @@ export function ProjectSessionSidebar({
         className="flex h-full min-h-0 flex-col overflow-hidden [--height-token-nav-row:30px] [--padding-row-cell-x:8px] [--padding-row-x:8px] [--radius-token-row:10px]"
         style={sidebarScrollChrome.scrollChromeStyle}
       >
-        <nav
-          className="sidebar-foreground-muted flex min-h-0 flex-1 flex-col"
-          {...laneHold.holdHandlers}
-          role="navigation"
-          aria-label={intl.formatMessage({
-            id: "workbench.workbenchSessionSidebar.home",
-            defaultMessage: "Home",
-          })}
-        >
-          <WorkbenchSidebarHeader
-            title={homeTitle.title}
-            titleMark={homeTitle.ownNodex ? <NodexHomeMark variant="title" /> : null}
-            searchShortcutLabel={resolveCodexPageSearchShortcutLabel()}
-            scrolledContentUnderHeader={sidebarScrollChrome.scrolledContentUnderHeader}
-            onSearch={onOpenCommandPalette}
-            tools={
-              <>
-                {scopeProject ? (
-                  <SidebarScopeChip
-                    projectName={scopeProject.name}
-                    onClear={() => lifecycle.onScopeChange(null)}
-                  />
-                ) : null}
-                <SidebarAttentionViewToggle
-                  organize={lifecycle.organize}
-                  shortcutLabel={lifecycle.organizeShortcutLabel}
-                  tip={attentionViewTip}
-                  onOrganizeChange={lifecycle.onOrganizeChange}
-                />
-              </>
-            }
+        <HomeScopeContext value={homeScopeControls}>
+          <nav
+            className="sidebar-foreground-muted flex min-h-0 flex-1 flex-col"
+            {...laneHold.holdHandlers}
+            role="navigation"
+            aria-label={intl.formatMessage({
+              id: "workbench.workbenchSessionSidebar.home",
+              defaultMessage: "Home",
+            })}
           >
-            <SidebarInboxButton
-              entry={
-                // Showing one Project, the entry is that Project's Inbox.
-                scopeProject
-                  ? {
-                      active: activeSessionId === null && activeProjectId === scopeProject.id,
-                      count: scopeProject.inboxCount,
-                      waiting: inboxCounts.waiting.projects[scopeProject.id] === true,
-                      shortcutLabel: resolveCodexInboxShortcutLabel(),
-                      onOpen: () => onSelectProject(scopeProject.id),
-                    }
-                  : {
-                      active: inboxActive,
-                      count: inboxCounts.library,
-                      waiting: inboxCounts.waiting.library,
-                      shortcutLabel: resolveCodexInboxShortcutLabel(),
-                      onOpen: onOpenInbox,
-                    }
+            <WorkbenchSidebarHeader
+              title={homeTitle.title}
+              titleMark={homeTitle.ownNodex ? <NodexHomeMark variant="title" /> : null}
+              searchShortcutLabel={resolveCodexPageSearchShortcutLabel()}
+              scrolledContentUnderHeader={sidebarScrollChrome.scrolledContentUnderHeader}
+              onSearch={onOpenCommandPalette}
+              tools={
+                <>
+                  <SidebarHomeScopeList
+                    scope={homeScope}
+                    places={scopePlaces.places}
+                    recent={lifecycle.recentHomeScopes}
+                    anchor={projectsHeading}
+                    open={lifecycle.homeScopePickerOpen}
+                    onOpenChange={lifecycle.onHomeScopePickerOpenChange}
+                    onScopeChange={lifecycle.onHomeScopeChange}
+                    onRememberScope={lifecycle.onRememberHomeScope}
+                  />
+                  <SidebarAttentionViewToggle
+                    organize={lifecycle.organize}
+                    shortcutLabel={lifecycle.organizeShortcutLabel}
+                    tip={attentionViewTip}
+                    onOrganizeChange={lifecycle.onOrganizeChange}
+                  />
+                </>
               }
-            />
-            <SidebarNewChatButton
-              shortcutLabel={resolveCodexNewChatShortcutLabel()}
-              onClick={() => void onStartNewChatInProject(scopeProject?.id ?? activeProjectId)}
-            />
-          </WorkbenchSidebarHeader>
-
-          <div
-            ref={scrollAreaRef}
-            data-app-action-sidebar-scroll=""
-            data-content-below={sidebarScrollChrome.hasContentBelow ? "true" : "false"}
-            className={SIDEBAR_SCROLL_AREA_CLASS}
-            onScroll={sidebarScrollChrome.syncScrollChrome}
-          >
-            <SidebarReorderDndProvider
-              getThreadIdByThreadKey={getSidebarThreadIdByKey}
-              homeContainerIdByThreadId={homeContainerIdByThreadId}
-              onProjectError={reportSidebarProjectReorderError}
-              onProjectDrop={handleProjectDrop}
-              onThreadError={reportSidebarThreadReorderError}
-              onThreadDrop={onMoveSidebarThread}
-              onLibraryMove={handleLibraryMove}
             >
-              <SidebarThreadOrganizerSections
-                laneHolding={laneHold.holding}
-                laneViewMenu={
-                  <SidebarLaneViewMenu
-                    hiddenShelves={lifecycle.hiddenShelves}
-                    onHiddenShelvesChange={lifecycle.onHiddenShelvesChange}
-                    previewLines={lifecycle.previewLines}
-                    onPreviewLinesChange={lifecycle.onPreviewLinesChange}
-                    scopeProjectId={scopeProjectId}
-                    projects={scopeProjects}
-                    libraryInboxCount={inboxCounts.library}
-                    onScopeChange={lifecycle.onScopeChange}
-                  />
+              <SidebarInboxButton
+                entry={
+                  // The entry opens the narrowest Inbox holding every place in view.
+                  inboxProjectId
+                    ? {
+                        active: activeSessionId === null && activeProjectId === inboxProjectId,
+                        count: inboxCounts.projects[inboxProjectId] ?? 0,
+                        waiting: inboxCounts.waiting.projects[inboxProjectId] === true,
+                        shortcutLabel: resolveCodexInboxShortcutLabel(),
+                        onOpen: () => onSelectProject(inboxProjectId),
+                      }
+                    : {
+                        active: inboxActive,
+                        count: inboxCounts.library,
+                        waiting: inboxCounts.waiting.library,
+                        shortcutLabel: resolveCodexInboxShortcutLabel(),
+                        onOpen: onOpenInbox,
+                      }
                 }
-                projectInboxes={{
-                  counts: inboxCounts.projects,
-                  waiting: inboxCounts.waiting.projects,
-                }}
-                activeProjectId={activeProjectId}
-                activeSessionId={activeSessionId}
-                activePendingClientThreadId={activePendingClientThreadId}
-                contextMenuSessionId={contextMenuSessionId}
-                sessionCollectionsByProject={sessionCollectionsByProject}
-                projectlessSessionCollection={projectlessSessionCollection}
-                expandedProjectIds={expandedProjectIds}
-                pinnedThreadsSectionCollapsed={pinnedProjectsSectionCollapsed}
-                projectsSectionCollapsed={projectsSectionCollapsed}
-                chatsSectionCollapsed={chatsSectionCollapsed}
-                sidebarCollapsibleSections={sidebarCollapsibleSections}
-                sidebarListExtraPages={sidebarListExtraPages}
-                onSidebarListExtraPagesChange={onSidebarListExtraPagesChange}
-                onLoadMoreTaskWindow={onLoadMoreTaskWindow}
-                onRetryTaskWindow={onRetryTaskWindow}
-                model={sidebarThreadModel}
-                onHoverSurfaceOpenChange={onHoverSurfaceOpenChange}
-                onTogglePinnedThreadsSectionCollapsed={onTogglePinnedProjectsSectionCollapsed}
-                onToggleProjectsSectionCollapsed={onToggleProjectsSectionCollapsed}
-                onToggleChatsSectionCollapsed={onToggleChatsSectionCollapsed}
-                onSetSidebarSectionCollapsed={onSetSidebarSectionCollapsed}
-                onToggleProjectExpanded={onToggleProjectExpanded}
-                onSelectProject={onSelectProject}
-                onSelectSession={onSelectSession}
-                onSelectSidebarThread={onSelectSidebarThread}
-                onPreviewSidebarThread={onPreviewSidebarThread}
-                onOpenSessionContextMenu={onOpenSessionContextMenu}
-                onOpenSessionLinkedPage={onOpenSessionLinkedPage}
-                onCreateSessionPage={onCreateSessionPage}
-                linkedPageStatus={linkedPageStatus}
-                onSessionTitleDoubleClick={onSessionTitleDoubleClick}
-                onPendingWorktreeTitleDoubleClick={onPendingWorktreeTitleDoubleClick}
-                onArchiveSidebarThread={onArchiveSidebarThread}
-                onArchiveThreadItem={onArchiveThreadItem}
-                onMarkThreadItemRead={onMarkThreadItemRead}
-                onThreadsChanged={onThreadsChanged}
-                onToggleSessionPinned={onToggleSessionPinned}
-                onToggleSidebarThreadPinned={onToggleSidebarThreadPinned}
-                onStartNewChatInProject={onStartNewChatInProject}
-                pendingStableWorktrees={pendingStableWorktrees}
-                onOpenStableWorktree={onOpenStableWorktree}
-                onCreateStableWorktree={onCreateStableWorktree}
-                projectPickerOpenTick={projectPickerOpenTick}
-                onCreateProject={onCreateProject}
-                onUpdateProject={onUpdateProject}
-                onArchiveProject={onArchiveProject}
-                onReorderProjects={onReorderProjects}
-                onSetProjectPinned={onSetProjectPinned}
-                onSetPinnedProjectOrder={onSetPinnedProjectOrder}
-                chatOrder={chatOrder}
-                onChatOrderChange={onChatOrderChange}
-                lifecycle={lifecycle}
-                onChatsAskingReaderChange={setChatsAskingReader}
-                onPlaceSession={onPlaceSession}
-                sidebarArchivePendingKeys={sidebarArchivePendingKeys}
-                hasMoreProjects={hasMoreProjects}
-                loadingMoreProjects={loadingMoreProjects}
-                loadMoreProjectsFailed={loadMoreProjectsFailed}
-                onLoadMoreProjects={onLoadMoreProjects}
               />
-            </SidebarReorderDndProvider>
-          </div>
-        </nav>
+              <SidebarNewChatButton
+                shortcutLabel={resolveCodexNewChatShortcutLabel()}
+                onClick={() => void onStartNewChatInProject(newChatProjectId)}
+              />
+            </WorkbenchSidebarHeader>
+
+            <div
+              ref={scrollAreaRef}
+              data-app-action-sidebar-scroll=""
+              data-content-below={sidebarScrollChrome.hasContentBelow ? "true" : "false"}
+              className={SIDEBAR_SCROLL_AREA_CLASS}
+              onScroll={sidebarScrollChrome.syncScrollChrome}
+            >
+              <SidebarReorderDndProvider
+                getThreadIdByThreadKey={getSidebarThreadIdByKey}
+                homeContainerIdByThreadId={homeContainerIdByThreadId}
+                onProjectError={reportSidebarProjectReorderError}
+                onProjectDrop={handleProjectDrop}
+                onThreadError={reportSidebarThreadReorderError}
+                onThreadDrop={onMoveSidebarThread}
+                onLibraryMove={handleLibraryMove}
+              >
+                <SidebarThreadOrganizerSections
+                  laneHolding={laneHold.holding}
+                  onProjectsHeadingChange={setProjectsHeading}
+                  laneViewMenu={
+                    <SidebarLaneViewMenu
+                      hiddenShelves={lifecycle.hiddenShelves}
+                      onHiddenShelvesChange={lifecycle.onHiddenShelvesChange}
+                      previewLines={lifecycle.previewLines}
+                      onPreviewLinesChange={lifecycle.onPreviewLinesChange}
+                      projectsPerRow={lifecycle.projectsPerRow}
+                      onProjectsPerRowChange={lifecycle.onProjectsPerRowChange}
+                    />
+                  }
+                  projectInboxes={{
+                    counts: inboxCounts.projects,
+                    waiting: inboxCounts.waiting.projects,
+                  }}
+                  activeProjectId={activeProjectId}
+                  activeSessionId={activeSessionId}
+                  activePendingClientThreadId={activePendingClientThreadId}
+                  contextMenuSessionId={contextMenuSessionId}
+                  sessionCollectionsByProject={sessionCollectionsByProject}
+                  projectlessSessionCollection={projectlessSessionCollection}
+                  expandedProjectIds={expandedProjectIds}
+                  pinnedThreadsSectionCollapsed={pinnedProjectsSectionCollapsed}
+                  projectsSectionCollapsed={projectsSectionCollapsed}
+                  chatsSectionCollapsed={chatsSectionCollapsed}
+                  sidebarCollapsibleSections={sidebarCollapsibleSections}
+                  sidebarListExtraPages={sidebarListExtraPages}
+                  onSidebarListExtraPagesChange={onSidebarListExtraPagesChange}
+                  onLoadMoreTaskWindow={onLoadMoreTaskWindow}
+                  onRetryTaskWindow={onRetryTaskWindow}
+                  model={sidebarThreadModel}
+                  onHoverSurfaceOpenChange={onHoverSurfaceOpenChange}
+                  onTogglePinnedThreadsSectionCollapsed={onTogglePinnedProjectsSectionCollapsed}
+                  onToggleProjectsSectionCollapsed={onToggleProjectsSectionCollapsed}
+                  onToggleChatsSectionCollapsed={onToggleChatsSectionCollapsed}
+                  onSetSidebarSectionCollapsed={onSetSidebarSectionCollapsed}
+                  onToggleProjectExpanded={onToggleProjectExpanded}
+                  onSelectProject={onSelectProject}
+                  onSelectSession={onSelectSession}
+                  onSelectSidebarThread={onSelectSidebarThread}
+                  onPreviewSidebarThread={onPreviewSidebarThread}
+                  onOpenSessionContextMenu={onOpenSessionContextMenu}
+                  onOpenSessionLinkedPage={onOpenSessionLinkedPage}
+                  onCreateSessionPage={onCreateSessionPage}
+                  linkedPageStatus={linkedPageStatus}
+                  onSessionTitleDoubleClick={onSessionTitleDoubleClick}
+                  onPendingWorktreeTitleDoubleClick={onPendingWorktreeTitleDoubleClick}
+                  onArchiveSidebarThread={onArchiveSidebarThread}
+                  onArchiveThreadItem={onArchiveThreadItem}
+                  onMarkThreadItemRead={onMarkThreadItemRead}
+                  onThreadsChanged={onThreadsChanged}
+                  onToggleSessionPinned={onToggleSessionPinned}
+                  onToggleSidebarThreadPinned={onToggleSidebarThreadPinned}
+                  onStartNewChatInProject={onStartNewChatInProject}
+                  pendingStableWorktrees={pendingStableWorktrees}
+                  onOpenStableWorktree={onOpenStableWorktree}
+                  onCreateStableWorktree={onCreateStableWorktree}
+                  projectPickerOpenTick={projectPickerOpenTick}
+                  onCreateProject={onCreateProject}
+                  onUpdateProject={onUpdateProject}
+                  onArchiveProject={onArchiveProject}
+                  onReorderProjects={onReorderProjects}
+                  onSetProjectPinned={onSetProjectPinned}
+                  onSetPinnedProjectOrder={onSetPinnedProjectOrder}
+                  chatOrder={chatOrder}
+                  onChatOrderChange={onChatOrderChange}
+                  lifecycle={lifecycle}
+                  onChatsAskingReaderChange={setChatsAskingReader}
+                  onPlaceSession={onPlaceSession}
+                  sidebarArchivePendingKeys={sidebarArchivePendingKeys}
+                  hasMoreProjects={hasMoreProjects}
+                  loadingMoreProjects={loadingMoreProjects}
+                  loadMoreProjectsFailed={loadMoreProjectsFailed}
+                  onLoadMoreProjects={onLoadMoreProjects}
+                />
+              </SidebarReorderDndProvider>
+            </div>
+          </nav>
+        </HomeScopeContext>
       </div>
     </WorkbenchSidebarFrame>
   );

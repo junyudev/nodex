@@ -14,6 +14,7 @@ export const PROJECT_CONTEXT_MENU_ACTION_IDS = {
   archiveChats: "project.archiveChats",
   remove: "project.remove",
   newSection: "project.newSection",
+  newChat: "project.newChat",
   moveToProjects: "project.moveToProjects",
 } as const;
 
@@ -29,6 +30,10 @@ export function readProjectMoveToSectionActionId(actionId: string): string | nul
 }
 
 export interface ProjectContextMenuInput {
+  /** Offered only where the row itself has no room to start a chat. */
+  readonly newChatLabel?: string;
+  /** Showing the Project alone in Home, adding it to the places in view, or taking it away. */
+  readonly scopeItems?: readonly NativeContextMenuItem[];
   readonly paused?: boolean;
   readonly pinned: boolean;
   readonly showPinAction: boolean;
@@ -99,7 +104,11 @@ export function buildProjectContextMenuItems(
     });
 
   return joinNativeContextMenuGroups(
+    input.newChatLabel
+      ? [{ id: PROJECT_CONTEXT_MENU_ACTION_IDS.newChat, label: input.newChatLabel }]
+      : [],
     revealItems,
+    [...(input.scopeItems ?? [])],
     [
       {
         id: PROJECT_CONTEXT_MENU_ACTION_IDS.togglePause,

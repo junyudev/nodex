@@ -871,6 +871,24 @@ export const CODEX_COMMAND_REGISTRY = [
     ["CmdOrCtrl+Alt+U"],
   ),
   command(
+    "chooseHomeScope",
+    "Choose projects",
+    "Choose which projects Home shows",
+    176,
+    "app",
+    EDITABLE_SHORTCUT,
+    ["CmdOrCtrl+Alt+K"],
+  ),
+  command(
+    "toggleHomeScope",
+    "Show all projects or your choice",
+    "Switch Home between every project and the projects you chose last",
+    177,
+    "app",
+    EDITABLE_SHORTCUT,
+    ["CmdOrCtrl+Alt+0"],
+  ),
+  command(
     "toggleSidePanel",
     "Toggle side panel",
     "Show or hide the side panel",
@@ -1469,6 +1487,14 @@ const COMMAND_TITLE_MESSAGES = defineMessages({
     id: "command.toggleAttentionView.title",
     defaultMessage: "Toggle Attention view",
   },
+  chooseHomeScope: {
+    id: "command.chooseHomeScope.title",
+    defaultMessage: "Choose projects",
+  },
+  toggleHomeScope: {
+    id: "command.toggleHomeScope.title",
+    defaultMessage: "Show all projects or your choice",
+  },
   findInThread: {
     id: "command.findInThread.title",
     defaultMessage: "Find",
@@ -1783,6 +1809,14 @@ const COMMAND_DESCRIPTION_MESSAGES = defineMessages({
   toggleAttentionView: {
     id: "command.toggleAttentionView.description",
     defaultMessage: "Show the sidebar's chats by whose move they are, or group them by project",
+  },
+  chooseHomeScope: {
+    id: "command.chooseHomeScope.description",
+    defaultMessage: "Choose which projects Home shows",
+  },
+  toggleHomeScope: {
+    id: "command.toggleHomeScope.description",
+    defaultMessage: "Switch Home between every project and the projects you chose last",
   },
   findInThread: {
     id: "command.findInThread.description",

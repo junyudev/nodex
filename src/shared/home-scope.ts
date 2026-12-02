@@ -58,6 +58,41 @@ export function toggleHomeScopeMember(scope: HomeScope, member: HomeScopeMember)
     : chosenHomeScope([...members, member]);
 }
 
+/**
+ * Takes a place out of view. From every Project, Home then shows every other place there is; the
+ * last place in view stays, since a scope always shows something.
+ */
+export function hideFromHomeScope(
+  scope: HomeScope,
+  member: HomeScopeMember,
+  everyMember: readonly HomeScopeMember[],
+): HomeScope {
+  const shown = scope.kind === "all" ? everyMember : homeScopeMembers(scope);
+  const rest = shown.filter((candidate) => candidate !== member);
+  return rest.length === 0 ? scope : chosenHomeScope(rest);
+}
+
+/** Brings a place into view; once every place is in view again, Home shows every Project. */
+export function showInHomeScope(
+  scope: HomeScope,
+  member: HomeScopeMember,
+  everyMember: readonly HomeScopeMember[],
+): HomeScope {
+  if (scope.kind === "all") return scope;
+  const shown = [...homeScopeMembers(scope), member];
+  return everyMember.every((candidate) => shown.includes(candidate))
+    ? ALL_HOME_SCOPE
+    : chosenHomeScope(shown);
+}
+
+/** The places a scope leaves out, in the order they are listed. */
+export function homeScopeHiddenMembers(
+  scope: HomeScope,
+  everyMember: readonly HomeScopeMember[],
+): readonly HomeScopeMember[] {
+  return everyMember.filter((member) => !homeScopeIncludes(scope, member));
+}
+
 /** The one Project a scope holds, when it holds exactly one Project and no projectless chats. */
 export function homeScopeSingleProjectId(scope: HomeScope): string | null {
   return scope.kind === "chosen" && !scope.projectless && scope.projectIds.length === 1

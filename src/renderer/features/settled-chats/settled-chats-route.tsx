@@ -9,11 +9,6 @@ import {
 } from "react";
 
 import { UndoIcon } from "@/components/shared/icons";
-import {
-  NodexDropdownButtonTrigger,
-  NodexOptionPicker,
-  type NodexOptionPickerOption,
-} from "@/components/ui/dropdown";
 import { PageSearchInput } from "@/components/ui/page-search-input";
 import { PageEmptyState } from "@/components/ui/section-header";
 import { SearchablePageLayout } from "@/components/ui/searchable-page-layout";
@@ -25,10 +20,10 @@ import {
   type WorkbenchSessionCatalog,
 } from "@/lib/use-workbench-session-catalog";
 import type { Project, ProjectSession } from "../../../shared/types";
+import { homeScopeMembers, type HomeScope } from "../../../shared/home-scope";
+import { homeScopeRowNamesProject } from "@/lib/home-scope-view";
 import { groupBySettledDay, type SettledDayBucket } from "./settled-chats-model";
-import { buildSettledChatsPath, parseSettledChatsPath } from "./settled-chats-routes";
 
-const ALL_PROJECTS = "";
 const SEARCH_DEBOUNCE_MS = 150;
 
 const BUCKET_LABELS = defineMessages({
@@ -79,10 +74,10 @@ function settledTimeLabel(
 }
 
 export interface SettledChatsRouteProps {
-  readonly path: string;
+  /** The places Home shows; the page lists their settled chats. */
+  readonly scope: HomeScope;
   readonly projects: readonly Project[];
   readonly resolveScene: WorkbenchSessionCatalog["resolveScene"];
-  readonly onPathChange: (path: string) => void;
   readonly onOpenSession: (session: ProjectSession) => void;
   readonly onReopenSession: (session: ProjectSession) => void | Promise<void>;
   readonly onOpenSessionContextMenu?: (
@@ -96,25 +91,18 @@ export interface SettledChatsRouteProps {
  * further back until the list ends, and the end says so.
  */
 export function SettledChatsRoute({
-  path,
+  scope,
   projects,
   resolveScene,
-  onPathChange,
   onOpenSession,
   onReopenSession,
   onOpenSessionContextMenu,
 }: SettledChatsRouteProps) {
   const intl = useIntl();
-  const { projectId: requestedProjectId } = parseSettledChatsPath(path);
-  // A filter naming a Project that is gone shows every Project rather than nothing.
-  const projectId =
-    requestedProjectId !== null && projects.some((project) => project.id === requestedProjectId)
-      ? requestedProjectId
-      : null;
   const [search, setSearch] = useState("");
   const query = useDebouncedValue(search.trim(), SEARCH_DEBOUNCE_MS);
   const lane = useWorkbenchLibrarySessionLane({
-    projectId,
+    scope,
     order: "settlement",
     lifecycle: "settled",
     enabled: true,
@@ -126,6 +114,14 @@ export function SettledChatsRoute({
   const [now] = useState(() => Date.now());
   const groups = groupBySettledDay(sessions, (session) => session.settledAt, now);
   const projectNames = new Map(projects.map((project) => [project.id, project.name]));
+  const scopeNames = homeScopeMembers(scope).map((member) =>
+    member === null
+      ? intl.formatMessage({
+          id: "settledChats.settledChatsRoute.projectless",
+          defaultMessage: "chats without a project",
+        })
+      : (projectNames.get(member) ?? member),
+  );
   const total = collection.totalCount;
 
   const sentinelRef = useRef<HTMLDivElement>(null);
@@ -151,17 +147,6 @@ export function SettledChatsRoute({
     observer.observe(sentinel);
     return () => observer.disconnect();
   }, [canReadMore]);
-
-  const projectOptions: NodexOptionPickerOption[] = [
-    {
-      value: ALL_PROJECTS,
-      label: intl.formatMessage({
-        id: "settledChats.settledChatsRoute.allProjects",
-        defaultMessage: "All Projects",
-      }),
-    },
-    ...projects.map((project) => ({ value: project.id, label: project.name })),
-  ];
 
   let content;
   if (collection.state.kind === "error") {
@@ -228,7 +213,7 @@ export function SettledChatsRoute({
                   key={session.id}
                   session={session}
                   projectName={
-                    projectId === null && session.projectId
+                    session.projectId && homeScopeRowNamesProject(scope, session.projectId)
                       ? (projectNames.get(session.projectId) ?? null)
                       : null
                   }
@@ -313,10 +298,21 @@ export function SettledChatsRoute({
           )}
         </span>
       }
-      subtitle={intl.formatMessage({
-        id: "settledChats.settledChatsRoute.subtitle",
-        defaultMessage: "Chats you settled, most recent first. Reopen one to bring it back.",
-      })}
+      subtitle={
+        scopeNames.length === 0
+          ? intl.formatMessage({
+              id: "settledChats.settledChatsRoute.subtitle",
+              defaultMessage: "Chats you settled, most recent first. Reopen one to bring it back.",
+            })
+          : intl.formatMessage(
+              {
+                id: "settledChats.settledChatsRoute.scopedSubtitle",
+                defaultMessage:
+                  "Chats you settled in {places}, most recent first. Reopen one to bring it back.",
+              },
+              { places: intl.formatList(scopeNames, { type: "conjunction" }) },
+            )
+      }
       search={
         <PageSearchInput
           id="settled-chats-search"
@@ -332,40 +328,6 @@ export function SettledChatsRoute({
           searchQuery={search}
           onSearchQueryChange={setSearch}
         />
-      }
-      headerAction={
-        projects.length > 0 ? (
-          <NodexOptionPicker
-            value={projectId ?? ALL_PROJECTS}
-            options={projectOptions}
-            search={projects.length > 8 ? "filter" : "none"}
-            searchPlaceholder={intl.formatMessage({
-              id: "settledChats.settledChatsRoute.findProject",
-              defaultMessage: "Find a Project",
-            })}
-            align="end"
-            onValueChange={(value) =>
-              onPathChange(buildSettledChatsPath(value === ALL_PROJECTS ? null : value))
-            }
-            triggerButton={
-              <NodexDropdownButtonTrigger
-                size="rule"
-                shape="pill"
-                className="max-w-48 ps-3"
-                aria-label={intl.formatMessage({
-                  id: "settledChats.settledChatsRoute.projectFilter",
-                  defaultMessage: "Show chats from",
-                })}
-              >
-                <span className="truncate">
-                  {projectId === null
-                    ? projectOptions[0]!.label
-                    : (projectNames.get(projectId) ?? projectOptions[0]!.label)}
-                </span>
-              </NodexDropdownButtonTrigger>
-            }
-          />
-        ) : null
       }
     >
       <div className="flex min-h-0 flex-1 flex-col pb-(--padding-panel)" data-settled-chats-list="">

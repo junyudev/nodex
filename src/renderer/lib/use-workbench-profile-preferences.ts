@@ -22,6 +22,9 @@ import {
   DEFAULT_SIDEBAR_CHAT_PREVIEW_LINES,
   normalizeSidebarAutoSettleDays,
   normalizeSidebarChatPreviewLines,
+  normalizeSidebarProjectsPerRow,
+  DEFAULT_SIDEBAR_PROJECTS_PER_ROW,
+  type SidebarProjectsPerRow,
   normalizeSidebarHiddenShelves,
   normalizeSidebarOrganize,
   type SidebarAutoSettleDays,
@@ -54,6 +57,8 @@ export interface WorkbenchSidebarPreferences {
   readonly hiddenShelves: readonly SidebarOptionalShelf[];
   /** The lines Attention view's rows give to what each chat is about. */
   readonly previewLines: SidebarChatPreviewLines;
+  /** How many Projects Attention view sets side by side. */
+  readonly projectsPerRow: SidebarProjectsPerRow;
   readonly autoSettleDays: SidebarAutoSettleDays;
 }
 
@@ -91,6 +96,7 @@ function makeDefaultWorkbenchProfilePreferences(): WorkbenchProfilePreferences {
       recentHomeScopes: [],
       hiddenShelves: [],
       previewLines: DEFAULT_SIDEBAR_CHAT_PREVIEW_LINES,
+      projectsPerRow: DEFAULT_SIDEBAR_PROJECTS_PER_ROW,
       autoSettleDays: DEFAULT_SIDEBAR_AUTO_SETTLE_DAYS,
     },
     databaseViewTabs: { displayModeByDatabaseId: {}, ruleBarOpenByViewId: {} },
@@ -188,6 +194,7 @@ function normalizeWorkbenchProfilePreferencesAtBoundary(
       recentHomeScopes: normalizeRecentHomeScopes(sidebar?.recentHomeScopes),
       hiddenShelves: normalizeSidebarHiddenShelves(sidebar?.hiddenShelves),
       previewLines: normalizeSidebarChatPreviewLines(sidebar?.previewLines),
+      projectsPerRow: normalizeSidebarProjectsPerRow(sidebar?.projectsPerRow),
       autoSettleDays: normalizeSidebarAutoSettleDays(sidebar?.autoSettleDays),
     },
     databaseViewTabs: {
@@ -432,6 +439,16 @@ export function useWorkbenchProfilePreferences() {
     [update],
   );
 
+  const setSidebarProjectsPerRow = useCallback(
+    (projectsPerRow: SidebarProjectsPerRow) => {
+      update((current) => {
+        if (current.sidebar.projectsPerRow === projectsPerRow) return current;
+        return { ...current, sidebar: { ...current.sidebar, projectsPerRow } };
+      });
+    },
+    [update],
+  );
+
   const setSidebarPreviewLines = useCallback(
     (previewLines: SidebarChatPreviewLines) => {
       update((current) => {
@@ -526,6 +543,7 @@ export function useWorkbenchProfilePreferences() {
       rememberHomeScope,
       setSidebarHiddenShelves,
       setSidebarPreviewLines,
+      setSidebarProjectsPerRow,
       setSidebarAutoSettleDays,
       setDatabaseViewTabDisplayMode,
       setDatabaseViewRuleBarOpen,
@@ -544,6 +562,7 @@ export function useWorkbenchProfilePreferences() {
       rememberHomeScope,
       setSidebarHiddenShelves,
       setSidebarPreviewLines,
+      setSidebarProjectsPerRow,
       setSidebarAutoSettleDays,
       setDatabaseViewTabDisplayMode,
       setDatabaseViewRuleBarOpen,

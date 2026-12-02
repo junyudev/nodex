@@ -15,6 +15,8 @@ import {
 } from "@/lib/sidebar-chat-lifecycle";
 
 interface LaneHold {
+  /** The places the held rows came from; another scope is a new list, not news. */
+  readonly scopeKey: string;
   readonly order: SidebarLaneOrder;
   /** What the reader had set on each chat they saw; a change means they acted on it. */
   readonly marks: ReadonlyMap<string, string>;
@@ -24,16 +26,23 @@ interface LaneHold {
  * The reader's open chats in lanes, steady under their eyes. The chat on screen keeps the place it
  * had when they opened it, and while `holding` (they point at or work in the sidebar) every row
  * they saw keeps its place until they leave. A chat they pin, unpin, reorder among their pins or
- * snooze moves at once.
+ * snooze moves at once. Choosing other places to show is a new list, shown at once: the hold
+ * starts again from it once its lane has been read.
  */
 export function useSidebarChatLanes<Chat extends SidebarLifecycleChat>({
   chats,
   activeSessionId,
   holding,
+  scopeKey,
+  ready,
 }: {
   chats: readonly Chat[];
   activeSessionId: string | null;
   holding: boolean;
+  /** Identifies the places the chats come from. */
+  scopeKey: string;
+  /** Whether the chats of those places have been read. */
+  ready: boolean;
 }): Readonly<Record<SidebarChatLane, readonly Chat[]>> {
   const activeChat = chats.find((chat) => chat.id === activeSessionId) ?? null;
   const [anchored, setAnchored] = useState<{
@@ -52,17 +61,19 @@ export function useSidebarChatLanes<Chat extends SidebarLifecycleChat>({
   );
 
   const [hold, setHold] = useState<LaneHold | null>(null);
-  if (holding && hold === null)
+  const currentHold = hold?.scopeKey === scopeKey ? hold : null;
+  if (holding && ready && currentHold === null)
     setHold({
+      scopeKey,
       order: sidebarLaneOrder(fresh),
       marks: new Map(chats.map((chat) => [chat.id, sidebarChatReaderMark(chat)])),
     });
-  if (!holding && hold !== null) setHold(null);
+  if ((!holding || !ready) && hold !== null) setHold(null);
 
   const released = new Set(
     chats
       .filter((chat) => {
-        const mark = hold?.marks.get(chat.id);
+        const mark = currentHold?.marks.get(chat.id);
         // A chat the reader just opened shows even when it arrived during the hold.
         return mark === undefined
           ? chat.id === activeSessionId
@@ -70,7 +81,7 @@ export function useSidebarChatLanes<Chat extends SidebarLifecycleChat>({
       })
       .map((chat) => chat.id),
   );
-  return holdSidebarLanes(fresh, hold?.order ?? null, released);
+  return holdSidebarLanes(fresh, currentHold?.order ?? null, released);
 }
 
 function focusedByKeyboard(target: Element): boolean {

@@ -35,11 +35,12 @@ intents, and selection.
 - The Inbox composer sends to the Inbox it shows. The all-Projects Library view
   captures without a Project. Agent and CLI ingress use their Project when present.
   Desktop and [Mobile](mobile-companion-behavior.md) choose destinations explicitly.
-- The sidebar's Inbox entry follows the sidebar's Project scope. It counts
-  actionable intake, Turns and Problems across all Projects in Library scope,
-  or in the selected Project. It shows the waiting glyph when that scope has
-  a question or approval Turn for the reader outside Snoozed. Each Project
-  row shows its own count, muted at zero.
+- The sidebar's Inbox entry opens the narrowest Inbox that holds Home's scope:
+  the Project's own Inbox when the scope shows that one Project alone, and the
+  Library Inbox otherwise. It counts actionable intake, Turns and Problems in
+  that Inbox, and shows the waiting glyph when that Inbox has a question or
+  approval Turn for the reader outside Snoozed. Each Project row shows its own
+  count, muted at zero.
 - The Library Inbox names the Project of every row that has one, since rows
   from every Project share its stream: the Project's marker and name on the
   line above a message or Turn, ahead of who sent it, and beside a Problem's

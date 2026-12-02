@@ -44,6 +44,8 @@ export type NativeContextMenuIconKey =
   | "noWordWrap"
   | "annotate"
   | "inspect"
+  | "show"
+  | "hide"
   | "back"
   | "forward"
   | "cut"

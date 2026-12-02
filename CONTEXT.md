@@ -262,9 +262,17 @@ _Avoid_: done chat, finished, closed, resolved.
 ### Attention view
 
 Attention view is the sidebar arrangement that lists a Member's open chats in lanes
-by whose move each one is, across every Project: Pinned, the Active lane, Working
-and Snoozed. Turned off, the sidebar keeps chats under their Projects.
+by whose move each one is, across the places in [Home scope](#home-scope): Pinned, the
+Active lane, Working and Snoozed. Turned off, the sidebar keeps chats under their Projects.
 _Avoid_: arrange by attention, by attention.
+
+### Home scope
+
+Home scope is the set of places a window's Home shows: every Project, or the Projects and
+the chats without a Project its person chose. Both sidebar arrangements, the Settled shelf
+and page, the Inbox entry and New chat follow it. It belongs to the window; navigating never
+changes it.
+_Avoid_: project filter, focus mode, chats from.
 
 ### Active lane
 

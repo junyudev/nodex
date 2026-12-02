@@ -337,10 +337,45 @@ export function SidebarProjectNewChatButton({
   onClick: () => void;
 }) {
   return (
-    <div className="relative mr-0.5 h-6 w-6 shrink-0" data-testid="project-new-chat-action-shell">
+    <SidebarProjectRowActionButton
+      label={label}
+      disabledLabel={disabledLabel}
+      disabled={disabled}
+      className={className}
+      testId="project-new-chat-action-shell"
+      onClick={onClick}
+    >
+      <NewChatIcon />
+    </SidebarProjectRowActionButton>
+  );
+}
+
+/** One of a Project row's hover actions: a quiet icon button named by its tooltip. */
+export function SidebarProjectRowActionButton({
+  label,
+  disabledLabel,
+  disabled,
+  className,
+  testId,
+  shortcutLabel,
+  onClick,
+  children,
+}: {
+  label: string;
+  disabledLabel?: string;
+  disabled?: boolean;
+  className?: string;
+  testId?: string;
+  shortcutLabel?: string;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <div className="relative mr-0.5 h-6 w-6 shrink-0" data-testid={testId}>
       <NodexTooltip
         delayOpen
         tooltipContent={disabled ? (disabledLabel ?? label) : label}
+        shortcutLabel={disabled ? undefined : shortcutLabel}
         side="right"
       >
         <span
@@ -362,7 +397,7 @@ export function SidebarProjectNewChatButton({
               onClick();
             }}
           >
-            <NewChatIcon />
+            {children}
           </button>
         </span>
       </NodexTooltip>

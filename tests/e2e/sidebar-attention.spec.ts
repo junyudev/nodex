@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { withElectronScenario } from "../../scripts/scenarios/harness/electron-e2e-harness";
+import { selectNativeContextMenuItem } from "./support/native-context-menu";
 import {
   requireSidebarAttentionFacts,
   SIDEBAR_ATTENTION_CHATS as chats,
@@ -140,21 +141,32 @@ test("lists chats in Attention view and applies sidebar actions to their live la
         await expect.soft(settleRead).toHaveAttribute("aria-label", "Settle 4 read chats");
       });
 
-      await test.step("scope both chats and Inbox to Core", async () => {
+      await test.step("hide and show Projects from the Projects list", async () => {
         await expect(attentionView).toHaveAttribute("aria-pressed", "true");
-        // The view options lead the chat lanes without pointing at them.
-        await section(page, "Pinned").getByRole("button", { name: "View options" }).click();
-        await page.getByRole("menuitem", { name: /^Chats from/ }).hover();
-        await page.locator(`[data-app-action-sidebar-scope-option="${coreProjectId}"]`).click();
-        const clearScope = page.getByRole("button", { name: "Showing Core. Show all projects" });
-        await expect(clearScope).toBeVisible();
+        // A Project in view starts a chat on hover; hiding it from Home lives in its menu, and
+        // Web's review leaves the lanes with it.
+        const projects = section(page, "Projects");
+        const webRow = projects.locator('[data-app-action-sidebar-project-label="Web"]');
+        await webRow.hover();
+        await expect(webRow.getByRole("button", { name: "Start new chat in Web" })).toBeVisible();
+        await expect(webRow.getByRole("button", { name: "Hide Web from Home" })).toHaveCount(0);
+        await selectNativeContextMenuItem(application, "homeScope.hide", () =>
+          webRow.click({ button: "right" }),
+        );
+        await expect(review).toHaveCount(0);
+        const hidden = projects.locator("[data-app-action-sidebar-hidden-places]");
+        const fold = hidden.locator("[data-app-action-sidebar-hidden-places-toggle]");
+        await expect(fold).toHaveText(/^1 hidden · Web/);
+        const showAll = hidden.getByRole("button", { name: "Show all projects" });
+        // The list the shortcut opens shows one place alone.
+        await page.keyboard.press("ControlOrMeta+Alt+k");
+        await page.locator(`[data-home-scope-option="${coreProjectId}"]`).click();
         await expect(inbox.getByLabel("2 in Inbox")).toBeVisible();
         await expect(waitingGlyph).toBeVisible();
-        // The lanes no longer list Nodex's chats, so its row summarizes them.
-        await expect(projectStatus(page, "Nodex")).toHaveAttribute(
-          "data-app-action-sidebar-project-status",
-          "attention",
-        );
+        // Nodex waits on the reader while hidden, and the folded row says so.
+        await expect(
+          hidden.locator("[data-app-action-sidebar-hidden-places-status]"),
+        ).toHaveAttribute("data-app-action-sidebar-hidden-places-status", "attention");
         await expectChats(
           sidebar,
           [
@@ -166,7 +178,16 @@ test("lists chats in Attention view and applies sidebar actions to their live la
           ],
           expect.soft,
         );
-        await clearScope.click();
+        // Unfolded, a hidden Project shows in Home again.
+        await fold.click();
+        const nodexRow = projects.locator('[data-app-action-sidebar-project-label="Nodex"]');
+        await nodexRow.hover();
+        await nodexRow.getByRole("button", { name: "Show Nodex in Home" }).click();
+        await expect(thread(active, chats.quietNodex)).toBeVisible();
+        await expect(review).toHaveCount(0);
+        await fold.hover();
+        await showAll.click();
+        await expect(hidden).toHaveCount(0);
         await expect(inbox.getByLabel("3 in Inbox")).toBeVisible();
         await expect(review).toBeVisible();
       });

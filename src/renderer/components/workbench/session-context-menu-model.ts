@@ -71,6 +71,8 @@ export interface SessionContextMenuInput {
   forkDestinations?: readonly SessionForkDestination[];
   /** Snooze presets and descriptions are relative to when the menu opens. */
   now?: Date;
+  /** Showing the chat's place alone in Home. */
+  scopeItems?: readonly NativeContextMenuItem[];
 }
 
 export function sessionMoveToProjectActionId(projectId: string): SessionContextMenuActionId {
@@ -303,6 +305,7 @@ export function buildSessionContextMenuItems(
             ),
           },
         ]),
+    ...(input.scopeItems ?? []),
   ];
 
   const windowItems: NativeContextMenuItem[] = [

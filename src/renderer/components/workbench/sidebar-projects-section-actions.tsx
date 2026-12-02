@@ -8,6 +8,7 @@ import {
   ProjectRemovedIcon,
   ProjectReopenPreviousIcon,
   ClockIcon,
+  VisibilityIcon,
 } from "@/components/shared/icons";
 import {
   NodexDropdownFlyoutSubmenuItem,
@@ -40,7 +41,12 @@ export function SidebarProjectsSectionActions({
   onProjectGroupCollapseAction,
   onCreateProject,
   openCreateDialogTick,
+  onChooseProjects,
+  chooseProjectsShortcutLabel,
 }: {
+  /** Opens the list of every place Home can show. */
+  onChooseProjects?: () => void;
+  chooseProjectsShortcutLabel?: string;
   chatOrder: SidebarChatOrder;
   onChatOrderChange: (chatOrder: SidebarChatOrder) => void;
   organize: SidebarOrganize;
@@ -88,6 +94,8 @@ export function SidebarProjectsSectionActions({
         autoSettleDays={autoSettleDays}
         onAutoSettleDaysChange={onAutoSettleDaysChange}
         onOpenRemovedProjects={() => setRemovedProjectsOpen(true)}
+        onChooseProjects={onChooseProjects}
+        chooseProjectsShortcutLabel={chooseProjectsShortcutLabel}
       />
       <SidebarProjectAddButton
         onCreateProject={onCreateProject}
@@ -127,6 +135,8 @@ function SidebarProjectOptionsMenu({
   autoSettleDays,
   onAutoSettleDaysChange,
   onOpenRemovedProjects,
+  onChooseProjects,
+  chooseProjectsShortcutLabel,
 }: {
   chatOrder: SidebarChatOrder;
   onChatOrderChange: (chatOrder: SidebarChatOrder) => void;
@@ -134,6 +144,8 @@ function SidebarProjectOptionsMenu({
   autoSettleDays: SidebarAutoSettleDays;
   onAutoSettleDaysChange: (days: SidebarAutoSettleDays) => void;
   onOpenRemovedProjects: () => void;
+  onChooseProjects?: () => void;
+  chooseProjectsShortcutLabel?: string;
 }) {
   const intl = useIntl();
   const [open, setOpen] = useState(false);
@@ -156,6 +168,23 @@ function SidebarProjectOptionsMenu({
         </CodexSidebarActionButton>
       }
     >
+      {onChooseProjects ? (
+        <NodexDropdownItem
+          leftSlot={<VisibilityIcon className={PROJECT_SIDEBAR_MENU_ICON_CLASS} />}
+          keyboardShortcut={chooseProjectsShortcutLabel}
+          data-app-action-sidebar-choose-projects=""
+          onSelect={() => {
+            setOpen(false);
+            // The list opens once the menu has closed and handed focus back.
+            requestAnimationFrame(onChooseProjects);
+          }}
+        >
+          <FormattedMessage
+            id="workbench.sidebarProjectsSectionActions.chooseProjects"
+            defaultMessage="Choose projects"
+          />
+        </NodexDropdownItem>
+      ) : null}
       <NodexDropdownItem
         leftSlot={<ProjectRemovedIcon className={PROJECT_SIDEBAR_MENU_ICON_CLASS} />}
         onSelect={() => {

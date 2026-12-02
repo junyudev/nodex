@@ -103,7 +103,9 @@ export type CommandPaletteShellCommandId =
   | "openProcessManager"
   | "runSetupAgain"
   | "settings"
-  | "showKeyboardShortcuts";
+  | "showKeyboardShortcuts"
+  | "chooseHomeScope"
+  | "toggleHomeScope";
 
 export type CommandPaletteShellCommandHandlers = Record<CommandPaletteShellCommandId, () => void>;
 
@@ -133,6 +135,10 @@ export interface CommandPaletteShellCommandContext {
   commandKeymapState?: CommandKeymapState | null;
   /** Whether the Files editor shows the active line's author and commit. */
   gitBlameEnabled?: boolean;
+  /** Whether Home shows chosen places rather than every Project. */
+  homeScopeChosen?: boolean;
+  /** Whether this window chose places before, so Home can return to them. */
+  canReturnToChosenHomeScope?: boolean;
 }
 
 function fallbackCommandKeymapState(isMac: boolean): CommandKeymapState {
@@ -177,7 +183,9 @@ export function isCommandPaletteShellCommandId(id: string): id is CommandPalette
     id === "openProcessManager" ||
     id === "runSetupAgain" ||
     id === "settings" ||
-    id === "showKeyboardShortcuts"
+    id === "showKeyboardShortcuts" ||
+    id === "chooseHomeScope" ||
+    id === "toggleHomeScope"
   );
 }
 
@@ -651,6 +659,46 @@ export function buildCommandPaletteCommands(
       {
         shortcut: shortcutLabel("findInThread", "CmdOrCtrl+F"),
         disabled: !context.hasActiveSession,
+      },
+    ),
+    command(
+      "chooseHomeScope",
+      "Navigation",
+      { id: "lib.commandPaletteCommands.chooseProjects.title", defaultMessage: "Choose projects" },
+      {
+        id: "lib.commandPaletteCommands.chooseProjects.description",
+        defaultMessage: "Choose which projects Home shows",
+      },
+      ["projects", "scope", "filter", "focus", "home", "sidebar", "show"],
+      945,
+      { shortcut: shortcutLabel("chooseHomeScope", "CmdOrCtrl+Alt+K") },
+    ),
+    command(
+      "toggleHomeScope",
+      "Navigation",
+      context.homeScopeChosen
+        ? {
+            id: "lib.commandPaletteCommands.showAllProjects.title",
+            defaultMessage: "Show all projects",
+          }
+        : {
+            id: "lib.commandPaletteCommands.showChosenProjects.title",
+            defaultMessage: "Show chosen projects",
+          },
+      context.homeScopeChosen
+        ? {
+            id: "lib.commandPaletteCommands.showAllProjects.description",
+            defaultMessage: "Show every project's chats in Home",
+          }
+        : {
+            id: "lib.commandPaletteCommands.showChosenProjects.description",
+            defaultMessage: "Return Home to the projects you chose last",
+          },
+      ["projects", "scope", "all", "focus", "home", "sidebar", "show"],
+      944,
+      {
+        shortcut: shortcutLabel("toggleHomeScope", "CmdOrCtrl+Alt+0"),
+        disabled: !context.homeScopeChosen && !context.canReturnToChosenHomeScope,
       },
     ),
     command(

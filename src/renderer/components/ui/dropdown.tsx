@@ -240,7 +240,8 @@ const dropdownContentSurfaceClassName = cn(
   "[transform-origin:var(--nodex-menu-transform-origin)] [will-change:opacity,transform]",
 );
 
-const dropdownItemInteractiveClassName =
+/** Hover and keyboard highlight of an interactive menu row. */
+export const dropdownItemInteractiveClassName =
   "hover:bg-token-list-hover-background focus:bg-token-list-hover-background cursor-interaction";
 const dropdownSectionLabelClassName =
   "px-[var(--padding-row-x)] py-1 text-sm text-token-description-foreground";
@@ -900,7 +901,8 @@ const optionPickerSearchValue = (option: NodexOptionPickerOption): string =>
       .join(" "),
   );
 
-const optionPickerSearchMatcher = (query: string): ((text: string) => boolean) => {
+/** The search rule every option picker filters by: each typed word appears in the text. */
+export const optionPickerSearchMatcher = (query: string): ((text: string) => boolean) => {
   const terms = normalizeOptionPickerSearchText(query).split(/\s+/u).filter(Boolean);
   return (text) => {
     const searchValue = normalizeOptionPickerSearchText(text);

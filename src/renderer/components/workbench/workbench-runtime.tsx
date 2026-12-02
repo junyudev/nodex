@@ -67,8 +67,17 @@ import {
   resolveWorkbenchWorkspaceInsets,
 } from "@/lib/workbench-shell-geometry";
 import { getWorkbenchPrimaryDestination } from "../../../shared/workbench-layout";
+import {
+  ALL_HOME_SCOPE,
+  chosenHomeScope,
+  homeScopeIncludes,
+  homeScopeMembers,
+  resolveHomeScope,
+  type HomeScope,
+} from "../../../shared/home-scope";
+import { resolveHomeNewChatProjectId } from "@/lib/home-scope-view";
 import { INSIGHTS_ROOT_PATH } from "@/features/insights/insights-routes";
-import { buildSettledChatsPath } from "@/features/settled-chats/settled-chats-routes";
+import { SETTLED_CHATS_ROOT_PATH } from "@/features/settled-chats/settled-chats-routes";
 import { WorkbenchEmptyRoute, WorkbenchRouteHost } from "./workbench-route-host";
 import { inboxScopeProjectId, LIBRARY_INBOX, type InboxScope } from "../../../shared/inbox";
 import { readWorkbenchAgentContext } from "@/lib/workbench-agent-context";
@@ -303,6 +312,8 @@ import {
   resolveAutoSettleIdleBefore,
   type SidebarAutoSettleDays,
   type SidebarChatPreviewLines,
+  type SidebarProjectsPerRow,
+  DEFAULT_SIDEBAR_PROJECTS_PER_ROW,
   type SidebarOptionalShelf,
   type SidebarOrganize,
 } from "@/lib/sidebar-chat-lifecycle";
@@ -613,9 +624,10 @@ export interface WorkbenchRuntimeProps {
     listExtraPages?: SidebarListExtraPagesState;
     chatOrder?: SidebarChatOrder;
     organize?: SidebarOrganize;
-    scopeProjectId?: string | null;
+    recentHomeScopes?: readonly HomeScope[];
     hiddenShelves?: readonly SidebarOptionalShelf[];
     previewLines?: SidebarChatPreviewLines;
+    projectsPerRow?: SidebarProjectsPerRow;
     autoSettleDays?: SidebarAutoSettleDays;
   };
   pageStageCloseRef: React.RefObject<(() => Promise<void>) | null>;
@@ -656,9 +668,10 @@ export interface WorkbenchRuntimeProps {
   setSidebarListExtraPages?: (listId: SidebarListId, extraPages: number) => void;
   setSidebarChatOrder?: (chatOrder: SidebarChatOrder) => void;
   setSidebarOrganize?: (organize: SidebarOrganize) => void;
-  setSidebarScopeProjectId?: (projectId: string | null) => void;
+  rememberHomeScope?: (scope: HomeScope) => void;
   setSidebarHiddenShelves?: (shelves: readonly SidebarOptionalShelf[]) => void;
   setSidebarPreviewLines?: (lines: SidebarChatPreviewLines) => void;
+  setSidebarProjectsPerRow?: (projectsPerRow: SidebarProjectsPerRow) => void;
   setSidebarAutoSettleDays?: (days: SidebarAutoSettleDays) => void;
   recentPageSessions?: readonly RecentPageSession[];
   projectPickerOpenTick?: number;
@@ -671,10 +684,12 @@ export interface WorkbenchRuntimeProps {
 const EMPTY_RECENT_PAGE_SESSIONS: readonly RecentPageSession[] = [];
 const ignoreSidebarChatOrderChange = (_chatOrder: SidebarChatOrder) => {};
 const ignoreSidebarOrganizeChange = (_organize: SidebarOrganize) => {};
-const ignoreSidebarScopeChange = (_projectId: string | null) => {};
 const ignoreSidebarHiddenShelvesChange = (_shelves: readonly SidebarOptionalShelf[]) => {};
+const ignoreRememberHomeScope = (_scope: HomeScope) => {};
+const NO_RECENT_HOME_SCOPES: readonly HomeScope[] = [];
 const NO_HIDDEN_SHELVES: readonly SidebarOptionalShelf[] = [];
 const ignoreSidebarPreviewLinesChange = (_lines: SidebarChatPreviewLines) => {};
+const ignoreSidebarProjectsPerRowChange = (_projectsPerRow: SidebarProjectsPerRow) => {};
 const ignoreSidebarAutoSettleDaysChange = (_days: SidebarAutoSettleDays) => {};
 /** How often an open window settles long-idle chats. */
 const IDLE_CHAT_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
@@ -719,9 +734,10 @@ export function WorkbenchRuntime({
   setSidebarListExtraPages,
   setSidebarChatOrder,
   setSidebarOrganize,
-  setSidebarScopeProjectId,
+  rememberHomeScope,
   setSidebarHiddenShelves,
   setSidebarPreviewLines,
+  setSidebarProjectsPerRow,
   setSidebarAutoSettleDays,
   onNavigationStateChange,
   onRegisterCommandPort,
@@ -1000,19 +1016,38 @@ export function WorkbenchRuntime({
   // Attention view's tip waits while chats sit under their Projects. A window without the
   // person's own sidebar arrangement neither says nor settles it.
   const attentionViewTip = useAttentionViewTip(sidebar?.organize ?? null);
-  // Lanes show one Project only while that Project is still listed.
-  const sidebarScopeProjectId =
-    sidebarOrganize === "attention" &&
-    sidebar?.scopeProjectId &&
-    projects.some((project) => project.id === sidebar.scopeProjectId)
-      ? sidebar.scopeProjectId
-      : null;
+  // A Project that leaves the list leaves Home's view; the window keeps its choice for when it
+  // returns. While more Projects are still to read, a chosen one may simply not be read yet.
+  const listedProjectIds = useMemo(
+    () =>
+      new Set(
+        projects.filter((project) => project.lifecycle === "active").map((project) => project.id),
+      ),
+    [projects],
+  );
+  const homeScope = useMemo(
+    () =>
+      hasMoreProjects
+        ? workbenchWindow.homeScope
+        : resolveHomeScope(workbenchWindow.homeScope, listedProjectIds),
+    [hasMoreProjects, listedProjectIds, workbenchWindow.homeScope],
+  );
+  // New chat starts where the person is when Home shows it, otherwise in the scope's first place.
+  const newChatProjectId = resolveHomeNewChatProjectId(homeScope, activeProjectId);
+  // A Project the person creates joins the places Home shows, so it never starts out hidden.
+  const createProjectInHome = async (input: ProjectCreateInput) => {
+    const project = await onCreateProject(input);
+    const scope = workbenchWindow.owner.read().windowState.homeScope;
+    if (project && scope.kind === "chosen")
+      workbenchWindow.setHomeScope(chosenHomeScope([...homeScopeMembers(scope), project.id]));
+    return project;
+  };
   const sidebarAutoSettleDays =
     sidebar?.autoSettleDays === undefined
       ? DEFAULT_SIDEBAR_AUTO_SETTLE_DAYS
       : sidebar.autoSettleDays;
   const sidebarOpenLane = useWorkbenchLibrarySessionLane({
-    projectId: sidebarScopeProjectId,
+    scope: homeScope,
     order: "attention",
     lifecycle: "open",
     // The tip reads the lanes too, to know when Attention view would help.
@@ -1020,7 +1055,7 @@ export function WorkbenchRuntime({
     resolveScene: sessionCatalog.resolveScene,
   });
   const sidebarSettledLane = useWorkbenchLibrarySessionLane({
-    projectId: sidebarScopeProjectId,
+    scope: homeScope,
     order: "settlement",
     lifecycle: "settled",
     enabled: sidebar?.collapsibleSections?.settled === false,
@@ -2434,16 +2469,13 @@ export function WorkbenchRuntime({
     setInsightsPath(INSIGHTS_ROOT_PATH);
   }, [closePendingWorktreeRoute, setInsightsPath, setSettingsPath]);
 
-  const openSettledChats = useCallback(
-    (projectId: string | null) => {
-      closePendingWorktreeRoute();
-      setSettingsPath(null);
-      setReopenStableWorktreeAfterSettingsId(null);
-      setReopenPendingWorktreeAfterSettingsClientThreadId(null);
-      setSettledPath(buildSettledChatsPath(projectId));
-    },
-    [closePendingWorktreeRoute, setSettledPath, setSettingsPath],
-  );
+  const openSettledChats = useCallback(() => {
+    closePendingWorktreeRoute();
+    setSettingsPath(null);
+    setReopenStableWorktreeAfterSettingsId(null);
+    setReopenPendingWorktreeAfterSettingsClientThreadId(null);
+    setSettledPath(SETTLED_CHATS_ROOT_PATH);
+  }, [closePendingWorktreeRoute, setSettledPath, setSettingsPath]);
 
   const presentExistingDatabaseView = useCallback(
     async (projectId: string, databaseViewId: string): Promise<boolean> => {
@@ -2715,6 +2747,8 @@ export function WorkbenchRuntime({
   useRegisterFileLocationNavigator(presentLibraryTarget);
 
   const sidebarController = useWorkbenchSidebarController({
+    homeScope,
+    onHomeScopeChange: workbenchWindow.setHomeScope,
     browserViewScopeId: windowSessionId,
     projects,
     knownSessions,
@@ -2773,6 +2807,27 @@ export function WorkbenchRuntime({
     toggleSidebarThreadPinned,
   } = sidebarController;
   const changeSidebarOrganize = setSidebarOrganize ?? ignoreSidebarOrganizeChange;
+  const [homeScopePickerOpen, setHomeScopePickerOpen] = useState(false);
+  // The scope list lives in Home's sidebar, so asking for it brings that sidebar into view.
+  const chooseHomeScope = () => {
+    const destination = getWorkbenchPrimaryDestination(workbenchWindow.location);
+    if (destination !== "home" && destination !== "insights") workbenchWindow.selectHome();
+    if (sidebarLogicalCollapsed) setSidebarCollapsedWithCodexState(false);
+    setHomeScopePickerOpen(true);
+  };
+  const toggleHomeScope = () => {
+    if (homeScope.kind === "chosen") workbenchWindow.setHomeScope(ALL_HOME_SCOPE);
+    else if (workbenchWindow.lastChosenHomeScope)
+      workbenchWindow.setHomeScope(workbenchWindow.lastChosenHomeScope);
+  };
+  // The chat on screen keeps a row while the scope leaves its place out.
+  const visitingSession =
+    activeSession &&
+    !activeSession.archived &&
+    activeSession.settledAt == null &&
+    !homeScopeIncludes(homeScope, activeSession.projectId)
+      ? activeSession
+      : null;
   // React Compiler keeps these stable; a manual memo here would name a dependency it cannot hold.
   const chatLifecycleCommands = {
     toggleSessionSettled,
@@ -2780,16 +2835,35 @@ export function WorkbenchRuntime({
     openNextChatNeedingReader,
     toggleAttentionView: () =>
       changeSidebarOrganize(sidebarOrganize === "attention" ? "project" : "attention"),
+    chooseHomeScope,
+    toggleHomeScope,
   };
   const sidebarChatLifecycle: SidebarChatLifecycle = {
     organize: sidebarOrganize,
     onOrganizeChange: changeSidebarOrganize,
-    scopeProjectId: sidebarScopeProjectId,
-    onScopeChange: setSidebarScopeProjectId ?? ignoreSidebarScopeChange,
+    homeScope,
+    onHomeScopeChange: workbenchWindow.setHomeScope,
+    recentHomeScopes: sidebar?.recentHomeScopes ?? NO_RECENT_HOME_SCOPES,
+    onRememberHomeScope: rememberHomeScope ?? ignoreRememberHomeScope,
+    homeScopePickerOpen,
+    onHomeScopePickerOpenChange: setHomeScopePickerOpen,
+    homeScopeShortcutLabel: formatCommandShortcutLabel(
+      commandKeymapState ?? createCommandKeymapState({}, isMacPlatform ? "macOS" : "windows"),
+      "chooseHomeScope",
+      "CmdOrCtrl+Alt+K",
+    ),
+    homeScopeAllShortcutLabel: formatCommandShortcutLabel(
+      commandKeymapState ?? createCommandKeymapState({}, isMacPlatform ? "macOS" : "windows"),
+      "toggleHomeScope",
+      "CmdOrCtrl+Alt+0",
+    ),
+    visitingSession,
     hiddenShelves: sidebar?.hiddenShelves ?? NO_HIDDEN_SHELVES,
     onHiddenShelvesChange: setSidebarHiddenShelves ?? ignoreSidebarHiddenShelvesChange,
     previewLines: sidebar?.previewLines ?? DEFAULT_SIDEBAR_CHAT_PREVIEW_LINES,
     onPreviewLinesChange: setSidebarPreviewLines ?? ignoreSidebarPreviewLinesChange,
+    projectsPerRow: sidebar?.projectsPerRow ?? DEFAULT_SIDEBAR_PROJECTS_PER_ROW,
+    onProjectsPerRowChange: setSidebarProjectsPerRow ?? ignoreSidebarProjectsPerRowChange,
     autoSettleDays: sidebarAutoSettleDays,
     onAutoSettleDaysChange: setSidebarAutoSettleDays ?? ignoreSidebarAutoSettleDaysChange,
     openLane: sidebarOpenLane,
@@ -3363,7 +3437,7 @@ export function WorkbenchRuntime({
 
   const sessionCommands = useWorkbenchSessionCommands({
     activeProject,
-    activeProjectId,
+    newChatProjectId,
     activeSession,
     projects,
     sessionsByProject,
@@ -4603,7 +4677,7 @@ export function WorkbenchRuntime({
         toggleActiveWorkspaceFullView();
         return true;
       case "newThread":
-        void sessionCommands.startNewChatInProject(activeProjectId);
+        void sessionCommands.startNewChatInProject(newChatProjectId);
         return true;
       case "openCommandMenu":
         openCommandPalette({ mode: "root" });
@@ -4664,7 +4738,7 @@ export function WorkbenchRuntime({
     openCommandPalette,
     goToPages: workbenchWindow.selectLibrary,
     goToInsights: openInsights,
-    goToSettled: () => openSettledChats(sidebarScopeProjectId),
+    goToSettled: openSettledChats,
     goToSettings: openSettings,
     toggleSettings,
     openKeyboardShortcuts: openKeyboardShortcutHelp,
@@ -4806,7 +4880,7 @@ export function WorkbenchRuntime({
         >
           <SidebarCompactNewChatButton
             label={intl.formatMessage(commandTitleMessage({ id: "newThread", title: "New chat" }))}
-            onClick={() => void startNewChatInProject(activeProjectId)}
+            onClick={() => void startNewChatInProject(newChatProjectId)}
           />
         </HeaderAction>
       ) : null}
@@ -5194,9 +5268,9 @@ export function WorkbenchRuntime({
     settled: {
       path: settledPath,
       props: {
+        scope: homeScope,
         projects,
         resolveScene: sessionCatalog.resolveScene,
-        onPathChange: setSettledPath,
         onOpenSession: (session) => {
           closePendingWorktreeRoute();
           selectSession(session);
@@ -5308,9 +5382,14 @@ export function WorkbenchRuntime({
       projects={projects}
       activeProjectId={activeProject?.id ?? activeProjectId}
       customizeContext={customizeSearchContext}
+      newChatProjectId={newChatProjectId}
+      homeScopeChosen={homeScope.kind === "chosen"}
+      canReturnToChosenHomeScope={workbenchWindow.lastChosenHomeScope !== null}
+      chooseHomeScope={chooseHomeScope}
+      toggleHomeScope={toggleHomeScope}
       openProjectFolder={() =>
         openCommandPaletteFolder({
-          createProject: onCreateProject,
+          createProject: createProjectInHome,
           startChat: async (projectId) => {
             closePendingWorktreeRoute();
             setAutomationsPath(null);
@@ -6887,7 +6966,7 @@ export function WorkbenchRuntime({
     inboxActive: workbenchWindow.location.kind === "inbox",
     inboxCounts,
     projectPickerOpenTick,
-    onCreateProject: async (input) => await onCreateProject(input),
+    onCreateProject: async (input) => await createProjectInHome(input),
     onUpdateProject: onUpdateProject ?? (async () => null),
     onArchiveProject: onArchiveProject ?? (async () => ({ kind: "not-found" })),
     onReorderProjects,
@@ -7312,7 +7391,7 @@ export function WorkbenchRuntime({
                   presentation={firstRun}
                   projects={projects}
                   insets={{ left: safeHeaderLeftWidth, right: safeHeaderRightWidth }}
-                  onCreateProject={onCreateProject}
+                  onCreateProject={createProjectInHome}
                   onStartNewChatWithPrompt={startNewChatWithPrompt}
                   onStartNewChat={startNewChatInProject}
                   onOpenSettings={openSettingsPath}

@@ -21,7 +21,7 @@ const SettledChatsRoute = lazy(async () => ({
 
 type SettingsProps = Omit<ComponentProps<typeof SettingsRouteShell>, "path">;
 type AutomationsProps = Omit<ComponentProps<typeof AutomationsRoute>, "path">;
-type SettledChatsProps = Omit<ComponentProps<typeof SettledChatsRoute>, "path">;
+type SettledChatsProps = ComponentProps<typeof SettledChatsRoute>;
 type PendingWorktreeProps = Omit<ComponentProps<typeof PendingWorktreeRoute>, "clientThreadId">;
 
 interface WorkbenchRouteSurfacesInput {
@@ -102,7 +102,7 @@ export function useWorkbenchRouteSurfaces({
   // Settled reads the Space's own chats, so a team window shows them too.
   const settledRouteShell = settled.path ? (
     <ApplicationSurface>
-      <SettledChatsRoute path={settled.path} {...settled.props} />
+      <SettledChatsRoute {...settled.props} />
     </ApplicationSurface>
   ) : null;
 

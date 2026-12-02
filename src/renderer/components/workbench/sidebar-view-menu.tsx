@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CloseIcon, FilterIcon, SidebarViewOptionsIcon } from "@/components/shared/icons";
+import { FilterIcon, SidebarViewOptionsIcon } from "@/components/shared/icons";
 import { NodexCoachmark } from "@/components/ui/coachmark";
 import {
   NodexDropdownItem,
@@ -16,24 +16,18 @@ import type { AttentionViewTip } from "@/features/tips/attention-view-tip";
 import { defineMessages, useIntl, type MessageDescriptor } from "@/lib/i18n";
 import {
   normalizeSidebarChatPreviewLines,
+  normalizeSidebarProjectsPerRow,
   SIDEBAR_CHAT_PREVIEW_LINE_OPTIONS,
+  SIDEBAR_PROJECTS_PER_ROW_OPTIONS,
   SIDEBAR_OPTIONAL_SHELVES,
   type SidebarChatPreviewLines,
   type SidebarOptionalShelf,
+  type SidebarProjectsPerRow,
   type SidebarOrganize,
 } from "@/lib/sidebar-chat-lifecycle";
 import { cn } from "@/lib/utils";
 import { CodexSidebarActionButton } from "./codex-sidebar";
 import { SIDEBAR_HEADER_TOOL_BUTTON_CLASS } from "./sidebar-new-chat-controls";
-
-export interface SidebarScopeProject {
-  readonly id: string;
-  readonly name: string;
-  /** What waits in the Project's Inbox. */
-  readonly inboxCount: number;
-}
-
-const ALL_PROJECTS = "";
 
 /**
  * Turns Attention view on and off; off, chats sit under their Projects. The button stays lit while
@@ -117,52 +111,36 @@ const PREVIEW_LINE_LABELS: Readonly<Record<SidebarChatPreviewLines, MessageDescr
     0: { id: "workbench.sidebarViewMenu.previewOff", defaultMessage: "Off" },
   });
 
+const PROJECTS_PER_ROW_LABELS: Readonly<Record<SidebarProjectsPerRow, MessageDescriptor>> =
+  defineMessages({
+    1: { id: "workbench.sidebarViewMenu.projectsPerRowOne", defaultMessage: "One" },
+    2: { id: "workbench.sidebarViewMenu.projectsPerRowTwo", defaultMessage: "Two" },
+    3: { id: "workbench.sidebarViewMenu.projectsPerRowThree", defaultMessage: "Three" },
+  });
+
 const SUBMENU_CLASS = "min-w-[180px]";
 
-/** A scope's name with what waits in its Inbox; the radio's check keeps the row's end. */
-function ScopeLabel({ name, inboxCount }: { name: string; inboxCount: number }) {
-  return (
-    <span className="flex min-w-0 flex-1 items-center gap-3">
-      <span className="min-w-0 truncate-fade">{name}</span>
-      {inboxCount > 0 ? (
-        <span className="ms-auto text-xs text-token-description-foreground tabular-nums">
-          {inboxCount}
-        </span>
-      ) : null}
-    </span>
-  );
-}
-
 /**
- * Adjusts what Attention view shows: which lists beside `Active`, how much each row
- * says, and whose chats, every Project's or one Project's. It stays beside the arrangement's first
- * heading, in reach without pointing at it.
+ * Adjusts what Attention view shows: which lists beside `Active` and how much each row says. It
+ * stays beside the arrangement's first heading, in reach without pointing at it. Which places the
+ * lists cover belongs to the Projects list.
  */
 export function SidebarLaneViewMenu({
   hiddenShelves,
   onHiddenShelvesChange,
   previewLines,
   onPreviewLinesChange,
-  scopeProjectId,
-  projects,
-  libraryInboxCount,
-  onScopeChange,
+  projectsPerRow,
+  onProjectsPerRowChange,
 }: {
   hiddenShelves: readonly SidebarOptionalShelf[];
   onHiddenShelvesChange: (shelves: readonly SidebarOptionalShelf[]) => void;
   previewLines: SidebarChatPreviewLines;
   onPreviewLinesChange: (lines: SidebarChatPreviewLines) => void;
-  scopeProjectId: string | null;
-  projects: readonly SidebarScopeProject[];
-  libraryInboxCount: number;
-  onScopeChange: (projectId: string | null) => void;
+  projectsPerRow: SidebarProjectsPerRow;
+  onProjectsPerRowChange: (projectsPerRow: SidebarProjectsPerRow) => void;
 }) {
   const intl = useIntl();
-  const allProjects = intl.formatMessage({
-    id: "workbench.sidebarViewMenu.allProjects",
-    defaultMessage: "All projects",
-  });
-  const scopeName = projects.find((project) => project.id === scopeProjectId)?.name ?? allProjects;
   const toggleShelf = (shelf: SidebarOptionalShelf) =>
     onHiddenShelvesChange(
       hiddenShelves.includes(shelf)
@@ -207,33 +185,6 @@ export function SidebarLaneViewMenu({
       <NodexDropdownSeparator />
       <NodexDropdownSummarySubmenuItem
         label={intl.formatMessage({
-          id: "workbench.sidebarViewMenu.chatsFrom",
-          defaultMessage: "Chats from",
-        })}
-        value={scopeName}
-      >
-        <NodexDropdownRadioGroup
-          value={scopeProjectId ?? ALL_PROJECTS}
-          onValueChange={(value) =>
-            onScopeChange(value === ALL_PROJECTS ? null : (value as string))
-          }
-        >
-          <NodexDropdownRadioItem value={ALL_PROJECTS} data-app-action-sidebar-scope-option="">
-            <ScopeLabel name={allProjects} inboxCount={libraryInboxCount} />
-          </NodexDropdownRadioItem>
-          {projects.map((project) => (
-            <NodexDropdownRadioItem
-              key={project.id}
-              value={project.id}
-              data-app-action-sidebar-scope-option={project.id}
-            >
-              <ScopeLabel name={project.name} inboxCount={project.inboxCount} />
-            </NodexDropdownRadioItem>
-          ))}
-        </NodexDropdownRadioGroup>
-      </NodexDropdownSummarySubmenuItem>
-      <NodexDropdownSummarySubmenuItem
-        label={intl.formatMessage({
           id: "workbench.sidebarViewMenu.previews",
           defaultMessage: "Previews",
         })}
@@ -257,13 +208,35 @@ export function SidebarLaneViewMenu({
           ))}
         </NodexDropdownRadioGroup>
       </NodexDropdownSummarySubmenuItem>
-      {hiddenShelves.length > 0 || scopeProjectId ? (
+      <NodexDropdownSummarySubmenuItem
+        label={intl.formatMessage({
+          id: "workbench.sidebarViewMenu.projectsPerRow",
+          defaultMessage: "Projects per row",
+        })}
+        value={intl.formatMessage(PROJECTS_PER_ROW_LABELS[projectsPerRow])}
+        contentClassName={SUBMENU_CLASS}
+      >
+        <NodexDropdownRadioGroup
+          value={String(projectsPerRow)}
+          onValueChange={(value) =>
+            onProjectsPerRowChange(normalizeSidebarProjectsPerRow(Number(value)))
+          }
+        >
+          {SIDEBAR_PROJECTS_PER_ROW_OPTIONS.map((count) => (
+            <NodexDropdownRadioItem
+              key={count}
+              value={String(count)}
+              data-app-action-sidebar-projects-per-row={count}
+            >
+              {intl.formatMessage(PROJECTS_PER_ROW_LABELS[count])}
+            </NodexDropdownRadioItem>
+          ))}
+        </NodexDropdownRadioGroup>
+      </NodexDropdownSummarySubmenuItem>
+      {hiddenShelves.length > 0 ? (
         <NodexDropdownItem
           data-app-action-sidebar-view-reset=""
-          onSelect={() => {
-            onHiddenShelvesChange([]);
-            onScopeChange(null);
-          }}
+          onSelect={() => onHiddenShelvesChange([])}
         >
           {intl.formatMessage({
             id: "workbench.sidebarViewMenu.reset",
@@ -272,37 +245,5 @@ export function SidebarLaneViewMenu({
         </NodexDropdownItem>
       ) : null}
     </NodexDropdownMenu>
-  );
-}
-
-/**
- * Names the one Project the lanes show and returns to every Project. It sits in the title row so
- * showing or clearing it never moves the rows below.
- */
-export function SidebarScopeChip({
-  projectName,
-  onClear,
-}: {
-  projectName: string;
-  onClear: () => void;
-}) {
-  const intl = useIntl();
-  return (
-    <button
-      type="button"
-      className="inline-flex h-6 max-w-28 min-w-0 items-center gap-1 rounded-md bg-token-charts-blue/10 ps-2 pe-1 text-xs text-token-charts-blue hover:bg-token-charts-blue/15"
-      aria-label={intl.formatMessage(
-        {
-          id: "workbench.sidebarViewMenu.clearScope",
-          defaultMessage: "Showing {project}. Show all projects",
-        },
-        { project: projectName },
-      )}
-      data-app-action-sidebar-scope=""
-      onClick={onClear}
-    >
-      <span className="min-w-0 truncate-fade">{projectName}</span>
-      <CloseIcon className="size-3 shrink-0 opacity-70" />
-    </button>
   );
 }

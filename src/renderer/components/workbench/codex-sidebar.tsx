@@ -46,7 +46,9 @@ import {
   SessionPinFilledIcon,
   SessionPinIcon,
   ChevronDownIcon,
+  ChatIcon,
   UndoIcon,
+  VisibilityIcon,
   WorktreeStatusIcon,
 } from "@/components/shared/icons";
 import { SemanticSelectPropertyEditor } from "@/components/database/semantic-property-editors";
@@ -120,11 +122,15 @@ import { SnoozeMenu, SnoozeStrip, useOpenCustomSnooze } from "@/components/share
 import type { PageTurnPhrase } from "@/lib/page-turn-phrase";
 import { PAGE_TURN_TONE_CLASS_NAME } from "./page-turn-chip";
 import { SidebarStatusIndicator } from "./sidebar-status-indicator";
+import { PROJECTLESS_PLACE, SHOW_PLACE_IN_HOME, useHomeScopeControls } from "./sidebar-home-scope";
+import { homeScopeIncludes, showInHomeScope } from "../../../shared/home-scope";
+import { applyHomeScopeMenuAction, buildHomeScopeMenuItems } from "@/lib/home-scope-view";
 import { ChatWaitingIcon } from "@/components/shared/chat-waiting-icon";
 import {
   resolveSidebarGroupStatus,
   resolveSidebarRowGlyph,
   SIDEBAR_GROUP_STATUS_LABELS,
+  type SidebarGroupStatus,
 } from "@/lib/sidebar-status";
 import { describeChatSnoozeAbsolute } from "@/lib/chat-snooze";
 import { useSessionComposerDraftExcerpt } from "@/features/local-conversation/view/composer/composer-draft-state";
@@ -136,6 +142,7 @@ import {
 import {
   SIDEBAR_PROJECT_NEW_CHAT_BUTTON_CLASS,
   SidebarProjectNewChatButton,
+  SidebarProjectRowActionButton,
 } from "./sidebar-new-chat-controls";
 import {
   getSidebarGroupDndId,
@@ -458,6 +465,10 @@ interface CodexProjectActionsMenuProps {
   onOpenChange?: (open: boolean) => void;
   sectionCatalog?: SidebarSectionsCatalog;
   currentSectionId?: string | null;
+  /** Starts a chat here from the menu, for a row too small to offer it on hover. */
+  onStartNewChat?: () => void;
+  /** Keeps the menu for right-clicks without an overflow button on the row. */
+  hidden?: boolean;
 }
 
 export const CodexProjectActionsMenu = forwardRef<
@@ -480,6 +491,8 @@ export const CodexProjectActionsMenu = forwardRef<
     onOpenChange,
     sectionCatalog,
     currentSectionId = null,
+    onStartNewChat,
+    hidden = false,
   }: CodexProjectActionsMenuProps,
   ref,
 ) {
@@ -604,7 +617,19 @@ export const CodexProjectActionsMenu = forwardRef<
   });
 
   const executionHold = useExecutionHold({ kind: "project", project_id: project.id });
+  const homeScope = useHomeScopeControls();
   const handleMenuAction = async (actionId: string) => {
+    const nextScope = homeScope
+      ? applyHomeScopeMenuAction(homeScope.scope, project.id, actionId, homeScope.everyMember)
+      : null;
+    if (nextScope) {
+      homeScope?.change(nextScope);
+      return;
+    }
+    if (actionId === PROJECT_CONTEXT_MENU_ACTION_IDS.newChat) {
+      onStartNewChat?.();
+      return;
+    }
     if (actionId === PROJECT_CONTEXT_MENU_ACTION_IDS.togglePause) {
       await executionHold.setPaused(!executionHold.paused);
       return;
@@ -668,6 +693,16 @@ export const CodexProjectActionsMenu = forwardRef<
   };
 
   const items = buildProjectContextMenuItems({
+    newChatLabel: onStartNewChat
+      ? intl.formatMessage(
+          {
+            id: "workbench.codexSidebar.startChatInProject",
+            defaultMessage: "Start new chat in {project}",
+          },
+          { project: project.name },
+        )
+      : undefined,
+    scopeItems: homeScope ? buildHomeScopeMenuItems(homeScope.scope, project.id, "place") : [],
     paused: executionHold.paused,
     pinned: project.pinned,
     showPinAction: Boolean(onSetProjectPinned),
@@ -747,9 +782,12 @@ export const CodexProjectActionsMenu = forwardRef<
   return (
     <div
       className={
-        open
-          ? "opacity-100"
-          : "opacity-0 group-hover/folder-row:opacity-100 group-focus-within/folder-row:opacity-100"
+        // A tile keeps its menu for right-clicks; only a menu with no native form needs a button.
+        hidden && canShowNativeContextMenu()
+          ? "hidden"
+          : open
+            ? "opacity-100"
+            : "opacity-0 group-hover/folder-row:opacity-100 group-focus-within/folder-row:opacity-100"
       }
       {...CODEX_SIDEBAR_ROW_ACTIONS_BOUNDARY}
     >
@@ -1080,6 +1118,78 @@ export interface CodexProjectRowDndCapability {
   readonly sortableId?: string;
 }
 
+/**
+ * The chats without a Project while Home hides them: one quiet row in the hidden places, saying
+ * what they ask of the person. Choosing it shows them in Home again.
+ */
+export function SidebarProjectlessPlaceRow({
+  status,
+  onShow,
+}: {
+  status: SidebarGroupStatus | null;
+  onShow: () => void;
+}) {
+  const intl = useIntl();
+  const name = intl.formatMessage(PROJECTLESS_PLACE);
+  const showLabel = intl.formatMessage(SHOW_PLACE_IN_HOME, { place: name });
+  return (
+    // Among tiles it spans the row: it is not a Project, and its name is longer than one.
+    <CodexSidebarTreeRow
+      role="listitem"
+      className="col-span-full"
+      data-app-action-sidebar-projectless-place=""
+    >
+      <CodexSidebarRowLayout
+        leadingSlot={<ChatIcon className="icon-xs opacity-50" />}
+        actions={
+          <div className="grid items-center">
+            {status ? (
+              <span className="pointer-events-none col-start-1 row-start-1 justify-self-end pe-0.5 group-hover/folder-row:invisible group-focus-within/folder-row:invisible">
+                <SidebarStatusIndicator
+                  status={status}
+                  label={SIDEBAR_GROUP_STATUS_LABELS[status]}
+                />
+              </span>
+            ) : null}
+            <div className="col-start-1 row-start-1 flex gap-1">
+              <SidebarProjectRowActionButton label={showLabel} onClick={onShow}>
+                <VisibilityIcon />
+              </SidebarProjectRowActionButton>
+            </div>
+          </div>
+        }
+      >
+        <button
+          type="button"
+          className={CODEX_SIDEBAR_ROW_LABEL_CLASS}
+          aria-label={showLabel}
+          onClick={onShow}
+        >
+          <span className="min-w-0 flex-1 truncate-fade pr-1 text-token-description-foreground">
+            {name}
+          </span>
+        </button>
+      </CodexSidebarRowLayout>
+    </CodexSidebarTreeRow>
+  );
+}
+
+/**
+ * Whether Home shows a Project, and how a hidden one comes back. Hiding one belongs to its menu,
+ * since it changes what Home shows far less often than a chat starts there.
+ */
+function useProjectHomeVisibility(project: Project): {
+  readonly shown: boolean;
+  readonly show: () => void;
+} | null {
+  const controls = useHomeScopeControls();
+  if (!controls) return null;
+  return {
+    shown: homeScopeIncludes(controls.scope, project.id),
+    show: () => controls.change(showInHomeScope(controls.scope, project.id, controls.everyMember)),
+  };
+}
+
 export function CodexProjectRow({
   project,
   activity: coreActivity,
@@ -1109,6 +1219,7 @@ export function CodexProjectRow({
   inboxCount = 0,
   inboxWaiting = false,
   chatsListed = expanded,
+  tile = false,
   children,
 }: {
   project: Project;
@@ -1147,10 +1258,18 @@ export function CodexProjectRow({
   inboxWaiting?: boolean;
   /** The sidebar lists this Project's chats, so the row does not summarize them. Open by default. */
   chatsListed?: boolean;
+  /**
+   * One tile of several in a row: hover offers only its next step, a new chat there or, while
+   * hidden, showing it in Home again, and the rest of its actions live in its menu.
+   */
+  tile?: boolean;
   children?: ReactNode;
 }) {
   const intl = useIntl();
   const activity = mergeRuntimeProjectActivity(coreActivity, runtimeActivity);
+  const homeVisibility = useProjectHomeVisibility(project);
+  // A Project in view offers a new chat on hover; a hidden one offers to show it again instead.
+  const showInHome = homeVisibility?.shown === false ? homeVisibility.show : null;
   const sortableEnabled = dnd !== undefined;
   const primaryWorkspaceRoot = normalizePrimaryWorkspaceRoot(project);
   const queryClient = useQueryClient();
@@ -1369,11 +1488,11 @@ export function CodexProjectRow({
               <>
                 <ProjectMarker
                   appearance={project.appearance}
-                  className={
-                    disclosure
-                      ? "group-hover/folder-row:invisible group-has-[:focus-visible]/project-leading-slot:invisible"
-                      : undefined
-                  }
+                  className={cn(
+                    disclosure &&
+                      "group-hover/folder-row:invisible group-has-[:focus-visible]/project-leading-slot:invisible",
+                    showInHome && "opacity-50",
+                  )}
                   data-app-action-sidebar-project-marker=""
                   fallbackIcon={expanded ? <ProjectFolderOpenIcon /> : <ProjectFolderIcon />}
                 />
@@ -1444,8 +1563,19 @@ export function CodexProjectRow({
                   </span>
                 ) : null}
                 <div className="col-start-1 row-start-1 flex gap-1">
+                  {showInHome ? (
+                    <SidebarProjectRowActionButton
+                      label={intl.formatMessage(SHOW_PLACE_IN_HOME, { place: project.name })}
+                      testId="project-home-visibility-action"
+                      onClick={showInHome}
+                    >
+                      <VisibilityIcon />
+                    </SidebarProjectRowActionButton>
+                  ) : null}
                   <CodexProjectActionsMenu
                     ref={projectActionsMenuRef}
+                    hidden={tile}
+                    onStartNewChat={showInHome ? onStartNewChat : undefined}
                     project={project}
                     threadItems={threadItems}
                     onUpdateProject={onUpdateProject}
@@ -1465,7 +1595,7 @@ export function CodexProjectRow({
                       if (open) setProjectHoverCardOpen(false);
                     }}
                   />
-                  {onStartNewChat ? (
+                  {onStartNewChat && !showInHome ? (
                     <SidebarProjectNewChatButton
                       label={intl.formatMessage(
                         {
@@ -1499,7 +1629,10 @@ export function CodexProjectRow({
               }}
             >
               <span
-                className="min-w-0 flex-1 truncate-fade pr-1"
+                className={cn(
+                  "min-w-0 flex-1 truncate-fade pr-1",
+                  showInHome && "text-token-description-foreground",
+                )}
                 data-app-action-sidebar-project-label-text=""
               >
                 {project.name}

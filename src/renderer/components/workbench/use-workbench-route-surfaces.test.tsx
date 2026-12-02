@@ -1,4 +1,5 @@
 import * as rendererSpace from "@/lib/renderer-space";
+import { ALL_HOME_SCOPE } from "../../../shared/home-scope";
 import { act, render } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { useWorkbenchRouteSurfaces } from "./use-workbench-route-surfaces";
@@ -37,9 +38,9 @@ const input: Parameters<typeof useWorkbenchRouteSurfaces>[0] = {
   settled: {
     path: null,
     props: {
+      scope: ALL_HOME_SCOPE,
       projects: [],
       resolveScene: vi.fn(),
-      onPathChange: vi.fn(),
       onOpenSession: vi.fn(),
       onReopenSession: vi.fn(),
     },

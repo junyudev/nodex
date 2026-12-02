@@ -11,7 +11,13 @@ import {
   NodexDialogHeader,
   NodexDialogTitle,
 } from "@/components/ui/dialog";
-import { NodexDropdownItem, NodexDropdownMenu } from "@/components/ui/dropdown";
+import { NativeMenuIcon } from "@/components/shared/icons/native-menu-icon";
+import {
+  NodexDropdownItem,
+  NodexDropdownMenu,
+  NodexDropdownSeparator,
+} from "@/components/ui/dropdown";
+import { applyHomeScopeMenuAction, buildHomeScopeMenuItems } from "@/lib/home-scope-view";
 import { toastFailure } from "@/lib/failure-toast";
 import { useIntl } from "@/lib/i18n";
 import { readableIpcError } from "@/lib/ipc-error-message";
@@ -19,9 +25,13 @@ import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { previewSortChatsIntoProjects, sortChatsIntoProjects } from "@/lib/session-folders";
 import { toast } from "@/components/ui/toast";
 import { CodexSidebarActionButton } from "./codex-sidebar";
+import { useHomeScopeControls } from "./sidebar-home-scope";
 
 export function SidebarChatsSectionMenu() {
   const intl = useIntl();
+  const homeScope = useHomeScopeControls();
+  // Like a Project's menu, the Chats menu shows its place alone, or hides it from Home.
+  const scopeItems = homeScope ? buildHomeScopeMenuItems(homeScope.scope, null, "place") : [];
   const [menuOpen, setMenuOpen] = useState(false);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -105,6 +115,27 @@ export function SidebarChatsSectionMenu() {
         >
           {title}
         </NodexDropdownItem>
+        {scopeItems.length > 0 ? <NodexDropdownSeparator /> : null}
+        {scopeItems.map((item) =>
+          item.type === "separator" || item.type === "submenu" || !homeScope ? null : (
+            <NodexDropdownItem
+              key={item.id}
+              leftSlot={item.iconKey ? <NativeMenuIcon iconKey={item.iconKey} /> : undefined}
+              data-app-action-sidebar-chats-scope={item.id}
+              onSelect={() => {
+                const next = applyHomeScopeMenuAction(
+                  homeScope.scope,
+                  null,
+                  item.id,
+                  homeScope.everyMember,
+                );
+                if (next) homeScope.change(next);
+              }}
+            >
+              {item.label}
+            </NodexDropdownItem>
+          ),
+        )}
       </NodexDropdownMenu>
       <NodexDialog open={open} onOpenChange={(next) => !busy && setOpen(next)}>
         <NodexDialogContent size="compact">

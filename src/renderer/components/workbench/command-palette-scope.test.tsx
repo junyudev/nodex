@@ -92,6 +92,8 @@ const commandHandlers: CommandPaletteShellCommandHandlers = {
   openProcessManager: ignore,
   settings: ignore,
   showKeyboardShortcuts: ignore,
+  chooseHomeScope: ignore,
+  toggleHomeScope: ignore,
   runSetupAgain: () => undefined,
 };
 const commandContext: Omit<CommandPaletteShellCommandContext, "isMac"> = {

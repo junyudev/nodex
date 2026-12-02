@@ -196,7 +196,8 @@ type PanelOpeners = Pick<ReturnType<typeof useWorkbenchPanelOpeners>, "openWorks
 
 interface WorkbenchSessionCommandsInput {
   readonly activeProject: Project | null;
-  readonly activeProjectId: string | null;
+  /** Where New chat starts: where the person is when Home shows it, else the scope's first place. */
+  readonly newChatProjectId: string | null;
   readonly activeSession: ProjectSession | null;
   readonly projects: readonly Project[];
   readonly sessionsByProject: Record<string, ProjectSession[]>;
@@ -226,6 +227,10 @@ interface WorkbenchSessionCommandsInput {
     readonly stepChat: (direction: "next" | "previous") => Promise<void>;
     readonly openNextChatNeedingReader: () => Promise<void>;
     readonly toggleAttentionView: () => void;
+    /** Opens the list of places Home can show. */
+    readonly chooseHomeScope: () => void;
+    /** Shows every Project, or returns to the places the window showed last. */
+    readonly toggleHomeScope: () => void;
   };
   readonly refreshProjectSessions: (projectId: string | null) => Promise<unknown>;
   readonly resolveForkLocalEnvironmentConfigPath: (
@@ -387,7 +392,7 @@ async function openCreatedThreadSession({
  * route, and command-menu owner ports without copying their state.
  */
 export function useWorkbenchSessionCommands({
-  activeProjectId,
+  newChatProjectId,
   activeSession,
   projects,
   sessionsByProject,
@@ -915,7 +920,7 @@ export function useWorkbenchSessionCommands({
         matchesKeyboardActionCommand(event, keymap, commandId);
       if (matches("newThread") || matches("quickChat")) {
         event.preventDefault();
-        void startNewChatInProject(activeProjectId);
+        void startNewChatInProject(newChatProjectId);
         return;
       }
       if (matches("openProcessManager")) {
@@ -937,6 +942,16 @@ export function useWorkbenchSessionCommands({
       if (matches("toggleAttentionView")) {
         event.preventDefault();
         chatLifecycle.toggleAttentionView();
+        return;
+      }
+      if (matches("chooseHomeScope")) {
+        event.preventDefault();
+        chatLifecycle.chooseHomeScope();
+        return;
+      }
+      if (matches("toggleHomeScope")) {
+        event.preventDefault();
+        chatLifecycle.toggleHomeScope();
         return;
       }
       if (!activeSession) return;
@@ -970,7 +985,7 @@ export function useWorkbenchSessionCommands({
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [
-    activeProjectId,
+    newChatProjectId,
     activeSession,
     archiveSession,
     commandKeymapState,

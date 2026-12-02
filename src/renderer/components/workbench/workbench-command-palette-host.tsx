@@ -130,6 +130,12 @@ interface WorkbenchCommandPaletteHostProps {
   readonly openSettingsSection?: (section: SettingsSectionId, anchor?: string) => void;
   readonly openKeyboardShortcuts: () => void;
   readonly onOpenSessionInNewWindow?: (session: ProjectSession) => Promise<void>;
+  /** Where New chat starts: where the person is when Home shows it, else the scope's first place. */
+  readonly newChatProjectId: string | null;
+  readonly homeScopeChosen: boolean;
+  readonly canReturnToChosenHomeScope: boolean;
+  readonly chooseHomeScope: () => void;
+  readonly toggleHomeScope: () => void;
 }
 
 export function WorkbenchCommandPaletteHost({
@@ -165,6 +171,11 @@ export function WorkbenchCommandPaletteHost({
   openSettingsSection,
   openKeyboardShortcuts,
   onOpenSessionInNewWindow,
+  newChatProjectId,
+  homeScopeChosen,
+  canReturnToChosenHomeScope,
+  chooseHomeScope,
+  toggleHomeScope,
 }: WorkbenchCommandPaletteHostProps) {
   const workspaceSearchContext = useSelectedWorkspaceSearchContext();
   const fileRouter = useFileReferenceRouter();
@@ -246,6 +257,8 @@ export function WorkbenchCommandPaletteHost({
     canOpenSessionInNewWindow,
     commandKeymapState,
     gitBlameEnabled: activeLineBlame.enabled,
+    homeScopeChosen,
+    canReturnToChosenHomeScope,
   };
   const snoozeThread = (presetId: Parameters<typeof chatSnoozePresetTime>[0]) => {
     if (!activeSession) return;
@@ -266,11 +279,13 @@ export function WorkbenchCommandPaletteHost({
       void executeNavigation("forward");
     },
     newThread: () => {
-      void sessionCommands.startNewChatInProject(activeProjectId);
+      void sessionCommands.startNewChatInProject(newChatProjectId);
     },
     newThreadInProject: () => {
-      void sessionCommands.startNewChatInProject(activeProjectId);
+      void sessionCommands.startNewChatInProject(newChatProjectId);
     },
+    chooseHomeScope,
+    toggleHomeScope,
     captureToInbox: () => {
       executeWorkbenchCommand({
         commandId: CAPTURE_TO_INBOX_COMMAND_ID,

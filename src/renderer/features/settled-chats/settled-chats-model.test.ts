@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import { groupBySettledDay, settledDayBucket } from "./settled-chats-model";
-import { buildSettledChatsPath, parseSettledChatsPath } from "./settled-chats-routes";
 
 const at = (year: number, month: number, day: number, hour = 12) =>
   new Date(year, month - 1, day, hour).getTime();
@@ -55,13 +54,5 @@ describe("groupBySettledDay", () => {
     ];
     const groups = groupBySettledDay(chats, (chat) => chat.settledAt, now);
     expect(groups.map((group) => group.items.map((chat) => chat.id))).toEqual([["a", "b"], ["c"]]);
-  });
-});
-
-describe("settled chats path", () => {
-  it("round-trips a Project filter and reads the bare page as every Project", () => {
-    expect(parseSettledChatsPath(buildSettledChatsPath("p 1&x"))).toEqual({ projectId: "p 1&x" });
-    expect(parseSettledChatsPath(buildSettledChatsPath(null))).toEqual({ projectId: null });
-    expect(parseSettledChatsPath("/settled?project=")).toEqual({ projectId: null });
   });
 });

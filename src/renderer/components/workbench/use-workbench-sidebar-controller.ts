@@ -1,4 +1,6 @@
 import { presentSessionTitle } from "@/lib/session-title-presentation";
+import type { HomeScope } from "../../../shared/home-scope";
+import { applyHomeScopeMenuAction, buildHomeScopeMenuItems } from "@/lib/home-scope-view";
 import { getIntl, defineMessage } from "@/lib/i18n";
 import { isHostedChat } from "@/lib/hosted-chat";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
@@ -139,6 +141,9 @@ interface WorkbenchSidebarControllerInput {
   readonly sidebarCollections: WorkbenchSessionCollections;
   readonly window: WorkbenchSessionCatalogWindowPort &
     Pick<WorkbenchWindowOwner, "holdPlace" | "landOnScene">;
+  /** Home's scope, which a chat's menu can narrow to the chat's place. */
+  readonly homeScope: HomeScope;
+  readonly onHomeScopeChange: (scope: HomeScope) => void;
   readonly panelController: WorkbenchPanelController;
   readonly codexControl: ReturnType<typeof useCodexAppServerControl>;
   readonly sidebarState: SidebarState;
@@ -195,6 +200,8 @@ function reportChatPinError(pin: boolean): void {
  * attached to Sidebar project/session/thread affordances.
  */
 export function useWorkbenchSidebarController({
+  homeScope,
+  onHomeScopeChange,
   projects,
   knownSessions,
   activeSessionId,
@@ -1210,6 +1217,14 @@ export function useWorkbenchSidebarController({
     session: ProjectSessionDomain,
     actionId: string,
   ) => {
+    const nextHomeScope = applyHomeScopeMenuAction(homeScope, session.projectId, actionId, [
+      ...projects.filter((project) => project.lifecycle === "active").map((project) => project.id),
+      null,
+    ]);
+    if (nextHomeScope) {
+      onHomeScopeChange(nextHomeScope);
+      return;
+    }
     if (
       actionId === SESSION_CONTEXT_MENU_ACTION_IDS.fork ||
       actionId === SESSION_CONTEXT_MENU_ACTION_IDS.forkInNewWorktree
@@ -1449,6 +1464,7 @@ export function useWorkbenchSidebarController({
         : null;
     const items = buildSessionContextMenuItems({
       session,
+      scopeItems: buildHomeScopeMenuItems(homeScope, session.projectId, "chat"),
       projects,
       sections: customSections,
       directSectionId,

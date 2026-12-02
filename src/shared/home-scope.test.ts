@@ -4,6 +4,9 @@ import {
   ALL_HOME_SCOPE,
   chosenHomeScope,
   decodeHomeScope,
+  hideFromHomeScope,
+  homeScopeHiddenMembers,
+  showInHomeScope,
   homeScopeIncludes,
   homeScopeSingleProjectId,
   rememberRecentHomeScope,
@@ -23,6 +26,18 @@ describe("Home scope", () => {
     expect(toggleHomeScopeMember(toggleHomeScopeMember(both, "nodex"), null)).toEqual(
       ALL_HOME_SCOPE,
     );
+  });
+
+  it("hides places from every Project and returns to every Project once all are shown", () => {
+    const every = ["nodex", "life", "web", null];
+    const withoutLife = hideFromHomeScope(ALL_HOME_SCOPE, "life", every);
+    expect(withoutLife).toEqual(chosenHomeScope(["nodex", "web", null]));
+    expect(homeScopeHiddenMembers(withoutLife, every)).toEqual(["life"]);
+    const onlyNodex = hideFromHomeScope(hideFromHomeScope(withoutLife, "web", every), null, every);
+    // The last place in view stays in view.
+    expect(hideFromHomeScope(onlyNodex, "nodex", every)).toEqual(onlyNodex);
+    expect(showInHomeScope(withoutLife, "life", every)).toEqual(ALL_HOME_SCOPE);
+    expect(showInHomeScope(onlyNodex, "web", every)).toEqual(chosenHomeScope(["nodex", "web"]));
   });
 
   it("shows only listed Projects without forgetting the stored ones", () => {

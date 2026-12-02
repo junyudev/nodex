@@ -526,7 +526,13 @@ export function SidebarCustomSections({
   listExtraPages,
   onListExtraPagesChange,
   onSelectSession,
+  listsPlace,
 }: {
+  /**
+   * Whether Home shows a place, when it shows only some. A Section lists only its Projects and
+   * chats in those places, and a Section with none of them steps aside.
+   */
+  readonly listsPlace?: (projectId: string | null) => boolean;
   readonly runtimeActivities: ReadonlyMap<string, SidebarRuntimeGroupActivity>;
   readonly sessionsByProject: Readonly<Record<string, readonly ProjectSession[]>>;
   readonly renderProject: (input: SidebarSectionProjectRowRenderInput) => ReactNode;
@@ -575,7 +581,15 @@ export function SidebarCustomSections({
     <>
       <SidebarSectionRootSortableContext sectionIds={rootReorder.sectionIds}>
         {orderedSections.map((section, index) => {
-          const items = catalog.itemsBySectionId.get(section.sectionId) ?? [];
+          const allItems = catalog.itemsBySectionId.get(section.sectionId) ?? [];
+          const items = listsPlace
+            ? allItems.filter((item) =>
+                listsPlace(
+                  item.kind === "project" ? item.project.projectId : item.session.projectId,
+                ),
+              )
+            : allItems;
+          if (listsPlace && items.length === 0) return null;
           const itemQuery =
             itemQueries[
               sections.findIndex((candidate) => candidate.sectionId === section.sectionId)
