@@ -5,7 +5,11 @@
  *
  * @module provider/builtInDrivers
  */
-import { AcpRegistryDriver, type AcpRegistryDriverEnv } from "@nodex/provider-acp-registry/server";
+import {
+  AcpRegistryDriver,
+  WorkBuddyDriver,
+  type AcpRegistryDriverEnv,
+} from "@nodex/provider-acp-registry/server";
 import { AntigravityDriver, type AntigravityDriverEnv } from "./Drivers/AntigravityDriver.ts";
 import { ClaudeDriver, type ClaudeDriverEnv } from "./Drivers/ClaudeDriver.ts";
 import { CodexDriver, type CodexDriverEnv } from "./Drivers/CodexDriver.ts";
@@ -26,5 +30,6 @@ export const BUILT_IN_DRIVERS: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv
   ClaudeDriver,
   OpenCodeDriver,
   AntigravityDriver,
+  WorkBuddyDriver,
   AcpRegistryDriver,
 ];

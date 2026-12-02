@@ -1,3 +1,4 @@
+import { managedAcpBinding } from "../../shared/agents/acp-registry";
 import type { AgentProfile } from "../../shared/agents/profiles";
 import { agentDefinition } from "../../shared/agents/registry";
 import * as Context from "effect/Context";
@@ -64,9 +65,10 @@ const unavailable = (
 
 /** Resolves supported metadata and explicit Profile configuration; it never starts a process. */
 export const resolveAgentBackendBinding = (
-  binding: AgentBackendBinding,
+  stored: AgentBackendBinding,
   settings: Pick<ApplicationSettingsSnapshot, "acpAgents" | "agentProfiles">,
 ): AgentBackendResolution | AgentBackendRegistryError => {
+  const binding = stored.driver === "acpRegistry" ? managedAcpBinding(stored.instanceId) : stored;
   const definition = agentDefinition(binding.driver);
   const { driver } = definition;
   if (driver === "codex") {
@@ -86,7 +88,7 @@ export const resolveAgentBackendBinding = (
       return unavailable(binding, "instance-disabled", `${definition.label} instance is disabled`);
     return { kind: "profile", binding, displayName: instance.displayName, instance };
   }
-  if (driver !== "acpRegistry") {
+  if (driver !== managedAcpBinding(binding.instanceId).driver) {
     return unavailable(binding, "unsupported-driver", "This Agent is unavailable.");
   }
   const instance = settings.acpAgents.instances.find(({ id }) => id === binding.instanceId);
@@ -147,7 +149,7 @@ export const make = Effect.gen(function* () {
     resolve,
     resolveAcpInstance: (instanceId) =>
       Effect.gen(function* () {
-        const binding = { driver: "acpRegistry", instanceId };
+        const binding = managedAcpBinding(instanceId);
         const resolution = yield* resolve(binding);
         if (resolution.kind !== "acp")
           return yield* unavailable(binding, "unsupported-driver", "This Agent is unavailable.");

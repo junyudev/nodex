@@ -3,7 +3,12 @@ import { agentReadiness } from "../../shared/agents/readiness";
 import { agentDefinition } from "../../shared/agents/registry";
 import { getIntl, type IntlShape } from "@/lib/i18n";
 import { agentReadinessView } from "@/lib/agent-readiness-view";
-import { modelHasAllowedRate, modelIsOn, spendsNodexCredit } from "../../shared/model-policy";
+import {
+  modelHasAllowedRate,
+  modelHasAutomaticRate,
+  modelIsOn,
+  spendsNodexCredit,
+} from "../../shared/model-policy";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   type AgentRuntimeOperations,
@@ -51,7 +56,13 @@ export function defaultAgentRuntimeModelSelection(
   { remembered: choice, codexServiceTier, attended = false }: AgentRuntimeNewChatDefaults = {},
 ): ModelSelection | null {
   const remembered =
-    choice && agentRuntimeModelSelection(choice.binding, choice.model, choice.options);
+    choice &&
+    agentRuntimeModelSelection(
+      choice.binding,
+      choice.model,
+      choice.options,
+      choice.maxCreditMultiplier,
+    );
   const starting = (
     provider: Provider,
     model: Provider["models"][number],
@@ -87,16 +98,26 @@ export function defaultAgentRuntimeModelSelection(
     rememberedProvider &&
     rememberedModel &&
     modelHasAllowedRate(rememberedProvider, rememberedModel) &&
-    (attended || !spendsNodexCredit(rememberedProvider)) &&
+    (attended ||
+      (!spendsNodexCredit(rememberedProvider) &&
+        modelHasAutomaticRate(rememberedProvider, rememberedModel))) &&
     (canChoose(rememberedProvider) ||
       (rememberedModel.policy?.on === false && rememberedProvider.availability !== "unavailable"))
   )
-    return starting(rememberedProvider, rememberedModel, remembered?.options);
+    return {
+      ...starting(rememberedProvider, rememberedModel, remembered?.options),
+      ...(remembered?.maxCreditMultiplier
+        ? { maxCreditMultiplier: remembered.maxCreditMultiplier }
+        : {}),
+    };
   const available = providers
     .map((provider) => ({
       ...provider,
       models: provider.models.filter(
-        (model) => modelHasAllowedRate(provider, model) && modelIsOn(model),
+        (model) =>
+          modelHasAllowedRate(provider, model) &&
+          modelIsOn(model) &&
+          modelHasAutomaticRate(provider, model),
       ),
     }))
     .filter(
@@ -135,7 +156,8 @@ export const unavailableWorkBuddyRate = (model: string, intl: IntlShape = getInt
   intl.formatMessage(
     {
       id: "lib.agentRuntimeModelSelection.workbuddyRateUnavailable",
-      defaultMessage: "{model} is no longer available for free on WorkBuddy. Choose another model.",
+      defaultMessage:
+        "Review the current rate for {model} in WorkBuddy settings and select it again.",
     },
     { model },
   );
@@ -264,7 +286,13 @@ export function agentRuntimePickerEntries(
         binding,
         label,
         model: projectAgentRuntimeModel(provider, model),
-        selection: { binding, model: model.slug },
+        selection: {
+          binding,
+          model: model.slug,
+          ...(model.creditMultiplier && model.creditMultiplier > 0
+            ? { maxCreditMultiplier: model.creditMultiplier }
+            : {}),
+        },
         ...(!modelHasAllowedRate(provider, model)
           ? { unavailableReason: unavailableWorkBuddyRate(model.name) }
           : {}),

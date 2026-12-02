@@ -377,7 +377,7 @@ describe("Agent Runtime composer readiness", () => {
     expect(result.current.provider.modelCatalog?.setups).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ kind: "codex", label: "Codex", hint: "Sign in" }),
-        expect.objectContaining({ label: "Free WorkBuddy models", hint: "Install" }),
+        expect.objectContaining({ kind: "workbuddy", label: "Connect WorkBuddy", hint: "Install" }),
       ]),
     );
     await act(async () => unmount());

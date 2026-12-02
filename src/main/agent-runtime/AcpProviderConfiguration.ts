@@ -1,3 +1,4 @@
+import { workBuddyAgent } from "../../shared/agents/workbuddy";
 import { join, parse } from "node:path";
 import type { AgentRuntimeConfiguration } from "@nodex/agent-runtime/contracts";
 import {
@@ -43,9 +44,9 @@ export function acpProviderConfiguration(input: {
   readonly profileDirectory: string;
 }) {
   const { instance } = input;
-  const workBuddy = instance.preset === "workbuddy";
+  const workBuddy = instance.preset === workBuddyAgent.driver;
   const managedHome = workBuddy
-    ? join(input.profileDirectory, "agent-runtime", "profiles", "workbuddy")
+    ? join(input.profileDirectory, "agent-runtime", "profiles", workBuddyAgent.driver)
     : undefined;
   const isolatedHome =
     instance.credentials.kind === "isolated-home" ? instance.credentials.home : managedHome;
@@ -94,7 +95,7 @@ export function acpProviderConfiguration(input: {
     });
   const source = instance.source;
   return {
-    driver: "acpRegistry",
+    driver: workBuddy ? workBuddyAgent.driver : "acpRegistry",
     displayName: instance.displayName,
     enabled: instance.enabled,
     environment: Object.entries(environment).map(([name, value]) => ({
@@ -117,7 +118,7 @@ export function acpProviderConfiguration(input: {
       discovery: "explicit",
       customModels: instance.customModels,
       ...(workBuddy
-        ? { preset: "workbuddy", authMethodId: WORKBUDDY_AUTH_METHOD_ID }
+        ? { preset: workBuddyAgent.driver, authMethodId: WORKBUDDY_AUTH_METHOD_ID }
         : instance.authMethodId
           ? { authMethodId: instance.authMethodId }
           : {}),

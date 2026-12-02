@@ -120,7 +120,7 @@ for Codex and Claude, as described in
 [Native Conversation Import Behavior](native-conversation-connection-behavior.md), and imports of
 conversations saved by ACP Agents, as described in [ACP Agent behavior](acp-agent-behavior.md).
 Agents shows Nodex's models first for someone signed in to Nodex, then one collapsible card
-per Agent kind, in the order Codex, Claude Code, Antigravity, API keys, OpenCode and Other
+per Agent kind, in the order Codex, Claude Code, Antigravity, API keys, OpenCode, WorkBuddy and Other
 agents. Every card starts closed with a short status summary, so the page reads as a list of
 Agents; opening one reveals its setup, and cards stay open while Settings remains on Agents. A search
 result, Manage link or deep link that names an Agent, profile or ACP instance opens its card on
@@ -129,6 +129,7 @@ one row per profile, API keys one row per connected provider, and Other agents o
 instance, each expanding in place. API keys owns connecting, renaming, replacing the key of,
 checking the models of and removing [API key connections](agent-backend-behavior.md#api-keys); with
 none connected, opening it shows the form directly. Manage from a model on an API key opens its row.
+WorkBuddy shows its international account, remaining credits and model rates.
 Other agents owns ACP instance setup, sign-in and model services, as described in
 [ACP Agent behavior](acp-agent-behavior.md).
 The Antigravity backend uses the `antigravity` Agents anchor for search, Manage and

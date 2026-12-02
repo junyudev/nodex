@@ -18,6 +18,7 @@ import { agentModelKey } from "@/lib/agent-model-selection";
 import { formatNodexMultiplier } from "@/lib/nodex-model-prices";
 import {
   isModelOn,
+  isWorkBuddy,
   isProviderOn,
   modelHasAllowedRate,
   policyProviderKey,
@@ -1472,7 +1473,13 @@ export function useAgentRuntimeConversationAdapter(input: {
           model.slug,
         ),
         model: projectAgentRuntimeModel(provider, model),
-        selection: { binding, model: model.slug },
+        selection: {
+          binding,
+          model: model.slug,
+          ...(model.creditMultiplier && model.creditMultiplier > 0
+            ? { maxCreditMultiplier: model.creditMultiplier }
+            : {}),
+        },
         ...(setup ? { unavailableReason: setup.title, unavailableLabel: setup.hint } : {}),
       }));
     });
@@ -1486,7 +1493,12 @@ export function useAgentRuntimeConversationAdapter(input: {
     const provider = providers.find((entry) => entry.instanceId === selected?.instanceId);
     const binding = provider ? agentRuntimeBinding(provider) : undefined;
     return selected && binding
-      ? { binding, model: selected.model, options: selected.options }
+      ? {
+          binding,
+          model: selected.model,
+          maxCreditMultiplier: selected.maxCreditMultiplier,
+          options: selected.options,
+        }
       : { binding: CODEX_AGENT_BACKEND_BINDING, model: "" };
   };
   /** The default Agent's model, read alone first; the whole catalog only when it has none. */
@@ -1499,7 +1511,14 @@ export function useAgentRuntimeConversationAdapter(input: {
         })
         .catch((): readonly AgentRuntimeProvider[] => []),
     );
-    if (agentRuntimeModelSelection(preferred.binding, preferred.model, preferred.options))
+    if (
+      agentRuntimeModelSelection(
+        preferred.binding,
+        preferred.model,
+        preferred.options,
+        preferred.maxCreditMultiplier,
+      )
+    )
       return preferred;
     if (!whole)
       throw new Error(
@@ -1511,7 +1530,12 @@ export function useAgentRuntimeConversationAdapter(input: {
     return draftSelectionFor(await whole);
   };
   const modelOf = (candidate: AgentModelSelection) =>
-    agentRuntimeModelSelection(candidate.binding, candidate.model, candidate.options);
+    agentRuntimeModelSelection(
+      candidate.binding,
+      candidate.model,
+      candidate.options,
+      candidate.maxCreditMultiplier,
+    );
   const providerOf = (candidate: AgentModelSelection) =>
     catalogState.providers.find((entry) => entry.instanceId === candidate.binding.instanceId);
   // A started chat's choice for its next message; the chat keeps its own until a message uses it.
@@ -1524,6 +1548,7 @@ export function useAgentRuntimeConversationAdapter(input: {
           instanceId: observed.modelSelection.instanceId,
         },
         model: observed.modelSelection.model,
+        maxCreditMultiplier: observed.modelSelection.maxCreditMultiplier,
         options: observed.modelSelection.options,
       }
     : undefined;
@@ -1635,10 +1660,14 @@ export function useAgentRuntimeConversationAdapter(input: {
   const policyForEntry = (entry: AgentModelPickerEntry) =>
     catalogState.providers.find((provider) => provider.instanceId === entry.binding.instanceId);
   const entryHasAllowedRate = (provider: AgentRuntimeProvider, entry: AgentModelPickerEntry) =>
-    modelHasAllowedRate(provider, {
-      slug: entry.model.id,
-      creditMultiplier: entry.model.creditMultiplier,
-    });
+    modelHasAllowedRate(
+      provider,
+      {
+        slug: entry.model.id,
+        creditMultiplier: entry.model.creditMultiplier,
+      },
+      modelPolicyState.settings,
+    );
   const entryIsOn = (entry: AgentModelPickerEntry) => {
     const provider = policyForEntry(entry);
     return (
@@ -1677,9 +1706,11 @@ export function useAgentRuntimeConversationAdapter(input: {
       )
     : null;
   const currentRateUnavailable =
-    provider?.preset === "workbuddy" &&
+    provider !== undefined &&
+    isWorkBuddy(provider) &&
     selection.model !== "" &&
-    !modelHasAllowedRate(provider, currentModel ?? { slug: selection.model });
+    (!modelHasAllowedRate(provider, currentModel ?? { slug: selection.model }) ||
+      (currentModel?.creditMultiplier ?? Infinity) > (selection.maxCreditMultiplier ?? 0));
   const currentModelOff = currentRateUnavailable
     ? {
         code: "model_not_free" as const,
@@ -1689,7 +1720,9 @@ export function useAgentRuntimeConversationAdapter(input: {
       ? currentModelFailure
       : null;
   // A chat keeps showing its own choice, marked off, so nothing changes under it silently.
-  const currentOffEntry = currentModelOff ? allEntries.find(isCurrentEntry) : undefined;
+  const currentOffEntry = currentModelOff
+    ? allEntries.find((entry) => isCurrentEntry(entry) && !entryIsOn(entry))
+    : undefined;
   const entries = [
     ...(currentOffEntry && currentModelOff
       ? [
@@ -2146,7 +2179,13 @@ export function useAgentRuntimeConversationAdapter(input: {
       await input.onRefresh(request.projectId).catch(() => undefined);
       composerDraftIntents.completeFirstSend({ kind: "session", sessionId: launched.sessionId });
     },
-    onModelChange: (model) => chooseModel({ ...selection, model }),
+    onModelChange: (model) =>
+      chooseModel(
+        entries.find(
+          (entry) =>
+            entry.binding.instanceId === selection.binding.instanceId && entry.model.id === model,
+        )?.selection ?? { ...selection, model, maxCreditMultiplier: undefined },
+      ),
     onReasoningEffortChange: (effort) =>
       selection.binding.driver === "claudeAgent" && isClaudeEffortLevel(effort)
         ? chooseModel(selection, { ...claudeIntent, effort, thinking: true })
@@ -2701,7 +2740,7 @@ export function useAgentRuntimeConversationAdapter(input: {
             title: currentRateUnavailable
               ? intl.formatMessage({
                   id: "conversation.agentRuntimeConversationAdapter.workbuddyRateUnavailable",
-                  defaultMessage: "No longer free on WorkBuddy",
+                  defaultMessage: "WorkBuddy rate changed",
                 })
               : currentModelSpendsCredit
                 ? intl.formatMessage(
@@ -2783,9 +2822,7 @@ export function useAgentRuntimeConversationAdapter(input: {
         if (
           catalogState.providers.some(
             (provider) =>
-              provider.preset === "workbuddy" &&
-              provider.enabled &&
-              provider.auth.status === "authenticated",
+              isWorkBuddy(provider) && provider.enabled && provider.auth.status === "authenticated",
           )
         )
           refreshWorkBuddyCatalog();

@@ -8,7 +8,7 @@
  *
  * @module provider-acp-registry/server
  */
-export { AcpRegistryDriver, type AcpRegistryDriverEnv } from "./server/driver.ts";
+export { AcpRegistryDriver, WorkBuddyDriver, type AcpRegistryDriverEnv } from "./server/driver.ts";
 export {
   AcpRegistryAdapterV2Driver,
   type AcpRegistryAdapterV2DriverEnv,

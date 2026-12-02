@@ -12,7 +12,7 @@ import { probeAcpRegistryConfiguration } from "./probe.ts";
 class WorkbuddyPromptAdmissionError extends Schema.TaggedError<WorkbuddyPromptAdmissionError>()(
   "WorkbuddyPromptAdmissionError",
   {
-    code: Schema.Literals(["workbuddy_model_not_free", "workbuddy_rate_unavailable"]),
+    code: Schema.Literals(["workbuddy_selection_changed", "workbuddy_rate_unavailable"]),
     message: Schema.String,
   },
 ) {}
@@ -37,18 +37,19 @@ export const makeWorkbuddyPromptAdmission = Effect.fn("makeWorkbuddyPromptAdmiss
   const assertPromptAdmission: PromptAdmission = Effect.fnUntraced(function* ({
     cwd,
     selectedModel,
+    maxCreditMultiplier = 0,
     effectiveModel,
     readEffectiveModel,
   }) {
     if (effectiveModel !== selectedModel) {
       return yield* promptFailure(
-        "workbuddy_model_not_free",
-        "WorkBuddy did not select the requested model. Choose a free WorkBuddy model.",
+        "workbuddy_selection_changed",
+        "WorkBuddy did not select the requested model. Choose the model again.",
       );
     }
     // A live chat can outlast the Agent process's cached account catalogue.
     // A disposable discovery session checks the same account without sending a prompt.
-    const { probe } = yield* probeAcpRegistryConfiguration({ ...source, cwd }).pipe(
+    const { probe } = yield* probeAcpRegistryConfiguration({ ...source, cwd, ratesOnly: true }).pipe(
       Effect.provideService(AcpRegistryCatalog, catalog),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(Crypto.Crypto, crypto),
@@ -60,16 +61,17 @@ export const makeWorkbuddyPromptAdmission = Effect.fn("makeWorkbuddyPromptAdmiss
       ),
     );
     yield* coordinator?.publishLiveConfiguration(source.instanceId, probe) ?? Effect.void;
-    if (probe.models.find((model) => model.id === selectedModel)?.creditMultiplier !== 0) {
+    const rate = probe.models.find((model) => model.id === selectedModel)?.creditMultiplier;
+    if (rate === undefined || rate > maxCreditMultiplier) {
       return yield* promptFailure(
-        "workbuddy_model_not_free",
-        "WorkBuddy no longer offers this model at a zero credit rate. Choose a free WorkBuddy model.",
+        "workbuddy_selection_changed",
+        "WorkBuddy could not confirm this model at the selected rate. Review its current rate and select it again.",
       );
     }
     if ((yield* readEffectiveModel) !== selectedModel) {
       return yield* promptFailure(
-        "workbuddy_model_not_free",
-        "WorkBuddy changed the selected model. Choose a free WorkBuddy model and try again.",
+        "workbuddy_selection_changed",
+        "WorkBuddy changed the selected model. Choose the model again and try again.",
       );
     }
   });

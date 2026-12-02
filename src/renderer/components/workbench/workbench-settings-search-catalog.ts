@@ -1,3 +1,4 @@
+import { workBuddyAgent } from "../../../shared/agents/workbuddy";
 import type { AppComponentId } from "../../../shared/app-components";
 import { agentSettingsSections } from "../../../shared/agents/registry";
 import type { AgentProfileDefinition } from "../../../shared/agents/profile-definition";
@@ -1570,6 +1571,18 @@ export const settingsMessages = defineMessages({
 export const APPEARANCE_ADVANCED_ANCHOR = "advanced";
 
 const otherAgentSearchGroups = {
+  workbuddy: {
+    anchor: workBuddyAgent.settingsAnchor,
+    title: "WorkBuddy",
+    entries: [
+      entry("WorkBuddy", { id: "workbuddy.settings.balance", defaultMessage: "Credit balance" }, [
+        "DeepSeek",
+        "CodeBuddy",
+        "free models",
+        "credits",
+      ]),
+    ],
+  },
   codex: {
     anchor: "codex",
     title: "Codex",

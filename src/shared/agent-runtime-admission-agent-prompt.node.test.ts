@@ -547,6 +547,15 @@ describe("Agent Runtime provider identity", () => {
     expect(AgentBackendBindingSchema.safeParse(binding).success).toBe(true);
   });
 
+  it("restores the dedicated WorkBuddy driver from a saved Registry choice", () => {
+    expect(
+      decodeLegacyAgentBinding({ driver: "acpRegistry", instanceId: "acp-workbuddy" }),
+    ).toEqual({
+      driver: "workbuddy",
+      instanceId: "acp-workbuddy",
+    });
+  });
+
   it("routes an unfamiliar driver with its exact instance ID", () => {
     const binding = AgentBackendBindingSchema.parse({
       driver: "futureAgent",

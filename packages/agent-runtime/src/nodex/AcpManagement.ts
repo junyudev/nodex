@@ -24,7 +24,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Equal from "effect/Equal";
 import { AcpRegistryCatalog } from "@nodex/provider-acp-registry/server/AcpRegistrySupport";
 import { AcpRegistryRuntimeCoordinator } from "@nodex/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
-import { AcpRegistrySettings } from "@nodex/provider-acp-registry/settings";
+import { AcpRegistrySettings, usesManagedAcp } from "@nodex/provider-acp-registry/settings";
 import { mergeProviderInstanceEnvironment } from "@nodex/provider-core/server/instanceEnvironment";
 import * as HostProcess from "@nodex/runtime-shared/HostProcess";
 import type { ProviderInstance } from "@nodex/provider-core/server/driver";
@@ -189,7 +189,7 @@ export const make = Effect.fn("AcpManagement.make")(function* (runtimeGeneration
         "configuration_pending",
       );
     const value = yield* registry.getInstance(id);
-    if (value?.driverKind !== "acpRegistry" || !value.acpSessionManagement)
+    if (!value?.acpSessionManagement)
       return yield* failure("The ACP instance is no longer available.");
     return value as ProviderInstance & {
       acpSessionManagement: NonNullable<ProviderInstance["acpSessionManagement"]>;
@@ -202,7 +202,7 @@ export const make = Effect.fn("AcpManagement.make")(function* (runtimeGeneration
     if (!passive) yield* instance(id);
     const captured = yield* policy.snapshot;
     const entry = (passive ? yield* policy.desired : captured.config)[id];
-    if (entry?.driver !== "acpRegistry")
+    if (!entry || !usesManagedAcp(entry.driver))
       return yield* failure("The ACP instance is no longer configured.");
     if (entry.unavailable) return yield* failure(entry.unavailable.message);
     const settings = yield* Schema.decodeUnknownEffect(AcpRegistrySettings)(entry.config);
@@ -507,7 +507,7 @@ export const make = Effect.fn("AcpManagement.make")(function* (runtimeGeneration
         const referenced = new Set<ProviderInstanceId>();
         for (const snapshot of yield* Effect.all([policy.current, policy.desired])) {
           for (const [id, config] of Object.entries(snapshot)) {
-            if (config.driver !== "acpRegistry") continue;
+            if (!usesManagedAcp(config.driver)) continue;
             const settings = yield* Schema.decodeUnknownEffect(AcpRegistrySettings)(
               config.config ?? {},
             );
@@ -638,7 +638,7 @@ export const make = Effect.fn("AcpManagement.make")(function* (runtimeGeneration
               worktreePath: input.cwd,
               importedNativeThread: {
                 ref: {
-                  driver: ProviderDriverKind.make("acpRegistry"),
+                  driver: config.entry.driver,
                   nativeId: input.sessionId,
                   strength: "strong",
                 },

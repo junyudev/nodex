@@ -820,7 +820,9 @@ export function acpInstanceStatus(
               { count },
             ),
           ),
-          selectableModelCount: count,
+          selectableModelCount: provider.models.filter(
+            (model) => model.policy?.on ?? model.creditMultiplier === 0,
+          ).length,
         };
       }
       return status(

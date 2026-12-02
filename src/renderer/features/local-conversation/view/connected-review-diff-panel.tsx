@@ -1,3 +1,4 @@
+import { workBuddyAgent } from "../../../../shared/agents/workbuddy";
 import type { ComposerChatKey } from "@/lib/composer-draft-intents";
 import { captureCodexTurnPresentation } from "@/lib/codex-turn-presentation";
 import { getIntl } from "@/lib/i18n";
@@ -278,6 +279,7 @@ export function ConnectedReviewDiffPanel({
     if (driver === "claudeAgent") return "claude";
     if (driver === "antigravity") return "antigravity";
     if (driver === "opencode") return "opencode";
+    if (driver === workBuddyAgent.driver) return driver;
     if (driver === "acpRegistry") return "acp";
     return "codex";
   };

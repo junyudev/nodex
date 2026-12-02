@@ -2159,7 +2159,7 @@ export const layer: Layer.Layer<
             modelPolicyOrigin,
             modelSelection: input.modelSelection,
             assertModelAdmission: (model: string) =>
-              modelPolicy.assert({ instanceId, model }, modelPolicyOrigin),
+              modelPolicy.assert({ ...input.modelSelection, instanceId, model }, modelPolicyOrigin),
             runtimePolicy: input.runtimePolicy,
           };
           const compact = isNativeCompactCommand(input.message);

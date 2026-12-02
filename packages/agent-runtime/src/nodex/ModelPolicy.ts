@@ -14,6 +14,7 @@ import {
   DEFAULT_MODEL_POLICY,
   ModelPolicySchema,
   modelPolicyFailure,
+  policyModelKey,
   spendsNodexCredit,
   isProviderOn,
   isModelOn,
@@ -132,7 +133,10 @@ const service = (
               : "agent",
         ),
       ),
-    assert: (selection: Pick<ModelSelection, "instanceId" | "model">, origin: ModelPolicyOrigin) =>
+    assert: (
+      selection: Pick<ModelSelection, "instanceId" | "model" | "maxCreditMultiplier">,
+      origin: ModelPolicyOrigin,
+    ) =>
       current.pipe(
         Effect.flatMap(
           Effect.fnUntraced(function* ({ policy, providers }) {
@@ -144,6 +148,16 @@ const service = (
                     selection.model,
                   )
                 : selection.model;
+            if (
+              provider.driver === "workbuddy" &&
+              (selection.maxCreditMultiplier ?? 0) >
+                (policy.workBuddyRateLimits?.[policyModelKey(provider, model)] ?? 0)
+            )
+              return yield* new ModelPolicyError({
+                code: "model_off",
+                retryable: false,
+                message: "Enable this WorkBuddy model at its current rate in Settings → Agents.",
+              });
             const error = modelPolicyFailure(
               policy,
               provider,

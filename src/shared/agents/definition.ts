@@ -138,7 +138,7 @@ export interface AgentDefinition {
   readonly conversationLabel?: string | null;
   readonly attributionLabel?: string;
   readonly analyticsFamily?: AgentAnalyticsFamily;
-  readonly icon?: "openai" | "claude" | "opencode" | "antigravity";
+  readonly icon?: "openai" | "claude" | "opencode" | "antigravity" | "workbuddy";
   /** Accent for connections to this Agent in a delegation map. */
   readonly accent?: string;
   readonly modelFamilies?: readonly string[];

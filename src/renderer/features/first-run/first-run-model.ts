@@ -4,7 +4,7 @@ import {
   WORKBUDDY_NAME,
   WORKBUDDY_REGISTRY_AGENT_ID,
 } from "../../../shared/acp-agent-settings";
-import { WORKBUDDY_BINDING } from "../../../shared/agents/acp-registry";
+import { WORKBUDDY_BINDING } from "../../../shared/agents/workbuddy";
 import type { AgentRuntimeOperations } from "@nodex/agent-runtime/contracts";
 import {
   isFreeModel,

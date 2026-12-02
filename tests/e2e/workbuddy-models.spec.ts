@@ -51,6 +51,7 @@ test("sets up free WorkBuddy models and checks the advertised rate when sending 
     agent: { id: "codebuddy-code", name: "CodeBuddy Code" },
     scenario: {
       appendObservations: true,
+      workBuddyAccount: true,
       authMethodId: "external",
       requireAuthenticationBeforeSession: true,
       authenticationStatePath: testInfo.outputPath("workbuddy-authenticated"),
@@ -94,9 +95,13 @@ test("sets up free WorkBuddy models and checks the advertised rate when sending 
     async ({ page }) => {
       await page.emulateMedia({ colorScheme: "light" });
       const scene = await openNewChatDraft(page);
+      const notice = page.getByRole("alert").filter({ hasText: "Global dictation is ready." });
+      if (await notice.isVisible())
+        await notice.getByRole("button", { name: "Dismiss notification" }).click();
+
       const search = await openComposerModelPicker(page);
       await search.fill("WorkBuddy");
-      await page.getByRole("button", { name: /^Free WorkBuddy models\b/u }).click();
+      await page.getByRole("button", { name: /^Connect WorkBuddy\b/u }).click();
 
       const dialog = page.getByRole("dialog", { name: "WorkBuddy", exact: true });
       await dialog.getByRole("button", { name: "Install and connect", exact: true }).click();
@@ -135,26 +140,60 @@ test("sets up free WorkBuddy models and checks the advertised rate when sending 
 
       await openWorkbenchSettings(page);
       await page.getByRole("link", { name: "Agents", exact: true }).click();
-      const otherAgents = page.getByRole("region", { name: "Other agents", exact: true });
-      await otherAgents.getByRole("button", { name: "Other agents", exact: true }).click();
-      await otherAgents.getByRole("button", { name: /^WorkBuddy\b/u, expanded: false }).click();
-      await otherAgents.getByRole("button", { name: "Show Models", exact: true }).click();
-      await expect(otherAgents.getByText("x0.00", { exact: true }).first()).toBeVisible();
-      await expect(otherAgents.getByText("x0.03", { exact: true })).toBeVisible();
+      const workbuddy = page.getByRole("region", { name: "WorkBuddy", exact: true });
+
+      await workbuddy.getByRole("button", { name: /^WorkBuddy\b/u, expanded: false }).click();
+      await workbuddy.getByRole("button", { name: "Show Models", exact: true }).click();
+      await expect(workbuddy.getByText("x0.00", { exact: true }).first()).toBeVisible();
+      await expect(workbuddy.getByText("x0.03", { exact: true })).toBeVisible();
+      await expect(workbuddy.getByText("160 credits", { exact: true }).last()).toBeVisible();
+      const paid = workbuddy.locator("label").filter({ hasText: "x0.03" }).getByRole("switch");
+      await expect(paid).not.toBeChecked();
+      await paid.click();
+      await expect(paid).toBeChecked();
       await captureThemes(page, testInfo, "settings");
       await closeWorkbenchSettings(page);
+      const meter = page.locator('[data-usage-meter="workbuddy"]');
+      await meter.hover();
+      await expect(page.locator('[data-usage-card="workbuddy"]')).toContainText("160");
+      await captureThemes(page, testInfo, "balance");
 
       // The previously selected ID now costs credits. The peer must never receive the next prompt.
       await writeFile(ratesPath, JSON.stringify({ ...rates, [deepseek]: "x0.03" }));
       await composer.fill("Keep this work from spending credits");
       await send.click();
-      await expect(scene.getByText("No longer free on WorkBuddy", { exact: true })).toBeVisible();
+      await expect(scene.getByText("WorkBuddy rate changed", { exact: true })).toBeVisible();
       await expect(scene.getByRole("button", { name: "Choose model", exact: true })).toBeVisible();
       expect(
         (await readObservations(fixture.observationPath)).filter(
           ({ method }) => method === "session/prompt",
         ),
       ).toHaveLength(1);
+      await scene.getByRole("button", { name: "Choose model", exact: true }).click();
+      const choices = page
+        .getByRole("listbox")
+        .getByRole("option", { name: /^DeepSeek V4\.1 Flash\b/u });
+      await choices.filter({ hasNotText: "Off" }).last().click();
+      await composer.fill("Use the enabled paid model");
+      await send.click();
+      await expect
+        .poll(
+          async () =>
+            (await readObservations(fixture.observationPath)).filter(
+              ({ method }) => method === "session/prompt",
+            ).length,
+        )
+        .toBe(2);
+      const sent = await readObservations(fixture.observationPath);
+      expect(
+        sent.filter(({ method }) => method === "session/set_config_option").at(-1)?.value,
+      ).toBe(paidDeepseek);
+      expect(
+        sent
+          .filter(({ method }) => method === "session/prompt")
+          .at(-1)
+          ?.promptText?.join("\n"),
+      ).toContain("Use the enabled paid model");
     },
   );
 });

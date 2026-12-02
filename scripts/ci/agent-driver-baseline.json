@@ -61,7 +61,6 @@
   "src/main/agent-accounts/AgentAccounts.ts": {
     "reason": "Per-driver settings, installation, account, or setup surface retained for this phase.",
     "literals": {
-      "acpRegistry": 3,
       "antigravity": 2
     }
   },
@@ -78,7 +77,7 @@
     "literals": {
       "codex": 3,
       "acp": 4,
-      "acpRegistry": 2
+      "acpRegistry": 1
     }
   },
   "src/main/agent-backend/AgentConversationProjection.ts": {

@@ -1,3 +1,4 @@
+import { usesManagedAcp } from "@nodex/provider-acp-registry/settings";
 /**
  * ServerSettings - Server-authoritative settings service.
  *
@@ -463,14 +464,12 @@ function migrateLegacyProviderSettings(
   };
 }
 
-const ACP_REGISTRY_DRIVER = ProviderDriverKind.make("acpRegistry");
-
 /** ACP Registry instances reject every application text-generation operation. */
 function selectionSupportsTextGeneration(
   settings: ServerSettings,
   selection: ModelSelection,
 ): boolean {
-  return settings.providerInstances[selection.instanceId]?.driver !== ACP_REGISTRY_DRIVER;
+  return !usesManagedAcp(settings.providerInstances[selection.instanceId]?.driver);
 }
 
 function resolveTextGenerationProvider(settings: ServerSettings): ServerSettings {

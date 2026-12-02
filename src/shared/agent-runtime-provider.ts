@@ -6,10 +6,16 @@ export function agentRuntimeModelSelection(
   binding: AgentBackendBinding,
   model: string,
   options?: AgentWire<ModelSelection>["options"],
+  maxCreditMultiplier?: number,
 ): AgentWire<ModelSelection> | null {
   const { instanceId } = binding;
   if (!model.trim()) return null;
-  return { instanceId, model: model.trim(), ...(options === undefined ? {} : { options }) };
+  return {
+    instanceId,
+    model: model.trim(),
+    ...(maxCreditMultiplier === undefined ? {} : { maxCreditMultiplier }),
+    ...(options === undefined ? {} : { options }),
+  };
 }
 
 /** The same Agent, model and option values; option order carries no meaning. */
@@ -17,7 +23,12 @@ export function agentRuntimeModelSelectionsEqual(
   left: AgentWire<ModelSelection>,
   right: AgentWire<ModelSelection>,
 ): boolean {
-  if (left.instanceId !== right.instanceId || left.model !== right.model) return false;
+  if (
+    (left.maxCreditMultiplier ?? 0) !== (right.maxCreditMultiplier ?? 0) ||
+    left.instanceId !== right.instanceId ||
+    left.model !== right.model
+  )
+    return false;
   const values = (selection: AgentWire<ModelSelection>) =>
     new Map((selection.options ?? []).map((option) => [option.id, option.value]));
   const leftValues = values(left);

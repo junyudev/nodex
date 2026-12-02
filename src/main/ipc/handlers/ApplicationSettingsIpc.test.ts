@@ -291,6 +291,7 @@ it.effect("validates and persists settings with the owning window authority", ()
       claude: true,
       codex: true,
       nodexCredit: true,
+      workbuddy: true,
     });
     assert.deepEqual(
       yield* handlers.get("settings:usage-meters:update")!(event, {
@@ -299,12 +300,12 @@ it.effect("validates and persists settings with the owning window authority", ()
         codex: true,
         nodexCredit: false,
       }),
-      { antigravity: false, claude: false, codex: true, nodexCredit: false },
+      { antigravity: false, claude: false, codex: true, nodexCredit: false, workbuddy: true },
     );
     yield* Effect.yieldNow;
     assert.deepEqual(
       broadcasts.filter(({ channel }) => channel === "usage-meter-settings-changed").at(-1)?.value,
-      { antigravity: false, claude: false, codex: true, nodexCredit: false },
+      { antigravity: false, claude: false, codex: true, nodexCredit: false, workbuddy: true },
     );
     assert.strictEqual(
       yield* handlers.get("settings:notification-authorization:read")!(event),

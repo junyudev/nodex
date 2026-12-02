@@ -7,7 +7,7 @@ import { agentDefinition, profileAgentDefinitions } from "../../../shared/agents
 import { readAcpAgentSettings } from "../../lib/workbench-settings-runtime";
 import { readAgentProfiles } from "../../lib/agent-profiles-runtime";
 import type { AgentProfileDefinition } from "../../../shared/agents/profile-definition";
-import { acpRegistryAgent } from "../../../shared/agents/acp-registry";
+import { managedAcpBinding } from "../../../shared/agents/acp-registry";
 import { resolveRendererTransport } from "../../lib/renderer-transport";
 import type { AgentCatalogInstance } from "./use-agent-model-catalog";
 
@@ -42,7 +42,7 @@ const readInstances = async (): Promise<readonly AgentCatalogInstance[]> => {
   return [
     ...profiles.flat(),
     ...acp.instances.map((instance) => ({
-      binding: { driver: acpRegistryAgent.driver, instanceId: instance.id },
+      binding: managedAcpBinding(instance.id),
       label: instance.displayName,
       enabled: instance.enabled,
     })),

@@ -1,3 +1,4 @@
+import { workBuddyAgent } from "./agents/workbuddy.ts";
 import { agentDefinition } from "./agents/registry.ts";
 import { z } from "zod";
 
@@ -11,6 +12,7 @@ export const ModelPolicySchema = z
     nodexOff: z.boolean(),
     exceptions: z.array(z.string().min(1)).max(65536),
     agentsMayChooseCredit: z.boolean(),
+    workBuddyRateLimits: z.record(z.string(), z.number().positive()).optional(),
   })
   .strict();
 export type ModelPolicy = z.infer<typeof ModelPolicySchema>;
@@ -23,7 +25,7 @@ export const MODEL_POLICY_CHANGED_CHANNEL = "model-policy-changed";
 export interface PolicyProvider {
   readonly instanceId: string;
   readonly driver: string;
-  readonly preset?: "workbuddy" | undefined;
+  readonly models?: readonly QuotedModel[] | undefined;
   readonly source?: string | undefined;
   readonly displayName?: string | null | undefined;
 }
@@ -44,11 +46,23 @@ export const isProviderOn = (policy: ModelPolicy, provider: PolicyProvider): boo
 /** OpenCode's models run on third parties' terms, so a person turns them on; others start on. */
 const onByDefault = (provider: PolicyProvider): boolean =>
   agentDefinition(provider.driver).capabilities.modelsOptIn !== true;
+export const isWorkBuddy = (provider: PolicyProvider) => provider.driver === workBuddyAgent.driver;
 export const isModelSwitchOn = (
   policy: ModelPolicy,
   provider: PolicyProvider,
   model: string,
-): boolean => onByDefault(provider) !== policy.exceptions.includes(policyModelKey(provider, model));
+  quotedRate?: number,
+): boolean => {
+  const key = policyModelKey(provider, model);
+  const rate =
+    quotedRate ??
+    (isWorkBuddy(provider)
+      ? provider.models?.find((entry) => entry.slug === model)?.creditMultiplier
+      : undefined);
+  if (isWorkBuddy(provider) && rate !== undefined && rate > 0)
+    return !policy.exceptions.includes(key) && rate <= (policy.workBuddyRateLimits?.[key] ?? 0);
+  return onByDefault(provider) !== policy.exceptions.includes(key);
+};
 export const isModelOn = (policy: ModelPolicy, provider: PolicyProvider, model: string): boolean =>
   isProviderOn(policy, provider) && isModelSwitchOn(policy, provider, model);
 export function setModelOn(
@@ -59,18 +73,34 @@ export function setModelOn(
 ): ModelPolicy {
   const key = policyModelKey(provider, model);
   const others = policy.exceptions.filter((entry) => entry !== key);
-  return { ...policy, exceptions: on === onByDefault(provider) ? others : [...others, key] };
+  const exceptions = on === onByDefault(provider) ? others : [...others, key];
+  if (!isWorkBuddy(provider)) return { ...policy, exceptions };
+  const rate = provider.models?.find((entry) => entry.slug === model)?.creditMultiplier;
+  const { [key]: _old, ...limits } = policy.workBuddyRateLimits ?? {};
+  if (on && rate !== undefined && rate > 0) limits[key] = rate;
+  return { ...policy, exceptions, workBuddyRateLimits: limits };
 }
 export const isFreeModel = (model: string): boolean => model.endsWith("-free");
 
 export interface QuotedModel {
   readonly slug: string;
   readonly creditMultiplier?: number | undefined;
+  readonly policy?: { readonly on: boolean } | undefined;
 }
 
-/** WorkBuddy's dedicated connection offers only models with an explicit zero-credit quote. */
-export const modelHasAllowedRate = (provider: PolicyProvider, model: QuotedModel): boolean =>
-  provider.preset !== "workbuddy" || model.creditMultiplier === 0;
+/** Only a known quote within the configured allowance may enter a picker. */
+export const modelHasAllowedRate = (
+  provider: PolicyProvider,
+  model: QuotedModel,
+  policy?: ModelPolicy,
+): boolean =>
+  !isWorkBuddy(provider) ||
+  model.creditMultiplier === 0 ||
+  (model.creditMultiplier !== undefined &&
+    model.creditMultiplier > 0 &&
+    (policy
+      ? isModelSwitchOn(policy, provider, model.slug, model.creditMultiplier)
+      : model.policy?.on === true));
 /** Turns on a provider's free models and leaves its other switches as they are. */
 export const withFreeModelsOn = (
   policy: ModelPolicy,
@@ -120,6 +150,11 @@ export const canStartModel = (
 export const sameModelPolicy = (left: ModelPolicy, right: ModelPolicy): boolean =>
   left.agentsMayChooseCredit === right.agentsMayChooseCredit &&
   left.nodexOff === right.nodexOff &&
+  Object.keys(left.workBuddyRateLimits ?? {}).length ===
+    Object.keys(right.workBuddyRateLimits ?? {}).length &&
+  Object.entries(left.workBuddyRateLimits ?? {}).every(
+    ([key, rate]) => right.workBuddyRateLimits?.[key] === rate,
+  ) &&
   JSON.stringify([...left.exceptions].sort()) === JSON.stringify([...right.exceptions].sort());
 
 /** A full renderer catalog retains off rows. Automatic consumers use this projection. */
@@ -132,7 +167,7 @@ export function projectModelPolicyCatalog<
     models: provider.models.map((model) => ({
       ...model,
       policy: {
-        on: modelHasAllowedRate(provider, model) && isModelOn(policy, provider, model.slug),
+        on: modelHasAllowedRate(provider, model, policy) && isModelOn(policy, provider, model.slug),
         switchOn: isModelSwitchOn(policy, provider, model.slug),
         spendsCredit: spendsNodexCredit(provider),
       },
@@ -142,17 +177,21 @@ export function projectModelPolicyCatalog<
 export const modelIsOn = (model: {
   readonly policy?: { readonly on: boolean } | undefined;
 }): boolean => model.policy?.on !== false;
+/** Automatic selections have no person accepting a positive per-chat rate. */
+export const modelHasAutomaticRate = (provider: PolicyProvider, model: QuotedModel) =>
+  !isWorkBuddy(provider) || model.creditMultiplier === 0;
+
 export function automaticModelCatalog<
-  P extends PolicyProvider & {
-    readonly models: readonly {
-      readonly slug: string;
-      readonly policy?: { readonly on: boolean } | undefined;
-    }[];
-  },
+  P extends PolicyProvider & { readonly models: readonly QuotedModel[] },
 >(providers: readonly P[]): P[] {
   return providers
     .filter((provider) => !spendsNodexCredit(provider))
-    .map((provider) => ({ ...provider, models: provider.models.filter(modelIsOn) }));
+    .map((provider) => ({
+      ...provider,
+      models: provider.models.filter(
+        (model) => modelIsOn(model) && modelHasAutomaticRate(provider, model),
+      ),
+    }));
 }
 
 /** Preserve the two actionable, non-retryable policy failures through transport wrappers. */

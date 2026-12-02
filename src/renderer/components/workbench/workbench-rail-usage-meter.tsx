@@ -517,15 +517,19 @@ function UsageBalanceRow({
     defaultMessage: "Since last top-up",
   });
   return (
-    <div data-usage-balance={balance.currency} className="flex flex-col gap-1.5">
+    <div data-usage-balance={balance.currency ?? "credits"} className="flex flex-col gap-1.5">
       <UsageRowHeading
         label={intl.formatMessage({
           id: "workbench.workbenchRailUsageMeter.balance",
           defaultMessage: "Balance",
         })}
-        meta={balance.remainingPercent !== null && !usedUp ? sinceTopUp : null}
+        meta={
+          balance.currency !== null && balance.remainingPercent !== null && !usedUp
+            ? sinceTopUp
+            : null
+        }
       >
-        {usedUp ? (
+        {usedUp && balance.currency !== null ? (
           <span className="font-medium text-(--red-text)">
             {intl.formatMessage({
               id: "workbench.workbenchRailUsageMeter.balanceUsedUp",
@@ -554,10 +558,14 @@ function UsageBalanceRow({
       </UsageRowHeading>
       {balance.remainingPercent !== null || usedUp ? (
         <UsageLevelBar
-          label={intl.formatMessage({
-            id: "workbench.workbenchRailUsageMeter.balanceRemaining",
-            defaultMessage: "Balance remaining since last top-up",
-          })}
+          label={
+            balance.currency === null
+              ? amount
+              : intl.formatMessage({
+                  id: "workbench.workbenchRailUsageMeter.balanceRemaining",
+                  defaultMessage: "Balance remaining since last top-up",
+                })
+          }
           valueText={intl.formatMessage(
             {
               id: "workbench.workbenchRailUsageMeter.balanceLeft",

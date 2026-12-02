@@ -20,7 +20,7 @@ import {
   type AcpAgentInstanceInput,
 } from "../../../shared/acp-agent-settings";
 import type { AcpResult } from "../../../shared/acp-api";
-import { WORKBUDDY_BINDING } from "../../../shared/agents/acp-registry";
+import { WORKBUDDY_BINDING } from "../../../shared/agents/workbuddy";
 import { AcpInstallPreviewDetails } from "./acp-agent-add-dialog";
 import { acpAvailabilityText, acpFailureText, type AcpInstallPreview } from "./acp-agent-model";
 import { AcpAgentSetupDialog } from "./acp-agent-setup-dialog";

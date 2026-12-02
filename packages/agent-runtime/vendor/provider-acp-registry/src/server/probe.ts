@@ -1,3 +1,5 @@
+import { readWorkBuddyAccount } from "./workbuddyAccount.ts";
+import type { ServerProviderUsageLimits } from "@nodex/runtime-contracts";
 import * as HostProcess from "@nodex/runtime-shared/HostProcess";
 import {
   AcpRegistryListProvidersResult,
@@ -388,6 +390,7 @@ export function acpRegistryProbeFailure(
 }
 
 export interface AcpRegistryConfigurationProbeInput {
+  readonly ratesOnly?: boolean;
   readonly instanceId: ProviderInstanceId;
   readonly settings: AcpRegistrySettings;
   readonly cwd: string;
@@ -397,6 +400,7 @@ export interface AcpRegistryConfigurationProbeInput {
 type AcpRegistryManagementInput = AcpRegistryConfigurationProbeInput;
 
 export interface AcpRegistryConfigurationProbeResult {
+  readonly account?: { readonly name?: string | undefined; readonly limits: ServerProviderUsageLimits };
   readonly probe: AcpRegistryProbeResult;
   readonly slashCommands: ReadonlyArray<ServerProviderSlashCommand>;
   readonly skills: ReadonlyArray<ServerProviderSkill>;
@@ -538,7 +542,8 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         // The setup response is the authoritative list and replaces earlier updates.
         yield* Ref.set(commandsRef, normalizeAcpRegistryCommands(setupCommands));
       }
-      return { resolved, started, commands: yield* Ref.get(commandsRef) };
+      const account = input.settings.preset === "workbuddy" && !input.ratesOnly ? yield* readWorkBuddyAccount(runtime) : undefined;
+      return { resolved, started, commands: yield* Ref.get(commandsRef), account };
     }).pipe(
       Effect.scoped,
       Effect.timeoutOrElse({
@@ -566,6 +571,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         },
         input.settings.preset,
       ),
+      ...(result.account ? { account: result.account } : {}),
       slashCommands: result.commands.slashCommands,
       skills: result.commands.skills,
     };

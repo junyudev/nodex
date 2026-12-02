@@ -1,5 +1,4 @@
 import { agentDefinition } from "../../../../shared/agents/registry";
-import { WORKBUDDY_BINDING } from "../../../../shared/agents/acp-registry";
 import type { ComponentType } from "react";
 import type { AgentBackendBinding } from "../../../../shared/agent-backend";
 import { isNodexProviderId } from "../../../../shared/nodex-models";
@@ -78,6 +77,7 @@ export function OpenCodeIcon({ className }: ProviderIconProps) {
 const AGENT_MARKS = {
   openai: OpenAIIcon,
   claude: ClaudeIcon,
+  workbuddy: WorkBuddyIcon,
   antigravity: AntigravityIcon,
   opencode: OpenCodeIcon,
 };
@@ -140,8 +140,6 @@ export function AgentInstanceIcon({
   };
 }) {
   const instanceId = binding.instanceId;
-  if (binding.driver === WORKBUDDY_BINDING.driver && instanceId === WORKBUDDY_BINDING.instanceId)
-    return <WorkBuddyIcon className={className} />;
   if (instanceId && isNodexProviderId(instanceId))
     return <NodexLogoMarkIcon monochrome className={cn("size-4 shrink-0", className)} />;
   const preset = instanceId ? providerKeyPresetOfInstanceId(instanceId) : null;

@@ -1,3 +1,5 @@
+import { workBuddyAgent } from "../../shared/agents/workbuddy";
+import { acpRegistryAgent } from "../../shared/agents/acp-registry";
 import { antigravityAgent } from "../../shared/agents/antigravity";
 import { agentProfilesFor } from "../../shared/agents/profiles";
 import { createHash } from "node:crypto";
@@ -16,6 +18,9 @@ import { makeOperationCompletionObserver } from "../agent-runtime/AgentOperation
 import { AgentRuntimeProviderConfiguration } from "../agent-runtime/AgentRuntimeProviderConfiguration";
 import { AgentRuntimeSupervisor } from "../agent-runtime/AgentRuntimeSupervisor";
 import { ApplicationSettings } from "../settings/ApplicationSettings";
+
+const usesAcpAccount = (driver: string) =>
+  driver === acpRegistryAgent.driver || driver === workBuddyAgent.driver;
 
 type Methods = {
   readonly [Action in keyof AgentAccountOperations]: (
@@ -53,12 +58,11 @@ export const make = Effect.gen(function* () {
   const resolve = Effect.fn("AgentAccounts.resolve")(function* (backend: AgentAccountBackend) {
     const snapshot = yield* settings.snapshot();
     const { driver, instanceId } = backend;
-    const profiles =
-      driver === "acpRegistry"
-        ? snapshot.acpAgents.instances
-        : driver === "antigravity"
-          ? agentProfilesFor(snapshot.agentProfiles, antigravityAgent.driver)
-          : [];
+    const profiles = usesAcpAccount(driver)
+      ? snapshot.acpAgents.instances
+      : driver === "antigravity"
+        ? agentProfilesFor(snapshot.agentProfiles, antigravityAgent.driver)
+        : [];
     if (!profiles.some((entry) => entry.id === instanceId && entry.enabled))
       return yield* new AgentManagementError({
         message: "This Agent profile is unavailable or disabled.",
@@ -69,7 +73,7 @@ export const make = Effect.gen(function* () {
   const configurationDigest = Effect.fn("AgentAccounts.configurationDigest")(function* (
     backend: AgentAccountBackend,
   ) {
-    const launch = yield* backend.driver === "acpRegistry"
+    const launch = yield* usesAcpAccount(backend.driver)
       ? settings.acpLaunchConfiguration(backend.instanceId)
       : settings.agentProfileLaunchConfiguration(antigravityAgent.driver, backend.instanceId);
     // Compare launch inputs including secrets without retaining them in flow metadata.
@@ -214,7 +218,7 @@ export const make = Effect.gen(function* () {
         // ACP reads methods on explicit setup. Antigravity's passive Account row never starts an idle Runtime.
         const process =
           resolved?.process ??
-          (yield* backend.driver === "acpRegistry" ? connection() : runtime.currentConnection);
+          (yield* usesAcpAccount(backend.driver) ? connection() : runtime.currentConnection);
         if (!process) return null;
         const result = yield* process.request("providers.auth.read", { instanceId, ownerId });
         if (!(yield* current(process))) return yield* expired();

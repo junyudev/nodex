@@ -1,3 +1,4 @@
+import { usesManagedAcp } from "@nodex/provider-acp-registry/settings";
 import { RuntimeModelPolicy } from "../nodex/ModelPolicy.ts";
 /**
  * ProviderRegistry - Provider snapshot service.
@@ -349,7 +350,7 @@ export const mergeProviderSnapshot = (
 ): ServerProvider => {
   // The ACP driver owns complete, configuration-bound discovery state. Never
   // infer inventory completeness from authentication or merge stale model rows.
-  if (nextProvider.driver === "acpRegistry") return nextProvider;
+  if (usesManagedAcp(nextProvider.driver)) return nextProvider;
   if (!previousProvider) {
     return nextProvider;
   }
@@ -588,7 +589,7 @@ export const layer = Layer.effect(
 
     const persistProvider = (provider: ServerProvider) =>
       Effect.gen(function* () {
-        if (provider.driver === "acpRegistry") return;
+        if (usesManagedAcp(provider.driver)) return;
         // Persist every instance — the file name is the instance id, so
         // multi-instance setups (e.g. `codex_personal`, `codex_work`) each
         // get their own cache. We resolve the path fresh so snapshots

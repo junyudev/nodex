@@ -1,3 +1,5 @@
+import { workBuddyAgent } from "../../../shared/agents/workbuddy";
+import { WorkBuddySettingsSection } from "@/features/acp-agents/workbuddy-settings-section";
 import { CODEX_BINDING } from "../../../shared/agents/codex";
 import { agentSettingsSections } from "../../../shared/agents/registry";
 import { AgentProfileSettingsSection } from "./agent-instance-settings-control";
@@ -99,6 +101,8 @@ export function AgentSettingsPage({
                   open={open}
                 />
               );
+            if (anchor === workBuddyAgent.settingsAnchor)
+              return <WorkBuddySettingsSection key={anchor} disclosure={state} />;
             if (anchor === "keys")
               return (
                 <ProviderKeysSettingsSection key={anchor} disclosure={state} anchor={location} />

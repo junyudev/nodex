@@ -43,7 +43,12 @@ export function useAgentRuntimeSessionLaunch() {
       const draft = choices[agentRuntimeChoiceKey.draft(input.sessionId, input.projectId)];
       const selected = input.modelSelection ? undefined : draft?.selection;
       const modelSelection = selected
-        ? agentRuntimeModelSelection(selected.binding, selected.model, selected.options)
+        ? agentRuntimeModelSelection(
+            selected.binding,
+            selected.model,
+            selected.options,
+            selected.maxCreditMultiplier,
+          )
         : undefined;
       if (selected && !modelSelection)
         throw new Error(

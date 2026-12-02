@@ -88,13 +88,13 @@ that capability. Saved metadata excludes login URLs and masks echoed environment
 
 ## WorkBuddy
 
-**Free WorkBuddy models** in the composer, or **WorkBuddy** in Settings → Agents, installs
-WorkBuddy's coding Agent and opens the WorkBuddy international sign-in. This connection has
-its own account storage and the same WorkBuddy mark in setup, Settings, and the model picker.
-After sign-in, each model offered at `x0.00` appears in the model
-picker with its current rate in the tooltip. Models with a different or unknown rate stay in
-Settings with the rate, when reported, and a disabled switch. Two entries with the same name
-keep their native model IDs. See [Model policy](model-policy-behavior.md).
+The built-in WorkBuddy Agent uses the international account connected in Settings → Agents →
+WorkBuddy. Nodex manages the CodeBuddy CLI and its isolated sign-in. Chats retain their instance
+and exact native model ID across restarts. Account, model picker and usage meter share the
+WorkBuddy mark. The account and meter show the credits remaining across the account’s credit
+packages. A reported zero is a balance. A failed refresh retains the last reading when the
+account matches. **View usage** opens the international account’s usage page.
+See [Model policy](model-policy-behavior.md) for model rates and spending choices.
 
 ## Models and execution
 
