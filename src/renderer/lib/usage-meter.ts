@@ -67,7 +67,7 @@ export interface UsageBalance {
   /** In the currency's major unit; zero or less is used up. */
   readonly amount: number;
   /** An ISO 4217 code. */
-  readonly currency: string;
+  readonly currency: string | null;
   /** What is left of the balance since it was last topped up; null until that is known. */
   readonly remainingPercent: number | null;
 }
@@ -287,6 +287,11 @@ export function formatUsageBalance(
   balance: Pick<UsageBalance, "amount" | "currency">,
   locale: string = getIntl().locale,
 ): string {
+  if (balance.currency === null)
+    return getIntl().formatMessage(
+      { id: "lib.usageMeter.creditAmount", defaultMessage: "{amount, number} credits" },
+      { amount: balance.amount },
+    );
   try {
     return new Intl.NumberFormat(locale, {
       style: "currency",
@@ -363,7 +368,8 @@ export function describeUsageMeter(
     balance,
     level: binding
       ? { remainingPercent: binding.remainingPercent, severity: binding.severity }
-      : balance
+      : balance &&
+          (balance.currency !== null || balance.remainingPercent !== null || balance.amount === 0)
         ? {
             remainingPercent: balance.amount <= 0 ? 0 : (balance.remainingPercent ?? 100),
             severity: balance.severity,
@@ -721,15 +727,23 @@ export function runtimeUsageReading(provider: RuntimeProvider, readFailed: boole
       meter?.label ??
       provider.displayName ??
       definition.label,
-    account: auth.email ?? null,
-    plan: auth.label ?? null,
+    account: auth.email ?? (limits?.creditBalance ? (auth.label ?? null) : null),
+    plan: limits?.creditBalance?.plan ?? auth.label ?? null,
     metered: meter ? hasSubscriptionLimits(provider) : true,
     windows,
-    observedAt: windows.length > 0 ? epochMs(limits?.checkedAt) : null,
+    observedAt: windows.length > 0 || limits?.creditBalance ? epochMs(limits?.checkedAt) : null,
     readFailed: readFailed || limits?.unavailable?.reason === "probeFailed",
     // The Agent catalog reports windows only; the signed-in account's own reading has credits.
     credits: null,
-    balance: null,
+    balance: limits?.creditBalance
+      ? {
+          amount: limits.creditBalance.remaining,
+          currency: null,
+          remainingPercent: limits.creditBalance.total
+            ? Math.min(100, (100 * limits.creditBalance.remaining) / limits.creditBalance.total)
+            : null,
+        }
+      : null,
     ...(meter?.separateQuotas ? { separateQuotas: true } : {}),
   };
 }

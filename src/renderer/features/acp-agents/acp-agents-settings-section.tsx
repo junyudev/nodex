@@ -15,12 +15,10 @@ import { focusFallbackRef } from "@/lib/focus-fallback";
 import { appScope, useScopeHandle } from "@/lib/maitai";
 import { openModal } from "@/lib/modal-registry";
 import {
-  ACP_AGENT_INSTANCE_LIMIT,
   WORKBUDDY_INSTANCE_ID,
-  WORKBUDDY_NAME,
   type AcpAgentInstanceConfig,
 } from "../../../shared/acp-agent-settings";
-import { acpRegistryAgent } from "../../../shared/agents/acp-registry";
+import { managedAcpBinding } from "../../../shared/agents/acp-registry";
 import type { AgentDefinition } from "../../../shared/agents/definition";
 import { agentSettingsTarget, useAgentSettingsNavigation } from "@/lib/agent-settings-navigation";
 import { installReviewedVersion } from "./acp-agent-actions";
@@ -39,7 +37,6 @@ import {
 import { AcpStatusText } from "./acp-status-text";
 import type { AcpAgentsOwner, AcpAgentsSnapshot } from "./acp-agents-owner";
 import { acpAgentsOwner, useAcpAgents } from "./use-acp-agents";
-import { openWorkBuddySetupDialog } from "./workbuddy-setup-dialog";
 
 function AcpAgentLabel({
   instanceId,
@@ -50,10 +47,7 @@ function AcpAgentLabel({
 }) {
   return (
     <span className="flex min-w-0 items-center gap-2">
-      <AgentInstanceIcon
-        binding={{ driver: acpRegistryAgent.driver, instanceId }}
-        className="size-3.5"
-      />
+      <AgentInstanceIcon binding={managedAcpBinding(instanceId)} className="size-3.5" />
       <span className="truncate">{name}</span>
     </span>
   );
@@ -255,7 +249,8 @@ export function AcpAgentsSettingsSection({
   const snapshot = useAcpAgents(owner);
   const appHandle = useScopeHandle(appScope);
   const openAgentSettings = useAgentSettingsNavigation();
-  const instances = snapshot.settings?.instances ?? [];
+  const instances =
+    snapshot.settings?.instances.filter(({ id }) => id !== WORKBUDDY_INSTANCE_ID) ?? [];
   const anchored = instances.find(({ id }) => acpAgentAnchor(id) === anchor)?.id ?? null;
   const [expanded, setExpanded] = useState<string | null>(null);
   const [openedAnchor, setOpenedAnchor] = useState<string | null>(null);
@@ -351,25 +346,6 @@ export function AcpAgentsSettingsSection({
             />
           </NodexButton>
         </div>
-      ) : null}
-      {snapshot.settings && !instances.some(({ id }) => id === WORKBUDDY_INSTANCE_ID) ? (
-        <NodexSettingsRow
-          label={<AcpAgentLabel instanceId={WORKBUDDY_INSTANCE_ID} name={WORKBUDDY_NAME} />}
-        >
-          <NodexButton
-            size="toolbar"
-            variant="secondary"
-            disabled={instances.length >= ACP_AGENT_INSTANCE_LIMIT}
-            onClick={() =>
-              openWorkBuddySetupDialog(appHandle, {
-                owner,
-                onOpenSettings: (instanceId) => setExpanded(instanceId),
-              })
-            }
-          >
-            <FormattedMessage id="acpAgents.workBuddy.setUp" defaultMessage="Set up" />
-          </NodexButton>
-        </NodexSettingsRow>
       ) : null}
       {instances.map((instance) => (
         <AgentRow

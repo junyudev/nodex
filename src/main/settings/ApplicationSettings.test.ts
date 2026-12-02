@@ -1154,7 +1154,13 @@ it.effect(
       );
       const input = { environment: {}, hostHomeDirectory: root, settingsPath };
       const settings = yield* makeApplicationSettings(input);
-      const defaults = { antigravity: true, claude: true, codex: false, nodexCredit: true };
+      const defaults = {
+        antigravity: true,
+        claude: true,
+        codex: false,
+        nodexCredit: true,
+        workbuddy: true,
+      };
       assert.deepEqual((yield* settings.snapshot()).usageMeters, defaults);
       const changes = yield* settings.usageMeterSettingsChanges.pipe(
         Stream.take(3),
@@ -1162,7 +1168,13 @@ it.effect(
         Effect.forkScoped,
       );
       yield* Effect.yieldNow;
-      const hidden = { antigravity: false, claude: false, codex: false, nodexCredit: false };
+      const hidden = {
+        antigravity: false,
+        claude: false,
+        codex: false,
+        nodexCredit: false,
+        workbuddy: false,
+      };
       yield* settings.update({ type: "update-usage-meters", input: hidden });
       yield* settings.update({ type: "update-usage-meters", input: hidden });
       const reopened = yield* makeApplicationSettings(input);
@@ -1175,7 +1187,13 @@ it.effect(
       );
       assert.strictEqual(malformed._tag, "Failure");
       assert.deepEqual((yield* settings.snapshot()).usageMeters, hidden);
-      const shown = { antigravity: true, claude: true, codex: true, nodexCredit: true };
+      const shown = {
+        antigravity: true,
+        claude: true,
+        codex: true,
+        nodexCredit: true,
+        workbuddy: true,
+      };
       yield* settings.update({ type: "update-usage-meters", input: shown });
       assert.deepEqual(yield* Fiber.join(changes), [defaults, hidden, shown]);
       assert.deepEqual(parseToml(readFileSync(settingsPath, "utf8")).plugin, { name: "keep" });
@@ -1481,6 +1499,7 @@ it.effect(
         nodexOff: true,
         exceptions: ['["nodex","codex","gpt-6.1-sol"]'],
         agentsMayChooseCredit: false,
+        workBuddyRateLimits: { '["acp-workbuddy","flash-sg"]': 0.03 },
       };
       yield* settings.update({ type: "update-model-policy", input: policy });
       const reopened = yield* makeApplicationSettings(input);
@@ -1490,6 +1509,7 @@ it.effect(
         codex: true,
         claude: true,
         nodexCredit: true,
+        workbuddy: true,
       });
       assert.deepEqual(parseToml(readFileSync(settingsPath, "utf8")).plugin, { name: "keep" });
       const bad = yield* Effect.result(

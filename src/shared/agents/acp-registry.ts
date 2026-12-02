@@ -1,3 +1,4 @@
+import { WORKBUDDY_BINDING } from "./workbuddy.ts";
 import type { AgentDefinition } from "./definition.ts";
 
 export const acpRegistryAgent = {
@@ -12,8 +13,8 @@ export const acpRegistryAgent = {
   capabilities: { automation: { modelSource: "discovery" } },
 } as const satisfies AgentDefinition;
 
-/** The dedicated WorkBuddy connection has the same identity before and after setup. */
-export const WORKBUDDY_BINDING = {
-  driver: acpRegistryAgent.driver,
-  instanceId: "acp-workbuddy",
-} as const;
+/** Instance IDs also identify historical WorkBuddy chats and their managed account. */
+export const managedAcpBinding = (instanceId: string) =>
+  instanceId === WORKBUDDY_BINDING.instanceId
+    ? WORKBUDDY_BINDING
+    : { driver: acpRegistryAgent.driver, instanceId };

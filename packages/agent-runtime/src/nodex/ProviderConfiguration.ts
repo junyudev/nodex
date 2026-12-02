@@ -17,7 +17,7 @@ import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
-import { AcpRegistrySettings } from "@nodex/provider-acp-registry/settings";
+import { AcpRegistrySettings, usesManagedAcp } from "@nodex/provider-acp-registry/settings";
 import type { ServerSettingsService } from "../serverSettings.ts";
 import * as Registry from "../provider/ProviderInstanceRegistryMutator.ts";
 import * as Sessions from "../orchestration-v2/ProviderSessionManager.ts";
@@ -232,7 +232,7 @@ const decodeAcpSettings = Schema.decodeUnknownOption(AcpRegistrySettings);
 type NativeScope = readonly [agentIdentity: string, storageScope: string | undefined];
 
 const nativeScopeOf = (entry: ProviderInstanceConfig): NativeScope | undefined => {
-  if (entry.driver !== "acpRegistry" || entry.unavailable) return undefined;
+  if (!usesManagedAcp(entry.driver) || entry.unavailable) return undefined;
   const settings = Option.getOrUndefined(decodeAcpSettings(entry.config ?? {}));
   if (!settings) return undefined;
   return [
@@ -265,7 +265,7 @@ export const make = Effect.fn("AgentRuntime.makeProviderConfiguration")(function
     const next = new Map<string, NativeScope>();
     for (const [id, entry] of Object.entries(config)) {
       const scope = nativeScopeOf(entry) ?? nativeScopes.get(id);
-      if (scope && (entry.driver === "acpRegistry" || entry.unavailable)) next.set(id, scope);
+      if (scope && (usesManagedAcp(entry.driver) || entry.unavailable)) next.set(id, scope);
     }
     nativeScopes = next;
   };
@@ -312,7 +312,7 @@ export const make = Effect.fn("AgentRuntime.makeProviderConfiguration")(function
           continue;
         const next = nativeScopeOf(after);
         // The registry reports invalid driver configuration for this instance.
-        if ((after.driver === "acpRegistry" && !next) || Equal.equals(previous, next)) continue;
+        if ((usesManagedAcp(after.driver) && !next) || Equal.equals(previous, next)) continue;
         const mappings =
           yield* sql`SELECT provider_thread_id FROM orchestration_v2_projection_provider_threads WHERE provider_instance_id = ${id} LIMIT 1`.pipe(
             Effect.mapError(

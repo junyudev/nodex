@@ -82,7 +82,7 @@ test("switches persist independently and update an already-open rail in another 
     );
     expect(view.getByRole("button", { name: "Loading Claude usage" })).not.toBeNull();
     expect(view.getByRole("button", { name: "Sign in to Codex" })).not.toBeNull();
-    for (const label of ["Antigravity", "Claude", "Codex", "Nodex credits"]) {
+    for (const label of ["Antigravity", "Claude", "Codex", "Nodex credits", "WorkBuddy"]) {
       const control = section.getByRole("switch", { name: label });
       await act(async () => {
         fireEvent.click(control);
@@ -93,7 +93,13 @@ test("switches persist independently and update an already-open rail in another 
         expect((control as HTMLButtonElement).disabled).toBe(false);
       });
     }
-    expect(saved).toEqual({ antigravity: false, claude: false, codex: false, nodexCredit: false });
+    expect(saved).toEqual({
+      antigravity: false,
+      claude: false,
+      codex: false,
+      nodexCredit: false,
+      workbuddy: false,
+    });
     await waitFor(() => {
       expect(view.queryByRole("button", { name: "Loading Claude usage" })).toBeNull();
       expect(view.queryByRole("button", { name: "Sign in to Codex" })).toBeNull();
@@ -106,7 +112,13 @@ test("switches persist independently and update an already-open rail in another 
     await waitFor(() =>
       expect(view.getByRole("button", { name: "Sign in to Codex" })).not.toBeNull(),
     );
-    expect(saved).toEqual({ antigravity: false, claude: false, codex: true, nodexCredit: false });
+    expect(saved).toEqual({
+      antigravity: false,
+      claude: false,
+      codex: true,
+      nodexCredit: false,
+      workbuddy: false,
+    });
   } finally {
     view.unmount();
     settingsClient.clear();

@@ -104,6 +104,11 @@ const registryUrl = ${JSON.stringify(registryUrl)};
 const archiveUrl = ${JSON.stringify(archiveUrl)};
 globalThis.fetch = async (input, init) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  if (url === "https://www.workbuddy.ai/billing/meter/get-user-resource-summary") {
+    if (!${Boolean(scenario.workBuddyAccount)} || init?.method !== "POST" || new Headers(init.headers).get("authorization") !== "Bearer fixture-token")
+      return new Response(null, {status: 401});
+    return Response.json({code: 0, data: {SubscriptionPackageName: "Free", Packages: [{CapacityUnit: "credits", CycleRemainCapacity: "160", CycleTotalCapacity:"250"}]}});
+  }
   if (url !== registryUrl && url !== archiveUrl) return originalFetch(input, init);
   const method = init?.method ?? (typeof input === "object" && "method" in input ? input.method : "GET");
   if (method !== "GET") throw new Error("Unexpected ACP fixture request method");

@@ -88,3 +88,7 @@ export const AcpRegistrySettings = makeProviderSettingsSchema(
   },
 );
 export type AcpRegistrySettings = typeof AcpRegistrySettings.Type;
+
+/** These drivers share the Registry's installation and isolated ACP connection lifecycle. */
+export const usesManagedAcp = (driver: string | undefined) =>
+  driver === "acpRegistry" || driver === "workbuddy";

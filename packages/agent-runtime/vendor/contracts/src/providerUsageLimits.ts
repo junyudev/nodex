@@ -53,6 +53,11 @@ export const ServerProviderUsageLimits = Schema.Struct({
   /** Opaque credential identity when the provider does not report an account. */
   credentialFingerprint: Schema.optional(TrimmedNonEmptyString),
   resetCredits: Schema.optional(ServerProviderResetCredits),
+  creditBalance: Schema.optional(Schema.Struct({
+    remaining: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+    total: Schema.optional(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
+    plan: Schema.optional(TrimmedNonEmptyString),
+  })),
   /** Provider-owned usage settings when quota windows are not available to the client. */
   externalUsage: Schema.optional(
     Schema.Struct({

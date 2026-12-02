@@ -67,6 +67,7 @@ const scenarioSchema = z.object({
   authMethodIds: z.array(z.string().min(1)).min(1).optional(),
   requireAuthenticationBeforeSession: z.boolean().default(false),
   authenticationStatePath: z.string().optional(),
+  workBuddyAccount: z.boolean().optional(),
   authenticationResult: z.enum(["success", "failure", "cancelled"]).default("success"),
   fsRead: z
     .object({
@@ -716,6 +717,13 @@ export const runScriptedAcpAgent = (): void => {
       observe({ method: "session/cancel", sessionId: context.params.sessionId });
       cancelPrompt?.();
     });
+
+  if (scenario.workBuddyAccount)
+    application.onRequest("_codebuddy.ai/getUserInfo", z.object({}), () => ({
+      userInfo: authenticated
+        ? { userId: "fixture-account", userNickname: "Demo", accessToken: "fixture-token" }
+        : undefined,
+    }));
 
   application.connect(
     ndJsonStream(

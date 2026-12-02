@@ -1,3 +1,4 @@
+import { usesManagedAcp } from "@nodex/provider-acp-registry/settings";
 import {
   type ProviderInstanceId,
   type ServerProvider,
@@ -71,7 +72,7 @@ export const hydrateCachedProvider = (input: {
 }): ServerProvider => {
   // ACP owns a configuration-bound discovery cache. Its current driver snapshot
   // already restored it; a second cache must not resurrect another launch recipe.
-  if (input.fallbackProvider.driver === "acpRegistry") return input.fallbackProvider;
+  if (usesManagedAcp(input.fallbackProvider.driver)) return input.fallbackProvider;
   if (!isCachedProviderCorrelated(input)) {
     return input.fallbackProvider;
   }

@@ -1,7 +1,8 @@
 import { isProviderInstanceId } from "@nodex/agent-runtime/contracts";
 import { z } from "zod";
 import { builtInAgentForRegistryId } from "./agents/registry";
-import { acpRegistryAgent, WORKBUDDY_BINDING } from "./agents/acp-registry";
+import { acpRegistryAgent } from "./agents/acp-registry";
+import { WORKBUDDY_BINDING } from "./agents/workbuddy";
 import { newAgentInstanceId } from "./agents/instance-id";
 import {
   AGENT_ENVIRONMENT_LIMIT,
@@ -116,7 +117,7 @@ export const AcpAgentInstanceFields = {
     .trim()
     .refine((id): boolean => isProviderInstanceId(id), "Invalid ACP Agent instance ID."),
   agentDefinitionId: text(256),
-  preset: z.literal("workbuddy").optional(),
+  preset: z.literal(WORKBUDDY_BINDING.driver).optional(),
   displayName: text(128),
   enabled: z.boolean(),
   source: AcpAgentSourceSchema,
@@ -138,7 +139,7 @@ export function hasValidAcpAgentPreset(
     readonly environment: readonly unknown[];
   },
 ): boolean {
-  if (instance.preset !== "workbuddy")
+  if (instance.preset !== WORKBUDDY_BINDING.driver)
     return instance.id !== WORKBUDDY_INSTANCE_ID && instance.credentials.kind !== "managed-home";
   return (
     instance.id === WORKBUDDY_INSTANCE_ID &&

@@ -16,7 +16,8 @@ import {
   WORKBUDDY_INSTANCE_ID,
   WORKBUDDY_REGISTRY_AGENT_ID,
 } from "../../../shared/acp-agent-settings";
-import { acpRegistryAgent } from "../../../shared/agents/acp-registry";
+import { managedAcpBinding } from "../../../shared/agents/acp-registry";
+import { WORKBUDDY_BINDING } from "../../../shared/agents/workbuddy";
 import type { AgentBackendBinding } from "../../../shared/agent-backend";
 import { agentDefinition } from "../../../shared/agents/registry";
 import {
@@ -102,7 +103,7 @@ export function useComposerAgentSetup({
             },
           }
         : {}),
-      onOpenSettings: (instanceId) => openSettings({ driver: acpRegistryAgent.driver, instanceId }),
+      onOpenSettings: (instanceId) => openSettings(managedAcpBinding(instanceId)),
     });
   const read = (
     binding: AgentBackendBinding,
@@ -290,11 +291,11 @@ export function useComposerAgentSetup({
     )
       rows.push({
         key: WORKBUDDY_INSTANCE_ID,
-        kind: acpRegistryAgent.driver,
+        kind: WORKBUDDY_BINDING.driver,
         instanceId: WORKBUDDY_INSTANCE_ID,
         label: intl.formatMessage({
-          id: "agentReadiness.freeWorkBuddyModels",
-          defaultMessage: "Free WorkBuddy models",
+          id: "agentReadiness.connectWorkBuddy",
+          defaultMessage: "Connect WorkBuddy",
         }),
         hint: agentReadinessActionLabel(
           { kind: "install", sourceId: WORKBUDDY_REGISTRY_AGENT_ID },

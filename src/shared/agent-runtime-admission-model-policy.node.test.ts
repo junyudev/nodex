@@ -55,8 +55,7 @@ describe("model policy", () => {
     it("automatically offers exact zero-rate WorkBuddy models while preserving individual choices", () => {
       const provider = {
         instanceId: "acp-workbuddy",
-        driver: "acpRegistry",
-        preset: "workbuddy",
+        driver: "workbuddy",
         models: [
           { slug: "flash", creditMultiplier: 0 },
           { slug: "flash-sg", creditMultiplier: 0.03 },
@@ -80,6 +79,23 @@ describe("model policy", () => {
         ]),
       ).toEqual(["flash-sg"]);
       expect(projectModelPolicyCatalog([provider], policy)[0]?.models).toHaveLength(4);
+      const approved = setModelOn(policy, provider, "flash-sg", true);
+      expect(
+        automaticModelCatalog(projectModelPolicyCatalog([provider], approved))[0]?.models.map(
+          (model) => model.slug,
+        ),
+      ).toEqual(["flash"]);
+      const onAt = (creditMultiplier: number | undefined) =>
+        projectModelPolicyCatalog(
+          [{ ...provider, models: [{ slug: "flash-sg", creditMultiplier }] }],
+          approved,
+        )[0]?.models[0]?.policy.on;
+      expect([onAt(0.03), onAt(0.02), onAt(0.04), onAt(undefined)]).toEqual([
+        true,
+        true,
+        false,
+        false,
+      ]);
     });
     it("preserves individual exceptions through provider off/on and account changes", () => {
       const off = setModelOn(defaults, credit, "sol", false);

@@ -194,6 +194,8 @@ export function AcpAgentAccount({
       : availableMethods;
   const urlAction = provider?.auth.action ?? failure?.authAction ?? null;
   // A newer refusal (the instance's status asks for sign-in) outranks an earlier account read.
+  const accountName =
+    provider?.auth.email || (instance.preset === "workbuddy" ? provider?.auth.label : undefined);
   const signedIn =
     !needsSignIn &&
     (provider?.auth.status === "authenticated" || (state?.phase === "succeeded" && !active));
@@ -229,13 +231,13 @@ export function AcpAgentAccount({
                   defaultMessage: "Continue signing in from your browser.",
                 });
   else if (signedIn)
-    description = provider?.auth.email
+    description = accountName
       ? intl.formatMessage(
           {
             id: "acpAgents.acpAgentAccount.signedInAsValue",
             defaultMessage: "Signed in as {value1}",
           },
-          { value1: provider.auth.email },
+          { value1: accountName },
         )
       : intl.formatMessage({
           id: "acpAgents.acpAgentAccount.signedIn",

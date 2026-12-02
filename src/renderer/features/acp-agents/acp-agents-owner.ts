@@ -1,3 +1,4 @@
+import { managedAcpBinding } from "../../../shared/agents/acp-registry";
 import { newAgentInstanceId } from "../../../shared/agents/instance-id";
 import { repairLegacyAcpInstanceId } from "../../../shared/agents/legacy-identity";
 import { agentAccountsRuntime, type AgentAccountsRuntime } from "../../lib/agent-accounts-runtime";
@@ -561,7 +562,7 @@ export function createAcpAgentsOwner(input: {
     const existing = accounts.get(instanceId);
     if (existing) return existing;
     const created = createAgentAccountOwner({
-      backend: { driver: "acpRegistry", instanceId: instanceId },
+      backend: managedAcpBinding(instanceId),
       runtime: input.accountRuntime ?? agentAccountsRuntime,
       onSignedIn: () => {
         const activity = snapshot.activities.get(instanceId);

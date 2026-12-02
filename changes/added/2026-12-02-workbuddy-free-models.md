@@ -5,4 +5,4 @@ media:
     dark: 1240a7d623281a9d5e8dd1d622ba78d6f50207a3f6d46fdd0bc7ec5da4bd3c4d.png
 ---
 
-Use WorkBuddy’s free models straight from the Nodex model picker. Sign in with your WorkBuddy account to see which models are currently free, including DeepSeek when available. Settings and the picker show WorkBuddy’s latest rates.
+Connect WorkBuddy in Settings → Agents to see your remaining credits and use its models in Nodex. Zero-rate models appear automatically. Enable a paid model at its displayed rate when you want to use it. Each chat checks its chosen rate before sending.

@@ -1,7 +1,7 @@
 import { buildAgentProfileProvider } from "../main/agent-backend/profile-providers";
 import { agentDefinition } from "../shared/agents/registry";
 import { CODEX_BINDING, codexAgent } from "../shared/agents/codex";
-import { acpRegistryAgent } from "../shared/agents/acp-registry";
+import { managedAcpBinding } from "../shared/agents/acp-registry";
 import { declaredSubscriptionAgents } from "../shared/subscription-usage";
 
 import { ExecutionNode } from "./ExecutionNodeLive";
@@ -700,7 +700,7 @@ const supervisor = Layer.effectContext(
         if (!id) continue;
         providers[id] = yield* preparedProvider(
           id,
-          { driver: acpRegistryAgent.driver, displayName: configured.displayName },
+          { driver: managedAcpBinding(id).driver, displayName: configured.displayName },
           Effect.gen(function* () {
             const launch = configured.enabled ? yield* settings.acpLaunchConfiguration(id) : null;
             const provider = acpProviderConfiguration({
@@ -1076,9 +1076,19 @@ const supervisor = Layer.effectContext(
     const subscriptionUsage = yield* makeSubscriptionUsage({
       meters: (yield* settings.snapshot()).usageMeters,
       meterChanges: settings.usageMeterSettingsChanges,
-      declared: settings
-        .snapshot()
-        .pipe(Effect.map((snapshot) => declaredSubscriptionAgents(snapshot.agentProfiles))),
+      declared: settings.snapshot().pipe(
+        Effect.map((snapshot) =>
+          declaredSubscriptionAgents([
+            ...snapshot.agentProfiles,
+            ...snapshot.acpAgents.instances.map((instance) => ({
+              ...managedAcpBinding(instance.id),
+              id: instance.id,
+              enabled: instance.enabled,
+              settings: {},
+            })),
+          ]),
+        ),
+      ),
       known: product.knownCatalog(),
       refresh: (instanceIds) => product.catalog({ instanceIds, refresh: true, readUsage: true }),
       refreshWhileRunning: (instanceIds) =>

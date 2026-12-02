@@ -1,3 +1,4 @@
+import { usesManagedAcp } from "@nodex/provider-acp-registry/settings";
 import { boundedToolOutputImage } from "@nodex/runtime-shared/toolOutput";
 import { isDeepStrictEqual } from "node:util";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -63,7 +64,7 @@ export function makeCaptures() {
     if (
       (item.mcpToolCall !== undefined &&
         ((item.nativeItemRef?.driver !== "antigravity" &&
-          item.nativeItemRef?.driver !== "acpRegistry") ||
+          !usesManagedAcp(item.nativeItemRef?.driver)) ||
           item.mcpToolCall.server !== "node_repl" ||
           item.mcpToolCall.result?.content.some(boundedToolOutputImage))) ||
       !attemptId ||

@@ -79,7 +79,7 @@ export function declaredSubscriptionAgents(
 /** Epoch milliseconds when this Agent's usage windows were read; null without windows. */
 export function subscriptionUsageReadAt(provider: Provider): number | null {
   const limits = provider.usageLimits;
-  if (!limits || limits.windows.length === 0) return null;
+  if (!limits || (!limits.creditBalance && limits.windows.length === 0)) return null;
   const readAt = Date.parse(limits.checkedAt);
   return Number.isFinite(readAt) ? readAt : null;
 }

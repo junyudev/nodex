@@ -110,7 +110,11 @@ function canonicalModelSelectionOptions(
  * an omitted empty option list as presentation details.
  */
 export function modelSelectionsEqual(left: ModelSelection, right: ModelSelection): boolean {
-  if (left.instanceId !== right.instanceId || left.model !== right.model) {
+  if (
+    left.instanceId !== right.instanceId ||
+    left.model !== right.model ||
+    (left.maxCreditMultiplier ?? 0) !== (right.maxCreditMultiplier ?? 0)
+  ) {
     return false;
   }
   const leftOptions = canonicalModelSelectionOptions(left);

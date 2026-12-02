@@ -1,3 +1,4 @@
+import { workBuddyBalance } from "../../vendor/provider-acp-registry/src/server/workbuddyAccount.ts";
 import { AcpRegistryOperationError, ProviderInstanceId } from "@nodex/runtime-contracts";
 import { AcpRegistrySettings } from "@nodex/provider-acp-registry/settings";
 import { describe, expect, it } from "@effect/vitest";
@@ -111,7 +112,7 @@ describe("acpRegistrySnapshotReadiness", () => {
       },
     });
 
-    expect(snapshot.preset).toBe("workbuddy");
+    expect(snapshot.driver).toBe("workbuddy");
     expect(snapshot.models.map(({ slug, creditMultiplier }) => [slug, creditMultiplier])).toEqual([
       ["deepseek-sg", 0.03],
       ["deepseek", 0],
@@ -581,4 +582,17 @@ describe("acpRegistrySnapshotReadiness", () => {
       });
     }),
   );
+});
+
+it("reads credit packages in both provider units and preserves a known zero independently of total", () => {
+  const read = (...Packages: unknown[]) => workBuddyBalance({ code: 0, data: { Packages } });
+  expect(read({ CapacityUnit: "credits", CycleRemainCapacity: "0" })).toEqual({ remaining: 0 });
+  expect(
+    read(
+      { CapacityUnit: "credit", CycleRemainCapacity: "2.5", CycleTotalCapacity: "10" },
+      { CapacityUnit: "credits", CycleRemainCapacity: 4, CycleTotalCapacity: 5 },
+      { CapacityUnit: "requests" },
+    ),
+  ).toEqual({ remaining: 6.5, total: 15 });
+  expect(() => read({ CapacityUnit: "credits", CycleRemainCapacity: "" })).toThrow();
 });

@@ -212,7 +212,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
     ? yield* makeWorkbuddyPromptAdmission(options, runtimeCoordinator)
     : undefined;
   const flavor: AcpAdapterV2Flavor = {
-    driver: ACP_REGISTRY_PROVIDER,
+    driver: isWorkbuddy ? ProviderDriverKind.make("workbuddy") : ACP_REGISTRY_PROVIDER,
     capabilities: AcpProviderCapabilitiesV2,
     customModels: options.settings.customModels,
     startupModelId: "default",
@@ -347,7 +347,7 @@ export const AcpRegistryAdapterV2Driver: ProviderAdapterDriver<
         nativeLogging: (threadId) =>
           makeNativeLogger({
             nativeEventLogger: providerEventLoggers.native,
-            provider: ACP_REGISTRY_PROVIDER,
+            provider: input.config.preset === "workbuddy" ? ProviderDriverKind.make("workbuddy") : ACP_REGISTRY_PROVIDER,
             threadId,
           }),
       });

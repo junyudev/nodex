@@ -57,7 +57,8 @@ import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.
 import * as AcpRegistryAuth from "./auth.ts";
 import * as AcpRegistryConnectionState from "./connectionState.ts";
 
-const DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
+const registryKind = ProviderDriverKind.make("acpRegistry");
+const workbuddyKind = ProviderDriverKind.make("workbuddy");
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
 // How long a successful discovery probe stays valid. Periodic health
 // refreshes reuse it instead of spawning a fresh disposable ACP session;
@@ -66,7 +67,7 @@ const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
 const PROBE_SUCCESS_TTL_MS = 15 * 60 * 1_000;
 const WORKBUDDY_CATALOG_TTL_MS = 60 * 1_000;
 const MAINTENANCE = makeManualOnlyProviderMaintenanceCapabilities({
-  provider: DRIVER_KIND,
+  provider: registryKind,
   packageName: null,
 });
 
@@ -216,8 +217,7 @@ function baseSnapshot(
         officialAcpRegistryIconUrlForAgentId(input.settings.agentId));
   return {
     instanceId: input.instanceId,
-    driver: DRIVER_KIND,
-    ...(input.settings.preset ? { preset: input.settings.preset } : {}),
+    driver: input.settings.preset === "workbuddy" ? workbuddyKind : registryKind,
     ...(input.displayName ? { displayName: input.displayName } : {}),
     ...(input.accentColor ? { accentColor: input.accentColor } : {}),
     ...(iconUrl ? { iconUrl } : {}),
@@ -231,9 +231,10 @@ function baseSnapshot(
     installed: input.installed,
     installationSource: input.settings.source === "local"
       ? { kind: "external" }
-      : { kind: "managed", id: DRIVER_KIND },
+      : { kind: "managed", id: registryKind },
     version: input.version,
     status: input.settings.enabled ? input.status : "disabled",
+    ...(input.probe?.account ? { usageLimits: input.probe.account.limits } : {}),
     auth: { ...input.auth, canLogout: input.auth.canLogout ?? false },
     discovery: {
       status: input.probe ? "ready" : input.probeError ? "failed" : "unknown",
@@ -304,7 +305,7 @@ export function applyAcpRegistryLiveConfiguration(
             ?.capabilities?.inputModalities,
       },
       customModels,
-      provider.preset,
+      provider.driver === workbuddyKind ? "workbuddy" : undefined,
     ),
   };
 }
@@ -381,7 +382,8 @@ export function buildCheckedAcpRegistrySnapshot(
     auth: input.probe
       ? {
           // Discovery sessions and an empty auth-method list do not prove sign-in.
-          status: "unknown",
+          status: input.probe.account?.limits.credentialFingerprint ? "authenticated" : "unknown",
+          ...(input.probe.account?.name ? { label: input.probe.account.name } : {}),
           canLogout: input.probe.probe.sessionManagement.canLogout,
         }
       : input.probeError?.reason === "authentication_failed"
@@ -497,11 +499,13 @@ export const checkAcpRegistryProviderReadiness = Effect.fn(
 export type AcpRegistryDriverEnv = AcpRegistryAdapterV2DriverEnv | ProviderHost.ProviderHost;
 
 /** Canonical provider-instance wrapper for ACP Registry orchestration adapters. */
-export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryDriverEnv> = {
-  driverKind: DRIVER_KIND,
+const managedAcpDriver = (
+  driverKind: ProviderDriverKind,
+): ProviderDriver<AcpRegistrySettings, AcpRegistryDriverEnv> => ({
+  driverKind,
   metadata: {
-    displayName: "ACP Registry",
-    supportsMultipleInstances: true,
+    displayName: driverKind === workbuddyKind ? "WorkBuddy" : "ACP Registry",
+    supportsMultipleInstances: driverKind !== workbuddyKind,
     hasDefaultInstance: false,
   },
   configSchema: AcpRegistrySettings,
@@ -525,8 +529,9 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const hostEnvironment = yield* HostProcess.Environment;
       const host = yield* ProviderHost.ProviderHost;
+      // Both drivers continue native CodeBuddy sessions in their original instance namespace.
       const continuationIdentity = defaultProviderContinuationIdentity({
-        driverKind: DRIVER_KIND,
+        driverKind: registryKind,
         instanceId,
       });
       const identity = {
@@ -535,8 +540,13 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         accentColor,
         continuationKey: continuationIdentity.continuationKey,
       };
-      const effectiveConfig = { ...config, enabled } satisfies AcpRegistrySettings;
-      const isWorkbuddy = effectiveConfig.preset === "workbuddy";
+      const { preset: _legacyPreset, ...launchConfig } = config;
+      const isWorkbuddy = driverKind === workbuddyKind;
+      const effectiveConfig: AcpRegistrySettings = {
+        ...launchConfig,
+        ...(isWorkbuddy ? { preset: "workbuddy" } : {}),
+        enabled,
+      };
       const catalogTtl = isWorkbuddy ? WORKBUDDY_CATALOG_TTL_MS : PROBE_SUCCESS_TTL_MS;
       const processEnvironment = yield* mergeProviderInstanceEnvironment(environment, {
         host: config.inheritEnvironment === false ? {} : hostEnvironment,
@@ -547,12 +557,12 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         accentColor,
         environment,
         enabled,
-        config,
+        config: effectiveConfig,
       }).pipe(
         Effect.mapError(
           (cause) =>
             new ProviderDriverError({
-              driver: DRIVER_KIND,
+              driver: driverKind,
               instanceId,
               detail: "Failed to build ACP Registry orchestration adapter.",
               cause,
@@ -591,6 +601,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             ...withoutMessage,
             discovery: saved.discovery,
             auth: saved.auth,
+            ...(saved.usageLimits ? { usageLimits: saved.usageLimits } : {}),
             status: saved.discovery?.status === "failed" ? ("warning" as const) : base.status,
             models: providerModelsFromSettings(
               saved.models.filter((model) => !model.isCustom),
@@ -689,7 +700,16 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
               generation: cacheState.generation,
             };
           }
-          const enriched = yield* enrichProvider;
+          const latest = yield* enrichProvider;
+          const prior = baseSnapshot.usageLimits;
+          const limits = latest.usageLimits;
+          const enriched =
+            limits?.unavailable &&
+            prior?.creditBalance &&
+            prior.credentialFingerprint &&
+            prior.credentialFingerprint === limits.credentialFingerprint
+              ? { ...latest, usageLimits: { ...prior, unavailable: limits.unavailable } }
+              : latest;
           yield* connectionState.setDiscovery(enriched);
           if (enriched.status === "ready") {
             yield* Ref.update(enrichmentCache, (current) =>
@@ -765,11 +785,18 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                 );
           if (Option.isNone(runtimeCoordinator)) return publishEnrichment;
 
+          // A connect can finish before the visible snapshot refreshes. Apply model/command
+          // events to the checked account so they cannot erase the balance or sign-in identity.
+          const discoveryBase = isWorkbuddy
+            ? connectionState.getDiscovery.pipe(
+                Effect.flatMap((saved) => saved ? Effect.succeed(saved) : getSnapshot),
+              )
+            : getSnapshot;
           const publishLiveCommands = runtimeCoordinator.value.watchAvailableCommands(
             instanceId,
             ({ slashCommands, skills }) =>
               liveSnapshotSemaphore.withPermit(
-                getSnapshot.pipe(
+                discoveryBase.pipe(
                   Effect.flatMap((current) => {
                     const next = {
                       ...current,
@@ -789,7 +816,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             instanceId,
             (configuration) =>
               liveSnapshotSemaphore.withPermit(
-                getSnapshot.pipe(
+                discoveryBase.pipe(
                   Effect.flatMap((current) =>
                     Effect.gen(function* () {
                       const next = applyAcpRegistryLiveConfiguration(
@@ -799,10 +826,10 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                       );
                       yield* connectionState.setDiscovery(next);
                       if (isWorkbuddy) {
-                        const now = yield* Clock.currentTimeMillis;
+                        // A rates-only read must not renew the account balance's lifetime.
                         yield* Ref.update(enrichmentCache, (current) => ({
                           ...current,
-                          entry: { provider: next, expiresAt: now + catalogTtl },
+                          entry: current.entry ? { ...current.entry, provider: next } : null,
                         }));
                       }
                       const safe = yield* connectionState.getDiscovery;
@@ -842,7 +869,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         Effect.mapError(
           (cause) =>
             new ProviderDriverError({
-              driver: DRIVER_KIND,
+              driver: driverKind,
               instanceId,
               detail: "Failed to build the ACP Registry provider snapshot.",
               cause,
@@ -917,7 +944,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
 
       return {
         instanceId,
-        driverKind: DRIVER_KIND,
+        driverKind,
         continuationIdentity,
         displayName,
         accentColor,
@@ -1107,4 +1134,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         },
       } satisfies ProviderInstance;
     }),
-};
+});
+
+export const AcpRegistryDriver = managedAcpDriver(registryKind);
+export const WorkBuddyDriver = managedAcpDriver(workbuddyKind);

@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import type { ScopeHandle } from "@/lib/maitai";
 import { openModal, type ModalCloseProps } from "@/lib/modal-registry";
-import { acpRegistryAgent } from "../../../shared/agents/acp-registry";
+import { managedAcpBinding } from "../../../shared/agents/acp-registry";
 import { AcpAgentAccount } from "./acp-agent-account";
 import { installReviewedVersion } from "./acp-agent-actions";
 import { acpInstanceStatus, type AcpInstanceStatus } from "./acp-agent-model";
@@ -212,10 +212,7 @@ export function AcpAgentSetupDialog({
         <NodexDialogFrame>
           <NodexDialogHeader>
             <NodexDialogTitle className="flex items-center gap-2">
-              <AgentInstanceIcon
-                binding={{ driver: acpRegistryAgent.driver, instanceId }}
-                className="icon-sm"
-              />
+              <AgentInstanceIcon binding={managedAcpBinding(instanceId)} className="icon-sm" />
               <span className="min-w-0 truncate">{instance?.displayName ?? "Agent"}</span>
             </NodexDialogTitle>
             {status ? <AcpStatusText status={status} /> : null}

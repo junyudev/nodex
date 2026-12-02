@@ -1,3 +1,4 @@
+import { workBuddyAgent, WORKBUDDY_BINDING } from "../../shared/agents/workbuddy";
 import {
   agentDefinition,
   agentSettingsSections,
@@ -67,6 +68,7 @@ export function agentSettingsKindForAnchor(
   anchor: string | null | undefined,
 ): AgentSettingsKind | null {
   if (!anchor) return null;
+  if (anchor === "acp-agent-" + WORKBUDDY_BINDING.instanceId) return workBuddyAgent.settingsAnchor;
   if (isAcpAgentsAnchor(anchor)) return "acp";
   if (isProviderKeyAnchor(anchor)) return "keys";
   return (

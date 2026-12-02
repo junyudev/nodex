@@ -34,5 +34,6 @@ export interface AgentModelSelection {
   readonly binding: AgentBackendBinding;
   readonly model: string;
   readonly options?: readonly { readonly id: string; readonly value: string | boolean }[];
+  readonly maxCreditMultiplier?: number | undefined;
   readonly modeId?: string;
 }

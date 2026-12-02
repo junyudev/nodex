@@ -3,6 +3,7 @@ import { utf8ToBytes } from "@noble/hashes/utils.js";
 import { isProviderInstanceId } from "@nodex/agent-runtime/contracts";
 import { z } from "zod";
 import type { AgentBackendBinding } from "../agent-backend.ts";
+import { WORKBUDDY_BINDING } from "./workbuddy.ts";
 import { acpRegistryAgent } from "./acp-registry.ts";
 import { antigravityAgent } from "./antigravity.ts";
 import { claudeAgent } from "./claude.ts";
@@ -45,7 +46,15 @@ export function repairLegacyAcpInstanceId(value: string): string {
 }
 
 export function decodeLegacyAgentBinding(value: unknown): AgentBackendBinding | null {
-  if (!value || typeof value !== "object" || !("kind" in value)) return null;
+  if (!value || typeof value !== "object") return null;
+  if (
+    "driver" in value &&
+    value.driver === acpRegistryAgent.driver &&
+    "instanceId" in value &&
+    value.instanceId === WORKBUDDY_BINDING.instanceId
+  )
+    return WORKBUDDY_BINDING;
+  if (!("kind" in value)) return null;
   const { kind } = value;
   const explicit = "runtimeInstanceId" in value ? value.runtimeInstanceId : undefined;
   if (explicit !== undefined && !isProviderInstanceId(explicit)) return null;

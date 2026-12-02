@@ -29,6 +29,7 @@ export const AgentRuntimeComposerSelectionSchema = z.strictObject({
     AgentBackendBindingSchema,
   ),
   model: z.string().trim().min(1).max(256),
+  maxCreditMultiplier: z.number().nonnegative().optional(),
   options: AgentRuntimeComposerOptionsSchema.optional(),
   modeId: z.string().min(1).max(256).optional(),
 });

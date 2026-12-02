@@ -52,6 +52,7 @@ export const AgentRuntimeModelSelectionSchema = z
   .object({
     instanceId: id,
     model: z.string().trim().min(1).max(512),
+    maxCreditMultiplier: z.number().nonnegative().optional(),
     options: z
       .array(z.object({ id, value: z.union([z.string().min(1), z.boolean()]) }).strict())
       .max(64)

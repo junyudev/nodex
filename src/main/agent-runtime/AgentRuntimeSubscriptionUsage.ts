@@ -185,14 +185,23 @@ export const make = Effect.fn("AgentRuntimeSubscriptionUsage.make")(function* (
   const readKnown = reads.withPermits(1)(
     Effect.gen(function* () {
       const current = yield* SubscriptionRef.get(snapshot);
-      if (!anyMeterEnabled(yield* Ref.get(meters), current.providers)) return;
+      const enabled = yield* Ref.get(meters);
+      if (!anyMeterEnabled(enabled, current.providers)) return;
       const result = yield* Effect.result(
         options.declared.pipe(
           Effect.flatMap((declared) => {
             const instanceIds = Object.values(declared).flat();
-            // Self-reporting Agents first join through a catalog that execution served.
-            if (!instanceIds.length && !current.providers?.some(reportedOutsideSettings))
-              return Effect.succeed([instanceIds, [] as Providers] as const);
+            // An enabled meter only needs a read once it has an Agent to report on.
+            const hasVisibleAgent =
+              Object.entries(declared).some(
+                ([key, ids]) => ids.length > 0 && meterEnabled(enabled, key),
+              ) ||
+              current.providers?.some((row) => {
+                const key = subscriptionUsageProvider(row);
+                return key !== null && reportedOutsideSettings(row) && meterEnabled(enabled, key);
+              });
+            if (!hasVisibleAgent)
+              return Effect.succeed([instanceIds, current.providers ?? []] as const);
             return options.known.pipe(Effect.map((known) => [instanceIds, known] as const));
           }),
         ),

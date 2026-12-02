@@ -28,7 +28,7 @@ import { formatAgentCreditMultiplier } from "@/lib/agent-model-selection";
 import { refreshWorkBuddyCatalog } from "@/lib/agent-catalog-refresh";
 import {
   isModelOn,
-  modelHasAllowedRate,
+  isWorkBuddy,
   isFreeModel,
   isModelSwitchOn,
   setModelOn,
@@ -111,6 +111,7 @@ function ModelRow({
   leading,
   multiplier,
   nativeMultiplier,
+  modelId,
   disabled,
   onChange,
 }: {
@@ -118,6 +119,7 @@ function ModelRow({
   readonly on: boolean;
   readonly leading?: ReactNode;
   readonly multiplier?: number | null;
+  readonly modelId?: string | undefined;
   readonly nativeMultiplier?: number | undefined;
   readonly disabled?: boolean;
   readonly onChange: (on: boolean) => void;
@@ -137,6 +139,11 @@ function ModelRow({
         )}
       >
         {label}
+        {modelId ? (
+          <span className="block truncate font-mono text-xs text-token-text-secondary">
+            {modelId}
+          </span>
+        ) : null}
       </span>
       {multiplier != null && multiplier !== 1 ? <NodexRateMark multiplier={multiplier} /> : null}
       {nativeMultiplier !== undefined ? (
@@ -612,7 +619,9 @@ function ProviderModelActions({ provider }: { readonly provider: CatalogProvider
   const setAll = (pick: (slug: string) => boolean) =>
     apply(
       provider.models
-        .filter((model) => modelHasAllowedRate(provider, model))
+        .filter(
+          (model) => !isWorkBuddy(provider) || !pick(model.slug) || model.creditMultiplier === 0,
+        )
         .reduce((next, model) => setModelOn(next, provider, model.slug, pick(model.slug)), policy),
     );
   return (
@@ -626,7 +635,11 @@ function ProviderModelActions({ provider }: { readonly provider: CatalogProvider
         </ListAction>
       ) : null}
       <ListAction onClick={() => setAll(() => true)}>
-        <FormattedMessage id="modelPolicy.modelsSettingsPage.allOn" defaultMessage="All on" />
+        {isWorkBuddy(provider) ? (
+          <FormattedMessage id="modelPolicy.workbuddy.freeOn" defaultMessage="Enable free models" />
+        ) : (
+          <FormattedMessage id="modelPolicy.modelsSettingsPage.allOn" defaultMessage="All on" />
+        )}
       </ListAction>
       <ListAction onClick={() => setAll(() => false)}>
         <FormattedMessage id="modelPolicy.modelsSettingsPage.allOff" defaultMessage="All off" />
@@ -644,6 +657,12 @@ function ProviderModelGrid({
   readonly query?: string;
 }) {
   const { policy, apply } = useAgentModels();
+  const names = new Set<string>();
+  const duplicateNames = new Set<string>();
+  for (const model of provider.models) {
+    if (names.has(model.name)) duplicateNames.add(model.name);
+    names.add(model.name);
+  }
   return (
     <ModelGrid>
       {provider.models
@@ -652,8 +671,9 @@ function ProviderModelGrid({
           <ModelRow
             key={model.slug}
             label={model.name}
+            modelId={duplicateNames.has(model.name) ? model.slug : undefined}
             nativeMultiplier={model.creditMultiplier}
-            disabled={!modelHasAllowedRate(provider, model)}
+            disabled={isWorkBuddy(provider) && model.creditMultiplier === undefined}
             on={providerModelIsOn(policy, provider, model)}
             onChange={(next) => apply(setModelOn(policy, provider, model.slug, next))}
           />
@@ -666,7 +686,9 @@ const providerModelIsOn = (
   policy: ModelPolicy,
   provider: CatalogProvider,
   model: CatalogProvider["models"][number],
-) => modelHasAllowedRate(provider, model) && isModelSwitchOn(policy, provider, model.slug);
+) =>
+  (!isWorkBuddy(provider) || model.creditMultiplier !== undefined) &&
+  isModelSwitchOn(policy, provider, model.slug);
 
 function modelsOnSummary(
   policy: ModelPolicy,
@@ -736,7 +758,7 @@ export function InstanceModels({
       open={expanded}
       onOpenChange={(open) => {
         setExpanded(open);
-        if (open && provider.preset === "workbuddy" && provider.auth.status === "authenticated")
+        if (open && isWorkBuddy(provider) && provider.auth.status === "authenticated")
           refreshWorkBuddyCatalog();
       }}
       actions={expanded ? <ProviderModelActions provider={provider} /> : null}

@@ -490,6 +490,7 @@ export interface AcpAdapterV2Flavor {
   readonly assertPromptAdmission?: (input: {
     readonly cwd: string;
     readonly selectedModel: string;
+    readonly maxCreditMultiplier?: number;
     readonly effectiveModel: string | undefined;
     readonly readEffectiveModel: Effect.Effect<string | undefined>;
   }) => Effect.Effect<void, EffectAcpErrors.AcpError>;
@@ -2534,6 +2535,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           steerInjections.set(steerId, created);
           return created;
         };
+        // Agents can publish configuration while session/new is still negotiating capabilities.
+        let supportsImagePrompts = flavor.supportsImagePrompts === true;
         let followsAgentWorkState = false;
         let postSettleContinuationEnabled = false;
         let defersFinalizeForBackgroundWork = false;
@@ -2568,6 +2571,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const setActiveSessionSetup = Effect.fnUntraced(function* (
           setup: AcpSessionRuntime.AcpSessionRuntimeStartResult,
         ) {
+          supportsImagePrompts = acpSupportsImagePrompts({
+            flavorSupportsImagePrompts: flavor.supportsImagePrompts,
+            negotiatedImage: setup.initializeResult.agentCapabilities?.promptCapabilities?.image,
+          });
           followsAgentWorkState =
             flavor.followAgentWorkState === true &&
             continuationRequests !== undefined &&
@@ -8625,11 +8632,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const canLoadSession = started.initializeResult.agentCapabilities?.loadSession === true;
         const canResumeSession =
           started.initializeResult.agentCapabilities?.sessionCapabilities?.resume != null;
-        const supportsImagePrompts = acpSupportsImagePrompts({
-          flavorSupportsImagePrompts: flavor.supportsImagePrompts,
-          negotiatedImage:
-            started.initializeResult.agentCapabilities?.promptCapabilities?.image === true,
-        });
 
         const withPluginActivation = Effect.fnUntraced(function* (
           threadId: ThreadId | null,
@@ -9965,6 +9967,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* flavor.assertPromptAdmission({
               cwd: input.runtimePolicy.cwd ?? process.cwd(),
               selectedModel: selected,
+              ...(turnInput.modelSelection.maxCreditMultiplier === undefined ? {} : { maxCreditMultiplier: turnInput.modelSelection.maxCreditMultiplier }),
               effectiveModel: nativeModel,
               readEffectiveModel,
             });

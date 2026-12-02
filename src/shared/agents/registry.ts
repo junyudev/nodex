@@ -1,4 +1,5 @@
 import { acpRegistryAgent } from "./acp-registry.ts";
+import { workBuddyAgent } from "./workbuddy.ts";
 import { antigravityAgent } from "./antigravity.ts";
 import { claudeAgent } from "./claude.ts";
 import { codexAgent } from "./codex.ts";
@@ -18,6 +19,7 @@ export const agentSettingsSections = [
   antigravityAgent,
   { settingsAnchor: "keys" },
   openCodeAgent,
+  workBuddyAgent,
   acpRegistryAgent,
 ] as const;
 

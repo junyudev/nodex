@@ -24,7 +24,7 @@ import { AcpAgentAccount } from "../acp-agents/acp-agent-account";
 import { acpInstanceStatus } from "../acp-agents/acp-agent-model";
 import { acpAgentsOwner } from "../acp-agents/use-acp-agents";
 import { ProviderKeyForm } from "../provider-keys/provider-key-form";
-import { acpRegistryAgent } from "../../../shared/agents/acp-registry";
+import { managedAcpBinding } from "../../../shared/agents/acp-registry";
 import { profileAgentDefinition } from "../../../shared/agents/registry";
 import { useFirstRunAgents, useFirstRunTeam } from "./first-run-agents";
 import type { FirstRunAgentMark, FirstRunAgentRow, FirstRunEntry } from "./first-run-model";
@@ -222,7 +222,7 @@ export function FirstRunAgentsStep({
 }) {
   const intl = useIntl();
   const agents = useFirstRunAgents((instanceId) =>
-    onOpenSettings({ kind: "agent", binding: { driver: acpRegistryAgent.driver, instanceId } }),
+    onOpenSettings({ kind: "agent", binding: managedAcpBinding(instanceId) }),
   );
   const team = useFirstRunTeam();
   const [terminalSetup, setTerminalSetup] = useState<TerminalSetup | null>(null);
