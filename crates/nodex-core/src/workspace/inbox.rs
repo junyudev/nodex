@@ -2732,15 +2732,23 @@ fn normalize_chat_agent(
     })
 }
 
+enum InboxChatScope {
+    Any,
+    OwningProject,
+}
+
 /// Validates targets against current Workspace state and returns the canonical action.
-/// A Project's Inbox works inside its Project: its chats start or continue there, and
-/// filing moves a message to a different Project.
 fn normalize_action(
     connection: &Connection,
     library_id: &str,
     scope: Option<&str>,
     action: &ProjectWorkspaceInboxDispatchAction,
+    chat_scope: InboxChatScope,
 ) -> Result<ProjectWorkspaceInboxDispatchAction, StoreError> {
+    let routed_project = match chat_scope {
+        InboxChatScope::Any => None,
+        InboxChatScope::OwningProject => scope,
+    };
     match action {
         ProjectWorkspaceInboxDispatchAction::Plan { summary, steps } => {
             plan::validate(connection, library_id, scope, summary, steps)?;
@@ -2770,7 +2778,7 @@ fn normalize_action(
             skills,
             agent,
         } => {
-            if scope.is_some() && project_id.as_deref() != scope {
+            if routed_project.is_some() && project_id.as_deref() != routed_project {
                 return Err(invalid(
                     "A chat started from a Project's Inbox runs in that Project",
                 ));
@@ -2809,7 +2817,7 @@ fn normalize_action(
                     "The target chat has not started yet; start a new chat instead",
                 ));
             }
-            if scope.is_some() && authority.project_id.as_deref() != scope {
+            if routed_project.is_some() && authority.project_id.as_deref() != routed_project {
                 return Err(invalid(
                     "A Project's Inbox can only send to that Project's chats",
                 ));
@@ -2831,7 +2839,7 @@ fn normalize_action(
             validate_id("session_id", session_id)?;
             let source =
                 super::session_mutation::require_session(connection, library_id, session_id)?;
-            if scope.is_some() && source.project_id.as_deref() != scope {
+            if routed_project.is_some() && source.project_id.as_deref() != routed_project {
                 return Err(invalid(
                     "A Project's Inbox can only fork that Project's chats",
                 ));

@@ -363,11 +363,19 @@ pub(in crate::workspace) fn apply_reliable(
                         ));
                     }
                     let inbox_scope = require_one_scope(connection, &proposal.page_ids)?;
+                    let chat_scope = if confirmed_by == InboxConfirmedBy::User
+                        && reviewed_action != &proposal.action
+                    {
+                        InboxChatScope::Any
+                    } else {
+                        InboxChatScope::OwningProject
+                    };
                     let action = normalize_action(
                         connection,
                         library_id,
                         inbox_scope.as_deref(),
                         reviewed_action,
+                        chat_scope,
                     )?;
                     if confirmed_by == InboxConfirmedBy::Nodex {
                         start::record_routed_dispatch(
@@ -412,8 +420,13 @@ pub(in crate::workspace) fn apply_reliable(
                     require_member_waiting(connection, library_id, context, &pages)?;
                     require_basis(connection, &pages, &basis)?;
                     let inbox_scope = require_one_scope(connection, &pages)?;
-                    let action =
-                        normalize_action(connection, library_id, inbox_scope.as_deref(), &action)?;
+                    let action = normalize_action(
+                        connection,
+                        library_id,
+                        inbox_scope.as_deref(),
+                        &action,
+                        InboxChatScope::Any,
+                    )?;
                     if let ProjectWorkspaceInboxDispatchAction::Snooze { snoozed_until } = &action {
                         snooze::set_entries(connection, context, &pages, snoozed_until, &now)?;
                         let mut effects = simple_effects("inbox_set_snooze", &now);
@@ -939,28 +952,7 @@ fn decide(
     {
         return Err(invalid("A fork uses the source chat's Agent selection"));
     }
-    let relocation_project = match action {
-        ProjectWorkspaceInboxDispatchAction::MoveToProject { project_id } => {
-            Some(project_id.clone())
-        }
-        ProjectWorkspaceInboxDispatchAction::NewChat { project_id, .. } => project_id.clone(),
-        ProjectWorkspaceInboxDispatchAction::SendToChat { session_id, .. }
-        | ProjectWorkspaceInboxDispatchAction::ForkChat { session_id, .. } => {
-            super::super::session_mutation::require_session(connection, library_id, session_id)?
-                .project_id
-        }
-        _ => None,
-    };
-    let only_library_inbox = matches!(
-        action,
-        ProjectWorkspaceInboxDispatchAction::SendToChat { .. }
-            | ProjectWorkspaceInboxDispatchAction::ForkChat { .. }
-    );
-    let library_home = if only_library_inbox {
-        read_registry(connection, library_id)?.map(|home| home.data_source_id)
-    } else {
-        None
-    };
+    let home = filing_home(connection, library_id, operation_id, action, now)?;
     let undoable = matches!(
         action,
         ProjectWorkspaceInboxDispatchAction::Keep
@@ -997,18 +989,13 @@ fn decide(
         None
     };
 
-    if let Some(project_id) = relocation_project {
-        let home = project_home(connection, library_id, &project_id)?
-            .ok_or_else(|| not_found("The Project has no active Database"))?;
+    if let Some((home, _)) = &home {
         for (position, page_id) in pages.iter().enumerate() {
             let current_source = connection.query_row(
                 "SELECT data_source_id FROM data_source_page_memberships WHERE page_block_id=?1 AND removed_at IS NULL",
                 [page_id], |row| row.get::<_, String>(0),
             ).optional()?;
             if current_source.as_deref() == Some(home.data_source_id.as_str()) {
-                continue;
-            }
-            if only_library_inbox && (library_home.is_none() || current_source != library_home) {
                 continue;
             }
             let move_id = format!("{operation_id}:inbox-move:{position}");
@@ -1058,6 +1045,12 @@ fn decide(
         },
         now,
     )?;
+    if let Some((home, true)) = home {
+        effects.block_ids.push(home.database_id.clone());
+        effects.database_ids.push(home.database_id);
+        effects.data_source_ids.push(home.data_source_id);
+        effects.view_ids.push(home.view_id);
+    }
     let notes = if let Some((saved, notes)) = saved {
         effects = saved;
         supersede_open_proposals(connection, pages, "superseded", now)?;
@@ -1254,6 +1247,38 @@ fn decide(
     }
     Ok((effects, notes))
 }
+
+/// Resolve filing by the work's destination, regardless of the message's current placement.
+fn filing_home(
+    connection: &Connection,
+    library_id: &str,
+    operation_id: &str,
+    action: &ProjectWorkspaceInboxDispatchAction,
+    now: &str,
+) -> Result<Option<(InboxHome, bool)>, StoreError> {
+    let project = match action {
+        ProjectWorkspaceInboxDispatchAction::MoveToProject { project_id } => {
+            Some(project_id.clone())
+        }
+        ProjectWorkspaceInboxDispatchAction::NewChat { project_id, .. } => project_id.clone(),
+        ProjectWorkspaceInboxDispatchAction::SendToChat { session_id, .. }
+        | ProjectWorkspaceInboxDispatchAction::ForkChat { session_id, .. } => {
+            super::super::session_mutation::require_session(connection, library_id, session_id)?
+                .project_id
+        }
+        _ => return Ok(None),
+    };
+    let home = match project {
+        Some(project_id) => (
+            project_home(connection, library_id, &project_id)?
+                .ok_or_else(|| not_found("The Project has no active Database"))?,
+            false,
+        ),
+        None => ensure_registry(connection, library_id, operation_id, now)?,
+    };
+    Ok(Some(home))
+}
+
 fn dispatch_fence(
     connection: &Connection,
     library_id: &str,
@@ -1777,6 +1802,7 @@ fn settle_request(
             library_id,
             inbox_scope.as_deref(),
             &suggestion.action,
+            InboxChatScope::OwningProject,
         )?;
         let written_basis = basis
             .iter()

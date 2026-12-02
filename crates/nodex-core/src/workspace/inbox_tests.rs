@@ -3017,6 +3017,7 @@ fn activity_keeps_one_fact_per_decision_about_a_message() {
 fn a_project_inbox_routes_only_inside_its_project() {
     let workspace = seeded_workspace();
     let module = &workspace.module;
+    super::test_support::create_project(module, "create:other", "project:other");
     create_session_thread(
         module,
         "project-chat",
@@ -3027,10 +3028,10 @@ fn a_project_inbox_routes_only_inside_its_project() {
     );
     create_session_thread(
         module,
-        "loose-chat",
-        "session:loose-chat",
-        "thread:loose-chat",
-        None,
+        "other-chat",
+        "session:other-chat",
+        "thread:other-chat",
+        Some("project:other"),
         3,
     );
     send_to(module, "idea", "Explain the hover flicker", Some(PROJECT));
@@ -3094,11 +3095,37 @@ fn a_project_inbox_routes_only_inside_its_project() {
     );
     assert_eq!(
         propose_error(
+            "other-project",
+            ProjectWorkspaceInboxDispatchAction::NewChat {
+                skills: vec![],
+                additions: vec![],
+                project_id: Some("project:other".into()),
+                prompt: "Explain it".into(),
+                agent: None,
+            },
+        ),
+        CoreErrorCode::InvalidInput
+    );
+    assert_eq!(
+        propose_error(
             "other-chat",
             ProjectWorkspaceInboxDispatchAction::SendToChat {
                 skills: vec![],
                 additions: vec![],
-                session_id: "session:loose-chat".into(),
+                session_id: "session:other-chat".into(),
+                prompt: "Explain it".into(),
+            },
+        ),
+        CoreErrorCode::InvalidInput
+    );
+    assert_eq!(
+        propose_error(
+            "fork-other-chat",
+            ProjectWorkspaceInboxDispatchAction::ForkChat {
+                session_id: "session:other-chat".into(),
+                new_worktree: None,
+                skills: vec![],
+                additions: vec![],
                 prompt: "Explain it".into(),
             },
         ),
@@ -3113,16 +3140,39 @@ fn a_project_inbox_routes_only_inside_its_project() {
         ),
         CoreErrorCode::InvalidInput
     );
-    propose(
+    let action = ProjectWorkspaceInboxDispatchAction::SendToChat {
+        skills: vec![],
+        additions: vec![],
+        session_id: "session:project-chat".into(),
+        prompt: "Explain the hover flicker".into(),
+    };
+    propose(module, "proposal:project-chat", &entry, action.clone());
+    apply_host(
         module,
-        "proposal:project-chat",
-        &entry,
-        ProjectWorkspaceInboxDispatchAction::SendToChat {
-            skills: vec![],
-            additions: vec![],
+        "move:target-chat",
+        ProjectWorkspaceIntent::MoveSession {
             session_id: "session:project-chat".into(),
-            prompt: "Explain the hover flicker".into(),
+            project_id: Some("project:other".into()),
+            placement: None,
         },
+    );
+    assert_eq!(
+        apply_host_error(
+            module,
+            "confirm:unmodified-advice",
+            ProjectWorkspaceIntent::ConfirmInboxDispatch {
+                confirmed_by: nodex_core_contracts::inbox::InboxConfirmedBy::User,
+                expected_store_epoch: "epoch-1".into(),
+                proposal_id: "proposal:project-chat".into(),
+                expected_revision: 1,
+                action: Some(action),
+                basis: proposal_basis(module, "proposal:project-chat"),
+                session_id: None,
+                execution_selection: None,
+                skill_invocations: vec![],
+            },
+        ),
+        CoreErrorCode::InvalidInput
     );
 }
 
@@ -4667,6 +4717,91 @@ fn chat_target_search_reaches_older_sessions_and_binds_its_cursor_to_the_query()
 }
 
 #[test]
+fn project_chat_targets_prefer_the_owning_project_across_search_and_cursor_pages() {
+    let workspace = seeded_workspace();
+    let module = &workspace.module;
+    super::test_support::create_project(module, "create:other", "project:other");
+    let chats = [
+        ("a-other-prefix", "graphing abroad", Some("project:other")),
+        ("b-own-prefix", "graphing here", Some(PROJECT)),
+        ("c-other-exact", "graph abroad", Some("project:other")),
+        ("d-own-exact", "graph here", Some(PROJECT)),
+        ("e-projectless", "loose conversation", None),
+    ];
+    for (id, title, project) in chats {
+        create_session_thread(module, id, id, title, project, 1);
+    }
+    let targets = |scope: ProjectWorkspaceInboxScope, query: &str| {
+        let mut ids = Vec::new();
+        let mut after = None;
+        for _ in 0..chats.len() {
+            let ProjectWorkspaceReadValue::InboxChatTargets { window } = read_host(
+                module,
+                ProjectWorkspaceRead::InboxChatTargets {
+                    scope: scope.clone(),
+                    query: query.into(),
+                    window: CollectionWindowRequest {
+                        first: Some(1),
+                        after,
+                    },
+                },
+            ) else {
+                panic!("chat targets");
+            };
+            ids.extend(window.items.into_iter().map(|chat| chat.session_id));
+            after = window.next_cursor;
+            if after.is_none() {
+                return ids;
+            }
+        }
+        panic!("the final chat target page still has a cursor");
+    };
+    assert_eq!(
+        targets(project_scope(), ""),
+        [
+            "b-own-prefix",
+            "d-own-exact",
+            "a-other-prefix",
+            "c-other-exact",
+            "e-projectless"
+        ],
+    );
+    assert_eq!(
+        targets(project_scope(), "graph"),
+        [
+            "d-own-exact",
+            "b-own-prefix",
+            "c-other-exact",
+            "a-other-prefix"
+        ],
+    );
+    for scope in [
+        ProjectWorkspaceInboxScope::Library,
+        ProjectWorkspaceInboxScope::All,
+    ] {
+        assert_eq!(
+            targets(scope.clone(), ""),
+            [
+                "a-other-prefix",
+                "b-own-prefix",
+                "c-other-exact",
+                "d-own-exact",
+                "e-projectless"
+            ],
+        );
+        assert_eq!(
+            targets(scope, "graph"),
+            [
+                "c-other-exact",
+                "d-own-exact",
+                "a-other-prefix",
+                "b-own-prefix"
+            ],
+        );
+    }
+}
+
+#[test]
 fn edits_during_or_after_a_failed_request_never_request_advice_automatically() {
     let workspace = seeded_workspace();
     let module = &workspace.module;
@@ -5520,6 +5655,193 @@ fn dispatch(
         .committed
         .value
         .affected_session_ids
+}
+
+fn read_inbox_entry(module: &ProjectWorkspaceModule, page_id: &str) -> ProjectWorkspaceInboxItem {
+    let ProjectWorkspaceReadValue::InboxEntry { item: Some(entry) } = read_host(
+        module,
+        ProjectWorkspaceRead::InboxEntry {
+            page_id: page_id.into(),
+        },
+    ) else {
+        panic!("Inbox entry {page_id}");
+    };
+    *entry
+}
+
+#[test]
+fn a_person_starts_a_cross_project_chat_and_files_every_message_under_the_target_key() {
+    let workspace = seeded_workspace();
+    let module = &workspace.module;
+    apply_host(
+        module,
+        "create:work",
+        ProjectWorkspaceIntent::CreateProject {
+            project_id: "project:work".into(),
+            name: "Work".into(),
+            description: String::new(),
+            appearance: None,
+            source_roots: vec![],
+            page_key_prefix: Some("WORK".into()),
+        },
+    );
+    send_to(module, "first", "Draft the release notes", Some(PROJECT));
+    send_to(module, "second", "Include the Inbox changes", Some(PROJECT));
+
+    dispatch(
+        module,
+        "across-projects",
+        &["page:first", "page:second"],
+        ProjectWorkspaceInboxDispatchAction::NewChat {
+            project_id: Some("project:work".into()),
+            prompt: "Draft the release notes".into(),
+            agent: None,
+            additions: vec![],
+            skills: vec![],
+        },
+        Some("session:work"),
+    );
+
+    let work = outbox(module).remove(0);
+    assert_eq!(work.project_id.as_deref(), Some("project:work"));
+    assert_eq!(work.page_ids, ["page:first", "page:second"]);
+    for page in &work.page_ids {
+        let handled = read_inbox_entry(module, page);
+        assert!(matches!(
+            handled.location,
+            ProjectWorkspaceInboxLocation::Database { project_id: Some(id), .. }
+                if id == "project:work"
+        ));
+        assert_eq!(status_of(&workspace, page).as_deref(), Some("doing"));
+        let key = handled.page_key.unwrap();
+        assert!(key.starts_with("WORK-"));
+        assert!(work.final_text.as_deref().unwrap().contains(&key));
+    }
+}
+
+#[test]
+fn an_agent_suggestion_keeps_a_project_message_in_its_project() {
+    let workspace = seeded_workspace();
+    let module = &workspace.module;
+    super::test_support::create_project(module, "create:other", "project:other");
+    send_to(module, "idea", "Follow up on the experiment", Some(PROJECT));
+    let entry = pending(module).remove(0);
+    let suggest = |op: &str, project_id: Option<&str>| {
+        apply_proposal_error(
+            module,
+            op,
+            TestProposal {
+                proposal_id: format!("proposal:{op}"),
+                page_ids: vec![entry.page_id.clone()],
+                basis: vec![entry.basis.clone()],
+                action: ProjectWorkspaceInboxDispatchAction::NewChat {
+                    project_id: project_id.map(Into::into),
+                    prompt: "Follow up on the experiment".into(),
+                    agent: None,
+                    additions: vec![],
+                    skills: vec![],
+                },
+                entry_kind: None,
+                summary: "Follow up".into(),
+                rationale: None,
+                produced_by: Some("Test".into()),
+            },
+        )
+    };
+    // Only a person takes a Project's message elsewhere.
+    assert_eq!(suggest("other", Some("project:other")), CoreErrorCode::InvalidInput);
+    assert_eq!(suggest("projectless", None), CoreErrorCode::InvalidInput);
+}
+
+#[test]
+fn a_project_message_started_without_a_project_is_filed_in_the_library_inbox() {
+    let workspace = seeded_workspace();
+    let module = &workspace.module;
+    send_to(module, "idea", "Outline a new experiment", Some(PROJECT));
+    send(module, "loose", "A separate idea");
+
+    dispatch(
+        module,
+        "projectless",
+        &["page:idea"],
+        ProjectWorkspaceInboxDispatchAction::NewChat {
+            project_id: None,
+            prompt: "Outline the experiment".into(),
+            agent: None,
+            additions: vec![],
+            skills: vec![],
+        },
+        Some("session:projectless"),
+    );
+
+    assert_eq!(
+        page_parent(&workspace, "page:idea"),
+        page_parent(&workspace, "page:loose"),
+    );
+    let handled = read_inbox_entry(module, "page:idea");
+    assert_eq!(handled.scope, ProjectWorkspaceInboxScope::Library);
+    assert!(handled.page_key.unwrap().starts_with("IN-"));
+    assert_eq!(status_of(&workspace, "page:idea").as_deref(), Some("doing"));
+    assert_eq!(outbox(module)[0].project_id, None);
+}
+
+#[test]
+fn editing_a_suggestion_can_send_a_project_message_to_another_projects_chat() {
+    let workspace = seeded_workspace();
+    let module = &workspace.module;
+    super::test_support::create_project(module, "create:other", "project:other");
+    create_session_thread(
+        module,
+        "other",
+        "session:other",
+        "thread:other",
+        Some("project:other"),
+        1,
+    );
+    send_to(module, "idea", "Follow up on the experiment", Some(PROJECT));
+    let original = read_inbox_entry(module, "page:idea");
+    propose(
+        module,
+        "proposal:local",
+        &pending(module).remove(0),
+        ProjectWorkspaceInboxDispatchAction::NewChat {
+            project_id: Some(PROJECT.into()),
+            prompt: "Follow up on the experiment".into(),
+            agent: None,
+            additions: vec![],
+            skills: vec![],
+        },
+    );
+    apply_host(
+        module,
+        "confirm:edited",
+        ProjectWorkspaceIntent::ConfirmInboxDispatch {
+            confirmed_by: nodex_core_contracts::inbox::InboxConfirmedBy::User,
+            expected_store_epoch: "epoch-1".into(),
+            proposal_id: "proposal:local".into(),
+            expected_revision: 1,
+            action: Some(ProjectWorkspaceInboxDispatchAction::SendToChat {
+                session_id: "session:other".into(),
+                prompt: "Follow up on the experiment".into(),
+                additions: vec![],
+                skills: vec![],
+            }),
+            basis: proposal_basis(module, "proposal:local"),
+            session_id: None,
+            execution_selection: None,
+            skill_invocations: vec![],
+        },
+    );
+
+    let handled = read_inbox_entry(module, "page:idea");
+    assert!(matches!(
+        handled.location,
+        ProjectWorkspaceInboxLocation::Database { project_id: Some(id), .. }
+            if id == "project:other"
+    ));
+    assert_ne!(handled.page_key, original.page_key);
+    assert_eq!(linked_chats(&workspace, "page:idea"), ["session:other"]);
+    assert_eq!(outbox(module)[0].session_id, "session:other");
 }
 
 #[test]

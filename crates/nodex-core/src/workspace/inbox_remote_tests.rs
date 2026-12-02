@@ -745,9 +745,31 @@ fn queued_member_withdrawal(withdrawal: &'static str) {
 }
 
 #[test]
-fn a_member_starts_a_chat_from_the_inbox_and_the_host_keeps_delivery() {
+fn a_member_can_dispatch_across_projects_in_their_space_and_the_host_keeps_delivery() {
     let w = seeded_workspace();
     let bob = member(&w, "bob");
+    apply_host(
+        &w.module,
+        "create:work",
+        ProjectWorkspaceIntent::CreateProject {
+            project_id: "project:work".into(),
+            name: "Work".into(),
+            description: String::new(),
+            appearance: None,
+            source_roots: vec!["https://github.com/alice/work".into()],
+            page_key_prefix: None,
+        },
+    );
+    w.kernel.writer().call(|connection| {
+        connection.execute_batch(
+            "INSERT INTO profiles(id, created_at, updated_at) VALUES ('foreign-profile', 'today', 'today');
+             INSERT INTO libraries(id, profile_id, created_at, updated_at)
+             VALUES ('foreign-library', 'foreign-profile', 'today', 'today');
+             INSERT INTO projects(id, name, created, updated, library_id)
+             VALUES ('project:foreign', 'Foreign Project', 'today', 'today', 'foreign-library');",
+        )?;
+        Ok(())
+    }).unwrap();
     apply_member(
         &w,
         &bob,
@@ -761,27 +783,31 @@ fn a_member_starts_a_chat_from_the_inbox_and_the_host_keeps_delivery() {
             document_id: "document:bob-idea".into(),
             body: "Draft the release notes".into(),
             title: None,
-            project_id: None,
+            project_id: Some("project:default".into()),
         },
     )
     .unwrap();
-    let ProjectWorkspaceReadValue::InboxEntry { item: Some(entry) } = w
-        .module
-        .read(
-            &bob,
-            ModuleReadRequest {
-                contract_version: PROJECT_WORKSPACE_CONTRACT_VERSION,
-                read: ProjectWorkspaceRead::InboxEntry {
-                    page_id: "page:bob-idea".into(),
+    let read_entry = || {
+        let ProjectWorkspaceReadValue::InboxEntry { item: Some(entry) } = w
+            .module
+            .read(
+                &bob,
+                ModuleReadRequest {
+                    contract_version: PROJECT_WORKSPACE_CONTRACT_VERSION,
+                    read: ProjectWorkspaceRead::InboxEntry {
+                        page_id: "page:bob-idea".into(),
+                    },
                 },
-            },
-        )
-        .unwrap()
-        .value
-    else {
-        panic!("Bob's intake")
+            )
+            .unwrap()
+            .value
+        else {
+            panic!("Bob's intake")
+        };
+        entry
     };
-    let start = |person: &BoundModuleContext, operation: &str, id: &str| {
+    let entry = read_entry();
+    let start = |person: &BoundModuleContext, operation: &str, id: &str, project: &str| {
         apply_member(
             &w,
             person,
@@ -793,7 +819,7 @@ fn a_member_starts_a_chat_from_the_inbox_and_the_host_keeps_delivery() {
                 proposal_id: format!("proposal:{id}"),
                 page_ids: vec!["page:bob-idea".into()],
                 action: ProjectWorkspaceInboxDispatchAction::NewChat {
-                    project_id: None,
+                    project_id: Some(project.into()),
                     prompt: "Draft the release notes".into(),
                     skills: vec![],
                     additions: vec![],
@@ -806,13 +832,18 @@ fn a_member_starts_a_chat_from_the_inbox_and_the_host_keeps_delivery() {
     // Decisions arrive from the Desktop Host or a Member's device; other connections cannot.
     for adapter in [AdapterKind::NativeCli, AdapterKind::LoopbackHttp] {
         let caller = BoundModuleContext { adapter, ..host() };
-        let refused = start(&caller, "other:start", "other").unwrap_err();
+        let refused = start(&caller, "other:start", "other", "project:work").unwrap_err();
         assert_eq!(
             refused.code,
             nodex_core_contracts::CoreErrorCode::Unauthorized
         );
     }
-    start(&bob, "bob:start", "bob").unwrap();
+    let refused = start(&bob, "bob:foreign", "foreign", "project:foreign").unwrap_err();
+    assert_eq!(refused.code, nodex_core_contracts::CoreErrorCode::NotFound);
+    assert_eq!(read_entry(), entry);
+    assert!(outbox(&w.module).is_empty());
+
+    start(&bob, "bob:start", "bob", "project:work").unwrap();
 
     let ProjectWorkspaceReadValue::InboxDispatchOutbox { dispatches } = read(
         &w.module,
@@ -822,6 +853,11 @@ fn a_member_starts_a_chat_from_the_inbox_and_the_host_keeps_delivery() {
     };
     assert_eq!(dispatches.len(), 1);
     assert_eq!(dispatches[0].session_id, "session:bob");
+    assert_eq!(dispatches[0].project_id.as_deref(), Some("project:work"));
+    assert!(matches!(
+        read_entry().location,
+        ProjectWorkspaceInboxLocation::Database { project_id: Some(id), .. } if id == "project:work"
+    ));
     let (requester, actor): (String, String) = w
         .kernel
         .readers()

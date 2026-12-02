@@ -1858,7 +1858,7 @@ pub(super) fn read_chat_targets(
     }
     let query = query.trim();
     let normalized = normalize_request(request)?;
-    let fingerprint = cursor::query_fingerprint(&("inbox_chat_targets_v3", member, scope, query))?;
+    let fingerprint = cursor::query_fingerprint(&("inbox_chat_targets_v4", member, scope, query))?;
     let subject = CollectionCursorSubject {
         kind: "inbox_chat_targets",
         library_id,
@@ -1869,48 +1869,68 @@ pub(super) fn read_chat_targets(
         .map(|value| cursor::decode(connection, value, subject))
         .transpose()?
         .map(|(direction, coordinate)| {
-            let [KeysetValue::Integer { value: rank }] = coordinate.values.as_slice() else {
+            let [
+                KeysetValue::Integer { value: priority },
+                KeysetValue::Integer { value: rank },
+            ] = coordinate.values.as_slice()
+            else {
                 return Err(invalid("Chat cursor is incompatible"));
             };
             if direction != CursorDirection::Forward {
                 return Err(invalid("Chat cursor is incompatible"));
             }
-            Ok((*rank, coordinate.stable_id))
+            Ok((*priority, *rank, coordinate.stable_id))
         })
         .transpose()?;
     let searching = !query.is_empty();
-    let after_id = after.as_ref().map(|(_, id)| id);
-    let query_limit = if searching {
-        -1
+    let (after_priority, after_id, query_limit) = if searching {
+        (None, None, -1)
     } else {
-        normalized.first as i64 + 1
+        let (priority, id) = after.as_ref().map_or((None, None), |(priority, _, id)| {
+            (Some(*priority), Some(id.as_str()))
+        });
+        (priority, id, normalized.first as i64 + 1)
+    };
+    let order = if project_id.is_some() {
+        "project_priority, id"
+    } else {
+        "id"
     };
     let rows = connection
-        .prepare(
-            "SELECT session.id, COALESCE(thread.thread_name, ''), session.no_thread_fallback_title, \
-                    COALESCE(thread.thread_preview, '') \
-             FROM project_sessions session \
-             LEFT JOIN projects project ON project.id = session.project_id \
-             LEFT JOIN project_session_execution_bindings binding ON binding.session_id = session.id \
-             LEFT JOIN project_session_threads link ON link.session_id = session.id \
-             LEFT JOIN codex_threads thread ON thread.thread_id = link.thread_id \
-             WHERE NOT EXISTS (SELECT 1 FROM project_session_side_chats side WHERE side.session_id = session.id) \
-               AND NOT EXISTS (SELECT 1 FROM nodex_decision_runs decision WHERE decision.session_id = session.id) \
-               AND session.archived = 0 \
-               AND (session.project_id IS NULL OR (project.library_id = ?1 AND project.lifecycle = 'active')) \
-               AND (?2 IS NULL OR session.project_id = ?2) \
-               AND (binding.runtime_thread_id IS NOT NULL OR thread.thread_id IS NOT NULL) \
-               AND (?3 OR ?4 IS NULL OR session.id > ?4) \
-             ORDER BY session.id LIMIT ?5",
-        )?
-        .query_map(params![library_id, project_id, searching, after_id, query_limit], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?))
+        .prepare(&format!(
+            "WITH eligible AS (
+               SELECT session.id, CASE WHEN ?2 IS NULL OR session.project_id = ?2 THEN 0 ELSE 1 END AS project_priority,
+                      COALESCE(thread.thread_name, ''), session.no_thread_fallback_title,
+                      COALESCE(thread.thread_preview, '')
+               FROM project_sessions session
+               LEFT JOIN projects project ON project.id = session.project_id
+               LEFT JOIN project_session_execution_bindings binding ON binding.session_id = session.id
+               LEFT JOIN project_session_threads link ON link.session_id = session.id
+               LEFT JOIN codex_threads thread ON thread.thread_id = link.thread_id
+               WHERE NOT EXISTS (SELECT 1 FROM project_session_side_chats side WHERE side.session_id = session.id)
+                 AND NOT EXISTS (SELECT 1 FROM nodex_decision_runs decision WHERE decision.session_id = session.id)
+                 AND session.archived = 0
+                 AND (session.project_id IS NULL OR (project.library_id = ?1 AND project.lifecycle = 'active'))
+                 AND (binding.runtime_thread_id IS NOT NULL OR thread.thread_id IS NOT NULL)
+             )
+             SELECT * FROM eligible
+             WHERE ?3 IS NULL OR (project_priority, id) > (?3, ?4)
+             ORDER BY {order} LIMIT ?5",
+        ))?
+        .query_map(params![library_id, project_id, after_priority, after_id, query_limit], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+            ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     use nodex_search_kernel::TextKind::{LongText, Metadata};
     let fields = rows
         .iter()
-        .map(|(_, name, fallback, preview)| {
+        .map(|(_, _, name, fallback, preview)| {
             vec![
                 (name.as_str(), Metadata),
                 (fallback.as_str(), Metadata),
@@ -1918,18 +1938,21 @@ pub(super) fn read_chat_targets(
             ]
         })
         .collect::<Vec<_>>();
-    let candidates = nodex_search_kernel::match_text_rows(query, &fields)
+    let mut hits = nodex_search_kernel::match_text_rows(query, &fields);
+    if searching && project_id.is_some() {
+        // Keep search rank and Session ID order within each group of matching chats.
+        hits.sort_by_key(|hit| rows[hit.index].1);
+    }
+    let candidates = hits
         .into_iter()
-        .filter_map(|hit| {
-            let id = &rows[hit.index].0;
-            let rank = hit.rank as i64;
-            if after.as_ref().is_some_and(|(after_rank, after_id)| (rank, id) <= (*after_rank, after_id)) {
-                return None;
-            }
-            Some((rank, id))
+        .map(|hit| (&rows[hit.index].0, rows[hit.index].1, hit.rank as i64))
+        .filter(|&(id, priority, rank)| {
+            after.as_ref().is_none_or(|(after_priority, after_rank, after_id)| {
+                (priority, rank, id) > (*after_priority, *after_rank, after_id)
+            })
         })
         .take(normalized.first + 1)
-        .map(|(rank, id)| {
+        .map(|(id, priority, rank)| {
             let mut chat = read_chat(connection, library_id, id)?
                 .ok_or_else(|| corrupt("Chat disappeared during read"))?;
             chat.unread = connection.query_row(
@@ -1939,7 +1962,10 @@ pub(super) fn read_chat_targets(
             )?;
             Ok(WindowCandidate {
                 coordinate: KeysetCoordinate {
-                    values: vec![KeysetValue::Integer { value: rank }],
+                    values: vec![
+                        KeysetValue::Integer { value: priority },
+                        KeysetValue::Integer { value: rank },
+                    ],
                     stable_id: id.clone(),
                 },
                 item: chat,
