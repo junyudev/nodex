@@ -237,7 +237,9 @@ The key is stored only encrypted, with a key the system keychain protects, and i
 a window; Settings shows its last four characters. Replacing a key checks the new one first, and a
 refused key leaves the old one in place. Turning a connection off removes its instance from new work
 without forgetting it; removing it also removes its key. A custom endpoint must use `https://`, or
-`http://` to this computer, and cannot carry credentials in its URL. Requests already sent to a
+`http://` to this computer, and cannot carry credentials in its URL. Claude Code adds `/v1` to every
+request, so a Claude Code connection reads a custom endpoint ending in `/v1` as the URL before it.
+Requests already sent to a
 provider are billed by that provider.
 
 ## Existing connected native history

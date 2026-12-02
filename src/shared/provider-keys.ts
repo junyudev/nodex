@@ -402,10 +402,14 @@ export function providerKeyEndpointOf(target: ProviderKeyTarget): ProviderKeyEnd
 
 /**
  * The base URL a saved connection or a check sends requests to, in its Agent's API: Codex's
- * Responses base, or Claude Code's `ANTHROPIC_BASE_URL`.
+ * Responses base, or Claude Code's `ANTHROPIC_BASE_URL`. Claude Code adds `/v1` to every request
+ * itself, so a custom endpoint typed the OpenAI way, ending in `/v1`, means the URL before it.
  */
 export function providerKeyBaseUrl(target: ProviderKeyTarget): string {
-  if (target.preset === "custom") return target.baseUrl.trim().replace(/\/+$/u, "");
+  if (target.preset === "custom") {
+    const base = target.baseUrl.trim().replace(/\/+$/u, "");
+    return providerKeyApi(target.agent) === "anthropic" ? base.replace(/\/v1$/iu, "") : base;
+  }
   const endpoint = providerKeyEndpointOf(target)!;
   return providerKeyApi(target.agent) === "responses"
     ? endpoint.responsesUrl

@@ -223,6 +223,14 @@ describe("provider keys", () => {
         agent: "codex",
       }),
     ).toBe("https://gw.example.com/v1");
+    // Claude Code adds `/v1` itself, so the same URL means the gateway's root for it.
+    expect(
+      providerKeyBaseUrl({
+        preset: "custom",
+        baseUrl: " https://gw.example.com/v1/ ",
+        agent: "claudeAgent",
+      }),
+    ).toBe("https://gw.example.com");
     expect(
       providerKeyDefaultName({
         preset: "custom",
