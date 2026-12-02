@@ -26,6 +26,26 @@ const MAX_CANDIDATE_SOCKETS = 64;
 const MAX_CONCURRENT_PROBES = 8;
 const PROBE_SESSION_ID = "nodex-chrome-provider-probe";
 
+const PROBE_FAILURE_REASONS = [
+  ["peer-closed", "The ChatGPT extension’s host closed Nodex’s connection without responding."],
+  ["peer-rejected", "The ChatGPT extension’s host doesn’t have the expected signature."],
+  ["probe-timeout", "The ChatGPT extension’s host didn’t respond in time."],
+  ["probe-failed", "Nodex couldn’t talk to the ChatGPT extension’s host."],
+  ["stale-socket", undefined],
+  ["unsafe-socket", undefined],
+] as const;
+
+type ProbeFailureCode = (typeof PROBE_FAILURE_REASONS)[number][0];
+
+class ChromeExtensionProbeError extends Error {
+  constructor(
+    readonly code: ProbeFailureCode,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 interface JsonRpcResponse {
   readonly error?: { readonly code?: unknown; readonly message?: unknown };
   readonly id: number;
@@ -55,6 +75,7 @@ interface RegisteredChromeExtension extends ChromeExtensionInstanceSnapshot {
 
 export interface ChromeExtensionPipeRegistrySnapshot {
   readonly instances: readonly ChromeExtensionInstanceSnapshot[];
+  readonly probeFailure?: string;
   readonly providerReady: boolean;
   readonly revision: number;
 }
@@ -146,10 +167,16 @@ function authorizeExpectedPeer(
 ): BrowserUsePeerAuthorizationResult {
   const result = authorizer(socket);
   if (result.teamId !== expected.teamId) {
-    throw new Error("Chrome extension pipe peer signing team does not match the native host");
+    throw new ChromeExtensionProbeError(
+      "peer-rejected",
+      "Chrome extension pipe peer signing team does not match the native host",
+    );
   }
   if (result.signingIdentifier !== expected.signingIdentifier) {
-    throw new Error("Chrome extension pipe peer signing identifier does not match the native host");
+    throw new ChromeExtensionProbeError(
+      "peer-rejected",
+      "Chrome extension pipe peer signing identifier does not match the native host",
+    );
   }
   // The bundled addon's generic allowlist names Codex app processes. For this reverse connection,
   // its Security.framework-derived identity is instead bound to the exact attested native host.
@@ -161,6 +188,21 @@ function safeErrorCode(error: unknown): string {
   if (typeof error.code === "string" && error.code.length <= 64) return error.code;
   if (typeof error.name === "string" && error.name.length <= 64) return error.name;
   return "error";
+}
+
+function probeFailureCode(error: unknown): ProbeFailureCode {
+  if (error instanceof ChromeExtensionProbeError) return error.code;
+  switch (safeErrorCode(error)) {
+    // A socket file without a listener is left behind by a host that exited.
+    case "ENOENT":
+    case "ECONNREFUSED":
+      return "stale-socket";
+    case "ECONNRESET":
+    case "EPIPE":
+      return "peer-closed";
+    default:
+      return "probe-failed";
+  }
 }
 
 export function isSafeChromeExtensionSocketDirectoryMetadata(
@@ -176,7 +218,10 @@ async function validateSocketPath(directory: string, socketPath: string): Promis
   const resolvedDirectory = path.resolve(directory);
   const resolvedSocket = path.resolve(socketPath);
   if (path.dirname(resolvedSocket) !== resolvedDirectory) {
-    throw new Error("Chrome extension socket escaped the controlled directory");
+    throw new ChromeExtensionProbeError(
+      "unsafe-socket",
+      "Chrome extension socket escaped the controlled directory",
+    );
   }
 
   const [directoryStats, socketStats] = await Promise.all([
@@ -184,20 +229,35 @@ async function validateSocketPath(directory: string, socketPath: string): Promis
     fs.lstat(resolvedSocket),
   ]);
   if (!directoryStats.isDirectory() || directoryStats.isSymbolicLink()) {
-    throw new Error("Chrome extension socket directory is invalid");
+    throw new ChromeExtensionProbeError(
+      "unsafe-socket",
+      "Chrome extension socket directory is invalid",
+    );
   }
   if (!socketStats.isSocket() || socketStats.isSymbolicLink()) {
-    throw new Error("Chrome extension endpoint is not a Unix socket");
+    throw new ChromeExtensionProbeError(
+      "unsafe-socket",
+      "Chrome extension endpoint is not a Unix socket",
+    );
   }
   const currentUserId = process.getuid?.();
   if (!isSafeChromeExtensionSocketDirectoryMetadata(directoryStats, currentUserId)) {
-    throw new Error("Chrome extension socket directory has unsafe ownership or permissions");
+    throw new ChromeExtensionProbeError(
+      "unsafe-socket",
+      "Chrome extension socket directory has unsafe ownership or permissions",
+    );
   }
   if (currentUserId !== undefined && socketStats.uid !== currentUserId) {
-    throw new Error("Chrome extension endpoint is owned by another user");
+    throw new ChromeExtensionProbeError(
+      "unsafe-socket",
+      "Chrome extension endpoint is owned by another user",
+    );
   }
   if ((socketStats.mode & 0o022) !== 0) {
-    throw new Error("Chrome extension endpoint has unsafe write permissions");
+    throw new ChromeExtensionProbeError(
+      "unsafe-socket",
+      "Chrome extension endpoint has unsafe write permissions",
+    );
   }
 }
 
@@ -229,9 +289,20 @@ async function requestStream(
       else resolve(outcome.result);
     };
     const onClose = () =>
-      finish({ error: new Error("Chrome extension pipe closed before responding") });
+      finish({
+        error: new ChromeExtensionProbeError(
+          "peer-closed",
+          "Chrome extension pipe closed before responding",
+        ),
+      });
     const timeout = setTimeout(
-      () => finish({ error: new Error("Chrome extension pipe request timed out") }),
+      () =>
+        finish({
+          error: new ChromeExtensionProbeError(
+            "probe-timeout",
+            "Chrome extension pipe request timed out",
+          ),
+        }),
       timeoutMs,
     );
     timeout.unref();
@@ -332,9 +403,11 @@ async function mapConcurrent<A, B>(
 function publicSnapshot(
   instances: readonly RegisteredChromeExtension[],
   revision: number,
+  probeFailure: string | undefined,
 ): ChromeExtensionPipeRegistrySnapshot {
   return {
     instances: instances.map(({ socketPath: _socketPath, ...instance }) => instance),
+    ...(probeFailure !== undefined ? { probeFailure } : {}),
     providerReady: instances.length > 0,
     revision,
   };
@@ -378,6 +451,8 @@ export class ChromeExtensionPipeRegistry {
   private instances: readonly RegisteredChromeExtension[] = [];
   private readonly listeners = new Set<(snapshot: ChromeExtensionPipeRegistrySnapshot) => void>();
   private parentWatcher: FSWatcher | null = null;
+  private probeFailure: string | undefined;
+  private probeFailureCodes = new Set<ProbeFailureCode>();
   private refreshPromise: Promise<ChromeExtensionPipeRegistrySnapshot> | null = null;
   private revision = 0;
   private started = false;
@@ -413,7 +488,7 @@ export class ChromeExtensionPipeRegistry {
   }
 
   snapshot(): ChromeExtensionPipeRegistrySnapshot {
-    return publicSnapshot(this.instances, this.revision);
+    return publicSnapshot(this.instances, this.revision, this.probeFailure);
   }
 
   async start(): Promise<ChromeExtensionPipeRegistrySnapshot> {
@@ -424,7 +499,7 @@ export class ChromeExtensionPipeRegistry {
     this.armDirectoryWatcher();
     const snapshot = await this.refresh();
     this.armDirectoryWatcher();
-    this.updateHealthCheck(snapshot.providerReady);
+    this.updateHealthCheck(snapshot.providerReady || snapshot.probeFailure !== undefined);
     return snapshot;
   }
 
@@ -440,6 +515,8 @@ export class ChromeExtensionPipeRegistry {
     if (this.watchDebounceTimer !== null) clearTimeout(this.watchDebounceTimer);
     this.watchDebounceTimer = null;
     this.instances = [];
+    this.probeFailure = undefined;
+    this.probeFailureCodes.clear();
   }
 
   subscribe(listener: (snapshot: ChromeExtensionPipeRegistrySnapshot) => void): () => void {
@@ -662,9 +739,11 @@ export class ChromeExtensionPipeRegistry {
           detail: safeErrorCode(error),
         });
       }
+      this.probeFailureCodes.clear();
       return this.replaceInstances([]);
     }
 
+    const failures = new Set<ProbeFailureCode>();
     const inspected = await mapConcurrent(candidates, MAX_CONCURRENT_PROBES, async (socketPath) => {
       const params = { session_id: PROBE_SESSION_ID, turn_id: PROBE_SESSION_ID };
       try {
@@ -704,7 +783,8 @@ export class ChromeExtensionPipeRegistry {
           socketPath,
           ...(application ? { application } : {}),
         } satisfies RegisteredChromeExtension;
-      } catch {
+      } catch (error) {
+        if (!this.windows) failures.add(probeFailureCode(error));
         return null;
       }
     });
@@ -726,17 +806,29 @@ export class ChromeExtensionPipeRegistry {
         return false;
       })
       .sort((left, right) => left.extensionInstanceId.localeCompare(right.extensionInstanceId));
-    return this.replaceInstances(instances);
+
+    let probeFailure: string | undefined;
+    for (const [code, reason] of PROBE_FAILURE_REASONS) {
+      if (!failures.has(code)) continue;
+      if (!this.probeFailureCodes.has(code)) this.onDiagnostic({ code });
+      probeFailure ??= reason;
+    }
+    this.probeFailureCodes = failures;
+    return this.replaceInstances(instances, instances.length === 0 ? probeFailure : undefined);
   }
 
   private replaceInstances(
     instances: readonly RegisteredChromeExtension[],
+    probeFailure?: string,
   ): ChromeExtensionPipeRegistrySnapshot {
-    if (sameInstances(this.instances, instances)) return this.snapshot();
+    if (sameInstances(this.instances, instances) && this.probeFailure === probeFailure) {
+      return this.snapshot();
+    }
     this.instances = instances;
+    this.probeFailure = probeFailure;
     this.revision += 1;
     const snapshot = this.snapshot();
-    this.updateHealthCheck(snapshot.providerReady);
+    this.updateHealthCheck(snapshot.providerReady || snapshot.probeFailure !== undefined);
     this.onSnapshot(snapshot);
     for (const listener of this.listeners) listener(snapshot);
     return snapshot;

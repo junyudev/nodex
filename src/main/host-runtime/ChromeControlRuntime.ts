@@ -203,7 +203,8 @@ function makeSnapshot(input: {
       status: "runtime-unavailable",
     };
   }
-  if (!input.nativeHostInstalled || input.registryFailure) {
+  const failure = input.registryFailure ?? input.registry.probeFailure;
+  if (!input.nativeHostInstalled || failure) {
     return {
       bundleSupported: true,
       extensionConnected: false,
@@ -211,7 +212,7 @@ function makeSnapshot(input: {
       providerReady: false,
       reason: input.installFailure
         ? boundedReason(input.installFailure)
-        : (input.registryFailure ?? "Chrome native host installation failed"),
+        : (failure ?? "Chrome native host installation failed"),
       requested: input.requested,
       revision: input.registry.revision,
       status:
@@ -345,33 +346,34 @@ export const makeChromeControlRuntime = (
         )
       : Stream.empty;
     const changes = rawChanges.pipe(
-      Stream.mapAccum(
-        () => registrySnapshot().instances,
-        (previous, next) => {
-          const delta = diffInstances(previous, next.instances);
-          if (delta.connectedInstances.length === 0 && delta.disconnectedInstances.length === 0) {
-            return [next.instances, []] as const;
-          }
-          return [
-            next.instances,
-            [
-              {
-                ...delta,
-                snapshot: makeSnapshot({
-                  bundleSupported: ports.bundleSupported,
-                  registrationKind: ports.registrationKind,
-                  installFailure,
-                  nativeHostInstalled,
-                  registry: next,
-                  registryFailure,
-                  requested: ports.requested,
-                  runtimeUnavailableReason: ports.runtimeUnavailableReason,
-                }),
-              },
-            ],
-          ] as const;
-        },
-      ),
+      Stream.mapAccum(registrySnapshot, (previous, next) => {
+        const delta = diffInstances(previous.instances, next.instances);
+        if (
+          delta.connectedInstances.length === 0 &&
+          delta.disconnectedInstances.length === 0 &&
+          previous.probeFailure === next.probeFailure
+        ) {
+          return [next, []] as const;
+        }
+        return [
+          next,
+          [
+            {
+              ...delta,
+              snapshot: makeSnapshot({
+                bundleSupported: ports.bundleSupported,
+                registrationKind: ports.registrationKind,
+                installFailure,
+                nativeHostInstalled,
+                registry: next,
+                registryFailure,
+                requested: ports.requested,
+                runtimeUnavailableReason: ports.runtimeUnavailableReason,
+              }),
+            },
+          ],
+        ] as const;
+      }),
     );
 
     return ChromeControlRuntime.of({

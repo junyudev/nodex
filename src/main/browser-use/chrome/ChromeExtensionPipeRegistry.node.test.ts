@@ -26,6 +26,7 @@ afterEach(async () => {
 });
 
 interface FakeBackendOptions {
+  readonly closeOnConnect?: () => boolean;
   readonly extensionId?: string;
   readonly extensionInstanceId?: string;
   readonly family?: string;
@@ -41,6 +42,10 @@ async function makeBackend(
 ): Promise<string> {
   const socketPath = path.join(directory, name);
   const server = net.createServer((socket) => {
+    if (options.closeOnConnect?.()) {
+      socket.destroy();
+      return;
+    }
     const decoder = new BrowserUseNativePipeFrameDecoder();
     const replies = new Set<ReturnType<typeof setTimeout>>();
     socket.on("error", () => socket.destroy());
@@ -318,21 +323,65 @@ describe("Chrome extension pipe registry", () => {
     expect(await registry.refresh()).toEqual({ instances: [], providerReady: false, revision: 0 });
   });
 
-  test("rejects a same-UID fake socket before sending getInfo", async () => {
+  test("rejects same-UID fake sockets before getInfo and logs the failure class once", async () => {
     if (process.platform === "win32") return;
     const directory = await makeDirectory();
     const requests: Array<{ readonly method: string; readonly params: unknown }> = [];
     await makeBackend(directory, "fake.sock", { extensionInstanceId: "forged" }, requests);
+    await makeBackend(directory, "another-fake.sock", {}, requests);
+    const diagnostics: string[] = [];
     const registry = new ChromeExtensionPipeRegistry({
       authority: TEST_CHROME_AUTHORITY,
       directory,
       expectedPeerIdentity: peerIdentity,
+      onDiagnostic: ({ code }) => diagnostics.push(code),
       requestTimeoutMs: 500,
       socketPeerAuthorizer: () => ({ authorized: false, reason: "unsigned-peer" }),
     });
 
-    expect(await registry.refresh()).toEqual({ instances: [], providerReady: false, revision: 0 });
+    const fault = await registry.refresh();
+    expect(fault).toMatchObject({
+      instances: [],
+      providerReady: false,
+      probeFailure: expect.any(String),
+    });
+    expect(await registry.refresh()).toEqual(fault);
+    expect(diagnostics).toEqual(["peer-rejected"]);
     expect(requests).toEqual([]);
+  });
+
+  test("reports early connection closure and clears the fault when the host answers again", async () => {
+    if (process.platform === "win32") return;
+    const directory = await makeDirectory();
+    const requests: Array<{ readonly method: string; readonly params: unknown }> = [];
+    const diagnostics: string[] = [];
+    let closeOnConnect = true;
+    await makeBackend(
+      directory,
+      "extension.sock",
+      { closeOnConnect: () => closeOnConnect },
+      requests,
+    );
+    const registry = new ChromeExtensionPipeRegistry({
+      authority: TEST_CHROME_AUTHORITY,
+      directory,
+      expectedPeerIdentity: peerIdentity,
+      onDiagnostic: ({ code }) => diagnostics.push(code),
+      socketPeerAuthorizer: authorizePeer,
+    });
+
+    expect(await registry.refresh()).toMatchObject({
+      probeFailure: "The ChatGPT extension’s host closed Nodex’s connection without responding.",
+      providerReady: false,
+      revision: 1,
+    });
+    expect(diagnostics).toEqual(["peer-closed"]);
+
+    closeOnConnect = false;
+    const recovered = await registry.refresh();
+    expect(recovered).toMatchObject({ providerReady: true, revision: 2 });
+    expect(recovered.probeFailure).toBeUndefined();
+    expect(requests.map(({ method }) => method)).toEqual(["getInfo"]);
   });
 
   test("limits an explicit runtime probe to newly observed socket names", async () => {
@@ -389,7 +438,7 @@ describe("Chrome extension pipe registry", () => {
       }),
     });
 
-    expect(await registry.refresh()).toEqual({ instances: [], providerReady: false, revision: 0 });
+    expect(await registry.refresh()).toMatchObject({ instances: [], providerReady: false });
     expect(requests).toEqual([]);
   });
 

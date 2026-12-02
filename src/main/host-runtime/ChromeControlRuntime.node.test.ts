@@ -57,11 +57,13 @@ describe("ChromeControlRuntime", () => {
   function makeRegistry(): ChromeControlExtensionRegistryPort & {
     connect: (extensionInstanceId: string, family?: string) => void;
     disconnect: () => void;
+    setProbeFailure: (reason?: string) => void;
     focused: Array<{ extensionInstanceId: string; sessionId: string; tabId: string }>;
     stopped: boolean;
     subscribed: Promise<void>;
   } {
     let connected: { readonly extensionInstanceId: string; readonly family: string } | null = null;
+    let probeFailure: string | undefined;
     let revision = 0;
     const focused: Array<{ extensionInstanceId: string; sessionId: string; tabId: string }> = [];
     const listeners = new Set<Parameters<ChromeControlExtensionRegistryPort["subscribe"]>[0]>();
@@ -80,6 +82,7 @@ describe("ChromeControlRuntime", () => {
           ]
         : [],
       providerReady: connected !== null,
+      ...(probeFailure ? { probeFailure } : {}),
       revision,
     });
     const publish = () => {
@@ -94,6 +97,11 @@ describe("ChromeControlRuntime", () => {
       },
       disconnect: () => {
         connected = null;
+        revision += 1;
+        publish();
+      },
+      setProbeFailure: (reason) => {
+        probeFailure = reason;
         revision += 1;
         publish();
       },
@@ -208,6 +216,40 @@ describe("ChromeControlRuntime", () => {
         expect(runtime.isConnectedInstance("chrome", "profile-a")).toBe(false);
         expect(registry.focused).toEqual([
           { extensionInstanceId: "profile-a", sessionId: "thread-1", tabId: "7" },
+        ]);
+      }),
+    ),
+  );
+
+  it.effect("publishes probe faults and recovery without any connected instances", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const registry = makeRegistry();
+        const runtime = yield* makeChromeControlRuntime(makePorts(registry));
+        const changes = yield* runtime.changes.pipe(
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* Effect.promise(() => registry.subscribed);
+
+        const reason = "The ChatGPT extension’s host closed Nodex’s connection without responding.";
+        registry.setProbeFailure(reason);
+        expect(runtime.snapshot()).toMatchObject({
+          nativeHostInstalled: true,
+          providerReady: false,
+          reason,
+          status: "faulted",
+        });
+        registry.setProbeFailure();
+
+        expect(yield* Fiber.join(changes)).toMatchObject([
+          { connectedInstances: [], disconnectedInstances: [], snapshot: { status: "faulted" } },
+          {
+            connectedInstances: [],
+            disconnectedInstances: [],
+            snapshot: { status: "extension-disconnected" },
+          },
         ]);
       }),
     ),
