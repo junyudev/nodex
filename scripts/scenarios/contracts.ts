@@ -355,6 +355,14 @@ export interface ScenarioDomainRecipe {
   readonly revision: number;
   /** Harness-owned disposable source, never a developer checkout. Non-Git tests supply their own. */
   materialize(port: ScenarioSeedPort, workspace: string): Promise<ScenarioManifest>;
+  /**
+   * Host-local Profile state a recipe needs beside its content, such as installed Mods. Runs
+   * after `materialize`, before the app starts, with the home being seeded.
+   */
+  materializeProfile?(input: {
+    readonly nodexHome: string;
+    readonly workspace: string;
+  }): Promise<void>;
   inspect(port: ScenarioSeedPort, manifest: ScenarioManifest): Promise<ScenarioFacts>;
   parseFacts(value: unknown): ScenarioFacts;
 }

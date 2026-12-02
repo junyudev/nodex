@@ -33,6 +33,8 @@ import { accountSchemas } from "../../shared/nodex-app-tools/account-schemas";
 import { make as makeAccountTools } from "./AccountAppTools";
 import { make as makeDependencyTools } from "./WorkspaceDependencyAppTools";
 import { make as makePluginTools } from "./PluginAppTools";
+import { make as makeModTools } from "./ModAppTools";
+import { modsTool } from "../../shared/nodex-app-tools/mod-schema";
 import { make as makeWorkspaceTools } from "./WorkspaceAppTools";
 import { make as makeSessionTools } from "./SessionAppTools";
 import { make as makeDecisionTools } from "./DecisionRunAppTools";
@@ -59,6 +61,7 @@ export const make = Effect.gen(function* () {
   const accountTools = yield* makeAccountTools;
   const dependencyTools = yield* makeDependencyTools;
   const pluginTools = yield* makePluginTools;
+  const modTools = yield* makeModTools;
   const workspaceTools = yield* makeWorkspaceTools;
   const sessionControls = yield* makeSessionControls;
   const sessionTools = yield* makeSessionTools;
@@ -119,6 +122,7 @@ export const make = Effect.gen(function* () {
       input.name !== "automations_update" &&
       input.name !== "read_session_terminal" &&
       input.name !== "uninstall_plugin" &&
+      input.name !== modsTool.name &&
       Object.keys(input.arguments).length !== 0
     ) {
       const parsed = parseAppToolArguments(emptyAppToolArguments, input.arguments);
@@ -135,6 +139,7 @@ export const make = Effect.gen(function* () {
     if (input.name === "read_session_terminal") return yield* terminalTools(input);
     if (Object.hasOwn(accountSchemas, input.name)) return yield* accountTools(input);
     if (input.name === "uninstall_plugin") return yield* pluginTools(input);
+    if (input.name === modsTool.name) return yield* modTools(input);
     if (Object.hasOwn(sessionControlSchemas, input.name)) return yield* sessionControls(input);
     if (isWorkspaceTool) return yield* workspaceTools(input);
     if (isSessionObservation) return yield* sessionTools(input);

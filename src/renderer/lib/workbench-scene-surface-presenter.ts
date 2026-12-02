@@ -48,9 +48,13 @@ export function createWorkbenchSceneSurfacePresenter(
       ) ?? [];
     const placement = input.target.placement;
     const source =
-      surface.kind === "page_stage" && placement?.kind === "adjacent-right"
-        ? matches.find((tab) => tab.tabId === placement.sourceSurfaceId)
-        : undefined;
+      placement?.kind === "adjacent-right" &&
+      surface.kind === "plugin_app" &&
+      surface.config.kind === "page"
+        ? observed?.tabs.find((tab) => tab.tabId === placement.sourceSurfaceId)
+        : surface.kind === "page_stage" && placement?.kind === "adjacent-right"
+          ? matches.find((tab) => tab.tabId === placement.sourceSurfaceId)
+          : undefined;
     const adjacent =
       source?.panelId && source.groupId
         ? openBeside(initialScene, source.panelId, source.groupId)

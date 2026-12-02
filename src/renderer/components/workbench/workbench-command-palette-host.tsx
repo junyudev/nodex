@@ -1,3 +1,8 @@
+import type { PluginAppBinding } from "../../../shared/agent-plugins/app-binding";
+import type { ModCommandInvocation } from "../../../shared/agent-plugins/ipc";
+import { resourceLocationProjectId } from "../../../shared/resource-locations";
+import { useResourceLocation } from "@/lib/resource-location-queries";
+import { runPluginModCommand, useModCommands } from "@/lib/plugin-app-adapter";
 import { getIntl } from "@/lib/i18n";
 import { useOpenSkill } from "@/features/skills/open-skill";
 import { useSkillInventory } from "@/features/skills/skill-inventory";
@@ -33,9 +38,10 @@ import {
   type CommandKeymapState,
 } from "../../../shared/command-keybindings";
 import type { CommandMenuMode } from "@/lib/command-palette";
-import type {
-  CommandPaletteShellCommandContext,
-  CommandPaletteShellCommandHandlers,
+import {
+  modCommandPaletteId,
+  type CommandPaletteShellCommandContext,
+  type CommandPaletteShellCommandHandlers,
 } from "@/lib/command-palette-commands";
 import { chatSnoozePresetTime } from "@/lib/chat-snooze";
 import type { useWorkbenchSidebarController } from "./use-workbench-sidebar-controller";
@@ -84,6 +90,8 @@ interface WorkbenchCommandPaletteHostProps {
   readonly openProjectFolder: () => Promise<void>;
   readonly activeProjectId: string | null;
   readonly activeSession: ProjectSession | null;
+  readonly modContext: Omit<ModCommandInvocation, "pluginId" | "commandId">;
+  readonly openModView: (binding: PluginAppBinding) => Promise<void> | void;
   readonly recentPageSessions: readonly RecentPageSession[];
   readonly canNavigateBack: boolean;
   readonly canNavigateForward: boolean;
@@ -123,6 +131,8 @@ export function WorkbenchCommandPaletteHost({
   openProjectFolder,
   activeProjectId,
   activeSession,
+  modContext,
+  openModView,
   recentPageSessions,
   canNavigateBack,
   canNavigateForward,
@@ -149,6 +159,41 @@ export function WorkbenchCommandPaletteHost({
   openKeyboardShortcuts,
   onOpenSessionInNewWindow,
 }: WorkbenchCommandPaletteHostProps) {
+  const { data: pageLocation, loading: findingPage } = useResourceLocation(
+    open && modContext.pageId && !isRemoteSpace()
+      ? { kind: "page", pageId: modContext.pageId }
+      : null,
+  );
+  const projectId =
+    pageLocation?.status === "available"
+      ? resourceLocationProjectId(pageLocation.segments)
+      : modContext.projectId;
+  const modCommands = useModCommands(projectId, open && !findingPage);
+  const executeMod = async (id: string) => {
+    const command = modCommands.find((entry) => modCommandPaletteId(entry) === id);
+    if (!command) return;
+    try {
+      const result = await runPluginModCommand({
+        ...modContext,
+        projectId,
+        pluginId: command.pluginId,
+        commandId: command.id,
+      });
+      if (!result.ok) {
+        toast.danger(command.pluginName, { description: result.error.message });
+        return;
+      }
+      if (result.value.text.trim()) toast.info(result.value.text);
+      if (result.value.view) await openModView(result.value.view);
+    } catch {
+      toast.danger(command.pluginName, {
+        description: getIntl().formatMessage({
+          id: "workbench.workbenchCommandPaletteHost.modCommandFailed",
+          defaultMessage: "Could not complete the command.",
+        }),
+      });
+    }
+  };
   const workspaceSearchContext = useSelectedWorkspaceSearchContext();
   const fileRouter = useFileReferenceRouter();
   const openSkill = useOpenSkill();
@@ -374,6 +419,8 @@ export function WorkbenchCommandPaletteHost({
   return (
     <CommandPalette
       open={open}
+      modCommands={modCommands}
+      onExecuteMod={(id) => void executeMod(id)}
       openTriggerTick={openRequest.tick}
       initialMode={openRequest.mode}
       initialQuery={openRequest.initialQuery}

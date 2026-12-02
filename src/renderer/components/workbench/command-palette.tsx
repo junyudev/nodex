@@ -1,3 +1,4 @@
+import type { ModCommandEntry } from "../../../shared/agent-plugins/ipc";
 import { useOfferedAppComponentIds } from "@/features/app-components/use-app-components";
 import { settingsSearchIndex } from "./workbench-settings-search-catalog";
 import { FormattedMessage, useIntl } from "@/lib/i18n";
@@ -28,6 +29,7 @@ import {
 } from "@/lib/command-palette";
 import {
   buildCommandPaletteCommands,
+  buildModPaletteCommands,
   executeCommandPaletteShellCommand,
   isCommandPaletteShellCommandId,
   type CommandPaletteShellCommandContext,
@@ -64,6 +66,8 @@ interface CommandPaletteProps {
   recentPageSessions: readonly RecentPageSession[];
   commandContext: Omit<CommandPaletteShellCommandContext, "isMac">;
   commandHandlers: CommandPaletteShellCommandHandlers;
+  modCommands?: readonly ModCommandEntry[];
+  onExecuteMod?: (commandId: string) => void;
   /** Opens each Space other than this window's. */
   spaceCommands?: SpaceSwitchCommands;
   onOpenChange: (open: boolean) => void;
@@ -100,6 +104,8 @@ export function CommandPalette({
   recentPageSessions,
   commandContext,
   commandHandlers,
+  modCommands,
+  onExecuteMod,
   skillResults,
   onOpenSkill,
   spaceCommands,
@@ -206,6 +212,7 @@ export function CommandPalette({
       priority: 100,
     })),
     ...(spaceCommands?.commands ?? []),
+    ...buildModPaletteCommands(modCommands ?? []),
   ];
 
   const handleChangeMode = (nextMode: CommandMenuMode) => {
@@ -235,6 +242,10 @@ export function CommandPalette({
     if (item.disabled) return;
     if (item.id.startsWith("skill:")) {
       onOpenSkill?.(item.id.slice("skill:".length));
+      return;
+    }
+    if (item.id.startsWith("mod:")) {
+      onExecuteMod?.(item.id);
       return;
     }
     if (spaceCommands?.execute(item.id)) return;

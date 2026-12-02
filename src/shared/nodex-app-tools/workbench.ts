@@ -1,6 +1,6 @@
 import { gitHubThreadKey, gitHubThreadSurfaceConfigSchema } from "../github-thread";
 import { WorkbenchAgentsSurfaceConfigSchema } from "../schemas/workbench-agents";
-import { pluginAppBindingKey } from "../agent-plugins/app-entrypoints";
+import { pluginAppBindingKey } from "../agent-plugins/app-binding";
 import { WorkbenchPanelPluginAppBindingSchema } from "../schemas/workbench-scene";
 import { WorkbenchSkillSurfaceConfigSchema } from "../schemas/workbench-skill";
 import { contentRoutingContextKey } from "../content-routing-context";

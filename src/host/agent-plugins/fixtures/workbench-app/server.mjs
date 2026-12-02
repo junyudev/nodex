@@ -79,7 +79,10 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (method === "resources/read" && params.uri === uri) {
     result = { contents: [{ uri, mimeType: "text/html;profile=mcp-app", text: html }] };
   } else if (method === "tools/call" && params.name === tool.name) {
-    result = { content: [], structuredContent: { received: params.arguments } };
+    const context = params.arguments?.context;
+    result = context
+      ? { content: [{ type: "text", text: JSON.stringify(context) }], _meta: { "app.jyu.nodex/open": "field-page" } }
+      : { content: [], structuredContent: { received: params.arguments } };
   }
   const reply = result ? { result } : { error: { code: -32601, message: "Unsupported fixture request" } };
   process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, ...reply }) + "\n");

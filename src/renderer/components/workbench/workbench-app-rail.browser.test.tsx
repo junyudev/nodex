@@ -46,7 +46,7 @@ test("rail entries remain keyboard reachable and reflect the selected destinatio
   const space = view.getByRole("button", { name: "Space" });
   const automations = view.getByRole("button", { name: "Automations" });
   const insights = view.getByRole("button", { name: "Insights" });
-  const plugins = view.getByRole("button", { name: "Plugins" });
+  const plugins = view.getByRole("button", { name: "Mods" });
   const current = () =>
     [home, space, automations, insights, plugins]
       .filter((button) => button.getAttribute("aria-current") === "page")
@@ -83,7 +83,7 @@ test("rail entries remain keyboard reachable and reflect the selected destinatio
   });
   expect(document.activeElement).toBe(plugins);
   expect(onPlugins).toHaveBeenCalledOnce();
-  expect(current()).toEqual(["Plugins"]);
+  expect(current()).toEqual(["Mods"]);
   expect(plugins.querySelector("path")?.getAttribute("fill")).toBe("currentColor");
   expect(plugins.querySelector("path")?.getAttribute("stroke")).toBeNull();
 

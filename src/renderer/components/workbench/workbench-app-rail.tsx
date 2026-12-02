@@ -1,9 +1,7 @@
 import { useIntl } from "@/lib/i18n";
-import {
-  selectPluginAppEntries,
-  type PluginAppBinding,
-} from "../../../shared/agent-plugins/app-entrypoints";
-import { usePluginAppCatalogChanges, usePluginAppEntries } from "@/lib/plugin-app-adapter";
+import { selectPluginAppEntries } from "../../../shared/agent-plugins/app-entrypoints";
+import type { PluginAppBinding } from "../../../shared/agent-plugins/app-binding";
+import { usePluginAppEntries } from "@/lib/plugin-app-adapter";
 import { PluginAppLogo } from "@/features/plugins/view/plugin-logo";
 import { Fragment, type ReactNode } from "react";
 import { PluginsIcon } from "@/components/shared/icons";
@@ -131,7 +129,7 @@ export function WorkbenchAppRail({
       id: "plugins",
       label: intl.formatMessage({
         id: "workbench.workbenchAppRail.plugins",
-        defaultMessage: "Plugins",
+        defaultMessage: "Mods",
       }),
       peekArea: "plugins",
       group: "places",
@@ -214,7 +212,6 @@ function PluginAppRailEntries({
   readonly activePlugin: WorkbenchAppRailProps["activePlugin"];
   readonly onOpen: NonNullable<WorkbenchAppRailProps["onOpenPluginApp"]>;
 }) {
-  usePluginAppCatalogChanges();
   const pluginEntries = selectPluginAppEntries(usePluginAppEntries(projectId), { kind: "global" });
   if (pluginEntries.length === 0) return null;
   // Plugin apps form their own group below the built-in destinations.

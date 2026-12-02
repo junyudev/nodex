@@ -1466,6 +1466,7 @@ describe("AcpAdapterV2", () => {
                       pluginIds: [],
                       skillsRoot: null,
                       skills: [],
+                      claudePlugins: [],
                       codexDisabledPluginIds: [],
                       skillCatalog: {
                         name: "nodex_plugin_skills",
@@ -1593,6 +1594,7 @@ describe("AcpAdapterV2", () => {
                             pluginIds: [],
                             skillsRoot: null,
                             skills: [],
+                            claudePlugins: [],
                             codexDisabledPluginIds: [],
                             skillCatalog: {
                               name: "nodex_plugin_skills",

@@ -461,7 +461,7 @@ function LoadedSkillPage({
           {location.scope === "plugin"
             ? intl.formatMessage({
                 id: "skills.skillPage.pluginReadOnly",
-                defaultMessage: "This skill belongs to a plugin, so it can't be changed here.",
+                defaultMessage: "This skill belongs to a Mod, so it can't be changed here.",
               })
             : intl.formatMessage({
                 id: "skills.skillPage.builtInReadOnly",

@@ -4,7 +4,7 @@ import { WorkbenchGitHubThreadSurface } from "./workbench-github-thread-tab";
 import { presentSessionTitle } from "@/lib/session-title-presentation";
 import { getIntl, useIntl } from "@/lib/i18n";
 import { useWorkbenchChatSearchReveal } from "@/lib/workbench-surface-reveal";
-import type { PluginAppBinding } from "../../../shared/agent-plugins/app-entrypoints";
+import type { PluginAppBinding } from "../../../shared/agent-plugins/app-binding";
 import { localProjectSourceRoots } from "../../../shared/project-sources";
 import { isRemoteSpace } from "@/lib/renderer-space";
 import { isHostedChat } from "@/lib/hosted-chat";
@@ -246,6 +246,7 @@ import {
   makeWorkbenchSceneKey,
   makeWorkbenchBrowserConversationId,
   resolveWorkbenchBrowserOwner,
+  resolveWorkbenchSceneSurface,
   materializeInitialWorkbenchScene,
   updateWorkbenchSceneSurface,
   type WorkbenchComposerOverlayState,
@@ -3100,6 +3101,26 @@ export function WorkbenchRuntime({
     windowSessionId,
   });
 
+  const presentPanelApp = async (
+    owner: WorkbenchSceneOwner,
+    binding: Exclude<PluginAppBinding, { kind: "global" }>,
+    target: PresentWorkbenchPanelSurfaceInput["target"],
+    navigation: PresentWorkbenchPanelSurfaceInput["navigation"] = "background",
+    title?: string,
+  ) => {
+    const result = await sceneNavigator.presentPanelSurface({
+      owner,
+      request: {
+        kind: "plugin_app",
+        config: binding,
+        titleSnapshot: title ?? binding.presentation?.entryTitle ?? "App",
+      },
+      target,
+      mode: "durable",
+      navigation,
+    });
+    if (result.status !== "presented") throw new Error(result.reason);
+  };
   const openPluginFile = (
     owner: WorkbenchSceneOwner,
     panelId: PanelId,
@@ -3107,31 +3128,38 @@ export function WorkbenchRuntime({
     binding: Extract<PluginAppBinding, { kind: "file" }>,
     title: string,
   ) => {
-    void sceneNavigator
-      .presentPanelSurface({
-        owner,
-        request: { kind: "plugin_app", config: binding, titleSnapshot: title },
-        target: { panelId, placement: { kind: "same-group", sourceSurfaceId } },
-        mode: "durable",
-        navigation: "background",
-      })
-      .then((result) => {
-        if (result.status !== "presented")
-          toast.danger(
-            getIntl().formatMessage({
-              id: "workbench.workbenchRuntime.openPluginViewerFailed",
-              defaultMessage: "The plugin viewer could not be opened.",
-            }),
-          );
-      })
-      .catch(() =>
-        toast.danger(
-          getIntl().formatMessage({
-            id: "workbench.workbenchRuntime.openPluginViewerFailed",
-            defaultMessage: "The plugin viewer could not be opened.",
-          }),
-        ),
-      );
+    void presentPanelApp(
+      owner,
+      binding,
+      { panelId, placement: { kind: "same-group", sourceSurfaceId } },
+      "background",
+      title,
+    ).catch(() =>
+      toast.danger(
+        getIntl().formatMessage({
+          id: "workbench.workbenchRuntime.openPluginViewerFailed",
+          defaultMessage: "The Mod viewer could not be opened.",
+        }),
+      ),
+    );
+  };
+  const handleOpenPageApp = (
+    owner: WorkbenchSceneOwner,
+    panelId: PanelId,
+    surfaceId: string,
+    binding: Extract<PluginAppBinding, { kind: "page" }>,
+  ) => {
+    void presentPanelApp(owner, binding, {
+      panelId,
+      placement: { kind: "adjacent-right", sourceSurfaceId: surfaceId },
+    }).catch(() =>
+      toast.danger(
+        getIntl().formatMessage({
+          id: "workbench.workbenchRuntime.openAppFailed",
+          defaultMessage: "The app could not be opened.",
+        }),
+      ),
+    );
   };
   const presentOwnedSceneFile: FileReferenceRouterPort["openWorkspaceFileTab"] = async (input) => {
     if (!activeOwnedSceneOwner) return false;
@@ -3877,6 +3905,16 @@ export function WorkbenchRuntime({
         taskSearchOpenTick,
         onSearchInFiles: () => openCommandPalette({ mode: "text" }),
         onOpenPlugins: openPlugins,
+        onOpenPageApp:
+          isRemoteSpace() || !activeRenderSession
+            ? undefined
+            : (panelId, sourceSurfaceId, binding) =>
+                handleOpenPageApp(
+                  { kind: "session", sessionId: activeRenderSession.id },
+                  panelId,
+                  sourceSurfaceId,
+                  binding,
+                ),
         onOpenPluginFile: isRemoteSpace()
           ? undefined
           : (panelId, sourceSurfaceId, binding, title) => {
@@ -5117,6 +5155,84 @@ export function WorkbenchRuntime({
         ? sidebarHeaderActions
         : headerActions;
 
+  const openThreadApp = async (
+    binding: Extract<PluginAppBinding, { kind: "thread" }>,
+    leafId?: string,
+  ) => {
+    const existingChat =
+      sceneLocation.kind === "session" && sceneLocation.sessionId === binding.sessionId;
+    await presentPanelApp(
+      { kind: "session", sessionId: binding.sessionId },
+      binding,
+      { panelId: "right", leafId },
+      existingChat ? "background" : "select-owner",
+    );
+    if (existingChat) moveSessionConversationToSide("left");
+  };
+  const showingScene = !destinationRouteShell && !settingsPath && !pendingWorktreeRouteShell;
+  const modScene = showingScene ? activeOwnedScenePresentation?.scene : undefined;
+  const modSourcePanel =
+    showingScene && sidePanelOpen ? "right" : showingScene && bottomPanelOpen ? "bottom" : null;
+  const ownedModTabId =
+    modScene && modSourcePanel
+      ? getWorkbenchPanelActiveLeaf(modScene.panels[modSourcePanel].layout).activeTabId
+      : null;
+  const sessionModTab =
+    modSourcePanel === "right"
+      ? rightActiveRenderableTab
+      : modSourcePanel === "bottom"
+        ? activeSessionPanelModel?.bottomRenderableTabs.find(
+            ({ id }) => id === activeSessionPanelModel.bottomActiveTabId,
+          )
+        : null;
+  const modSource = modScene
+    ? ownedModTabId
+      ? resolveWorkbenchSceneSurface(modScene, ownedModTabId)
+      : modScene.primary
+    : sessionModTab && "kind" in sessionModTab
+      ? sessionModTab
+      : null;
+  const modPageId = modSource?.kind === "page_stage" ? modSource.config.pageId : undefined;
+  const modFile =
+    modSource?.kind === "files" && modSource.config.path
+      ? { path: modSource.config.path, hostId: modSource.config.hostId }
+      : modSource?.kind === "plugin_app" && modSource.config.kind === "file"
+        ? modSource.config.file
+        : undefined;
+  const modSessionId =
+    showingScene && sceneLocation.kind === "session"
+      ? sceneLocation.sessionId
+      : showingScene && sceneLocation.kind === "project"
+        ? projectAgentDockSession?.id
+        : undefined;
+  const modSceneOwner: WorkbenchSceneOwner | null =
+    modScene?.owner ??
+    (sceneLocation.kind === "session"
+      ? { kind: "session", sessionId: sceneLocation.sessionId }
+      : null);
+  const openCommandModView = async (binding: PluginAppBinding) => {
+    if (binding.kind === "global") {
+      workbenchWindow.openRoute({
+        kind: "plugin_app",
+        binding,
+        title: binding.presentation?.entryTitle ?? "App",
+      });
+      return;
+    }
+    if (binding.kind === "thread") {
+      await openThreadApp(binding);
+      return;
+    }
+    if (!modSceneOwner || !modSource) return;
+    await presentPanelApp(modSceneOwner, binding, {
+      panelId: modSourcePanel ?? "right",
+      placement: {
+        kind: binding.kind === "page" ? "adjacent-right" : "same-group",
+        sourceSurfaceId: modSource.id,
+      },
+    });
+  };
+
   const commandPalette = (
     <WorkbenchCommandPaletteHost
       open={commandPaletteOpen}
@@ -5135,6 +5251,18 @@ export function WorkbenchRuntime({
         })
       }
       activeSession={activeSession}
+      modContext={{
+        projectId:
+          sceneLocation.kind === "project"
+            ? sceneLocation.projectId
+            : sceneLocation.kind === "session"
+              ? (activeSession?.projectId ?? null)
+              : null,
+        pageId: modPageId,
+        sessionId: modSessionId,
+        file: modFile,
+      }}
+      openModView={openCommandModView}
       recentPageSessions={recentPageSessions}
       canNavigateBack={windowCanNavigateBack}
       canNavigateForward={shellCanNavigateForward}
@@ -5633,6 +5761,11 @@ export function WorkbenchRuntime({
           onClose={closeSurface}
           onOpenPageInNewWindow={onOpenPageInNewWindow}
           onOpenPageFile={openPageFileTab}
+          onOpenPageApp={
+            isRemoteSpace()
+              ? undefined
+              : (binding) => handleOpenPageApp(sceneOwner, context.panelId, surface.id, binding)
+          }
           onOpenPage={(pageId, titleSnapshot, placement, blockId) => {
             void presentLibraryTarget(
               { kind: "page", pageId },
@@ -5978,6 +6111,12 @@ export function WorkbenchRuntime({
           onClose={removeSurface}
           onOpenPageInNewWindow={onOpenPageInNewWindow}
           onOpenPageFile={openPageFileTab}
+          onOpenPageApp={
+            isRemoteSpace()
+              ? undefined
+              : (binding) =>
+                  handleOpenPageApp(librarySceneOwner, context.panelId, surface.id, binding)
+          }
           onOpenDatabase={(databaseId) => openInSourceGroup({ kind: "database", databaseId })}
           onOpenPage={(pageId, titleSnapshot, placement, blockId) => {
             void presentLibraryTarget(
@@ -6015,6 +6154,11 @@ export function WorkbenchRuntime({
         />
       );
     }
+
+    if (surface.kind === "plugin_app")
+      return context.active ? (
+        <PluginAppView binding={surface.config} onOpenPlugins={openPlugins} />
+      ) : null;
 
     if (surface.kind === "canvas_stage") {
       return (
@@ -6470,29 +6614,15 @@ export function WorkbenchRuntime({
         onOpenPluginApp={
           isRemoteSpace()
             ? undefined
-            : async (binding, leafId) => {
-                const result = await sceneNavigator.presentPanelSurface({
-                  owner: { kind: "session", sessionId: binding.sessionId },
-                  request: {
-                    kind: "plugin_app",
-                    config: binding,
-                    titleSnapshot: binding.presentation?.entryTitle ?? "App",
-                  },
-                  target: { panelId: "right", leafId },
-                  mode: "durable",
-                  navigation: "background",
-                });
-                if (result.status !== "presented") {
+            : (binding, leafId) =>
+                openThreadApp(binding, leafId).catch(() => {
                   toast.danger(
                     getIntl().formatMessage({
                       id: "workbench.workbenchRuntime.openAppFailed",
                       defaultMessage: "The app could not be opened.",
                     }),
                   );
-                  return;
-                }
-                moveSessionConversationToSide("left");
-              }
+                })
         }
         workspace={{
           presentation: sessionWorkspace,

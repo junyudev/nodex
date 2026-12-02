@@ -10,13 +10,14 @@ import { expect } from "vitest";
 import { makeAgentPluginReader } from "../../host/agent-plugins/AgentPluginReader";
 import { makePluginMcpBroker } from "../../host/agent-plugins/broker";
 import { packageFilesNode } from "../../host/agent-plugins/PackageFilesNode";
-import type { PluginAppBinding } from "../../shared/agent-plugins/app-entrypoints";
+import type { PluginAppBinding } from "../../shared/agent-plugins/app-binding";
 import type { CatalogPlugin } from "../../host/agent-plugins/PluginCatalog";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 import type { PluginMcpLeaseScope } from "../../shared/agent-plugins/mcp-lease";
 import type { PluginAppViewEvent } from "../../shared/agent-plugins/ipc";
 import { readWorkspaceFileBinary } from "../workspace-files-service";
+import { modManifest } from "../../shared/mods/manifest";
 import { makePluginAppViews } from "./PluginAppViews";
 
 const root = fileURLToPath(
@@ -26,7 +27,7 @@ const project = { spaceId: "space", projectId: "field" };
 const pluginId = "workbench-field-notes@nodex-local";
 
 it.live(
-  "launches all three fixture placements and revokes its single-file grant with the broker lease",
+  "launches plugin and Mod apps in their configured placements with scoped context and revokes their broker grants",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -49,6 +50,9 @@ it.live(
         };
         let entries: readonly CatalogPlugin[] = [pluginEntry];
         const changes = yield* PubSub.unbounded<void>();
+        const page = { id: "page", title: "Field Notes", markdown: "Clear skies." };
+        let pageProjectId: string | null = project.projectId;
+        let pageReads = 0;
         const scopes: PluginMcpLeaseScope[] = [];
         const file = { hostId: "local", path: join(dataRoot, "weather.fieldnote") };
         yield* Effect.promise(() => writeFile(file.path, "Clear skies"));
@@ -82,9 +86,17 @@ it.live(
           home: dataRoot,
           catalog: () => Effect.sync(() => entries),
           changes: Stream.fromPubSub(changes),
-          sessionIsInProject: (sessionId, projectId) =>
-            Effect.succeed(sessionId === "chat" && projectId === project.projectId),
+          findSessionLocation: (sessionId) =>
+            Effect.succeed(sessionId === "chat" ? { projectId: project.projectId } : null),
           ownerIsCurrent: () => true,
+          findPageLocation: (id) =>
+            Effect.sync(() => (id === page.id ? { projectId: pageProjectId } : null)),
+          readPage: (id) =>
+            Effect.sync(() => {
+              expect(id).toBe(page.id);
+              pageReads++;
+              return page;
+            }),
           projectIsActive: () => Effect.succeed(true),
         });
         const catalog = yield* views.list(project);
@@ -187,6 +199,76 @@ it.live(
           uri,
         });
         yield* request("resources/unsubscribe", { uri });
+
+        const mod = modManifest.parse({
+          version: 1,
+          views: [
+            {
+              id: "field-page",
+              title: "Field Notes",
+              server: "notes",
+              tool: "open_notes",
+              in: ["page"],
+            },
+          ],
+          commands: [
+            { id: "check", title: "Check", server: "notes", tool: "open_notes", context: ["chat"] },
+            {
+              id: "summarize",
+              title: "Summarize",
+              server: "notes",
+              tool: "open_notes",
+              context: ["page", "project"],
+            },
+          ],
+        });
+        const modPlugin = { ...pluginEntry, package: { ...plugin.package, mod } };
+        entries = [modPlugin];
+        const pageEntry = (yield* views.list(project)).find(({ entry }) => entry.kind === "page");
+        if (!pageEntry) throw new Error("Mod Page entry missing");
+        const pageBinding = {
+          ...global,
+          kind: "page",
+          pageId: page.id,
+          entryId: pageEntry.entry.id,
+        } as const;
+        const command = {
+          pluginId,
+          commandId: "check",
+          projectId: project.projectId,
+          pageId: page.id,
+          sessionId: "chat",
+        };
+        expect(yield* views.listCommands(null)).toEqual([]);
+        expect((yield* views.listCommands(project.projectId)).map(({ id }) => id)).toEqual([
+          "check",
+          "summarize",
+        ]);
+        const commandResult = yield* views.runCommand(owner, command);
+        expect(JSON.parse(commandResult.text)).toEqual({ chat: { sessionId: "chat" } });
+        expect(pageReads).toBe(0);
+        expect(commandResult.view).toMatchObject(pageBinding);
+        const noChat = yield* views.runCommand(owner, { ...command, sessionId: "missing" });
+        expect(JSON.parse(noChat.text)).toEqual({});
+        const summary = yield* views.runCommand(owner, { ...command, commandId: "summarize" });
+        expect(JSON.parse(summary.text)).toEqual({
+          page,
+          project: { projectId: project.projectId },
+        });
+
+        const pageView = yield* views.open(owner, pageBinding);
+        expect(pageView.toolResult).toMatchObject({ structuredContent: { received: { page } } });
+        expect(pageReads).toBe(2);
+        pageProjectId = null;
+        expect(yield* Effect.flip(views.open(owner, pageBinding))).toMatchObject({
+          code: "app_unavailable",
+        });
+        expect(pageReads).toBe(2);
+        expect((yield* views.runCommand(owner, command)).view).toBeUndefined();
+        entries = [{ ...modPlugin, scope: { kind: "all" } }];
+        expect((yield* views.open(owner, { ...pageBinding, projectId: null })).toolInput).toEqual({
+          page,
+        });
 
         // Disable the installation while a view is live.
         entries = [];

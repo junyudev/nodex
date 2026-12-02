@@ -10,14 +10,16 @@ import { useReadRouteComposerAppModelContext } from "@/features/local-conversati
 import type { McpAppFollowUpMessage } from "@/lib/mcp-app/mcp-app-follow-up";
 import { McpAppRpcError } from "@/lib/mcp-app/mcp-app-host-dispatcher";
 import { useMemo } from "react";
-import { pluginAppBindingKey } from "../../../../shared/agent-plugins/app-entrypoints";
+import { pluginAppBindingKey } from "../../../../shared/agent-plugins/app-binding";
 import { useEffect, useRef, useState } from "react";
 import { NodexButton } from "@/components/ui/button";
 import { McpAppRuntime } from "@/lib/mcp-app/mcp-app-runtime";
 import { useGuestNodexReferenceOpener } from "@/lib/nodex-reference-router";
 import { pluginAppAdapter } from "@/lib/plugin-app-adapter";
+import { resourceLocationProjectId } from "../../../../shared/resource-locations";
+import { useResourceLocation } from "@/lib/resource-location-queries";
 import { rendererSpaceId } from "@/lib/renderer-space";
-import type { PluginAppBinding } from "../../../../shared/agent-plugins/app-entrypoints";
+import type { PluginAppBinding } from "../../../../shared/agent-plugins/app-binding";
 
 type AppProps = {
   readonly binding: PluginAppBinding;
@@ -34,7 +36,7 @@ export function PluginAppBreadcrumb({ binding }: Pick<AppProps, "binding">) {
   const { presentation } = binding;
   const name =
     presentation?.pluginName ??
-    intl.formatMessage({ id: "plugins.pluginAppView.plugin", defaultMessage: "Plugin" });
+    intl.formatMessage({ id: "plugins.pluginAppView.plugin", defaultMessage: "Mod" });
   const title = presentation?.entryTitle;
   return (
     <AppShellHeaderContentRegistrar
@@ -68,7 +70,7 @@ export function ThreadPluginAppView({
   const readFollowUp = useReadPluginAppFollowUp();
   const readContext = useReadRouteComposerAppModelContext();
   const sessionId = binding.sessionId;
-  const sourceName = binding.presentation?.pluginName ?? "Plugin";
+  const sourceName = binding.presentation?.pluginName ?? "Mod";
   const conversation = useMemo<AppProps["conversation"]>(
     () => ({
       send: async (message, id) => {
@@ -93,6 +95,27 @@ export function ThreadPluginAppView({
 }
 
 export function PluginAppView(props: AppProps) {
+  if (props.binding.kind === "page")
+    return <PagePluginAppView {...props} pageId={props.binding.pageId} />;
+  return <RetryablePluginAppView {...props} />;
+}
+
+function PagePluginAppView({ pageId, ...props }: AppProps & { readonly pageId: string }) {
+  const { data, loading } = useResourceLocation({ kind: "page", pageId });
+  const unavailable =
+    !loading &&
+    (data?.status !== "available" ||
+      resourceLocationProjectId(data.segments) !== props.binding.projectId);
+  return (
+    <RetryablePluginAppView
+      {...props}
+      unavailable={props.unavailable || unavailable}
+      key={String(unavailable)}
+    />
+  );
+}
+
+function RetryablePluginAppView(props: AppProps) {
   const [attempt, setAttempt] = useState(0);
   return (
     <PluginAppAttempt
@@ -222,7 +245,7 @@ function PluginAppAttempt({
               className="icon-sm"
               aria-label={intl.formatMessage({
                 id: "plugins.pluginAppView.opening",
-                defaultMessage: "Opening plugin app",
+                defaultMessage: "Opening Mod app",
               })}
             />
           ) : (
@@ -238,7 +261,7 @@ function PluginAppAttempt({
                     })
                   : intl.formatMessage({
                       id: "plugins.pluginAppView.startFailed",
-                      defaultMessage: "The plugin app could not start.",
+                      defaultMessage: "The Mod app could not start.",
                     })
               }
               actions={
@@ -260,7 +283,7 @@ function PluginAppAttempt({
                     >
                       {intl.formatMessage({
                         id: "plugins.pluginAppView.openInPlugins",
-                        defaultMessage: "Open in Plugins",
+                        defaultMessage: "Open in Mods",
                       })}
                     </NodexButton>
                   )}

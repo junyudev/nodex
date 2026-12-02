@@ -172,7 +172,7 @@ function materializePanelSearchMessages(
 export const settingsMessages = defineMessages({
   pluginsSearchManage: {
     id: "settings.search.plugins.manage",
-    defaultMessage: "Manage plugins, skills, and MCPs",
+    defaultMessage: "Manage Mods, skills, and MCPs",
   },
   pluginsSearchBrowse: { id: "settings.search.plugins.browse", defaultMessage: "Browse directory" },
   pluginsSearchAddMarketplace: {
@@ -1299,7 +1299,7 @@ export const settingsMessages = defineMessages({
   hooksTitle: { id: "settings.hooks.title", defaultMessage: "Hooks" },
   hooksManageLifecycleHooksFromConfigAnd: {
     id: "settings.hooks.manageLifecycleHooksFromConfigAnd",
-    defaultMessage: "Manage lifecycle hooks from config and enabled plugins.",
+    defaultMessage: "Manage lifecycle hooks from config and enabled Mods.",
   },
   hooksFromConfig: { id: "settings.hooks.fromConfig", defaultMessage: "From Config" },
   hooksUserConfig: { id: "settings.hooks.userConfig", defaultMessage: "User config" },
@@ -1312,8 +1312,8 @@ export const settingsMessages = defineMessages({
     id: "settings.hooks.hooksManagedBySystemAndOrganization",
     defaultMessage: "Hooks managed by system and organization policy.",
   },
-  hooksFromPlugins: { id: "settings.hooks.fromPlugins", defaultMessage: "From Plugins" },
-  hooksUnknownPlugin: { id: "settings.hooks.unknownPlugin", defaultMessage: "Unknown plugin" },
+  hooksFromPlugins: { id: "settings.hooks.fromPlugins", defaultMessage: "From Mods" },
+  hooksUnknownPlugin: { id: "settings.hooks.unknownPlugin", defaultMessage: "Unknown Mod" },
   hooksTrust: { id: "settings.hooks.trust", defaultMessage: "Trust" },
   hooksManagedHooksAreAlwaysOn: {
     id: "settings.hooks.managedHooksAreAlwaysOn",
@@ -1474,7 +1474,7 @@ export const settingsMessages = defineMessages({
     id: "settings.linkOpening.defaultBrowser",
     defaultMessage: "Default browser",
   },
-  pluginsTitle: { id: "settings.plugins.title", defaultMessage: "Plugins" },
+  pluginsTitle: { id: "settings.plugins.title", defaultMessage: "Mods" },
   computerUseTitle: { id: "settings.computerUse.title", defaultMessage: "Computer use" },
   computerUseAnyApp: { id: "settings.computerUse.anyApp", defaultMessage: "Any app" },
   computerUseAlwaysAllowedApps: {

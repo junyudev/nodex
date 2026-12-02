@@ -288,17 +288,22 @@ it.live("keeps the delivered plugins when the Host cannot answer a revision chec
       threadId: turn.threadId,
       projectId: turn.projectId,
     }).pipe(Scope.provide(scope), Effect.forkChild);
+    const claudePlugins = [
+      { pluginId: "gauge@nodex-mods", name: "gauge", root: "/session/plugins/gauge" },
+    ];
     yield* answer(yield* next("plugins.open"), {
       plugins: {
         revision: "revision-a",
         skillsRoot: null,
         skills: [],
+        claudePlugins,
         mcpServers: [],
-        pluginIds: [],
+        pluginIds: ["gauge@nodex-mods"],
         codexDisabledPluginIds: [],
       },
     });
     const attachment = yield* Fiber.join(opening);
+    expect(attachment.plugins?.claudePlugins).toEqual(claudePlugins);
     const current = yield* attachment.revision.pipe(Effect.forkChild);
     yield* answer(yield* next("plugins.revision"), { revision: "revision-b" });
     expect(yield* Fiber.join(current)).toBe("revision-b");

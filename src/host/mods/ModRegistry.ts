@@ -1,0 +1,728 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import * as Context from "effect/Context";
+import * as Data from "effect/Data";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
+import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
+import { z } from "zod";
+import type { AgentPluginPackage } from "../../shared/agent-plugins/types";
+import type {
+  FolderPluginPreviewResult,
+  ModUpdateResult,
+} from "../../shared/codex-plugin-management";
+import { MOD_MANIFEST_PATH } from "../../shared/mods/manifest";
+import {
+  MODS_MARKETPLACE,
+  MODS_MARKETPLACE_DISPLAY_NAME,
+  modId,
+  type ModDiagnostics,
+  type ModGitInput,
+  type ModRecord,
+  type ModSource,
+} from "../../shared/mods/registry";
+import {
+  describeAgentSupport,
+  pluginPathComponent,
+  pluginReader,
+} from "../agent-plugins/PluginCatalog";
+import {
+  canonicalPackageRoot,
+  copyPackageSubtrees,
+  packageFilesNode,
+} from "../agent-plugins/PackageFilesNode";
+import { checkoutModGit, modGitSubdirectory, type ModGitCommand } from "./ModGit";
+
+export class ModRegistryError extends Data.TaggedError("ModRegistryError")<{
+  readonly code: "invalid_input" | "not_found" | "service_unavailable";
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
+
+export interface ModRegistryPlatform {
+  readonly git: ModGitCommand;
+  readonly folderChanges: (root: string) => Stream.Stream<void>;
+  readonly linkDirectory: (source: string, link: string) => Promise<void>;
+}
+
+export interface RegisteredMod {
+  readonly record: ModRecord;
+  readonly root: string;
+  readonly package: AgentPluginPackage | null;
+  readonly diagnostics: ModDiagnostics | null;
+}
+
+type ReviewSource = Exclude<ModSource, { kind: "develop" }>;
+type Stage = {
+  readonly name: string;
+  readonly digest: string;
+  readonly source: ReviewSource;
+  readonly folderDigest: string | null;
+  readonly expected?: ModRecord;
+};
+type AuthorizeLogo = (path: string) => string | null;
+
+const sha256 = z.string().regex(/^[a-f0-9]{64}$/u);
+const absolute = z.string().refine((path) => isAbsolute(path) && !path.includes("\0"));
+const records = z
+  .array(
+    z.object({
+      id: z.string(),
+      name: z.string().refine(pluginPathComponent),
+      version: z.string().nullable(),
+      digest: sha256,
+      source: z.discriminatedUnion("kind", [
+        z.object({ kind: z.literal("folder"), path: absolute }),
+        z.object({ kind: z.literal("develop"), path: absolute }),
+        z.object({
+          kind: z.literal("git"),
+          url: z.string(),
+          ref: z.string().nullable(),
+          commit: z.string().regex(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u),
+          subdirectory: z.string().nullable(),
+        }),
+      ]),
+      enabled: z.boolean(),
+      installedAt: z.iso.datetime(),
+      updatedAt: z.iso.datetime(),
+    }),
+  )
+  .refine(
+    (rows) =>
+      rows.every(({ name, id }) => id === modId(name)) &&
+      new Set(rows.map(({ name }) => name.toLowerCase())).size === rows.length,
+  );
+const registryError = (message: string, code: ModRegistryError["code"] = "invalid_input") =>
+  new ModRegistryError({ code, message });
+const missing = (cause: unknown) =>
+  cause instanceof Error && "code" in cause && cause.code === "ENOENT";
+const message = (cause: unknown) =>
+  cause && typeof cause === "object" && "message" in cause
+    ? String(cause.message)
+    : "Could not read the package.";
+const io = <A>(operation: (signal: AbortSignal) => Promise<A>) =>
+  Effect.tryPromise({
+    try: operation,
+    catch: (cause) =>
+      new ModRegistryError({ code: "service_unavailable", message: message(cause), cause }),
+  });
+const packageError = (cause: unknown) => registryError(message(cause));
+const within = (parent: string, child: string) => {
+  const path = relative(parent, child);
+  return path !== ".." && !path.startsWith(".." + sep) && !isAbsolute(path);
+};
+const packageDigest = (root: string) =>
+  packageFilesNode.open(root).pipe(
+    Effect.flatMap(({ digest }) => digest),
+    Effect.mapError(packageError),
+  );
+
+async function atomicJson(path: string, data: unknown) {
+  const temp = path + "." + randomUUID();
+  try {
+    await writeFile(temp, JSON.stringify(data, null, 2) + "\n", {
+      mode: 0o600,
+      flag: "wx",
+      flush: true,
+    });
+    await rename(temp, path);
+  } finally {
+    await rm(temp, { force: true }).catch(() => undefined);
+  }
+}
+
+const readDevelop = Effect.fnUntraced(function* (path: string, name?: string) {
+  const checkedAt = DateTime.formatIso(yield* DateTime.now);
+  const current = yield* io(() => realpath(path)).pipe(Effect.orElseSucceed(() => null));
+  if (current !== path)
+    return {
+      package: null,
+      checkedAt,
+      rejected: true,
+      messages: [{ path: ".", message: "The developing folder is missing or has moved." }],
+    };
+  const result = yield* pluginReader.read(path);
+  if (result.status === "rejected")
+    return {
+      package: null,
+      checkedAt,
+      rejected: true,
+      messages: result.reasons.map(({ path, message }) => ({ path: path ?? ".", message })),
+    };
+  const pkg = result.package;
+  if ((name !== undefined && pkg.identity.name !== name) || !pluginPathComponent(pkg.identity.name))
+    return {
+      package: null,
+      checkedAt,
+      rejected: true,
+      messages: [{ path: ".", message: "The package must keep its registered Mod name." }],
+    };
+  return {
+    package: pkg,
+    checkedAt,
+    rejected: pkg.diagnostics.some(({ path }) => path === MOD_MANIFEST_PATH),
+    messages: pkg.diagnostics.map(({ path, message, field }) => ({
+      path: field ? path + "#" + field : path,
+      message,
+    })),
+  };
+});
+
+export const makeModRegistry = Effect.fn("ModRegistry.make")(function* (
+  home: string,
+  platform: ModRegistryPlatform,
+) {
+  yield* io(() => mkdir(home, { recursive: true, mode: 0o700 }));
+  const root = join(yield* io(() => realpath(home)), "mods");
+  const staging = join(root, "staging");
+  const packages = join(root, "packages");
+  const developRoot = join(root, "develop");
+  const catalogPath = join(root, ".agents", "plugins", "marketplace.json");
+  const registryPath = join(root, "registry.json");
+  const stages = new Map<string, Stage>();
+  const developing = new Map<string, ReturnType<typeof developObservation>>();
+  const watchers = new Map<string, Scope.Closeable>();
+  // A Session may keep any root published by its catalog for the lifetime of this Host.
+  const referenced = new Set<string>();
+  const owner = yield* Effect.scope;
+  const lane = yield* Semaphore.make(1);
+  const serialize = lane.withPermits(1);
+  const events = yield* PubSub.sliding<void>(1);
+  yield* Effect.addFinalizer(() => PubSub.shutdown(events));
+  const emit = PubSub.publish(events, undefined);
+  let revision = 0;
+  let entries = yield* io(async (): Promise<readonly ModRecord[]> => {
+    await rm(staging, { recursive: true, force: true });
+    await Promise.all(
+      [staging, dirname(catalogPath), packages].map((directory) =>
+        mkdir(directory, { recursive: true, mode: 0o700 }),
+      ),
+    );
+    let text: string;
+    try {
+      text = await readFile(registryPath, "utf8");
+    } catch (cause) {
+      if (!missing(cause)) throw cause;
+      await atomicJson(registryPath, []);
+      return [];
+    }
+    const parsed = records.safeParse(
+      (() => {
+        try {
+          return JSON.parse(text);
+        } catch {
+          return undefined;
+        }
+      })(),
+    );
+    if (parsed.success) return parsed.data;
+    // Keep an unreadable record for recovery and start without Mods rather than stop Nodex.
+    // The reviewed packages stay in place, so reinstalling a Mod finds its files again.
+    await rename(registryPath, `${registryPath}.unreadable-${Date.now()}`);
+    await atomicJson(registryPath, []);
+    return [];
+  });
+  const generation = ({ name, digest }: ModRecord) => join(packages, name, digest);
+  const packageRoot = (record: ModRecord) =>
+    record.source.kind === "develop" ? record.source.path : generation(record);
+  const writeCatalog = (next: readonly ModRecord[]) =>
+    atomicJson(catalogPath, {
+      name: MODS_MARKETPLACE,
+      interface: { displayName: MODS_MARKETPLACE_DISPLAY_NAME },
+      plugins: next.map(({ name, source, digest }) => ({
+        name,
+        source: {
+          source: "local",
+          path:
+            source.kind === "develop" ? "./develop/" + name : "./packages/" + name + "/" + digest,
+        },
+        policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" },
+        category: "Productivity",
+      })),
+    });
+  const linkDevelop = (record: ModRecord) =>
+    io(async () => {
+      if (record.source.kind !== "develop") return;
+      const link = join(developRoot, record.name);
+      await mkdir(developRoot, { recursive: true, mode: 0o700 });
+      await rm(link, { force: true });
+      await platform.linkDirectory(record.source.path, link);
+    });
+  const collect = Effect.fnUntraced(function* () {
+    const keep = new Set(
+      [
+        ...referenced,
+        ...entries.filter(({ source }) => source.kind !== "develop").map(generation),
+      ].map((path) => path.toLowerCase()),
+    );
+    yield* io(async () => {
+      for (const name of await readdir(packages, { withFileTypes: true })) {
+        if (!name.isDirectory() || !pluginPathComponent(name.name)) continue;
+        const parent = join(packages, name.name);
+        for (const digest of await readdir(parent)) {
+          const path = join(parent, digest);
+          if (sha256.safeParse(digest).success && !keep.has(path.toLowerCase()))
+            await rm(path, { recursive: true, force: true });
+        }
+      }
+    }).pipe(
+      Effect.catch((error) => Effect.logWarning("Could not collect old Mod generations", error)),
+    );
+  });
+  const write = Effect.fnUntraced(function* (next: readonly ModRecord[]) {
+    const sorted = next.toSorted((a, b) => a.name.localeCompare(b.name));
+    yield* io(() => writeCatalog(sorted));
+    // The registry is authoritative. Rebuild its derived marketplace after a failed commit or restart.
+    yield* io(() => atomicJson(registryPath, sorted)).pipe(
+      Effect.onError(() => io(() => writeCatalog(entries)).pipe(Effect.ignore)),
+    );
+    entries = sorted;
+    revision++;
+    yield* emit;
+    yield* collect();
+  });
+  const replace = (record: ModRecord) =>
+    write([...entries.filter(({ id }) => id !== record.id), record]);
+  const lookup = (id: string) => entries.find((entry) => entry.id === id);
+  const sourceFolder = Effect.fnUntraced(function* (folder: string) {
+    if (!isAbsolute(folder)) return yield* registryError("Choose an absolute folder path.");
+    const path = yield* canonicalPackageRoot(folder).pipe(Effect.mapError(packageError));
+    if (within(root, path) || within(path, root))
+      return yield* registryError("Choose a folder outside the Mod registry.");
+    return path;
+  });
+  const removeStage = Effect.fn("ModRegistry.discard")(function* (id: string) {
+    if (!z.uuid().safeParse(id).success) return;
+    stages.delete(id);
+    yield* io(() => rm(join(staging, id), { recursive: true, force: true }));
+  });
+  const prepare = Effect.fnUntraced(function* (
+    label: string,
+    materialize: (
+      directory: string,
+    ) => Effect.Effect<{ source: ReviewSource; folderDigest: string | null }, ModRegistryError>,
+    authorizeLogo?: AuthorizeLogo,
+    expected?: ModRecord,
+  ) {
+    const id = randomUUID();
+    const destination = join(staging, id);
+    const reviewed = join(destination, "package");
+    const reject = (reasons: readonly string[]): FolderPluginPreviewResult => ({
+      status: "rejected",
+      folder: label,
+      reasons,
+    });
+    return yield* Effect.gen(function* (): Effect.fn.Return<
+      FolderPluginPreviewResult,
+      ModRegistryError
+    > {
+      yield* io(() => mkdir(destination, { mode: 0o700 }));
+      const { source, folderDigest } = yield* materialize(destination);
+      const staged = yield* pluginReader.read(reviewed);
+      if (staged.status === "rejected") return reject(staged.reasons.map(({ message }) => message));
+      const pkg = staged.package;
+      const { name, version, description, author } = pkg.identity;
+      if (!pluginPathComponent(name)) return reject(["The package name cannot be used for a Mod."]);
+      if (expected && name !== expected.name)
+        return reject(["The source now declares a different Mod name."]);
+      if (
+        entries.some(
+          (entry) => entry.name !== name && entry.name.toLowerCase() === name.toLowerCase(),
+        )
+      )
+        return reject(["Another Mod already uses this name."]);
+      stages.set(id, {
+        name,
+        source,
+        digest: pkg.digest,
+        folderDigest,
+        ...(expected ? { expected } : {}),
+      });
+      return {
+        status: "ready",
+        preview: {
+          stagingId: id,
+          folder: label,
+          source,
+          digest: pkg.digest,
+          mod: pkg.mod,
+          name,
+          version: version ?? null,
+          description: description ?? pkg.presentation?.shortDescription ?? null,
+          displayName: pkg.presentation?.displayName ?? null,
+          developer: pkg.presentation?.developerName ?? author?.name ?? null,
+          logoUrl: pkg.presentation?.logo
+            ? (authorizeLogo?.(join(reviewed, pkg.presentation.logo)) ?? null)
+            : null,
+          skills: pkg.skills
+            .filter(({ valid }) => valid)
+            .map(({ name, description }) => ({ name, description })),
+          mcpServers: pkg.mcpServers.map(({ key, transport }) => ({
+            key,
+            launch:
+              transport.type === "stdio"
+                ? [transport.command, ...transport.args]
+                    .map((arg) => (/^[\w./-]+$/u.test(arg) ? arg : JSON.stringify(arg)))
+                    .join(" ")
+                : transport.url.replace(/[?#].*$/u, ""),
+          })),
+          hookCount: pkg.hooks.reduce(
+            (count, hooks) =>
+              count + hooks.events.reduce((total, event) => total + event.commands.length, 0),
+            0,
+          ),
+          connectedAppCount: pkg.apps.length,
+          agentSupport: describeAgentSupport(pkg),
+          replacesPluginId: lookup(modId(name)) ? modId(name) : null,
+          warnings: pkg.diagnostics.map(({ message }) => message),
+        },
+      };
+    }).pipe(
+      Effect.catch((error) => Effect.succeed(reject([error.message]))),
+      Effect.ensuring(
+        Effect.suspend(() => (stages.has(id) ? Effect.void : removeStage(id).pipe(Effect.ignore))),
+      ),
+    );
+  });
+  const stageFolder = (folder: string, authorizeLogo?: AuthorizeLogo, expected?: ModRecord) =>
+    prepare(
+      folder,
+      Effect.fnUntraced(function* (directory) {
+        const path = yield* sourceFolder(folder);
+        const folderDigest = yield* packageDigest(path);
+        yield* copyPackageSubtrees(path, [
+          { source: ".", target: join(directory, "package") },
+        ]).pipe(Effect.mapError(packageError));
+        return { source: { kind: "folder", path }, folderDigest };
+      }),
+      authorizeLogo,
+      expected,
+    );
+  const stageGit = (input: ModGitInput, authorizeLogo?: AuthorizeLogo, expected?: ModRecord) =>
+    prepare(
+      input.url,
+      Effect.fnUntraced(function* (directory) {
+        const { url, ref } = input;
+        const checkout = join(directory, "checkout");
+        const subdirectory = yield* Effect.try({
+          try: () => modGitSubdirectory(input.subdirectory),
+          catch: packageError,
+        });
+        const commit = yield* io((signal) => checkoutModGit(platform.git, checkout, input, signal));
+        const path = join(checkout, subdirectory ?? ".");
+        if ((yield* io(() => realpath(path))) !== path)
+          return yield* registryError("Choose a real package directory inside the Git repository.");
+        yield* copyPackageSubtrees(path, [
+          { source: ".", target: join(directory, "package") },
+        ]).pipe(Effect.mapError(packageError));
+        yield* io(() => rm(checkout, { recursive: true, force: true }));
+        return {
+          source: { kind: "git", url, ref: ref ?? null, commit, subdirectory },
+          folderDigest: null,
+        };
+      }),
+      authorizeLogo,
+      expected,
+    );
+
+  const closeDevelop = Effect.fnUntraced(function* (id: string) {
+    const scope = watchers.get(id);
+    watchers.delete(id);
+    developing.delete(id);
+    // The watcher may be waiting for this same mutation lane.
+    if (scope) yield* Scope.close(scope, Exit.void).pipe(Effect.forkIn(owner));
+  });
+  const observeDevelop = Effect.fnUntraced(function* (record: ModRecord) {
+    if (record.source.kind !== "develop") return;
+    const path = record.source.path;
+    const scope = yield* Scope.fork(owner);
+    watchers.set(record.id, scope);
+    yield* platform.folderChanges(path).pipe(
+      Stream.debounce("150 millis"),
+      Stream.runForEach(() =>
+        Effect.gen(function* () {
+          const result = yield* readDevelop(path, record.name);
+          yield* serialize(
+            Effect.gen(function* () {
+              if (watchers.get(record.id) !== scope) return;
+              const current = lookup(record.id);
+              if (!current) return;
+              const prior = developing.get(record.id);
+              const observation = developObservation(record.id, result);
+              developing.set(record.id, observation);
+              if (result.package && result.package.digest !== current.digest) {
+                yield* replace({
+                  ...current,
+                  digest: result.package.digest,
+                  version: result.package.identity.version ?? null,
+                  updatedAt: result.checkedAt,
+                });
+              } else if (
+                prior?.package?.digest !== result.package?.digest ||
+                JSON.stringify(prior?.diagnostics.messages) !== JSON.stringify(result.messages)
+              ) {
+                revision++;
+                yield* emit;
+              }
+            }).pipe(Effect.uninterruptible),
+          );
+        }).pipe(
+          Effect.catch((error) => Effect.logWarning("Could not refresh developing Mod", error)),
+        ),
+      ),
+      Effect.forkIn(scope, { uninterruptible: false, startImmediately: true }),
+    );
+  });
+  const develop = Effect.fn("ModRegistry.develop")(function* (folder: string) {
+    const path = yield* sourceFolder(folder);
+    const result = yield* readDevelop(path);
+    if (!result.package)
+      return yield* registryError(result.messages.map(({ message }) => message).join(" "));
+    const { package: pkg, checkedAt } = result;
+    const name = pkg.identity.name;
+    const id = modId(name);
+    return yield* serialize(
+      Effect.gen(function* () {
+        if (
+          entries.some(
+            (entry) => entry.name !== name && entry.name.toLowerCase() === name.toLowerCase(),
+          )
+        )
+          return yield* registryError("Another Mod already uses this name.");
+        const previous = lookup(id);
+        const record: ModRecord = {
+          id,
+          name,
+          digest: pkg.digest,
+          version: pkg.identity.version ?? null,
+          enabled: previous?.enabled ?? true,
+          installedAt: previous?.installedAt ?? checkedAt,
+          updatedAt: checkedAt,
+          source: { kind: "develop", path },
+        };
+        yield* linkDevelop(record);
+        yield* replace(record).pipe(
+          Effect.onError(() =>
+            previous ? linkDevelop(previous).pipe(Effect.ignore) : Effect.void,
+          ),
+        );
+        yield* closeDevelop(id);
+        const observation = developObservation(id, result);
+        developing.set(id, observation);
+        yield* observeDevelop(record);
+        return { id, diagnostics: observation.diagnostics };
+      }).pipe(Effect.uninterruptible),
+    );
+  });
+  const commit = Effect.fn("ModRegistry.commit")(function* (id: string) {
+    return yield* serialize(
+      Effect.gen(function* () {
+        const stage = stages.get(id);
+        if (!stage) return yield* registryError("This Mod review has expired.");
+        const pluginId = modId(stage.name);
+        const previous = lookup(pluginId);
+        if (
+          stage.expected &&
+          (!previous ||
+            previous.digest !== stage.expected.digest ||
+            JSON.stringify(previous.source) !== JSON.stringify(stage.expected.source))
+        )
+          return yield* registryError("The installed Mod changed. Prepare the update again.");
+        if (
+          entries.some(
+            ({ name }) => name !== stage.name && name.toLowerCase() === stage.name.toLowerCase(),
+          )
+        )
+          return yield* registryError("Another Mod already uses this name.");
+        const reviewed = join(staging, id, "package");
+        const confirmed = yield* pluginReader.read(reviewed);
+        if (confirmed.status !== "loaded" || confirmed.package.digest !== stage.digest)
+          return yield* registryError("The reviewed package changed. Prepare it again.");
+        if (stage.source.kind === "folder") {
+          const current = yield* packageDigest(stage.source.path).pipe(
+            Effect.orElseSucceed(() => null),
+          );
+          if (current !== stage.folderDigest)
+            return yield* registryError(
+              "The source folder changed after review. Prepare it again.",
+            );
+        }
+        const now = DateTime.formatIso(yield* DateTime.now);
+        const record: ModRecord = {
+          id: pluginId,
+          name: stage.name,
+          digest: stage.digest,
+          source: stage.source,
+          version: confirmed.package.identity.version ?? null,
+          enabled: previous?.enabled ?? true,
+          installedAt: previous?.installedAt ?? now,
+          updatedAt: now,
+        };
+        const target = generation(record);
+        const existing = yield* packageDigest(target).pipe(Effect.orElseSucceed(() => null));
+        const moved = existing !== stage.digest;
+        if (moved)
+          yield* io(async () => {
+            await mkdir(dirname(target), { recursive: true, mode: 0o700 });
+            await rename(reviewed, target);
+          });
+        yield* replace(record).pipe(
+          Effect.onError(() =>
+            moved ? io(() => rename(target, reviewed)).pipe(Effect.ignore) : Effect.void,
+          ),
+        );
+        yield* closeDevelop(pluginId);
+        if (previous?.source.kind === "develop")
+          yield* io(() => rm(join(developRoot, previous.name), { force: true })).pipe(
+            Effect.ignore,
+          );
+        yield* removeStage(id).pipe(Effect.ignore);
+        return record;
+      }).pipe(Effect.uninterruptible),
+    );
+  });
+  const update = Effect.fn("ModRegistry.update")(function* (
+    id: string,
+    authorizeLogo?: AuthorizeLogo,
+  ) {
+    const current = lookup(id);
+    if (!current) return yield* registryError("The Mod was not found.", "not_found");
+    if (current.source.kind === "develop") return { status: "current" } satisfies ModUpdateResult;
+    const source = current.source;
+    const review = yield* source.kind === "folder"
+      ? stageFolder(source.path, authorizeLogo, current)
+      : stageGit(
+          {
+            url: source.url,
+            ...(source.ref !== null ? { ref: source.ref } : {}),
+            ...(source.subdirectory !== null ? { subdirectory: source.subdirectory } : {}),
+          },
+          authorizeLogo,
+          current,
+        );
+    if (review.status === "rejected" || review.preview.digest !== current.digest) return review;
+    yield* removeStage(review.preview.stagingId).pipe(Effect.ignore);
+    return { status: "current" } satisfies ModUpdateResult;
+  });
+  const uninstall = Effect.fn("ModRegistry.uninstall")(function* (id: string) {
+    yield* serialize(
+      Effect.gen(function* () {
+        const record = lookup(id);
+        if (!record) return;
+        yield* write(entries.filter((entry) => entry.id !== id));
+        yield* closeDevelop(id);
+        if (record.source.kind === "develop")
+          yield* io(() => rm(join(developRoot, record.name), { force: true })).pipe(Effect.ignore);
+      }).pipe(Effect.uninterruptible),
+    );
+  });
+  const setEnabled = Effect.fn("ModRegistry.setEnabled")(function* (id: string, enabled: boolean) {
+    yield* serialize(
+      Effect.gen(function* () {
+        const record = lookup(id);
+        if (!record) return yield* registryError("The Mod was not found.", "not_found");
+        if (record.enabled === enabled) return;
+        yield* replace({ ...record, enabled });
+      }).pipe(Effect.uninterruptible),
+    );
+  });
+
+  const read = Effect.fnUntraced(function* (record: ModRecord): Effect.fn.Return<RegisteredMod> {
+    const root = packageRoot(record);
+    if (record.source.kind === "develop")
+      return {
+        record,
+        root,
+        package: developing.get(record.id)?.package ?? null,
+        diagnostics: developing.get(record.id)?.diagnostics ?? null,
+      };
+    const read = yield* pluginReader.read(root);
+    return {
+      record,
+      root,
+      package:
+        read.status === "loaded" && read.package.digest === record.digest ? read.package : null,
+      diagnostics: null,
+    };
+  });
+  const readPackage = (id: string) =>
+    serialize(
+      Effect.suspend(() => {
+        const record = lookup(id);
+        return record ? read(record) : Effect.succeed(null);
+      }),
+    );
+  const inventory = serialize(
+    Effect.suspend(() => Effect.forEach(entries, read, { concurrency: 4 })),
+  );
+  const readCatalog = serialize(
+    Effect.gen(function* () {
+      const observation = revision;
+      const mods = yield* Effect.forEach(
+        entries.filter(({ enabled }) => enabled),
+        read,
+        { concurrency: 4 },
+      );
+      for (const { record, root, package: pkg } of mods)
+        if (pkg && record.source.kind !== "develop") referenced.add(root);
+      return { mods, isCurrent: Effect.sync(() => revision === observation) };
+    }),
+  );
+
+  yield* io(() => rm(developRoot, { recursive: true, force: true }));
+  const developingRecords = entries.filter(({ source }) => source.kind === "develop");
+  for (const record of developingRecords) {
+    if (record.source.kind !== "develop") continue;
+    const result = yield* readDevelop(record.source.path, record.name);
+    developing.set(record.id, developObservation(record.id, result));
+    yield* linkDevelop(record);
+  }
+  yield* io(() => writeCatalog(entries));
+  yield* collect();
+  for (const record of developingRecords) yield* observeDevelop(record);
+  return {
+    root,
+    catalogPath,
+    list: Effect.sync(() => entries),
+    readPackage,
+    inventory,
+    readCatalog,
+    prepareFolder: (folder: string, authorizeLogo?: AuthorizeLogo) =>
+      stageFolder(folder, authorizeLogo),
+    prepareGit: (input: ModGitInput, authorizeLogo?: AuthorizeLogo) =>
+      stageGit(input, authorizeLogo),
+    commit,
+    discard: (id: string) => serialize(removeStage(id)),
+    update,
+    develop,
+    uninstall,
+    setEnabled,
+    changes: Stream.fromPubSub(events),
+  };
+});
+
+function developObservation(id: string, result: Effect.Success<ReturnType<typeof readDevelop>>) {
+  return {
+    package: result.package,
+    diagnostics: {
+      id,
+      checkedAt: result.checkedAt,
+      status: result.rejected ? "rejected" : "loaded",
+      messages: result.messages,
+    } satisfies ModDiagnostics,
+  };
+}
+
+export class ModRegistry extends Context.Service<
+  ModRegistry,
+  Effect.Success<ReturnType<typeof makeModRegistry>>
+>()("nodex/host/mods/ModRegistry") {
+  static readonly live = (home: string, platform: ModRegistryPlatform) =>
+    Layer.effect(ModRegistry, makeModRegistry(home, platform));
+}

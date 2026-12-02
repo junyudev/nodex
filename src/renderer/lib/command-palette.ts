@@ -25,6 +25,8 @@ export interface CommandPaletteCommand {
   disabledReason?: string;
   priority: number;
   themePreview?: { surface: string; ink: string; accent: string };
+  /** An image shown in place of the command's glyph, such as a Mod's logo. */
+  iconUrl?: string;
   themeAction?: "open" | "light" | "dark" | CodexAccentPreset;
   searchTitleSegments?: CommandPalettePageSearchPreviewSegment[] | null;
 }
@@ -114,6 +116,7 @@ export type CommandPaletteCommandGroup =
   | "Color themes"
   | "Settings"
   | "Skills"
+  | "Mods"
   | "App";
 
 export interface CommandPalettePage {

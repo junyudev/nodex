@@ -337,7 +337,7 @@ a status line.
 A Component is a part of Nodex that installs after the app does: a sealed archive that one exact
 build names by address, byte size and SHA-256, downloaded into the Profile in the background or
 on first use, and removable by the person. A build decides which version it uses; a Component has
-no version of its own to choose. It is distinct from a Plugin, which a person adds to an Agent, and from an
+no version of its own to choose. It is distinct from a Mod, which a person adds to Nodex and its Agents, and from an
 Installation, which is one version of an external Agent. What a missing Component provides is
 unavailable, never broken. See [Components](docs/product-specs/components-behavior.md).
 
@@ -391,34 +391,71 @@ from any Project.
 ### Plugin package
 
 A Plugin package is a folder with a manifest that can supply skills, MCP
-servers, hooks and connected apps. Its manifest identifies the package
+servers, hooks and connected apps, in the portable Agent Plugins layout, the
+Codex layout or the Claude layout. Its manifest identifies the package
 independently of its source folder.
 
-### Plugin
+### Mod
 
-A Plugin is a Plugin package installed in the Profile's Codex home through
-Customize, identified by its Codex plugin id, `name@marketplace`. Codex is the
-authority for installing, enabling and removing it; Nodex extends it to Agents
-other than Codex.
+A Mod is a Plugin package that Nodex installs into its Mod registry, identified
+by `name@nodex-mods`. It gives Agents its skills and MCP servers, and it can
+change Nodex itself through Nodex contributions. A Codex or Claude plugin
+installed through Nodex is a Mod with no Nodex contributions. Nodex is the
+authority for installing, updating, enabling and removing it. See
+[ADR 0092](docs/adr/0092-nodex-mods.md).
+
+### Mod registry
+
+The Mod registry is the Profile-local record of installed Mods on one host:
+each Mod's Mod source, enabled state and reviewed generations. Codex reads it
+as the `nodex-mods` marketplace.
+
+### Mod source
+
+A Mod source is where an installed Mod came from, which also decides how it
+updates: a reviewed copy of a folder, a reviewed checkout of a Git repository
+at a ref, or a Developing Mod's folder.
+
+### Developing Mod
+
+A Developing Mod is a Mod read in place from a folder that is still being
+written, usually by an Agent. Nodex rereads it on each change and keeps what it
+could not read for its author, without another review.
+
+### Nodex contribution
+
+A Nodex contribution is something a Mod adds to Nodex itself, declared in its
+`app.jyu.nodex/mod.json`: a view, a command or a theme. A Mod's own MCP server
+runs it. A contribution never adds a persisted Block type.
+
+### Codex-native plugin
+
+A Codex-native plugin is a plugin Codex installed itself, for example from the
+ChatGPT directory, identified by its Codex plugin id `name@marketplace`. Codex
+stays its authority; Nodex lists it beside the Mods and extends it to other
+Agents as before.
 
 ### Plugin scope
 
-A Plugin scope is the set of Projects an enabled Plugin applies to: every
-Project and chats without a Project by default, or chosen Projects. It is a
-Profile setting on the host that runs the Agents.
+A Plugin scope is the set of Projects an enabled Mod or Codex-native plugin
+applies to: every Project and chats without a Project by default, or chosen
+Projects. It is a Profile setting on the host that runs the Agents.
 
 ### Plugin server lease
 
-A Plugin server lease is a revocable connection from one Agent Session or MCP
-App view to a Plugin's MCP server through Nodex. It is scoped to the caller and
-ends when the Plugin is disabled, removed or leaves the caller's Plugin scope.
+A Plugin server lease is a revocable connection from one Agent Session, MCP
+App view or Nodex itself to a Mod's or plugin's MCP server through Nodex. It is
+scoped to the caller and ends when the Mod is disabled, removed or leaves the
+caller's Plugin scope. A Session lease never exposes the tools a Mod reserves
+for its commands.
 
 ### Entry point
 
 An Entry point is an action exposed by an MCP App's declaring tool that opens
 the app on request. A global Entry point opens a full-size app, a thread Entry
-point opens a panel beside a chat, and a file Entry point opens an app for a
-file of a declared type.
+point opens a panel beside a chat, a page Entry point opens a panel beside a
+Page, and a file Entry point opens an app for a file of a declared type. A Mod
+declares its Entry points as views in its `mod.json`.
 
 ### Nodex Account Connection
 

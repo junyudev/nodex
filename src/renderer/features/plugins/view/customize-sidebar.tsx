@@ -30,7 +30,7 @@ import { pluginLogoSource, PluginLogoImage } from "./plugin-logo";
 const SEARCH_FIELD_ID = "customize-installed-search";
 const SEARCH_MESSAGE = defineMessage({
   id: "plugins.customizeSidebar.searchInstalled",
-  defaultMessage: "Search installed plugins",
+  defaultMessage: "Search installed Mods",
 });
 
 /** One row: a 30px pill whose leading 16px icon and label sit 8px apart. */
@@ -154,7 +154,7 @@ function InstalledPluginsList({
       <div role="alert" className="flex flex-col gap-2 p-2 text-sm text-token-text-secondary">
         {intl.formatMessage({
           id: "plugins.customizeSidebar.loadFailed",
-          defaultMessage: "Failed to load plugins",
+          defaultMessage: "Failed to load Mods",
         })}
         <NodexButton
           variant="secondary"
@@ -174,11 +174,11 @@ function InstalledPluginsList({
         {searchQuery.trim().length > 0
           ? intl.formatMessage({
               id: "plugins.customizeSidebar.noMatchingPlugins",
-              defaultMessage: "No matching plugins",
+              defaultMessage: "No matching Mods",
             })
           : intl.formatMessage({
               id: "plugins.customizeSidebar.noInstalledPlugins",
-              defaultMessage: "No installed plugins",
+              defaultMessage: "No installed Mods",
             })}
       </div>
     );
@@ -214,7 +214,7 @@ function CustomizeSidebarSkeleton() {
       <span className="sr-only">
         {intl.formatMessage({
           id: "plugins.customizeSidebar.loading",
-          defaultMessage: "Loading plugins…",
+          defaultMessage: "Loading Mods…",
         })}
       </span>
       {["w-2/3", "w-1/2", "w-3/4", "w-5/12"].map((width) => (
@@ -320,7 +320,7 @@ export function CustomizeSidebar({
             <CustomizeNavRow
               label={intl.formatMessage({
                 id: "plugins.customizeSidebar.plugins",
-                defaultMessage: "Plugins",
+                defaultMessage: "Mods",
               })}
               active={selection.kind === "plugins"}
               icon={(className) => <PluginsIcon className={className} />}

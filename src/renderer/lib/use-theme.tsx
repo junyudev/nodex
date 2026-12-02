@@ -1,5 +1,13 @@
 import { synchronizeWindowAppearance } from "./application-menu";
-import { useCallback, useEffect, useLayoutEffect, type ReactNode } from "react";
+import type { ModThemeEntry } from "../../shared/agent-plugins/ipc";
+import {
+  createContext,
+  useContext,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  type ReactNode,
+} from "react";
 import { applyCodexDocumentTheme, type CodexAccent } from "./codex-theme-variant";
 import {
   ACCENT_COLOR_STORAGE_KEY,
@@ -10,7 +18,7 @@ import {
   updateAccentColorPreference,
   writeAccentColorPreferences,
   writeThemePreference,
-  type AccentColorPreferences,
+  type AccentColorChoice,
   type ResolvedTheme,
   type ThemePreference,
 } from "./theme-preferences";
@@ -30,6 +38,9 @@ interface ThemeContextValue {
   setTheme: (theme: ThemePreference) => void;
   setAccent: (accent: CodexAccent) => void;
 }
+
+const ModThemesContext = createContext<readonly ModThemeEntry[]>([]);
+const emptyModThemes: readonly ModThemeEntry[] = [];
 
 const MEDIA_QUERY = "(prefers-color-scheme: dark)";
 
@@ -61,7 +72,10 @@ const resolvedThemeAtom = scopedDerivedAtom(
   { debugLabel: "resolved-theme" },
 );
 
-function syncDocumentThemeClasses(resolved: ResolvedTheme, accents: AccentColorPreferences): void {
+function syncDocumentThemeClasses(
+  resolved: ResolvedTheme,
+  accents: Record<ResolvedTheme, CodexAccent>,
+): void {
   const root = document.documentElement;
   const isDark = resolved === "dark";
 
@@ -76,9 +90,10 @@ function syncDocumentThemeClasses(resolved: ResolvedTheme, accents: AccentColorP
 
 export function useAppearanceAccent(variant: ResolvedTheme) {
   const [preferences, setAccentPreferences] = useScopedAtom(accentColorPreferenceAtom);
-  const accent = resolveAccentColorPreference(preferences, variant);
+  const themes = useContext(ModThemesContext);
+  const accent = resolveAccentColorPreference(preferences, variant, themes);
   const setAccent = useCallback(
-    (next: CodexAccent) => {
+    (next: AccentColorChoice) => {
       setAccentPreferences((previous) =>
         writeAccentColorPreferences(
           updateAccentColorPreference(readAccentColorPreferences(previous), variant, next),
@@ -87,7 +102,7 @@ export function useAppearanceAccent(variant: ResolvedTheme) {
     },
     [variant, setAccentPreferences],
   );
-  return { accent, setAccent };
+  return { accent, choice: preferences[variant], themes, setAccent };
 }
 
 function useThemeInternal(): ThemeContextValue {
@@ -104,13 +119,22 @@ function useThemeInternal(): ThemeContextValue {
   return { theme, resolved, accent, setTheme, setAccent };
 }
 
-export function ThemeProvider({ children }: { children: ReactNode }) {
+export function ThemeProvider({
+  children,
+  modThemes = emptyModThemes,
+}: {
+  children: ReactNode;
+  modThemes?: readonly ModThemeEntry[];
+}) {
   const value = useThemeInternal();
   const [, setThemeState] = useScopedAtom(themePreferenceAtom);
   const [accentPreferences, setAccentPreferences] = useScopedAtom(accentColorPreferenceAtom);
   useLayoutEffect(() => {
-    syncDocumentThemeClasses(value.resolved, accentPreferences);
-  }, [value.resolved, accentPreferences]);
+    syncDocumentThemeClasses(value.resolved, {
+      light: resolveAccentColorPreference(accentPreferences, "light", modThemes),
+      dark: resolveAccentColorPreference(accentPreferences, "dark", modThemes),
+    });
+  }, [value.resolved, accentPreferences, modThemes]);
 
   useEffect(() => {
     if (document.documentElement.dataset.codexOs !== "win32" || !window.api) return;
@@ -133,7 +157,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
   }, [setAccentPreferences, setThemeState]);
-  return children;
+  return <ModThemesContext.Provider value={modThemes}>{children}</ModThemesContext.Provider>;
 }
 
 export function useTheme(): ThemeContextValue {

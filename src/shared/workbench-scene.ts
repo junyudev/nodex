@@ -1,6 +1,6 @@
 import { gitHubThreadKey, type GitHubThreadSurfaceConfig } from "./github-thread";
 import type { AgentsMapScope } from "./agents-map";
-import { pluginAppBindingKey, type PluginAppBinding } from "./agent-plugins/app-entrypoints";
+import { pluginAppBindingKey, type PluginAppBinding } from "./agent-plugins/app-binding";
 import type { WorkbenchSkillSurfaceConfig } from "./schemas/workbench-skill";
 import { resolveBrowserTabTitle } from "./browser-url";
 import { workbenchFilesResourceKey } from "./workbench-resource-identity";
@@ -662,6 +662,7 @@ export function isLibrarySceneSurfaceAllowed(surface: WorkbenchSurfaceDescriptor
       Boolean(surface.config.path || surface.config.workspaceRoot)
     );
   if (surface.kind === "page_stage" || surface.kind === "page_file") return true;
+  if (surface.kind === "plugin_app") return surface.config.kind === "page";
   if (surface.kind === "canvas_stage") {
     return surface.config.routingContext.kind === "library";
   }
@@ -678,7 +679,7 @@ export function isProjectScenePanelSurfaceAllowed(surface: WorkbenchSurfaceDescr
     surface.kind !== "review" &&
     surface.kind !== "inbox" &&
     surface.kind !== "side_chat" &&
-    (surface.kind !== "plugin_app" || surface.config.kind === "file")
+    (surface.kind !== "plugin_app" || surface.config.kind !== "thread")
   );
 }
 
@@ -690,7 +691,9 @@ export function isWorkbenchScenePanelSurfaceAllowed(
   if (owner.kind === "project")
     return (
       isProjectScenePanelSurfaceAllowed(surface) &&
-      (surface.kind !== "plugin_app" || surface.config.projectId === owner.projectId)
+      (surface.kind !== "plugin_app" ||
+        surface.config.kind === "page" ||
+        surface.config.projectId === owner.projectId)
     );
   if (owner.kind === "library" || owner.kind === "inbox") {
     return isLibrarySceneSurfaceAllowed(surface);

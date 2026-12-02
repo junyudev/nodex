@@ -8,7 +8,7 @@ import type { AgentsMapScope } from "../../shared/agents-map";
 import { AERIAL_VIEW_TITLE } from "./workbench-panel-actions";
 import { NEW_CHAT_TITLE } from "../../shared/session-title";
 import { getIntl } from "@/lib/i18n";
-import type { PluginAppBinding } from "../../shared/agent-plugins/app-entrypoints";
+import type { PluginAppBinding } from "../../shared/agent-plugins/app-binding";
 import type { WorkbenchSkillSurfaceConfig } from "../../shared/schemas/workbench-skill";
 import { resolveBrowserTabTitle } from "../../shared/browser-url";
 import {
@@ -689,7 +689,8 @@ function validateSceneSurfaceRequest(
     input.request.kind === "github_thread" ||
     input.request.kind === "skill" ||
     input.request.kind === "page_stage" ||
-    input.request.kind === "page_file"
+    input.request.kind === "page_file" ||
+    (input.request.kind === "plugin_app" && input.request.config.kind === "page")
   )
     return null;
   if (input.request.kind === "agents" && input.owner.kind === "inbox") return null;
@@ -738,6 +739,26 @@ export function createWorkbenchSceneNavigator(
         ?.list(input.owner)
         .find((entry) => entry.surface.id === input.target.placement?.sourceSurfaceId);
       if (source?.surface.kind === (input.request.kind === "page_file" ? "page_stage" : "files"))
+        pinPreview({
+          owner: input.owner,
+          panelId: source.panelId,
+          leafId: source.leafId,
+          surfaceId: source.surface.id,
+        });
+    }
+    if (
+      input.request.kind === "plugin_app" &&
+      input.request.config.kind === "page" &&
+      input.target.placement?.kind === "adjacent-right"
+    ) {
+      const source = port.preview
+        ?.list(input.owner)
+        .find(
+          (entry) =>
+            entry.surface.id === input.target.placement?.sourceSurfaceId &&
+            entry.surface.kind === "page_stage",
+        );
+      if (source)
         pinPreview({
           owner: input.owner,
           panelId: source.panelId,

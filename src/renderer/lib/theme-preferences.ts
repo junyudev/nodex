@@ -1,4 +1,6 @@
+import type { ModThemeEntry } from "../../shared/agent-plugins/ipc";
 import {
+  DEFAULT_CODEX_ACCENT,
   normalizeCodexAccentColor,
   parseCodexAccent,
   type CodexAccent,
@@ -10,9 +12,17 @@ export const ACCENT_COLOR_STORAGE_KEY = "nodex-accent-color-v1";
 export type ThemePreference = "light" | "dark" | "system";
 export type ResolvedTheme = "light" | "dark";
 
+export interface ModThemeReference {
+  readonly kind: "mod";
+  readonly pluginId: string;
+  readonly themeId: string;
+}
+
+export type AccentColorChoice = CodexAccent | ModThemeReference;
+
 export interface AccentColorPreferences {
-  readonly light: CodexAccent;
-  readonly dark: CodexAccent;
+  readonly light: AccentColorChoice;
+  readonly dark: AccentColorChoice;
 }
 
 const DEFAULT_ACCENT_COLOR_PREFERENCES: AccentColorPreferences = {
@@ -42,11 +52,29 @@ export function writeThemePreference(value: ThemePreference): ThemePreference {
   return theme;
 }
 
+function decodeAccentColorChoice(value: unknown): AccentColorChoice {
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    "kind" in value &&
+    value.kind === "mod" &&
+    "pluginId" in value &&
+    typeof value.pluginId === "string" &&
+    value.pluginId &&
+    "themeId" in value &&
+    typeof value.themeId === "string" &&
+    value.themeId
+  )
+    return { kind: "mod", pluginId: value.pluginId, themeId: value.themeId };
+  return parseCodexAccent(value);
+}
+
 export function decodeAccentColorPreferences(value: unknown): AccentColorPreferences {
   if (typeof value !== "object" || value === null) return DEFAULT_ACCENT_COLOR_PREFERENCES;
   const record = value as Record<string, unknown>;
-  const decodeAppearance = (appearance: unknown): CodexAccent => {
-    if (typeof appearance === "object" && appearance !== null) return parseCodexAccent(appearance);
+  const decodeAppearance = (appearance: unknown): AccentColorChoice => {
+    if (typeof appearance === "object" && appearance !== null)
+      return decodeAccentColorChoice(appearance);
     const color = normalizeCodexAccentColor(appearance);
     if (color !== null) return { kind: "custom", color };
     return parseCodexAccent({ kind: "preset", name: record.preset });
@@ -70,20 +98,38 @@ export function readAccentColorPreferences(
   }
 }
 
+export const modThemeChoiceKey = ({ pluginId, themeId }: ModThemeReference) =>
+  JSON.stringify([pluginId, themeId]);
+
+export function findModTheme(choice: AccentColorChoice, themes: readonly ModThemeEntry[]) {
+  if (choice.kind !== "mod") return undefined;
+  return themes.find((theme) => theme.pluginId === choice.pluginId && theme.id === choice.themeId);
+}
+
+export function modThemeAccent(theme: ModThemeEntry, variant: ResolvedTheme): string {
+  return theme.accent[variant] ?? theme.accent.light;
+}
+
 export function resolveAccentColorPreference(
   preferences: AccentColorPreferences,
   variant: ResolvedTheme,
+  themes: readonly ModThemeEntry[] = [],
 ): CodexAccent {
-  return preferences[variant];
+  const choice = preferences[variant];
+  if (choice.kind !== "mod") return choice;
+  const theme = findModTheme(choice, themes);
+  return theme
+    ? parseCodexAccent({ kind: "custom", color: modThemeAccent(theme, variant) })
+    : DEFAULT_CODEX_ACCENT;
 }
 
 /** Every color choice belongs to the appearance being edited. */
 export function updateAccentColorPreference(
   preferences: AccentColorPreferences,
   variant: ResolvedTheme,
-  value: CodexAccent,
+  value: AccentColorChoice,
 ): AccentColorPreferences {
-  return { ...preferences, [variant]: parseCodexAccent(value) };
+  return { ...preferences, [variant]: decodeAccentColorChoice(value) };
 }
 
 export function writeAccentColorPreferences(

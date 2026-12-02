@@ -123,7 +123,7 @@ const HOOK_EVENT_DESCRIPTIONS: Record<HookEventName, MessageDescriptor> = {
 };
 
 const HOOK_SOURCE_LABELS: Record<CodexHooksSettingsSource, MessageDescriptor> = {
-  plugin: defineMessage({ id: "settings.hooks.plugin", defaultMessage: "Plugin" }),
+  plugin: defineMessage({ id: "settings.hooks.plugin", defaultMessage: "Mod" }),
   user: settingsMessages.hooksUserConfig,
   admin: settingsMessages.hooksAdminConfig,
   project: settingsMessages.hooksProjectConfig,

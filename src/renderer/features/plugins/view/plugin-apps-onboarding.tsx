@@ -71,7 +71,7 @@ function OnboardingContent({
   useEffect(() => {
     if (!allConnected) return;
     closePluginAppsOnboarding();
-    toast.success(`${name} plugin installed`);
+    toast.success(`${name} Mod installed`);
   }, [allConnected, name]);
 
   const connect = (app: Onboarding["apps"][number]) => {

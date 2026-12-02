@@ -5,6 +5,7 @@ import { contentToolCatalog } from "./content-catalog";
 import { readSessionTerminalTool } from "./terminal-schema";
 import { accountToolCatalog } from "./account-schemas";
 import { uninstallPluginTool } from "./plugin-schema";
+import { modsTool } from "./mod-schema";
 import { queryContentInputSchema, describeContentInputSchema } from "./query-schemas";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { sidebarToolCatalog } from "./sidebar-schemas";
@@ -43,6 +44,7 @@ export const appToolGroups = {
   terminal: [readSessionTerminalTool],
   account: accountToolCatalog,
   plugin: [uninstallPluginTool],
+  mods: [modsTool],
   handoff: [sessionHandoffTool],
   handoffStatus: [handoffStatusTool],
   sessionCommands: [

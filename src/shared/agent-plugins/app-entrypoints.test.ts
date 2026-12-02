@@ -1,6 +1,11 @@
 import { expect, test } from "vite-plus/test";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
-import { derivePluginAppEntrypoints, selectPluginAppEntries } from "./app-entrypoints";
+import { parseModManifest } from "../mods/manifest";
+import {
+  deriveModAppEntrypoints,
+  derivePluginAppEntrypoints,
+  selectPluginAppEntries,
+} from "./app-entrypoints";
 
 function tool(name: string, entrypoints: unknown[]): Tool {
   return {
@@ -55,4 +60,47 @@ test("chooses the same entry within a plugin regardless of discovery order", () 
     );
   }
   expect(selectPluginAppEntries(catalog, { kind: "file", name: "field.note.old" })).toEqual([]);
+});
+
+test("uses the Mod declaration to place its MCP App and diagnoses a tool without UI", () => {
+  const parsed = parseModManifest({
+    version: 1,
+    views: [
+      {
+        id: "notes",
+        title: "Field Notes",
+        server: "notes",
+        tool: "open",
+        in: ["rail", "chat", "page", { files: [".Note", ".note", ".Daily.Note"] }],
+      },
+      { id: "missing-ui", title: "Missing UI", server: "notes", tool: "no-ui", in: ["page"] },
+    ],
+  });
+  if (parsed.status !== "valid") throw new Error("Invalid Mod fixture");
+  const diagnostics: string[] = [];
+  const entries = deriveModAppEntrypoints(
+    "notes",
+    [
+      {
+        name: "open",
+        inputSchema: { type: "object" },
+        _meta: { ui: { resourceUri: "ui://notes/open" } },
+      },
+      { name: "no-ui", inputSchema: { type: "object" } },
+    ],
+    parsed.manifest.views,
+    (message) => diagnostics.push(message),
+  );
+  expect(entries).toMatchObject([
+    { kind: "global" },
+    { kind: "thread" },
+    {
+      kind: "page",
+      id: '["notes","mod","notes","page"]',
+      title: "Field Notes",
+      resourceUri: "ui://notes/open",
+    },
+    { kind: "file", extensions: [".daily.note", ".note"] },
+  ]);
+  expect(diagnostics).toEqual(['View "missing-ui" requires an MCP App resource on notes/no-ui.']);
 });

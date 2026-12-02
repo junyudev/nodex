@@ -30,6 +30,7 @@ it("delivers every plugin server, bridged over stdio when the agent does not adv
     delivery: {
       revision: "1",
       skillsRoot: null,
+      claudePlugins: [],
       skills: [],
       pluginIds: ["notes@local"],
       codexDisabledPluginIds: [],

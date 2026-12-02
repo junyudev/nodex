@@ -688,7 +688,7 @@ describe("workbench window title", () => {
         [{ kind: "pending-worktree", clientThreadId: "client-1", returnTo }, "New chat"],
         [{ kind: "inbox" }, "Inbox"],
         [{ kind: "automations", path: "/", returnTo }, "Automations"],
-        [{ kind: "plugins", path: "/", returnTo }, "Plugins"],
+        [{ kind: "plugins", path: "/", returnTo }, "Mods"],
         [{ kind: "insights", path: "/", returnTo }, "Insights"],
         [{ kind: "settings", path: "/general", returnTo }, "Settings"],
       ];

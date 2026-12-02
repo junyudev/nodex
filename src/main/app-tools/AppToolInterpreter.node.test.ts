@@ -42,6 +42,12 @@ import {
   make as makeAppToolInvocationInbox,
 } from "./AppToolInvocationInbox";
 import { make } from "./AppToolInterpreter";
+import { ModAuthoring, type ModAuthoringEntry } from "../mods/ModAuthoring";
+import { parseModManifest } from "../../shared/mods/manifest";
+import { modId, type ModDiagnostics } from "../../shared/mods/registry";
+import { modsTool } from "../../shared/nodex-app-tools/mod-schema";
+import { resolve } from "node:path";
+import * as Ref from "effect/Ref";
 import { NodexAgentApplication } from "../nodex-agent-application/NodexAgentApplication";
 import { TerminalSessions } from "../terminal-runtime/TerminalSessions";
 import { CodexAccount, CodexAccountInputError } from "../codex-application/CodexAccount";
@@ -191,6 +197,164 @@ describe("AppToolInterpreter", () => {
     }),
   );
 
+  it.effect("returns the authoring guide and its valid v1 manifest example", () =>
+    Effect.gen(function* () {
+      const execute = yield* interpreter();
+      const guide = yield* execute({
+        ...input,
+        name: modsTool.name,
+        arguments: { operation: "guide" },
+      });
+      const block = guide.content[0];
+      const example = block?.type === "text" && /```json\n([\s\S]*?)\n```/u.exec(block.text)?.[1];
+      if (!example) throw new Error("The guide is missing its example manifest.");
+      expect(parseModManifest(JSON.parse(example))).toMatchObject({ status: "valid" });
+    }),
+  );
+
+  it.effect("loads and removes a Developing Mod while reporting each package read", () =>
+    Effect.gen(function* () {
+      const folder = resolve("page tools");
+      const brokenFolder = resolve("broken mod");
+      const id = modId("page-tools");
+      const checkedAt = "2026-11-29T00:00:00Z";
+      const loaded: ModDiagnostics = { id, status: "loaded", checkedAt, messages: [] };
+      const rejected: ModDiagnostics = {
+        id,
+        status: "rejected",
+        checkedAt,
+        messages: [{ path: "app.jyu.nodex/mod.json", message: "Expected version 1." }],
+      };
+      const unidentifiedRead = {
+        status: "rejected",
+        checkedAt,
+        messages: [{ path: "plugin.json", message: "Expected a package manifest." }],
+      } as const;
+      const active = yield* Ref.make<ModAuthoringEntry | null>(null);
+      const savedId = modId("saved");
+      const saved: ModAuthoringEntry = {
+        record: {
+          id: savedId,
+          name: "saved",
+          enabled: false,
+          version: null,
+          digest: "saved",
+          source: { kind: "folder", path: resolve("saved") },
+          installedAt: checkedAt,
+          updatedAt: checkedAt,
+        },
+        package: null,
+        diagnostics: null,
+      };
+      const developing: ModAuthoringEntry = {
+        record: {
+          ...saved.record,
+          id,
+          name: "page-tools",
+          enabled: true,
+          source: { kind: "develop", path: folder },
+        },
+        package: {
+          mod: {
+            version: 1,
+            views: [],
+            commands: [],
+            themes: [{ id: "fern", title: "Fern", accent: { light: "#34654b" } }],
+          },
+          skills: [
+            {
+              name: "outline",
+              description: "Read an outline.",
+              directory: "skills/outline",
+              valid: true,
+              diagnostics: [],
+            },
+          ],
+          mcpServers: [
+            {
+              key: "tools",
+              variables: [],
+              transport: { type: "stdio", command: "node", args: [], cwd: "./", env: {} },
+            },
+          ],
+        },
+        diagnostics: loaded,
+      };
+
+      const execute = yield* interpreter().pipe(
+        Effect.provideService(ModAuthoring, {
+          list: Ref.get(active).pipe(Effect.map((mod) => (mod ? [saved, mod] : [saved]))),
+          develop: (path) => {
+            if (path === brokenFolder)
+              return Effect.succeed({ mod: null, diagnostics: unidentifiedRead });
+            assert.strictEqual(path, folder);
+            return Ref.modify(active, (previous) => {
+              const diagnostics = previous ? rejected : loaded;
+              const mod = { ...developing, diagnostics };
+              return [{ mod, diagnostics }, mod];
+            });
+          },
+          diagnostics: (requestedId) =>
+            Ref.get(active).pipe(
+              Effect.map((mod) => (requestedId === id ? (mod?.diagnostics ?? null) : null)),
+            ),
+          remove: (requestedId) => {
+            if (requestedId === savedId) return Effect.succeed("not_developing");
+            if (requestedId !== id) return Effect.succeed("not_found");
+            return Ref.getAndSet(active, null).pipe(
+              Effect.map((mod) => (mod ? "removed" : "not_found")),
+            );
+          },
+        }),
+      );
+      const call = (args: Record<string, unknown>) =>
+        execute({ ...input, name: modsTool.name, arguments: args });
+
+      const invalid = yield* call({ operation: "develop", folder: "relative" });
+      assert.nestedPropertyVal(invalid.structuredContent, "error.code", "invalid_arguments");
+      expect(
+        (yield* call({ operation: "develop", folder: brokenFolder })).structuredContent,
+      ).toEqual({ status: "rejected", mod: null, diagnostics: unidentifiedRead });
+      expect((yield* call({ operation: "develop", folder })).structuredContent).toMatchObject({
+        status: "loaded",
+        mod: {
+          id,
+          sourceKind: "develop",
+          enabled: true,
+          contributions: { themes: [{ id: "fern" }] },
+          skills: [{ name: "outline", valid: true }],
+          servers: [{ key: "tools", transport: "stdio" }],
+        },
+      });
+      expect((yield* call({ operation: "develop", folder })).structuredContent).toMatchObject({
+        status: "rejected",
+        diagnostics: rejected,
+      });
+      expect((yield* call({ operation: "diagnostics", id })).structuredContent).toEqual({
+        id,
+        diagnostics: rejected,
+      });
+      expect((yield* call({ operation: "list" })).structuredContent).toMatchObject({
+        mods: [
+          { id: savedId, enabled: false },
+          { id, diagnostics: rejected },
+        ],
+      });
+      assert.nestedPropertyVal(
+        (yield* call({ operation: "remove", id: savedId })).structuredContent,
+        "error.code",
+        "not_developing",
+      );
+      expect((yield* call({ operation: "remove", id })).structuredContent).toEqual({
+        id,
+        status: "removed",
+      });
+      expect((yield* call({ operation: "list" })).structuredContent).toMatchObject({
+        mods: [{ id: savedId }],
+      });
+    }),
+  );
+
   it.effect(
     "distinguishes Git repositories, plain directories, and unavailable workspace inspection",
     () =>
@@ -275,6 +439,7 @@ describe("AppToolInterpreter", () => {
           assert.include(tools, "set_page_properties");
           assert.include(tools, "send_message_to_session");
           assert.include(tools, "session_question");
+          assert.include(tools, modsTool.name);
           assert.notInclude(tools, "consume_usage_reset");
           assert.deepEqual(
             (yield* execute({ ...capabilityCall, name: "consume_usage_reset" })).structuredContent,

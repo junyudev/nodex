@@ -73,6 +73,13 @@ const decodePlugins = Schema.decodeUnknownEffect(
             userInvocable: Schema.optionalKey(Schema.Literal(false)),
           }),
         ),
+        claudePlugins: Schema.Array(
+          Schema.Struct({
+            pluginId: Schema.String,
+            name: Schema.String,
+            root: Schema.String,
+          }),
+        ),
         mcpServers: Schema.Array(
           Schema.Struct({
             ...pluginServer.fields,

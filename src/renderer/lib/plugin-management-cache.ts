@@ -377,7 +377,7 @@ export async function runPluginMutation<K extends PluginMutationName>(
     await invalidatePluginManagement(client, context.hostId, changeForCommand(name));
     return failure(
       "mutation_outcome_unknown",
-      "The plugin operation could not be confirmed. Refresh before trying again.",
+      "The Mod operation could not be confirmed. Refresh before trying again.",
     );
   }
 }

@@ -309,14 +309,23 @@ function CommandRow({ item, selected }: { item: CommandPaletteCommand; selected:
 
   return (
     <div className={cn("flex w-full gap-2", displaySubtitle ? "items-start" : "items-center")}>
-      <CommandGlyph
-        id={item.id}
-        className={cn(
-          "size-4 shrink-0 text-token-description-foreground",
-          selected && "text-token-foreground",
-          displaySubtitle && "mt-0.5",
-        )}
-      />
+      {item.iconUrl ? (
+        <img
+          src={item.iconUrl}
+          alt=""
+          draggable={false}
+          className={cn("size-4 shrink-0 rounded-2xs object-contain", displaySubtitle && "mt-0.5")}
+        />
+      ) : (
+        <CommandGlyph
+          id={item.id}
+          className={cn(
+            "size-4 shrink-0 text-token-description-foreground",
+            selected && "text-token-foreground",
+            displaySubtitle && "mt-0.5",
+          )}
+        />
+      )}
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1.5">
           <div className="min-w-0 truncate text-token-foreground">

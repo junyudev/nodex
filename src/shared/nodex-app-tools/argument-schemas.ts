@@ -14,6 +14,7 @@ import {
 } from "./decision-run-schemas";
 import { reportWorkSchema, startWorkSchema, handBackMessageSchema } from "./work-schema";
 import { uninstallPluginSchema } from "./plugin-schema";
+import { modsSchema } from "./mod-schema";
 import { describeContentSchemaInput, sqlQuerySchema } from "./query-schemas";
 import { sessionForkSchema } from "./session-fork-schema";
 import { sessionHandoffSchema, handoffStatusSchema } from "./session-handoff-schemas";
@@ -55,6 +56,7 @@ export const appToolArgumentSchemas: Readonly<Record<string, z.ZodType>> = {
   hand_back_message: handBackMessageSchema,
   start_work: startWorkSchema,
   uninstall_plugin: uninstallPluginSchema,
+  mods: modsSchema,
   query_content: sqlQuerySchema,
   describe_content_schema: describeContentSchemaInput,
   fork_session: sessionForkSchema,

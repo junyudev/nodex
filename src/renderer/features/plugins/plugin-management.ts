@@ -78,6 +78,9 @@ type Command<K extends keyof PluginCommands> = (
 ) => Promise<PluginCommands[K]["output"]>;
 export interface PluginManagement {
   readonly pickFolder: () => Promise<string | null>;
+  readonly prepareGit: Command<"git-prepare">;
+  readonly developMod: Command<"develop">;
+  readonly updateMod: Command<"update">;
   readonly prepareFolder: Command<"folder-prepare">;
   readonly installFolder: Command<"folder-install">;
   readonly discardFolder: Command<"folder-discard">;
@@ -312,9 +315,12 @@ export function usePluginManagement(context: PluginContext): PluginManagement {
   return {
     pickFolder: () => commandPluginManagement("folder-pick", context),
     discardFolder: (input) => commandPluginManagement("folder-discard", { ...context, ...input }),
-    prepareFolder: (input) => runPluginMutation(client, context, "folder-prepare", input),
+    prepareGit: (input) => commandPluginManagement("git-prepare", { ...context, ...input }),
+    developMod: (input) => runPluginMutation(client, context, "develop", input),
+    updateMod: (input) => commandPluginManagement("update", { ...context, ...input }),
+    prepareFolder: (input) => commandPluginManagement("folder-prepare", { ...context, ...input }),
     installFolder: (input) => runPluginMutation(client, context, "folder-install", input),
-    updateFromFolder: (input) => runPluginMutation(client, context, "folder-update", input),
+    updateFromFolder: (input) => commandPluginManagement("folder-update", { ...context, ...input }),
     setProjectScope: (input) => runPluginMutation(client, context, "set-project-scope", input),
     install: (input) => runPluginMutation(client, context, "install", input),
     uninstall: (input) => runPluginMutation(client, context, "uninstall", input),

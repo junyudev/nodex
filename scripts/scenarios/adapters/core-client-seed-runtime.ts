@@ -1,4 +1,6 @@
 import * as Context from "effect/Context";
+import { ModRegistry } from "../../../src/host/mods/ModRegistry";
+import { makeModRegistryNode } from "../../../src/main/platform/node/ModRegistryNode";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
@@ -163,4 +165,17 @@ export const runScenarioProjectWorkspace = <A, E>(
       );
       return yield* use(Context.get(workspaceContext, ProjectWorkspace));
     }),
+  );
+
+/** Runs a seed's operation against the seeded home's Mod registry, as the app would. */
+export const runWithScenarioModRegistry = <A, E>(
+  nodexHome: string,
+  operation: Effect.Effect<A, E, ModRegistry>,
+): Promise<A> =>
+  Effect.runPromise(
+    operation.pipe(
+      Effect.provide(
+        ModRegistry.live(nodexHome, makeModRegistryNode(process.env, process.platform)),
+      ),
+    ),
   );

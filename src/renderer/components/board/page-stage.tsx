@@ -528,6 +528,7 @@ export function PageStage(props: PageStageProps) {
   const documentReady = Boolean(props.documentAuthority);
   const menuActions: PageStageMenuActions = {
     pageId: page.id,
+    appActions: props.appActions,
     ...(documentReady
       ? {
           onRename: () => {

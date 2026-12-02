@@ -1,4 +1,4 @@
-import type { PluginAppPresentation } from "../../shared/agent-plugins/app-entrypoints";
+import type { PluginAppPresentation } from "../../shared/agent-plugins/app-binding";
 import { compareExactSemanticVersions } from "../../shared/codex-app-server-version";
 import { createHash } from "node:crypto";
 import { lstat, readdir, realpath } from "node:fs/promises";
@@ -14,6 +14,8 @@ import type {
   PluginProjectScope,
 } from "../../shared/agent-plugins/session-plugins";
 import type { AgentPluginMcpServer, AgentPluginPackage } from "../../shared/agent-plugins/types";
+import type { RegisteredMod } from "../mods/ModRegistry";
+import { CLAUDE_PLUGIN_LAYOUT } from "../../shared/agents/claude-plugins";
 import { makeAgentPluginReader } from "./AgentPluginReader";
 import { packageFilesNode } from "./PackageFilesNode";
 
@@ -47,6 +49,10 @@ export function describeAgentSupport(pkg: AgentPluginPackage): PluginAgentSuppor
   return {
     outsideCodex: available ? (limitations.length ? "partial" : "full") : "none",
     limitations,
+    // Claude Code loads its own layout whole, hooks included; MCP still reaches it through Nodex.
+    ...(pkg.layout === CLAUDE_PLUGIN_LAYOUT
+      ? { claudeCode: { limitations: limitations.filter(({ kind }) => kind !== "hooks") } }
+      : {}),
   };
 }
 
@@ -198,3 +204,18 @@ export const readPluginCatalog = Effect.fn("PluginCatalog.read")(function* (
     { concurrency: 4 },
   );
 });
+
+/** Registry packages are already installed, including when Codex is unavailable. */
+export function readModCatalog(
+  mods: readonly RegisteredMod[],
+  scopes: Readonly<Record<string, PluginProjectScope>>,
+  present: (mod: RegisteredMod) => NonNullable<CatalogPlugin["presentation"]>,
+): CatalogPlugin[] {
+  return mods.map((mod) => ({
+    id: mod.record.id,
+    scope: Object.hasOwn(scopes, mod.record.id) ? scopes[mod.record.id]! : ALL_PROJECTS,
+    root: mod.root,
+    package: mod.package,
+    presentation: present(mod),
+  }));
+}

@@ -300,6 +300,51 @@ describe("WorkbenchSceneNavigator", () => {
     expect(findNearestWorkbenchPanelLeafToRight(layout, sourceGroup!)).toBe(newGroup?.id);
     expect(scene.panelSurfacesById[opened.surfaceId]).toMatchObject(input.request);
   });
+  test("opens a Mod app in the group to the right of its Page and restores its binding", async () => {
+    const harness = createHarness();
+    const owner = { kind: "library" } as const;
+    const pageId = "field-notes";
+    const page = await harness.navigator.presentPanelSurface({
+      owner,
+      request: { kind: "page_stage", config: { pageId } },
+      target: { panelId: "right" },
+      mode: "preview",
+      navigation: "select-owner",
+    });
+    if (page.status !== "presented") throw new Error(page.reason);
+    const request = {
+      kind: "plugin_app",
+      titleSnapshot: "Field Notes",
+      config: {
+        kind: "page",
+        pluginId: "field@nodex-mods",
+        entryId: "notes",
+        projectId: null,
+        pageId,
+      },
+    } as const;
+    const side = await harness.navigator.presentPanelSurface({
+      owner,
+      request,
+      target: {
+        panelId: "right",
+        placement: { kind: "adjacent-right", sourceSurfaceId: page.surfaceId },
+      },
+      mode: "durable",
+      navigation: "background",
+    });
+    if (side.status !== "presented") throw new Error(side.reason);
+
+    const restored = WorkbenchSceneSnapshotSchema.parse(
+      JSON.parse(JSON.stringify(harness.scenes[makeWorkbenchSceneKey(owner)])),
+    );
+    const layout = restored.panels.right.layout;
+    const pageGroup = findWorkbenchPanelLeafForTab(layout, page.surfaceId);
+    if (!pageGroup) throw new Error("Opening the app lost its Page");
+    const appGroup = findWorkbenchPanelLeafForTab(layout, side.surfaceId);
+    expect(appGroup?.id).toBe(findNearestWorkbenchPanelLeafToRight(layout, pageGroup.id));
+    expect(restored.panelSurfacesById[side.surfaceId]).toMatchObject(request);
+  });
   test("materializes and deduplicates a Project resource without creating a Session", async () => {
     const harness = createHarness();
     const owner = { kind: "project" as const, projectId: "alpha" };

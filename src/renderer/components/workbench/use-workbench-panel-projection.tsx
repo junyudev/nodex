@@ -188,6 +188,7 @@ interface WorkbenchPanelProjectionInput {
     | "taskSearchOpenTick"
     | "onSearchInFiles"
     | "onOpenPluginFile"
+    | "onOpenPageApp"
     | "onOpenPlugins"
   >;
   readonly conversation: {
