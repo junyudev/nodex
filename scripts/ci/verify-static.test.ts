@@ -106,15 +106,30 @@ describe("static CI groups", () => {
   });
 
   test("parses explicit groups and rejects empty, unknown, or duplicate groups", () => {
-    expect(parseStaticArguments([])).toEqual({ groups: null });
+    expect(parseStaticArguments([])).toEqual({ groups: null, auditBaseArgs: [] });
     expect(parseStaticArguments(["--group", "types", "--group", "generated"])).toEqual({
       groups: ["types", "generated"],
+      auditBaseArgs: [],
     });
     expect(() => selectStaticChecks(STATIC_CHECKS, [])).toThrow("At least one");
     expect(() => parseStaticArguments(["--group", "surprise"])).toThrow("Unknown static group");
     expect(() => parseStaticArguments(["--group", "types", "--group", "types"])).toThrow(
       "must not be repeated",
     );
+  });
+
+  test("accepts a comparison lockfile for the dependency security group", () => {
+    expect(
+      parseStaticArguments([
+        "--group",
+        "dependency-security",
+        "--base-lockfile",
+        "base/pnpm-lock.yaml",
+      ]),
+    ).toEqual({
+      groups: ["dependency-security"],
+      auditBaseArgs: ["--base-lockfile", "base/pnpm-lock.yaml"],
+    });
   });
 
   test("stops after the first failing command", async () => {

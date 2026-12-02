@@ -1,7 +1,9 @@
 import { vitePlusCommand } from "../vite-plus-command";
 import { ciBound, runToolingProbe } from "../tooling/probe";
 import path from "node:path";
+import { parseArgs } from "node:util";
 
+import { AUDIT_BASE_OPTIONS } from "./audit-dependencies";
 import { STATIC_GROUPS, type StaticGroup } from "./ci-gate-plan";
 
 export interface StaticCheck {
@@ -157,10 +159,10 @@ export const STATIC_CHECKS: readonly StaticCheck[] = [
     name: "tooling contracts",
   },
   {
-    command: ["pm", "audit", "--level", "low"],
+    command: ["exec", "tsx", "scripts/ci/audit-dependencies.ts"],
     group: "dependency-security",
     id: "dependency-security",
-    name: "known vulnerabilities in the complete JavaScript dependency graph",
+    name: "JavaScript dependency advisories",
   },
   {
     command: ["run", "build-resources:verify"],
@@ -190,6 +192,7 @@ export const PROTOCOL_CHECK = {
 
 interface StaticCliArguments {
   readonly groups: readonly StaticGroup[] | null;
+  readonly auditBaseArgs: readonly string[];
 }
 
 type StaticExecutor = (
@@ -208,19 +211,23 @@ export const selectStaticChecks = (
 };
 
 export const parseStaticArguments = (args: readonly string[]): StaticCliArguments => {
-  if (args.length === 0) return { groups: null };
-  const groups: StaticGroup[] = [];
-  for (let index = 0; index < args.length; index += 2) {
-    if (args[index] !== "--group") throw new Error(`Unknown static argument: ${args[index]}.`);
-    const value = args[index + 1];
-    if (!value || !(STATIC_GROUPS as readonly string[]).includes(value)) {
+  const { values } = parseArgs({
+    args: [...args],
+    options: { ...AUDIT_BASE_OPTIONS, group: { type: "string", multiple: true } },
+  });
+  const groups = (values.group ?? []).map((value) => {
+    if (!(STATIC_GROUPS as readonly string[]).includes(value)) {
       throw new Error(`Unknown static group: ${JSON.stringify(value)}.`);
     }
-    groups.push(value as StaticGroup);
-  }
+    return value as StaticGroup;
+  });
   if (new Set(groups).size !== groups.length)
     throw new Error("Static groups must not be repeated.");
-  return { groups };
+  const auditBaseArgs = Object.keys(AUDIT_BASE_OPTIONS).flatMap((key) => {
+    const value = values[key as keyof typeof AUDIT_BASE_OPTIONS];
+    return value === undefined ? [] : [`--${key}`, value];
+  });
+  return { groups: groups.length ? groups : null, auditBaseArgs };
 };
 
 export const runStaticChecks = async (
@@ -249,11 +256,19 @@ export const runStaticChecks = async (
 };
 
 const main = async (): Promise<void> => {
-  const { groups } = parseStaticArguments(process.argv.slice(2));
+  const { groups, auditBaseArgs } = parseStaticArguments(process.argv.slice(2));
   if (groups) {
-    await runStaticChecks(selectStaticChecks(STATIC_CHECKS, groups));
+    await runStaticChecks(
+      selectStaticChecks(STATIC_CHECKS, groups).map((check) =>
+        check.group === "dependency-security"
+          ? { ...check, command: [...check.command, ...auditBaseArgs] }
+          : check,
+      ),
+    );
     return;
   }
+  if (auditBaseArgs.length)
+    throw new Error("Select --group dependency-security to compare a base.");
   const protocolIndex = STATIC_CHECKS.findIndex((check) => check.id === "module-boundaries");
   await runStaticChecks([
     ...STATIC_CHECKS.slice(0, protocolIndex),

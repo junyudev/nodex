@@ -581,7 +581,7 @@ async function checkChanged(
           { selected: files.length, ...counts },
         ]),
       );
-      return planFastCheckSteps(files, present, tests, rust.touched);
+      return planFastCheckSteps(files, present, tests, rust.touched, base);
     };
     const { steps: plan, rustEnv } = await planRun();
     const concurrency = validationConcurrency(availableParallelism(), totalmem());

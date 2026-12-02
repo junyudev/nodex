@@ -83,6 +83,25 @@ describe("CI matrix contracts", () => {
     ).toThrow("must publish the verdict even when verification fails");
   });
 
+  test.each([
+    ["ci.yml", verifyPreMergeCiContract],
+    ["ci-main.yml", verifyMainCiBaseContract],
+  ] as const)(
+    "%s requires the selected dependency audit to use the comparison base",
+    (filename, verify) => {
+      const workflow = readCiWorkflow(filename);
+      const jobs = requireRecord(workflow.jobs, "jobs");
+      const job = requireRecord(jobs["static-contracts"], "static contracts");
+      const inputs = requireRecord(job.with, "static contracts inputs");
+      expect(() =>
+        verify({
+          ...workflow,
+          jobs: { ...jobs, "static-contracts": { ...job, with: { ...inputs, base_sha: "" } } },
+        }),
+      ).toThrow("must audit against the same base as change classification");
+    },
+  );
+
   test("classifies the full plan from the requested source before publishing", () => {
     const workflow = readCiWorkflow("_full-ci-plan.yml");
     expect(() => verifyFullPlanWorkflow(workflow)).not.toThrow();
@@ -118,6 +137,7 @@ describe("CI matrix contracts", () => {
     for (const [jobName, overrides, error] of [
       ["plan", { source_sha: "${{ github.workflow_sha }}" }, "source it checks"],
       ["static-contracts", { groups_json: '["types"]' }, "every static group from the source"],
+      ["static-contracts", { base_sha: "${{ github.event.before }}" }, "complete dependency graph"],
       ["rust-checks", { run_protocol: false }, "Rust gates from the source"],
       ["app-tests", { gate_plan_json: "{}" }, "every uncached suite from the source"],
       ["app-tests", { suites_json: '["unit"]' }, "every uncached suite from the source"],

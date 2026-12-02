@@ -243,17 +243,26 @@ fails.
 
 ## Dependency security
 
-The `dependency-security` static group runs `vp pm audit --level low` through the
-repository's pinned package manager. It checks production, development, optional,
-and transitive JavaScript dependencies. Changes to a workspace manifest, lockfile,
-`pnpm-workspace.yaml`, or `.npmrc` select the required audit gate, including changes
-that accompany application edits. A landing dependency manifest receives the same
-dependency gates as the other workspace manifests.
+The `dependency-security` static group checks production, development, optional,
+and transitive JavaScript dependencies through the pinned package manager.
+Workspace manifest, lockfile, `pnpm-workspace.yaml`, and `.npmrc` changes select
+the audit, including when they accompany application edits.
 
-Nightly CI and release certification run the audit again to catch newly disclosed
-advisories in unchanged dependency versions. This check uses current registry data
-and is not cached as a deterministic source check. Registry failures fail closed.
-Accepted advisory policy belongs to [Security](SECURITY.md#dependency-maintenance).
+- **Introduced scope** applies to PR and Main CI with a comparison base and to
+  the fast `vp run check:changed`. The audit fails on unaccepted advisories
+  affecting package versions added to the lockfile since the base. It skips the
+  registry when the change adds no package versions. When it queries the
+  registry, it reports findings on unchanged versions without failing the
+  change and adds warning annotations in GitHub Actions.
+- **Complete scope** applies to Nightly Reliability CI, release-source
+  certification, full CI plans without a comparison base, and local
+  `vp run verify:static` and `vp run verify:source`. A selected audit under
+  `vp run check:changed --full` also uses complete scope. The complete audit
+  fails on any unaccepted finding and catches new advisories in unchanged
+  dependency versions.
+
+Both scopes honor the [accepted advisory policy](SECURITY.md#dependency-maintenance).
+Registry queries use current advisory data, are uncached, and fail closed.
 
 ## Rust lanes
 

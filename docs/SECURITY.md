@@ -533,13 +533,15 @@ provides attribution, and removing it drops Agent authorship.
 - Dependabot maintains npm, Cargo, and pinned GitHub Actions dependencies weekly.
   npm security fixes are grouped into one reviewed pull request. Security updates
   remain independent of the version-update schedule.
-- The `dependency-security` CI group runs `vp pm audit --level low` against the
-  complete JavaScript lockfile, including development and optional dependencies.
-  Manifest, lockfile, package-manager configuration, and override changes select
-  this required gate even when combined with application source edits. Nightly
-  CI and release certification also audit the complete graph against current
-  registry advisories. Registry failures fail the check; audits never rewrite
-  manifests or lockfiles.
+- The `dependency-security` group audits JavaScript dependencies, including
+  development and optional dependencies. Manifest, lockfile, package-manager
+  configuration, and override changes select the gate. With a comparison base,
+  only unaccepted advisories affecting newly introduced package versions fail
+  the gate. When the audit queries the registry, it reports findings on
+  unchanged versions for follow-up. Nightly Reliability CI, release-source
+  certification, and full audits enforce current advisories across the complete
+  graph. Both scopes honor configured advisory exceptions, and registry failures
+  fail the audit.
 - Upgrade the owning direct dependency first. Use a scoped, compatible override
   when its transitive dependency has a fix that upstream has not adopted yet;
   retain the upstream contract and verify affected runtime behavior. Do not

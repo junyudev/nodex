@@ -5,6 +5,7 @@ import path from "node:path";
 import { load } from "js-yaml";
 
 import {
+  isRecord,
   readWorkflow,
   relativeRepositoryPath,
   repositoryRoot,
@@ -100,6 +101,49 @@ export const verifyStaticCheckSteps = (label: string, steps: readonly UnknownRec
   if (checkIndex <= groupedChecksIndex) return;
 
   throw new Error(`${label} must declare vp run check before grouped static contracts`);
+};
+
+export const verifyStaticAuditBase = (
+  workflow: UnknownRecord,
+  steps: readonly UnknownRecord[],
+): void => {
+  const triggers = requireRecord(workflow.on, "Static workflow triggers");
+  const call = requireRecord(triggers.workflow_call, "Static workflow call");
+  const inputs = requireRecord(call.inputs, "Static workflow inputs");
+  const base = requireRecord(inputs.base_sha, "Static workflow base_sha input");
+  if (base.type !== "string" || base.required !== false || base.default) {
+    throw new Error("Static workflow must allow callers to omit the audit comparison base.");
+  }
+
+  const checkout = steps.find((step) => step.id === "audit-base");
+  const options = requireRecord(checkout?.with, "Static workflow comparison checkout");
+  if (
+    typeof checkout?.uses !== "string" ||
+    !/^actions\/checkout@[a-f0-9]{40}$/u.test(checkout.uses) ||
+    checkout.if !==
+      "matrix.group == 'quick-contracts' && contains(fromJSON(inputs.groups_json), 'dependency-security') && inputs.base_sha != ''" ||
+    options.ref !== "${{ inputs.base_sha }}" ||
+    options["persist-credentials"] !== false ||
+    options["sparse-checkout"] !== "/pnpm-lock.yaml" ||
+    options["sparse-checkout-cone-mode"] !== false
+  ) {
+    throw new Error("Static workflow must check out only the selected audit's base lockfile.");
+  }
+
+  const runner = steps.find(
+    (step) => typeof step.run === "string" && staticGroupPattern.test(step.run),
+  );
+  if (
+    typeof options.path !== "string" ||
+    !isRecord(runner?.env) ||
+    runner.env.AUDIT_BASE_LOCKFILE !==
+      `\${{ inputs.base_sha != '' && '${options.path}/pnpm-lock.yaml' || '' }}` ||
+    typeof runner.run !== "string" ||
+    !runner.run.includes('audit_arguments+=(--base-lockfile "${AUDIT_BASE_LOCKFILE}")') ||
+    !runner.run.includes('--group "${group}" "${audit_arguments[@]}"')
+  ) {
+    throw new Error("Static workflow must pass the base lockfile to the grouped audit command.");
+  }
 };
 
 const verifySharedSetupAction = (): void => {
@@ -209,11 +253,13 @@ export const verifyVitePlusWorkflowContracts = (): number => {
 
   for (const filePath of workflowFiles()) {
     const label = relativeRepositoryPath(filePath);
-    for (const { jobName, steps } of workflowSteps(filePath, readWorkflow(filePath))) {
+    const workflow = readWorkflow(filePath);
+    for (const { jobName, steps } of workflowSteps(filePath, workflow)) {
       const jobLabel = `${label}:${jobName}`;
       vpCommandCount += verifyCommandSteps(jobLabel, steps, true);
       if (label === staticCheckWorkflow && jobName === "check") {
         verifyStaticCheckSteps(jobLabel, steps);
+        verifyStaticAuditBase(workflow, steps);
       }
     }
   }

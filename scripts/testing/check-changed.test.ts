@@ -188,6 +188,7 @@ describe("changed-check comparison", () => {
 });
 
 describe("fast check selection", () => {
+  const base = "a".repeat(40);
   const component = "src/renderer/components/widget.tsx";
   const test = "src/renderer/components/widget.test.tsx";
   const parent = "src/renderer/components/parent.test.tsx";
@@ -349,6 +350,7 @@ describe("fast check selection", () => {
         browser,
       },
       [],
+      base,
     );
     expect(steps.find(({ name }) => name === "app renderer")).toMatchObject({
       kind: "cached",
@@ -360,7 +362,7 @@ describe("fast check selection", () => {
     });
     expect(browser.unaffected).toBe(1);
     expect(
-      planFastCheckSteps([catalog], [catalog], {}, []).steps.find(
+      planFastCheckSteps([catalog], [catalog], {}, [], base).steps.find(
         ({ name }) => name === "app browser",
       ),
     ).toMatchObject({ kind: "skip", reason: "Chromium suite: left to CI" });
@@ -405,7 +407,7 @@ describe("fast check selection", () => {
       root,
       files,
     );
-    const { steps } = planFastCheckSteps(files, files, {}, rustPackages);
+    const { steps } = planFastCheckSteps(files, files, {}, rustPackages, base);
     expect(steps.filter(({ lane }) => lane === "rust")).toMatchObject([
       {
         commands: [{ args: ["exec", "cargo", "check", "--locked", "--package", "nodex-platform"] }],
@@ -417,9 +419,22 @@ describe("fast check selection", () => {
     expect(steps.find(wasmFreshness)).toMatchObject({
       commands: [{ args: ["run", "search-kernel:wasm:check"] }],
     });
-    expect(planFastCheckSteps([catalog], [catalog], {}, []).steps.find(wasmFreshness)).toBe(
+    expect(planFastCheckSteps([catalog], [catalog], {}, [], base).steps.find(wasmFreshness)).toBe(
       undefined,
     );
+  });
+
+  it("uses the comparison base for fast dependency checks and complete scope for full checks", () => {
+    const files = ["package.json"];
+    const dependencyAudit = ({ name }: { name: string }) => name === "static dependency-security";
+    const fast = planFastCheckSteps(files, files, {}, [], base).steps.find(dependencyAudit);
+    const full = planCheckSteps(files, files, {}).steps.find(dependencyAudit);
+    expect(fast).toMatchObject({
+      commands: [{ args: expect.arrayContaining(["--base", base]) }],
+    });
+    expect(full).toMatchObject({
+      commands: [{ args: ["exec", "tsx", "scripts/ci/audit-dependencies.ts"] }],
+    });
   });
 
   it("reads retained evidence and remembers when a later run could not observe a test", async () => {

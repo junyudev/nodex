@@ -1,7 +1,11 @@
+import path from "node:path";
+
 import { describe, expect, test } from "vite-plus/test";
 
+import { isRecord, readWorkflow, requireRecord, workflowsDirectory } from "./github-workflow-files";
 import {
   verifyCommandSteps,
+  verifyStaticAuditBase,
   verifyStaticCheckSteps,
   verifyVitePlusVersion,
 } from "./verify-vite-plus-workflow-contracts";
@@ -67,5 +71,20 @@ describe("Vite+ CI command ownership", () => {
         { run: "vp run check" },
       ]),
     ).toThrow(/before grouped static contracts/u);
+  });
+
+  test("requires the static audit to receive the checkout's comparison lockfile", () => {
+    const workflow = readWorkflow(path.join(workflowsDirectory, "_static-checks.yml"));
+    const jobs = requireRecord(workflow.jobs, "jobs");
+    const job = requireRecord(jobs.check, "static matrix check");
+    expect(Array.isArray(job.steps)).toBe(true);
+    const steps = (job.steps as unknown[]).filter(isRecord);
+    expect(() => verifyStaticAuditBase(workflow, steps)).not.toThrow();
+    const broken = steps.map((step) => {
+      if (step.id !== "audit-base") return step;
+      const options = requireRecord(step.with, "comparison checkout");
+      return { ...step, with: { ...options, ref: "${{ github.sha }}" } };
+    });
+    expect(() => verifyStaticAuditBase(workflow, broken)).toThrow("base lockfile");
   });
 });

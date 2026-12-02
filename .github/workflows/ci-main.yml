@@ -27,6 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       base_sha: ${{ steps.base.outputs.base_sha }}
+      audit_base_sha: ${{ steps.changes.outputs.base_sha }}
       changed_paths: ${{ steps.outputs.outputs.changed_paths }}
       plan: ${{ steps.outputs.outputs.plan }}
       app_lanes: ${{ steps.outputs.outputs.app_lanes }}
@@ -41,6 +42,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node --no-warnings scripts/ci/resolve-main-ci-base.ts
       - name: Classify the landed change
+        id: changes
         env:
           BASE_SHA: ${{ steps.base.outputs.base_sha }}
           FORCE_FULL: ${{ github.event_name == 'workflow_dispatch' && inputs.full || false }}
@@ -51,6 +53,7 @@ jobs:
           arguments=(--head "${HEAD_SHA}" --output "${RUNNER_TEMP}/classification.json")
           if [[ -n "${BASE_SHA}" && "${FORCE_FULL}" != "true" ]]; then
             arguments+=(--base "${BASE_SHA}")
+            printf 'base_sha=%s\n' "${BASE_SHA}" >> "${GITHUB_OUTPUT}"
           else
             arguments+=(--full)
           fi
@@ -65,6 +68,7 @@ jobs:
     needs: classify
     uses: ./.github/workflows/_static-checks.yml
     with:
+      base_sha: ${{ needs.classify.outputs.audit_base_sha }}
       groups_json: ${{ toJSON(fromJSON(needs.classify.outputs.plan).staticGroups) }}
       timing_prefix: main-static
 
