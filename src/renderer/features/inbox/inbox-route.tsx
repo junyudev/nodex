@@ -815,7 +815,6 @@ export function InboxRoute({
         item={item}
         projects={projects}
         agents={agents}
-        inboxProjectId={inboxProjectId}
         policy={policy}
         decided={departures.outcomeOf(item.pageId)}
         actions={actions}
@@ -866,6 +865,9 @@ export function InboxRoute({
   };
 
   const selectedPageIds = selectedItems.map((item) => item.pageId);
+  // Selected messages are decided together in the Inbox that owns them, which in the Library
+  // Inbox can be a Project's.
+  const selectionProjectId = inboxScopeProjectId(selectedItems[0]?.scope ?? scope);
   const combinedText = selectedItems.map((item) => messageTextOf(item.body)).join("\n\n");
   const loadEarlier = shown.hasNextPage ? (
     <button
@@ -1081,7 +1083,7 @@ export function InboxRoute({
                     initial={bulkDraft}
                     projects={projects}
                     agents={agents}
-                    inboxProjectId={inboxProjectId}
+                    inboxProjectId={selectionProjectId}
                     assigned={inboxAssignedAgent(
                       inboxItems.filter((entry) =>
                         (bulkDraft.basis ?? []).some((basis) => basis.pageId === entry.pageId),
@@ -1141,7 +1143,7 @@ export function InboxRoute({
                     onClick={() =>
                       setBulkDraft({
                         ...draftFromAction(
-                          inboxNewChatAction(inboxProjectId, combinedText),
+                          inboxNewChatAction(selectionProjectId, combinedText),
                           combinedText,
                         ),
                         basis: selectedItems.map((item) => item.basis),

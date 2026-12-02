@@ -88,7 +88,6 @@ describe("inbox message", () => {
           actions={actions}
           manualDraft={null}
           groupedWithKey={null}
-          inboxProjectId={null}
           menu={() => null}
           onManualDraftChange={vi.fn()}
         >

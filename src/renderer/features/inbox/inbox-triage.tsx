@@ -1,6 +1,6 @@
 import { FormattedMessage, useIntl } from "@/lib/i18n";
 import { useInboxSkillAvailability, InboxSkillToggles } from "./inbox-skill-review";
-import { inboxActionSkills } from "../../../shared/inbox";
+import { inboxActionSkills, inboxScopeProjectId } from "../../../shared/inbox";
 import { inboxAgentChoiceOf, inboxAssignedAgent } from "../../../shared/inbox-assignment";
 import { useSpaceHostAvailable } from "@/lib/space-host-runtime";
 import { useInboxClock } from "./use-inbox-clock";
@@ -528,7 +528,6 @@ export function InboxTriage({
   manualDraft,
   groupedWithKey,
   menu,
-  inboxProjectId,
   onManualDraftChange,
   children,
   members = NO_MEMBERS,
@@ -554,8 +553,6 @@ export function InboxTriage({
   readonly projects: readonly Project[];
   /** What a new chat can run on, and the Inbox's own choice. */
   readonly agents: InboxAgents;
-  /** The Project whose Inbox holds the message, or null for the Library Inbox. */
-  readonly inboxProjectId: string | null;
   /** What suggestions do right now, which decides whether a waiting message is being advised. */
   readonly policy: InboxSuggestionPolicy;
   readonly actions: InboxActions;
@@ -573,6 +570,9 @@ export function InboxTriage({
   readonly children: (parts: InboxTriageParts) => ReactNode;
 }) {
   const intl = useIntl();
+  // The message is decided in the Inbox that owns it, which in the Library Inbox can be a
+  // Project's: a new chat for it runs in that Project.
+  const inboxProjectId = inboxScopeProjectId(item.scope);
   // What the row changed on this suggestion before deciding; another suggestion starts afresh.
   const hostAvailable = useSpaceHostAvailable();
   const now = new Date(useInboxClock());

@@ -116,7 +116,6 @@ const renderTriage = (
         actions={commands}
         manualDraft={null}
         groupedWithKey={null}
-        inboxProjectId={null}
         menu={() => null}
         onManualDraftChange={vi.fn()}
         {...overrides}
@@ -159,7 +158,6 @@ describe("InboxTriage", () => {
         item={message}
         projects={[]}
         agents={inboxAgentsFixture()}
-        inboxProjectId={null}
         policy={{ kind: "automatic" }}
         actions={commands}
         manualDraft={null}
@@ -386,6 +384,18 @@ describe("InboxTriage", () => {
     );
   });
 
+  test("in the Library Inbox, a Project's message is handled manually in its own Project", async () => {
+    const onManualDraftChange = vi.fn();
+    renderTriage({
+      item: item({ scope: { kind: "project", projectId: "project:site" }, proposal: null }),
+      onManualDraftChange,
+    });
+    await click("Handle manually");
+    expect(onManualDraftChange).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "new_chat", projectId: "project:site" }),
+    );
+  });
+
   test("a projectless chat has no place to choose", async () => {
     renderTriage({
       item: item({
@@ -469,7 +479,6 @@ describe("InboxTriage", () => {
           actions={actions()}
           manualDraft={null}
           groupedWithKey={null}
-          inboxProjectId={null}
           menu={() => null}
           onManualDraftChange={vi.fn()}
         >
