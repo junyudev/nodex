@@ -62,8 +62,11 @@ fn embedded_system_signature_verifies_and_tampering_fails() {
             ..
         }
     ));
+    // Verify a copy: the build output may live on a volume that is not NTFS.
+    let unsigned = temp.path().join("unsigned.exe");
+    fs::copy(std::env::current_exe().unwrap(), &unsigned).unwrap();
     assert!(matches!(
-        verify_authenticode(&std::env::current_exe().unwrap()).unwrap(),
+        verify_authenticode(&unsigned).unwrap(),
         Authenticode::Rejected {
             signature: "none",
             ..
