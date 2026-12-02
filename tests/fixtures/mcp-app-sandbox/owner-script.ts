@@ -1,5 +1,12 @@
 import { moveNativeSubtree } from "../../../src/renderer/lib/move-native-subtree";
-import { parseMcpAppSandboxHostInitMessage } from "../../../src/shared/mcp-app/mcp-app-sandbox-contract";
+import {
+  connectMcpAppSandbox,
+  type McpAppHostApiHandlers,
+} from "../../../src/renderer/lib/mcp-app/mcp-app-port-rpc";
+import {
+  deriveLocalMcpAppSandboxIdentity,
+  parseMcpAppSandboxHostInitMessage,
+} from "../../../src/shared/mcp-app/mcp-app-sandbox-contract";
 
 interface PingReply {
   type: "fixture-pong";
@@ -14,6 +21,9 @@ interface FixtureOwnerWindow extends Window {
   whenFixturePortsReady(): Promise<void>;
   moveFixtureFrame(target: string): void;
   removeFixtureFrame(): void;
+  openLocalView(modId: string, html: string): Promise<number>;
+  notifyLocalViewLocale(locale: string): Promise<void>;
+  closeLocalView(): Promise<void>;
 }
 
 const owner = window as unknown as FixtureOwnerWindow;
@@ -82,3 +92,80 @@ window.addEventListener("pagehide", () => {
   }
   pending.clear();
 });
+
+let localView: {
+  readonly connected: Awaited<ReturnType<typeof connectMcpAppSandbox>>;
+  readonly webview: HTMLElement;
+  readonly abort: AbortController;
+} | undefined;
+
+owner.openLocalView = async (modId, html) => {
+  const identity = deriveLocalMcpAppSandboxIdentity({ modId, originKey: "fixture-view" });
+  const abort = new AbortController();
+  const webview = document.createElement("webview") as HTMLElement & { getWebContentsId(): number };
+  webview.setAttribute("partition", identity.partition);
+  document.body.append(webview);
+  const noop = () => undefined;
+  const handlers: McpAppHostApiHandlers = {
+    callMcp: (request) => {
+      const { method, params } = request as { method: string; params: { name: string } };
+      if (params.name === "fixture/error") throw Object.assign(new Error("Fixture error"), { code: -32001 });
+      return { method, params };
+    },
+    callTool: noop,
+    notifyBackgroundColor: noop,
+    notifyEnvironmentError: noop,
+    notifyIntrinsicHeight: noop,
+    notifyIntrinsicWidth: noop,
+    notifyNavigation: noop,
+    notifySecurityPolicyViolation: noop,
+    openExternal: noop,
+    requestDisplayMode: noop,
+    sendFollowUpMessage: noop,
+    sendInstrument: noop,
+    updateWidgetState: noop,
+  };
+  try {
+    const connected = await connectMcpAppSandbox({
+      ...identity,
+      expectedOrigin: identity.origin,
+      expectedSandboxId: identity.sandboxId,
+      handlers,
+      signal: abort.signal,
+      webview,
+    });
+    localView = { connected, webview, abort };
+    for await (const state of connected.api.runWidgetCode({
+      html,
+      theme: "dark",
+      mcpApps: {
+        hostInfo: { name: "Nodex", version: "1" },
+        hostCapabilities: { serverTools: {} },
+        hostContext: { locale: "en-US" },
+      },
+    })) {
+      if ((state as { status: number }).status === 2) {
+        await connected.api.notifyMcpAppsToolInput({ arguments: { ready: true } });
+      }
+    }
+    return webview.getWebContentsId();
+  } catch (error) {
+    abort.abort();
+    webview.remove();
+    throw error;
+  }
+};
+
+owner.notifyLocalViewLocale = async (locale) => {
+  await localView?.connected.api.notifyMcpAppsHostContext({ hostContext: { locale } });
+};
+
+owner.closeLocalView = async () => {
+  if (!localView) return;
+  const { connected, abort, webview } = localView;
+  localView = undefined;
+  await connected.api.requestMcpAppsResourceTeardown({ timeoutMs: 500 });
+  abort.abort();
+  connected.dispose();
+  webview.remove();
+};

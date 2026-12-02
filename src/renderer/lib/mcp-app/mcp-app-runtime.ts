@@ -1,7 +1,14 @@
 import { observeCodexDocumentAppearance } from "../codex-theme-variant";
 import { openLink } from "../link-opening";
 import type { LinkOpenRequest } from "../../../shared/link-opening";
-import { deriveMcpAppSandboxIdentity } from "../../../shared/mcp-app/mcp-app-sandbox-contract";
+import { getAppLocale, subscribeAppLocale } from "../app-locale";
+import {
+  buildMcpAppModPartition,
+  deriveLocalMcpAppSandboxIdentity,
+  deriveMcpAppSandboxIdentity,
+  deriveModSkybridgeSandboxId,
+  selectMcpAppSandboxHost,
+} from "../../../shared/mcp-app/mcp-app-sandbox-contract";
 import {
   MCP_APP_MAX_HEIGHT,
   MCP_APP_MIN_HEIGHT,
@@ -52,6 +59,7 @@ export interface McpAppRuntimeConfig extends McpAppRuntimeBase {
 type PluginAppRuntimeConfig = McpAppRuntimeBase & {
   pluginApp: {
     originKey: string;
+    modId?: string;
     fileResource: boolean;
     fullscreen?: boolean;
     request: (method: string, params: unknown) => Promise<unknown>;
@@ -137,7 +145,7 @@ function hostContext(element: HTMLElement, mode: McpAppDisplayMode) {
     },
     deviceCapabilities: widgetUserAgent().capabilities,
     displayMode: mode === "side-panel" ? "inline" : mode,
-    locale: navigator.language,
+    locale: getAppLocale(),
     platform: "desktop",
     safeAreaInsets: { bottom: 0, left: 0, right: 0, top: 0 },
     styles: { variables: readMcpAppHostStyleVariables() },
@@ -289,18 +297,31 @@ export class McpAppRuntime {
   async #start(): Promise<void> {
     try {
       const config = this.#config;
-      const identity = await deriveMcpAppSandboxIdentity({
-        locale: navigator.language,
-        originScope: config.pluginApp
-          ? { kind: "mcp_server", server: config.pluginApp.originKey }
-          : resolveMcpAppSandboxOriginScope({
-              currentToolName: config.currentToolName,
-              instanceFallbackId: config.capabilityId,
-              server: config.server,
-              statuses: config.statuses,
-            }),
-        widgetDomain: config.resource.metadata.domain,
-      });
+      const modId = config.pluginApp?.modId;
+      const useLocalShell =
+        selectMcpAppSandboxHost({
+          modId,
+          mimeType: config.resource.mimeType,
+        }) === "local";
+      const identity =
+        useLocalShell && modId && config.pluginApp
+          ? deriveLocalMcpAppSandboxIdentity({ modId, originKey: config.pluginApp.originKey })
+          : await deriveMcpAppSandboxIdentity({
+              locale: navigator.language,
+              originScope: config.pluginApp
+                ? { kind: "mcp_server", server: config.pluginApp.originKey }
+                : resolveMcpAppSandboxOriginScope({
+                    currentToolName: config.currentToolName,
+                    instanceFallbackId: config.capabilityId,
+                    server: config.server,
+                    statuses: config.statuses,
+                  }),
+              widgetDomain: config.resource.metadata.domain,
+            });
+      if (!useLocalShell && modId) {
+        identity.partition = buildMcpAppModPartition(modId);
+        identity.sandboxId = deriveModSkybridgeSandboxId(identity.sourceUrl);
+      }
       if (this.#abortController.signal.aborted) return;
       this.webview.setAttribute("partition", identity.partition);
       this.element.append(this.webview);
@@ -428,6 +449,7 @@ export class McpAppRuntime {
               : ["ui/update-model-context"],
           hostCapabilities: {
             logging: {},
+            ...(useLocalShell ? { serverTools: {} } : {}),
             ...(this.#config.sendFollowUpMessage ? { message: {} } : {}),
             ...(this.#config.modelContext?.isCurrent()
               ? {
@@ -540,6 +562,7 @@ export class McpAppRuntime {
         })
         .catch(() => undefined);
     };
+    this.#cleanupListeners.push(subscribeAppLocale(notify));
     if (typeof ResizeObserver === "function") {
       this.#resizeObserver = new ResizeObserver(() => {
         if (this.#resizeAnimationFrame !== null) return;

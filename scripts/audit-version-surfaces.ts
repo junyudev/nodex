@@ -633,6 +633,12 @@ const VERSION_SURFACES: readonly Surface[] = [
     "reject peer requests whose method version is not accepted",
   ],
   [
+    "src/preload/mcp-app-local-shell.ts:PROTOCOL_VERSION",
+    "runtimeCompatibility",
+    "MCP Apps view protocol",
+    "answer a Mod view's ui/initialize with the protocol Nodex speaks",
+  ],
+  [
     "src/shared/mods/manifest.ts:MOD_MANIFEST_VERSION",
     "durableFormat",
     "Mod manifest",
