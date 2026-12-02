@@ -493,7 +493,7 @@ it.effect(
 );
 
 it.effect(
-  "Windows Chrome registration replaces the active Component pin and retires it on removal",
+  "Windows Chrome registration shares a trusted host across Component pins and leaves it on removal",
   () =>
     Effect.gen(function* () {
       const first = fixture("x64", true);
@@ -531,6 +531,16 @@ it.effect(
       const install = path.join(path.dirname(first.store), "Program Files", "Nodex");
       const pins = yield* SubscriptionRef.make<typeof firstPin | null>(null);
       const registry = new Map<string, RegistryValue>();
+      const foreignManifest = path.join(path.dirname(first.store), "other-chrome-host.json");
+      fs.writeFileSync(
+        foreignManifest,
+        JSON.stringify({ name: CHROME_NATIVE_HOST_NAME, path: firstPin.paths.chromeNativeHost }),
+      );
+      const sharedChrome = {
+        kind: 1,
+        dataHex: Buffer.from(`${foreignManifest}\0`, "utf16le").toString("hex"),
+      };
+      registry.set("chrome", sharedChrome);
       const native = Layer.succeed(WindowsDesktopTools, {
         ...unsupportedWindowsDesktopTools,
         verifyAuthenticode: () =>
@@ -603,10 +613,9 @@ it.effect(
         yield* publish(firstPin);
         expect(registry.size).toBe(2);
         expect(entries()).toMatchObject([{ paths: { resourcesPath: firstPin.rootPath } }]);
-        const firstRegistration = registry.get("chrome");
         yield* publish(secondPin);
         expect(entries()).toMatchObject([{ paths: { resourcesPath: secondPin.rootPath } }]);
-        expect(registry.get("chrome")).toEqual(firstRegistration);
+        expect(registry.get("chrome")).toEqual(sharedChrome);
         const state = windowsChromeStatePath(runtimeStateHome);
         expect(
           JSON.parse(fs.readFileSync(path.join(state, "registration-v1.json"), "utf8")),
@@ -615,7 +624,7 @@ it.effect(
           fs.existsSync(path.join(state, "native-messaging", `${CHROME_NATIVE_HOST_NAME}.json`)),
         ).toBe(true);
         yield* publish(null);
-        expect(registry.size).toBe(0);
+        expect(registry).toEqual(new Map([["chrome", sharedChrome]]));
         expect(entries()).toEqual([]);
         expect(chrome.snapshot()).toMatchObject({
           nativeHostInstalled: false,

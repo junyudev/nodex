@@ -1,6 +1,11 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { hasTrustedWindowsOwner, type PathSecurity } from "../../platform/node/WindowsDesktopTools";
+import type { WindowsAuthenticodePublisherPolicy } from "../../../shared/browser-runtime-metadata";
+import {
+  hasTrustedWindowsOwner,
+  type Authenticode,
+  type PathSecurity,
+} from "../../platform/node/WindowsDesktopTools";
 import type { ChromeBrowserAuthority } from "./ChromeBrowserFamilyRegistry";
 import {
   createChromeNativeHostManifest,
@@ -16,6 +21,24 @@ import {
 export interface WindowsChromeFileSecurity {
   readonly verify: (candidate: string) => Promise<void>;
   readonly ensureDirectory: (candidate: string) => Promise<void>;
+}
+
+export function matchWindowsChromeHostPublisher(
+  signature: Authenticode,
+  policy: WindowsAuthenticodePublisherPolicy,
+) {
+  if (
+    signature.status !== "verified" ||
+    !signature.codeSigningEku ||
+    signature.revocation !== "cacheChecked"
+  ) {
+    return { ok: false, reason: "Browser native host signature could not be verified" } as const;
+  }
+  const signer = signature.chain[0];
+  if (signer?.subject !== policy.subject || signer.issuer !== policy.issuer) {
+    return { ok: false, reason: "Browser native host publisher did not match" } as const;
+  }
+  return { ok: true, value: signer } as const;
 }
 
 export function windowsChromeFileSecurity(
@@ -146,7 +169,37 @@ export function createWindowsChromeNativeHost(options: WindowsChromeNativeHostOp
     await security.verify(manifest);
   };
 
-  const publish = async () => {
+  const pruneUnusedClosures = async (sharedHostPaths: readonly string[]) => {
+    try {
+      await security.verify(options.statePath);
+      const statePath = await fs.realpath(options.statePath);
+      const sharedImages = await Promise.all(sharedHostPaths.map((host) => fs.realpath(host)));
+      const retained = new Set([
+        expectedNativeHost.sha256.toLowerCase(),
+        ...sharedImages.map((host) =>
+          path.relative(statePath, host).split(path.sep)[0]?.toLowerCase(),
+        ),
+      ]);
+      const entries = await fs.readdir(options.statePath, { withFileTypes: true });
+      const stale = entries.filter(
+        (entry) =>
+          entry.isDirectory() &&
+          /^[0-9a-f]{64}$/iu.test(entry.name) &&
+          !retained.has(entry.name.toLowerCase()),
+      );
+      for (const { name } of stale) {
+        const directory = path.join(options.statePath, name);
+        await security
+          .verify(directory)
+          .then(() => fs.rm(directory, { recursive: true, force: true }))
+          .catch(() => undefined);
+      }
+    } catch {
+      // Cleanup is best effort, including closures locked by a running executable.
+    }
+  };
+
+  const publish = async (sharedHostPaths: readonly string[]) => {
     const entry = createChromeNativeHostRegistryEntry({ ...options, nativeHostPath });
     for (const registry of registries) {
       await security.ensureDirectory(path.dirname(registry));
@@ -154,6 +207,7 @@ export function createWindowsChromeNativeHost(options: WindowsChromeNativeHostOp
       await writeNativeHostRegistry(registry, entry, true);
       await security.verify(registry);
     }
+    await pruneUnusedClosures(sharedHostPaths);
   };
 
   return { nativeHostPath, install, publish, verify, checkInstallation };

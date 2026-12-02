@@ -32,6 +32,8 @@ const journal = z.object({
   enabled: z.boolean(),
   receipts: z.array(receipt).max(2),
 });
+const hostManifest = z.object({ name: z.string(), path: z.string() });
+const maxManifestBytes = 16_384;
 
 export interface WindowsChromeRegistryPort {
   readonly readRegistration: (key: NativeMessagingKey) => Promise<RegistryValue | null>;
@@ -47,14 +49,33 @@ export interface WindowsChromeRegistryPort {
 }
 
 export type WindowsChromeRegistrationState =
-  | { status: "owned"; canGiveBack: boolean }
+  | { status: "usable"; canGiveBack: boolean }
   | { status: "disabled" }
   | {
       status: "registration-in-use";
       owner: "app" | "profile";
       manifestPaths: readonly string[];
       takeoverToken: string | null;
+      canGiveBack: boolean;
     };
+
+type ChromeRegistrationKey = z.infer<typeof receipt>["key"];
+
+type RegistrationDecision = { readonly key: ChromeRegistrationKey } & (
+  | { readonly kind: "claim"; readonly value: RegistryValue | null }
+  | { readonly kind: "shared"; readonly hostPath: string }
+  | { readonly kind: "blocked"; readonly value: RegistryValue; readonly manifest: string | null }
+);
+
+type BlockedRegistration = Extract<RegistrationDecision, { kind: "blocked" }>;
+
+interface RegistrationInstall {
+  readonly verifyForeignHost: (candidate: string) => Promise<void>;
+  readonly prepare: (
+    target: string,
+    repair: boolean,
+  ) => Promise<(sharedHostPaths: readonly string[]) => Promise<void>>;
+}
 
 export const windowsChromeStatePath = (runtimeStateHome: string) =>
   path.join(runtimeStateHome, stateDirectory);
@@ -64,8 +85,8 @@ const registryPathValue = (manifest: string): RegistryValue => ({
   dataHex: Buffer.from(`${manifest}\0`, "utf16le").toString("hex"),
 });
 
-const sameValue = (left: RegistryValue | null, right: RegistryValue) =>
-  left?.kind === right.kind && left.dataHex === right.dataHex;
+const sameValue = (left: RegistryValue | null, right: RegistryValue | null) =>
+  left === right || (left?.kind === right?.kind && left?.dataHex === right?.dataHex);
 
 function manifestPath(value: RegistryValue): string | null {
   if ((value.kind !== 1 && value.kind !== 2) || value.dataHex.length % 4 !== 0) return null;
@@ -77,7 +98,51 @@ function manifestPath(value: RegistryValue): string | null {
 const samePath = (left: string, right: string) =>
   path.win32.normalize(left).toLowerCase() === path.win32.normalize(right).toLowerCase();
 
-/** One shared HKCU view. Claim Chrome first so two Profiles cannot split Chrome and Edge. */
+async function statIfPresent(file: string) {
+  try {
+    return await fs.lstat(file);
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+function isAbsoluteFilePath(file: string): boolean {
+  return (
+    !file.includes("\0") &&
+    path.isAbsolute(file) &&
+    (process.platform !== "win32" || /^(?:\\\\\?\\)?[a-z]:[\\/]/iu.test(file))
+  );
+}
+
+async function readRegisteredHost(
+  manifest: string,
+  host: string,
+  security: WindowsChromeFileSecurity,
+): Promise<string | null> {
+  const entry = await statIfPresent(manifest);
+  if (!entry) return null;
+  if (!entry.isFile() || entry.size > maxManifestBytes)
+    throw new Error("Invalid browser native messaging manifest");
+  await security.verify(manifest);
+  const file = await fs.open(manifest, "r");
+  try {
+    const stats = await file.stat();
+    if (!stats.isFile() || stats.size > maxManifestBytes)
+      throw new Error("Invalid browser native messaging manifest");
+    const bytes = Buffer.alloc(maxManifestBytes + 1);
+    const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
+    if (bytesRead !== stats.size) throw new Error("Browser native messaging manifest changed");
+    const parsed = hostManifest.parse(JSON.parse(bytes.toString("utf8", 0, bytesRead)));
+    if (parsed.name !== host || !isAbsoluteFilePath(parsed.path))
+      throw new Error("Invalid browser native messaging host");
+    return parsed.path;
+  } finally {
+    await file.close();
+  }
+}
+
+/** Chrome and Edge each expose one shared HKCU view. */
 export function createWindowsChromeRegistration(options: {
   readonly statePath: string;
   readonly host: string;
@@ -109,7 +174,7 @@ export function createWindowsChromeRegistration(options: {
       true,
     );
   };
-  let approved: { token: string; values: readonly (RegistryValue | null)[] } | null = null;
+  let approved: { token: string; blocked: readonly BlockedRegistration[] } | null = null;
 
   const readState = async (): Promise<z.infer<typeof journal>> => {
     try {
@@ -156,91 +221,89 @@ export function createWindowsChromeRegistration(options: {
     return state;
   };
 
-  const readValues = () => Promise.all(keys.map(registry.readRegistration));
-  const isOwned = (value: RegistryValue | null) => sameValue(value, installed);
-  const matchesApproval = (values: readonly (RegistryValue | null)[]) =>
-    approved !== null &&
-    values.every((value, index) =>
-      value === null
-        ? approved?.values[index] === null
-        : sameValue(approved?.values[index] ?? null, value),
-    );
+  const classify = async (
+    key: ChromeRegistrationKey,
+    value: RegistryValue | null,
+    verifyForeignHost: RegistrationInstall["verifyForeignHost"],
+  ): Promise<RegistrationDecision> => {
+    if (!value || sameValue(value, installed)) return { key, kind: "claim", value };
+    const manifest = manifestPath(value);
+    const blocked = { key, kind: "blocked", value, manifest } as const;
+    if (!manifest || !isAbsoluteFilePath(manifest)) return blocked;
+    if (value.kind === 2 && /%[^%]+%/u.test(manifest)) return blocked;
 
-  const observeConflict = (
-    values: readonly (RegistryValue | null)[],
-    action?: ChromeControlSettingsAction,
-  ): WindowsChromeRegistrationState | null => {
-    const conflicts = values.filter(
-      (value): value is RegistryValue => value !== null && !isOwned(value),
-    );
-    if (conflicts.length === 0) return null;
-    const paths = conflicts.map(manifestPath);
-    const otherProfile = paths.some(
-      (candidate) =>
-        candidate !== null &&
-        path.win32
-          .normalize(candidate)
-          .toLowerCase()
-          .endsWith(`\\${profileSuffix.toLowerCase()}`) &&
-        !samePath(candidate, target),
-    );
-    const takeover =
-      action?.kind === "takeover" &&
-      !otherProfile &&
-      approved?.token === action.token &&
-      matchesApproval(values);
-    if (!takeover) {
-      if (otherProfile || paths.some((candidate) => candidate === null)) approved = null;
-      else if (!matchesApproval(values)) approved = { token: randomUUID(), values };
-      return {
-        status: "registration-in-use",
-        owner: otherProfile ? "profile" : "app",
-        manifestPaths: [
-          ...new Set(paths.filter((candidate): candidate is string => candidate !== null)),
-        ],
-        takeoverToken: approved?.token ?? null,
-      };
+    try {
+      const hostPath = await readRegisteredHost(manifest, host, security);
+      const hostStats = hostPath && (await statIfPresent(hostPath));
+      if (!hostPath || !hostStats) return { key, kind: "claim", value };
+      if (!hostStats.isFile()) return blocked;
+      await verifyForeignHost(hostPath);
+      return { key, kind: "shared", hostPath };
+    } catch {
+      return blocked;
     }
-    return null;
   };
+
+  const matchesApproval = (blocked: readonly BlockedRegistration[]) =>
+    approved?.blocked.length === blocked.length &&
+    approved.blocked.every(
+      (entry, index) =>
+        entry.key.browser === blocked[index]?.key.browser &&
+        sameValue(entry.value, blocked[index]?.value ?? null),
+    );
 
   const release = async (receipts: readonly RegistrationReceipt[], enabled: boolean) => {
     for (const entry of [...receipts].reverse()) {
       // The native compare-and-restore transaction skips a registration replaced elsewhere.
       await registry.restoreRegistration(entry.key, entry);
     }
-    if (receipts.length > 0) {
-      await options.releaseResources?.();
-      await save({ enabled, receipts: [] });
-    }
+    await options.releaseResources?.();
+    if (receipts.length > 0) await save({ enabled, receipts: [] });
     approved = null;
   };
 
-  const reconcile = async (
-    prepare: (target: string, repair: boolean) => Promise<() => Promise<void>>,
+  const reconcileOnce = async (
+    state: z.infer<typeof journal>,
+    install: RegistrationInstall,
     action?: ChromeControlSettingsAction,
-  ): Promise<WindowsChromeRegistrationState> => {
-    const state = await readState();
-    if (action?.kind === "disable" || (!state.enabled && action?.kind !== "enable")) {
-      if (state.enabled) await save({ ...state, enabled: false });
-      await release(state.receipts, false);
-      return { status: "disabled" };
-    }
-    if (!state.enabled) await save({ ...state, enabled: true });
-
-    const values = await readValues();
-    const blocked = observeConflict(values, action);
-    if (blocked) return blocked;
-    approved = null;
-
-    const publish = await prepare(target, action?.kind === "repair");
+  ): Promise<WindowsChromeRegistrationState | null> => {
+    const values = await Promise.all(keys.map(registry.readRegistration));
+    const decisions = await Promise.all(
+      keys.map((key, index) => classify(key, values[index] ?? null, install.verifyForeignHost)),
+    );
     // A receipt for a value that was replaced must never restore a historical owner.
     let receipts = state.receipts.filter((entry) =>
-      isOwned(values[keys.findIndex(({ browser }) => browser === entry.key.browser)] ?? null),
+      sameValue(
+        values[keys.findIndex(({ browser }) => browser === entry.key.browser)] ?? null,
+        installed,
+      ),
     );
-    for (const [index, key] of keys.entries()) {
-      const previous = values[index] ?? null;
-      if (isOwned(previous)) {
+    if (receipts.length !== state.receipts.length) await save({ enabled: true, receipts });
+
+    const blocked = decisions.filter((decision) => decision.kind === "blocked");
+    const manifestPaths = [...new Set(blocked.flatMap(({ manifest }) => manifest ?? []))];
+    const otherProfile = manifestPaths.some((candidate) =>
+      path.win32.normalize(candidate).toLowerCase().endsWith(`\\${profileSuffix.toLowerCase()}`),
+    );
+    const matchingApproval = !otherProfile && matchesApproval(blocked) ? approved : null;
+    const confirmed =
+      !otherProfile && action?.kind === "takeover" && action.token === matchingApproval?.token;
+    if (blocked.length > 0 && !confirmed) {
+      approved = otherProfile ? null : (matchingApproval ?? { token: randomUUID(), blocked });
+      return {
+        status: "registration-in-use",
+        owner: otherProfile ? "profile" : "app",
+        manifestPaths,
+        takeoverToken: approved?.token ?? null,
+        canGiveBack: receipts.some(({ previous }) => previous !== null),
+      };
+    }
+
+    const publish = await install.prepare(target, action?.kind === "repair");
+    for (const decision of decisions) {
+      if (decision.kind === "shared") continue;
+      const { key, value: previous } = decision;
+      if (sameValue(previous, installed)) {
         if (!receipts.some((entry) => entry.key.browser === key.browser)) {
           receipts.push({ key, installed, previous: null, createdKey: false });
           await save({ enabled: true, receipts });
@@ -252,25 +315,48 @@ export function createWindowsChromeRegistration(options: {
       // before the native receipt returns, restoration can still undo the value.
       const pending = { key, installed, previous, createdKey: false };
       await save({ enabled: true, receipts: [...receipts, pending] });
+      if (previous) {
+        const latest = await classify(key, previous, install.verifyForeignHost);
+        if (latest.kind !== decision.kind) return null;
+      }
       const committed = await registry
         .writeRegistration(key, previous, target)
         .catch(async (error) => {
-          // A competing transaction may have committed since our read. Show the
-          // resulting owner immediately and retain the pending receipt for recovery.
-          const latest = await readValues();
-          const current = latest[index] ?? null;
-          if (current && !isOwned(current) && !sameValue(previous, current)) {
-            const conflict = observeConflict(latest);
-            if (conflict) return conflict;
-          }
-          throw error;
+          // A concurrent claim may now be shareable. Reconcile the latest values.
+          if (sameValue(await registry.readRegistration(key), previous)) throw error;
+          return null;
         });
-      if ("status" in committed) return committed;
+      if (!committed) return null;
       receipts = [...receipts, { ...pending, createdKey: committed.createdKey }];
       await save({ enabled: true, receipts });
     }
-    await publish();
-    return { status: "owned", canGiveBack: receipts.some(({ previous }) => previous !== null) };
+    const sharedHostPaths = decisions.flatMap((decision) =>
+      decision.kind === "shared" ? [decision.hostPath] : [],
+    );
+    await publish(sharedHostPaths);
+    approved = null;
+    return { status: "usable", canGiveBack: receipts.some(({ previous }) => previous !== null) };
+  };
+
+  const reconcile = async (
+    install: RegistrationInstall,
+    action?: ChromeControlSettingsAction,
+  ): Promise<WindowsChromeRegistrationState> => {
+    const state = await readState();
+    if (action?.kind === "disable" || (!state.enabled && action?.kind !== "enable")) {
+      if (state.enabled) await save({ ...state, enabled: false });
+      await release(state.receipts, false);
+      return { status: "disabled" };
+    }
+    if (!state.enabled) await save({ ...state, enabled: true });
+
+    let current = state;
+    for (let attempt = 0; attempt <= keys.length; attempt += 1) {
+      const reconciled = await reconcileOnce(current, install, action);
+      if (reconciled) return reconciled;
+      current = await readState();
+    }
+    throw new Error("Browser registration changed during installation");
   };
 
   return {
@@ -279,6 +365,5 @@ export function createWindowsChromeRegistration(options: {
       const { receipts, enabled } = await readState();
       await release(receipts, enabled);
     },
-    ownsRegistration: async () => (await readValues()).every(isOwned),
   };
 }

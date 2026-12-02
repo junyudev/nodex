@@ -1,6 +1,9 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { Duplex } from "node:stream";
 import * as Effect from "effect/Effect";
-import { expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { unsupportedWindowsDesktopTools } from "../../platform/node/WindowsDesktopTools";
 import {
   BrowserUseNativePipeFrameDecoder,
@@ -10,20 +13,32 @@ import { ChromeExtensionPipeRegistry } from "./ChromeExtensionPipeRegistry";
 import { createWindowsChromePipeTransport } from "./WindowsChromePipeTransport";
 import { TEST_CHROME_EXTENSION_IDS, TEST_CHROME_AUTHORITY } from "./chrome-test-fixture";
 
-test("discovers only the verified host and focuses the exact instance on the same authenticated pipe", async () => {
+let root: string;
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "nodex-browser-pipes-"));
+});
+afterEach(async () => {
+  await fs.rm(root, { recursive: true, force: true });
+});
+
+test("discovers a trusted foreign host and focuses the exact instance on the same authenticated pipe", async () => {
   const good = "\\\\.\\pipe\\codex-browser-use-good";
   const wrongPeer = "\\\\.\\pipe\\codex-browser-use-wrong";
   const wrongExtension = "\\\\.\\pipe\\codex-browser-use-unlisted";
-  const verifiedPath = "C:\\Profile\\extension-host.exe";
+  const ownPath = path.join(root, "own-extension-host.exe");
+  const trustedPath = path.join(root, "trusted-extension-host.exe");
+  const untrustedPath = path.join(root, "untrusted-extension-host.exe");
+  await Promise.all([trustedPath, untrustedPath].map((file) => fs.writeFile(file, "image")));
   const writes: Array<{ endpoint: string; connection: number; method: string }> = [];
   let connections = 0;
   let currentInstance = "exact";
-  let ownsRegistration = true;
   const windows = createWindowsChromePipeTransport({
     callbacks: { runPromise: Effect.runPromise, fork: () => null },
-    nativeHostPath: verifiedPath,
-    ownsRegistration: async () => ownsRegistration,
+    nativeHostPath: ownPath,
     verifyHost: async () => {},
+    verifyForeignHost: async (image) => {
+      if (image !== trustedPath) throw new Error("Untrusted publisher");
+    },
     native: {
       ...unsupportedWindowsDesktopTools,
       enumeratePipes: (prefix, limit) =>
@@ -74,10 +89,7 @@ test("discovers only the verified host and focuses the exact instance on the sam
               peer: {
                 pid: connection,
                 creationTime: String(connection),
-                imagePath:
-                  endpoint === wrongPeer
-                    ? "C:\\Other\\extension-host.exe"
-                    : verifiedPath.toUpperCase(),
+                imagePath: endpoint === wrongPeer ? untrustedPath : trustedPath,
               },
             };
           }),
@@ -117,9 +129,69 @@ test("discovers only the verified host and focuses the exact instance on the sam
     await expect(registry.focusPresentation(focus)).rejects.toThrow("instance changed");
     expect(writes.at(-1)?.method).toBe("getInfo");
 
-    ownsRegistration = false;
-    expect((await registry.refresh()).providerReady).toBe(false);
+    expect((await registry.refresh()).providerReady).toBe(true);
   } finally {
     registry.stop();
   }
+});
+
+test("reuses positive image verification until the path, size, or modification time changes", async () => {
+  const original = path.join(root, "original.exe");
+  const second = path.join(root, "second.exe");
+  const ownImage = path.join(root, "local.exe");
+  const verifyHost = vi.fn(async () => {});
+  const verifyForeignHost = vi.fn(async (_image: string) => {});
+  let imagePath = original;
+  const transport = createWindowsChromePipeTransport({
+    callbacks: { runPromise: Effect.runPromise, fork: () => null },
+    nativeHostPath: ownImage,
+    verifyHost,
+    verifyForeignHost,
+    native: {
+      ...unsupportedWindowsDesktopTools,
+      connectPipe: () =>
+        Effect.acquireRelease(
+          Effect.sync(() => ({
+            stream: new Duplex(),
+            peer: { pid: 1, creationTime: "1", imagePath },
+          })),
+          ({ stream }) => Effect.sync(() => void stream.destroy()),
+        ),
+    },
+  });
+  const access = () =>
+    transport.withPeer("endpoint", new AbortController().signal, async () => true);
+  const timestamp = new Date("2026-01-01T00:00:00Z");
+  for (const file of [original, second]) {
+    await fs.writeFile(file, "image");
+    await fs.utimes(file, timestamp, timestamp);
+  }
+  await access();
+  await access();
+  expect(verifyForeignHost.mock.calls).toEqual([[original, expect.any(AbortSignal)]]);
+
+  imagePath = second;
+  await access();
+  imagePath = original;
+  await access();
+  expect(verifyForeignHost).toHaveBeenCalledTimes(2);
+
+  await fs.writeFile(original, "bigger image");
+  await fs.utimes(original, timestamp, timestamp);
+  await access();
+  await access();
+  expect(verifyForeignHost).toHaveBeenCalledTimes(3);
+
+  await fs.utimes(original, timestamp, new Date("2026-01-02T00:00:00Z"));
+  verifyForeignHost.mockRejectedValueOnce(new Error("Publisher rejected"));
+  await expect(access()).rejects.toThrow("Publisher rejected");
+  await expect(access()).resolves.toBe(true);
+  expect(verifyForeignHost).toHaveBeenCalledTimes(5);
+
+  await fs.writeFile(ownImage, "local image");
+  imagePath = ownImage;
+  await access();
+  await access();
+  expect(verifyHost).toHaveBeenCalledOnce();
+  expect(verifyForeignHost).toHaveBeenCalledTimes(5);
 });

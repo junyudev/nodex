@@ -386,12 +386,13 @@ describe("ChromeControlRuntime", () => {
                 makeRegistry: () => registry,
                 reconcile: async (action) => {
                   if (action?.kind === "disable") return { status: "disabled" };
-                  if (action?.kind === "takeover") return { status: "owned", canGiveBack: true };
+                  if (action?.kind === "takeover") return { status: "usable", canGiveBack: true };
                   return {
                     status: "registration-in-use",
                     owner: "app",
                     takeoverToken: "test",
                     manifestPaths: ["C:\\Other App\\manifest.json"],
+                    canGiveBack: false,
                   };
                 },
               },

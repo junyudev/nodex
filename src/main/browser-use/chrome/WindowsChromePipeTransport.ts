@@ -1,22 +1,55 @@
+import { lstat } from "node:fs/promises";
 import path from "node:path";
 import * as Effect from "effect/Effect";
 import type { ScopedCallbackRuntime } from "../../app/ScopedCallbackRuntime";
 import type { WindowsDesktopToolsService } from "../../platform/node/WindowsDesktopTools";
 import type { WindowsChromePipeTransport } from "./ChromeExtensionPipeRegistry";
 
+const maxVerifiedImages = 64;
+const normalizeImagePath = (image: string) => path.win32.normalize(image).toLowerCase();
+
+async function imageVersion(image: string) {
+  const stats = await lstat(image, { bigint: true });
+  if (!stats.isFile()) throw new Error("Browser extension pipe image is not a regular file");
+  return `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}`;
+}
+
 export function createWindowsChromePipeTransport(options: {
   readonly callbacks: ScopedCallbackRuntime["Service"];
   readonly native: WindowsDesktopToolsService;
   readonly nativeHostPath: string;
-  readonly ownsRegistration: () => Promise<boolean>;
   readonly verifyHost: () => Promise<void>;
+  readonly verifyForeignHost: (image: string, signal: AbortSignal) => Promise<void>;
 }): WindowsChromePipeTransport {
-  const { callbacks, native, nativeHostPath, ownsRegistration, verifyHost } = options;
+  const { callbacks, native, nativeHostPath, verifyHost, verifyForeignHost } = options;
+  const ownImage = normalizeImagePath(nativeHostPath);
+  const verifiedImages = new Map<string, string>();
+  const authorize = async (image: string, signal: AbortSignal) => {
+    if (!path.win32.isAbsolute(image))
+      throw new Error("Browser extension pipe image path is not absolute");
+    const key = normalizeImagePath(image);
+    const version = await imageVersion(image);
+    if (verifiedImages.get(key) === version) return;
+    verifiedImages.delete(key);
+
+    const ownCopy =
+      key === ownImage &&
+      (image === nativeHostPath ||
+        (await imageVersion(nativeHostPath).catch(() => null)) === version);
+    if (ownCopy) await verifyHost();
+    else await verifyForeignHost(image, signal);
+    if ((await imageVersion(image)) !== version)
+      throw new Error("Browser extension pipe image changed during verification");
+
+    verifiedImages.set(key, version);
+    const oldest = verifiedImages.keys().next().value;
+    if (verifiedImages.size > maxVerifiedImages && oldest !== undefined)
+      verifiedImages.delete(oldest);
+  };
+
   return {
-    enumerate: async (prefix, limit) => {
-      if (!(await ownsRegistration())) return [];
-      return (await callbacks.runPromise(native.enumeratePipes(prefix, limit))).names;
-    },
+    enumerate: async (prefix, limit) =>
+      (await callbacks.runPromise(native.enumeratePipes(prefix, limit))).names,
     withPeer: (endpoint, signal, use) =>
       callbacks.runPromise(
         Effect.gen(function* () {
@@ -26,17 +59,7 @@ export function createWindowsChromePipeTransport(options: {
           stream.on("error", () => undefined);
           return yield* Effect.tryPromise({
             try: async () => {
-              if (
-                !path.win32.isAbsolute(peer.imagePath) ||
-                path.win32.normalize(peer.imagePath).toLowerCase() !==
-                  path.win32.normalize(nativeHostPath).toLowerCase()
-              ) {
-                throw new Error("Browser extension pipe belongs to a different native host");
-              }
-              if (!(await ownsRegistration())) {
-                throw new Error("This Profile no longer owns browser control");
-              }
-              await verifyHost();
+              await authorize(peer.imagePath, signal);
               signal.throwIfAborted();
               return use(stream);
             },
