@@ -1105,20 +1105,22 @@ export interface AgentRuntimeOperations
     readonly output: { readonly unsubscribed: true };
   };
   /** Reading keeps the usage ledger current while someone is looking at it. */
-  readonly "insights.read": {
+  readonly "usage.history.read": {
     readonly input: {
       readonly timeZone: string;
-      readonly origin: import("../../../../src/shared/insights.ts").InsightsOrigin;
-      readonly sources: readonly import("../../../../src/shared/insights.ts").InsightsUsageSource[];
+      readonly origin: import("../../../../src/shared/usage-history.ts").UsageOrigin;
+      readonly sources: readonly import("../../../../src/shared/usage-history.ts").UsageSource[];
     };
-    readonly output: import("../../../../src/shared/insights.ts").InsightsUsageSnapshot;
+    readonly output: import("../../../../src/shared/usage-history.ts").UsageHistorySnapshot;
+  };
+  readonly "usage.history.access.read": {
+    readonly input: Record<string, never>;
+    readonly output: import("../../../../src/shared/usage-history.ts").AgentHistoryAccessState;
   };
   /** Granting allows reading provider history; withdrawing also forgets what was read. */
-  readonly "insights.access": {
+  readonly "usage.history.access.set": {
     readonly input: { readonly granted: boolean };
-    readonly output: {
-      readonly access: import("../../../../src/shared/insights.ts").InsightsHistoryAccess;
-    };
+    readonly output: import("../../../../src/shared/usage-history.ts").AgentHistoryAccessState;
   };
   readonly "runtime.identity": {
     readonly input: Record<string, never>;

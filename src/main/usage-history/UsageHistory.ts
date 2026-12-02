@@ -4,9 +4,9 @@ import * as Layer from "effect/Layer";
 
 import {
   localCalendar,
-  type InsightsContentSnapshot,
-  type InsightsOrigin,
-} from "../../shared/insights";
+  type UsageHistoryQuery,
+  type UsageHistoryResult,
+} from "../../shared/usage-history";
 import { AgentRuntimeApplication } from "../agent-runtime/AgentRuntimeApplication";
 import { CoreModules } from "../core-runtime/CoreModules";
 
@@ -46,26 +46,22 @@ const numberAt = (rows: readonly Row[], column: number) => {
   return typeof value === "number" ? value : 0;
 };
 
-/** Insights joins two owners: the Agent Runtime's usage ledger and Core's public content relations. */
-export class Insights extends Context.Service<
-  Insights,
+type Runtime = AgentRuntimeApplication["Service"];
+
+/** Usage history combines Agent Runtime rollups with aggregate counts from Core. */
+export class UsageHistory extends Context.Service<
+  UsageHistory,
   {
-    readonly readUsage: (input: {
-      readonly timeZone: string;
-      readonly origin: InsightsOrigin;
-    }) => ReturnType<AgentRuntimeApplication["Service"]["insightsUsage"]>;
-    readonly setAccess: (
-      granted: boolean,
-    ) => ReturnType<AgentRuntimeApplication["Service"]["insightsAccess"]>;
-    /** Null when Core cannot answer in time; usage still shows without content numbers. */
-    readonly readContent: (input: {
-      readonly timeZone: string;
-    }) => Effect.Effect<InsightsContentSnapshot | null>;
+    readonly read: (
+      input: UsageHistoryQuery,
+    ) => Effect.Effect<UsageHistoryResult, Effect.Error<ReturnType<Runtime["readUsageHistory"]>>>;
+    readonly readAccess: Runtime["readAgentHistoryAccess"];
+    readonly setAccess: Runtime["setAgentHistoryAccess"];
   }
->()("nodex/main/insights/Insights") {}
+>()("nodex/main/UsageHistory") {}
 
 export const live = Layer.effect(
-  Insights,
+  UsageHistory,
   Effect.gen(function* () {
     const runtime = yield* AgentRuntimeApplication;
     const core = yield* CoreModules;
@@ -85,29 +81,34 @@ export const live = Layer.effect(
             return value.kind === "query" ? value.value.rows : [];
           }),
         );
-    return Insights.of({
-      readUsage: (input) => runtime.insightsUsage(input),
-      setAccess: (granted) => runtime.insightsAccess(granted),
-      readContent: ({ timeZone }) =>
+    const readLibrary = (timeZone: string) =>
+      Effect.all(
+        [
+          select(PAGES_CREATED_SQL),
+          select(PAGE_TOTALS_SQL),
+          select(TASKS_DONE_SQL),
+          select(TASK_TOTALS_SQL),
+        ],
+        { concurrency: 1 },
+      ).pipe(
+        Effect.map(([pagesCreated, pageTotals, tasksDone, taskTotals]) => ({
+          pageTotal: numberAt(pageTotals, 0),
+          blockTotal: numberAt(pageTotals, 1),
+          taskTotal: numberAt(taskTotals, 0),
+          tasksDoneTotal: numberAt(taskTotals, 1),
+          pagesCreated: perDay(pagesCreated, timeZone),
+          tasksDone: perDay(tasksDone, timeZone),
+        })),
+        Effect.catchCause(() => Effect.succeed(null)),
+      );
+    return UsageHistory.of({
+      read: (input) =>
         Effect.all(
-          [
-            select(PAGES_CREATED_SQL),
-            select(PAGE_TOTALS_SQL),
-            select(TASKS_DONE_SQL),
-            select(TASK_TOTALS_SQL),
-          ],
-          { concurrency: 1 },
-        ).pipe(
-          Effect.map(([pagesCreated, pageTotals, tasksDone, taskTotals]) => ({
-            pageTotal: numberAt(pageTotals, 0),
-            blockTotal: numberAt(pageTotals, 1),
-            taskTotal: numberAt(taskTotals, 0),
-            tasksDoneTotal: numberAt(taskTotals, 1),
-            pagesCreated: perDay(pagesCreated, timeZone),
-            tasksDone: perDay(tasksDone, timeZone),
-          })),
-          Effect.catchCause(() => Effect.succeed(null)),
-        ),
+          { usage: runtime.readUsageHistory(input), library: readLibrary(input.timeZone) },
+          { concurrency: 2 },
+        ).pipe(Effect.map(({ usage, library }) => ({ ...usage, library }))),
+      readAccess: runtime.readAgentHistoryAccess,
+      setAccess: runtime.setAgentHistoryAccess,
     });
   }),
 );

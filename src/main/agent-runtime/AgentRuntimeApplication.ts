@@ -26,7 +26,7 @@ import {
   makeExecutionHoldReconciler,
   type ExecutionHoldInvalidation,
 } from "../../host/work-application/reconcile-execution-holds";
-import type { InsightsOrigin, InsightsUsageSource } from "../../shared/insights";
+import type { UsageHistoryQuery, UsageSource } from "../../shared/usage-history";
 import {
   automaticModelCatalog,
   DEFAULT_MODEL_POLICY,
@@ -214,10 +214,10 @@ export interface AgentRuntimeApplicationOptions {
     connection: AgentRuntimeApplicationConnection,
     input: NativeSessionSource,
   ) => Effect.Effect<string, unknown>;
-  /** Provider homes whose transcripts count toward Insights, from this lease's configuration. */
-  readonly insightsUsageSources?: (
+  /** Provider homes that contribute to usage history, from this lease's configuration. */
+  readonly usageHistorySources?: (
     connection: AgentRuntimeApplicationConnection,
-  ) => Effect.Effect<readonly InsightsUsageSource[], unknown>;
+  ) => Effect.Effect<readonly UsageSource[], unknown>;
   /** Reads already-observed native settings without resuming or taking over the source. */
   readonly nativeCodexSettings?: (
     threadId: string,
@@ -5534,25 +5534,33 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
           return yield* connection.request("sessions.metadata", { threadIds: input.threadIds });
         }),
       ),
-    insightsUsage: (input: { readonly timeZone: string; readonly origin: InsightsOrigin }) =>
+    readUsageHistory: (input: UsageHistoryQuery) =>
       owned(
-        "insights",
+        "usage-history",
         Effect.gen(function* () {
           yield* validateCaller();
           const connection = yield* options.connect;
-          const sources = options.insightsUsageSources
-            ? yield* options.insightsUsageSources(connection)
+          const sources = options.usageHistorySources
+            ? yield* options.usageHistorySources(connection)
             : [];
-          return yield* connection.request("insights.read", { ...input, sources });
+          return yield* connection.request("usage.history.read", { ...input, sources });
         }),
       ),
-    insightsAccess: (granted: boolean) =>
+    readAgentHistoryAccess: owned(
+      "usage-history",
+      Effect.gen(function* () {
+        yield* validateCaller();
+        const connection = yield* options.connect;
+        return yield* connection.request("usage.history.access.read", {});
+      }),
+    ),
+    setAgentHistoryAccess: (granted: boolean) =>
       owned(
-        "insights",
+        "usage-history",
         Effect.gen(function* () {
           yield* validateCaller();
           const connection = yield* options.connect;
-          return yield* connection.request("insights.access", { granted });
+          return yield* connection.request("usage.history.access.set", { granted });
         }),
       ),
     /** Runtime-owned discovery metadata; Core joins exact current Session placement separately. */

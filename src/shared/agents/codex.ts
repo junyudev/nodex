@@ -22,7 +22,7 @@ export const codexAgent = {
   },
   capabilities: {
     automation: { modelSource: "appServer" },
-    insightsLedger: "codex",
+    usageLedger: "codex",
     utilityModels: "codex",
     inbox: { suggestionEffort: "high" },
     nativeHistory: "codex",

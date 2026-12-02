@@ -15,12 +15,13 @@ export const toolFailure = (
 export const toolSuccess = (
   value: Record<string, unknown>,
   maxBytes = 768 * 1024,
+  text = JSON.stringify(value),
 ): CallToolResult => {
   const result: CallToolResult = {
-    content: [{ type: "text", text: JSON.stringify(value) }],
+    content: [{ type: "text", text }],
     structuredContent: value,
   };
-  if (toolResultBytes(value) > Math.min(maxBytes, 768 * 1024))
+  if (toolResultBytes(value, text) > Math.min(maxBytes, 768 * 1024))
     return toolFailure(
       "result_too_large",
       "The complete result exceeds the tool budget. Narrow the query; no partial result was returned.",
@@ -29,10 +30,13 @@ export const toolSuccess = (
 };
 
 /** Admission and delivery charge the same complete MCP envelope. */
-export const toolResultBytes = (value: Record<string, unknown>): number =>
+export const toolResultBytes = (
+  value: Record<string, unknown>,
+  text = JSON.stringify(value),
+): number =>
   Buffer.byteLength(
     JSON.stringify({
-      content: [{ type: "text", text: JSON.stringify(value) }],
+      content: [{ type: "text", text }],
       structuredContent: value,
     }),
     "utf8",

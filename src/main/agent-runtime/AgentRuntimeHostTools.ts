@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import { makeWithCapture as makeAccount } from "../app-tools/AccountAppTools";
 import { makeWithCapture as makeTerminal } from "../app-tools/TerminalAppTools";
 import { makeWithCapture as makePlugin } from "../app-tools/PluginAppTools";
+import { makeAgent as makeUsageHistory } from "../app-tools/UsageHistoryAppTools";
 import { make as makeMods } from "../app-tools/ModAppTools";
 import { makeWithCapture as makeWorkspace } from "../app-tools/WorkspaceAppTools";
 import { makeWithCapture as makeSession } from "../app-tools/SessionAppTools";
@@ -38,6 +39,7 @@ export const make = Effect.gen(function* () {
   const terminal = yield* makeTerminal(captureHostedAppToolAuthority);
   const plugin = yield* makePlugin(captureHostedAppToolAuthority);
   const mods = yield* makeMods;
+  const usageHistory = yield* makeUsageHistory;
   const workspaceTools = yield* makeWorkspace(captureHostedAppToolAuthority);
   const workbench = yield* makeWorkbench(captureHostedAppToolAuthority);
   const observations = yield* makeObservation;
@@ -104,6 +106,7 @@ export const make = Effect.gen(function* () {
     terminal,
     plugin,
     mods,
+    usageHistory,
     sessionControls,
     account,
     workspace: workspaceTools,

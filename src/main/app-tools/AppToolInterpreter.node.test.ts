@@ -26,6 +26,7 @@ import { ProjectSessionCommands } from "../project-application/ProjectSessionCom
 import { SessionObservation } from "./SessionObservation";
 import * as FileSystem from "effect/FileSystem";
 import { CoreSessionAccess, CoreAuthority } from "../core-runtime/CoreAuthority";
+import { UsageHistory } from "../usage-history/UsageHistory";
 import { CoreModules } from "../core-runtime/CoreModules";
 import { AutomationApplication } from "../../host/automation-application/AutomationApplication";
 import { CodexTurnAuthority } from "../codex-application/CodexTurnAuthority";
@@ -136,6 +137,7 @@ describe("AppToolInterpreter", () => {
         Effect.provideService(NodexEntryNotifications, {} as never),
         Effect.provideService(ApplicationSettings, {} as never),
         Effect.provideService(CoreModules, {} as never),
+        Effect.provideService(UsageHistory, {} as never),
         Effect.provideService(AutomationApplication, {} as never),
         Effect.provideService(CodexTurnAuthority, {} as never),
         Effect.provideService(ProjectWorkspace, {

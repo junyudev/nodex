@@ -12,7 +12,7 @@ export interface AgentCapabilities {
   /** Whose conversation history a person can copy into Nodex. */
   readonly nativeHistory?: "codex" | ProfileNativeHistory;
   readonly cliBootstrap?: true;
-  readonly insightsLedger?: "codex" | "claude";
+  readonly usageLedger?: "codex" | "claude";
   readonly nativeSkillPrompts?: true;
   readonly skills?: "codex" | "claude";
   readonly nativeApplicationTools?: true;

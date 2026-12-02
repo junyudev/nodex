@@ -1757,6 +1757,11 @@ const NODEX_TOOL_ACTIVITY = {
   }),
 
   // Account, plugins, Inbox and automations
+  get_usage_history: fixed("account", {
+    id: "conversation.nodexToolActivity.readUsageHistory",
+    defaultMessage:
+      "{phase, select, active {Reading usage history} failed {Couldn't read usage history} other {Read usage history}}",
+  }),
   get_usage_limits: fixed("account", {
     id: "conversation.nodexToolActivity.checkUsageLimits",
     defaultMessage:

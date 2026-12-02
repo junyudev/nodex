@@ -14,6 +14,7 @@ import {
 } from "./decision-run-schemas";
 import { reportWorkSchema, startWorkSchema, handBackMessageSchema } from "./work-schema";
 import { uninstallPluginSchema } from "./plugin-schema";
+import { usageHistorySchema, usageHistoryTool } from "./usage-history-schema";
 import { modsSchema } from "./mod-schema";
 import { describeContentSchemaInput, sqlQuerySchema } from "./query-schemas";
 import { sessionForkSchema } from "./session-fork-schema";
@@ -57,6 +58,7 @@ export const appToolArgumentSchemas: Readonly<Record<string, z.ZodType>> = {
   start_work: startWorkSchema,
   uninstall_plugin: uninstallPluginSchema,
   mods: modsSchema,
+  [usageHistoryTool.name]: usageHistorySchema,
   query_content: sqlQuerySchema,
   describe_content_schema: describeContentSchemaInput,
   fork_session: sessionForkSchema,

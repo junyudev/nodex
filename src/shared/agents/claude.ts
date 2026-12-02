@@ -178,7 +178,7 @@ export const claudeAgent = {
   },
   capabilities: {
     automation: { modelSource: "native" },
-    insightsLedger: "claude",
+    usageLedger: "claude",
     cliBootstrap: true,
     utilityModels: "claude",
     inbox: { suggestionEffort: "medium" },
