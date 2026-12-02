@@ -1,3 +1,4 @@
+import { PluginAppGlyph } from "@/features/plugins/view/plugin-logo";
 import { presentSessionTitle } from "@/lib/session-title-presentation";
 import { FormattedMessage, useIntl, type IntlShape, type MessageDescriptor } from "@/lib/i18n";
 import { SkillCubeIcon } from "@/components/shared/icons/customize-action-icons";
@@ -315,10 +316,17 @@ function CommandRow({ item, selected }: { item: CommandPaletteCommand; selected:
     item.disabledReason ||
     (item.subtitle && (item.id.startsWith("skill:") || item.id.startsWith("instruction_file:"))),
   );
+  const glyphClassName = cn(
+    "size-4 shrink-0 text-token-description-foreground",
+    selected && "text-token-foreground",
+    displaySubtitle && "mt-0.5",
+  );
 
   return (
     <div className={cn("flex w-full gap-2", displaySubtitle ? "items-start" : "items-center")}>
-      {item.iconUrl ? (
+      {item.iconUrl && item.maskIcon ? (
+        <PluginAppGlyph url={item.iconUrl} className={glyphClassName} />
+      ) : item.iconUrl ? (
         <img
           src={item.iconUrl}
           alt=""
@@ -326,14 +334,7 @@ function CommandRow({ item, selected }: { item: CommandPaletteCommand; selected:
           className={cn("size-4 shrink-0 rounded-2xs object-contain", displaySubtitle && "mt-0.5")}
         />
       ) : (
-        <CommandGlyph
-          id={item.id}
-          className={cn(
-            "size-4 shrink-0 text-token-description-foreground",
-            selected && "text-token-foreground",
-            displaySubtitle && "mt-0.5",
-          )}
-        />
+        <CommandGlyph id={item.id} className={glyphClassName} />
       )}
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1.5">

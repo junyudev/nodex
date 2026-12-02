@@ -1,5 +1,4 @@
 import { useIntl } from "@/lib/i18n";
-import { SPACE_ACTION_REASON_MESSAGES } from "../../../shared/space-connection";
 import { isRemoteSpace } from "@/lib/renderer-space";
 import { lazy, type ComponentProps } from "react";
 import { ApplicationSurface } from "@/bootstrap/application-surface";
@@ -11,10 +10,6 @@ const PendingWorktreeRoute = lazy(async () => ({
 const AutomationsRoute = lazy(async () => ({
   default: (await import("@/features/automations/automations-route")).AutomationsRoute,
 }));
-const InsightsRoute = lazy(async () => ({
-  default: (await import("@/features/insights/insights-route")).InsightsRoute,
-}));
-
 const SettledChatsRoute = lazy(async () => ({
   default: (await import("@/features/settled-chats/settled-chats-route")).SettledChatsRoute,
 }));
@@ -33,9 +28,6 @@ interface WorkbenchRouteSurfacesInput {
     readonly path: string | null;
     readonly props: AutomationsProps;
   };
-  readonly insights: {
-    readonly path: string | null;
-  };
   readonly settled: {
     readonly path: string | null;
     readonly props: SettledChatsProps;
@@ -53,7 +45,6 @@ interface WorkbenchRouteSurfacesInput {
 export function useWorkbenchRouteSurfaces({
   settings,
   automations,
-  insights,
   settled,
   pendingWorktree,
 }: WorkbenchRouteSurfacesInput) {
@@ -89,16 +80,6 @@ export function useWorkbenchRouteSurfaces({
     </ApplicationSurface>
   ) : null;
 
-  const insightsRouteShell = insights.path ? (
-    <ApplicationSurface resetKey={insights.path}>
-      {isRemoteSpace() ? (
-        hostOnly(intl.formatMessage(SPACE_ACTION_REASON_MESSAGES.remoteAgent))
-      ) : (
-        <InsightsRoute />
-      )}
-    </ApplicationSurface>
-  ) : null;
-
   // Settled reads the Space's own chats, so a team window shows them too.
   const settledRouteShell = settled.path ? (
     <ApplicationSurface resetKey={settled.path}>
@@ -117,7 +98,6 @@ export function useWorkbenchRouteSurfaces({
 
   return {
     automationsRouteShell,
-    insightsRouteShell,
     settledRouteShell,
     pendingWorktreeRouteShell,
     settingsRouteShell,

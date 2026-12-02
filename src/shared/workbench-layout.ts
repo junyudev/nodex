@@ -287,12 +287,6 @@ export type WorkbenchStableLocation =
       readonly returnTo: WorkbenchSceneLocation;
     }
   | {
-      /** What agents did across this machine, and the cards made from it. */
-      readonly kind: "insights";
-      readonly path: string;
-      readonly returnTo: WorkbenchSceneLocation;
-    }
-  | {
       /** Every chat the reader settled, newest first, to browse and search. */
       readonly kind: "settled";
       readonly path: string;
@@ -314,21 +308,20 @@ export type WorkbenchLocation =
     };
 
 /**
- * Home remembers its own routes; Space, Automations, Customize and Insights restore their own
+ * Home remembers its own routes; Space, Automations, Customize and Mod views restore their own
  * state, and Settled is a page over Home that closes back to it.
  */
 export type WorkbenchHomeLocation = Exclude<
   WorkbenchStableLocation,
-  { readonly kind: "library" | "automations" | "customize" | "insights" | "settled" | "plugin_app" }
+  { readonly kind: "library" | "automations" | "customize" | "settled" | "plugin_app" }
 >;
 
-/** Rail destinations. Insights shares Home's sidebar; the others own a contextual sidebar. */
+/** Built-in rail destinations and sidebar types. Mod views share Home's sidebar. */
 export const WORKBENCH_PRIMARY_DESTINATIONS = [
   "home",
   "space",
   "automations",
   "customize",
-  "insights",
 ] as const;
 
 export type WorkbenchPrimaryDestination = (typeof WORKBENCH_PRIMARY_DESTINATIONS)[number];
@@ -340,7 +333,7 @@ export function isWorkbenchPrimaryDestination(
 }
 
 export interface WorkbenchLayoutSnapshot {
-  readonly version: 13;
+  readonly version: 14;
   readonly location: Exclude<WorkbenchLocation, { readonly kind: "pending-worktree" }>;
   readonly homeLocation: WorkbenchHomeLocation;
   /** Which places this window's Home shows. */
@@ -437,7 +430,7 @@ export function createDefaultWorkbenchLayoutSnapshotV7(): WorkbenchLayoutSnapsho
 
 export function createDefaultWorkbenchLayoutSnapshot(): WorkbenchLayoutSnapshot {
   return {
-    version: 13,
+    version: 14,
     location: { kind: "empty" },
     homeLocation: { kind: "empty" },
     homeScope: ALL_HOME_SCOPE,
@@ -454,7 +447,6 @@ export function getWorkbenchPrimaryDestination(
   if (location.kind === "settings") return getWorkbenchPrimaryDestination(location.returnTo);
   if (location.kind === "library") return "space";
   if (location.kind === "customize") return "customize";
-  if (location.kind === "insights") return "insights";
   return location.kind === "automations" ? "automations" : "home";
 }
 
@@ -468,7 +460,6 @@ export function getWorkbenchHomeLocation(
     location.kind === "automations" ||
     location.kind === "customize" ||
     location.kind === "plugin_app" ||
-    location.kind === "insights" ||
     location.kind === "settled" ||
     location.kind === "pending-worktree"
   ) {

@@ -696,6 +696,48 @@ describe("CommandPaletteSurface", () => {
       });
     },
   );
+  test("opens a Project's Mod rail view from Navigation", async () => {
+    const { CommandPalette } = await import("./command-palette");
+    const openView = vi.fn();
+    const label = "Field Notes · Review";
+    const binding = {
+      kind: "global",
+      pluginId: "notes@local",
+      entryId: "review",
+      projectId: "field",
+      presentation: {
+        pluginName: "Field Notes",
+        entryTitle: "Review",
+        glyphUrl: "/notes-glyph.svg",
+        logoUrl: "/notes-logo.svg",
+      },
+    } as const;
+    const view = render(
+      <CommandPalette
+        open
+        openTriggerTick={0}
+        initialMode="actions"
+        initialQuery="mod"
+        projects={[]}
+        activeProjectId="field"
+        recentPageSessions={[]}
+        commandContext={makeCommandContext()}
+        commandHandlers={{} as CommandPaletteShellCommandHandlers}
+        modRail={{ entries: [{ id: "mod-view:review", label, binding }], open: openView }}
+        onSnooze={() => undefined}
+        onOpenChange={() => undefined}
+        onOpenPage={() => undefined}
+        onOpenChat={() => undefined}
+      />,
+    );
+    const navigation = await view.findByRole("group", { name: "Navigation" });
+    const row = within(navigation).getByRole("option", { name: `Go to ${label}` });
+    const glyph = Array.from(row.querySelectorAll("span")).find((span) => span.style.maskImage);
+    expect(glyph?.style.maskImage).toContain(binding.presentation.glyphUrl);
+    await act(async () => fireEvent.click(row));
+    expect(openView).toHaveBeenCalledWith(binding, label);
+  });
+
   test("closes on Escape without replacing the live query", async () => {
     const close = vi.fn();
     const view = render(

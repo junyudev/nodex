@@ -731,7 +731,6 @@ describe("workbench window title", () => {
         [{ kind: "inbox" }, "Inbox"],
         [{ kind: "automations", path: "/", returnTo }, "Automations"],
         [{ kind: "customize", path: "/instructions", projectId: null }, "Customize"],
-        [{ kind: "insights", path: "/", returnTo }, "Insights"],
         [{ kind: "settings", path: "/general", returnTo }, "Settings"],
       ];
       for (const [location, title] of cases) expect(titleFor({ location })).toBe(title);

@@ -769,13 +769,6 @@ const WorkbenchStableLocationSchema = z.discriminatedUnion("kind", [
     .strict(),
   z
     .object({
-      kind: z.literal("insights"),
-      path: z.string().min(1),
-      returnTo: WorkbenchSceneLocationSchema,
-    })
-    .strict(),
-  z
-    .object({
       kind: z.literal("settled"),
       path: z.string().min(1),
       returnTo: WorkbenchSceneLocationSchema,
@@ -1192,11 +1185,28 @@ const migrateWorkbenchLayoutSnapshotToV13 = (value: unknown): unknown => {
   };
 };
 
+/** Insights became a Mod view in v14. A window saved on its old route opens on its Home. */
+const migrateWorkbenchLayoutSnapshotToV14 = (value: unknown): unknown => {
+  const record = asLocationRecord(migrateWorkbenchLayoutSnapshotToV13(value));
+  if (record?.version !== 13) return record ?? value;
+  const showHomeForInsights = (location: unknown) =>
+    asLocationRecord(location)?.kind === "insights" ? record.homeLocation : location;
+  const location = asLocationRecord(showHomeForInsights(record.location));
+  return {
+    ...record,
+    version: 14,
+    location:
+      location?.kind === "settings"
+        ? { ...location, returnTo: showHomeForInsights(location.returnTo) }
+        : location,
+  };
+};
+
 export const WorkbenchLayoutSnapshotSchema: z.ZodType<WorkbenchLayoutSnapshot> = z.preprocess(
-  migrateWorkbenchLayoutSnapshotToV13,
+  migrateWorkbenchLayoutSnapshotToV14,
   z
     .object({
-      version: z.literal(13),
+      version: z.literal(14),
       location: PersistedWorkbenchLocationSchemaCurrent,
       homeLocation: WorkbenchHomeLocationSchema,
       homeScope: z

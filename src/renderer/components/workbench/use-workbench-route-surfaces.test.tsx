@@ -34,7 +34,6 @@ vi.mock("./pending-worktree-route", () => {
 });
 
 const input: Parameters<typeof useWorkbenchRouteSurfaces>[0] = {
-  insights: { path: null },
   settled: {
     path: null,
     props: {
@@ -83,17 +82,12 @@ const input: Parameters<typeof useWorkbenchRouteSurfaces>[0] = {
 };
 
 function Routes(props: Parameters<typeof useWorkbenchRouteSurfaces>[0]) {
-  const {
-    settingsRouteShell,
-    automationsRouteShell,
-    insightsRouteShell,
-    pendingWorktreeRouteShell,
-  } = useWorkbenchRouteSurfaces(props);
+  const { settingsRouteShell, automationsRouteShell, pendingWorktreeRouteShell } =
+    useWorkbenchRouteSurfaces(props);
   return (
     <>
       {settingsRouteShell}
       {automationsRouteShell}
-      {insightsRouteShell}
       {pendingWorktreeRouteShell}
     </>
   );
@@ -157,20 +151,6 @@ test("a restored team Automations route shows the host boundary without mounting
     });
     expect(view.getByRole("status").textContent).toBe("Automations for this Space run on its host");
     expect(view.queryByLabelText("Automations route")).toBeNull();
-  } finally {
-    remote.mockRestore();
-  }
-});
-
-test("a restored team Insights route shows the host boundary", async () => {
-  const remote = vi.spyOn(rendererSpace, "isRemoteSpace").mockReturnValue(true);
-  try {
-    let view!: ReturnType<typeof render>;
-    await act(async () => {
-      view = render(<Routes {...input} insights={{ path: "/insights" }} />);
-      await Promise.resolve();
-    });
-    expect(view.getByRole("status").textContent).toBe("Agents for this Space run on its host");
   } finally {
     remote.mockRestore();
   }

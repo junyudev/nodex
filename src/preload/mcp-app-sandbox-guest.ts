@@ -1,4 +1,5 @@
 import { isVisualizationSandbox } from "../shared/mcp-app/visualization-sandbox";
+import { startLocalMcpAppShell } from "./mcp-app-local-shell";
 import { startVisualizationGuest } from "./visualization-guest";
 import { ipcRenderer } from "./ipc-renderer";
 import {
@@ -10,8 +11,12 @@ import {
 } from "../shared/mcp-app/mcp-app-sandbox-contract";
 
 const source = parseMcpAppSandboxSourceUrl(window.location.href);
-const local = source && isVisualizationSandbox(source.subdomain);
-if (local && source.initId && window.top === window) {
+const isVisualization = source !== null && isVisualizationSandbox(source.subdomain);
+if (source?.local && source.initId && source.origin === window.location.origin) {
+  // A Mod's view is drawn here, without the remote widget shell.
+  startLocalMcpAppShell({ ...source, local: source.local, initId: source.initId });
+}
+if (isVisualization && source.initId && window.top === window) {
   const { initId, origin } = source;
   window.addEventListener(
     "DOMContentLoaded",
@@ -31,7 +36,7 @@ if (local && source.initId && window.top === window) {
     { once: true },
   );
 }
-let initializationConsumed = Boolean(local);
+let initializationConsumed = isVisualization || Boolean(source?.local);
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;

@@ -1,13 +1,14 @@
 import { useIntl } from "@/lib/i18n";
-import { selectPluginAppEntries } from "../../../shared/agent-plugins/app-entrypoints";
-import type { PluginAppBinding } from "../../../shared/agent-plugins/app-binding";
-import { usePluginAppEntries } from "@/lib/plugin-app-adapter";
-import { PluginAppLogo } from "@/features/plugins/view/plugin-logo";
-import { Fragment, type ReactNode } from "react";
+import {
+  pluginAppBindingKey,
+  type PluginAppBinding,
+} from "../../../shared/agent-plugins/app-binding";
+import type { WorkbenchModRailNavigation } from "@/lib/workbench-mod-rail";
+import { PluginAppGlyph, PluginAppLogo } from "@/features/plugins/view/plugin-logo";
+import type { ReactNode } from "react";
 import { PluginsIcon } from "@/components/shared/icons";
 import {
   WorkbenchHomeIcon,
-  WorkbenchInsightsIcon,
   WorkbenchAutomationsIcon,
   WorkbenchSpaceIcon,
 } from "@/components/shared/icons/workbench-navigation-icons";
@@ -49,13 +50,11 @@ export interface WorkbenchAppRailProps {
   destination: WorkbenchPrimaryDestination;
   /** The destination whose sidebar is peeking beside the rail; its button keeps the hover look. */
   peekedDestination?: WorkbenchPrimaryDestination | null;
-  pluginProjectId?: string | null;
+  modRail?: WorkbenchModRailNavigation;
   activePlugin?: Extract<PluginAppBinding, { kind: "global" }>;
-  onOpenPluginApp?: (binding: Extract<PluginAppBinding, { kind: "global" }>, title: string) => void;
   onHome: () => void;
   onSpace: () => void;
   onAutomations: () => void;
-  onInsights: () => void;
   onCustomize: () => void;
   /** The pointer or focus reached Customize, which may now load ahead of the click. */
   onCustomizeIntent?: () => void;
@@ -66,8 +65,6 @@ export interface WorkbenchAppRailProps {
 interface WorkbenchRailEntry {
   readonly id: WorkbenchPrimaryDestination;
   readonly label: string;
-  /** Places are where work happens; tools, below the hairline, read across it. */
-  readonly group: "places" | "tools";
   readonly icon: (active: boolean) => ReactNode;
   readonly onSelect: () => void;
   readonly onIntent?: () => void;
@@ -76,13 +73,11 @@ interface WorkbenchRailEntry {
 export function WorkbenchAppRail({
   destination,
   peekedDestination = null,
-  pluginProjectId,
+  modRail,
   activePlugin,
-  onOpenPluginApp,
   onHome,
   onSpace,
   onAutomations,
-  onInsights,
   onCustomize,
   onCustomizeIntent,
   footer,
@@ -93,7 +88,6 @@ export function WorkbenchAppRail({
     {
       id: "home",
       label: intl.formatMessage({ id: "workbench.workbenchAppRail.home", defaultMessage: "Home" }),
-      group: "places",
       icon: (active) => <WorkbenchHomeIcon filled={active} />,
       onSelect: onHome,
     },
@@ -103,7 +97,6 @@ export function WorkbenchAppRail({
         id: "workbench.workbenchAppRail.space",
         defaultMessage: "Space",
       }),
-      group: "places",
       icon: (active) => <WorkbenchSpaceIcon filled={active} />,
       onSelect: onSpace,
     },
@@ -113,19 +106,8 @@ export function WorkbenchAppRail({
         id: "workbench.workbenchAppRail.automations",
         defaultMessage: "Automations",
       }),
-      group: "places",
       icon: (active) => <WorkbenchAutomationsIcon filled={active} />,
       onSelect: onAutomations,
-    },
-    {
-      id: "insights",
-      label: intl.formatMessage({
-        id: "workbench.workbenchAppRail.insights",
-        defaultMessage: "Insights",
-      }),
-      group: "tools",
-      icon: (active) => <WorkbenchInsightsIcon filled={active} />,
-      onSelect: onInsights,
     },
     {
       id: "customize",
@@ -133,23 +115,16 @@ export function WorkbenchAppRail({
         id: "workbench.workbenchAppRail.customize",
         defaultMessage: "Customize",
       }),
-      group: "places",
       icon: (active) => <PluginsIcon filled={active} className="size-5" />,
       onSelect: onCustomize,
       onIntent: onCustomizeIntent,
     },
   ];
 
-  // A team window offers what its Space shares; Automations run on its host, and Plugins and
-  // Insights are this desktop's own Agents.
-  const visible = destinations.filter(
-    (entry) =>
-      !contentOnly ||
-      (entry.id !== "automations" && entry.id !== "customize" && entry.id !== "insights"),
-  );
-  const groups = (["places", "tools"] as const)
-    .map((group) => visible.filter((entry) => entry.group === group))
-    .filter((entries) => entries.length > 0);
+  // Team windows offer their shared content; Automations and Mods have local hosts.
+  const visible = contentOnly
+    ? destinations.filter(({ id }) => id === "home" || id === "space")
+    : destinations;
 
   return (
     <nav
@@ -161,72 +136,54 @@ export function WorkbenchAppRail({
       {...{ [WORKBENCH_SIDEBAR_PEEK_ZONE_ATTRIBUTE]: destination }}
       className="flex h-full min-h-0 w-13 shrink-0 flex-col items-center gap-2 bg-transparent px-2 pt-[calc((var(--sidebar-navigation-header-height)-var(--spacing)*9)/2)] pb-1 select-none"
     >
-      {groups.map((entries, index) => (
-        <Fragment key={entries[0]?.group}>
-          {index > 0 ? <WorkbenchRailDivider /> : null}
-          <div className="flex flex-col items-center gap-2">
-            {entries.map(({ id, label, icon, onSelect, onIntent }) => {
-              const active = !activePlugin && destination === id;
-              return (
-                <NodexTooltip key={id} tooltipContent={label} side="right">
-                  <NodexButton
-                    aria-label={label}
-                    aria-current={active ? "page" : undefined}
-                    {...{ [WORKBENCH_SIDEBAR_PEEK_DESTINATION_ATTRIBUTE]: id }}
-                    variant="ghostSecondary"
-                    size="icon"
-                    className={cn(
-                      WORKBENCH_RAIL_BUTTON_CLASS,
-                      (active || peekedDestination === id) && WORKBENCH_RAIL_BUTTON_HELD_CLASS,
-                    )}
-                    onClick={onSelect}
-                    onPointerEnter={onIntent}
-                    onFocus={onIntent}
-                  >
-                    {icon(active)}
-                  </NodexButton>
-                </NodexTooltip>
-              );
-            })}
-          </div>
-        </Fragment>
-      ))}
-      {!contentOnly && pluginProjectId !== undefined && onOpenPluginApp && (
-        <PluginAppRailEntries
-          projectId={pluginProjectId}
-          activePlugin={activePlugin}
-          onOpen={onOpenPluginApp}
-        />
+      <div className="flex flex-col items-center gap-2">
+        {visible.map(({ id, label, icon, onSelect, onIntent }) => {
+          const active = !activePlugin && destination === id;
+          return (
+            <NodexTooltip key={id} tooltipContent={label} side="right">
+              <NodexButton
+                aria-label={label}
+                aria-current={active ? "page" : undefined}
+                {...{ [WORKBENCH_SIDEBAR_PEEK_DESTINATION_ATTRIBUTE]: id }}
+                variant="ghostSecondary"
+                size="icon"
+                className={cn(
+                  WORKBENCH_RAIL_BUTTON_CLASS,
+                  (active || peekedDestination === id) && WORKBENCH_RAIL_BUTTON_HELD_CLASS,
+                )}
+                onClick={onSelect}
+                onPointerEnter={onIntent}
+                onFocus={onIntent}
+              >
+                {icon(active)}
+              </NodexButton>
+            </NodexTooltip>
+          );
+        })}
+      </div>
+      {!contentOnly && modRail && (
+        <ModRailEntries navigation={modRail} activePlugin={activePlugin} />
       )}
       {footer}
     </nav>
   );
 }
 
-function PluginAppRailEntries({
-  projectId,
+function ModRailEntries({
+  navigation,
   activePlugin,
-  onOpen,
 }: {
-  readonly projectId: string | null;
+  readonly navigation: WorkbenchModRailNavigation;
   readonly activePlugin: WorkbenchAppRailProps["activePlugin"];
-  readonly onOpen: NonNullable<WorkbenchAppRailProps["onOpenPluginApp"]>;
 }) {
-  const pluginEntries = selectPluginAppEntries(usePluginAppEntries(projectId), { kind: "global" });
-  if (pluginEntries.length === 0) return null;
-  // Plugin apps form their own group below the built-in destinations.
-  const buttons = pluginEntries.map(({ pluginId, entry, ...presentation }) => {
-    const label = pluginEntries.some(
-      (item) => item.pluginId === pluginId && item.entry.id !== entry.id,
-    )
-      ? `${presentation.pluginName} · ${entry.title}`
-      : presentation.pluginName;
-    const active =
-      activePlugin?.pluginId === pluginId &&
-      activePlugin.entryId === entry.id &&
-      activePlugin.projectId === projectId;
+  if (navigation.entries.length === 0) return null;
+  const activeKey = activePlugin && pluginAppBindingKey(activePlugin);
+  const buttons = navigation.entries.map(({ id, label, binding }) => {
+    const { presentation } = binding;
+    const glyphUrl = presentation?.glyphUrl;
+    const active = activeKey === pluginAppBindingKey(binding);
     return (
-      <NodexTooltip key={JSON.stringify([pluginId, entry.id])} tooltipContent={label} side="right">
+      <NodexTooltip key={id} tooltipContent={label} side="right">
         <NodexButton
           aria-label={label}
           aria-current={active ? "page" : undefined}
@@ -237,18 +194,20 @@ function PluginAppRailEntries({
             "group",
             active && WORKBENCH_RAIL_BUTTON_HELD_CLASS,
           )}
-          onClick={() =>
-            onOpen({ kind: "global", pluginId, entryId: entry.id, projectId, presentation }, label)
-          }
+          onClick={() => navigation.open(binding, label)}
         >
-          <span
-            className={cn(
-              "icon-sm",
-              !active && "grayscale opacity-75 group-hover:grayscale-0 group-hover:opacity-100",
-            )}
-          >
-            <PluginAppLogo presentation={presentation} composer className="icon-sm" />
-          </span>
+          {glyphUrl ? (
+            <PluginAppGlyph url={glyphUrl} className="size-5" />
+          ) : (
+            <span
+              className={cn(
+                "icon-sm",
+                !active && "grayscale opacity-75 group-hover:grayscale-0 group-hover:opacity-100",
+              )}
+            >
+              <PluginAppLogo presentation={presentation} composer className="icon-sm" />
+            </span>
+          )}
         </NodexButton>
       </NodexTooltip>
     );
