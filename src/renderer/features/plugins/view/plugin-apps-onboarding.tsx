@@ -45,7 +45,7 @@ function OnboardingContent({
 }) {
   const intl = useIntl();
   const { row, apps } = session;
-  const name = pluginDisplayName(row);
+  const name = pluginDisplayName(row, intl.locale);
   const actions = usePluginRowActions(context, navigation);
   const openDetail = useOpenPluginDetail(navigation);
   // Connections are rechecked when the window regains focus after a connection page.

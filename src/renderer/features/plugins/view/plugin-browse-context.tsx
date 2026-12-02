@@ -1,6 +1,5 @@
 import { createContext, useContext } from "react";
 import type { CustomizeNavigation } from "../customize-navigation";
-import { pluginDisplayName } from "../model/plugin-labels";
 import { rememberPluginTitle } from "../model/plugin-title-hints";
 import { selectorToRouteTarget, type PluginRow } from "../plugin-management";
 import { buildPluginDetailPath, type PluginDirectoryBrowse } from "../plugins-routes";
@@ -13,7 +12,7 @@ export function useOpenPluginDetail(navigation: CustomizeNavigation): (row: Plug
   const browse = useContext(PluginBrowseContext);
   return (row) => {
     const target = selectorToRouteTarget(row);
-    rememberPluginTitle(target.pluginId, pluginDisplayName(row));
+    rememberPluginTitle(target.pluginId, row);
     navigation.onNavigate(buildPluginDetailPath(target, browse));
   };
 }

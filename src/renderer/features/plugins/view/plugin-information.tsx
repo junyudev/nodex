@@ -243,7 +243,7 @@ export function PluginLegalNotice({ view }: { readonly view: PluginDetailView })
   const variant = pluginLegalNoticeVariant(view.apps.length);
   if (variant === "none") return null;
   const meta = view.summary.interface;
-  const name = pluginDisplayName(view);
+  const name = pluginDisplayName(view.row, intl.locale);
   const shared = intl.formatMessage(
     {
       id: "plugins.pluginInformation.memoryPrivacy",

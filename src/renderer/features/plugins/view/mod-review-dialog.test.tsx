@@ -1,3 +1,4 @@
+import { activateAppLocale, resetAppLocaleForTests } from "@/lib/i18n";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -107,6 +108,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  resetAppLocaleForTests();
   vi.clearAllMocks();
 });
 
@@ -209,6 +211,13 @@ it("checks out a GitHub repository for review, with what it adds to Nodex", asyn
           ],
           commands: [],
           themes: [],
+          localizations: {
+            "zh-CN": {
+              displayName: "笔记",
+              description: "在项目中记录笔记。",
+              views: { board: "笔记看板" },
+            },
+          },
         },
       },
     }),
@@ -231,5 +240,11 @@ it("checks out a GitHub repository for review, with what it adds to Nodex", asyn
   });
   expect(await screen.findByText("Notes board")).toBeTruthy();
   expect(screen.getByText("Rail · Beside Pages")).toBeTruthy();
+
+  await act(() => activateAppLocale("zh-CN"));
+  expect(screen.getByText("笔记")).toBeTruthy();
+  expect(screen.getByText("在项目中记录笔记。")).toBeTruthy();
+  expect(screen.getByText("笔记看板")).toBeTruthy();
+  expect(management.prepareGit).toHaveBeenCalledTimes(1);
   expect(management.pickFolder).not.toHaveBeenCalled();
 });

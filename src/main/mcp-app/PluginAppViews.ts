@@ -5,6 +5,7 @@ import * as Deferred from "effect/Deferred";
 import * as Semaphore from "effect/Semaphore";
 import * as FiberMap from "effect/FiberMap";
 import * as Stream from "effect/Stream";
+import { z } from "zod";
 import { NODEX_PLUGIN_NAMESPACE } from "../../shared/agent-plugins/types";
 import type { PluginMcpBrokerService } from "../../host/agent-plugins/broker/contract";
 import {
@@ -15,6 +16,8 @@ import {
   pluginAppFileName,
   pluginAppLaunchInput,
   pluginAppMatchesFile,
+  sortPluginAppEntries,
+  type PluginAppEntrypoint,
   type ModPageContext,
   type PluginAppCatalogEntry,
 } from "../../shared/agent-plugins/app-entrypoints";
@@ -40,11 +43,18 @@ import type {
 } from "../../shared/agent-plugins/mcp-lease";
 import {
   isMcpAppHtmlTooLarge,
+  MCP_APP_HTML_MAX_BYTES,
   resolveMcpRenderableResource,
 } from "../../shared/mcp-app/mcp-app-resource-contract";
 import { localFileWatchHost } from "../file-watch-host";
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 import type { WorkspaceFileQueries } from "../host-runtime/WorkspaceFileQueries";
+import { isModHostOnlyTool, type ModManifest } from "../../shared/mods/manifest";
+import { isModNodexTool, MOD_VIEW_METHODS } from "../../shared/mods/nodex-tools";
+import { modNameFromId } from "../../shared/mods/registry";
+import { packageFilesNode } from "../../host/agent-plugins/PackageFilesNode";
+import { ModNodexTools } from "../mods/ModNodexTools";
+import { makeModViewNativeMethods } from "./mod-view-native-methods";
 import { pluginFileReadResult, resolvePluginFileResourceRequest } from "./plugin-app-file-resource";
 
 type ViewOwner = {
@@ -56,8 +66,10 @@ type ViewOwner = {
 type View = {
   readonly owner: ViewOwner;
   readonly binding: PluginAppBinding;
-  readonly scope: PluginMcpLeaseScope;
-  readonly lease: PluginMcpLease;
+  /** A registry Mod can have no manifest. Native plugin views have no Mod authority. */
+  readonly mod: ModManifest | null | undefined;
+  readonly server?: { readonly scope: PluginMcpLeaseScope; readonly lease: PluginMcpLease };
+  readonly retired: Deferred.Deferred<never, AgentPluginFailure>;
   readonly fileUri: string | undefined;
   readonly authorize: Effect.Effect<boolean>;
   readonly subscriptions: Semaphore.Semaphore;
@@ -81,6 +93,16 @@ const commandDeadline = {
 };
 const MOD_COMMAND_DEADLINE_MS = 30_000;
 
+const accessRequestInput = z.strictObject({
+  access: z.literal("agent-history"),
+  granted: z.boolean(),
+});
+
+const callToolInput = z.object({
+  name: z.string().min(1).max(128),
+  arguments: z.record(z.string(), z.unknown()).optional(),
+});
+
 const ownerMatches = (a: ViewOwner, b: ViewOwner) =>
   a.windowId === b.windowId && a.generation === b.generation && a.spaceId === b.spaceId;
 
@@ -88,7 +110,9 @@ export const makePluginAppViews = Effect.fnUntraced(function* ({
   broker,
   catalog,
   changes,
+  documentsPath,
   home,
+  windowFor,
   files,
   ownerIsCurrent,
   projectIsActive,
@@ -99,7 +123,9 @@ export const makePluginAppViews = Effect.fnUntraced(function* ({
   readonly broker: PluginMcpBrokerService;
   readonly catalog: (projectId: string | null) => Effect.Effect<readonly CatalogPlugin[], unknown>;
   readonly changes: Stream.Stream<unknown>;
+  readonly documentsPath: string;
   readonly home: string;
+  readonly windowFor: Parameters<typeof makeModViewNativeMethods>[0]["windowFor"];
   readonly files: Pick<WorkspaceFileQueries["Service"], "binary">;
   readonly ownerIsCurrent: (owner: ViewOwner) => boolean;
   readonly projectIsActive: (project: PluginMcpProject) => Effect.Effect<boolean, unknown>;
@@ -111,6 +137,8 @@ export const makePluginAppViews = Effect.fnUntraced(function* ({
   ) => Effect.Effect<{ readonly projectId: string | null } | null, unknown>;
   readonly readPage: (pageId: string) => Effect.Effect<ModPageContext, unknown>;
 }) {
+  const nodexTools = yield* ModNodexTools;
+  const nativeMethods = yield* makeModViewNativeMethods({ documentsPath, windowFor });
   const views = new Map<string, View>();
   const leases = yield* FiberMap.make<string>();
   const superviseLease = yield* FiberMap.runtime(leases)();
@@ -130,20 +158,27 @@ export const makePluginAppViews = Effect.fnUntraced(function* ({
           servers: pkg.mcpServers.filter(runnableServer),
         }
       : null;
-  const serversFor = (entries: readonly CatalogPlugin[], projectId: string | null) =>
-    entries.flatMap((plugin) => {
-      const source = sourceFor(plugin);
-      if (!source || !includesProject(plugin.scope, projectId)) return [];
-      return source.servers.map(({ key: serverKey }) => ({
-        plugin,
-        pluginId: plugin.id,
-        source,
-        serverKey,
-        presentation: plugin.presentation ?? { pluginName: pluginName(plugin) },
-      }));
-    });
+  const labelMetadata = (plugin: CatalogPlugin) => {
+    const localizations = plugin.package?.mod?.localizations;
+    return { pluginName: pluginName(plugin), ...(localizations && { localizations }) };
+  };
+  const appPresentation = (plugin: CatalogPlugin, entryTitle: string, modViewId?: string) => ({
+    ...plugin.presentation,
+    ...labelMetadata(plugin),
+    entryTitle,
+    ...(modViewId && { modViewId }),
+  });
+  const entriesFor = (plugin: CatalogPlugin, entries: readonly PluginAppEntrypoint[]) =>
+    entries.map((entry): PluginAppCatalogEntry => ({
+      pluginId: plugin.id,
+      ...appPresentation(plugin, entry.title, entry.modViewId),
+      entry,
+    }));
+  const installedMod = (plugin: CatalogPlugin) =>
+    modNameFromId(plugin.id) ? (plugin.package?.mod ?? null) : undefined;
   const deriveEntries = Effect.fnUntraced(function* (
-    { plugin, serverKey }: ReturnType<typeof serversFor>[number],
+    plugin: CatalogPlugin,
+    serverKey: string,
     tools: readonly Tool[],
   ) {
     const diagnostics: string[] = [];
@@ -157,15 +192,24 @@ export const makePluginAppViews = Effect.fnUntraced(function* ({
       yield* Effect.logWarning(message).pipe(Effect.annotateLogs({ pluginId: plugin.id }));
     return [...derivePluginAppEntrypoints(serverKey, tools), ...declared];
   });
+  const staticEntries = (plugin: CatalogPlugin) =>
+    deriveModAppEntrypoints(null, [], installedMod(plugin)?.views ?? [], () => {});
 
   const list = Effect.fnUntraced(function* (project: PluginMcpProject) {
-    const servers = serversFor(yield* getCatalog(project.projectId), project.projectId);
+    const plugins = (yield* getCatalog(project.projectId)).filter(
+      (plugin) => plugin.root && includesProject(plugin.scope, project.projectId),
+    );
+    const declared = plugins.flatMap((plugin) => entriesFor(plugin, staticEntries(plugin)));
+    const servers = plugins.flatMap((plugin) => {
+      const source = sourceFor(plugin);
+      if (!source) return [];
+      return source.servers.map(({ key: serverKey }) => ({ plugin, source, serverKey }));
+    });
     const results = yield* Effect.forEach(
       servers,
-      (server) => {
-        const { pluginId, source, serverKey } = server;
+      ({ plugin, source, serverKey }) => {
         const scope: PluginMcpLeaseScope = {
-          pluginId,
+          pluginId: plugin.id,
           generation: source.generation,
           serverKey,
           project,
@@ -176,29 +220,23 @@ export const makePluginAppViews = Effect.fnUntraced(function* ({
           (lease) => broker.listTools(scope, lease),
           (lease) => broker.revokeLease(lease.id),
         ).pipe(
-          Effect.flatMap((tools) => deriveEntries(server, tools)),
-          Effect.map((entries): PluginAppCatalogEntry[] =>
-            entries.map((entry) => ({
-              pluginId: server.pluginId,
-              ...server.presentation,
-              entryTitle: entry.title,
-              entry,
-            })),
-          ),
+          Effect.flatMap((tools) => deriveEntries(plugin, serverKey, tools)),
+          Effect.map((entries) => entriesFor(plugin, entries)),
           Effect.catch(() => Effect.succeed([])),
         );
       },
       { concurrency: 4 },
     );
-    return results.flat();
+    return sortPluginAppEntries([...declared, ...results.flat()]);
   });
 
   const retire = Effect.fnUntraced(function* (id: string) {
     const view = views.get(id);
     if (!view) return;
     views.delete(id);
+    yield* Deferred.fail(view.retired, unavailable);
     yield* FiberMap.remove(watches, id);
-    yield* broker.revokeLease(view.lease.id);
+    if (view.server) yield* broker.revokeLease(view.server.lease.id);
     if (ownerIsCurrent(view.owner)) view.owner.emit({ viewId: id, kind: "revoked" });
   });
 
@@ -216,24 +254,20 @@ export const makePluginAppViews = Effect.fnUntraced(function* ({
 
   const open = Effect.fnUntraced(function* (owner: ViewOwner, binding: PluginAppBinding) {
     const project = { spaceId: owner.spaceId, projectId: binding.projectId };
-    const servers = serversFor(yield* getCatalog(binding.projectId), binding.projectId).filter(
-      (server) => server.pluginId === binding.pluginId,
+    const plugin = (yield* getCatalog(binding.projectId)).find(
+      (entry) => entry.id === binding.pluginId && includesProject(entry.scope, binding.projectId),
     );
-    // The durable id contains the server key, but only an exact live declaration can grant access.
-    const server = servers.find(({ serverKey }) =>
-      binding.entryId.startsWith(JSON.stringify([serverKey]).slice(0, -1) + ","),
-    );
-    if (!server || !ownerIsCurrent(owner)) return yield* Effect.fail(unavailable);
+    const source = plugin && sourceFor(plugin);
+    if (!plugin || !source || !ownerIsCurrent(owner)) return yield* Effect.fail(unavailable);
     if (
       binding.kind === "file" &&
       binding.file.hostId === "local" &&
       !isAbsolute(binding.file.path)
     )
       return yield* Effect.fail(fileUnavailable);
+    const mod = installedMod(plugin);
     const viewId = randomUUID();
     const fileInput = pluginAppLaunchInput(binding, randomUUID());
-    let approvedTool: string | undefined;
-    const { pluginId, source, serverKey } = server;
     const authorize = Effect.gen(function* () {
       if (!ownerIsCurrent(owner) || !(yield* projectIsActive(project))) return false;
       if (
@@ -248,15 +282,84 @@ export const makePluginAppViews = Effect.fnUntraced(function* ({
         return false;
       const entries = yield* getCatalog(binding.projectId);
       return entries.some(
-        (plugin) =>
-          plugin.id === pluginId &&
-          plugin.root === source.packageRoot &&
-          plugin.package?.digest === source.generation &&
-          includesProject(plugin.scope, binding.projectId),
+        (entry) =>
+          entry.id === plugin.id &&
+          entry.root === source.packageRoot &&
+          entry.package?.digest === source.generation &&
+          includesProject(entry.scope, binding.projectId),
       );
     }).pipe(Effect.orElseSucceed(() => false));
+    const matchesPlacement = (entry: PluginAppEntrypoint) =>
+      entry.id === binding.entryId &&
+      entry.kind === binding.kind &&
+      (binding.kind !== "file" ||
+        pluginAppMatchesFile(entry, pluginAppFileName(binding.file.path)));
+    const readToolInput =
+      binding.kind === "page"
+        ? readPage(binding.pageId).pipe(
+            Effect.map((page) => ({ page })),
+            Effect.mapError(() => unavailable),
+          )
+        : Effect.succeed(fileInput);
+    const activate = Effect.fnUntraced(function* (
+      resource: PluginAppLaunch["resource"],
+      toolInput: PluginAppLaunch["toolInput"],
+      toolResult: CallToolResult,
+      server?: View["server"],
+    ) {
+      const view: View = {
+        owner,
+        binding,
+        mod,
+        server,
+        fileUri: fileInput.file?.resourceUri,
+        authorize,
+        retired: yield* Deferred.make<never, AgentPluginFailure>(),
+        subscriptions: yield* Semaphore.make(1),
+      };
+      if (toolResult.isError || !(yield* authorize) || !ownerIsCurrent(owner))
+        return yield* Effect.fail(unavailable);
+      views.set(viewId, view);
+      if (server)
+        superviseLease(
+          viewId,
+          broker
+            .awaitRevoked(server.scope, server.lease)
+            .pipe(Effect.ignore, Effect.andThen(retire(viewId))),
+        );
+      return { viewId, resource, toolInput, toolResult } satisfies PluginAppLaunch;
+    });
+    if (!(yield* authorize)) return yield* Effect.fail(unavailable);
+    const staticEntry = staticEntries(plugin).find(matchesPlacement);
+    if (staticEntry?.serverKey === null) {
+      const files = yield* packageFilesNode
+        .open(source.packageRoot)
+        .pipe(Effect.mapError(() => unavailable));
+      const path = files.inspect(staticEntry.resourcePath);
+      if (path.kind !== "file" || path.size > MCP_APP_HTML_MAX_BYTES)
+        return yield* Effect.fail(unavailable);
+      // A developing Mod can change on disk before the catalog observes the new generation.
+      const digest = yield* files.digest.pipe(Effect.mapError(() => unavailable));
+      if (digest !== source.generation) return yield* Effect.fail(unavailable);
+      const bytes = yield* files.read(path.path).pipe(Effect.mapError(() => unavailable));
+      const uri = staticEntry.resourceUri;
+      const resource = resolveMcpRenderableResource(uri, {
+        contents: [
+          { uri, mimeType: "text/html;profile=mcp-app", text: new TextDecoder().decode(bytes) },
+        ],
+      });
+      if (!resource || isMcpAppHtmlTooLarge(resource)) return yield* Effect.fail(unavailable);
+      const toolInput = yield* readToolInput;
+      return yield* activate(resource, toolInput, { content: [], structuredContent: toolInput });
+    }
+    // The durable id contains the server key, but only an exact live declaration can grant access.
+    const server = source.servers.find(({ key }) =>
+      binding.entryId.startsWith(JSON.stringify([key]).slice(0, -1) + ","),
+    );
+    if (!server) return yield* Effect.fail(unavailable);
+    const serverKey = server.key;
     const scope: PluginMcpLeaseScope = {
-      pluginId,
+      pluginId: plugin.id,
       generation: source.generation,
       serverKey,
       project,
@@ -266,56 +369,35 @@ export const makePluginAppViews = Effect.fnUntraced(function* ({
         ...(binding.kind === "thread" && { sessionId: binding.sessionId }),
       },
     };
+    let launchTool: string | undefined;
     const lease = yield* broker
       .openLease(scope, source, {
         authorize,
-        approval: ({ tool }) => Effect.succeed(tool.name === approvedTool ? "allow" : "deny"),
+        approval: ({ tool }) =>
+          Effect.succeed(
+            tool.name === launchTool ||
+              (mod !== undefined && !isModHostOnlyTool(mod, serverKey, tool.name))
+              ? "allow"
+              : "deny",
+          ),
       })
       .pipe(Effect.mapError(() => unavailable));
-    const view: View = {
-      owner,
-      binding,
-      scope,
-      lease,
-      fileUri: fileInput.file?.resourceUri,
-      authorize,
-      subscriptions: yield* Semaphore.make(1),
-    };
     return yield* Effect.gen(function* () {
       const tools = yield* broker.listTools(scope, lease);
-      const entry = (yield* deriveEntries(server, tools)).find(
-        (candidate) => candidate.id === binding.entryId && candidate.kind === binding.kind,
-      );
-      if (
-        !entry ||
-        (binding.kind === "file" &&
-          !pluginAppMatchesFile(entry, pluginAppFileName(binding.file.path)))
-      )
-        return yield* Effect.fail(unavailable);
+      const entry = (yield* deriveEntries(plugin, serverKey, tools)).find(matchesPlacement);
+      if (!entry || entry.serverKey === null) return yield* Effect.fail(unavailable);
       const response = yield* broker.readResource(scope, lease, entry.resourceUri);
       const resource = resolveMcpRenderableResource(
         entry.resourceUri,
-        {
-          contents: response.contents.filter(({ uri }) => uri === entry.resourceUri),
-        },
+        { contents: response.contents.filter(({ uri }) => uri === entry.resourceUri) },
         tools.find(({ name }) => name === entry.toolName)?._meta,
       );
       if (!resource || isMcpAppHtmlTooLarge(resource)) return yield* Effect.fail(unavailable);
-      const toolInput =
-        binding.kind === "page" ? { page: yield* readPage(binding.pageId) } : fileInput;
-      approvedTool = entry.toolName;
+      const toolInput = yield* readToolInput;
+      launchTool = entry.toolName;
       const toolResult = yield* broker.callTool(scope, lease, entry.toolName, toolInput);
-      if (toolResult.isError || !(yield* authorize)) return yield* Effect.fail(unavailable);
-      views.set(viewId, view);
-      superviseLease(
-        viewId,
-        broker.awaitRevoked(scope, lease).pipe(Effect.ignore, Effect.andThen(retire(viewId))),
-      );
-      if (!ownerIsCurrent(owner)) {
-        yield* retire(viewId);
-        return yield* Effect.fail(unavailable);
-      }
-      return { viewId, resource, toolInput, toolResult } satisfies PluginAppLaunch;
+      launchTool = undefined;
+      return yield* activate(resource, toolInput, toolResult, { scope, lease });
     }).pipe(
       Effect.mapError(() => unavailable),
       Effect.onExit((exit) =>
@@ -335,8 +417,9 @@ export const makePluginAppViews = Effect.fnUntraced(function* ({
             id,
             title,
             pluginId: plugin.id,
-            pluginName: pluginName(plugin),
+            ...labelMetadata(plugin),
             logoUrl: plugin.presentation?.logoUrl ?? null,
+            glyphUrl: plugin.presentation?.glyphUrl ?? null,
           }));
         }),
       ),
@@ -347,7 +430,7 @@ export const makePluginAppViews = Effect.fnUntraced(function* ({
         (plugin.package?.mod?.themes ?? []).map((theme) => ({
           ...theme,
           pluginId: plugin.id,
-          pluginName: pluginName(plugin),
+          ...labelMetadata(plugin),
         })),
       ),
     ),
@@ -448,17 +531,13 @@ export const makePluginAppViews = Effect.fnUntraced(function* ({
       const view = mod.views.find(({ id }) => id === open);
       if (!view) return { text };
       const placements = modViewPlacements(view);
-      const presentation = {
-        ...plugin.presentation,
-        pluginName: pluginName(plugin),
-        entryTitle: view.title,
-      };
+      const presentation = appPresentation(plugin, view.title, view.id);
       const bindingFor = <K extends PluginAppBinding["kind"]>(kind: K) => ({
         kind,
         pluginId,
         projectId,
         presentation,
-        entryId: modViewEntryId(view.server, view.id, kind),
+        entryId: modViewEntryId(view, kind),
       });
       // Prefer the current content surface, then the current chat, then a rail destination.
       const file = input.file;
@@ -508,6 +587,10 @@ export const makePluginAppViews = Effect.fnUntraced(function* ({
     }),
   );
 
+  const unsupported = {
+    code: "unsupported",
+    message: "This operation is unavailable for this Mod app.",
+  };
   const request = Effect.fnUntraced(function* (
     owner: ViewOwner,
     id: string,
@@ -517,22 +600,75 @@ export const makePluginAppViews = Effect.fnUntraced(function* ({
     const view = views.get(id);
     if (!view || !ownerMatches(view.owner, owner) || !ownerIsCurrent(owner))
       return yield* Effect.fail(unavailable);
-    const active = yield* view.authorize;
-    if (!active) {
+    const assertCurrent = Effect.gen(function* () {
+      if (views.get(id) === view && (yield* view.authorize) && views.get(id) === view) return;
       yield* retire(id);
       return yield* Effect.fail(unavailable);
+    });
+    yield* assertCurrent;
+    const whileActive = <A>(operation: Effect.Effect<A, AgentPluginFailure>) =>
+      Effect.raceFirst(operation, Deferred.await(view.retired)).pipe(
+        Effect.result,
+        Effect.tap(() => assertCurrent),
+        Effect.flatMap(Effect.fromResult),
+      );
+    if (method === MOD_VIEW_METHODS.setAccess) {
+      // Main decides whether this Mod may ask; the window then asks the person and makes the change.
+      const input = accessRequestInput.safeParse(params);
+      if (!input.success)
+        return yield* Effect.fail({ code: "invalid_input", message: "Invalid access request." });
+      if (!view.mod?.nodex?.includes("get_usage_history"))
+        return yield* Effect.fail({
+          code: "tool_not_declared",
+          message: 'Agent history access is for Mods that declare "get_usage_history".',
+        });
+      return {};
+    }
+    if (method === MOD_VIEW_METHODS.callNodexTool || method === "tools/call") {
+      if (view.mod === undefined) return yield* Effect.fail(unsupported);
+      const input = callToolInput.safeParse(params);
+      if (!input.success)
+        return yield* Effect.fail({ code: "invalid_input", message: "Invalid MCP tool call." });
+      const { name, arguments: args } = input.data;
+      if (method === MOD_VIEW_METHODS.callNodexTool) {
+        if (!isModNodexTool(name) || !view.mod?.nodex?.includes(name))
+          return yield* Effect.fail({
+            code: "tool_not_declared",
+            message: `The Mod did not declare the Nodex tool "${name}".`,
+          });
+        const { pluginId: modId, projectId } = view.binding;
+        return yield* whileActive(nodexTools.call({ modId, projectId }, name, args));
+      }
+      const server = view.server;
+      if (!server) return yield* Effect.fail(unsupported);
+      if (isModHostOnlyTool(view.mod, server.scope.serverKey, name))
+        return yield* Effect.fail({
+          code: "tool_not_granted",
+          message: "This tool is reserved for a Mod command.",
+        });
+      return yield* whileActive(
+        broker.callTool(server.scope, server.lease, name, args).pipe(
+          Effect.mapError(() => ({
+            code: "tool_unavailable",
+            message: `The Mod server could not call "${name}".`,
+          })),
+        ),
+      );
+    }
+    if (method === MOD_VIEW_METHODS.writeClipboard) {
+      if (view.mod === undefined) return yield* Effect.fail(unsupported);
+      return yield* whileActive(nativeMethods.writeClipboard(params));
+    }
+    if (method === MOD_VIEW_METHODS.saveFile) {
+      if (view.mod === undefined) return yield* Effect.fail(unsupported);
+      return yield* whileActive(nativeMethods.saveFile(owner.windowId, params, assertCurrent));
     }
     if (
       (method === "ui/message" || method === "ui/update-model-context") &&
       view.binding.kind === "thread"
     )
       return {};
-    if (!view.fileUri || view.binding.kind !== "file") {
-      return yield* Effect.fail({
-        code: "unsupported",
-        message: "This operation is unavailable for this Mod app.",
-      } satisfies AgentPluginFailure);
-    }
+    if (!view.fileUri || view.binding.kind !== "file") return yield* Effect.fail(unsupported);
     const uri = view.fileUri;
     const operation = resolvePluginFileResourceRequest(uri, method, params);
     if ("code" in operation) return yield* Effect.fail(operation);
@@ -589,12 +725,9 @@ export const makePluginAppViews = Effect.fnUntraced(function* ({
           });
         return response;
       });
-    const result = yield* Effect.raceFirst(
+    return yield* whileActive(
       operation.method === "resources/read" ? read(operation.representation) : watch,
-      broker.awaitRevoked(view.scope, view.lease).pipe(Effect.mapError(() => unavailable)),
-    ).pipe(Effect.result);
-    if (!(yield* view.authorize) || views.get(id) !== view) return yield* Effect.fail(unavailable);
-    return yield* Effect.fromResult(result);
+    );
   });
 
   return {

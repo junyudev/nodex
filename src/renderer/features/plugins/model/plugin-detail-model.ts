@@ -1,8 +1,12 @@
 import { getIntl, type IntlShape } from "@/lib/i18n";
+import { resolveModLocalization } from "@/lib/mod-localization";
 import { formatCodexMcpVisualSourceName } from "../../../../shared/codex-mcp-tool-call";
 import type { PluginDetailView, PluginRow } from "../plugin-management";
 
-type DescribedPlugin = Pick<PluginDetailView, "summary" | "description">;
+type DescribedPlugin = Pick<PluginDetailView, "summary" | "description" | "mod">;
+
+const localizedDescription = (plugin: DescribedPlugin, locale: string) =>
+  resolveModLocalization(plugin.mod?.localizations, locale, (entry) => entry.description);
 
 function firstText(...values: ReadonlyArray<string | null | undefined>): string | null {
   for (const value of values) {
@@ -13,19 +17,26 @@ function firstText(...values: ReadonlyArray<string | null | undefined>): string 
 }
 
 /** The one line under a plugin's name: its short description, else its longer text. */
-export function pluginTagline(plugin: DescribedPlugin): string | null {
+export function pluginTagline(plugin: DescribedPlugin, locale = getIntl().locale): string | null {
   const meta = plugin.summary.interface;
-  return firstText(meta?.shortDescription, plugin.description, meta?.longDescription);
+  return (
+    localizedDescription(plugin, locale) ??
+    firstText(meta?.shortDescription, plugin.description, meta?.longDescription)
+  );
 }
 
 /**
  * The long description shown below the starter prompts, or null when it would only repeat the
  * tagline.
  */
-export function pluginLongDescription(plugin: DescribedPlugin): string | null {
+export function pluginLongDescription(
+  plugin: DescribedPlugin,
+  locale = getIntl().locale,
+): string | null {
+  if (localizedDescription(plugin, locale) !== undefined) return null;
   const meta = plugin.summary.interface;
   const description = firstText(meta?.longDescription, plugin.description, meta?.shortDescription);
-  return description === pluginTagline(plugin) ? null : description;
+  return description === pluginTagline(plugin, locale) ? null : description;
 }
 
 /** The plugin's starter prompts, trimmed, without blanks. */

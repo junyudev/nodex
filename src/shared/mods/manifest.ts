@@ -1,5 +1,13 @@
 import { z } from "zod";
+import {
+  modContributionId,
+  modLocalizations,
+  modTitle,
+  type ModLocalization,
+  type ModLocalizations,
+} from "./mod-localizations";
 import { NODEX_PLUGIN_NAMESPACE } from "../agent-plugins/types";
+import { MOD_NODEX_TOOLS } from "./nodex-tools";
 
 /**
  * A Mod's Nodex contributions: where it appears in Nodex and what it runs there. The file lives
@@ -9,17 +17,15 @@ import { NODEX_PLUGIN_NAMESPACE } from "../agent-plugins/types";
 export const MOD_MANIFEST_PATH = `${NODEX_PLUGIN_NAMESPACE}/mod.json`;
 export const MOD_MANIFEST_VERSION = 1;
 
-const contributionId = z
-  .string()
-  .regex(/^[a-z0-9][a-z0-9-]{0,62}$/u, "Use lowercase letters, digits and hyphens.");
-const title = z.string().trim().min(1).max(80);
+const contributionId = modContributionId;
+const title = modTitle;
 const fileExtension = z
   .string()
   .regex(/^\.[A-Za-z0-9][A-Za-z0-9.+_-]{0,31}$/u, "Use a file extension such as .csv.");
 const packagePath = z
   .string()
   .regex(
-    /^\.\/(?!.*(?:^|\/)\.\.(?:\/|$))[^\0\\]+$/u,
+    /^\.(?![^\\]*\/\.\.(?:\/|$))\/[^\\\p{Cc}]+$/u,
     "Use a path inside the package, such as ./icon.svg.",
   );
 const hexColor = z
@@ -48,16 +54,44 @@ export const modViewPlacement = z.union([
 ]);
 
 /**
- * An interactive view. Its tool declares the MCP App resource it draws (`_meta.ui.resourceUri`),
- * and Nodex calls it when the view opens.
+ * An interactive view, drawn from a package HTML file or an MCP App resource on a server.
  */
-export const modView = z.strictObject({
-  id: contributionId,
-  title,
-  ...toolReference,
-  icon: packagePath.optional(),
-  in: z.array(modViewPlacement).min(1).max(4),
-});
+export const modView = z
+  .strictObject({
+    id: contributionId,
+    title,
+    server: toolReference.server.optional(),
+    tool: toolReference.tool.optional(),
+    resource: packagePath.regex(/\.html?$/i, "Use an HTML file.").optional(),
+    icon: packagePath.optional(),
+    in: z.array(modViewPlacement).min(1).max(4),
+  })
+  .transform(({ resource, server, tool, ...view }, ctx) => {
+    if (resource !== undefined && server === undefined && tool === undefined)
+      return { ...view, resource };
+    if (resource === undefined && server !== undefined && tool !== undefined)
+      return { ...view, server, tool };
+    if (resource !== undefined || (server === undefined && tool === undefined)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["resource"],
+        message:
+          resource === undefined
+            ? "Declare a resource or both server and tool for a view."
+            : "Use either resource or server and tool for a view.",
+      });
+      return z.NEVER;
+    }
+    ctx.addIssue({
+      code: "custom",
+      path: server === undefined ? ["server"] : ["tool"],
+      message:
+        server === undefined
+          ? "Declare the tool’s MCP server."
+          : "Declare the server’s launch tool.",
+    });
+    return z.NEVER;
+  });
 
 /** What Nodex hands a command's tool about where the person ran it. */
 export const modCommandContext = z.enum(["page", "chat", "project"]);
@@ -84,11 +118,31 @@ export const modManifest = z.strictObject({
   version: z.literal(MOD_MANIFEST_VERSION),
   /** How Nodex names the Mod, when its package manifest has no display name of its own. */
   displayName: title.optional(),
-  /** The Mod's icon in the rail and Customize, when its package manifest has no logo. */
+  /** The Mod's colored logo, when its package manifest has no logo. */
   icon: packagePath.optional(),
+  /** A single-color SVG Nodex can tint to match its controls. */
+  glyph: packagePath.regex(/\.svg$/i, "Use an SVG file.").optional(),
+  nodex: z
+    .array(
+      z.enum(MOD_NODEX_TOOLS, {
+        error: `Allowed Nodex tools: ${MOD_NODEX_TOOLS.join(", ")}.`,
+      }),
+    )
+    .superRefine((names, ctx) => {
+      names.forEach((name, index) => {
+        if (names.indexOf(name) !== index)
+          ctx.addIssue({
+            code: "custom",
+            path: [index],
+            message: `"${name}" is already declared.`,
+          });
+      });
+    })
+    .optional(),
   views: z.array(modView).max(16).default([]),
   commands: z.array(modCommand).max(32).default([]),
   themes: z.array(modTheme).max(8).default([]),
+  localizations: modLocalizations.optional(),
 });
 
 export type ModViewPlacement = z.infer<typeof modViewPlacement>;
@@ -96,6 +150,7 @@ export type ModView = z.infer<typeof modView>;
 export type ModCommandContext = z.infer<typeof modCommandContext>;
 export type ModCommand = z.infer<typeof modCommand>;
 export type ModTheme = z.infer<typeof modTheme>;
+export type { ModLocalization, ModLocalizations };
 export type ModManifest = z.infer<typeof modManifest>;
 
 export interface ModManifestIssue {
@@ -108,7 +163,7 @@ export type ModManifestParse =
   | { readonly status: "valid"; readonly manifest: ModManifest }
   | { readonly status: "invalid"; readonly issues: readonly ModManifestIssue[] };
 
-/** Validates a decoded `mod.json`, including that contribution ids are unique per kind. */
+/** Validates a decoded `mod.json`, including unique contribution ids and valid localization references. */
 export function parseModManifest(value: unknown): ModManifestParse {
   const parsed = modManifest.safeParse(value);
   if (!parsed.success)
@@ -120,6 +175,7 @@ export function parseModManifest(value: unknown): ModManifestParse {
       })),
     };
   const issues: ModManifestIssue[] = [];
+  const localizations = Object.entries(parsed.data.localizations ?? {});
   for (const kind of ["views", "commands", "themes"] as const) {
     const seen = new Set<string>();
     parsed.data[kind].forEach(({ id }, index) => {
@@ -129,6 +185,15 @@ export function parseModManifest(value: unknown): ModManifestParse {
           message: `Another ${kind.slice(0, -1)} uses "${id}".`,
         });
       seen.add(id);
+    });
+    localizations.forEach(([tag, localization]) => {
+      Object.keys(localization[kind] ?? {}).forEach((id) => {
+        if (seen.has(id)) return;
+        issues.push({
+          field: `localizations.${tag}.${kind}.${id}`,
+          message: `No declared ${kind.slice(0, -1)} uses "${id}".`,
+        });
+      });
     });
   }
   return issues.length ? { status: "invalid", issues } : { status: "valid", manifest: parsed.data };

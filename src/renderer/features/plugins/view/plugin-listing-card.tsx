@@ -104,8 +104,8 @@ export function PluginListingCard({
   const pendingActions = usePendingPluginActions();
   const pending = pendingActions.get(row.stableIdentity);
   const installFlowIdle = ![...pendingActions.values()].includes("installing");
-  const name = pluginDisplayName(row);
-  const description = pluginShortDescription(row);
+  const name = pluginDisplayName(row, intl.locale);
+  const description = pluginShortDescription(row, intl.locale);
   const developer = showDeveloper ? row.summary.interface?.developerName?.trim() : null;
   const openPluginDetail = useOpenPluginDetail(navigation);
   const openDetail = () => openPluginDetail(row);

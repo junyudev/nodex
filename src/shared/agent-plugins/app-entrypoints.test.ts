@@ -104,3 +104,104 @@ test("uses the Mod declaration to place its MCP App and diagnoses a tool without
   ]);
   expect(diagnostics).toEqual(['View "missing-ui" requires an MCP App resource on notes/no-ui.']);
 });
+
+test("validates Mod view sources, Nodex tool declarations and glyphs at their fields", () => {
+  const view = { id: "usage", title: "Usage", in: ["rail"] };
+  const resource = "./views/usage.html";
+  const valid = {
+    version: 1,
+    views: [{ ...view, resource }],
+    nodex: ["get_usage_history"],
+    glyph: "./glyph.svg",
+  };
+  expect(parseModManifest(valid)).toMatchObject({ status: "valid", manifest: valid });
+
+  const cases = [
+    [{ views: [view] }, "views.0.resource", "Declare a resource"],
+    [
+      { views: [{ ...view, resource, server: "usage", tool: "open" }] },
+      "views.0.resource",
+      "either",
+    ],
+    [{ views: [{ ...view, server: "usage" }] }, "views.0.tool", "launch tool"],
+    [{ views: [{ ...view, resource: "./../outside.html" }] }, "views.0.resource", "inside"],
+    [{ nodex: ["other_tool"] }, "nodex.0", "get_usage_history"],
+    [{ nodex: ["get_usage_history", "get_usage_history"] }, "nodex.1", "already declared"],
+    [{ glyph: "./glyph.png" }, "glyph", "SVG"],
+    [{ glyph: "./../glyph.svg" }, "glyph", "inside"],
+  ] as const;
+  for (const [patch, field, message] of cases)
+    expect(parseModManifest({ ...valid, ...patch })).toMatchObject({
+      status: "invalid",
+      issues: expect.arrayContaining([{ field, message: expect.stringContaining(message) }]),
+    });
+});
+
+test("validates localized Mod metadata against declared contribution IDs", () => {
+  const manifest = {
+    version: 1,
+    views: [{ id: "outline", title: "Outline", resource: "./outline.html", in: ["rail"] }],
+    commands: [{ id: "count", title: "Count", server: "notes", tool: "count_words" }],
+    themes: [{ id: "fern", title: "Fern", accent: { light: "#34654b" } }],
+  };
+  const localizations = {
+    "zh-CN": {
+      displayName: "页面工具",
+      description: "查看页面大纲和字数。",
+      views: { outline: "页面大纲" },
+      commands: { count: "统计字数" },
+      themes: { fern: "蕨绿" },
+    },
+    "en-GB": { views: { outline: "Page outline" } },
+  };
+  expect(parseModManifest({ ...manifest, localizations })).toMatchObject({
+    status: "valid",
+    manifest: { localizations },
+  });
+  expect(
+    parseModManifest({
+      ...manifest,
+      localizations: {
+        "zh-CN": {
+          views: { unknown: "大纲" },
+          commands: { outline: "统计" },
+          themes: { missing: "绿色" },
+        },
+      },
+    }),
+  ).toMatchObject({
+    status: "invalid",
+    issues: [
+      { field: "localizations.zh-CN.views.unknown" },
+      { field: "localizations.zh-CN.commands.outline" },
+      { field: "localizations.zh-CN.themes.missing" },
+    ],
+  });
+  expect(parseModManifest({ ...manifest, localizations: { zh_CN: {} } })).toMatchObject({
+    status: "invalid",
+    issues: [{ field: "localizations.zh_CN" }],
+  });
+});
+
+test("orders a Mod's static and server views by its manifest after discovery", () => {
+  const parsed = parseModManifest({
+    version: 1,
+    views: [
+      { id: "one", title: "Zebra", resource: "./views/zebra.html", in: ["rail"] },
+      { id: "two", title: "Second", server: "notes", tool: "open", in: ["rail"] },
+      { id: "three", title: "Aardvark", resource: "./views/aardvark.html", in: ["rail"] },
+    ],
+  });
+  if (parsed.status !== "valid") throw new Error("Invalid Mod fixture");
+  const { views } = parsed.manifest;
+  const entries = [
+    ...deriveModAppEntrypoints("notes", [tool("open", [])], views, () => {}),
+    ...deriveModAppEntrypoints(null, [], views, () => {}),
+  ].map((entry) => ({ pluginId: "notes", pluginName: "Notes", entryTitle: entry.title, entry }));
+  const selected = selectPluginAppEntries(entries.reverse(), { kind: "global" });
+  expect(selected.map(({ entry }) => entry.id)).toEqual([
+    '[null,"mod","one","global"]',
+    '["notes","mod","two","global"]',
+    '[null,"mod","three","global"]',
+  ]);
+});

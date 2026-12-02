@@ -6,6 +6,7 @@ import {
 } from "../../shared/browser-url";
 import type { WorkbenchSurfaceDescriptor } from "../../shared/workbench-scene";
 import type { WorkbenchSurfaceReference } from "../../shared/nodex-app-tools/workbench";
+import { localizePluginApp } from "./mod-localization";
 import { presentPageTitle } from "./page-title-projection-store";
 import { presentSessionTitle } from "./session-title-presentation";
 import type { WorkbenchTabProjection } from "./types";
@@ -77,6 +78,10 @@ export function presentWorkbenchPanelTabTitle(
       return tab.config.titleSnapshot === undefined && snapshot === "Page"
         ? intl.formatMessage(messages.page)
         : presentPageTitle(snapshot, intl);
+    case "plugin_app":
+      return tab.config.kind !== "file" && tab.config.presentation?.modViewId
+        ? (localizePluginApp(tab.config.presentation, intl.locale).entryTitle ?? snapshot)
+        : snapshot;
     case "page_file":
       return (
         ("titleSnapshot" in tab.config && tab.config.titleSnapshot) ||

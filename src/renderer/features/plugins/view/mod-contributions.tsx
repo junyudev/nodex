@@ -1,16 +1,51 @@
 import type { ReactNode } from "react";
-import { AppshotWindow16Glyph, Keyboard16Glyph } from "@/components/shared/icons/outline-glyphs";
+import {
+  AppshotWindow16Glyph,
+  Keyboard16Glyph,
+  ShieldCheckmark16Glyph,
+} from "@/components/shared/icons/outline-glyphs";
 import { WarningCircleIcon } from "@/components/shared/icons/plugin-detail-icons";
 import { CardTile } from "@/components/ui/card-tile";
 import { DetailSection } from "@/components/ui/detail-page";
-import { useIntl, type IntlShape } from "@/lib/i18n";
+import { localizeModContribution } from "@/lib/mod-localization";
+import { defineMessage, useIntl, type IntlShape, type MessageDescriptor } from "@/lib/i18n";
 import type {
   ModCommandContext,
   ModManifest,
   ModTheme,
+  ModView,
   ModViewPlacement,
 } from "../../../../shared/mods/manifest";
+import type { ModNodexToolName } from "../../../../shared/mods/nodex-tools";
 import type { ModDiagnostics } from "../../../../shared/mods/registry";
+
+/** What each Nodex tool lets a Mod read, as the person approves it. */
+const NODEX_TOOL_ACCESS: Record<
+  ModNodexToolName,
+  { readonly title: MessageDescriptor; readonly detail: MessageDescriptor }
+> = {
+  get_usage_history: {
+    title: defineMessage({
+      id: "mods.contributions.usageHistory",
+      defaultMessage: "Usage history",
+    }),
+    detail: defineMessage({
+      id: "mods.contributions.usageHistoryDetail",
+      defaultMessage: "Counts of your agents’ tokens, models and messages; no prompts or content",
+    }),
+  },
+};
+
+function modViewDetail(view: ModView, intl: IntlShape) {
+  const placements = modPlacementsLabel(view.in, intl);
+  // A view that is a page in the package starts nothing on this computer.
+  return "resource" in view
+    ? intl.formatMessage(
+        { id: "mods.contributions.pageOnly", defaultMessage: "{placements} · Runs no program" },
+        { placements },
+      )
+    : placements;
+}
 
 /** Where a view opens, as a person reads it: "Rail · Beside Pages · .csv files". */
 export function modPlacementsLabel(placements: readonly ModViewPlacement[], intl: IntlShape) {
@@ -142,75 +177,106 @@ export function ModContributionsSection({
   readonly diagnostics?: ModDiagnostics | null;
 }) {
   const intl = useIntl();
+  const localizations = mod?.localizations;
   const problems = diagnostics?.messages ?? [];
-  const count = (mod?.views.length ?? 0) + (mod?.commands.length ?? 0) + (mod?.themes.length ?? 0);
-  if (count === 0 && problems.length === 0) return null;
+  const count = mod ? mod.views.length + mod.commands.length + mod.themes.length : 0;
+  const access = mod?.nodex ?? [];
+  if (count === 0 && problems.length === 0 && access.length === 0) return null;
   return (
-    <DetailSection
-      title={intl.formatMessage({
-        id: "mods.contributions.title",
-        defaultMessage: "Adds to Nodex",
-      })}
-      count={count || undefined}
-      inset={false}
-    >
-      {problems.length > 0 ? <ModProblems messages={problems} /> : null}
-      {mod?.views.map((view) => (
-        <CardTile
-          key={`view:${view.id}`}
-          iconContainerVariant="outline"
-          icon={rowIcon(<AppshotWindow16Glyph className="icon-sm" />)}
-          title={view.title}
-          description={modPlacementsLabel(view.in, intl)}
-          descriptionClassName="text-xs leading-4"
-        />
-      ))}
-      {mod?.commands.map((command) => (
-        <CardTile
-          key={`command:${command.id}`}
-          iconContainerVariant="outline"
-          icon={rowIcon(<Keyboard16Glyph className="icon-sm" />)}
-          title={command.title}
-          description={modCommandContextLabel(command.context, intl)}
-          descriptionClassName="text-xs leading-4"
-        />
-      ))}
-      {mod?.themes.map((theme) => (
-        <CardTile
-          key={`theme:${theme.id}`}
-          iconContainerVariant="outline"
-          icon={rowIcon(<ModThemeSwatch theme={theme} />)}
-          title={theme.title}
-          description={intl.formatMessage({
-            id: "mods.contributions.accentTheme",
-            defaultMessage: "Accent theme in Appearance",
+    <>
+      <DetailSection
+        title={intl.formatMessage({
+          id: "mods.contributions.title",
+          defaultMessage: "Adds to Nodex",
+        })}
+        count={count || undefined}
+        inset={false}
+      >
+        {problems.length > 0 ? <ModProblems messages={problems} /> : null}
+        {mod?.views.map((view) => (
+          <CardTile
+            key={`view:${view.id}`}
+            iconContainerVariant="outline"
+            icon={rowIcon(<AppshotWindow16Glyph className="icon-sm" />)}
+            title={localizeModContribution(localizations, intl.locale, "views", view)}
+            description={modViewDetail(view, intl)}
+            descriptionClassName="text-xs leading-4"
+          />
+        ))}
+        {mod?.commands.map((command) => (
+          <CardTile
+            key={`command:${command.id}`}
+            iconContainerVariant="outline"
+            icon={rowIcon(<Keyboard16Glyph className="icon-sm" />)}
+            title={localizeModContribution(localizations, intl.locale, "commands", command)}
+            description={modCommandContextLabel(command.context, intl)}
+            descriptionClassName="text-xs leading-4"
+          />
+        ))}
+        {mod?.themes.map((theme) => (
+          <CardTile
+            key={`theme:${theme.id}`}
+            iconContainerVariant="outline"
+            icon={rowIcon(<ModThemeSwatch theme={theme} />)}
+            title={localizeModContribution(localizations, intl.locale, "themes", theme)}
+            description={intl.formatMessage({
+              id: "mods.contributions.accentTheme",
+              defaultMessage: "Accent theme in Appearance",
+            })}
+            descriptionClassName="text-xs leading-4"
+          />
+        ))}
+      </DetailSection>
+      {access.length > 0 ? (
+        <DetailSection
+          title={intl.formatMessage({
+            id: "mods.contributions.readsFromNodex",
+            defaultMessage: "Reads from Nodex",
           })}
-          descriptionClassName="text-xs leading-4"
-        />
-      ))}
-    </DetailSection>
+          inset={false}
+        >
+          {access.map((name) => (
+            <CardTile
+              key={`nodex:${name}`}
+              iconContainerVariant="outline"
+              icon={rowIcon(<ShieldCheckmark16Glyph className="icon-sm" />)}
+              title={intl.formatMessage(NODEX_TOOL_ACCESS[name].title)}
+              description={intl.formatMessage(NODEX_TOOL_ACCESS[name].detail)}
+              descriptionClassName="text-xs leading-4"
+            />
+          ))}
+        </DetailSection>
+      ) : null}
+    </>
   );
 }
 
 /** One line per contribution for the install review: "Outline — Rail · Beside Pages". */
 export function modContributionLines(mod: ModManifest | null | undefined, intl: IntlShape) {
   if (!mod) return [];
+  const { localizations } = mod;
   return [
     ...mod.views.map((view) => ({
       key: `view:${view.id}`,
-      title: view.title,
-      detail: modPlacementsLabel(view.in, intl),
+      title: localizeModContribution(localizations, intl.locale, "views", view),
+      detail: modViewDetail(view, intl),
+      swatch: null,
+    })),
+    ...(mod.nodex ?? []).map((name) => ({
+      key: `nodex:${name}`,
+      title: intl.formatMessage(NODEX_TOOL_ACCESS[name].title),
+      detail: intl.formatMessage(NODEX_TOOL_ACCESS[name].detail),
       swatch: null,
     })),
     ...mod.commands.map((command) => ({
       key: `command:${command.id}`,
-      title: command.title,
+      title: localizeModContribution(localizations, intl.locale, "commands", command),
       detail: modCommandContextLabel(command.context, intl),
       swatch: null,
     })),
     ...mod.themes.map((theme) => ({
       key: `theme:${theme.id}`,
-      title: theme.title,
+      title: localizeModContribution(localizations, intl.locale, "themes", theme),
       detail: intl.formatMessage({
         id: "mods.contributions.accentThemeShort",
         defaultMessage: "Accent theme",
