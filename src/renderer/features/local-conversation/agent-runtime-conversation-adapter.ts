@@ -1604,11 +1604,12 @@ export function useAgentRuntimeConversationAdapter(input: {
   );
   const selection =
     chatModel === rawSelection.model ? rawSelection : { ...rawSelection, model: chatModel };
+  const isCodex = selection.binding.driver === "codex";
   const showInteractionMode = provider?.showInteractionModeToggle !== false;
   const openSettingsFor = agentSetup.openSettings;
   const windowsSandboxNotice = useWindowsSandboxSetup(
     !isHostedChat() &&
-      selection.binding.driver === "codex" &&
+      isCodex &&
       provider?.enabled &&
       provider.installed &&
       provider.auth.status !== "unauthenticated" &&
@@ -1764,7 +1765,7 @@ export function useAgentRuntimeConversationAdapter(input: {
   // and rewinds it only to a message its reader sent, until Core has said which those are.
   const skillInstance = selection.binding.instanceId;
   const skillCwd = observed?.executionLocation?.cwd ?? input.workspaceRoot ?? null;
-  const localSkills = !hosted && selection.binding.driver !== "codex" && skillInstance !== null;
+  const localSkills = !hosted && !isCodex && skillInstance !== null;
   const composerSkills = useQuery({
     queryKey: composerSkillsKey(localSkills ? skillInstance : null, localSkills ? skillCwd : null),
     queryFn: localSkills ? readComposerSkills : skipToken,
@@ -2217,7 +2218,7 @@ export function useAgentRuntimeConversationAdapter(input: {
           selection.options,
           {
             reasoningEffort: candidate.reasoningEffort,
-            ...(selection.binding.driver === "codex" ? { serviceTier: candidate.serviceTier } : {}),
+            ...(isCodex ? { serviceTier: candidate.serviceTier } : {}),
           },
         ),
       });
@@ -2351,7 +2352,7 @@ export function useAgentRuntimeConversationAdapter(input: {
   const resolvedEffort =
     typeof selectedEffort === "string"
       ? selectedEffort
-      : selection.binding.driver === "codex"
+      : isCodex
         ? "default"
         : (models.find((model) => model.id === selectedModel)?.defaultReasoningEffort ?? "default");
   const serviceTierDescriptor = modelOptions.find((option) => option.id === "serviceTier");
@@ -2714,7 +2715,7 @@ export function useAgentRuntimeConversationAdapter(input: {
           }
         : undefined,
     kind: selection.binding.driver,
-    ...(selection.binding.driver === "codex" ? { serviceTier: selectedServiceTier } : {}),
+    ...(isCodex ? { serviceTier: selectedServiceTier } : {}),
     label:
       (provider ? agentRuntimeProviderLabel(provider, input.instances) : undefined) ??
       (agentDefinition(selection.binding.driver).driver

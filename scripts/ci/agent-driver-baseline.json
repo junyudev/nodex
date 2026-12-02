@@ -568,7 +568,7 @@
   "src/renderer/features/local-conversation/agent-runtime-conversation-adapter.ts": {
     "reason": "Retained composer, catalog, or conversation integration with provider-specific controls.",
     "literals": {
-      "codex": 7,
+      "codex": 4,
       "claudeAgent": 7,
       "antigravity": 1
     }

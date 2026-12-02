@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Semaphore from "effect/Semaphore";
 import type { z } from "zod";
 import {
+  providerKeyApi,
   ProviderKeyConnectInputSchema,
   ProviderKeyIdInputSchema,
   ProviderKeyUpdateInputSchema,
@@ -71,7 +72,7 @@ export const make = (discover = providerKeyModelDiscovery()) =>
         if (
           !connection.enabled ||
           connection.preset !== "custom" ||
-          connection.agent !== "codex" ||
+          providerKeyApi(connection.agent) !== "responses" ||
           !baseUrl
         )
           return;
