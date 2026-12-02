@@ -31,6 +31,7 @@ it("projects arbitrary local commands with explicit secrets and isolated profile
     },
     environment: { API_KEY: "key" },
     homeDirectory: "/host",
+    profileDirectory: "/nodex-profile",
   });
   expect(result.enabled).toBe(true);
   expect(result.config).toMatchObject({
@@ -68,6 +69,7 @@ it("pins registry identity while independently preserving inherited host profile
     inheritedEnvironment: { HOME: "/host", XDG_DATA_HOME: "/data", HTTPS_PROXY: "proxy" },
     environment: {},
     homeDirectory: "/fallback",
+    profileDirectory: "/nodex-profile",
   });
   expect(result.config).toMatchObject({
     source: "registry",
@@ -81,4 +83,49 @@ it("pins registry identity while independently preserving inherited host profile
     XDG_DATA_HOME: "/data",
     HTTPS_PROXY: "proxy",
   });
+});
+
+it("launches the managed WorkBuddy preset in its own international account scope", () => {
+  const result = acpProviderConfiguration({
+    instance: {
+      id: "acp-workbuddy",
+      preset: "workbuddy",
+      agentDefinitionId: "codebuddy-code",
+      displayName: "WorkBuddy",
+      source: { kind: "registry", agentId: "codebuddy-code", distribution: "auto" },
+      credentials: { kind: "managed-home" },
+      enabled: true,
+      proxy: "inherit-host",
+      environment: [],
+      customModels: [],
+    },
+    inheritedEnvironment: {
+      HOME: "/host",
+      CODEBUDDY_CONFIG_DIR: "/host/account",
+      CODEBUDDY_API_KEY: "host secret",
+      ACC_PRODUCT_CONFIG_V3: "host endpoint",
+      HTTPS_PROXY: "proxy",
+    },
+    environment: {},
+    homeDirectory: "/host",
+    profileDirectory: "/nodex-profile",
+  });
+  expect(result.config).toMatchObject({
+    preset: "workbuddy",
+    agentId: "codebuddy-code",
+    authMethodId: "external",
+  });
+  const home = join("/nodex-profile", "agent-runtime", "profiles", "workbuddy");
+  const env = Object.fromEntries(result.environment.map(({ name, value }) => [name, value]));
+  expect(env).toMatchObject({
+    HOME: home,
+    CODEBUDDY_CONFIG_DIR: join(home, ".codebuddy"),
+    HTTPS_PROXY: "proxy",
+    DISABLE_AUTOUPDATER: "1",
+  });
+  expect(JSON.parse(env.ACC_PRODUCT_CONFIG_V3!)).toEqual({
+    endpoint: "https://www.workbuddy.ai",
+    networkEnvironment: "public",
+  });
+  expect(env).not.toHaveProperty("CODEBUDDY_API_KEY");
 });

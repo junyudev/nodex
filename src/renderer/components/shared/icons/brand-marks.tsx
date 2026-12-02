@@ -1,4 +1,5 @@
 import { useId } from "react";
+import workBuddyMark from "@/assets/agent-marks/workbuddy.svg";
 import { cn } from "@/lib/utils";
 
 /*
@@ -15,6 +16,17 @@ interface BrandMarkProps {
 /** Gradients, masks and filters are document-wide ids, so every rendered mark needs its own. */
 function useBrandMarkId(): string {
   return `brand-${useId().replace(/[^a-zA-Z0-9_-]/gu, "")}`;
+}
+
+export function WorkBuddyIcon({ className }: BrandMarkProps) {
+  return (
+    <img
+      src={workBuddyMark}
+      alt=""
+      aria-hidden="true"
+      className={cn("size-4 shrink-0", className)}
+    />
+  );
 }
 
 /** DeepSeek. Its blue whale. */

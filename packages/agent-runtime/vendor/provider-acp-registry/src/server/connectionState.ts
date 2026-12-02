@@ -75,6 +75,7 @@ export const makeAcpRegistryConnectionState = Effect.fn("makeAcpRegistryConnecti
     // Cosmetic settings and model discovery can rebuild the driver without
     // changing the account. Credential overrides and profile paths cannot.
     const binding = yield* hash({
+      preset: input.settings.preset,
       source: input.settings.source,
       agentId: input.settings.agentId,
       commandPath: input.settings.commandPath,

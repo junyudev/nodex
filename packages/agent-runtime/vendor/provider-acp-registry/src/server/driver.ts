@@ -64,6 +64,7 @@ const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
 // failed or unauthenticated probes are never cached so a completed sign-in
 // is detected on the next refresh.
 const PROBE_SUCCESS_TTL_MS = 15 * 60 * 1_000;
+const WORKBUDDY_CATALOG_TTL_MS = 60 * 1_000;
 const MAINTENANCE = makeManualOnlyProviderMaintenanceCapabilities({
   provider: DRIVER_KIND,
   packageName: null,
@@ -89,9 +90,15 @@ const makeUnsupportedTextGeneration = (): ProviderTextGeneration => {
 function modelsFromDiscovery(
   discovery: AcpRegistryLiveConfiguration | undefined,
   customModels: ReadonlyArray<string>,
+  preset?: AcpRegistrySettings["preset"],
 ): ReadonlyArray<ServerProviderModel> {
   if (discovery === undefined) return [];
   const discovered = discovery?.models ?? [];
+  const isWorkbuddy = preset === "workbuddy";
+  const defaultModel = isWorkbuddy
+    ? (discovered.find((model) => model.id === discovery.currentModelId && model.creditMultiplier === 0) ??
+        discovered.find((model) => model.creditMultiplier === 0))?.id
+    : discovery.currentModelId;
   // Discovered session config options and modes ride on every model so the
   // composer's generic option controls can drive them per thread.
   const capabilities = createModelCapabilities({
@@ -99,7 +106,7 @@ function modelsFromDiscovery(
     inputModalities: discovery?.inputModalities,
   });
   const builtInModels: ReadonlyArray<ServerProviderModel> =
-    discovered.length === 0 && discovery?.supportsModelSelection !== true
+    !isWorkbuddy && discovered.length === 0 && discovery.supportsModelSelection !== true
       ? [
           {
             slug: "default",
@@ -113,12 +120,13 @@ function modelsFromDiscovery(
           slug: model.id,
           name: model.name,
           isCustom: false,
-          ...(model.id === discovery?.currentModelId ? { isDefault: true } : {}),
+          ...(model.id === defaultModel ? { isDefault: true } : {}),
+          ...(model.creditMultiplier === undefined ? {} : { creditMultiplier: model.creditMultiplier }),
           capabilities,
         }));
   return providerModelsFromSettings(
     builtInModels,
-    discovery?.supportsModelSelection === false ? [] : customModels,
+    isWorkbuddy || discovery.supportsModelSelection === false ? [] : customModels,
     capabilities,
   );
 }
@@ -209,6 +217,7 @@ function baseSnapshot(
   return {
     instanceId: input.instanceId,
     driver: DRIVER_KIND,
+    ...(input.settings.preset ? { preset: input.settings.preset } : {}),
     ...(input.displayName ? { displayName: input.displayName } : {}),
     ...(input.accentColor ? { accentColor: input.accentColor } : {}),
     ...(iconUrl ? { iconUrl } : {}),
@@ -244,7 +253,7 @@ function baseSnapshot(
             : input.settings.agentId.length > 0),
     },
     ...(input.message ? { message: input.message } : {}),
-    models: modelsFromDiscovery(input.probe?.probe, input.settings.customModels),
+    models: modelsFromDiscovery(input.probe?.probe, input.settings.customModels, input.settings.preset),
     ...(input.probe === undefined
       ? {}
       : {
@@ -295,6 +304,7 @@ export function applyAcpRegistryLiveConfiguration(
             ?.capabilities?.inputModalities,
       },
       customModels,
+      provider.preset,
     ),
   };
 }
@@ -526,6 +536,8 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         continuationKey: continuationIdentity.continuationKey,
       };
       const effectiveConfig = { ...config, enabled } satisfies AcpRegistrySettings;
+      const isWorkbuddy = effectiveConfig.preset === "workbuddy";
+      const catalogTtl = isWorkbuddy ? WORKBUDDY_CATALOG_TTL_MS : PROBE_SUCCESS_TTL_MS;
       const processEnvironment = yield* mergeProviderInstanceEnvironment(environment, {
         host: config.inheritEnvironment === false ? {} : hostEnvironment,
       });
@@ -582,7 +594,9 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             status: saved.discovery?.status === "failed" ? ("warning" as const) : base.status,
             models: providerModelsFromSettings(
               saved.models.filter((model) => !model.isCustom),
-              saved.discovery?.supportsModelSelection === true ? effectiveConfig.customModels : [],
+              !isWorkbuddy && saved.discovery?.supportsModelSelection === true
+                ? effectiveConfig.customModels
+                : [],
               saved.models[0]?.capabilities ?? createModelCapabilities({ optionDescriptors: [] }),
             ),
             slashCommands: saved.slashCommands,
@@ -616,11 +630,15 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                   const withConfiguration = Option.match(configuration, {
                     onNone: () => withCommands,
                     onSome: (liveConfiguration) =>
-                      applyAcpRegistryLiveConfiguration(
-                        withCommands,
-                        liveConfiguration,
-                        effectiveConfig.customModels,
-                      ),
+                      // WorkBuddy rates come from the latest disposable probe, which is also
+                      // persisted by the live watcher instead of overlaying subsequent probes.
+                      isWorkbuddy
+                        ? withCommands
+                        : applyAcpRegistryLiveConfiguration(
+                            withCommands,
+                            liveConfiguration,
+                            effectiveConfig.customModels,
+                          ),
                   });
                   return applyAcpRegistryUrlAuthAction(
                     connectionState.redactSnapshot(withConfiguration),
@@ -629,10 +647,9 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                 }),
               );
         });
-      const checkProvider = checkAcpRegistryProviderReadiness(readinessInput).pipe(
+      const checkLocalProvider = checkAcpRegistryProviderReadiness(readinessInput).pipe(
         Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
         Effect.flatMap(restoreDiscovery),
-        Effect.flatMap(withLiveRuntimeState),
       );
       const enrichProvider = checkAcpRegistryProviderStatus(
         {
@@ -681,7 +698,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                     ...current,
                     entry: {
                       provider: enriched,
-                      expiresAt: now + PROBE_SUCCESS_TTL_MS,
+                      expiresAt: now + catalogTtl,
                     },
                   }
                 : current,
@@ -689,6 +706,20 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           }
           return { provider: enriched, generation: cacheState.generation };
         });
+      const checkProvider = checkLocalProvider.pipe(
+        Effect.flatMap((base) =>
+          isWorkbuddy &&
+          base.enabled &&
+          base.installed &&
+          base.auth.status !== "unauthenticated" &&
+          (base.discovery?.status === "ready" || base.discovery?.status === "failed")
+            ? liveSnapshotSemaphore
+                .withPermit(enrichProviderCached(base))
+                .pipe(Effect.map(({ provider }) => provider))
+            : Effect.succeed(base),
+        ),
+        Effect.flatMap(withLiveRuntimeState),
+      );
       const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
       const snapshot = yield* makeManagedServerProvider<
         ProviderSnapshotSettings<AcpRegistrySettings>
@@ -697,13 +728,13 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         getSettings: snapshotSettings.getSettings,
         streamSettings: snapshotSettings.streamSettings,
         haveSettingsChanged: haveProviderSnapshotSettingsChanged,
-        initialSnapshot: () => checkProvider,
+        initialSnapshot: () => checkLocalProvider.pipe(Effect.flatMap(withLiveRuntimeState)),
         initialSnapshotIsChecked: true,
         checkProvider,
         enrichSnapshot: ({ snapshot, getSnapshot, publishSnapshot }) => {
           if (!snapshot.installed) return Effect.void;
           const publishEnrichment =
-            effectiveConfig.discovery === "explicit"
+            effectiveConfig.discovery === "explicit" || isWorkbuddy
               ? Effect.void
               : (Option.isSome(runtimeCoordinator)
                   ? runtimeCoordinator.value.runBackgroundProbe(
@@ -767,6 +798,13 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                         effectiveConfig.customModels,
                       );
                       yield* connectionState.setDiscovery(next);
+                      if (isWorkbuddy) {
+                        const now = yield* Clock.currentTimeMillis;
+                        yield* Ref.update(enrichmentCache, (current) => ({
+                          ...current,
+                          entry: { provider: next, expiresAt: now + catalogTtl },
+                        }));
+                      }
                       const safe = yield* connectionState.getDiscovery;
                       yield* publishSnapshot(safe ?? next);
                     }),
@@ -896,6 +934,9 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           ),
         },
         orchestrationAdapter,
+        ...(isWorkbuddy
+          ? { invalidateCaches: liveSnapshotSemaphore.withPermit(invalidateEnrichmentCache) }
+          : {}),
         textGeneration: makeUnsupportedTextGeneration(),
         acpSessionManagement: {
           connect: (cwd) =>
@@ -931,11 +972,15 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                     }
                     yield* Ref.update(enrichmentCache, (current) => ({
                       ...current,
-                      entry: { provider, expiresAt: Number.MAX_SAFE_INTEGER },
+                      entry: {
+                        provider,
+                        expiresAt: isWorkbuddy
+                          ? Date.parse(checkedAt) + catalogTtl
+                          : Number.MAX_SAFE_INTEGER,
+                      },
                     }));
-                    yield* snapshot.refresh;
                   }),
-                ),
+                ).pipe(Effect.andThen(snapshot.refresh)),
               ),
               Effect.tapError((error) =>
                 liveSnapshotSemaphore.withPermit(
@@ -964,9 +1009,8 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                     });
                     yield* connectionState.setDiscovery(failed, error.authMethods);
                     yield* controller.refreshMethods ?? Effect.void;
-                    yield* snapshot.refresh;
                   }),
-                ),
+                ).pipe(Effect.andThen(snapshot.refresh)),
               ),
               Effect.map((result) => connectionState.redactProbe(result.probe)),
             ),

@@ -13,6 +13,9 @@ export type AcpRegistryDistributionPreference = typeof AcpRegistryDistributionPr
 
 export const AcpRegistrySettings = makeProviderSettingsSchema(
   {
+    preset: Schema.optionalKey(Schema.Literal("workbuddy")).pipe(
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+    ),
     nativeStorageScope: Schema.optionalKey(Schema.String),
     credentialStorageScopes: Schema.optionalKey(
       Schema.Array(Schema.NonEmptyString).check(Schema.isMinLength(1), Schema.isMaxLength(16)),

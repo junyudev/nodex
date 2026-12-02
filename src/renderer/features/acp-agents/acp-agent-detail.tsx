@@ -193,9 +193,12 @@ export function AcpAgentDetail({
           documentationUrl={
             inspected?.status === "ready" ? (inspected.documentationUrl ?? null) : null
           }
-          onSetVariables={(names) =>
-            change({ environment: withAcpVariables(draft.environment, names) })
-          }
+          {...(instance.preset
+            ? {}
+            : {
+                onSetVariables: (names: readonly string[]) =>
+                  change({ environment: withAcpVariables(draft.environment, names) }),
+              })}
         />
       ) : null}
       {source.kind === "registry" ? (
@@ -301,7 +304,7 @@ export function AcpAgentDetail({
             />
           </Field>
         </>
-      ) : (
+      ) : instance.preset ? null : (
         <>
           <Field
             label={intl.formatMessage({
@@ -363,51 +366,56 @@ export function AcpAgentDetail({
           </Field>
         </>
       )}
-      <Field
-        label={intl.formatMessage({
-          id: "acpAgents.acpAgentDetail.customModels",
-          defaultMessage: "Custom models",
-        })}
-        description={intl.formatMessage({
-          id: "acpAgents.acpAgentDetail.modelIDsToOfferEven",
-          defaultMessage: "Model IDs to offer even when the Agent doesn't list them. One per line.",
-        })}
-      >
-        <Textarea
-          variant="settings"
-          aria-label={intl.formatMessage({
-            id: "acpAgents.acpAgentDetail.customModels",
-            defaultMessage: "Custom models",
-          })}
-          className="w-[min(28rem,45vw)] font-mono text-xs"
-          rows={2}
-          value={draft.customModelsText}
-          spellCheck={false}
-          disabled={saving}
-          onChange={(event) => change({ customModelsText: event.target.value })}
-        />
-      </Field>
-      <AgentEnvironmentEditor
-        rows={draft.environment}
-        disabled={saving}
-        policy={ACP_ENVIRONMENT_POLICY}
-        onChange={(environment) => change({ environment })}
-      />
-      <Field
-        label={intl.formatMessage({
-          id: "acpAgents.acpAgentDetail.accountStorage",
-          defaultMessage: "Account storage",
-        })}
-        description={intl.formatMessage({
-          id: "acpAgents.acpAgentDetail.fixedForThisInstanceAdd",
-          defaultMessage:
-            "Fixed for this instance. Add another instance to use a different account.",
-        })}
-      >
-        <span className="max-w-[min(28rem,45vw)] truncate text-sm text-token-text-secondary">
-          {credentialsText(instance, intl)}
-        </span>
-      </Field>
+      {instance.preset ? null : (
+        <>
+          <Field
+            label={intl.formatMessage({
+              id: "acpAgents.acpAgentDetail.customModels",
+              defaultMessage: "Custom models",
+            })}
+            description={intl.formatMessage({
+              id: "acpAgents.acpAgentDetail.modelIDsToOfferEven",
+              defaultMessage:
+                "Model IDs to offer even when the Agent doesn't list them. One per line.",
+            })}
+          >
+            <Textarea
+              variant="settings"
+              aria-label={intl.formatMessage({
+                id: "acpAgents.acpAgentDetail.customModels",
+                defaultMessage: "Custom models",
+              })}
+              className="w-[min(28rem,45vw)] font-mono text-xs"
+              rows={2}
+              value={draft.customModelsText}
+              spellCheck={false}
+              disabled={saving}
+              onChange={(event) => change({ customModelsText: event.target.value })}
+            />
+          </Field>
+          <AgentEnvironmentEditor
+            rows={draft.environment}
+            disabled={saving}
+            policy={ACP_ENVIRONMENT_POLICY}
+            onChange={(environment) => change({ environment })}
+          />
+          <Field
+            label={intl.formatMessage({
+              id: "acpAgents.acpAgentDetail.accountStorage",
+              defaultMessage: "Account storage",
+            })}
+            description={intl.formatMessage({
+              id: "acpAgents.acpAgentDetail.fixedForThisInstanceAdd",
+              defaultMessage:
+                "Fixed for this instance. Add another instance to use a different account.",
+            })}
+          >
+            <span className="max-w-[min(28rem,45vw)] truncate text-sm text-token-text-secondary">
+              {credentialsText(instance, intl)}
+            </span>
+          </Field>
+        </>
+      )}
       <Field
         label={intl.formatMessage({
           id: "acpAgents.acpAgentDetail.systemProxy",
@@ -456,7 +464,7 @@ export function AcpAgentDetail({
           }
         />
       </Field>
-      {instance.enabled && provider?.configurableProviders ? (
+      {!instance.preset && instance.enabled && provider?.configurableProviders ? (
         <AcpModelServices instanceId={instance.id} owner={owner} />
       ) : null}
       <div className="flex flex-wrap items-center gap-2 px-4 py-3">

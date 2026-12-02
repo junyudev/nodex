@@ -1,6 +1,9 @@
 import { join, parse } from "node:path";
 import type { AgentRuntimeConfiguration } from "@nodex/agent-runtime/contracts";
-import type { AcpAgentInstanceConfig } from "../../shared/acp-agent-settings";
+import {
+  WORKBUDDY_AUTH_METHOD_ID,
+  type AcpAgentInstanceConfig,
+} from "../../shared/acp-agent-settings";
 
 const baseNames = new Set([
   "PATH",
@@ -37,8 +40,15 @@ export function acpProviderConfiguration(input: {
   readonly inheritedEnvironment: Readonly<Record<string, string | undefined>>;
   readonly environment: Readonly<Record<string, string>>;
   readonly homeDirectory: string;
+  readonly profileDirectory: string;
 }) {
   const { instance } = input;
+  const workBuddy = instance.preset === "workbuddy";
+  const managedHome = workBuddy
+    ? join(input.profileDirectory, "agent-runtime", "profiles", "workbuddy")
+    : undefined;
+  const isolatedHome =
+    instance.credentials.kind === "isolated-home" ? instance.credentials.home : managedHome;
   const environment: Record<string, string> = {};
   for (const [name, value] of Object.entries(input.inheritedEnvironment)) {
     if (value === undefined) continue;
@@ -50,8 +60,8 @@ export function acpProviderConfiguration(input: {
     )
       environment[name] = value;
   }
-  if (instance.credentials.kind === "isolated-home") {
-    const home = instance.credentials.home;
+  if (isolatedHome !== undefined) {
+    const home = isolatedHome;
     Object.assign(environment, {
       HOME: home,
       USERPROFILE: home,
@@ -73,6 +83,15 @@ export function acpProviderConfiguration(input: {
       environment[variable.name] = variable.value;
   }
   if (instance.enabled) Object.assign(environment, input.environment);
+  if (managedHome !== undefined)
+    Object.assign(environment, {
+      CODEBUDDY_CONFIG_DIR: join(managedHome, ".codebuddy"),
+      ACC_PRODUCT_CONFIG_V3: JSON.stringify({
+        endpoint: "https://www.workbuddy.ai",
+        networkEnvironment: "public",
+      }),
+      DISABLE_AUTOUPDATER: "1",
+    });
   const source = instance.source;
   return {
     driver: "acpRegistry",
@@ -97,7 +116,11 @@ export function acpProviderConfiguration(input: {
       agentIdentity: instance.agentDefinitionId,
       discovery: "explicit",
       customModels: instance.customModels,
-      ...(instance.authMethodId ? { authMethodId: instance.authMethodId } : {}),
+      ...(workBuddy
+        ? { preset: "workbuddy", authMethodId: WORKBUDDY_AUTH_METHOD_ID }
+        : instance.authMethodId
+          ? { authMethodId: instance.authMethodId }
+          : {}),
     },
   } satisfies AgentRuntimeConfiguration["providers"][string];
 }

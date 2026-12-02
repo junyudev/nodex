@@ -64,6 +64,7 @@ export async function acpCredentialStorageScopes(input: CredentialScopeInput): P
     home,
     directory("CLAUDE_CONFIG_DIR") ?? join(home, ".claude"),
     directory("CODEX_HOME") ?? join(home, ".codex"),
+    directory("CODEBUDDY_CONFIG_DIR") ?? join(home, ".codebuddy"),
     join(directory("XDG_DATA_HOME") ?? join(home, ".local", "share"), "opencode"),
   ];
   const claims = await Promise.all(roots.map(canonicalAcpProfilePath));

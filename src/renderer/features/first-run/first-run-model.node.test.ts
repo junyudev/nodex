@@ -447,7 +447,15 @@ describe("first-run Agents", () => {
       );
       expect(
         arrangeFirstRunAgents(after, placeFirstRunAgents(placed, after)).map((entry) => entry.id),
-      ).toEqual(["codex", "acp:late", "claude", "antigravity", "api-key", "opencode"]);
+      ).toEqual([
+        "codex",
+        "acp:late",
+        "claude",
+        "antigravity",
+        "api-key",
+        "opencode",
+        "acp:acp-workbuddy",
+      ]);
     });
   });
 

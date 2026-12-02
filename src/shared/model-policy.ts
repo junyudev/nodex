@@ -23,6 +23,7 @@ export const MODEL_POLICY_CHANGED_CHANNEL = "model-policy-changed";
 export interface PolicyProvider {
   readonly instanceId: string;
   readonly driver: string;
+  readonly preset?: "workbuddy" | undefined;
   readonly source?: string | undefined;
   readonly displayName?: string | null | undefined;
 }
@@ -61,6 +62,15 @@ export function setModelOn(
   return { ...policy, exceptions: on === onByDefault(provider) ? others : [...others, key] };
 }
 export const isFreeModel = (model: string): boolean => model.endsWith("-free");
+
+export interface QuotedModel {
+  readonly slug: string;
+  readonly creditMultiplier?: number | undefined;
+}
+
+/** WorkBuddy's dedicated connection offers only models with an explicit zero-credit quote. */
+export const modelHasAllowedRate = (provider: PolicyProvider, model: QuotedModel): boolean =>
+  provider.preset !== "workbuddy" || model.creditMultiplier === 0;
 /** Turns on a provider's free models and leaves its other switches as they are. */
 export const withFreeModelsOn = (
   policy: ModelPolicy,
@@ -114,7 +124,7 @@ export const sameModelPolicy = (left: ModelPolicy, right: ModelPolicy): boolean 
 
 /** A full renderer catalog retains off rows. Automatic consumers use this projection. */
 export function projectModelPolicyCatalog<
-  P extends PolicyProvider & { readonly models: readonly { readonly slug: string }[] },
+  P extends PolicyProvider & { readonly models: readonly QuotedModel[] },
 >(providers: readonly P[], policy: ModelPolicy) {
   return providers.map((provider) => ({
     ...provider,
@@ -122,7 +132,7 @@ export function projectModelPolicyCatalog<
     models: provider.models.map((model) => ({
       ...model,
       policy: {
-        on: isModelOn(policy, provider, model.slug),
+        on: modelHasAllowedRate(provider, model) && isModelOn(policy, provider, model.slug),
         switchOn: isModelSwitchOn(policy, provider, model.slug),
         spendsCredit: spendsNodexCredit(provider),
       },

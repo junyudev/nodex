@@ -52,6 +52,35 @@ describe("model policy", () => {
         automaticModelCatalog(projectModelPolicyCatalog([provider], defaults))[0]?.models,
       ).toEqual([]);
     });
+    it("automatically offers exact zero-rate WorkBuddy models while preserving individual choices", () => {
+      const provider = {
+        instanceId: "acp-workbuddy",
+        driver: "acpRegistry",
+        preset: "workbuddy",
+        models: [
+          { slug: "flash", creditMultiplier: 0 },
+          { slug: "flash-sg", creditMultiplier: 0.03 },
+          { slug: "hy", creditMultiplier: 0 },
+          { slug: "auto" },
+        ],
+      } as const;
+      const policy = setModelOn(defaults, provider, "hy", false);
+      const enabled = (
+        models: readonly { readonly slug: string; readonly creditMultiplier?: number }[],
+      ) =>
+        automaticModelCatalog(projectModelPolicyCatalog([{ ...provider, models }], policy)).flatMap(
+          (entry) => entry.models.map(({ slug }) => slug),
+        );
+      expect(enabled(provider.models)).toEqual(["flash"]);
+      expect(
+        enabled([
+          { slug: "flash", creditMultiplier: 0.02 },
+          { slug: "flash-sg", creditMultiplier: 0 },
+          { slug: "hy", creditMultiplier: 0 },
+        ]),
+      ).toEqual(["flash-sg"]);
+      expect(projectModelPolicyCatalog([provider], policy)[0]?.models).toHaveLength(4);
+    });
     it("preserves individual exceptions through provider off/on and account changes", () => {
       const off = setModelOn(defaults, credit, "sol", false);
       const disabled = setNodexOn(off, false);

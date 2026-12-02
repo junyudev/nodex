@@ -414,7 +414,7 @@ function RegistryResults({
   );
 }
 
-function PreviewDetails({ preview }: { readonly preview: AcpInstallPreview }) {
+export function AcpInstallPreviewDetails({ preview }: { readonly preview: AcpInstallPreview }) {
   const intl = useIntl();
   const rows: [string, string][] = [
     ...(preview.packageSpec
@@ -669,7 +669,7 @@ function RegistryReview({
           onChange={setStorage}
         />
         {current?.value ? (
-          <PreviewDetails preview={current.value} />
+          <AcpInstallPreviewDetails preview={current.value} />
         ) : current?.failure ? (
           <p role="alert" className="text-xs text-danger">
             {acpFailureText(current.failure, "install")}

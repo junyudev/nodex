@@ -9,6 +9,7 @@ import {
   AcpAgentInstanceFields,
   AcpAgentSettingsUpdateSchema,
   acpEnvironmentNameError,
+  hasValidAcpAgentPreset,
   isAcpProfileEnvironmentName,
   type AcpAgentSettings,
   type UpdateAcpAgentSettingsInput,
@@ -75,7 +76,10 @@ const legacyStoredInstances = z
   .max(ACP_AGENT_INSTANCE_LIMIT)
   .refine((instances) => new Set(instances.map(({ id }) => id)).size === instances.length);
 const storedInstances = legacyStoredInstances.refine((instances) =>
-  instances.every(({ id }) => AcpAgentInstanceFields.id.safeParse(id).success),
+  instances.every(
+    (instance) =>
+      AcpAgentInstanceFields.id.safeParse(instance.id).success && hasValidAcpAgentPreset(instance),
+  ),
 );
 export type StoredAcpInstances = z.infer<typeof storedInstances>;
 type Storage = Omit<AgentEnvironmentStorage, "backend">;
@@ -109,7 +113,11 @@ export function writeAcpInstances(
     );
   for (const instance of result.data.instances) {
     const old = previous.find(({ id }) => id === instance.id);
-    if (old && old.agentDefinitionId !== instance.agentDefinitionId)
+    if (
+      old &&
+      (old.agentDefinitionId !== instance.agentDefinitionId ||
+        ("preset" in old ? old.preset : undefined) !== instance.preset)
+    )
       throw new Error("An existing Agent instance cannot change its identity. Add a new instance.");
     if (
       old?.source.kind === "registry" &&

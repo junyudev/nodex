@@ -486,6 +486,13 @@ export interface AcpAdapterV2Flavor {
   /** Values the client shows for options a new session's selection leaves unset. */
   readonly unsetOptionDefaults?: Effect.Effect<NonNullable<ModelSelection["options"]>>;
   readonly resolveModelId?: (selection: ModelSelection) => string | undefined;
+  /** A provider may check its current model conditions before any native prompt. */
+  readonly assertPromptAdmission?: (input: {
+    readonly cwd: string;
+    readonly selectedModel: string;
+    readonly effectiveModel: string | undefined;
+    readonly readEffectiveModel: Effect.Effect<string | undefined>;
+  }) => Effect.Effect<void, EffectAcpErrors.AcpError>;
   /**
    * The agent advertises its model option only after `session/new` returns
    * (Kiro sends it in a `config_option_update`), so in-session model switching
@@ -9930,22 +9937,40 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const assertEffectiveModelAdmission = Effect.fnUntraced(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
         ) {
-          if (turnInput.assertModelAdmission === undefined) return;
+          const assertSelection = turnInput.assertModelAdmission;
+          if (assertSelection === undefined && flavor.assertPromptAdmission === undefined) return;
           const selected = turnInput.modelSelection.model;
-          yield* turnInput.assertModelAdmission(selected).pipe(
-            Effect.mapError((cause) => new EffectAcpErrors.AcpTransportError({ cause })),
-          );
-          const config = yield* runtime.getConfigOptions;
-          const effective =
-            findModelConfigOption(config)?.currentValue ??
-            config.find((option) => option.id === "model" && option.type === "select")?.currentValue ??
-            (yield* Ref.get(activeSessionSetup))?.sessionSetupResult.models?.currentModelId ??
-            flavor.resolveModelId?.(turnInput.modelSelection) ??
-            flavor.startupModelId;
-          if (typeof effective === "string" && effective !== selected) {
-            yield* turnInput.assertModelAdmission(effective).pipe(
+          if (assertSelection !== undefined) {
+            yield* assertSelection(selected).pipe(
               Effect.mapError((cause) => new EffectAcpErrors.AcpTransportError({ cause })),
             );
+          }
+          const readEffectiveModel = Effect.gen(function* () {
+            const config = yield* runtime.getConfigOptions;
+            const model =
+              findModelConfigOption(config)?.currentValue ??
+              config.find((option) => option.id === "model" && option.type === "select")?.currentValue ??
+              (yield* Ref.get(activeSessionSetup))?.sessionSetupResult.models?.currentModelId;
+            return typeof model === "string" ? model : undefined;
+          });
+          const nativeModel = yield* readEffectiveModel;
+          const effective =
+            nativeModel ?? flavor.resolveModelId?.(turnInput.modelSelection) ?? flavor.startupModelId;
+          if (assertSelection !== undefined && typeof effective === "string" && effective !== selected) {
+            yield* assertSelection(effective).pipe(
+              Effect.mapError((cause) => new EffectAcpErrors.AcpTransportError({ cause })),
+            );
+          }
+          if (flavor.assertPromptAdmission !== undefined) {
+            yield* flavor.assertPromptAdmission({
+              cwd: input.runtimePolicy.cwd ?? process.cwd(),
+              selectedModel: selected,
+              effectiveModel: nativeModel,
+              readEffectiveModel,
+            });
+            yield* assertSelection?.(selected).pipe(
+              Effect.mapError((cause) => new EffectAcpErrors.AcpTransportError({ cause })),
+            ) ?? Effect.void;
           }
         });
 

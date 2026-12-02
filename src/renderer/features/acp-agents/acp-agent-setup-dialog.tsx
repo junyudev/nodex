@@ -1,6 +1,6 @@
 import { FormattedMessage, useIntl } from "@/lib/i18n";
 import { useState, type ReactNode } from "react";
-import { GenericAgentIcon } from "@/components/shared/icons";
+import { AgentInstanceIcon } from "@/components/shared/icons";
 import {
   NodexDialog,
   NodexDialogAction,
@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import type { ScopeHandle } from "@/lib/maitai";
 import { openModal, type ModalCloseProps } from "@/lib/modal-registry";
+import { acpRegistryAgent } from "../../../shared/agents/acp-registry";
 import { AcpAgentAccount } from "./acp-agent-account";
 import { installReviewedVersion } from "./acp-agent-actions";
 import { acpInstanceStatus, type AcpInstanceStatus } from "./acp-agent-model";
@@ -66,6 +67,7 @@ export function AcpAgentSetupDialog({
   const status = instance
     ? acpInstanceStatus({ instance, inspection, provider, activity }, intl)
     : null;
+  const showModels = status?.selectableModelCount === 0 ? undefined : onShowModels;
   const settings = () => {
     onClose();
     onOpenSettings();
@@ -173,10 +175,10 @@ export function AcpAgentSetupDialog({
               tone="primary"
               onClick={() => {
                 onClose();
-                onShowModels?.();
+                showModels?.();
               }}
             >
-              {onShowModels
+              {showModels
                 ? intl.formatMessage({
                     id: "acpAgents.acpAgentSetupDialog.showModels",
                     defaultMessage: "Show models",
@@ -210,7 +212,10 @@ export function AcpAgentSetupDialog({
         <NodexDialogFrame>
           <NodexDialogHeader>
             <NodexDialogTitle className="flex items-center gap-2">
-              <GenericAgentIcon className="icon-sm" />
+              <AgentInstanceIcon
+                binding={{ driver: acpRegistryAgent.driver, instanceId }}
+                className="icon-sm"
+              />
               <span className="min-w-0 truncate">{instance?.displayName ?? "Agent"}</span>
             </NodexDialogTitle>
             {status ? <AcpStatusText status={status} /> : null}

@@ -6,6 +6,15 @@ import type {
 } from "../../shared/agent-conversation";
 import type { AgentModelCatalog, AgentModelSelection } from "../../shared/agent-model-catalog";
 
+const creditMultiplierFormat = new Intl.NumberFormat("en-US", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 20,
+  useGrouping: false,
+});
+
+export const formatAgentCreditMultiplier = (multiplier: number): string =>
+  `x${creditMultiplierFormat.format(multiplier)}`;
+
 export const agentBindingKey = (binding: AgentBackendBinding): string => binding.instanceId;
 
 export const agentModelKey = (binding: AgentBackendBinding, model: string): string =>

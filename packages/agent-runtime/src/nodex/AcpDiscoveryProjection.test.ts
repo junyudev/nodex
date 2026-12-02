@@ -46,6 +46,92 @@ function catalogWithInspection(
 }
 
 describe("acpRegistrySnapshotReadiness", () => {
+  it("keeps WorkBuddy credit rates by exact ID and only defaults to a verified free model", () => {
+    const choices = [
+      { value: "deepseek-sg", name: "DeepSeek", description: "x0.03" },
+      { value: "deepseek", name: "DeepSeek", description: "x0.00" },
+      { value: "conflicting", name: "Conflicting", description: "x0.00" },
+      { value: "missing", name: "Missing" },
+      { value: "high-precision", name: "Unbounded", description: "x0.000000000001" },
+      { value: "routing", name: "Routing", description: "x0.34 credits" },
+      { value: "legacy", name: "Legacy" },
+    ];
+    const configOptions = [
+      {
+        type: "select" as const,
+        id: "model",
+        name: "Model",
+        category: "model",
+        currentValue: "deepseek-sg",
+        options: choices,
+      },
+    ];
+    const legacy = {
+      currentModelId: "deepseek-sg",
+      availableModels: [
+        { modelId: "deepseek-sg", name: "DeepSeek", _meta: { credits: "x0.03" } },
+        { modelId: "deepseek", name: "DeepSeek", _meta: { credits: "x0.00" } },
+        { modelId: "conflicting", name: "Conflicting", _meta: { credits: "x0.03" } },
+        { modelId: "legacy", name: "Legacy", _meta: { credits: "x0.00" } },
+      ],
+    };
+    const configuration = normalizeAcpRegistryLiveConfiguration(
+      configOptions,
+      undefined,
+      undefined,
+      legacy,
+      "workbuddy",
+    );
+    const snapshot = buildCheckedAcpRegistrySnapshot({
+      ...identity,
+      settings: decodeSettings({
+        agentId: "codebuddy-code",
+        preset: "workbuddy",
+        customModels: ["custom"],
+      }),
+      checkedAt: "2026-08-13T10:00:00.000Z",
+      inspection: {
+        latestVersion: null,
+        status: "ready",
+        agentId: "codebuddy-code",
+        version: "1.0.0",
+        distribution: "npx",
+      },
+      probe: {
+        probe: {
+          instanceId: identity.instanceId,
+          ready: true,
+          icon: null,
+          authMethods: [],
+          ...configuration,
+          sessionManagement: noSessionManagement,
+        },
+        slashCommands: [],
+        skills: [],
+      },
+    });
+
+    expect(snapshot.preset).toBe("workbuddy");
+    expect(snapshot.models.map(({ slug, creditMultiplier }) => [slug, creditMultiplier])).toEqual([
+      ["deepseek-sg", 0.03],
+      ["deepseek", 0],
+      ["conflicting", undefined],
+      ["missing", undefined],
+      ["high-precision", undefined],
+      ["routing", 0.34],
+      ["legacy", 0],
+    ]);
+    expect(snapshot.models.find((model) => model.isDefault)?.slug).toBe("deepseek");
+    expect(
+      normalizeAcpRegistryLiveConfiguration(
+        configOptions,
+        undefined,
+        undefined,
+        legacy,
+      ).models.every((model) => model.creditMultiplier === undefined),
+    ).toBe(true);
+  });
+
   it("treats a live empty command advertisement as an authoritative replacement", () => {
     const provider = buildCheckedAcpRegistrySnapshot({
       ...identity,

@@ -95,9 +95,35 @@ function modelConfigOptions(
   });
 }
 
+function parseWorkbuddyCreditMultiplier(value: unknown): number | undefined {
+  if (typeof value !== "string") return undefined;
+  // CodeBuddy reports x0.00 and also appends "credits" to some routing choices.
+  // Bound the decimal so an arbitrarily small positive number cannot round to zero.
+  const match = /^x(\d{1,8}(?:\.\d{1,8})?)(?: credits)?$/u.exec(value.trim());
+  return match ? Number(match[1]) : undefined;
+}
+
+function workbuddyCreditMultipliers(
+  configured: readonly { readonly id: string; readonly description: unknown }[],
+  legacy: ReadonlyArray<EffectAcpSchema.ModelInfo>,
+): ReadonlyMap<string, number | undefined> {
+  const rates = new Map<string, number | undefined>();
+  const observe = (id: string, report: unknown) => {
+    if (report == null || (typeof report === "string" && report.trim() === "")) return;
+    const rate = parseWorkbuddyCreditMultiplier(report);
+    // A conflicting or malformed report invalidates the rate for this exact ID.
+    rates.set(id, rates.has(id) && rates.get(id) !== rate ? undefined : rate);
+  };
+  for (const model of legacy)
+    observe(model.modelId, model._meta?.credits ?? model.description);
+  for (const model of configured) observe(model.id, model.description);
+  return rates;
+}
+
 function normalizeModels(
   configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
   modelState?: EffectAcpSchema.SessionModelState | null,
+  preset?: AcpRegistrySettings["preset"],
 ): ReadonlyArray<AcpRegistryProbeModel> {
   const configuredModels = modelConfigOptions(configOptions).map((model) => ({
     id: model.value,
@@ -112,15 +138,21 @@ function normalizeModels(
           name: model.name,
           description: model.description ?? null,
         }));
+  const rates =
+    preset === "workbuddy"
+      ? workbuddyCreditMultipliers(configuredModels, modelState?.availableModels ?? [])
+      : undefined;
   const seen = new Set<string>();
   const models: Array<AcpRegistryProbeModel> = [];
   for (const candidate of candidates) {
     const id = boundedOpaqueValue(candidate.id, MAX_ID_LENGTH);
     if (id === undefined || seen.has(id)) continue;
     seen.add(id);
+    const creditMultiplier = rates?.get(id);
     models.push({
       id,
       name: boundedText(candidate.name, MAX_NAME_LENGTH) || id,
+      ...(creditMultiplier === undefined ? {} : { creditMultiplier }),
       description:
         candidate.description === null
           ? null
@@ -217,6 +249,7 @@ export function normalizeAcpRegistryLiveConfiguration(
   modeState?: Parameters<typeof acpProviderOptionDescriptors>[0]["modeState"],
   supportsImagePrompts?: boolean,
   modelState?: EffectAcpSchema.SessionModelState | null,
+  preset?: AcpRegistrySettings["preset"],
 ): AcpRegistryLiveConfiguration {
   const modelOption = configOptions.find(
     (option) => option.category === "model" && option.type === "select",
@@ -227,7 +260,7 @@ export function normalizeAcpRegistryLiveConfiguration(
       : modelState?.currentModelId
         ? (boundedOpaqueValue(modelState.currentModelId, MAX_ID_LENGTH) ?? null)
         : null;
-  const models = normalizeModels(configOptions, modelState);
+  const models = normalizeModels(configOptions, modelState, preset);
   return {
     supportsModelSelection: modelOption !== undefined || modelState != null,
     ...(supportsImagePrompts === undefined
@@ -295,12 +328,14 @@ export function acpRegistryProbeResult(
   started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
   icon: string | null = null,
   spawn?: AcpRegistryAuthSpawnContext,
+  preset?: AcpRegistrySettings["preset"],
 ): AcpRegistryProbeResult {
   const liveConfiguration = normalizeAcpRegistryLiveConfiguration(
     started.sessionSetupResult.configOptions ?? [],
     parseSessionModeState(started.sessionSetupResult),
     started.initializeResult.agentCapabilities?.promptCapabilities?.image === true,
     "models" in started.sessionSetupResult ? started.sessionSetupResult.models : undefined,
+    preset,
   );
   return AcpRegistryProbeResult.make({
     instanceId,
@@ -392,6 +427,15 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       const resolved = yield* catalog
         .resolve(input.settings, input.cwd, input.environment)
         .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError));
+      const spawn =
+        input.settings.preset === "workbuddy"
+          ? {
+              ...resolved.spawn,
+              args: [...resolved.spawn.args, "--strict-mcp-config", "--no-session-persistence"],
+              // Do not reuse the CLI's on-disk product catalog to verify current credit rates.
+              env: { ...resolved.spawn.env, CODEBUDDY_DISABLE_PRODUCT_CACHE: "1" },
+            }
+          : resolved.spawn;
       const authMethodsRef = yield* Ref.make<ReadonlyArray<AcpRegistryProbeAuthMethod>>([]);
       const authActionRef = yield* Ref.make<AcpRegistryUrlAuthAction | undefined>(undefined);
       const runtimeCoordinator = yield* Effect.serviceOption(
@@ -402,7 +446,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
           ownDetachedProcessGroup: true,
           ownDescendantProcessGroups: (yield* HostProcess.Platform) === "linux",
           processGroupPlatform: yield* HostProcess.Platform,
-          spawn: resolved.spawn,
+          spawn,
           cwd: input.cwd,
           clientCapabilities: {
             auth: { terminal: Option.isSome(pty) },
@@ -520,6 +564,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
           command: result.resolved.spawn.command,
           args: result.resolved.spawn.args,
         },
+        input.settings.preset,
       ),
       slashCommands: result.commands.slashCommands,
       skills: result.commands.skills,
