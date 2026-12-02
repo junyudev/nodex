@@ -1,4 +1,11 @@
-export const MCP_APP_SANDBOX_SCHEME = "nodex-mcp-sandbox";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
+
+import { MCP_APP_LOCAL_SANDBOX_SCHEME, MCP_APP_SANDBOX_SCHEME } from "./mcp-app-schemes";
+
+export { MCP_APP_LOCAL_SANDBOX_SCHEME, MCP_APP_SANDBOX_SCHEME } from "./mcp-app-schemes";
+export const MCP_APP_LOCAL_DOCUMENT_CHANNEL = "nodex:mcp-app-local-document";
+export const MCP_APP_MOD_PARTITION_PREFIX = "persist:nodex-mcp-mod-";
 export const MCP_APP_SANDBOX_REMOTE_HOST = "web-sandbox.oaiusercontent.com";
 export const MCP_APP_SANDBOX_PARTITION_PREFIX = "nodex-mcp-app-sandbox:";
 export const MCP_APP_SANDBOX_GUEST_MESSAGE_CHANNEL = "nodex:mcp-app-sandbox-guest-message";
@@ -75,8 +82,12 @@ export interface ParsedMcpAppSandboxSource {
   initId: string | null;
   locale: string;
   subdomain: string;
+  local?: { sandboxId: string; modToken: string };
 }
 
+const MOD_TOKEN_PATTERN = /^[0-9a-f]{48}$/u;
+const LOCAL_VIEW_HOST = "mod-view.invalid";
+const LOCAL_CONTENT_HOST = "mod-content.invalid";
 const SANDBOX_ID_PATTERN = /^source-[0-9a-f]{16}$/u;
 const INIT_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/u;
 const SUBDOMAIN_PATTERN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)$/u;
@@ -184,6 +195,87 @@ export async function deriveMcpAppSandboxIdentity(input: {
   };
 }
 
+export function selectMcpAppSandboxHost(input: {
+  modId?: string;
+  mimeType: string | null;
+}): "local" | "skybridge" {
+  const mimeType = input.mimeType?.trim().toLowerCase();
+  return input.modId && (mimeType === "text/html" || mimeType === "text/html;profile=mcp-app")
+    ? "local"
+    : "skybridge";
+}
+
+function hashLocalSandboxKey(value: string): string {
+  return bytesToHex(sha256(utf8ToBytes(value)));
+}
+
+export function buildMcpAppModPartition(modId: string): string {
+  return MCP_APP_MOD_PARTITION_PREFIX + hashLocalSandboxKey(modId).slice(0, 48);
+}
+
+export function parseMcpAppModPartition(partition: string): string | null {
+  if (!partition.startsWith(MCP_APP_MOD_PARTITION_PREFIX)) return null;
+  const token = partition.slice(MCP_APP_MOD_PARTITION_PREFIX.length);
+  return MOD_TOKEN_PATTERN.test(token) ? token : null;
+}
+
+export function deriveLocalMcpAppSandboxIdentity(input: {
+  modId: string;
+  originKey: string;
+}): McpAppSandboxIdentity {
+  const partition = buildMcpAppModPartition(input.modId);
+  const token = partition.slice(MCP_APP_MOD_PARTITION_PREFIX.length);
+  const sandboxId = `source-${hashLocalSandboxKey(input.originKey).slice(0, 16)}`;
+  const subdomain = `${sandboxId}.${token}`;
+  const origin = `${MCP_APP_LOCAL_SANDBOX_SCHEME}://${subdomain}.${LOCAL_VIEW_HOST}`;
+  return { origin, partition, sandboxId, sourceUrl: `${origin}/`, subdomain };
+}
+
+/** The legacy shell's URL remains stable while its Mod partition supplies storage isolation. */
+export function deriveModSkybridgeSandboxId(sourceUrl: string): string {
+  const url = new URL(sourceUrl);
+  url.hash = "";
+  return `source-${fnv1a64(url.href)}`;
+}
+
+export function buildLocalMcpAppContentOrigin(
+  source: NonNullable<ParsedMcpAppSandboxSource["local"]>,
+): string {
+  return `${MCP_APP_LOCAL_SANDBOX_SCHEME}://${source.sandboxId}.${source.modToken}.${LOCAL_CONTENT_HOST}`;
+}
+
+export function buildLocalMcpAppContentUrl(
+  source: NonNullable<ParsedMcpAppSandboxSource["local"]>,
+  initId: string,
+): string {
+  return `${buildLocalMcpAppContentOrigin(source)}/${initId}`;
+}
+
+function parseLocalMcpAppSandboxSource(url: URL): ParsedMcpAppSandboxSource | null {
+  if (url.search || !url.hostname.endsWith(`.${LOCAL_VIEW_HOST}`)) return null;
+  const subdomain = url.hostname.slice(0, -`.${LOCAL_VIEW_HOST}`.length);
+  const [sandboxId, modToken, extra] = subdomain.split(".");
+  if (
+    !sandboxId ||
+    !modToken ||
+    extra !== undefined ||
+    !isValidMcpAppSandboxId(sandboxId) ||
+    !MOD_TOKEN_PATTERN.test(modToken)
+  )
+    return null;
+  const initId = new URLSearchParams(url.hash.slice(1)).get("initId");
+  if (url.hash && (!initId || !isValidMcpAppInitId(initId) || url.hash !== `#initId=${initId}`))
+    return null;
+  return {
+    sourceUrl: url.toString(),
+    origin: `${url.protocol}//${url.host}`,
+    initId,
+    locale: "en-US",
+    subdomain,
+    local: { sandboxId, modToken },
+  };
+}
+
 export function isValidMcpAppSandboxId(value: string): boolean {
   return SANDBOX_ID_PATTERN.test(value);
 }
@@ -235,8 +327,11 @@ export function appendMcpAppSandboxInitId(sourceUrl: string, initId: string): st
 export function parseMcpAppSandboxSourceUrl(value: string): ParsedMcpAppSandboxSource | null {
   try {
     const url = new URL(value);
-    if (url.protocol !== "https:" && url.protocol !== `${MCP_APP_SANDBOX_SCHEME}:`) return null;
     if (url.port || url.username || url.password || url.pathname !== "/") return null;
+    if (url.protocol === `${MCP_APP_LOCAL_SANDBOX_SCHEME}:`) {
+      return parseLocalMcpAppSandboxSource(url);
+    }
+    if (url.protocol !== "https:" && url.protocol !== `${MCP_APP_SANDBOX_SCHEME}:`) return null;
     const isBaseHost = url.hostname === MCP_APP_SANDBOX_REMOTE_HOST;
     if (!isBaseHost && !url.hostname.endsWith(`.${MCP_APP_SANDBOX_REMOTE_HOST}`)) {
       return null;

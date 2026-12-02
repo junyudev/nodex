@@ -1,6 +1,7 @@
 import { act } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { resolveMcpWidgetMetadata } from "../../../shared/mcp-app/mcp-app-resource-contract";
+import { activateAppLocale, resetAppLocaleForTests } from "../app-locale";
 import { McpAppRuntime } from "./mcp-app-runtime";
 import type { McpAppHostApiHandlers } from "./mcp-app-port-rpc";
 
@@ -128,10 +129,12 @@ test("advertises model context only for an admitted Composer and rejects retired
 });
 
 afterEach(() => {
+  resetAppLocaleForTests();
   document.documentElement.removeAttribute("style");
 });
 
-test("sends resolved host styles initially and refreshes an attached App when only accent changes", async () => {
+test("refreshes an attached App when accent or display language changes", async () => {
+  await activateAppLocale("zh-CN");
   const runtime = new McpAppRuntime({
     capabilityId: "app-theme-test",
     currentToolName: "calendar",
@@ -178,6 +181,7 @@ test("sends resolved host styles initially and refreshes an attached App when on
         mcpApps: expect.objectContaining({
           hostContext: expect.objectContaining({
             theme: "light",
+            locale: "zh-CN",
             styles: { variables: { "--color-text-info": "#2451da" } },
           }),
         }),
@@ -196,6 +200,10 @@ test("sends resolved host styles initially and refreshes an attached App when on
         }),
       }),
     );
+    await activateAppLocale("en-US");
+    expect(api.notifyMcpAppsHostContext).toHaveBeenLastCalledWith({
+      hostContext: expect.objectContaining({ locale: "en-US" }),
+    });
     expect(api.runWidgetCode).toHaveBeenCalledTimes(1);
 
     await runtime.dispose();
@@ -226,7 +234,7 @@ test("a plugin file app receives its launch input and file capability through th
     },
     toolInput,
     toolResult: { content: [] },
-    pluginApp: { originKey: "field-notes", fileResource: true, request },
+    pluginApp: { modId: "notes", originKey: "field-notes", fileResource: true, request },
   });
   document.body.append(runtime.element);
   try {
@@ -267,7 +275,7 @@ test("a thread app routes text and context to its conversation callbacks", async
     },
     toolInput: {},
     toolResult: { content: [] },
-    pluginApp: { originKey: "notes", fileResource: false, request },
+    pluginApp: { modId: "notes", originKey: "notes", fileResource: false, request },
     sendFollowUpMessage,
     modelContext: { identity: "chat", isCurrent: () => true, update },
   });
