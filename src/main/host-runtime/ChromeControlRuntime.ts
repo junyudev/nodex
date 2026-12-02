@@ -14,7 +14,6 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import type { BrowserUsePeerAuthorizationMode } from "../../shared/browser-use-host-capability";
 import {
   BROWSER_PLUGIN_NODE_MODULE_DIR,
   CHROME_NATIVE_HOST_NAME,
@@ -56,7 +55,6 @@ import {
   type ChromeNativeHostInstallResult,
 } from "../browser-use/chrome/ChromeNativeHostInstaller";
 import type { BrowserConnectionInventory } from "../browser-use/chrome/browser-connection-facts";
-import { createBrowserUsePeerAuthorizer } from "../browser-use/browser-use-peer-authorizer";
 import type {
   BrowserRuntimeAvailability,
   VerifiedBrowserRuntimeBundle,
@@ -606,13 +604,15 @@ export interface ChromeControlRuntimeOptions {
   /** Verified Windows pins eligible for Chrome registration. Null retires the current pin. */
   readonly windowsComponentChanges?: Stream.Stream<VerifiedBrowserRuntimeBundle | null>;
   readonly registration: ChromeHostRegistration;
-  readonly peerAuthorizationMode: BrowserUsePeerAuthorizationMode;
   readonly platform: NodeJS.Platform;
   readonly architecture?: string;
   readonly isBrowserRunning?: ChromeControlRuntimePorts["isBrowserRunning"];
   readonly readBrowserPeer?: ConstructorParameters<
     typeof ChromeExtensionPipeRegistry
   >[0]["readBrowserPeer"];
+  readonly readHostPeer?: ConstructorParameters<
+    typeof ChromeExtensionPipeRegistry
+  >[0]["readHostPeer"];
   readonly localAppData?: string;
   readonly runtimeStateHome: string;
   readonly windowsInstallationDirectory?: string;
@@ -970,11 +970,7 @@ const chromeControlLayer = (
                 providerReady: snapshot.providerReady,
                 revision: snapshot.revision,
               }),
-            socketPeerAuthorizer: createBrowserUsePeerAuthorizer({
-              addonPath: bundle.paths.peerAuthorization,
-              mode: options.peerAuthorizationMode,
-              platform: options.platform,
-            }),
+            readHostPeer: options.readHostPeer ?? (() => null),
           });
         },
         requested,

@@ -24,23 +24,45 @@ NSString *ExecutablePath(pid_t pid) {
   return [[NSFileManager defaultManager] stringWithFileSystemRepresentation:name length:strlen(name)];
 }
 
-NSDictionary *BrowserIdentity(int fd) {
-  audit_token_t token{};
-  socklen_t size = sizeof(token);
-  if (getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &size) != 0 || size != sizeof(token)) {
+NSDictionary *CopyAppleGenericSigningInfo(SecCodeRef code) {
+  if (!code) return nil;
+  SecRequirementRef appleSigned = nullptr;
+  if (SecRequirementCreateWithString(CFSTR("anchor apple generic"), kSecCSDefaultFlags,
+                                     &appleSigned) != errSecSuccess) {
     return nil;
   }
+  const OSStatus status = SecCodeCheckValidity(code, kSecCSDefaultFlags, appleSigned);
+  CFRelease(appleSigned);
+  if (status != errSecSuccess) return nil;
 
-  NSData *audit = [NSData dataWithBytes:&token length:sizeof(token)];
-  SecCodeRef peer = nullptr;
+  CFDictionaryRef info = nullptr;
+  if (SecCodeCopySigningInformation(code, kSecCSSigningInformation, &info) != errSecSuccess ||
+      !info) {
+    return nil;
+  }
+  NSDictionary *signature = CFBridgingRelease(info);
+  NSString *signingIdentifier = signature[(__bridge NSString *)kSecCodeInfoIdentifier];
+  NSString *teamId = signature[(__bridge NSString *)kSecCodeInfoTeamIdentifier];
+  if (![signingIdentifier isKindOfClass:NSString.class] || !signingIdentifier.length ||
+      ![teamId isKindOfClass:NSString.class] || !teamId.length) {
+    return nil;
+  }
+  return @{@"teamId": teamId, @"signingIdentifier": signingIdentifier};
+}
+
+NSDictionary *CopyPidSigningInfo(pid_t pid) {
+  SecCodeRef code = nullptr;
   if (SecCodeCopyGuestWithAttributes(nullptr, (__bridge CFDictionaryRef)@{
-        (__bridge NSString *)kSecGuestAttributeAudit: audit
-      }, kSecCSDefaultFlags, &peer) != errSecSuccess) return nil;
-  CFRelease(peer);
+        (__bridge NSString *)kSecGuestAttributePid: @(pid)
+      }, kSecCSDefaultFlags, &code) != errSecSuccess) {
+    return nil;
+  }
+  NSDictionary *signing = CopyAppleGenericSigningInfo(code);
+  CFRelease(code);
+  return signing;
+}
 
-  const pid_t peerPid = audit_token_to_pid(token);
-  proc_bsdinfo connection{};
-  if (!ProcessInfo(peerPid, connection)) return nil;
+NSDictionary *BrowserAncestorIdentity(pid_t peerPid, const proc_bsdinfo &connection) {
   pid_t ancestorPid = static_cast<pid_t>(connection.pbi_ppid);
   NSString *application = nil;
   proc_bsdinfo chain[4]{};
@@ -63,39 +85,21 @@ NSDictionary *BrowserIdentity(int fd) {
       continue;
     }
 
-    SecCodeRef code = nullptr;
-    if (SecCodeCopyGuestWithAttributes(nullptr, (__bridge CFDictionaryRef)@{
-          (__bridge NSString *)kSecGuestAttributePid: @(ancestorPid)
-        }, kSecCSDefaultFlags, &code) != errSecSuccess) return nil;
-    CFDictionaryRef info = nullptr;
-    SecRequirementRef appleSigned = nullptr;
-    if (SecRequirementCreateWithString(CFSTR("anchor apple generic"), kSecCSDefaultFlags,
-                                       &appleSigned) != errSecSuccess) {
-      CFRelease(code);
+    NSDictionary *signing = CopyPidSigningInfo(ancestorPid);
+    if (!signing) return nil;
+    NSString *bundleId = signing[@"signingIdentifier"];
+    NSString *teamId = signing[@"teamId"];
+    proc_bsdinfo currentPeer{};
+    if (![bundleId isEqualToString:bundle.bundleIdentifier] ||
+        !ProcessInfo(peerPid, currentPeer) || !SameProcess(connection, currentPeer)) {
       return nil;
     }
-    const OSStatus status = SecCodeCheckValidity(code, kSecCSDefaultFlags, appleSigned);
-    CFRelease(appleSigned);
-    if (status == errSecSuccess) {
-      SecCodeCopySigningInformation(code, kSecCSSigningInformation, &info);
-    }
-    CFRelease(code);
-    if (!info) return nil;
-    NSDictionary *signature = CFBridgingRelease(info);
-    NSString *bundleId = signature[(__bridge NSString *)kSecCodeInfoIdentifier];
-    NSString *teamId = signature[(__bridge NSString *)kSecCodeInfoTeamIdentifier];
-    proc_bsdinfo currentPeer{};
-    if (!teamId.length || ![bundleId isEqualToString:bundle.bundleIdentifier] ||
-        !ProcessInfo(peerPid, currentPeer) || !SameProcess(connection, currentPeer)) return nil;
     for (int index = 0; index <= depth; ++index) {
       proc_bsdinfo current{};
-      if (!ProcessInfo(chain[index].pbi_pid, current) || !SameProcess(chain[index], current)) return nil;
+      if (!ProcessInfo(chain[index].pbi_pid, current) || !SameProcess(chain[index], current)) {
+        return nil;
+      }
     }
-    SecCodeRef currentCode = nullptr;
-    if (SecCodeCopyGuestWithAttributes(nullptr, (__bridge CFDictionaryRef)@{
-          (__bridge NSString *)kSecGuestAttributeAudit: audit
-        }, kSecCSDefaultFlags, &currentCode) != errSecSuccess) return nil;
-    CFRelease(currentCode);
 
     NSString *iconName = [bundle objectForInfoDictionaryKey:@"CFBundleIconFile"];
     NSString *iconPath = [iconName isKindOfClass:NSString.class]
@@ -105,7 +109,65 @@ NSDictionary *BrowserIdentity(int fd) {
   return nil;
 }
 
-napi_value ReadBrowserIdentity(napi_env env, napi_callback_info info) {
+bool ReadPeerAuditToken(int fd, audit_token_t &token) {
+  socklen_t size = sizeof(token);
+  return getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &size) == 0 && size == sizeof(token);
+}
+
+SecCodeRef CopyAuditTokenCode(const audit_token_t &token) {
+  NSData *audit = [NSData dataWithBytes:&token length:sizeof(token)];
+  SecCodeRef peer = nullptr;
+  if (SecCodeCopyGuestWithAttributes(nullptr, (__bridge CFDictionaryRef)@{
+        (__bridge NSString *)kSecGuestAttributeAudit: audit
+      }, kSecCSDefaultFlags, &peer) != errSecSuccess) return nullptr;
+  return peer;
+}
+
+NSDictionary *PeerIdentity(int fd) {
+  audit_token_t token{};
+  if (!ReadPeerAuditToken(fd, token)) return nil;
+  SecCodeRef peer = CopyAuditTokenCode(token);
+  if (!peer) return nil;
+  NSDictionary *signing = CopyAppleGenericSigningInfo(peer);
+  CFRelease(peer);
+  return signing;
+}
+
+NSDictionary *BrowserIdentity(int fd) {
+  audit_token_t token{};
+  if (!ReadPeerAuditToken(fd, token)) return nil;
+
+  SecCodeRef peer = CopyAuditTokenCode(token);
+  if (!peer) return nil;
+  CFRelease(peer);
+
+  const pid_t peerPid = audit_token_to_pid(token);
+  proc_bsdinfo connection{};
+  if (!ProcessInfo(peerPid, connection)) return nil;
+
+  NSDictionary *browser = BrowserAncestorIdentity(peerPid, connection);
+  if (!browser) return nil;
+
+  SecCodeRef currentCode = CopyAuditTokenCode(token);
+  if (!currentCode) return nil;
+  CFRelease(currentCode);
+  return browser;
+}
+
+napi_value CreateStringDictionary(napi_env env, NSDictionary *dictionary) {
+  napi_value object;
+  if (napi_create_object(env, &object) != napi_ok) return nullptr;
+  for (NSString *key in dictionary) {
+    napi_value value;
+    if (napi_create_string_utf8(env, [dictionary[key] UTF8String], NAPI_AUTO_LENGTH, &value) !=
+            napi_ok ||
+        napi_set_named_property(env, object, key.UTF8String, value) != napi_ok) return nullptr;
+  }
+  return object;
+}
+
+template <NSDictionary *(*ReadIdentity)(int)>
+napi_value ReadSocketIdentity(napi_env env, napi_callback_info info) {
   @autoreleasepool {
     napi_value result;
     napi_get_null(env, &result);
@@ -114,15 +176,8 @@ napi_value ReadBrowserIdentity(napi_env env, napi_callback_info info) {
     int32_t fd;
     if (napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr) != napi_ok || argc != 1 ||
         napi_get_value_int32(env, argv[0], &fd) != napi_ok || fd < 0) return result;
-    NSDictionary *identity = BrowserIdentity(fd);
-    if (!identity) return result;
-    if (napi_create_object(env, &result) != napi_ok) return nullptr;
-    for (NSString *key in identity) {
-      napi_value value;
-      if (napi_create_string_utf8(env, [identity[key] UTF8String], NAPI_AUTO_LENGTH, &value) != napi_ok ||
-          napi_set_named_property(env, result, key.UTF8String, value) != napi_ok) return nullptr;
-    }
-    return result;
+    NSDictionary *identity = ReadIdentity(fd);
+    return identity ? CreateStringDictionary(env, identity) : result;
   }
 }
 
@@ -149,10 +204,11 @@ napi_value IsBrowserRunning(napi_env env, napi_callback_info info) {
 
 napi_value Init(napi_env env, napi_value exports) {
   const napi_property_descriptor methods[] = {
-    {"readBrowserIdentity", nullptr, ReadBrowserIdentity, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"readBrowserIdentity", nullptr, ReadSocketIdentity<BrowserIdentity>, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"readPeerIdentity", nullptr, ReadSocketIdentity<PeerIdentity>, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"isBrowserRunning", nullptr, IsBrowserRunning, nullptr, nullptr, nullptr, napi_default, nullptr},
   };
-  return napi_define_properties(env, exports, 2, methods) == napi_ok ? exports : nullptr;
+  return napi_define_properties(env, exports, sizeof(methods) / sizeof(methods[0]), methods) == napi_ok ? exports : nullptr;
 }
 }
 

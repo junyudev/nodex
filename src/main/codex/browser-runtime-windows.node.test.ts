@@ -463,7 +463,6 @@ it.effect(
         },
         windowsBrowserReady: Deferred.await(ready),
         registration: { kind: "production", homeDirectory: "C:/Users/Nodex" },
-        peerAuthorizationMode: "packaged",
         platform: "win32",
         architecture: "x64",
         runtimeStateHome: "C:/Users/Nodex/Profile/runtime",
@@ -588,7 +587,6 @@ it.effect(
         windowsBrowserReady: Effect.void,
         windowsInstallationDirectory: install,
         registration: { kind: "production", homeDirectory: path.dirname(first.store) },
-        peerAuthorizationMode: "packaged",
         platform: "win32",
         runtimeStateHome,
       }).pipe(Layer.provide(Layer.merge(native, callbackRuntimeLayer)));

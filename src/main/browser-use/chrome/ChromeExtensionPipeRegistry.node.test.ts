@@ -16,7 +16,7 @@ import { TEST_CHROME_AUTHORITY } from "./chrome-test-fixture";
 const roots: string[] = [];
 const servers: Server[] = [];
 const peerIdentity = { signingIdentifier: "com.openai.chrome-host", teamId: "TESTTEAM" };
-const authorizePeer = () => ({ authorized: true, ...peerIdentity });
+const readHostPeer = () => peerIdentity;
 
 afterEach(async () => {
   for (const server of servers.splice(0)) {
@@ -146,7 +146,7 @@ describe("Chrome extension pipe registry", () => {
       directory,
       expectedPeerIdentity: peerIdentity,
       requestTimeoutMs: 500,
-      socketPeerAuthorizer: authorizePeer,
+      readHostPeer,
     });
 
     expect((await registry.refresh()).providerReady).toBe(true);
@@ -171,7 +171,7 @@ describe("Chrome extension pipe registry", () => {
       expectedPeerIdentity: peerIdentity,
       healthCheckIntervalMs: 60_000,
       requestTimeoutMs: 500,
-      socketPeerAuthorizer: authorizePeer,
+      readHostPeer,
     });
 
     const snapshot = await registry.start();
@@ -215,9 +215,9 @@ describe("Chrome extension pipe registry", () => {
       directory,
       authority: withMacChromiumFamilies(TEST_CHROME_AUTHORITY),
       expectedPeerIdentity: peerIdentity,
-      socketPeerAuthorizer: () => {
+      readHostPeer: () => {
         authorized += 1;
-        return authorizePeer();
+        return readHostPeer();
       },
       readBrowserPeer: () => {
         expect(authorized).toBe(++attributed);
@@ -262,7 +262,7 @@ describe("Chrome extension pipe registry", () => {
       healthCheckIntervalMs: 60_000,
       onDiagnostic: ({ code }) => diagnostics.push(code),
       requestTimeoutMs: 500,
-      socketPeerAuthorizer: authorizePeer,
+      readHostPeer,
     });
 
     expect(await registry.refresh()).toEqual({ instances: [], providerReady: false, revision: 0 });
@@ -292,7 +292,7 @@ describe("Chrome extension pipe registry", () => {
       expectedPeerIdentity: peerIdentity,
       healthCheckIntervalMs: 60_000,
       requestTimeoutMs: 500,
-      socketPeerAuthorizer: authorizePeer,
+      readHostPeer,
     });
     await registry.start();
 
@@ -318,7 +318,7 @@ describe("Chrome extension pipe registry", () => {
       authority: TEST_CHROME_AUTHORITY,
       directory,
       expectedPeerIdentity: peerIdentity,
-      socketPeerAuthorizer: authorizePeer,
+      readHostPeer,
     });
     expect(await registry.refresh()).toEqual({ instances: [], providerReady: false, revision: 0 });
   });
@@ -336,7 +336,7 @@ describe("Chrome extension pipe registry", () => {
       expectedPeerIdentity: peerIdentity,
       onDiagnostic: ({ code }) => diagnostics.push(code),
       requestTimeoutMs: 500,
-      socketPeerAuthorizer: () => ({ authorized: false, reason: "unsigned-peer" }),
+      readHostPeer: () => null,
     });
 
     const fault = await registry.refresh();
@@ -367,7 +367,7 @@ describe("Chrome extension pipe registry", () => {
       directory,
       expectedPeerIdentity: peerIdentity,
       onDiagnostic: ({ code }) => diagnostics.push(code),
-      socketPeerAuthorizer: authorizePeer,
+      readHostPeer,
     });
 
     expect(await registry.refresh()).toMatchObject({
@@ -396,7 +396,7 @@ describe("Chrome extension pipe registry", () => {
       directory,
       expectedPeerIdentity: peerIdentity,
       requestTimeoutMs: 500,
-      socketPeerAuthorizer: authorizePeer,
+      readHostPeer,
     });
 
     expect(await registry.refresh()).toEqual({
@@ -421,45 +421,23 @@ describe("Chrome extension pipe registry", () => {
     ]);
   });
 
-  test("rejects an authorized peer whose signed native-host identity does not match", async () => {
+  test.each([
+    { ...peerIdentity, teamId: "OTHERTEAM" },
+    { ...peerIdentity, signingIdentifier: "other-host" },
+  ])("rejects a signed peer whose native-host identity does not match", async (wrongIdentity) => {
     if (process.platform === "win32") return;
     const directory = await makeDirectory();
     const requests: Array<{ readonly method: string; readonly params: unknown }> = [];
-    await makeBackend(directory, "wrong-team.sock", {}, requests);
+    await makeBackend(directory, "wrong-peer.sock", {}, requests);
     const registry = new ChromeExtensionPipeRegistry({
       authority: TEST_CHROME_AUTHORITY,
       directory,
       expectedPeerIdentity: peerIdentity,
       requestTimeoutMs: 500,
-      socketPeerAuthorizer: () => ({
-        authorized: true,
-        signingIdentifier: peerIdentity.signingIdentifier,
-        teamId: "OTHERTEAM",
-      }),
+      readHostPeer: () => wrongIdentity,
     });
 
     expect(await registry.refresh()).toMatchObject({ instances: [], providerReady: false });
     expect(requests).toEqual([]);
-  });
-
-  test("binds the native verifier identity to the exact attested host", async () => {
-    if (process.platform === "win32") return;
-    const directory = await makeDirectory();
-    const requests: Array<{ readonly method: string; readonly params: unknown }> = [];
-    await makeBackend(directory, "native-host.sock", {}, requests);
-    const registry = new ChromeExtensionPipeRegistry({
-      authority: TEST_CHROME_AUTHORITY,
-      directory,
-      expectedPeerIdentity: peerIdentity,
-      requestTimeoutMs: 500,
-      socketPeerAuthorizer: () => ({
-        authorized: false,
-        reason: "generic-app-allowlist-miss",
-        ...peerIdentity,
-      }),
-    });
-
-    expect((await registry.refresh()).providerReady).toBe(true);
-    expect(requests.map(({ method }) => method)).toEqual(["getInfo"]);
   });
 });
