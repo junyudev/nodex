@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { decodeHomeScope, rememberRecentHomeScope, type HomeScope } from "../../shared/home-scope";
 import { WorkbenchRecentPageSessionSchema } from "../../shared/schemas/workbench";
 import type { WorkbenchRecentPageSession } from "./types";
 import {
@@ -48,8 +49,7 @@ export interface WorkbenchSidebarPreferences {
   readonly listExtraPages: SidebarListExtraPagesState;
   readonly chatOrder: SidebarChatOrder;
   readonly organize: SidebarOrganize;
-  /** The one Project the attention lanes and the Inbox entry show, or null for all of them. */
-  readonly scopeProjectId: string | null;
+  readonly recentHomeScopes: readonly HomeScope[];
   /** The lists Attention view leaves out. */
   readonly hiddenShelves: readonly SidebarOptionalShelf[];
   /** The lines Attention view's rows give to what each chat is about. */
@@ -88,7 +88,7 @@ function makeDefaultWorkbenchProfilePreferences(): WorkbenchProfilePreferences {
       listExtraPages: {},
       chatOrder: "activity",
       organize: normalizeSidebarOrganize(undefined),
-      scopeProjectId: null,
+      recentHomeScopes: [],
       hiddenShelves: [],
       previewLines: DEFAULT_SIDEBAR_CHAT_PREVIEW_LINES,
       autoSettleDays: DEFAULT_SIDEBAR_AUTO_SETTLE_DAYS,
@@ -103,6 +103,14 @@ function readRecord(value: unknown): Record<string, unknown> | null {
     return null;
   }
   return value as Record<string, unknown>;
+}
+
+function normalizeRecentHomeScopes(value: unknown): readonly HomeScope[] {
+  if (!Array.isArray(value)) return [];
+  return value.reduceRight<readonly HomeScope[]>((recent, candidate: unknown) => {
+    const scope = decodeHomeScope(candidate);
+    return scope ? rememberRecentHomeScope(recent, scope) : recent;
+  }, []);
 }
 
 function normalizeRecentPageSessions(value: unknown): RecentPageSession[] {
@@ -177,10 +185,7 @@ function normalizeWorkbenchProfilePreferencesAtBoundary(
       listExtraPages: normalizeSidebarListExtraPages(sidebar?.listExtraPages),
       chatOrder: normalizeSidebarChatOrder(sidebar?.chatOrder),
       organize: normalizeSidebarOrganize(sidebar?.organize),
-      scopeProjectId:
-        typeof sidebar?.scopeProjectId === "string" && sidebar.scopeProjectId.length > 0
-          ? sidebar.scopeProjectId
-          : null,
+      recentHomeScopes: normalizeRecentHomeScopes(sidebar?.recentHomeScopes),
       hiddenShelves: normalizeSidebarHiddenShelves(sidebar?.hiddenShelves),
       previewLines: normalizeSidebarChatPreviewLines(sidebar?.previewLines),
       autoSettleDays: normalizeSidebarAutoSettleDays(sidebar?.autoSettleDays),
@@ -401,11 +406,13 @@ export function useWorkbenchProfilePreferences() {
     [update],
   );
 
-  const setSidebarScopeProjectId = useCallback(
-    (scopeProjectId: string | null) => {
+  const rememberHomeScope = useCallback(
+    (scope: HomeScope) => {
       update((current) => {
-        if (current.sidebar.scopeProjectId === scopeProjectId) return current;
-        return { ...current, sidebar: { ...current.sidebar, scopeProjectId } };
+        const previous = current.sidebar.recentHomeScopes;
+        const recentHomeScopes = rememberRecentHomeScope(previous, scope);
+        if (recentHomeScopes === previous) return current;
+        return { ...current, sidebar: { ...current.sidebar, recentHomeScopes } };
       });
     },
     [update],
@@ -516,7 +523,7 @@ export function useWorkbenchProfilePreferences() {
       setSidebarListExtraPages,
       setSidebarChatOrder,
       setSidebarOrganize,
-      setSidebarScopeProjectId,
+      rememberHomeScope,
       setSidebarHiddenShelves,
       setSidebarPreviewLines,
       setSidebarAutoSettleDays,
@@ -534,7 +541,7 @@ export function useWorkbenchProfilePreferences() {
       setSidebarListExtraPages,
       setSidebarChatOrder,
       setSidebarOrganize,
-      setSidebarScopeProjectId,
+      rememberHomeScope,
       setSidebarHiddenShelves,
       setSidebarPreviewLines,
       setSidebarAutoSettleDays,

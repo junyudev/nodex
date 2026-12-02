@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
 import { legacyAgentInstanceId } from "../agents/legacy-identity";
 import { parseDatabaseId } from "../database-identities";
+import { ALL_HOME_SCOPE, chosenHomeScope } from "../home-scope";
 
 import {
   createDefaultWorkbenchLayoutSnapshotV3,
@@ -461,7 +462,7 @@ describe("WorkbenchLayoutSnapshotV6Schema", () => {
     });
 
     expect(migrated).toMatchObject({
-      version: 11,
+      version: 12,
       location: { kind: "project", projectId: "alpha" },
       databaseSearchByProject: { alpha: "owner:me" },
     });
@@ -614,7 +615,65 @@ describe("WorkbenchLayoutSnapshotV6Schema", () => {
   });
 });
 
-describe("WorkbenchLayoutSnapshotSchema v10", () => {
+describe("WorkbenchLayoutSnapshotSchema v12", () => {
+  test("adds default Home scopes when restoring a v11 window", () => {
+    const previous = {
+      version: 11,
+      location: { kind: "library" },
+      homeLocation: { kind: "project", projectId: "alpha" },
+      databaseSearchByProject: { alpha: "owner:me" },
+      scenesByOwnerKey: {},
+    };
+
+    expect(WorkbenchLayoutSnapshotSchema.parse(previous)).toEqual({
+      ...previous,
+      version: 12,
+      homeScope: ALL_HOME_SCOPE,
+      lastChosenHomeScope: null,
+    });
+  });
+
+  test("defaults malformed or missing scopes without discarding the layout", () => {
+    const layout = createDefaultWorkbenchLayoutSnapshot();
+    const location = { kind: "project", projectId: "alpha" };
+    expect(
+      WorkbenchLayoutSnapshotSchema.parse({
+        ...layout,
+        location,
+        homeScope: { kind: "invalid" },
+        lastChosenHomeScope: "alpha",
+      }),
+    ).toEqual({ ...layout, location, homeLocation: location });
+    expect(
+      WorkbenchLayoutSnapshotSchema.parse({
+        version: 12,
+        location: layout.location,
+        homeLocation: layout.homeLocation,
+        databaseSearchByProject: {},
+        scenesByOwnerKey: {},
+      }),
+    ).toEqual(layout);
+  });
+
+  test("round-trips the current Home scope and the last chosen scope", () => {
+    const chosen = chosenHomeScope(["beta", "alpha", null]);
+    const layout = {
+      ...createDefaultWorkbenchLayoutSnapshot(),
+      homeScope: chosen,
+      lastChosenHomeScope: chosen,
+    };
+
+    expect(WorkbenchLayoutSnapshotSchema.parse(JSON.parse(JSON.stringify(layout)))).toEqual(layout);
+    expect(WorkbenchLayoutSnapshotSchema.parse({ ...layout, homeScope: ALL_HOME_SCOPE })).toEqual({
+      ...layout,
+      homeScope: ALL_HOME_SCOPE,
+    });
+    expect(
+      WorkbenchLayoutSnapshotSchema.parse({ ...layout, lastChosenHomeScope: ALL_HOME_SCOPE })
+        .lastChosenHomeScope,
+    ).toBeNull();
+  });
+
   test("migrates v9 Window Sessions with formerly routed Pages in Space", () => {
     const surface = {
       id: "page-tab",
@@ -632,9 +691,10 @@ describe("WorkbenchLayoutSnapshotSchema v10", () => {
       },
     );
     const restored = WorkbenchLayoutSnapshotSchema.parse({
-      ...createDefaultWorkbenchLayoutSnapshot(),
+      ...createDefaultWorkbenchLayoutSnapshotV7(),
       version: 9,
       location: LIBRARY_SCENE_OWNER,
+      homeLocation: { kind: "empty" },
       scenesByOwnerKey: {
         library: {
           ...current,
@@ -649,7 +709,7 @@ describe("WorkbenchLayoutSnapshotSchema v10", () => {
       },
     });
 
-    expect(restored.version).toBe(11);
+    expect(restored.version).toBe(12);
     expect(restored.scenesByOwnerKey.library).toEqual(current);
   });
 
@@ -665,7 +725,7 @@ describe("WorkbenchLayoutSnapshotSchema v10", () => {
 
     const parsed = WorkbenchLayoutSnapshotSchema.parse(v8);
 
-    expect(parsed.version).toBe(11);
+    expect(parsed.version).toBe(12);
     expect(parsed.location).toEqual({ kind: "inbox" });
     expect(parsed.homeLocation).toEqual({ kind: "inbox" });
     expect(parsed.scenesByOwnerKey).toEqual({ library });
@@ -783,7 +843,7 @@ describe("WorkbenchLayoutSnapshotSchema locations", () => {
         ...createDefaultWorkbenchLayoutSnapshotV7(),
         location: legacy,
       });
-      expect(parsed.version).toBe(11);
+      expect(parsed.version).toBe(12);
       expect(parsed.location).toEqual(current);
       expect(parsed.homeLocation).toEqual(current);
       expect(WorkbenchLayoutSnapshotSchema.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(
@@ -833,7 +893,7 @@ describe("WorkbenchLayoutSnapshotSchema locations", () => {
     "decodes a saved Automations Home checkpoint from its $returnTo.kind origin",
     ({ returnTo, home }) => {
       const parsed = WorkbenchLayoutSnapshotSchema.parse({
-        ...createDefaultWorkbenchLayoutSnapshot(),
+        ...createDefaultWorkbenchLayoutSnapshotV7(),
         version: 8,
         location: { kind: "pages" },
         homeLocation: { kind: "automations", path: "/automations", returnTo },

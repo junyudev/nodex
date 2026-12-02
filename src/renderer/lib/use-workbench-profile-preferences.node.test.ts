@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
+import { ALL_HOME_SCOPE, chosenHomeScope, homeScopeOnly } from "../../shared/home-scope";
 import {
   legacyWorkbenchProfilePreferencesStorageKey,
   loadWorkbenchProfilePreferencesFromStorage,
@@ -104,8 +105,7 @@ describe("Workbench profile preferences", () => {
       chatOrder: "manual",
       // A Profile that never chose an arrangement keeps chats under their Projects.
       organize: "project",
-      // A scope that is not a Project id shows every Project.
-      scopeProjectId: null,
+      recentHomeScopes: [],
       // Active always shows, so only the lists that can hide stay hidden.
       hiddenShelves: ["working", "settled"],
       // Turning previews off is a choice of its own, not a missing value.
@@ -120,6 +120,30 @@ describe("Workbench profile preferences", () => {
       "view-a": true,
       "view-b": false,
     });
+  });
+
+  test("loads the most recent distinct multi-place Home scopes from Profile storage", () => {
+    const mostRecent = chosenHomeScope(["beta", "alpha", null]);
+    const next = chosenHomeScope(["gamma", null]);
+    const third = chosenHomeScope(["delta", "epsilon"]);
+    const preferences = normalizeWorkbenchProfilePreferences({
+      sidebar: {
+        recentHomeScopes: [
+          null,
+          { kind: "invalid" },
+          ALL_HOME_SCOPE,
+          homeScopeOnly("alpha"),
+          mostRecent,
+          { kind: "chosen", projectIds: ["gamma", 42, "gamma"], projectless: true },
+          chosenHomeScope(["alpha", "beta", null]),
+          third,
+          chosenHomeScope(["old-a", "old-b"]),
+        ],
+      },
+    });
+
+    expect(normalizeWorkbenchProfilePreferences(undefined).sidebar.recentHomeScopes).toEqual([]);
+    expect(preferences.sidebar.recentHomeScopes).toEqual([mostRecent, next, third]);
   });
 
   test("orders chats by activity unless manual order was chosen", () => {

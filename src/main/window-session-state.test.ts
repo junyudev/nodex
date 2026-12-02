@@ -17,6 +17,7 @@ import {
   type WorkbenchLayoutSnapshot,
   type WorkbenchSceneLocation,
 } from "../shared/workbench-layout";
+import { ALL_HOME_SCOPE, chosenHomeScope } from "../shared/home-scope";
 import { getWorkbenchPanelActiveLeaf } from "../shared/workbench-panel-layout";
 import {
   createWorkbenchSessionViewTab,
@@ -206,7 +207,7 @@ describe("WindowSessionState", () => {
 
       expect(session.lifecycle).toEqual({ state: "open" });
       expect(session.layoutRevision).toBe(0);
-      expect(session.layout.version).toBe(11);
+      expect(session.layout.version).toBe(12);
       expect(getActiveProjectId(session.layout)).toBeNull();
       expect(catalog?.version).toBe(3);
       expect(catalog?.sessions).toHaveLength(1);
@@ -544,8 +545,11 @@ describe("WindowSessionState", () => {
         },
       });
       const sceneKey = makeWorkbenchSceneKey(owner);
+      const chosen = chosenHomeScope(["project-2", "project-1", null]);
       const sourceLayout = {
         ...makeLayout("threads", "project-1"),
+        homeScope: chosen,
+        lastChosenHomeScope: chosen,
         location: {
           kind: "session" as const,
           sessionId: "project-session-1",
@@ -571,6 +575,8 @@ describe("WindowSessionState", () => {
       expect(cloneSurfaceIds).not.toEqual(sourceSurfaceIds);
       expect(getActiveProjectId(clone.layout)).toBe("project-1");
       expect(clone.layoutRevision).toBe(0);
+      expect(clone.layout.homeScope).toEqual(chosen);
+      expect(clone.layout.lastChosenHomeScope).toEqual(chosen);
 
       state.attachWindow(2, clone.id);
       const cloneScene = clone.layout.scenesByOwnerKey[sceneKey]!;
@@ -589,6 +595,7 @@ describe("WindowSessionState", () => {
       });
       saveLayout(state, 2, clone.id, 1, {
         ...clone.layout,
+        homeScope: ALL_HOME_SCOPE,
         scenesByOwnerKey: {
           ...clone.layout.scenesByOwnerKey,
           [sceneKey]: divergentScene,
@@ -598,6 +605,14 @@ describe("WindowSessionState", () => {
       const reloaded = (await launch(userDataPath)).readCatalog();
       const reloadedSource = reloaded?.sessions.find((entry) => entry.id === source.id);
       const reloadedClone = reloaded?.sessions.find((entry) => entry.id === clone.id);
+      expect(reloadedSource?.layout).toMatchObject({
+        homeScope: chosen,
+        lastChosenHomeScope: chosen,
+      });
+      expect(reloadedClone?.layout).toMatchObject({
+        homeScope: ALL_HOME_SCOPE,
+        lastChosenHomeScope: chosen,
+      });
       expect(
         reloadedSource?.layout.scenesByOwnerKey[sceneKey]?.panelSurfacesById["clone-only-tab"],
       ).toBeUndefined();
@@ -887,7 +902,7 @@ describe("WindowSessionState", () => {
         lifecycle: { state: "open" },
         layoutRevision: 7,
         layout: {
-          version: 11,
+          version: 12,
           location: {
             kind: "project",
             projectId: "legacy",
@@ -937,7 +952,7 @@ describe("WindowSessionState", () => {
         lifecycle: { state: "open" },
         layoutRevision: 0,
         layout: {
-          version: 11,
+          version: 12,
           location: {
             kind: "project",
             projectId: "legacy",

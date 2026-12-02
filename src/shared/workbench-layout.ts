@@ -1,4 +1,5 @@
 import type { PluginAppBinding } from "./agent-plugins/app-entrypoints";
+import { ALL_HOME_SCOPE, type HomeScope } from "./home-scope";
 import type { WorkbenchSessionViewSnapshot } from "./workbench-session-view";
 import type {
   WorkbenchSceneKey,
@@ -330,9 +331,13 @@ export type WorkbenchPrimaryDestination =
   | "insights";
 
 export interface WorkbenchLayoutSnapshot {
-  readonly version: 11;
+  readonly version: 12;
   readonly location: Exclude<WorkbenchLocation, { readonly kind: "pending-worktree" }>;
   readonly homeLocation: WorkbenchHomeLocation;
+  /** Which Projects this window's Home shows. */
+  readonly homeScope: HomeScope;
+  /** The places this window chose last, so `⌥⌘0` can switch back from every Project. */
+  readonly lastChosenHomeScope: HomeScope | null;
   readonly databaseSearchByProject: Record<string, string>;
   readonly scenesByOwnerKey: Record<WorkbenchSceneKey, WorkbenchSceneSnapshot>;
 }
@@ -423,9 +428,11 @@ export function createDefaultWorkbenchLayoutSnapshotV7(): WorkbenchLayoutSnapsho
 
 export function createDefaultWorkbenchLayoutSnapshot(): WorkbenchLayoutSnapshot {
   return {
-    version: 11,
+    version: 12,
     location: { kind: "empty" },
     homeLocation: { kind: "empty" },
+    homeScope: ALL_HOME_SCOPE,
+    lastChosenHomeScope: null,
     databaseSearchByProject: {},
     scenesByOwnerKey: {},
   };

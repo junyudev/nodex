@@ -68,6 +68,7 @@ import type {
 import { parseDatabaseId, parseDatabaseViewId } from "../database-identities";
 import type { LibraryPlacedResourceTarget } from "../library-module";
 import { normalizeAutomationsLayout } from "../automations-route";
+import { ALL_HOME_SCOPE, decodeHomeScope } from "../home-scope";
 
 const UnknownRecordSchema = z.record(z.string(), z.unknown());
 
@@ -1172,13 +1173,31 @@ const migrateWorkbenchLayoutSnapshotToV11 = (value: unknown): unknown => {
   };
 };
 
+/** Each window keeps its own Home scope; a window saved before it shows every Project. */
+const migrateWorkbenchLayoutSnapshotToV12 = (value: unknown): unknown => {
+  const record = asLocationRecord(migrateWorkbenchLayoutSnapshotToV11(value));
+  if (record?.version !== 11) return record ?? value;
+  return { ...record, version: 12, homeScope: ALL_HOME_SCOPE, lastChosenHomeScope: null };
+};
+
 export const WorkbenchLayoutSnapshotSchema: z.ZodType<WorkbenchLayoutSnapshot> = z.preprocess(
-  migrateWorkbenchLayoutSnapshotToV11,
+  migrateWorkbenchLayoutSnapshotToV12,
   z
     .object({
-      version: z.literal(11),
+      version: z.literal(12),
       location: PersistedWorkbenchLocationSchemaCurrent,
       homeLocation: WorkbenchHomeLocationSchema,
+      homeScope: z
+        .unknown()
+        .optional()
+        .transform((value) => decodeHomeScope(value) ?? ALL_HOME_SCOPE),
+      lastChosenHomeScope: z
+        .unknown()
+        .optional()
+        .transform((value) => {
+          const scope = decodeHomeScope(value);
+          return scope?.kind === "chosen" ? scope : null;
+        }),
       databaseSearchByProject: StringRecordSchema.catch({}),
       scenesByOwnerKey: z.record(z.string().min(1), WorkbenchSceneSnapshotSchema),
     })

@@ -9,6 +9,7 @@ import type {
 } from "../../shared/workbench-layout";
 import { WorkbenchLayoutSnapshotSchema } from "../../shared/schemas/workbench-layout";
 import { normalizeAutomationsPath } from "../../shared/automations-route";
+import type { HomeScope } from "../../shared/home-scope";
 import {
   getRestorableWorkbenchLocation,
   getWorkbenchHomeLocation,
@@ -38,6 +39,8 @@ export interface WorkbenchLocationHistory {
 export interface WorkbenchWindowState {
   readonly location: WorkbenchLocation;
   readonly homeLocation: WorkbenchHomeLocation;
+  readonly homeScope: HomeScope;
+  readonly lastChosenHomeScope: HomeScope | null;
   readonly databaseSearchByProject: Readonly<Record<string, string>>;
   readonly scenesByOwnerKey: Readonly<Record<string, WorkbenchSceneSnapshot>>;
   readonly history: WorkbenchLocationHistory;
@@ -55,6 +58,8 @@ export function createWorkbenchWindowState(
   return {
     location: snapshot.location,
     homeLocation: snapshot.homeLocation,
+    homeScope: snapshot.homeScope,
+    lastChosenHomeScope: snapshot.lastChosenHomeScope,
     databaseSearchByProject: snapshot.databaseSearchByProject,
     scenesByOwnerKey: snapshot.scenesByOwnerKey,
     history: {
@@ -493,7 +498,7 @@ export function reconcileMissingWorkbenchSession(
 
 export function replaceWorkbenchWindowSnapshot(
   state: WorkbenchWindowState,
-  snapshot: WorkbenchLayoutSnapshot | WorkbenchLayoutSnapshotV7 | WorkbenchLayoutSnapshotV6,
+  snapshot: Parameters<typeof createWorkbenchWindowState>[0],
 ): WorkbenchWindowState {
   return {
     ...createWorkbenchWindowState(snapshot),
@@ -504,9 +509,11 @@ export function replaceWorkbenchWindowSnapshot(
 export function snapshotWorkbenchWindowState(state: WorkbenchWindowState): WorkbenchLayoutSnapshot {
   const location = getRestorableWorkbenchLocation(state.location);
   return {
-    version: 11,
+    version: 12,
     location,
     homeLocation: getWorkbenchHomeLocation(location) ?? state.homeLocation,
+    homeScope: state.homeScope,
+    lastChosenHomeScope: state.lastChosenHomeScope,
     databaseSearchByProject: {
       ...state.databaseSearchByProject,
     },
