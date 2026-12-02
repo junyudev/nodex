@@ -1,0 +1,1 @@
+Agents can answer questions about your usage, such as how many tokens you used this week or which models did most of the work. They read the same counts Insights shows, only after you allow Nodex to read your agent history, and they cannot change that choice.

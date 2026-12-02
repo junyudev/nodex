@@ -27,6 +27,9 @@
       "path": "./packages/insights-cards/tsconfig.json"
     },
     {
+      "path": "./packages/insights/tsconfig.json"
+    },
+    {
       "path": "./packages/nodex-card/tsconfig.json"
     },
     {

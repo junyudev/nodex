@@ -414,7 +414,14 @@ as the `nodex-mods` marketplace.
 
 A Mod source is where an installed Mod came from, which also decides how it
 updates: a reviewed copy of a folder, a reviewed checkout of a Git repository
-at a ref, or a Developing Mod's folder.
+at a ref, a Developing Mod's folder, or a Bundled Mod's package in the app.
+
+### Bundled Mod
+
+A Bundled Mod ships inside Nodex and is read in place from the app, without a
+review. It is on by default and updates with the app; the person can turn it
+off or uninstall it, and Nodex remembers an uninstall until they add it back. A
+Mod the person installs under the same name takes its place. Insights is one.
 
 ### Developing Mod
 
@@ -425,8 +432,16 @@ could not read for its author, without another review.
 ### Nodex contribution
 
 A Nodex contribution is something a Mod adds to Nodex itself, declared in its
-`app.jyu.nodex/mod.json`: a view, a command or a theme. A Mod's own MCP server
-runs it. A contribution never adds a persisted Block type.
+`app.jyu.nodex/mod.json`: a view, a command or a theme. A view is a package
+file or an MCP App on the Mod's own MCP server, which also runs its commands. A
+contribution never adds a persisted Block type.
+
+### Mod Nodex tool
+
+A Mod Nodex tool is a Nodex tool a Mod declares in its `mod.json` so its views
+can call it, approved when the person reviews the Mod. It runs on the person's
+authority, not an Agent turn, so only tools with such an executor qualify; the
+first is `get_usage_history`.
 
 ### Codex-native plugin
 
@@ -456,6 +471,26 @@ the app on request. A global Entry point opens a full-size app, a thread Entry
 point opens a panel beside a chat, a page Entry point opens a panel beside a
 Page, and a file Entry point opens an app for a file of a declared type. A Mod
 declares its Entry points as views in its `mod.json`.
+
+### Usage history
+
+Usage history is Nodex's private record of what a person's agents did: token,
+model, cost and message counts read from Claude Code and Codex transcripts,
+Nodex's own turn records, and the Library's activity. It keeps counts only.
+Agents read it with `get_usage_history`; Insights draws it. See the
+[usage history specification](docs/product-specs/usage-history-behavior.md).
+
+### Agent history access
+
+Agent history access is the Profile grant that lets Nodex read provider
+transcripts into Usage history. Only the person changes it, in Settings or in a
+Nodex confirmation a Mod can ask for; withdrawing it forgets what was read.
+
+### Insights
+
+Insights is the Bundled Mod that draws Usage history as a page and two share
+cards. `npx nodex-card` serves the same page from ccusage. See
+[ADR 0093](docs/adr/0093-insights-is-a-mod.md).
 
 ### Nodex Account Connection
 

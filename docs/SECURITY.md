@@ -1391,13 +1391,20 @@ provides attribution, and removing it drops Agent authorship.
 - Dictation history is stored beneath the active Profile in current-user-only directories/files with atomic metadata replacement, bounded audio/transcript sizes, non-path recording identities, and symlink/path-escape rejection. Native Save-dialog export is explicit user action; history files are not Core or conversation authority.
 - Logs and remote diagnostics may contain only stable session/attempt identity, surface, gesture, stage, duration/latency/byte counts, stop reason/action, HTTP status, and stable error/native constructor names. Audio, transcript, dictionary content, microphone labels, clipboard content, raw request bodies, and service response bodies are prohibited.
 
-### Insights
+### Usage history
 
-Reading provider history needs an explicit per-Profile grant, and withdrawing it deletes the ledger.
-The Agent Runtime reads transcripts only for their counts and stores no prompts or content. Its one
-network request fetches a public model price table and carries no user, model or usage data. Share
-cards are drawn on the device from counts alone, and the card save path comes from a native dialog,
-never from the renderer. See [Insights Behavior](product-specs/insights-behavior.md).
+- **The grant.** Reading provider history needs Agent history access, an explicit per-Profile
+  grant that only the person changes, in Settings or a Nodex confirmation. Agents cannot change it.
+- **Withdrawing.** Withdrawing interrupts a read in progress, then deletes the ledger.
+- **What is kept.** The Agent Runtime reads transcripts only for their counts and stores no prompts
+  or content.
+- **Network.** Its one network request fetches a public model price table and carries no user,
+  model or usage data.
+- **Who reads it.** `get_usage_history` returns counts only. It serves Agents, and Mods that
+  declare it.
+- **Share cards.** Insights draws them on the device from counts alone.
+
+See [usage history](product-specs/usage-history-behavior.md).
 
 ## Current Gaps
 
@@ -1452,5 +1459,34 @@ install review states this and lists every server command, hook and Nodex contri
 - Tools that a Mod reserves for its commands are callable only through Nodex's own interface
   lease. Session leases neither list nor call them, so an Agent cannot invoke a Mod's commands.
 - A command receives only the context kinds it declares, only when the person runs it.
+- **Views run in Nodex's own sandbox.** MCP Apps views, other than those written for the
+  `window.openai` compatibility shell, load from a Nodex-owned local scheme:
+  - the shell and the guest frame each get their own origin per sandbox;
+  - Main sets the guest's CSP header before the document parses. Without declared domains it
+    allows no connections, and images, fonts and media come only from `data:` and `blob:`;
+  - the existing attachment, navigation and permission gates apply.
+
+  Each Mod's storage lives in its own persistent partition, which is cleared when the Mod is
+  removed. WebRTC is outside the document CSP's guarantee.
+
+- **Shortcuts.** Workbench shortcuts typed inside a view reach the owning window only when they
+  are the person's keys:
+  - Main checks the guest's attachment, its focused frame and the current keymap revision before
+    it forwards one;
+  - a view cannot send a command of its own.
+- **Package-file views** are read from the installed generation. A file that is not inside the
+  package, or no longer matches the reviewed digest, does not open. They run no server process.
+- **Nodex tools.** A view calls a Nodex tool only if the installed manifest declares it, and the
+  review showed it. Such a tool runs on the person's authority with read-only access to what it
+  names.
+- **Host requests.**
+  - Clipboard writes are bounded and validated as PNG or text.
+  - Saving goes through the system dialog parented to the view's window, so the person chooses
+    the destination.
+  - Asking for Agent history access only lets a Mod ask. Nodex asks the person, and the change
+    goes through Nodex's own renderer command.
+- **Bundled Mods** ship inside the signed app and are read in place without a review. Adding one
+  back after an uninstall needs no review either, and a Mod the person installs under the same
+  name replaces one.
 - Registry writes are atomic, staging is cleared at startup, and reviewed generations are
   immutable while a Session holds them.

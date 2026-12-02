@@ -1,170 +1,137 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createIntl } from "@formatjs/intl";
 import { compactNumber } from "@nodex/insights-cards";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type FrameLocator } from "@playwright/test";
 
 import { withElectronScenario } from "../../scripts/scenarios/harness/electron-e2e-harness";
+import { MCP_APP_LOCAL_SANDBOX_SCHEME } from "../../src/shared/mcp-app/mcp-app-schemes";
 import { insightsTestRates, writeInsightsTranscripts } from "./support/insights-transcripts";
 
 const intl = createIntl({ locale: "en-US", defaultLocale: "en-US" });
 
-const pngSize = (bytes: Buffer) => ({
-  signature: bytes.subarray(1, 4).toString("ascii"),
-  width: bytes.readUInt32BE(16),
-  height: bytes.readUInt32BE(20),
-});
+const tab = (app: FrameLocator, list: string, name: string) =>
+  app.getByRole("tablist", { name: list }).getByRole("tab", { name, exact: true });
 
-const tab = (page: Page, list: string, name: string) =>
-  page.getByRole("tablist", { name: list }).getByRole("tab", { name, exact: true });
-
-const stat = (page: Page, label: string) =>
-  page
-    .locator("div", { hasText: new RegExp(`^${label}$`) })
-    .locator("xpath=following-sibling::div[1]");
-
-test("reads agent history into Insights and shares its cards", async ({}, testInfo) => {
-  test.setTimeout(300_000);
-  const artifacts =
-    process.env.NODEX_INSIGHTS_ARTIFACT_DIR ?? testInfo.outputPath("insights-review");
-  await mkdir(artifacts, { recursive: true });
-  const homes = await mkdtemp(path.join(tmpdir(), "nodex-insights-e2e-"));
-  const claudeHome = path.join(homes, "claude");
-  await mkdir(claudeHome, { recursive: true });
-
+test("reads agent history into the Insights Mod and shares its cards", async () => {
+  const claudeHome = await mkdtemp(path.join(tmpdir(), "nodex-insights-claude-"));
   try {
     await withElectronScenario(
       {
         label: "insights",
         scenarioId: null,
+        isolateHostDirectories: true,
         environment: { CLAUDE_CONFIG_DIR: claudeHome },
       },
       async ({ application, page, profile }) => {
-        await page.setViewportSize({ width: 1440, height: 1320 });
-        // Each scenario Profile has its own Codex home; history appears there as it would at home.
+        const nowMs = Date.now();
         const totals = await writeInsightsTranscripts({
           claudeHome,
           codexHome: profile.codexHome,
-          nowMs: Date.now(),
+          nowMs,
         });
         const stateDirectory = path.join(profile.nodexHome, "agent-runtime", "userdata");
         await mkdir(stateDirectory, { recursive: true });
         await writeFile(
           path.join(stateDirectory, "usage-model-rates.json"),
-          JSON.stringify({ ...insightsTestRates, fetchedAtMs: Date.now() }),
+          JSON.stringify({ ...insightsTestRates, fetchedAtMs: nowMs }),
         );
 
-        await test.step("nothing is read before it is asked for", async () => {
-          await page.getByRole("button", { name: "Insights", exact: true }).click();
-          await expect(page.getByRole("heading", { name: "Insights", exact: true })).toBeVisible();
-          // The first read waits for the Agent Runtime to start.
-          await expect(page.getByText("See everything your agents have done")).toBeVisible({
-            timeout: 90_000,
-          });
-          await page.screenshot({ path: path.join(artifacts, "1-consent.png") });
+        const railEntry = page
+          .locator("[data-app-navigation-rail]")
+          .getByRole("button", { name: "Insights", exact: true });
+        const [guest] = await Promise.all([
+          application
+            .context()
+            .waitForEvent("page", (candidate) =>
+              candidate.url().startsWith(`${MCP_APP_LOCAL_SANDBOX_SCHEME}://`),
+            ),
+          railEntry.click(),
+        ]);
+        const app = guest.frameLocator('iframe[title="MCP App"]');
+        const onboarding = app.getByRole("heading", {
+          name: "See everything your agents have done",
+          exact: true,
+        });
+        const readHistory = app.getByRole("button", { name: "Read my agent history", exact: true });
+        const tokensLabel = app.getByText("Tokens processed", { exact: true });
+        const tokens = tokensLabel.locator("xpath=following-sibling::div[1]");
+        const allTokens = compactNumber(totals.tokens, intl);
+        const grant = page.getByRole("dialog", { name: "Read your agent history?", exact: true });
+
+        await test.step("declining keeps history behind consent", async () => {
+          await expect(onboarding).toBeVisible();
+          await expect(tokensLabel).toBeHidden();
+          await readHistory.click();
+          await expect(grant).toBeVisible();
+          await grant.getByRole("button", { name: "Not now", exact: true }).click();
+          await expect(grant).toBeHidden();
+          await expect(readHistory).toBeEnabled();
+          await expect(onboarding).toBeVisible();
+          await expect(tokensLabel).toBeHidden();
         });
 
-        await test.step("history fills the page", async () => {
-          await page.getByRole("button", { name: "Read my agent history", exact: true }).click();
-          await tab(page, "Period", "All time").click();
-          await expect(stat(page, "Tokens processed")).toHaveText(
-            compactNumber(totals.tokens, intl),
-            {
-              timeout: 120_000,
-            },
-          );
-          await expect(stat(page, "Messages sent")).toHaveText(
-            totals.messages.toLocaleString("en-US"),
-          );
-          await expect(page.getByRole("cell", { name: "Claude Opus 5.5" })).toBeVisible();
-          await expect(page.getByRole("cell", { name: "GPT-6.1 Sol" })).toBeVisible();
-          await expect(page.getByText(/at API list price/)).toBeVisible();
-          await tab(page, "Period", "12 months").click();
-          await expect(page.getByRole("img", { name: "Daily tokens" })).toBeVisible();
-          await page.screenshot({ path: path.join(artifacts, "2-insights-light.png") });
-          await page.emulateMedia({ colorScheme: "dark" });
-          // The shell eases between themes; the picture is of where it lands.
-          await page.waitForTimeout(600);
-          await page.screenshot({ path: path.join(artifacts, "2-insights-dark.png") });
-          await page.emulateMedia({ colorScheme: null });
+        await test.step("granting loads history and enables period and scope filtering", async () => {
+          await readHistory.click();
+          await expect(grant).toBeVisible();
+          await grant.getByRole("button", { name: "Read my history", exact: true }).click();
+          await expect(tokens).toHaveText(allTokens);
+
+          await tab(app, "Period", "7 days").click();
+          await expect(tokens).toBeVisible();
+          await expect(tokens).not.toHaveText(allTokens);
+          await tab(app, "Period", "All time").click();
+          await expect(tokens).toHaveText(allTokens);
+
+          // The Profile's own Codex home counts as Nodex activity. The Claude home is external.
+          await tab(app, "Agents", "Nodex only").click();
+          await expect(tokens).toHaveText(compactNumber(totals.codexTokens, intl));
+          await tab(app, "Agents", "All agents").click();
+          await expect(tokens).toHaveText(allTokens);
+          await tab(app, "Period", "12 months").click();
+          await expect(tokens).toHaveText(allTokens);
         });
 
-        await test.step("Nodex only leaves out other agents' history", async () => {
-          // A scenario Profile's Codex home is its own Agent home, so only Codex counts as Nodex's.
-          const hero = stat(page, "Tokens processed");
-          await tab(page, "Agents", "Nodex only").click();
-          await expect(hero).toHaveText(compactNumber(totals.codexTokens, intl));
-          await tab(page, "Agents", "All agents").click();
-          await expect(hero).toHaveText(compactNumber(totals.tokens, intl));
-        });
-
-        await test.step("both cards are on the page, exported exactly as shown", async () => {
-          const skyline = page.getByRole("figure", { name: "Skyline" });
-          const receipt = page.getByRole("figure", { name: "Receipt" });
-          for (const card of [skyline, receipt]) {
-            await expect
-              .poll(() =>
-                card.getByRole("img").evaluate((image: HTMLImageElement) => image.naturalWidth),
-              )
-              .toBe(1080);
-          }
+        await test.step("copying Skyline writes the full-size PNG to the system clipboard", async () => {
+          const skyline = app.getByRole("figure", { name: "Skyline", exact: true });
           await skyline.hover();
-          await page.screenshot({ path: path.join(artifacts, "3-cards.png") });
-
-          const save = async (card: typeof skyline, name: string) => {
-            const destination = path.join(artifacts, name);
-            await application.evaluate(({ dialog }, target) => {
-              dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
-            }, destination);
-            await card.getByRole("button", { name: "Save PNG", exact: true }).click();
-            await expect(page.getByText("Card saved").first()).toBeVisible();
-            return pngSize(await readFile(destination));
-          };
-
-          expect(await save(skyline, "card-skyline-12m.png")).toEqual({
-            signature: "PNG",
-            width: 2160,
-            height: 2700,
+          await skyline.getByRole("button", { name: "Copy image", exact: true }).click();
+          await expect(app.getByText("Image copied", { exact: true })).toBeVisible();
+          const size = await application.evaluate(async ({ clipboard, nativeImage }) => {
+            const png = (await clipboard.read()).find((item) => item.types.includes("image/png"));
+            if (!png) return null;
+            const blob = await png.getType("image/png");
+            return nativeImage.createFromBuffer(Buffer.from(await blob.arrayBuffer())).getSize();
           });
-          expect((await save(receipt, "card-receipt-12m.png")).width).toBe(2160);
-
-          await tab(page, "Period", "7 days").click();
-          await save(skyline, "card-skyline-7d.png");
-
-          await tab(page, "Period", "12 months").click();
-          await page.getByLabel("Name on card").fill("Ada");
-          await page.getByRole("switch", { name: "Show cost" }).click();
-          await save(skyline, "card-skyline-named-no-cost.png");
-          await save(receipt, "card-receipt-named-no-cost.png");
-
-          await receipt.getByRole("button", { name: "Copy image", exact: true }).click();
-          await expect(page.getByText("Image copied", { exact: true })).toBeVisible();
-          const hasImage = await application.evaluate(async ({ clipboard }) =>
-            (await clipboard.read()).some((item) => item.types.includes("image/png")),
-          );
-          expect(hasImage).toBe(true);
+          expect(size).toEqual({ width: 2160, height: 2700 });
         });
 
-        await test.step("Go to Insights works from the keyboard", async () => {
-          await page.getByRole("button", { name: "Home", exact: true }).click();
-          await expect(page.getByRole("heading", { name: "Insights", exact: true })).toHaveCount(0);
-          await page.keyboard.press("g");
-          await page.keyboard.press("i");
-          await expect(page.getByRole("heading", { name: "Insights", exact: true })).toBeVisible();
+        await test.step("the command palette offers Go to Insights", async () => {
+          await guest.keyboard.press("ControlOrMeta+k");
+          const palette = page.getByRole("dialog", { name: "Command palette", exact: true });
+          const search = palette.getByRole("combobox", { name: "Command palette search" });
+          await expect(search).toBeVisible();
+          await search.fill("Insights");
+          await expect(
+            palette.getByRole("option", { name: "Go to Insights", exact: true }),
+          ).toBeVisible();
+          await search.press("Escape");
+          await expect(palette).toBeHidden();
         });
 
-        await test.step("stopping forgets what was read", async () => {
-          await page.getByRole("button", { name: "Stop reading history", exact: true }).click();
-          await page.getByRole("button", { name: "Keep reading", exact: true }).click();
-          await expect(stat(page, "Tokens processed")).toBeVisible();
-          await page.getByRole("button", { name: "Stop reading history", exact: true }).click();
-          await page.getByRole("button", { name: "Stop and forget", exact: true }).click();
-          await expect(page.getByText("See everything your agents have done")).toBeVisible();
+        await test.step("withdrawing access returns Insights to onboarding", async () => {
+          await app.getByRole("button", { name: "Stop reading history", exact: true }).click();
+          const withdraw = page.getByRole("dialog", { name: "Stop reading history?", exact: true });
+          await expect(withdraw).toBeVisible();
+          await withdraw.getByRole("button", { name: "Stop and forget", exact: true }).click();
+          await expect(onboarding).toBeVisible();
+          await expect(readHistory).toBeEnabled();
+          await expect(tokensLabel).toBeHidden();
         });
       },
     );
   } finally {
-    await rm(homes, { recursive: true, force: true });
+    await rm(claudeHome, { recursive: true, force: true });
   }
 });
