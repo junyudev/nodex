@@ -1411,10 +1411,6 @@ function SidebarThreadOrganizerSections({
     const entries = allProjectGroups.map(({ project }) => [project.id, project.name] as const);
     return new Map(entries);
   }, [allProjectGroups]);
-  const projectOrderIds = useMemo(
-    () => defaultProjectGroups.map((group) => group.project.id),
-    [defaultProjectGroups],
-  );
   const allProjectIds = useMemo(
     () => allProjectGroups.map((group) => group.project.id),
     [allProjectGroups],
@@ -1563,16 +1559,18 @@ function SidebarThreadOrganizerSections({
       visibleProjectGroupIds,
     ],
   );
+  // The Project order spans every Project, those in custom Sections too, so a move among the
+  // listed ones keeps every other Project's place.
   const reorderVisibleProjectGroups = useCallback(
     (visibleGroupIds: string[], nextVisibleGroupIds: string[]) => {
       const orderedProjectIds = replaceVisibleOrder(
-        projectOrderIds,
+        allProjectIds,
         visibleGroupIds,
         nextVisibleGroupIds,
       );
       return onReorderProjects({ orderedProjectIds }).then(() => undefined);
     },
-    [onReorderProjects, projectOrderIds],
+    [allProjectIds, onReorderProjects],
   );
   const reorderVisiblePinnedProjectGroups = useCallback(
     (visibleGroupIds: string[], nextVisibleGroupIds: string[]) => {
