@@ -10,6 +10,7 @@ export const PREVIEW_CSP = [
   "connect-src 'none'",
   "base-uri 'none'",
   "form-action 'none'",
+  "frame-ancestors 'none'",
 ].join("; ");
 
 export async function servePreview(html: string, signal: AbortSignal): Promise<string> {

@@ -17,7 +17,7 @@ export function detectLocale(
 const help = {
   "en-US": `Usage: npx nodex-card [options]
 
-Turn your local AI coding agent usage into Skyline and Receipt cards.
+Open Insights for your local AI coding agent history.
 
   --year <YYYY>        Calendar year (default: this year through today)
   --since <YYYY-MM-DD> First day of a custom range
@@ -29,7 +29,7 @@ Turn your local AI coding agent usage into Skyline and Receipt cards.
   --version            Show the version`,
   "zh-CN": `用法：npx nodex-card [选项]
 
-将本机 AI 编程智能体的用量生成天际线和账单卡片。
+查看本机 AI 编程智能体用量的洞察概览。
 
   --year <YYYY>        日历年（默认：今年年初至今天）
   --since <YYYY-MM-DD> 自定义日期范围的第一天
@@ -57,7 +57,7 @@ export const terminal = {
     noPrice: "API list price unavailable",
     readFailed: "Could not read local agent history with ccusage.",
     previewFailed: "Could not start the local preview.",
-    preview: (url: string) => `Your cards: ${url}  ·  Ctrl+C to stop`,
+    preview: (url: string) => `Your Insights: ${url}  ·  Ctrl+C to stop`,
     openFailed: (url: string) => `Could not open your browser. Open this URL: ${url}`,
   },
   "zh-CN": {
@@ -75,7 +75,7 @@ export const terminal = {
     noPrice: "暂无 API 标价",
     readFailed: "无法使用 ccusage 读取本机的智能体记录。",
     previewFailed: "无法启动本地预览。",
-    preview: (url: string) => `你的卡片：${url}  ·  按 Ctrl+C 停止`,
+    preview: (url: string) => `你的洞察：${url}  ·  按 Ctrl+C 停止`,
     openFailed: (url: string) => `无法打开浏览器。请打开此网址：${url}`,
   },
 } satisfies Record<Locale, object>;

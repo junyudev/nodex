@@ -1,45 +1,42 @@
 import { request } from "node:http";
 import { createIntl } from "@formatjs/intl";
+import { EMPTY_INSIGHTS_DATA } from "@nodex/insights/data";
+import { PAGE_DATA_ELEMENT_ID } from "@nodex/insights/page";
 import { shareCardCalendar, type ShareCardView } from "@nodex/insights-cards";
 import zhCN from "@nodex/insights-cards/catalogs/zh-CN.json";
 import { describe, expect, it } from "vitest";
 
 import { ArgumentError, resolveArgs } from "./args";
+import { embedInsightsData } from "./insights-page";
 import { detectLocale } from "./locale";
-import { PREVIEW_CSP, servePreview } from "./server";
+import { servePreview } from "./server";
 import { activityLine, columns, terminalSummary } from "./summary";
 
 const today = "2026-12-05";
 const parse = (...args: string[]) => resolveArgs(args, today, "en-US");
 
 describe("preview arguments", () => {
+  const currentYear = { period: "year", firstDay: "2026-01-01", lastDay: today };
+
   it("uses the current local year through today, or a complete past year", () => {
-    expect(parse()).toMatchObject({ period: "year", firstDay: "2026-01-01", lastDay: today });
-    expect(parse("--year", "2026")).toMatchObject({ period: "year", lastDay: today });
+    expect(parse()).toMatchObject({ span: currentYear });
+    expect(parse("--year", "2026")).toMatchObject({ span: currentYear });
     expect(parse("--year", "2024")).toMatchObject({
-      period: "year",
-      firstDay: "2024-01-01",
-      lastDay: "2024-12-31",
+      span: { period: "year", firstDay: "2024-01-01", lastDay: "2024-12-31" },
     });
   });
 
   it("resolves inclusive custom ranges and defaults their omitted endpoint", () => {
     expect(parse("--since", "2024-02-29", "--no-cost", "--no-open")).toMatchObject({
-      period: "range",
-      firstDay: "2024-02-29",
-      lastDay: today,
+      span: { period: "range", firstDay: "2024-02-29", lastDay: today },
       cost: false,
       open: false,
     });
     expect(parse("--until", "2024-02-29")).toMatchObject({
-      period: "range",
-      firstDay: "2024-01-01",
-      lastDay: "2024-02-29",
+      span: { period: "range", firstDay: "2024-01-01", lastDay: "2024-02-29" },
     });
     expect(parse("--since", today, "--until", today)).toMatchObject({
-      period: "range",
-      firstDay: today,
-      lastDay: today,
+      span: { period: "range", firstDay: today, lastDay: today },
     });
   });
 
@@ -67,6 +64,24 @@ describe("locale detection", () => {
     expect(detectLocale({ LC_ALL: "C.UTF-8", LANG: "zh_CN.UTF-8" }, "en-US")).toBe("zh-CN");
     expect(detectLocale({ LC_ALL: "C", LANG: "POSIX" }, "zh-Hans-CN")).toBe("zh-CN");
   });
+});
+
+it("embeds the page data without allowing user text to close the script", () => {
+  const tag = `<script id="${PAGE_DATA_ELEMENT_ID}" type="application/json">`;
+  const page = {
+    data: EMPTY_INSIGHTS_DATA,
+    span: null,
+    timeZone: "Asia/Singapore",
+    locale: "zh-CN",
+    name: "</script><img src=x>",
+    showCost: false,
+  };
+  const html = embedInsightsData(`<!doctype html>${tag}</script><main></main>`, page);
+  const json = html.slice(html.indexOf(tag) + tag.length, html.indexOf("</script>"));
+
+  expect(json).not.toContain("<");
+  expect(JSON.parse(json)).toEqual(page);
+  expect(html.slice(html.indexOf("</script>"))).toBe("</script><main></main>");
 });
 
 function get(url: URL, host: string) {
@@ -100,12 +115,19 @@ it("serves the preview only at the loopback origin and route", async () => {
   const url = new URL(await servePreview(html, controller.signal));
   try {
     expect(url.hostname).toBe("127.0.0.1");
-    await expect(get(url, url.host)).resolves.toEqual({
-      status: 200,
-      body: html,
-      csp: PREVIEW_CSP,
-      cache: "no-store",
-    });
+    const { csp, ...served } = await get(url, url.host);
+    expect(served).toEqual({ status: 200, body: html, cache: "no-store" });
+    expect(typeof csp === "string" ? csp.split("; ") : csp).toEqual([
+      "default-src 'none'",
+      "script-src 'unsafe-inline'",
+      "style-src 'unsafe-inline'",
+      "img-src data: blob:",
+      "font-src data:",
+      "connect-src 'none'",
+      "base-uri 'none'",
+      "form-action 'none'",
+      "frame-ancestors 'none'",
+    ]);
     await expect(get(url, `localhost:${url.port}`)).resolves.toMatchObject({
       status: 200,
       body: html,
