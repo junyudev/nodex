@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { constants as fsConstants, promises as fs } from "node:fs";
 import path from "node:path";
 import type { ChromeBrowserAuthority } from "./ChromeBrowserFamilyRegistry";
@@ -7,6 +7,8 @@ import { resolveChromeNativeMessagingManifestPaths } from "./ChromeBrowserFamily
 
 const NATIVE_HOST_REGISTRY_FILE_NAME = "chrome-native-hosts-v2.json";
 const NATIVE_HOST_CLOSURE_DIRECTORY = "chrome-control/native-host-v2";
+const NATIVE_HOST_EXECUTABLE = "native-host";
+const SHA256_PATTERN = /^[a-f0-9]{64}$/u;
 const NATIVE_HOST_REGISTRY_SCHEMA_VERSION = 2;
 const APP_SERVER_PROTOCOL_VERSION = 2;
 const NATIVE_HOST_PROTOCOL_VERSION = 2;
@@ -55,6 +57,8 @@ export interface ChromeNativeHostInstallerOptions {
     readonly size: number;
   };
   readonly homeDirectory: string;
+  /** Reports whether deleting an old host could affect a running process. Defaults to lsof. */
+  readonly isNativeHostRunning?: (nativeHostPath: string) => Promise<boolean>;
   /** Reads the signing identity of a host another owner registered. Defaults to codesign. */
   readonly readNativeHostIdentity?: (nativeHostPath: string) => Promise<ChromeNativeHostIdentity>;
   readonly temporaryRegistration?: boolean;
@@ -116,6 +120,10 @@ interface ChromeNativeHostRegistry {
 
 function isErrno(error: unknown, code: string): boolean {
   return error instanceof Error && "code" in error && Reflect.get(error, "code") === code;
+}
+
+function isMissingPath(error: unknown): boolean {
+  return isErrno(error, "ENOENT") || isErrno(error, "ENOTDIR");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -225,7 +233,7 @@ export async function readAttestedFile(
   executable = true,
 ): Promise<Buffer> {
   if (
-    !/^[a-f0-9]{64}$/u.test(expected.sha256) ||
+    !SHA256_PATTERN.test(expected.sha256) ||
     !Number.isSafeInteger(expected.size) ||
     expected.size < 0
   ) {
@@ -477,6 +485,49 @@ async function readNativeHostRegistry(
   }
 }
 
+function isNodexNativeHostPath(target: string): boolean {
+  if (target.includes("\0")) return false;
+  const windows = !path.posix.isAbsolute(target) || target.startsWith("//");
+  const syntax = windows ? path.win32 : path.posix;
+  const candidate = windows ? target.replaceAll("/", "\\") : target;
+  if (!syntax.isAbsolute(candidate) || syntax.normalize(candidate) !== candidate) return false;
+  const [control, platform, sha256, executable] = candidate.split(syntax.sep).slice(-4);
+  if (!sha256 || !SHA256_PATTERN.test(sha256)) return false;
+  const layout = `${control}/${platform}/${executable}`;
+  return windows
+    ? layout.toLowerCase() === "chrome-control/windows/extension-host.exe"
+    : layout === `${NATIVE_HOST_CLOSURE_DIRECTORY}/${NATIVE_HOST_EXECUTABLE}`;
+}
+
+async function isStaleRegistryEntry(entry: unknown): Promise<boolean> {
+  if (!isRecord(entry) || !isRecord(entry.paths)) return false;
+  const target = entry.paths.extensionHostPath;
+  if (typeof target !== "string" || !isNodexNativeHostPath(target)) return false;
+  try {
+    await fs.stat(target);
+    return false;
+  } catch (error) {
+    return isMissingPath(error);
+  }
+}
+
+async function rewriteNativeHostRegistry(
+  registryPath: string,
+  entries: readonly unknown[],
+  windows = false,
+): Promise<void> {
+  const staleEntries = await Promise.all(entries.map(isStaleRegistryEntry));
+  await writeJsonAtomically(
+    registryPath,
+    {
+      entries: entries.filter((_, index) => !staleEntries[index]),
+      schemaVersion: NATIVE_HOST_REGISTRY_SCHEMA_VERSION,
+    },
+    0o600,
+    windows,
+  );
+}
+
 export async function writeNativeHostRegistry(
   registryPath: string,
   entry: ChromeNativeHostRegistryEntry,
@@ -496,12 +547,7 @@ export async function writeNativeHostRegistry(
     };
     return key(left).localeCompare(key(right));
   });
-  await writeJsonAtomically(
-    registryPath,
-    { entries, schemaVersion: NATIVE_HOST_REGISTRY_SCHEMA_VERSION },
-    0o600,
-    windows,
-  );
+  await rewriteNativeHostRegistry(registryPath, entries, windows);
 }
 
 /** Release this Profile's native-host resources while preserving co-installed entries. */
@@ -515,7 +561,7 @@ export async function removeWindowsChromeNativeHostResources(
     (entry) => !isWindowsProfileHost(entry, runtimeStateHome, host),
   );
   if (entries.length === registry.entries.length) return;
-  await writeJsonAtomically(registryPath, { ...registry, entries }, 0o600, true);
+  await rewriteNativeHostRegistry(registryPath, entries, true);
 }
 
 function stableRuntimeId(parts: readonly string[]): string {
@@ -692,6 +738,72 @@ export function readChromeNativeHostIdentity(
   return { signingIdentifier, teamId };
 }
 
+function probeNativeHostRunning(nativeHostPath: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    execFile(
+      "/usr/sbin/lsof",
+      ["-t", "--", nativeHostPath],
+      { timeout: 5_000 },
+      (error, stdout, stderr) => {
+        resolve(error?.code !== 1 || error.killed || stdout.length > 0 || stderr.length > 0);
+      },
+    );
+  });
+}
+
+async function collectUnusedNativeHostClosures(options: {
+  readonly currentDirectory: string;
+  readonly hostName: string;
+  readonly manifestPaths: readonly string[];
+  readonly restorableTargets: readonly string[];
+  readonly isNativeHostRunning: (nativeHostPath: string) => Promise<boolean>;
+}): Promise<void> {
+  const { currentDirectory, hostName, manifestPaths, restorableTargets, isNativeHostRunning } =
+    options;
+  const root = path.dirname(currentDirectory);
+  const siblings = await fs.readdir(root, { withFileTypes: true });
+  const removeIfUnused = async (directoryName: string) => {
+    const directory = path.join(root, directoryName);
+    requireContained(root, directory, "Chrome native host closure");
+    if ((await canonicalExistingDirectory(directory, "Chrome native host closure")) !== directory)
+      return;
+    if (await isNativeHostRunning(path.join(directory, NATIVE_HOST_EXECUTABLE))) return;
+
+    // Recheck the published registrations after probing, since a browser registration may have changed.
+    const manifests = await Promise.all(manifestPaths.map((file) => readManifest(file, hostName)));
+    const targets = [
+      ...restorableTargets,
+      ...manifests.flatMap((manifest) => (manifest ? [manifest.target] : [])),
+    ];
+    const isInClosure = (target: string) =>
+      target === directory || target.startsWith(`${directory}${path.sep}`);
+    const references = await Promise.all(
+      targets.map(async (target) => {
+        if (isInClosure(path.normalize(target))) return true;
+        const canonical = await fs.realpath(target).catch((error: unknown) => {
+          if (isMissingPath(error)) return null;
+          throw error;
+        });
+        return canonical !== null && isInClosure(canonical);
+      }),
+    );
+    if (references.some(Boolean)) return;
+    if ((await canonicalExistingDirectory(directory, "Chrome native host closure")) !== directory)
+      return;
+    await fs.rm(directory, { force: true, recursive: true });
+  };
+
+  for (const sibling of siblings) {
+    if (
+      sibling.name === path.basename(currentDirectory) ||
+      !SHA256_PATTERN.test(sibling.name) ||
+      !sibling.isDirectory()
+    )
+      continue;
+    await removeIfUnused(sibling.name).catch(() => undefined);
+  }
+}
+
 /**
  * Materializes the attested native host into a Profile-owned versioned closure and makes
  * compatible browser registrations available to the Profile.
@@ -809,7 +921,7 @@ export async function installChromeNativeHost(
     canonicalRuntimeStateHome,
     path.join(NATIVE_HOST_CLOSURE_DIRECTORY, options.expectedNativeHost.sha256),
   );
-  const nativeHostPath = path.join(closureDirectory, "native-host");
+  const nativeHostPath = path.join(closureDirectory, NATIVE_HOST_EXECUTABLE);
   requireContained(canonicalRuntimeStateHome, nativeHostPath, "Chrome native host path");
   await writeAtomically(nativeHostPath, sourceBytes, 0o700);
   await readAttestedFile(nativeHostPath, options.expectedNativeHost);
@@ -919,7 +1031,7 @@ export async function installChromeNativeHost(
             ),
         );
         if (entries.length !== registry.entries.length) {
-          await writeJsonAtomically(registryPath, { ...registry, entries }, 0o600);
+          await rewriteNativeHostRegistry(registryPath, entries);
         }
       }),
     ]);
@@ -966,6 +1078,15 @@ export async function installChromeNativeHost(
     if (options.temporaryRegistration) await releaseRegistration().catch(() => undefined);
     throw error;
   }
+  await collectUnusedNativeHostClosures({
+    currentDirectory: closureDirectory,
+    hostName: manifest.name,
+    manifestPaths,
+    restorableTargets: manifestsToWrite.flatMap(({ kind, existing }) =>
+      kind === "takeover" ? [existing.target] : [],
+    ),
+    isNativeHostRunning: options.isNativeHostRunning ?? probeNativeHostRunning,
+  }).catch(() => undefined);
   return {
     blockedManifestPaths,
     manifestPaths: manifestDecisions

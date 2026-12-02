@@ -13,6 +13,7 @@ import {
   createChromeNativeHostManifest,
   installChromeNativeHost,
   readChromeNativeHostIdentity,
+  removeWindowsChromeNativeHostResources,
   resolveChromeNativeHostRegistryPaths,
   type ChromeNativeHostInstallerOptions,
 } from "./ChromeNativeHostInstaller";
@@ -83,7 +84,7 @@ async function writeForeignManifest(
   return bytes;
 }
 
-// This installer publishes the signed macOS Chrome host; Windows has no native Chrome control capability.
+// The fixture installs against macOS manifest paths and POSIX permissions.
 describe.skipIf(process.platform === "win32")("Chrome native host installer", () => {
   test("installs manifests against a verified Profile-owned native-host closure", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "nodex-chrome-install-"));
@@ -392,6 +393,52 @@ describe.skipIf(process.platform === "win32")("Chrome native host installer", ()
     expect(JSON.parse(await fs.readFile(manifestPath!, "utf8")).path).toBe(replacementHost);
   });
 
+  test("collects unused old closures after a temporary installation", async () => {
+    const root = await makeInstallRoot("closure-cleanup");
+    const options = await makeInstallerOptions(root);
+    const authority = withMacChromiumFamilies(options.authority);
+    const closureRoot = path.join(options.runtimeStateHome, "chrome-control", "native-host-v2");
+    const makeOldHost = async (name: string) => {
+      const directory = path.join(closureRoot, name);
+      await fs.mkdir(directory, { mode: 0o700, recursive: true });
+      return await makeRuntimeFile(directory, "native-host", true);
+    };
+    const removed = await makeOldHost("a".repeat(64));
+    const referenced = await makeOldHost("b".repeat(64));
+    const running = await makeOldHost("c".repeat(64));
+    const unknown = await makeOldHost("d".repeat(64));
+    const unrelated = await makeOldHost("F".repeat(64));
+    const symlink = path.join(closureRoot, "e".repeat(64));
+    const regularFile = await makeRuntimeFile(closureRoot, "9".repeat(64), false);
+    await fs.symlink(path.dirname(unrelated), symlink);
+
+    const alias = path.join(root, "older-host-alias");
+    await fs.symlink(referenced, alias);
+    const manifestPath = resolveChromeNativeMessagingManifestPaths(
+      options.homeDirectory,
+      authority,
+    ).at(-1)!;
+    const original = await writeForeignManifest(manifestPath, alias);
+    const result = await installChromeNativeHost({
+      ...options,
+      authority,
+      temporaryRegistration: true,
+      readNativeHostIdentity: async () => peerIdentity,
+      isNativeHostRunning: async (target) => {
+        if (target === unknown) throw new Error("process probe unavailable");
+        return target === running;
+      },
+    });
+
+    await expect(fs.lstat(path.dirname(removed))).rejects.toMatchObject({ code: "ENOENT" });
+    for (const preserved of [result.nativeHostPath, referenced, running, unknown, unrelated]) {
+      expect((await fs.stat(preserved)).isFile()).toBe(true);
+    }
+    expect((await fs.lstat(symlink)).isSymbolicLink()).toBe(true);
+    expect((await fs.lstat(regularFile)).isFile()).toBe(true);
+    expect(await fs.readFile(manifestPath)).toEqual(original);
+  });
+
   test("fails closed before writing when the packaged native host is rejected", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "nodex-chrome-reject-"));
     temporaryRoots.push(root);
@@ -446,6 +493,80 @@ describe.skipIf(process.platform === "win32")("Chrome native host installer", ()
       paths: { resourcesPath: await fs.realpath(componentRoot) },
     });
   });
+
+  test.each(["publish", "temporary release", "Windows give-back"])(
+    "prunes only definitely missing Nodex hosts on registry %s",
+    async (operation) => {
+      const root = await makeInstallRoot("registry-cleanup");
+      const options = await makeInstallerOptions(root);
+      const registration = await installChromeNativeHost({
+        ...options,
+        temporaryRegistration: true,
+      });
+      const macHost = (profile: string) =>
+        path.join(root, profile, "chrome-control", "native-host-v2", "a".repeat(64), "native-host");
+      const windowsHost = (digest: string) =>
+        path.win32.join(
+          "C:\\deleted-profile",
+          "Chrome-Control",
+          "WINDOWS",
+          digest,
+          "Extension-Host.EXE",
+        );
+      const live = macHost("live-profile");
+      await fs.mkdir(path.dirname(live), { recursive: true });
+      await fs.writeFile(live, "host");
+      await fs.symlink("looping-profile", path.join(root, "looping-profile"));
+      await makeRuntimeFile(root, "non-directory-profile", false);
+      const entry = (entryId: string, extensionHostPath: string) => ({
+        entryId,
+        paths: { extensionHostPath },
+      });
+      const retained = [
+        entry("live", live),
+        entry("unrelated", path.join(root, "deleted", "native-host")),
+        entry("unresolved", macHost("looping-profile")),
+        entry("uppercase-digest", windowsHost("A".repeat(64))),
+      ];
+      const dangling = [
+        entry("deleted-mac", macHost("deleted-profile")),
+        entry("not-a-directory", macHost("non-directory-profile")),
+        entry("deleted-windows", windowsHost("a".repeat(64))),
+      ];
+      for (const registryPath of registration.registryPaths) {
+        const registry = JSON.parse(await fs.readFile(registryPath, "utf8"));
+        registry.entries.push(...retained, ...dangling);
+        await fs.writeFile(registryPath, JSON.stringify(registry));
+      }
+
+      if (operation === "publish") {
+        await installChromeNativeHost(options);
+      } else if (operation === "temporary release") {
+        await registration.releaseRegistration!();
+      } else {
+        for (const registryPath of registration.registryPaths) {
+          await removeWindowsChromeNativeHostResources(
+            registryPath,
+            options.runtimeStateHome,
+            options.authority.hostName,
+          );
+        }
+      }
+
+      for (const registryPath of registration.registryPaths) {
+        const { entries } = JSON.parse(await fs.readFile(registryPath, "utf8"));
+        expect(entries).toHaveLength(retained.length + (operation === "publish" ? 1 : 0));
+        expect(entries).toEqual(expect.arrayContaining(retained));
+        if (operation === "publish") {
+          expect(entries).toContainEqual(
+            expect.objectContaining({
+              paths: expect.objectContaining({ extensionHostPath: registration.nativeHostPath }),
+            }),
+          );
+        }
+      }
+    },
+  );
 
   test("refuses to clobber an invalid existing v2 registry", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "nodex-chrome-registry-invalid-"));
