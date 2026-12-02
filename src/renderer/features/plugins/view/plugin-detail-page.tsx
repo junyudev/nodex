@@ -352,7 +352,9 @@ export function PluginDetailPage({
     pluginTitleHint(target.pluginId) ??
     intl.formatMessage({ id: "plugins.pluginDetailPage.plugin", defaultMessage: "Plugin" });
   const { onTitleChange } = host;
-  useEffect(() => onTitleChange(title), [onTitleChange, title]);
+  useEffect(() => {
+    onTitleChange(title);
+  }, [onTitleChange, title]);
 
   let content: ReactNode;
   if (detail.data != null) {

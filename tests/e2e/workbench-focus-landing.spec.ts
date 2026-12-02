@@ -151,6 +151,21 @@ test("Workbench lands the keyboard after chat, history, and Project navigation @
         await expect(titled("Flow chat two")).toHaveCount(0);
         await expect(composer).toBeFocused();
       });
+
+      await test.step("Home opens after viewing Nodex guidance", async () => {
+        const navigation = page.getByRole("navigation", { name: "App navigation" });
+        await navigation.getByRole("button", { name: "Customize", exact: true }).click();
+        await page.getByRole("button", { name: /^Nodex guidance\b/ }).click();
+        const preview = page
+          .getByRole("heading", { name: /^What .+ receives$/ })
+          .or(page.getByText("No Agent is set up yet", { exact: true }));
+        await expect(preview).toBeVisible();
+
+        const home = navigation.getByRole("button", { name: "Home", exact: true });
+        await home.click();
+        await expect(preview).toBeHidden();
+        await expect(home).toHaveAttribute("aria-current", "page");
+      });
     },
   );
 });

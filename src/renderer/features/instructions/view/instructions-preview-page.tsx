@@ -99,7 +99,9 @@ export function InstructionsPreviewPage({
   const files = useInstructionFiles(context);
   const agent = agents.find(({ instanceId }) => instanceId === agentId) ?? agents[0];
   const title = agentInstructionsTitle(agent?.label ?? null, intl);
-  useEffect(() => onTitleChange(title), [onTitleChange, title]);
+  useEffect(() => {
+    onTitleChange(title);
+  }, [onTitleChange, title]);
   if (!agent) {
     return (
       <div className="flex h-full items-center justify-center">

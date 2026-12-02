@@ -93,8 +93,8 @@ export interface CustomizeItemHost {
   readonly onClose: () => void;
   /** Shows another item in this tab, as after a rename or choosing another Agent. */
   readonly onRetarget: (item: CustomizeItem, options?: { readonly title?: string }) => void;
-  /** Names this tab once the item knows its own name. */
-  readonly onTitleChange: (title: string) => void;
+  /** Publishes the tab's title without returning a value to the caller's effect. */
+  readonly onTitleChange: (title: string) => undefined;
   /** Keeps pending file writes reachable until they land, keyed by this tab. */
   readonly surfaceKey?: string;
 }

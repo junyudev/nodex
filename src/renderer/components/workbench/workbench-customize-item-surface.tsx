@@ -69,8 +69,9 @@ export function WorkbenchCustomizeItemSurface({
             itemNavigation.openItem(item, { mode: "durable", title: options?.title });
             onClose();
           },
-          onTitleChange: (titleSnapshot) =>
-            updateCustomizeSurface(windowOwner, sceneOwner, surface, { titleSnapshot }),
+          onTitleChange: (titleSnapshot) => {
+            updateCustomizeSurface(windowOwner, sceneOwner, surface, { titleSnapshot });
+          },
           surfaceKey: workbenchFileSurfaceKey(sceneOwner, surface.id),
         }}
       />
