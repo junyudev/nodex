@@ -1,10 +1,8 @@
 import { workBuddyAgent } from "../../shared/agents/workbuddy";
 import { join, parse } from "node:path";
 import type { AgentRuntimeConfiguration } from "@nodex/agent-runtime/contracts";
-import {
-  WORKBUDDY_AUTH_METHOD_ID,
-  type AcpAgentInstanceConfig,
-} from "../../shared/acp-agent-settings";
+import { workBuddySiteFor } from "@nodex/agent-runtime/workbuddy-sites";
+import type { AcpAgentInstanceConfig } from "../../shared/acp-agent-settings";
 
 const baseNames = new Set([
   "PATH",
@@ -45,8 +43,10 @@ export function acpProviderConfiguration(input: {
 }) {
   const { instance } = input;
   const workBuddy = instance.preset === workBuddyAgent.driver;
-  const managedHome = workBuddy
-    ? join(input.profileDirectory, "agent-runtime", "profiles", workBuddyAgent.driver)
+  const site = workBuddy ? workBuddySiteFor(instance.id) : undefined;
+  if (workBuddy && !site) throw new Error("Unknown WorkBuddy connection");
+  const managedHome = site
+    ? join(input.profileDirectory, "agent-runtime", "profiles", site.homeName)
     : undefined;
   const isolatedHome =
     instance.credentials.kind === "isolated-home" ? instance.credentials.home : managedHome;
@@ -84,13 +84,17 @@ export function acpProviderConfiguration(input: {
       environment[variable.name] = variable.value;
   }
   if (instance.enabled) Object.assign(environment, input.environment);
-  if (managedHome !== undefined)
+  if (managedHome && site)
     Object.assign(environment, {
       CODEBUDDY_CONFIG_DIR: join(managedHome, ".codebuddy"),
-      ACC_PRODUCT_CONFIG_V3: JSON.stringify({
-        endpoint: "https://www.workbuddy.ai",
-        networkEnvironment: "public",
-      }),
+      ...(site.id === "china"
+        ? { CODEBUDDY_INTERNET_ENVIRONMENT: "internal" }
+        : {
+            ACC_PRODUCT_CONFIG_V3: JSON.stringify({
+              endpoint: site.origin,
+              networkEnvironment: "public",
+            }),
+          }),
       DISABLE_AUTOUPDATER: "1",
     });
   const source = instance.source;
@@ -117,8 +121,8 @@ export function acpProviderConfiguration(input: {
       agentIdentity: instance.agentDefinitionId,
       discovery: "explicit",
       customModels: instance.customModels,
-      ...(workBuddy
-        ? { preset: workBuddyAgent.driver, authMethodId: WORKBUDDY_AUTH_METHOD_ID }
+      ...(site
+        ? { preset: workBuddyAgent.driver, authMethodId: site.authMethod }
         : instance.authMethodId
           ? { authMethodId: instance.authMethodId }
           : {}),

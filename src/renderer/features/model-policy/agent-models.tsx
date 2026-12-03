@@ -759,7 +759,7 @@ export function InstanceModels({
       onOpenChange={(open) => {
         setExpanded(open);
         if (open && isWorkBuddy(provider) && provider.auth.status === "authenticated")
-          refreshWorkBuddyCatalog();
+          refreshWorkBuddyCatalog([instanceId]);
       }}
       actions={expanded ? <ProviderModelActions provider={provider} /> : null}
     >

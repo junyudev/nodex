@@ -1,3 +1,4 @@
+import { workBuddySiteFor } from "@nodex/agent-runtime/workbuddy-sites";
 import { FormattedMessage, useIntl } from "@/lib/i18n";
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -14,10 +15,7 @@ import { toast } from "@/components/ui/toast";
 import { focusFallbackRef } from "@/lib/focus-fallback";
 import { appScope, useScopeHandle } from "@/lib/maitai";
 import { openModal } from "@/lib/modal-registry";
-import {
-  WORKBUDDY_INSTANCE_ID,
-  type AcpAgentInstanceConfig,
-} from "../../../shared/acp-agent-settings";
+import { type AcpAgentInstanceConfig } from "../../../shared/acp-agent-settings";
 import { managedAcpBinding } from "../../../shared/agents/acp-registry";
 import type { AgentDefinition } from "../../../shared/agents/definition";
 import { agentSettingsTarget, useAgentSettingsNavigation } from "@/lib/agent-settings-navigation";
@@ -249,8 +247,7 @@ export function AcpAgentsSettingsSection({
   const snapshot = useAcpAgents(owner);
   const appHandle = useScopeHandle(appScope);
   const openAgentSettings = useAgentSettingsNavigation();
-  const instances =
-    snapshot.settings?.instances.filter(({ id }) => id !== WORKBUDDY_INSTANCE_ID) ?? [];
+  const instances = snapshot.settings?.instances.filter(({ id }) => !workBuddySiteFor(id)) ?? [];
   const anchored = instances.find(({ id }) => acpAgentAnchor(id) === anchor)?.id ?? null;
   const [expanded, setExpanded] = useState<string | null>(null);
   const [openedAnchor, setOpenedAnchor] = useState<string | null>(null);

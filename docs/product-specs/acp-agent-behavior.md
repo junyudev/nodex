@@ -88,12 +88,12 @@ that capability. Saved metadata excludes login URLs and masks echoed environment
 
 ## WorkBuddy
 
-The built-in WorkBuddy Agent uses the international account connected in Settings → Agents →
-WorkBuddy. Nodex manages the CodeBuddy CLI and its isolated sign-in. Chats retain their instance
+The built-in WorkBuddy Agent supports one China connection and one international connection in Settings → Agents →
+WorkBuddy. Both can be active. Each has an isolated CodeBuddy CLI sign-in, model catalog and spending choices. Chats retain their instance
 and exact native model ID across restarts. Account, model picker and usage meter share the
 WorkBuddy mark. The account and meter show the credits remaining across the account’s credit
 packages. A reported zero is a balance. A failed refresh retains the last reading when the
-account matches. **View usage** opens the international account’s usage page.
+account matches. **View usage** opens the connected site’s usage page. When the site withholds its balance, Settings shows it as unavailable and still offers models with a verified quote.
 See [Model policy](model-policy-behavior.md) for model rates and spending choices.
 
 ## Models and execution

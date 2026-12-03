@@ -85,10 +85,13 @@ it("pins registry identity while independently preserving inherited host profile
   });
 });
 
-it("launches the managed WorkBuddy preset in its own international account scope", () => {
+it.each([
+  ["acp-workbuddy", "external", "workbuddy"],
+  ["acp-workbuddy-cn", "internal", "workbuddy-cn"],
+])("isolates %s and selects its own site", (id, authMethodId, directory) => {
   const result = acpProviderConfiguration({
     instance: {
-      id: "acp-workbuddy",
+      id,
       preset: "workbuddy",
       agentDefinitionId: "codebuddy-code",
       displayName: "WorkBuddy",
@@ -113,9 +116,9 @@ it("launches the managed WorkBuddy preset in its own international account scope
   expect(result.config).toMatchObject({
     preset: "workbuddy",
     agentId: "codebuddy-code",
-    authMethodId: "external",
+    authMethodId,
   });
-  const home = join("/nodex-profile", "agent-runtime", "profiles", "workbuddy");
+  const home = join("/nodex-profile", "agent-runtime", "profiles", directory);
   const env = Object.fromEntries(result.environment.map(({ name, value }) => [name, value]));
   expect(env).toMatchObject({
     HOME: home,
@@ -123,9 +126,13 @@ it("launches the managed WorkBuddy preset in its own international account scope
     HTTPS_PROXY: "proxy",
     DISABLE_AUTOUPDATER: "1",
   });
-  expect(JSON.parse(env.ACC_PRODUCT_CONFIG_V3!)).toEqual({
-    endpoint: "https://www.workbuddy.ai",
-    networkEnvironment: "public",
-  });
+  if (authMethodId === "internal") {
+    expect(env.CODEBUDDY_INTERNET_ENVIRONMENT).toBe("internal");
+    expect(env).not.toHaveProperty("ACC_PRODUCT_CONFIG_V3");
+  } else
+    expect(JSON.parse(env.ACC_PRODUCT_CONFIG_V3!)).toEqual({
+      endpoint: "https://www.workbuddy.ai",
+      networkEnvironment: "public",
+    });
   expect(env).not.toHaveProperty("CODEBUDDY_API_KEY");
 });

@@ -2822,13 +2822,16 @@ export function useAgentRuntimeConversationAdapter(input: {
       reload: () => {
         nodexAccount.act("refreshModels");
         reloadCatalog();
-        if (
-          catalogState.providers.some(
-            (provider) =>
-              isWorkBuddy(provider) && provider.enabled && provider.auth.status === "authenticated",
-          )
-        )
-          refreshWorkBuddyCatalog();
+        refreshWorkBuddyCatalog(
+          catalogState.providers
+            .filter(
+              (provider) =>
+                isWorkBuddy(provider) &&
+                provider.enabled &&
+                provider.auth.status === "authenticated",
+            )
+            .map((provider) => provider.instanceId),
+        );
       },
       configOptions,
       changeConfig,

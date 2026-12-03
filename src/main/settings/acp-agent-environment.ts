@@ -1,3 +1,4 @@
+import { workBuddySiteFor } from "@nodex/agent-runtime/workbuddy-sites";
 import path from "node:path";
 import { z } from "zod";
 import {
@@ -96,6 +97,7 @@ export function readStoredAcpInstances(
 export const presentAcpInstances = (instances: StoredAcpInstances): AcpAgentSettings => ({
   instances: instances.map((instance) => ({
     ...instance,
+    displayName: workBuddySiteFor(instance.id)?.displayName ?? instance.displayName,
     environment: presentAgentEnvironment(instance.environment),
   })),
 });

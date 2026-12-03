@@ -52,7 +52,7 @@ test("sets up free WorkBuddy models and checks the advertised rate when sending 
     scenario: {
       appendObservations: true,
       workBuddyAccount: true,
-      authMethodId: "external",
+      authMethodIds: ["external", "internal"],
       requireAuthenticationBeforeSession: true,
       authenticationStatePath: testInfo.outputPath("workbuddy-authenticated"),
       sessionConfig: {
@@ -103,7 +103,12 @@ test("sets up free WorkBuddy models and checks the advertised rate when sending 
       await search.fill("WorkBuddy");
       await page.getByRole("button", { name: /^Connect WorkBuddy\b/u }).click();
 
-      const dialog = page.getByRole("dialog", { name: "WorkBuddy", exact: true });
+      const dialog = page.getByRole("dialog", { name: /^WorkBuddy/u });
+      await expect(dialog.getByRole("button", { name: "International" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      await captureThemes(page, testInfo, "site-picker");
       await dialog.getByRole("button", { name: "Install and connect", exact: true }).click();
       await dialog.getByRole("button", { name: /Scripted authentication external/u }).click();
       await dialog.getByRole("button", { name: "Show models", exact: true }).click();
@@ -194,6 +199,27 @@ test("sets up free WorkBuddy models and checks the advertised rate when sending 
           .at(-1)
           ?.promptText?.join("\n"),
       ).toContain("Use the enabled paid model");
+
+      await openWorkbenchSettings(page);
+      await page.getByRole("link", { name: "Agents", exact: true }).click();
+      const closed = workbuddy.getByRole("button", { name: /^WorkBuddy/u, expanded: false });
+      await closed.click();
+      await workbuddy.getByRole("button", { name: "Add connection" }).click();
+      await expect(dialog.getByText("China", { exact: true })).toBeVisible();
+      await dialog.getByRole("button", { name: "Install and connect" }).click();
+      await dialog.getByRole("button", { name: /Scripted authentication internal/u }).click();
+      await dialog.getByRole("button", { name: "Done", exact: true }).click();
+      const cn = workbuddy.getByRole("group", { name: "China", exact: true });
+      const intl = workbuddy.getByRole("group", { name: "International", exact: true });
+      await expect(cn.getByText("Unavailable", { exact: true })).toBeVisible();
+      await expect(intl.getByText("160 credits", { exact: true })).toBeVisible();
+      await expect(workbuddy.getByRole("button", { name: "Add connection" })).toHaveCount(0);
+      await workbuddy.evaluate((section) => section.scrollIntoView({ block: "start" }));
+      await captureThemes(page, testInfo, "both-sites");
+      await cn.getByRole("button", { name: "Show Models", exact: true }).click();
+      await expect(
+        cn.locator("label").filter({ hasText: paidDeepseek }).getByRole("switch"),
+      ).not.toBeChecked();
     },
   );
 });

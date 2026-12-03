@@ -1,4 +1,3 @@
-import { WORKBUDDY_INSTANCE_ID } from "../../shared/acp-agent-settings";
 import { agentRuntimeRuntime } from "./agent-runtime-runtime";
 import { resolveRendererTransport } from "./renderer-transport";
 
@@ -10,9 +9,10 @@ export function publishAgentCatalogRefresh(): void {
 }
 
 /** Recheck one signed-in WorkBuddy connection when someone opens its models. */
-export function refreshWorkBuddyCatalog(): void {
+export function refreshWorkBuddyCatalog(instanceIds: string[]): void {
+  if (!instanceIds.length) return;
   void agentRuntimeRuntime
-    .catalog({ instanceIds: [WORKBUDDY_INSTANCE_ID], refresh: true })
+    .catalog({ instanceIds, refresh: true })
     .then(publishAgentCatalogRefresh, () => undefined);
 }
 

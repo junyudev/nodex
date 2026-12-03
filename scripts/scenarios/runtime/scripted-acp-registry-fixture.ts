@@ -104,6 +104,7 @@ const registryUrl = ${JSON.stringify(registryUrl)};
 const archiveUrl = ${JSON.stringify(archiveUrl)};
 globalThis.fetch = async (input, init) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  if (url === "https://copilot.tencent.com/billing/meter/get-user-resource-summary") return new Response(null, {status:403});
   if (url === "https://www.workbuddy.ai/billing/meter/get-user-resource-summary") {
     if (!${Boolean(scenario.workBuddyAccount)} || init?.method !== "POST" || new Headers(init.headers).get("authorization") !== "Bearer fixture-token")
       return new Response(null, {status: 401});

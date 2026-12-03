@@ -1,3 +1,4 @@
+import { workBuddySiteFor } from "../workBuddySites.ts";
 import { makeAuthOutputRedactor } from "./authOutput.ts";
 import * as HostProcess from "@nodex/runtime-shared/HostProcess";
 import { createHash } from "node:crypto";
@@ -322,6 +323,9 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
     Effect.gen(function* () {
       if (!options.settings.enabled)
         return yield* failure("start", "Enable this provider before signing in.");
+      const site = workBuddySiteFor(options.instanceId);
+      if (site && methodId !== site.authMethod)
+        return yield* failure("start", "Use the sign-in method for this WorkBuddy site.");
       const login = Effect.scoped(
         Effect.gen(function* () {
           const resolved = yield* resolve;
@@ -364,7 +368,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
               Schema.Struct({ authUrl: Schema.String }),
               ({ authUrl }) => {
                 const url = normalizeAcpRegistryWebUrl(authUrl);
-                if (!url || new URL(url).origin !== "https://www.workbuddy.ai") return Effect.void;
+                if (!url || new URL(url).origin !== site?.origin) return Effect.void;
                 return context.setInteraction({
                   type: "browser",
                   id: context.flowId,

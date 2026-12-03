@@ -1,4 +1,5 @@
 import { isProviderInstanceId } from "@nodex/agent-runtime/contracts";
+import { workBuddySiteFor } from "@nodex/agent-runtime/workbuddy-sites";
 import { z } from "zod";
 import { builtInAgentForRegistryId } from "./agents/registry";
 import { acpRegistryAgent } from "./agents/acp-registry";
@@ -17,7 +18,7 @@ export const ACP_AGENT_INSTANCE_LIMIT = 32;
 export const WORKBUDDY_INSTANCE_ID = WORKBUDDY_BINDING.instanceId;
 export const WORKBUDDY_REGISTRY_AGENT_ID = "codebuddy-code";
 export const WORKBUDDY_NAME = "WorkBuddy";
-export const WORKBUDDY_AUTH_METHOD_ID = "external";
+
 export const newAcpAgentInstanceId = (): string =>
   newAgentInstanceId(acpRegistryAgent.settingsAnchor);
 
@@ -140,9 +141,9 @@ export function hasValidAcpAgentPreset(
   },
 ): boolean {
   if (instance.preset !== WORKBUDDY_BINDING.driver)
-    return instance.id !== WORKBUDDY_INSTANCE_ID && instance.credentials.kind !== "managed-home";
+    return !workBuddySiteFor(instance.id) && instance.credentials.kind !== "managed-home";
   return (
-    instance.id === WORKBUDDY_INSTANCE_ID &&
+    !!workBuddySiteFor(instance.id) &&
     instance.agentDefinitionId === WORKBUDDY_REGISTRY_AGENT_ID &&
     instance.credentials.kind === "managed-home" &&
     instance.source.kind === "registry" &&

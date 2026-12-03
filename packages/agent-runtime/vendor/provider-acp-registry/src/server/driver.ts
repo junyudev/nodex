@@ -505,7 +505,7 @@ const managedAcpDriver = (
   driverKind,
   metadata: {
     displayName: driverKind === workbuddyKind ? "WorkBuddy" : "ACP Registry",
-    supportsMultipleInstances: driverKind !== workbuddyKind,
+    supportsMultipleInstances: true,
     hasDefaultInstance: false,
   },
   configSchema: AcpRegistrySettings,

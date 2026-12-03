@@ -131,7 +131,7 @@ one row per profile, API keys one row per connected provider, and Other agents o
 instance, each expanding in place. API keys owns connecting, renaming, replacing the key of,
 checking the models of and removing [API key connections](agent-backend-behavior.md#api-keys); with
 none connected, opening it shows the form directly. Manage from a model on an API key opens its row.
-WorkBuddy shows its international account, remaining credits and model rates.
+WorkBuddy groups its China and international connections in one card. Each shows its account, available balance and current model rates.
 Other agents owns ACP instance setup, sign-in and model services, as described in
 [ACP Agent behavior](acp-agent-behavior.md).
 The Antigravity backend uses the `antigravity` Agents anchor for search, Manage and

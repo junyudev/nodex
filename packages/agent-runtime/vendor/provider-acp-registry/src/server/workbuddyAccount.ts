@@ -5,8 +5,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-const origin = "https://www.workbuddy.ai";
-const usagePage = { label: "WorkBuddy", url: origin + "/profile/plans-usage" };
+import type { WorkBuddySite } from "../workBuddySites.ts";
 const UserInfo = Schema.Struct({
   userInfo: Schema.Struct({
     userId: Schema.NonEmptyString,
@@ -64,12 +63,12 @@ export function workBuddyBalance(payload: unknown) {
 
 /** Only the disposable, unlogged discovery session sees the CLI credential. */
 export const readWorkBuddyAccount = Effect.fn("WorkBuddy.readAccount")(
-  function* (runtime: Pick<AcpSessionRuntime["Service"], "request">) {
+  function* (runtime: Pick<AcpSessionRuntime["Service"], "request">, site: WorkBuddySite) {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     const base = {
       checkedAt,
       windows: [],
-      externalUsage: usagePage,
+      externalUsage: {label: site.displayName, url: site.usageUrl},
     } satisfies ServerProviderUsageLimits;
     const unavailable = {
       ...base,
@@ -83,11 +82,11 @@ export const readWorkBuddyAccount = Effect.fn("WorkBuddy.readAccount")(
     );
     if (!info) return { limits: unavailable };
     const credentialFingerprint = createHash("sha256")
-      .update(info.userId)
+      .update(JSON.stringify([site.id,info.userId]))
       .digest("hex");
     const balance = yield* Effect.tryPromise(async (signal) => {
       const response = await fetch(
-        origin + "/billing/meter/get-user-resource-summary",
+        site.origin + "/billing/meter/get-user-resource-summary",
         {
           method: "POST",
           redirect: "error",

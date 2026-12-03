@@ -1,3 +1,4 @@
+import { workBuddySiteFor } from "@nodex/agent-runtime/workbuddy-sites";
 import { useIntl } from "@/lib/i18n";
 import { useCallback, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -233,6 +234,7 @@ export function useFirstRunAgents(openWorkBuddySettings: (instanceId: string) =>
       case "workbuddy-setup":
         openWorkBuddySetupDialog(appHandle, {
           owner: acpAgentsOwner,
+          site: workBuddySiteFor(action.target),
           onOpenSettings: openWorkBuddySettings,
         });
         return;

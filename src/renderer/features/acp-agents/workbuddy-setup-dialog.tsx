@@ -1,4 +1,6 @@
-import { FormattedMessage, useIntl } from "@/lib/i18n";
+import { workBuddySites, type WorkBuddySite } from "@nodex/agent-runtime/workbuddy-sites";
+import { NodexSegmentedControl } from "@/components/ui/segmented-control";
+import { FormattedMessage, useIntl, type IntlShape } from "@/lib/i18n";
 import { useEffect, useState } from "react";
 import { AgentInstanceIcon } from "@/components/shared/icons";
 import {
@@ -14,7 +16,6 @@ import {
 import type { ScopeHandle } from "@/lib/maitai";
 import { openModal, type ModalCloseProps } from "@/lib/modal-registry";
 import {
-  WORKBUDDY_INSTANCE_ID,
   WORKBUDDY_NAME,
   WORKBUDDY_REGISTRY_AGENT_ID,
   type AcpAgentInstanceInput,
@@ -27,20 +28,27 @@ import { AcpAgentSetupDialog } from "./acp-agent-setup-dialog";
 import type { AcpAgentsOwner } from "./acp-agents-owner";
 import { useAcpAgents } from "./use-acp-agents";
 
-const WORKBUDDY_INSTANCE: AcpAgentInstanceInput = {
-  id: WORKBUDDY_INSTANCE_ID,
+const newWorkBuddyInstance = (site: WorkBuddySite): AcpAgentInstanceInput => ({
+  id: site.instanceId,
   preset: "workbuddy",
   agentDefinitionId: WORKBUDDY_REGISTRY_AGENT_ID,
-  displayName: WORKBUDDY_NAME,
+  displayName: site.displayName,
   enabled: true,
   source: { kind: "registry", agentId: WORKBUDDY_REGISTRY_AGENT_ID, distribution: "auto" },
   credentials: { kind: "managed-home" },
   proxy: "inherit-host",
   environment: [],
   customModels: [],
-};
+});
+
+export function siteLabel(site: WorkBuddySite, intl: IntlShape) {
+  return site.id === "china"
+    ? intl.formatMessage({ id: "workbuddy.site.china", defaultMessage: "China" })
+    : intl.formatMessage({ id: "workbuddy.site.international", defaultMessage: "International" });
+}
 
 interface WorkBuddySetupDialogProps extends ModalCloseProps {
+  readonly site?: WorkBuddySite;
   readonly owner: AcpAgentsOwner;
   readonly onShowModels?: () => void;
   readonly onOpenSettings: (instanceId: string) => void;
@@ -58,9 +66,11 @@ function WorkBuddySetupDialog({
   onClose,
   onOpenSettings,
   onShowModels,
+  site: initialSite,
 }: WorkBuddySetupDialogProps) {
   const snapshot = useAcpAgents(owner);
-  const instance = snapshot.settings?.instances.find(({ id }) => id === WORKBUDDY_INSTANCE_ID);
+  const [site, setSite] = useState(initialSite ?? workBuddySites[0]);
+  const instance = snapshot.settings?.instances.find(({ id }) => id === site.instanceId);
   if (instance)
     return (
       <AcpAgentSetupDialog
@@ -74,6 +84,8 @@ function WorkBuddySetupDialog({
   return (
     <WorkBuddyInstallDialog
       owner={owner}
+      site={site}
+      selectSite={initialSite ? undefined : setSite}
       settingsReady={snapshot.settings !== null}
       settingsError={snapshot.loadError}
       onClose={onClose}
@@ -90,10 +102,14 @@ async function loadWorkBuddyPreview(owner: AcpAgentsOwner): Promise<AcpResult<Ac
 function WorkBuddyInstallDialog({
   owner,
   settingsReady,
+  site,
+  selectSite,
   settingsError,
   onClose,
 }: ModalCloseProps & {
   readonly owner: AcpAgentsOwner;
+  readonly site: WorkBuddySite;
+  readonly selectSite: ((site: WorkBuddySite) => void) | undefined;
   readonly settingsReady: boolean;
   readonly settingsError: string | null;
 }) {
@@ -134,14 +150,14 @@ function WorkBuddyInstallDialog({
     if (saving || !settingsReady || !reviewed?.available) return;
     setSaveError(null);
     setSaving(true);
-    const saved = await owner.addInstance(WORKBUDDY_INSTANCE);
+    const saved = await owner.addInstance(newWorkBuddyInstance(site));
     if (!saved.ok) {
       setSaving(false);
       setSaveError(saved.message);
       return;
     }
     owner.install(
-      WORKBUDDY_INSTANCE_ID,
+      site.instanceId,
       {
         agentId: WORKBUDDY_REGISTRY_AGENT_ID,
         distribution: "auto",
@@ -167,6 +183,28 @@ function WorkBuddyInstallDialog({
             </NodexDialogTitle>
           </NodexDialogHeader>
           <NodexDialogBody className="gap-2">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-sm">
+                <FormattedMessage id="workbuddy.site" defaultMessage="Site" />
+              </span>
+              {selectSite ? (
+                <NodexSegmentedControl
+                  ariaLabel={intl.formatMessage({ id: "workbuddy.site", defaultMessage: "Site" })}
+                  value={site.id}
+                  disabled={saving}
+                  options={workBuddySites.map((option) => ({
+                    value: option.id,
+                    label: siteLabel(option, intl),
+                  }))}
+                  onChange={(id) => {
+                    const next = workBuddySites.find((option) => option.id === id);
+                    if (next) selectSite(next);
+                  }}
+                />
+              ) : (
+                <span className="text-sm text-token-text-secondary">{siteLabel(site, intl)}</span>
+              )}
+            </div>
             {reviewed ? <AcpInstallPreviewDetails preview={reviewed} /> : null}
             {failure ? (
               <p role="alert" className="text-sm text-danger">

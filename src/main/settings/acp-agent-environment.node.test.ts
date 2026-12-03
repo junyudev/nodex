@@ -252,6 +252,7 @@ it("pins WorkBuddy's account identity while allowing Registry updates", () => {
   updateAcpAgentSettings({ instances: [managed] }, source);
   const updated = {
     ...managed,
+    displayName: "WorkBuddy · International",
     enabled: false,
     source: { ...managed.source, installationId: "worker-receipt" },
   };

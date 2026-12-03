@@ -25,7 +25,7 @@ flowchart LR
     Main --> Kernel["Space host kernel"]
     Kernel --> Agent["Supervised Agent Runtime / execution SQLite"]
     Agent --> Codex["Pinned native Codex app-server"]
-    Agent --> WorkBuddy["WorkBuddy international accounts via CodeBuddy CLI / ACP"]
+    Agent --> WorkBuddy["WorkBuddy site accounts via CodeBuddy CLI / ACP"]
     Agent --> ACP["Capability-negotiated ACP Agents"]
     Agent --> Claude["Native Claude Code via Agent SDK"]
     Agent --> OpenCode["Native OpenCode via HTTP/SSE SDK"]

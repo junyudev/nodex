@@ -1,4 +1,5 @@
-import { WORKBUDDY_BINDING } from "./workbuddy.ts";
+import { workBuddySiteFor } from "@nodex/agent-runtime/workbuddy-sites";
+import { workBuddyAgent } from "./workbuddy.ts";
 import type { AgentDefinition } from "./definition.ts";
 
 export const acpRegistryAgent = {
@@ -15,6 +16,6 @@ export const acpRegistryAgent = {
 
 /** Instance IDs also identify historical WorkBuddy chats and their managed account. */
 export const managedAcpBinding = (instanceId: string) =>
-  instanceId === WORKBUDDY_BINDING.instanceId
-    ? WORKBUDDY_BINDING
+  workBuddySiteFor(instanceId)
+    ? { driver: workBuddyAgent.driver, instanceId }
     : { driver: acpRegistryAgent.driver, instanceId };

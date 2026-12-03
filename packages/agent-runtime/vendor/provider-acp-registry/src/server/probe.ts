@@ -1,3 +1,4 @@
+import { workBuddySiteFor } from "../workBuddySites.ts";
 import { readWorkBuddyAccount } from "./workbuddyAccount.ts";
 import type { ServerProviderUsageLimits } from "@nodex/runtime-contracts";
 import * as HostProcess from "@nodex/runtime-shared/HostProcess";
@@ -542,7 +543,8 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         // The setup response is the authoritative list and replaces earlier updates.
         yield* Ref.set(commandsRef, normalizeAcpRegistryCommands(setupCommands));
       }
-      const account = input.settings.preset === "workbuddy" && !input.ratesOnly ? yield* readWorkBuddyAccount(runtime) : undefined;
+      const site = input.settings.preset === "workbuddy" && !input.ratesOnly ? workBuddySiteFor(input.instanceId) : undefined;
+      const account = site ? yield* readWorkBuddyAccount(runtime, site) : undefined;
       return { resolved, started, commands: yield* Ref.get(commandsRef), account };
     }).pipe(
       Effect.scoped,

@@ -170,7 +170,11 @@ export const runScriptedAcpAgent = (): void => {
   const observations: Observation[] = [];
   let phase: "boot" | "initialized" | "session" | "prompting" = "boot";
   let cancelPrompt: (() => void) | undefined;
-  const { authenticationStatePath } = scenario;
+  const authenticationStatePath =
+    scenario.workBuddyAccount && scenario.authenticationStatePath
+      ? scenario.authenticationStatePath +
+        (process.env.CODEBUDDY_INTERNET_ENVIRONMENT === "internal" ? ".cn" : ".international")
+      : scenario.authenticationStatePath;
   let authenticated = authenticationStatePath !== undefined && existsSync(authenticationStatePath);
   let promptRequestFailed = false;
   let desktopServer: ConstructorParameters<typeof StdioClientTransport>[0] | undefined;

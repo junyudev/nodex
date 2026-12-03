@@ -1,3 +1,5 @@
+import { workBuddySiteFor } from "@nodex/agent-runtime/workbuddy-sites";
+import { managedAcpBinding } from "../../../shared/agents/acp-registry";
 import { defineMessages, getIntl, type IntlShape, type MessageDescriptor } from "@/lib/i18n";
 import {
   WORKBUDDY_INSTANCE_ID,
@@ -700,9 +702,8 @@ const acpSlot = (agentDefinitionId: string) => `acp-agent:${agentDefinitionId}`;
 function acpAgentRow(agent: FirstRunAcpAgent, intl: IntlShape): FirstRunAgentRow | null {
   const { status } = agent;
   if (status.kind === "off") return null;
-  const definition = agentDefinitions.find(({ setup }) => setup?.models === "discover");
-  if (!definition) return null;
-  const binding = { driver: definition.driver, instanceId: agent.id };
+  const binding = managedAcpBinding(agent.id);
+  const definition = agentDefinition(binding.driver);
   const base = {
     id: `acp:${agent.id}`,
     slot: acpSlot(agent.agentDefinitionId),
@@ -727,20 +728,23 @@ function acpAgentRow(agent: FirstRunAcpAgent, intl: IntlShape): FirstRunAgentRow
     : { ...row, action: null };
 }
 
-function workBuddyRow(input: FirstRunAgentInputs, intl: IntlShape): FirstRunAgentRow | null {
-  const instance = input.acpAgents?.find(({ id }) => id === WORKBUDDY_INSTANCE_ID);
+function workBuddyRow(
+  instance: FirstRunAcpAgent | undefined,
+  intl: IntlShape,
+): FirstRunAgentRow | null {
   if (instance?.status.kind === "off") return null;
   const row = instance ? acpAgentRow(instance, intl) : null;
   if (row?.state === "ready")
     return instance?.status.selectableModelCount === 0 ? { ...row, state: "action" } : row;
   if (row?.state === "waiting") return row;
-  if (row?.action) return { ...row, action: { ...row.action, kind: "workbuddy-setup" } };
+  if (row?.action && instance)
+    return { ...row, action: { ...row.action, kind: "workbuddy-setup", target: instance.id } };
 
   return {
-    id: `acp:${WORKBUDDY_INSTANCE_ID}`,
+    id: `acp:${instance?.id ?? WORKBUDDY_INSTANCE_ID}`,
     slot: acpSlot(WORKBUDDY_REGISTRY_AGENT_ID),
-    mark: { kind: "agent", ...WORKBUDDY_BINDING },
-    label: WORKBUDDY_NAME,
+    mark: { kind: "agent", ...(instance ? managedAcpBinding(instance.id) : WORKBUDDY_BINDING) },
+    label: instance?.label ?? WORKBUDDY_NAME,
     detail: intl.formatMessage({
       id: "firstRun.firstRunModel.workbuddyFreeModels",
       defaultMessage: "Free models with your WorkBuddy account",
@@ -749,6 +753,7 @@ function workBuddyRow(input: FirstRunAgentInputs, intl: IntlShape): FirstRunAgen
     found: instance !== undefined,
     action: {
       kind: "workbuddy-setup",
+      ...(instance ? { target: instance.id } : {}),
       label: agentReadinessActionLabel(
         instance ? { kind: "connect" } : { kind: "install", sourceId: WORKBUDDY_REGISTRY_AGENT_ID },
         intl,
@@ -840,12 +845,16 @@ export function firstRunAgentRows(
     const row = builtInRow(definition, input, intl);
     return row ? [{ order: definition.setup.firstRun.order, row }] : [];
   });
+  const connections = input.acpAgents?.filter(({ id }) => workBuddySiteFor(id)) ?? [];
   const agents = [
     ...builtIns,
     ...(input.acpAgents ?? [])
-      .filter(({ id }) => id !== WORKBUDDY_INSTANCE_ID)
+      .filter(({ id }) => !workBuddySiteFor(id))
       .map((agent) => ({ order: 3, row: acpAgentRow(agent, intl) })),
-    { order: 7, row: workBuddyRow(input, intl) },
+    ...(connections.length ? connections : [undefined]).map((instance) => ({
+      order: 7,
+      row: workBuddyRow(instance, intl),
+    })),
     ...providerKeyRows(input, intl).map((row) => ({ order: 5, row })),
   ]
     .toSorted((left, right) => left.order - right.order)

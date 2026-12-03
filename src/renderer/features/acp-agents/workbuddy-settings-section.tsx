@@ -13,22 +13,72 @@ import { FormattedMessage, useIntl } from "@/lib/i18n";
 import { appScope, useScopeHandle } from "@/lib/maitai";
 import { useSubscriptionUsage } from "@/lib/use-subscription-usage";
 import { formatUsageBalance } from "@/lib/usage-meter";
-import { WORKBUDDY_BINDING } from "../../../shared/agents/workbuddy";
+import { workBuddySites, type WorkBuddySite } from "@nodex/agent-runtime/workbuddy-sites";
 import { AcpAgentAccount } from "./acp-agent-account";
 import { acpInstanceStatus } from "./acp-agent-model";
 import { acpAgentsOwner, useAcpAgents } from "./use-acp-agents";
-import { openWorkBuddySetupDialog } from "./workbuddy-setup-dialog";
+import { openWorkBuddySetupDialog, siteLabel } from "./workbuddy-setup-dialog";
 
 export function WorkBuddySettingsSection({
   disclosure,
 }: {
   readonly disclosure: NodexSettingsDisclosureState;
 }) {
+  const snapshot = useAcpAgents(acpAgentsOwner);
+  const intl = useIntl();
+  const configured = workBuddySites.filter((site) =>
+    snapshot.settings?.instances.some((entry) => entry.id === site.instanceId),
+  );
+  const app = useScopeHandle(appScope);
+  const navigate = useAgentSettingsNavigation();
+  const add = () => {
+    const missing = workBuddySites.filter((site) => !configured.includes(site));
+    openWorkBuddySetupDialog(app, {
+      owner: acpAgentsOwner,
+      ...(missing.length === 1 ? { site: missing[0] } : {}),
+      onOpenSettings: () => navigate?.("workbuddy"),
+    });
+  };
+  return (
+    <NodexSettingsSection
+      id="workbuddy"
+      title="WorkBuddy"
+      icon={<AgentProviderIcon kind="workbuddy" />}
+      disclosure={disclosure}
+      summary={configured.map((site) => siteLabel(site, intl)).join(" · ")}
+    >
+      {configured.map((site) => (
+        <WorkBuddyConnection key={site.id} site={site} />
+      ))}
+      {configured.length < workBuddySites.length ? (
+        <NodexSettingsRow
+          label={
+            <FormattedMessage
+              id="workbuddy.settings.connection"
+              defaultMessage="WorkBuddy connection"
+            />
+          }
+        >
+          <NodexButton
+            size="toolbar"
+            variant="secondary"
+            disabled={!snapshot.settings}
+            onClick={add}
+          >
+            <FormattedMessage id="workbuddy.addConnection" defaultMessage="Add connection" />
+          </NodexButton>
+        </NodexSettingsRow>
+      ) : null}
+    </NodexSettingsSection>
+  );
+}
+
+function WorkBuddyConnection({ site }: { readonly site: WorkBuddySite }) {
   const intl = useIntl();
   const navigate = useAgentSettingsNavigation();
   const app = useScopeHandle(appScope);
   const snapshot = useAcpAgents(acpAgentsOwner);
-  const id = WORKBUDDY_BINDING.instanceId;
+  const id = site.instanceId;
   const instance = snapshot.settings?.instances.find((entry) => entry.id === id);
   const provider = snapshot.providers.get(id);
   const activity = snapshot.activities.get(id);
@@ -54,43 +104,23 @@ export function WorkBuddySettingsSection({
   const setup = () =>
     openWorkBuddySetupDialog(app, {
       owner: acpAgentsOwner,
+      site,
       onOpenSettings: () => navigate?.("workbuddy"),
     });
   return (
-    <NodexSettingsSection
-      id="workbuddy"
-      title="WorkBuddy"
-      icon={<AgentProviderIcon kind="workbuddy" />}
-      disclosure={disclosure}
-      summary={amount ?? status?.label}
-    >
-      <NodexSettingsRow
-        label={intl.formatMessage({
-          id: "workbuddy.settings.connection",
-          defaultMessage: "WorkBuddy connection",
-        })}
-        description={instance ? status?.detail : undefined}
-      >
+    <div role="group" aria-label={siteLabel(site, intl)}>
+      <NodexSettingsRow label={siteLabel(site, intl)} description={status?.detail}>
         {instance ? (
           <NodexSwitch
             checked={instance.enabled}
-            ariaLabel="WorkBuddy"
+            ariaLabel={siteLabel(site, intl)}
             onCheckedChange={(enabled) => {
               void acpAgentsOwner.setEnabled(id, enabled).then((result) => {
                 if (!result.ok) toast.danger(result.message);
               });
             }}
           />
-        ) : (
-          <NodexButton
-            size="toolbar"
-            variant="secondary"
-            disabled={!snapshot.settings}
-            onClick={setup}
-          >
-            <FormattedMessage id="acpAgents.workBuddy.setUp" defaultMessage="Set up" />
-          </NodexButton>
-        )}
+        ) : null}
       </NodexSettingsRow>
       {instance?.enabled && status ? (
         <>
@@ -135,7 +165,7 @@ export function WorkBuddySettingsSection({
               <NodexButton
                 size="toolbar"
                 variant="ghost"
-                onClick={() => void openExternalUrl("https://www.workbuddy.ai/profile/plans-usage")}
+                onClick={() => void openExternalUrl(site.usageUrl)}
               >
                 <FormattedMessage id="workbuddy.settings.viewUsage" defaultMessage="View usage" />
               </NodexButton>
@@ -144,6 +174,6 @@ export function WorkBuddySettingsSection({
           <InstanceModels instanceId={id} />
         </>
       ) : null}
-    </NodexSettingsSection>
+    </div>
   );
 }

@@ -1,3 +1,4 @@
+import { workBuddySiteFor, type WorkBuddySite } from "@nodex/agent-runtime/workbuddy-sites";
 import { useIntl } from "@/lib/i18n";
 import { agentReadinessActionLabel, agentReadinessView } from "@/lib/agent-readiness-view";
 import {
@@ -92,9 +93,10 @@ export function useComposerAgentSetup({
     if (target.instanceId === undefined) openAgentSettings?.(target.kind);
     else openAgentSettings?.(target.kind, target.instanceId);
   };
-  const openWorkBuddy = (showModels?: () => void) =>
+  const openWorkBuddy = (showModels?: () => void, site?: WorkBuddySite) =>
     openWorkBuddySetupDialog(appHandle, {
       owner: acpOwner,
+      ...(site ? { site } : {}),
       ...(showModels
         ? {
             onShowModels: () => {
@@ -152,8 +154,8 @@ export function useComposerAgentSetup({
     if (!action) return;
     if (action.kind === "check-again") return checkCatalogAgain();
     if (hosted) return;
-    if (binding.instanceId === WORKBUDDY_INSTANCE_ID && action.kind !== "settings")
-      return openWorkBuddy(showModels);
+    const site = workBuddySiteFor(binding.instanceId);
+    if (site && action.kind !== "settings") return openWorkBuddy(showModels, site);
     switch (action.kind) {
       case "components":
         workbench.openRoute({
@@ -286,8 +288,8 @@ export function useComposerAgentSetup({
       ];
     });
     if (
-      !instances.some(({ binding }) => binding.instanceId === WORKBUDDY_INSTANCE_ID) &&
-      !providers.some(({ instanceId }) => instanceId === WORKBUDDY_INSTANCE_ID)
+      !instances.some(({ binding }) => workBuddySiteFor(binding.instanceId)) &&
+      !providers.some(({ instanceId }) => workBuddySiteFor(instanceId))
     )
       rows.push({
         key: WORKBUDDY_INSTANCE_ID,

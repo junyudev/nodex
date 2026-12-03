@@ -1,13 +1,11 @@
+import { workBuddySiteFor } from "@nodex/agent-runtime/workbuddy-sites";
 import { FormattedMessage, getIntl, useIntl, type IntlShape } from "@/lib/i18n";
 import { useEffect, useState, type ReactElement, type ReactNode, type Ref } from "react";
 import { OpenExternalIcon } from "@/components/shared/icons";
 import { NodexButton, NodexIconButton } from "@/components/ui/button";
 import { NodexTooltip } from "@/components/ui/tooltip";
 import { openExternalUrl } from "@/lib/file-system-operations";
-import {
-  WORKBUDDY_AUTH_METHOD_ID,
-  type AcpAgentInstanceConfig,
-} from "../../../shared/acp-agent-settings";
+import { type AcpAgentInstanceConfig } from "../../../shared/acp-agent-settings";
 import {
   acpFailureText,
   acpSignInActionLabel,
@@ -190,7 +188,7 @@ export function AcpAgentAccount({
   const availableMethods = acpSignInMethods(state?.methods, failure?.authMethods);
   const methods =
     instance.preset === "workbuddy"
-      ? availableMethods.filter(({ id }) => id === WORKBUDDY_AUTH_METHOD_ID)
+      ? availableMethods.filter(({ id }) => id === workBuddySiteFor(instance.id)?.authMethod)
       : availableMethods;
   const urlAction = provider?.auth.action ?? failure?.authAction ?? null;
   // A newer refusal (the instance's status asks for sign-in) outranks an earlier account read.
