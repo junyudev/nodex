@@ -50,7 +50,6 @@ import {
   make as makeBrowserSidebarEventHub,
   type BrowserSidebarEventHubService,
 } from "../browser/BrowserSidebarEventHub";
-import { makeBrowserEarlyPageRestoreRuntime } from "../browser/BrowserEarlyPageRestoreRuntime";
 import { makeBrowserPageEmulationRuntime } from "../browser/browser-page-emulation";
 import {
   type BrowserAttachmentAuthorizationResult,
@@ -109,10 +108,6 @@ export interface BrowserGuestHost {
     identity: BrowserSidebarTabIdentity,
     browserStorageId: string | undefined,
   ) => boolean;
-  readonly prepareHistoryRestore: (
-    route: BrowserAttachmentRoute,
-    guestWebContentsId: number,
-  ) => void;
   readonly registerOwnership: (
     ownerWebContentsId: number,
     guestWebContentsId: number,
@@ -238,8 +233,6 @@ export const live = (
       const electronNet = yield* ElectronNet;
       const clipboard = yield* ElectronClipboard;
       const events = yield* makeBrowserSidebarEventHub;
-      const earlyPageRestores =
-        yield* makeBrowserEarlyPageRestoreRuntime<BrowserSidebarTabSnapshot>();
       const pageEmulation = yield* makeBrowserPageEmulationRuntime;
       const runBackground = yield* FiberSet.makeRuntime<never, void, never>();
       const fork = <E>(effect: Effect.Effect<void, E>): void => {
@@ -273,7 +266,6 @@ export const live = (
         rendererDestruction,
         permissionStore,
         clipboard,
-        earlyPageRestores,
         electron: browserElectronPlatform,
         events,
         fork,
@@ -333,8 +325,6 @@ export const live = (
           state.isRestrictedBrowserNavigation(guestWebContentsId, url, resourceType),
         isRegisteredStorage: (identity, browserStorageId) =>
           state.isRegisteredBrowserStorage(identity, browserStorageId),
-        prepareHistoryRestore: (route, guestWebContentsId) =>
-          state.prepareAttachedWebviewHistoryRestore(route, guestWebContentsId),
         registerOwnership: (ownerWebContentsId, guestWebContentsId, identity, browserStorageId) =>
           state.registerAttachedWebviewOwnership(
             ownerWebContentsId,

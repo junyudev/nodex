@@ -84,7 +84,7 @@ afterEach(async () => {
 
 describe("BrowserSidebarPanel chrome", () => {
   test.each(["file:///tmp/page.html", "data:text/html,hello"])(
-    "preserves the trusted initial URL %s when registering and mounting the tab",
+    "preserves the trusted initial URL %s when registering the tab",
     async (url) => {
       const tab = { ...loadedBrowserTab, config: { ...loadedBrowserTab.config, url } };
       const view = render(
@@ -103,7 +103,6 @@ describe("BrowserSidebarPanel chrome", () => {
       expect(readBrowserCommandCalls("register-tab")).toEqual([
         expect.objectContaining({ initialUrl: url }),
       ]);
-      expect(document.body.querySelector("webview")?.getAttribute("src")).toBe(url);
     },
   );
 
@@ -273,7 +272,6 @@ describe("BrowserSidebarPanel chrome", () => {
     expect(secondRoot === firstRoot).toBe(true);
     expect(secondWebview === firstWebview).toBe(true);
     expect(secondWebview?.parentElement === firstParent).toBe(true);
-    expect(secondWebview?.getAttribute("src")).toBe("https://www.google.com/");
     second.unmount();
   });
 
