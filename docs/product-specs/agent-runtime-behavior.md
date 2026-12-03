@@ -219,8 +219,8 @@ through a network outage and says it is waiting for the network. A retry record 
 historical evidence after its item completes, fails or stops; it does not keep an ended
 request retrying. Unknown provider errors do not establish a network failure, and
 retryability alone does not establish an active retry. A retry's message describes the
-failed attempt in a sentence, such as "Claude API request failed."; its HTTP status
-travels with the failure instead of being repeated in the message.
+failed attempt. Its HTTP status travels with the failure. When Claude reports an unknown
+error without a status, Nodex suggests checking connectivity and proxy settings.
 
 When an Agent gives up on a reply for a transient reason, Nodex recovers it
 automatically inside the same reply. The failed attempt stays in the transcript as a
@@ -322,6 +322,13 @@ of native Turn history. An explicit HTTP MCP session ID must identify that same 
 incarnation. An unknown or retired ID cannot fall back to native call metadata.
 MCP initialization may bind the credential's sole registered incarnation before the
 first Run is prepared. It never assigns a Run or resolves an ambiguous connection.
+
+On macOS, Desktop reads the active fixed web proxies when it configures models for
+Nodex Accounts and API key connections. An explicit HTTP, HTTPS or all-proxy environment
+setting takes precedence. Desktop passes system exceptions, existing bypasses and loopback
+addresses through `NO_PROXY`. Each Agent interprets those patterns. Automatic proxy scripts,
+discovery and SOCKS-only settings need explicit configuration. Restart Nodex after changing
+network settings to refresh running connections. Other Agent profiles keep their own routing.
 
 Provider utility processes for titles, Git drafts and change-request guides run read-only
 with no approval prompts: Codex uses a read-only sandbox and Claude Code allows only reading and

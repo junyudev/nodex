@@ -137,7 +137,10 @@ import { HostDiagnostics } from "./HostDiagnostics";
 import { codexAccountHistoryEnvironment } from "../main/platform/node/CodexAccountHome";
 import { canonicalNativeSessionHome } from "../main/platform/node/NativeSessionCatalogPaths";
 import { shellQuote } from "../main/platform/node/NodexCliShell";
-import { agentRuntimeHostEnvironment } from "../main/agent-runtime/AgentRuntimeHostEnvironment";
+import {
+  agentRuntimeHostEnvironment,
+  managedProviderEntries,
+} from "../main/agent-runtime/AgentRuntimeHostEnvironment";
 import { ApplicationSettings } from "../main/settings/ApplicationSettings";
 import { CodexApplicationEventHub } from "../main/codex-application/CodexApplicationEventHub";
 import { UserPresence } from "./UserPresence";
@@ -773,7 +776,11 @@ const supervisor = Layer.effectContext(
         connections: snapshot.providerKeys.connections,
         keys: new Map(keys.flatMap((key) => (Option.isSome(key) ? [key.value] : []))),
       });
-      for (const [id, provider] of Object.entries({ ...managed, ...keyProviders })) {
+      const connections = yield* managedProviderEntries(
+        { ...managed, ...keyProviders },
+        hostPolicy ? undefined : { platform: config.platform, environment },
+      );
+      for (const [id, provider] of connections) {
         const home = (provider.config as { readonly homePath: string }).homePath;
         providers[id] = yield* preparedProvider(
           id,

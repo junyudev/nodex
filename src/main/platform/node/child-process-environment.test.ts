@@ -1,3 +1,4 @@
+import { macModelProxyDefaults } from "./ManagedModelProxy";
 import { describe, expect, test } from "vite-plus/test";
 import { childProcessEnvironment, mergeProcessEnvironments } from "./child-process-environment";
 import { Writable } from "node:stream";
@@ -93,5 +94,62 @@ describe("child-stdio-errors", () => {
       child.stdout!.destroy(failure);
     });
     expect(await completed).toBe(failure);
+  });
+});
+
+describe("macOS managed model connections", () => {
+  const fixed = `<dictionary> {
+  ExceptionsList : <array> {
+    0 : *.internal.example
+    1 : 10.0.0.0/8
+  }
+  HTTPEnable : 0
+  HTTPProxy : stale.example
+  HTTPPort : 8080
+  HTTPSEnable : 1
+  HTTPSProxy : ::1
+  HTTPSPort : 8123
+  __SCOPED__ : <dictionary> {
+    en0 : <dictionary> {
+      HTTPSProxy : other.example
+    }
+  }
+}`;
+
+  test("uses the active global CONNECT proxy and keeps local, system and shell bypasses", () => {
+    const env = macModelProxyDefaults(fixed, { no_proxy: "build.example" });
+    expect(env.HTTPS_PROXY).toBe("http://[::1]:8123");
+    expect(env.HTTP_PROXY).toBeUndefined();
+    expect(env.no_proxy).toBe(env.NO_PROXY);
+    expect(env.NO_PROXY?.split(",")).toEqual(
+      expect.arrayContaining([
+        "localhost",
+        "127.0.0.1",
+        "::1",
+        "*.internal.example",
+        "10.0.0.0/8",
+        "build.example",
+      ]),
+    );
+  });
+
+  test("leaves explicit routing intact, including lowercase and intentional empty values", () => {
+    for (const env of [
+      { https_proxy: "http://custom:1234" },
+      { HTTPS_PROXY: "" },
+      { ALL_PROXY: "socks5://custom:1080" },
+    ])
+      expect(macModelProxyDefaults(fixed, env)).toEqual({});
+  });
+
+  test("never exports a PAC decision, disabled route or malformed proxy as a global default", () => {
+    for (const output of [
+      fixed + "\n  ProxyAutoConfigEnable : 1",
+      fixed + "\n  ProxyAutoDiscoveryEnable : 1",
+      fixed.replace("HTTPSEnable : 1", "HTTPSEnable : 0"),
+      fixed.replace("8123", "65536"),
+      fixed.replace("::1", "user:password@proxy"),
+    ])
+      expect(macModelProxyDefaults(output, {})).toEqual({});
   });
 });
