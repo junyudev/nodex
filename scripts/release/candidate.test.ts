@@ -9,6 +9,7 @@ import {
   assertSameBuildIdentity,
   createBuildIdentity,
   resolveBuildIdentity,
+  resolveMainlineBuildIdentity,
   resolveNightlyCandidate,
 } from "./candidate";
 import { readChangeFilesAtRef } from "./changelog";
@@ -117,6 +118,24 @@ describe("release candidate identity", () => {
       expect(resolveBuildIdentity({ cwd: shallow, ref: sourceSha })).toEqual(expected);
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("only assigns official update numbers on the first-parent history, even after a merge", () => {
+    const repository = mkdtempSync(join(tmpdir(), "nodex-mainline-"));
+    try {
+      seedRepository(repository);
+      git(repository, "switch", "-c", "side");
+      git(repository, "commit", "--allow-empty", "-m", "side");
+      git(repository, "switch", "main");
+      git(repository, "commit", "--allow-empty", "-m", "main");
+      git(repository, "merge", "--no-ff", "side", "-m", "merge");
+      git(repository, "update-ref", "refs/remotes/origin/main", "HEAD");
+      expect(resolveMainlineBuildIdentity(repository, "HEAD~1").buildVersion).toBe("1.0.2");
+      expect(resolveMainlineBuildIdentity(repository, "HEAD").buildVersion).toBe("1.0.3");
+      expect(() => resolveMainlineBuildIdentity(repository, "side")).toThrow("first-parent");
+    } finally {
+      rmSync(repository, { recursive: true, force: true });
     }
   });
 

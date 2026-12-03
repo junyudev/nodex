@@ -461,7 +461,7 @@ export function recordPreparedElectronBuild(
   return manifest;
 }
 
-const parseManifest = (value: unknown): PreparedElectronBuildManifest => {
+export const parsePreparedElectronManifest = (value: unknown): PreparedElectronBuildManifest => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new Error("Prepared Electron build manifest is invalid.");
   }
@@ -502,7 +502,9 @@ export function verifyPreparedElectronBuild(
   }
   let manifest: PreparedElectronBuildManifest;
   try {
-    manifest = parseManifest(JSON.parse(readFileSync(manifestPath, "utf8")) as unknown);
+    manifest = parsePreparedElectronManifest(
+      JSON.parse(readFileSync(manifestPath, "utf8")) as unknown,
+    );
   } catch (error) {
     if (error instanceof Error && error.message.includes("Prepared Electron")) throw error;
     throw new Error("Prepared Electron build manifest is invalid.", { cause: error });

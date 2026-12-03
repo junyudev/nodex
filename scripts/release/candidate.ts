@@ -70,6 +70,19 @@ export function resolveBuildIdentity(options: {
   });
 }
 
+export function resolveMainlineBuildIdentity(cwd: string, ref: string): BuildIdentity {
+  const identity = resolveBuildIdentity({ cwd, ref });
+  const main = git(cwd, ["rev-parse", "refs/remotes/origin/main^{commit}"]);
+  const ordinal = Number(git(cwd, ["rev-list", "--first-parent", "--count", main]));
+  const distance = ordinal - identity.mainlineOrdinal;
+  if (distance < 0 || git(cwd, ["rev-parse", main + "~" + distance]) !== identity.sourceSha) {
+    throw new Error(
+      "Updates require a commit on origin/main’s first-parent history. Fetch origin/main or use --disable-updates.",
+    );
+  }
+  return identity;
+}
+
 export function assertSameBuildIdentity(
   expected: BuildIdentity,
   actual: BuildIdentity,

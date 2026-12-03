@@ -935,6 +935,27 @@ Package local macOS installers:
 vp run package
 ```
 
+### Install a local macOS build
+
+`vp run install:local:mac` installs to `/Applications/Nodex Dev.app` with updates disabled.
+To replace the production app, quit Nodex and run the following from a clean checkout.
+
+```bash
+git fetch origin main
+vp run install:local:mac --destination /Applications/Nodex.app --allow-production-destination
+```
+
+Production installs use the [official build number and update feeds](release.md#build-identity-and-release-identity).
+The checkout needs full Git history, a commit on the first-parent history of
+`origin/main`, and the Nodex Developer ID signing identity. Settings control
+automatic checks and the Stable or Nightly channel. Only a newer published
+build on that channel can replace the local build.
+
+Pass `--disable-updates` to install a development build at the production path,
+including work with local changes. With `--app-path`, the supplied package must
+already match the selected update policy. The installer verifies the signed
+update configuration before replacing the app.
+
 macOS notification authorization uses an in-process native bridge, built by
 `vp run notification-bridge:build` and included in development/build/package
 preparation. It reads the running Electron bundle's permission, which may differ
