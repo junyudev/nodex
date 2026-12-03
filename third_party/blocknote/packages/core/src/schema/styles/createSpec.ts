@@ -80,6 +80,19 @@ export function createStyleSpec<const T extends StyleConfig>(
       return stylePropsToAttributes(styleConfig.propSchema);
     },
 
+    onBeforeCreate({ editor }) {
+      if (styleConfig.propSchema !== "string") {
+        return;
+      }
+
+      // Older Core body updates used a bare string as the mark attributes.
+      // Both the live Yjs binding and the JSON reader construct this MarkType.
+      const markType = editor.schema.marks[styleConfig.type];
+      const create = markType.create.bind(markType);
+      markType.create = (attrs) =>
+        create(typeof attrs === "string" ? { stringValue: attrs } : attrs);
+    },
+
     parseHTML() {
       return getStyleParseRules(styleConfig, styleImplementation.parse);
     },

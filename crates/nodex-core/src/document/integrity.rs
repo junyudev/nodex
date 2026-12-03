@@ -1,16 +1,21 @@
-use rusqlite::Connection;
+use rusqlite::{Connection, params};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use yrs::updates::decoder::Decode;
 use yrs::{ReadTxn, StateVector, Transact, Update};
 
+use crate::domain::block_materialization::InlineStyleProjection;
 use crate::infrastructure::document_repository::{DocumentHeadRow, DocumentReadRepository};
 use crate::infrastructure::sqlite::{StoreError, StoreErrorCode};
 
+use super::materialization::materialize_decoded_document_with_styles;
 use super::{
-    BlockDocumentSchema, DocumentMaterialization, MAX_DOCUMENT_UPDATE_BYTES,
+    BlockDocumentSchema, DecodedBlockDocument, DocumentMaterialization, MAX_DOCUMENT_UPDATE_BYTES,
     create_compatible_document, decode_block_document, decode_state_vector_v1,
-    has_pending_dependencies, materialize_decoded_document,
+    has_pending_dependencies,
 };
+
+pub(crate) const INLINE_COLOR_PROJECTION_STORE_REVISION: i64 = 229;
 
 /// Reconstructs every live Yjs Document from durable updates and proves that its
 /// persisted state vector and materialization are exact.
@@ -31,7 +36,7 @@ pub(crate) fn validate_documents_for_store_revision(
     let repository = DocumentReadRepository::new(connection);
     let heads = repository.live_yjs_heads()?;
     for head in &heads {
-        let mut reconstructed = reconstruct_live_yjs_document(&repository, head)?;
+        let decoded = reconstruct_live_yjs_document(&repository, head)?;
         if store_revision < 192 {
             let stored = repository
                 .materialization(&head.id)?
@@ -41,10 +46,8 @@ pub(crate) fn validate_documents_for_store_revision(
                 // adapted projection. Retired marker prose has no current serializer.
                 continue;
             }
-            reconstructed.schema_version = u32::try_from(head.schema_version)
-                .map_err(|_| corrupt("Invalid Document schema version"))?;
         }
-        assert_persisted_materialization(&repository, head, &reconstructed, store_revision)?;
+        assert_persisted_materialization(&repository, head, &decoded, store_revision)?;
     }
     Ok(heads.len())
 }
@@ -69,7 +72,7 @@ pub(crate) fn rebuild_document_markdown_serialization(
     let repository = DocumentReadRepository::new(connection);
     let heads = repository.live_yjs_heads()?;
     for head in &heads {
-        let materialization = reconstruct_live_yjs_document(&repository, head)?;
+        let materialization = reconstruct_serializer_predecessor(&repository, head)?;
         super::persistence::persist_markdown_serialization(
             connection,
             head,
@@ -98,7 +101,7 @@ pub(crate) fn rebuild_skill_mention_serialization(
         else {
             continue;
         };
-        let materialization = reconstruct_live_yjs_document(&repository, &head)?;
+        let materialization = reconstruct_serializer_predecessor(&repository, &head)?;
         super::persistence::persist_markdown_serialization(
             connection,
             &head,
@@ -124,7 +127,8 @@ pub(crate) fn materialization_derivation_for_store_revision(
         189..=191 => Ok(3),
         192..=199 => Ok(4),
         200..=207 => Ok(5),
-        208..=LATEST_SUPPORTED_STORE_REVISION => Ok(6),
+        208..=228 => Ok(6),
+        INLINE_COLOR_PROJECTION_STORE_REVISION..=LATEST_SUPPORTED_STORE_REVISION => Ok(7),
         _ => Err(StoreError::new(
             StoreErrorCode::UnsupportedSchema,
             format!("Store v{store_revision} has no registered Document derivation"),
@@ -136,7 +140,7 @@ pub(crate) fn materialization_derivation_for_store_revision(
 fn reconstruct_live_yjs_document(
     repository: &DocumentReadRepository<'_>,
     head: &DocumentHeadRow,
-) -> Result<DocumentMaterialization, StoreError> {
+) -> Result<DecodedBlockDocument, StoreError> {
     let schema = super::schema_compatibility::current_schema_for_stored_identity(
         &head.schema_key,
         head.schema_version,
@@ -205,9 +209,7 @@ fn reconstruct_live_yjs_document(
         )));
     }
 
-    let decoded = if BlockDocumentSchema::from_identity(&head.schema_key, head.schema_version)
-        .is_some()
-    {
+    if BlockDocumentSchema::from_identity(&head.schema_key, head.schema_version).is_some() {
         decode_block_document(&document, schema)
     } else {
         super::block_document::decode_block_document_allowing_illegal_children(&document, schema)
@@ -222,9 +224,89 @@ fn reconstruct_live_yjs_document(
                 decoded
             })
     }
-    .map_err(|error| corrupt(format!("Document {} schema validation: {error}", head.id)))?;
-    materialize_decoded_document(&decoded)
-        .map_err(|error| corrupt(format!("Document {} materialization: {error}", head.id)))
+    .map_err(|error| corrupt(format!("Document {} schema validation: {error}", head.id)))
+}
+
+fn project_document(
+    decoded: &DecodedBlockDocument,
+    styles: InlineStyleProjection,
+) -> Result<DocumentMaterialization, StoreError> {
+    materialize_decoded_document_with_styles(decoded, styles).map_err(|error| {
+        corrupt(format!(
+            "Document {} materialization: {error}",
+            decoded.document_id
+        ))
+    })
+}
+
+fn project_document_for_validation(
+    decoded: &DecodedBlockDocument,
+    persisted_block_tree: &Value,
+    accepts_predecessor: bool,
+) -> Result<(DocumentMaterialization, Value), StoreError> {
+    let mut actual = project_document(decoded, InlineStyleProjection::Canonical)?;
+    let mut tree = serde_json::to_value(&actual.block_tree).map_err(internal_json)?;
+    if accepts_predecessor && persisted_block_tree != &tree {
+        actual = project_document(decoded, InlineStyleProjection::Predecessor)?;
+        tree = serde_json::to_value(&actual.block_tree).map_err(internal_json)?;
+    }
+    Ok((actual, tree))
+}
+
+fn reconstruct_serializer_predecessor(
+    repository: &DocumentReadRepository<'_>,
+    head: &DocumentHeadRow,
+) -> Result<DocumentMaterialization, StoreError> {
+    let decoded = reconstruct_live_yjs_document(repository, head)?;
+    let stored = repository
+        .materialization(&head.id)?
+        .ok_or_else(|| corrupt(format!("Document {} has no materialization", head.id)))?;
+    // Old serializer steps only write Markdown. Match the shape that the
+    // source revision retained in its Block tree.
+    project_document_for_validation(&decoded, &stored.block_tree, true)
+        .map(|(materialization, _)| materialization)
+}
+
+pub(crate) fn rebuild_inline_color_projections(
+    connection: &Connection,
+    derivation_version: i64,
+) -> Result<usize, StoreError> {
+    let repository = DocumentReadRepository::new(connection);
+    let ids = connection
+        .prepare(
+            r#"SELECT document_id FROM document_materializations
+                    WHERE instr(block_tree_json, '"stringValue"') > 0 ORDER BY document_id"#,
+        )?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut rebuilt = 0;
+    for id in ids {
+        let Some(head) = repository
+            .document_head(&id)?
+            .filter(DocumentHeadRow::is_live_yjs_authority)
+        else {
+            continue;
+        };
+        let decoded = reconstruct_live_yjs_document(&repository, &head)?;
+        let materialization = project_document(&decoded, InlineStyleProjection::Canonical)?;
+        let tree = serde_json::to_string(&materialization.block_tree).map_err(internal_json)?;
+        super::persistence::persist_markdown_serialization(
+            connection,
+            &head,
+            &materialization,
+            derivation_version,
+        )?;
+        connection.execute(
+            "UPDATE document_materializations SET block_tree_json=?1 WHERE document_id=?2",
+            params![tree, id],
+        )?;
+        rebuilt += 1;
+    }
+    connection.execute(
+        "UPDATE document_materializations SET materialization_derivation_version=?1 WHERE materialization_derivation_version<>?1",
+        [derivation_version],
+    )?;
+    Ok(rebuilt)
 }
 
 fn contains_retired_prompt_marker(value: &serde_json::Value) -> bool {
@@ -241,14 +323,28 @@ fn contains_retired_prompt_marker(value: &serde_json::Value) -> bool {
 fn assert_persisted_materialization(
     repository: &DocumentReadRepository<'_>,
     head: &DocumentHeadRow,
-    actual: &DocumentMaterialization,
+    decoded: &DecodedBlockDocument,
     store_revision: i64,
 ) -> Result<(), StoreError> {
     let persisted = repository
         .materialization(&head.id)?
         .ok_or_else(|| corrupt(format!("Document {} has no materialization", head.id)))?;
+    let current_shape = store_revision >= 192;
+    let persisted_block_tree = if current_shape {
+        persisted.block_tree
+    } else {
+        crate::domain::block_materialization::read_predecessor_block_tree(persisted.block_tree)
+    };
+    let (mut actual, block_tree) = project_document_for_validation(
+        decoded,
+        &persisted_block_tree,
+        store_revision < INLINE_COLOR_PROJECTION_STORE_REVISION,
+    )?;
+    if !current_shape {
+        actual.schema_version = u32::try_from(head.schema_version)
+            .map_err(|_| corrupt("Invalid Document schema version"))?;
+    }
     let rich_title = serde_json::to_value(&actual.rich_title).map_err(internal_json)?;
-    let block_tree = serde_json::to_value(&actual.block_tree).map_err(internal_json)?;
     let references = serde_json::to_value(&actual.references).map_err(internal_json)?;
     let asset_refs = serde_json::to_value(&actual.asset_refs).map_err(internal_json)?;
     let derivation_version = repository.connection().query_row(
@@ -259,7 +355,6 @@ fn assert_persisted_materialization(
     )?;
     // Earlier language migrations authenticate the adapted canonical tree;
     // derivation v4 and later also validate every unaffected projection exactly.
-    let current_shape = store_revision >= 192;
     // The exact language changed at v200. Parsing old derived text with the
     // new reader cannot authenticate it. Verify the canonical tree and every
     // unchanged field below, then rebuild Markdown in the migration.
@@ -272,13 +367,6 @@ fn assert_persisted_materialization(
                 nodex_markdown::ReadOptions::BEFORE_SKILL_MENTIONS,
             )
             .is_ok_and(|blocks| nodex_markdown::write(&blocks) == actual.markdown));
-    let persisted_block_tree = if current_shape {
-        persisted.block_tree.clone()
-    } else {
-        crate::domain::block_materialization::read_predecessor_block_tree(
-            persisted.block_tree.clone(),
-        )
-    };
     let mismatched_fields = [
         (persisted.generation != head.generation, "generation"),
         (persisted.projected_seq != head.head_seq, "projected_seq"),

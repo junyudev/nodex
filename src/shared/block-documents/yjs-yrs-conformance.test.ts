@@ -6,7 +6,11 @@ import path from "node:path";
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import { Awareness, applyAwarenessUpdate } from "y-protocols/awareness";
 import * as Y from "yjs";
-import { materializeBlockDocumentBody, materializePageDocument } from "./block-document-codec";
+import {
+  createPageDocumentGenesis,
+  materializeBlockDocumentBody,
+  materializePageDocument,
+} from "./block-document-codec";
 import { PAGE_DOCUMENT_SCHEMA_VERSION } from "./page-document";
 import { assertValidBlockDocument } from "./block-structure";
 
@@ -389,6 +393,7 @@ describe("Yjs/Yrs compatibility", () => {
   });
 
   test("consumes a Rust exact Markdown body replacement and rich title atomically", () => {
+    const markdown = '## Heading :span[**highlight**]{background="yellow" color="red"}';
     const temporaryRoot = mkdtempSync(path.join(tmpdir(), "nodex-markdown-patch-"));
     temporaryRoots.push(temporaryRoot);
     const corpusPath = path.join(temporaryRoot, "markdown-patch.json");
@@ -399,7 +404,7 @@ describe("Yjs/Yrs compatibility", () => {
         patches: [
           {
             oldMarkdown: "## Heading",
-            newMarkdown: '## Heading from an exact Rust patch :skill{name="review"}',
+            newMarkdown: markdown,
             expectedMatches: 1,
           },
         ],
@@ -424,6 +429,28 @@ describe("Yjs/Yrs compatibility", () => {
     Y.applyUpdate(consumer, readFileSync(path.join(fixtureRoot, "matrix-base.bin")));
     Y.applyUpdate(consumer, readFileSync(updatePath));
 
+    const tsGenesis = createPageDocumentGenesis({ documentId: "typescript-colors", markdown });
+    const heading = [
+      ...consumer
+        .getXmlFragment("body")
+        .createTreeWalker((node) => node instanceof Y.XmlElement && node.nodeName === "heading"),
+    ][0];
+    if (!(heading instanceof Y.XmlElement)) throw new Error("Expected the patched heading");
+    const rustDelta = heading
+      .toArray()
+      .flatMap((child) => (child instanceof Y.XmlText ? child.toDelta() : []));
+    expect(rustDelta).toEqual(firstXmlText(tsGenesis.document.getXmlFragment("body")).toDelta());
+    expect(
+      materializePageDocument(consumer).blockTree.find(({ id }) => id === "matrix-heading")
+        ?.content,
+    ).toEqual([
+      { type: "text", text: "Heading ", styles: {} },
+      {
+        type: "text",
+        text: "highlight",
+        styles: { backgroundColor: "yellow", textColor: "red", bold: true },
+      },
+    ]);
     expect(materializeWithSearchUnits(consumer)).toEqual(summary.materialization);
     expect(summary.writeFenceBlockIds).toEqual(["matrix-heading"]);
     expect(summary.titleWriteFenceRequired).toBe(true);
