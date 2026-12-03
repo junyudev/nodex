@@ -37,7 +37,9 @@ loading Page bodies or values.
 Offline command help remains progressive: ordinary machine help gives arguments
 and examples; `--help-schema input|result|error|all` gives only the requested JSON
 schemas. Human and machine help share command definitions. Unknown input fields
-and invalid schema selectors fail explicitly.
+and invalid schema selectors fail explicitly. Top-level help points Agents to the
+`js` tool on the `node_repl` MCP server and the Browser skill for browser and
+desktop control in a Nodex chat.
 
 ## Public relations
 

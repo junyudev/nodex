@@ -2300,6 +2300,7 @@ fn group_semantics(path: &[&str]) -> Vec<&'static str> {
             "Read or attach a Page File: nodex page file --help. Manage shared Library Files: nodex file --help.",
             "Use known commands directly. Read nodex context when the current Project is unknown; --project selects a different routing context.",
             "Read nodex COMMAND --help for usage and examples, --json COMMAND --help for a structured guide, and COMMAND --help-schema input for JSON payload shapes.",
+            "Browser and desktop control are not CLI commands. In a Nodex chat, use the `js` tool on the `node_repl` MCP server and read the Browser skill.",
         ]).collect(),
         ["page"] => vec![
             "Prefer insert for additions and patch for exact text changes. Use draft for substantial rewrites or a local diff; replace accepts a complete replacement body. rename changes only the title.",
