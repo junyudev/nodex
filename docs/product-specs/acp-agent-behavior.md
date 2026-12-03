@@ -94,6 +94,7 @@ and exact native model ID across restarts. Account, model picker and usage meter
 WorkBuddy mark. The account and meter show the credits remaining across the account’s credit
 packages. A reported zero is a balance. A failed refresh retains the last reading when the
 account matches. **View usage** opens the connected site’s usage page. When the site withholds its balance, Settings shows it as unavailable and still offers models with a verified quote.
+During the December 1–14, 2026 DeepSeek V4.1 Flash offer, choosing the international site shows the announcement. Its visibility follows the device’s local date, including while setup stays open. Model availability and spending still follow the account’s current quote.
 See [Model policy](model-policy-behavior.md) for model rates and spending choices.
 
 ## Models and execution

@@ -1,4 +1,6 @@
 import { workBuddySites, type WorkBuddySite } from "@nodex/agent-runtime/workbuddy-sites";
+import { useDateMentionTodayIso } from "@/lib/editor-model/date-mention-clock";
+import { openExternalUrl } from "@/lib/file-system-operations";
 import { NodexSegmentedControl } from "@/components/ui/segmented-control";
 import { FormattedMessage, useIntl, type IntlShape } from "@/lib/i18n";
 import { useEffect, useState } from "react";
@@ -97,6 +99,31 @@ function WorkBuddySetupDialog({
 async function loadWorkBuddyPreview(owner: AcpAgentsOwner): Promise<AcpResult<AcpInstallPreview>> {
   const result = await owner.search(WORKBUDDY_REGISTRY_AGENT_ID);
   return result.ok ? owner.previewInstall(WORKBUDDY_REGISTRY_AGENT_ID, "auto") : result;
+}
+
+/** WorkBuddy announced calendar dates without a time zone. The quote still governs each send. */
+function WorkBuddyFlashOffer() {
+  const today = useDateMentionTodayIso(true);
+  if (!today || today < "2026-12-01" || today > "2026-12-14") return null;
+
+  return (
+    <p className="text-xs text-token-text-secondary">
+      <FormattedMessage
+        id="workbuddy.site.flashOffer"
+        defaultMessage="DeepSeek V4.1 Flash is free on the international site through Dec 14."
+      />{" "}
+      <a
+        href="https://x.com/WorkBuddy_AI/status/2127526120379892115"
+        className="underline decoration-current/40 underline-offset-2 hover:text-token-text-primary"
+        onClick={(event) => {
+          event.preventDefault();
+          void openExternalUrl(event.currentTarget.href);
+        }}
+      >
+        <FormattedMessage id="workbuddy.site.announcement" defaultMessage="Announcement" />
+      </a>
+    </p>
+  );
 }
 
 function WorkBuddyInstallDialog({
@@ -205,6 +232,7 @@ function WorkBuddyInstallDialog({
                 <span className="text-sm text-token-text-secondary">{siteLabel(site, intl)}</span>
               )}
             </div>
+            {site.id === "international" ? <WorkBuddyFlashOffer /> : null}
             {reviewed ? <AcpInstallPreviewDetails preview={reviewed} /> : null}
             {failure ? (
               <p role="alert" className="text-sm text-danger">

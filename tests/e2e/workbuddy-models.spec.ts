@@ -101,6 +101,7 @@ test("sets up free WorkBuddy models and checks the advertised rate when sending 
 
       const search = await openComposerModelPicker(page);
       await search.fill("WorkBuddy");
+      await page.clock.setFixedTime(new Date(2026, 10, 30, 12));
       await page.getByRole("button", { name: /^Connect WorkBuddy\b/u }).click();
 
       const dialog = page.getByRole("dialog", { name: /^WorkBuddy/u });
@@ -108,7 +109,28 @@ test("sets up free WorkBuddy models and checks the advertised rate when sending 
         "aria-pressed",
         "true",
       );
+      const offer = dialog.getByRole("link", { name: "Announcement", exact: true });
+      await expect(offer).toHaveCount(0);
+      const resumeOn = async (day: number) => {
+        await page.clock.setFixedTime(new Date(2026, 11, day, 12));
+        await page.evaluate(() => window.dispatchEvent(new Event("pageshow")));
+      };
+      await resumeOn(1);
+      await expect(offer).toBeVisible();
+      await dialog.getByRole("button", { name: "China", exact: true }).click();
+      await expect(offer).toHaveCount(0);
+      await captureThemes(page, testInfo, "site-picker-china");
+      await dialog.getByRole("button", { name: "International", exact: true }).click();
+      await resumeOn(14);
+      await expect(offer).toHaveAttribute(
+        "href",
+        "https://x.com/WorkBuddy_AI/status/2127526120379892115",
+      );
       await captureThemes(page, testInfo, "site-picker");
+      await resumeOn(15);
+      await expect(offer).toHaveCount(0);
+      await captureThemes(page, testInfo, "site-picker-expired");
+      await page.clock.setSystemTime(new Date());
       await dialog.getByRole("button", { name: "Install and connect", exact: true }).click();
       await dialog.getByRole("button", { name: /Scripted authentication external/u }).click();
       await dialog.getByRole("button", { name: "Show models", exact: true }).click();
