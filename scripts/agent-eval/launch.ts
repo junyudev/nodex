@@ -20,7 +20,8 @@ async function launch(): Promise<void> {
     platform: "node",
     target: "node24",
     format: "cjs",
-    external: ["electron", "node-pty", "playwright", "@playwright/test"],
+    // The parser loads its native binding and helpers relative to its installed package.
+    external: ["electron", "node-pty", "oxc-parser", "playwright", "@playwright/test"],
     loader: { ".css": "empty" },
     logLevel: "warning",
     plugins: [
