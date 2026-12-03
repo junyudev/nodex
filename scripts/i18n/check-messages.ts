@@ -51,6 +51,44 @@ function* sourceFiles(dir: string): Generator<string> {
   }
 }
 
+// Product names, notation and literal input examples that must survive translation.
+const NON_COPY = new Set([
+  "*.ts",
+  "/absolute/path",
+  "Aa",
+  "Authorization",
+  "CPU",
+  "Claude Code",
+  "Codex",
+  "Discord",
+  "ESC",
+  "FREQ=MONTHLY;BYMONTHDAY=1;BYHOUR=9;BYMINUTE=0",
+  "GiB",
+  "GitHub",
+  "MCP_BEARER_TOKEN",
+  "Nodex",
+  "OpenCode",
+  "PID",
+  "Shift + Tab",
+  "VARIABLE_NAME",
+  "WorkBuddy",
+  "YYYY-MM-DD",
+  "claude-acp",
+  "example.com",
+  "https://api.example.com/v1",
+  "https://mcp.example.com/mcp",
+  "id",
+  "json",
+  "main",
+  "npm run dev",
+  "openai-dev-mcp serve-sqlite",
+  "plaintext",
+  "plugins/codex",
+  "px",
+  "skill-name",
+  "~/code",
+]);
+
 type Node = { type: string; start: number; [key: string]: unknown };
 
 function isNode(value: unknown): value is Node {
@@ -91,11 +129,15 @@ export function extractMessages(
   messages: SourceMessage[];
   problems: Problem[];
 } {
-  const relative = path.relative(ROOT, file);
+  const relative = path.relative(ROOT, file).split(path.sep).join("/");
   const lineOf = (offset: number): number => source.slice(0, offset).split("\n").length;
   const messages: SourceMessage[] = [];
   const problems: Problem[] = [];
-  if (!source.includes("defaultMessage")) return { messages, problems };
+  const checkUi =
+    relative.startsWith("src/renderer/") &&
+    relative.endsWith(".tsx") &&
+    !relative.includes("/testkit/");
+  if (!checkUi && !source.includes("defaultMessage")) return { messages, problems };
   const result = parseSync(file, source, { sourceType: "module" });
   if (result.errors.length > 0) {
     problems.push({
@@ -120,12 +162,63 @@ export function extractMessages(
     messages.push({ id, defaultMessage, file: relative, line: lineOf(at) });
   };
 
-  const visit = (node: unknown): void => {
+  function checkVisibleText(node: Node, parent: Node | undefined) {
+    const attribute = node.type === "JSXAttribute" ? (node.name as Node).name : null;
+    const visibleAttribute =
+      typeof attribute === "string" &&
+      ["aria-label", "placeholder", "title", "tooltipContent", "alt"].includes(attribute);
+    const child = node.type === "JSXExpressionContainer" && parent?.type === "JSXElement";
+    const raw =
+      node.type === "JSXText"
+        ? String(node.value)
+        : visibleAttribute
+          ? staticString(node.value)
+          : child
+            ? staticString(node.expression)
+            : null;
+    const label = raw?.trim().replace(/\s+/g, " ");
+    if (label && /[A-Za-z]{2}/.test(label) && !NON_COPY.has(label)) {
+      problems.push({
+        file: relative,
+        line: lineOf(node.start),
+        message: "Localize visible text: " + label,
+      });
+    }
+    if (node.type !== "JSXExpressionContainer") return;
+    if (parent?.type === "JSXAttribute" && (parent.name as Node).name === "key") return;
+    const expression = node.expression;
+    if (
+      !isNode(expression) ||
+      expression.type !== "MemberExpression" ||
+      !isNode(expression.property) ||
+      expression.property.name !== "name"
+    )
+      return;
+    const object = expression.object;
+    if (!isNode(object)) return;
+    const key =
+      object.type === "MemberExpression" && isNode(object.property)
+        ? object.property.name
+        : object.name;
+    if (
+      key === "property" ||
+      key === "view" ||
+      (key === "option" && relative.includes("/database-settings/"))
+    ) {
+      problems.push({
+        file: relative,
+        line: lineOf(node.start),
+        message: "Present the Database name through database-labels before rendering it.",
+      });
+    }
+  }
+  const visit = (node: unknown, parent?: Node): void => {
     if (Array.isArray(node)) {
-      for (const child of node) visit(child);
+      for (const child of node) visit(child, parent);
       return;
     }
     if (!isNode(node)) return;
+    if (checkUi) checkVisibleText(node, parent);
     if (node.type === "ObjectExpression") {
       const properties = (node.properties as Node[]).filter((p) => p.type === "Property");
       const message = properties.find((p) => propertyName(p) === "defaultMessage");
@@ -149,7 +242,7 @@ export function extractMessages(
     }
     for (const [key, value] of Object.entries(node)) {
       if (key !== "type" && key !== "start" && key !== "end" && typeof value === "object") {
-        visit(value);
+        visit(value, node);
       }
     }
   };

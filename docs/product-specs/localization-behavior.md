@@ -87,6 +87,16 @@ translated, and the Simplified Chinese terminology.
   (`src/shared/i18n/catalogs/zh-CN.json`, sorted by id) is unsorted.
   `vp run i18n:check -- --write` sorts it and drops unused entries.
 
+The catalog check also inspects renderer JSX for literal English labels, common
+visible attributes and direct Database name expressions. Keep exceptions limited
+to technical examples, notation and proper names. Computed copy still needs review.
+
+For a visual audit, append `pseudoLocale` as a query parameter to a seeded
+development window and reload. The renderer marks formatted messages with
+`⟦…⟧`, including rich messages. Inspect unmarked text in both languages. Names
+and supplied content should remain intact. Remove the parameter and reload to
+finish. This does not add a Profile language or change stored content.
+
 ## Simplified Chinese style
 
 - Address the person as **你**, never 您. Keep the tone plain and brief.
