@@ -660,7 +660,6 @@ export function JsonBlock({ title = "json", value }: { title?: string; value: un
       preview={buildTextPreview(text, INLINE_TEXT_PREVIEW_MAX_CHARS)}
       getCopyText={() => text}
       getFullText={() => text}
-      preClassName="codex-tool-code font-mono text-size-code"
     />
   );
 }

@@ -17,7 +17,6 @@ import {
   INLINE_TEXT_PREVIEW_MAX_CHARS,
   type TextPreview,
 } from "@/lib/text-preview";
-import { darkAppearanceScope } from "@/lib/appearance-scope";
 
 export function stringifyToolCallValue(value: unknown): string {
   try {
@@ -39,9 +38,7 @@ export function ToolCallCodePanel({
   actions,
   getCopyText,
   getFullText,
-  bodyClassName,
-  preClassName,
-  stickyHeaderClassName,
+  format = "code",
   previewCharacterLimit = INLINE_TEXT_PREVIEW_MAX_CHARS,
 }: {
   title: string;
@@ -50,9 +47,7 @@ export function ToolCallCodePanel({
   actions?: ReactNode;
   getCopyText?: () => string;
   getFullText?: () => string;
-  bodyClassName?: string;
-  preClassName?: string;
-  stickyHeaderClassName?: string;
+  format?: "text" | "code";
   /** Null preserves a payload whose producing protocol already bounds its size. */
   previewCharacterLimit?: number | null;
 }) {
@@ -63,17 +58,8 @@ export function ToolCallCodePanel({
       ? preview
       : buildTextPreview(preview.text, previewCharacterLimit);
   return (
-    <div
-      {...darkAppearanceScope(
-        "bg-token-text-code-block-background border-token-border-heavy relative overflow-clip rounded-lg border contain-inline-size",
-      )}
-    >
-      <div
-        className={cn(
-          "sticky top-0 z-10 flex items-center justify-between py-1 ps-2 pe-2 font-sans text-sm text-token-description-foreground select-none",
-          stickyHeaderClassName,
-        )}
-      >
+    <div className="relative overflow-clip rounded-lg border border-strong bg-token-text-code-block-background text-token-foreground contain-inline-size">
+      <div className="sticky top-0 z-10 flex items-center justify-between py-1 ps-2 pe-2 font-sans text-sm text-token-foreground/75 select-none">
         <div className="min-w-0 truncate">{title}</div>
         <div className="flex items-center">
           {actions}
@@ -114,13 +100,20 @@ export function ToolCallCodePanel({
                 id: "conversation.toolCallInspection.copied",
                 defaultMessage: "Copied",
               })}
-              className="enabled:hover:bg-token-list-hover-background data-[state=open]:bg-token-list-hover-background"
+              className="text-inherit enabled:hover:bg-token-list-hover-background data-[state=open]:bg-token-list-hover-background"
             />
           ) : null}
         </div>
       </div>
-      <div className={cn("text-size-chat max-h-48 overflow-y-auto p-2", bodyClassName)} dir="ltr">
-        <pre className={cn("m-0 whitespace-pre-wrap break-words", preClassName)}>
+      <div className="max-h-48 overflow-y-auto p-2" dir="ltr">
+        <pre
+          className={cn(
+            "m-0 whitespace-pre-wrap break-words",
+            format === "text"
+              ? "font-sans text-size-chat leading-relaxed extension:leading-normal"
+              : "codex-tool-code font-mono text-size-code",
+          )}
+        >
           {boundedPreview.text}
         </pre>
       </div>
@@ -148,7 +141,7 @@ function ToolCallFullTextDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <button
         type="button"
-        className="border-token-border user-select-none no-drag cursor-interaction flex items-center justify-center gap-1 rounded-md border border-transparent px-1.5 py-1 text-xs font-medium text-token-description-foreground focus:outline-none enabled:hover:bg-token-list-hover-background data-[state=open]:bg-token-list-hover-background"
+        className="border-token-border user-select-none no-drag cursor-interaction flex items-center justify-center gap-1 rounded-md border border-transparent px-1.5 py-1 text-xs font-medium focus:outline-none enabled:hover:bg-token-list-hover-background data-[state=open]:bg-token-list-hover-background"
         aria-label={triggerLabel}
         aria-haspopup="dialog"
         aria-expanded={open}

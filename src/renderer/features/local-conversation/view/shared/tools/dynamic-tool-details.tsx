@@ -17,7 +17,6 @@ function DetailCodePanel({ text, title }: { text: string; title: string }) {
       preview={buildTextPreview(text, INLINE_TEXT_PREVIEW_MAX_CHARS)}
       getCopyText={() => text}
       getFullText={() => text}
-      preClassName="font-mono text-size-code"
     />
   );
 }
