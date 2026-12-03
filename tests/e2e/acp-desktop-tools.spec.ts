@@ -131,7 +131,7 @@ for (const scenario of ["browser", "approval", "unavailable"] as const) {
                 }
                 if (step === "browser") {
                   expect(servers).toContain("node_repl");
-                  expect(prompt).toMatch(/\/[^\n]+\/control-in-app-browser\/SKILL\.md/u);
+                  expect(prompt).toMatch(/\/[^\n]+\/control-browsers\/SKILL\.md/u);
                   const tools = events
                     .filter(({ method }) => method === "node_repl/tools/list")
                     .flatMap(({ tools }) => tools ?? []);

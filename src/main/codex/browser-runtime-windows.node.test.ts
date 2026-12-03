@@ -19,10 +19,8 @@ import {
 import { makeWindowsBrowserRuntimeVerifier } from "../platform/node/WindowsBrowserRuntimeVerifier";
 import { BrowserUseThreadConfigBuilder } from "./browser-use-thread-config";
 import type { ComputerUseRuntimeResult } from "../host-runtime/ComputerUseRuntime";
-import {
-  nodexDesktopToolMarketplaceName,
-  windowsBrowserSkillBootstrap,
-} from "./bundled-desktop-tool-marketplace";
+import { nodexDesktopToolMarketplaceName } from "./bundled-desktop-tool-marketplace";
+import { nodexBrowserSkill } from "./desktop-tool-agent-guidance";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -438,11 +436,14 @@ test.each(["arm64", "x64"] as const)(
 );
 
 test("Windows Browser instructions import the absolute plugin module as a file URL", () => {
-  const source =
-    'const { setupBrowserRuntime } = await import("<plugin root>/scripts/browser-client.mjs");';
-  expect(windowsBrowserSkillBootstrap(source)).toContain(
-    'pathToFileURL("<plugin root>/scripts/browser-client.mjs").href',
+  const skill = nodexBrowserSkill(
+    'const { setupBrowserRuntime } = await import("<plugin root>/scripts/browser-client.mjs");',
+    { platform: "win32", pluginRoot: "C:\\Users\\Ada Lovelace\\Nodex\\plugins\\browser" },
   );
+  expect(skill).toContain(
+    'await import("file:///C:/Users/Ada%20Lovelace/Nodex/plugins/browser/scripts/browser-client.mjs")',
+  );
+  expect(skill).toMatch(/the user's own Chrome or Edge/u);
 });
 
 it.effect(

@@ -12,7 +12,15 @@ import type {
 } from "../../shared/browser-runtime-metadata";
 import { resolveAvailableBrowserUseBackends } from "./browser-use-backends";
 import type { ComputerUseRuntimeResult } from "../host-runtime/ComputerUseRuntime";
-import { nodexDesktopToolMarketplaceName } from "./bundled-desktop-tool-marketplace";
+import {
+  desktopToolMarketplaceRoot,
+  nodexDesktopToolMarketplaceName,
+} from "./bundled-desktop-tool-marketplace";
+import {
+  BROWSER_SKILL_PATH,
+  COMPUTER_USE_SKILL_PATH,
+  nodeReplToolOverrides,
+} from "./desktop-tool-agent-guidance";
 import {
   computerUseNativePipePath,
   windowsComputerUseReplEnvironment,
@@ -23,28 +31,6 @@ import {
   windowsReplSystemEnvironment,
   windowsDesktopToolCodexHome,
 } from "./desktop-tool-environment";
-
-const BROWSER_USE_IN_APP_INSTRUCTIONS =
-  "Control the in-app browser in conjunction with the Browser Plugin.";
-const COMPUTER_USE_INSTRUCTIONS = "Control desktop apps on macOS through Computer Use.";
-
-const MAC_NODE_REPL_INSTRUCTIONS = [
-  "Use `js` for persistent, redeclarable top-level bindings, `js_reset` to clear bindings, and `js_add_node_module_dir` to add package directories.",
-  "",
-  "On macOS the effective chat permission mode governs JavaScript and child commands:",
-  "",
-  "| Mode | Reads | Writes | Direct network |",
-  "| --- | --- | --- | --- |",
-  "| Ask for approval or Approve for me | Paths allowed by the sandbox | Execution workspace, Project Sources, attachments and scratch, subject to sandbox protections | Blocked |",
-  "| Full access | OS-account access | OS-account access | Allowed within host policy |",
-  "| Codex read-only context | Paths allowed by the sandbox | Blocked by default | Blocked by default |",
-  "",
-  "Codex also honors writable roots in its native workspace policy. Browser and app access have separate consent.",
-  "`nodeRepl.cwd` and `nodeRepl.tmpDir` report paths. Scratch is removed when the REPL process exits. Host-managed REPLs are released after 30 minutes idle. Bindings clear on kernel reset or when its effective policy or working directory changes.",
-  "",
-  "For a secret handoff, keep the value in a binding. Spawn the intended executable with an argument array and piped stdin. Pass the value using `child.stdin.end(value)`. `gh secret set NAME --repo owner/repo` reads the value from stdin.",
-  "Never put the value in tool arguments, environment variables, output, logs, files or the clipboard. If an independent value is available, compare a short SHA-256 prefix locally and report only match or no match. Report the command outcome separately.",
-].join("\n");
 
 type BrowserUseThreadConfig = NonNullable<ThreadStartParams["config"]>;
 
@@ -144,27 +130,31 @@ function buildNodeReplServer(
     NODE_REPL_TRUSTED_SERVICES: JSON.stringify(trustedServices),
     NODE_REPL_TRUSTED_CODE_PATHS: trustedCodePaths,
   };
-  if (mac) {
-    env.NODE_REPL_TOOL_OVERRIDES = JSON.stringify({
-      server_instructions: MAC_NODE_REPL_INSTRUCTIONS,
-    });
-  }
-  if (availableBackends.includes("iab")) {
-    env.NODE_REPL_INSTRUCTIONS_USE_CASE_BROWSER = BROWSER_USE_IN_APP_INSTRUCTIONS;
-  }
-  if (availableBackends.includes("chrome")) {
-    if (preferredExtensionInstanceId) {
-      env.BROWSER_USE_PREFERRED_EXTENSION_INSTANCE_ID = preferredExtensionInstanceId;
-    }
-    env.NODE_REPL_INSTRUCTIONS_USE_CASE_CHROME =
-      "Control the Chrome browser in conjunction with the Chrome Plugin.";
-  }
-  if (windows?.computerUse) {
-    env.NODE_REPL_INSTRUCTIONS_USE_CASE_COMPUTER_USE = "Control desktop apps through Computer Use.";
+  const platform = windows ? "win32" : bundle.manifest.targetPlatform;
+  const plugins = targetPath.join(
+    desktopToolMarketplaceRoot(runtimeStateHome, platform),
+    "plugins",
+  );
+  const computerUse = Boolean(windows?.computerUse || computerUseRuntime);
+  env.NODE_REPL_TOOL_OVERRIDES = JSON.stringify(
+    nodeReplToolOverrides({
+      platform,
+      inAppBrowser: availableBackends.includes("iab"),
+      existingBrowsers: availableBackends.includes("chrome"),
+      browserSkillPath:
+        availableBackends.length > 0
+          ? targetPath.join(plugins, "browser", BROWSER_SKILL_PATH)
+          : null,
+      computerUseSkillPath: computerUse
+        ? targetPath.join(plugins, "computer-use", COMPUTER_USE_SKILL_PATH)
+        : null,
+    }),
+  );
+  if (availableBackends.includes("chrome") && preferredExtensionInstanceId) {
+    env.BROWSER_USE_PREFERRED_EXTENSION_INSTANCE_ID = preferredExtensionInstanceId;
   }
   if (computerUseRuntime && !windows) {
     env.NODE_REPL_HOST_SERVICES_PIPE_PATH = computerUseRuntime.hostServicesPipePath;
-    env.NODE_REPL_INSTRUCTIONS_USE_CASE_COMPUTER_USE = COMPUTER_USE_INSTRUCTIONS;
     env.SKY_CUA_SERVICE_NATIVE_PIPE_PATH = computerUseNativePipePath(runtimeStateHome);
     env.SKY_CUA_SERVICE_PATH = computerUseRuntime.appPath;
   }

@@ -183,13 +183,13 @@ describe("materializeBundledDesktopToolMarketplace", () => {
       ]),
       chromePluginVersion: "1.0.0-test+nodex.1",
       computerUsePluginVersion: "1.0.0-test+nodex.1",
-      schemaVersion: 6,
+      schemaVersion: 7,
     });
     expect(fs.readFileSync(sourceSkill, "utf8")).toBe(originalSkill);
     expect(fs.readFileSync(sourceManifest, "utf8")).toBe(originalManifest);
   });
 
-  test("gives the materialized Browser skill live account selection without editing the bundled source", async () => {
+  test("gives Agents one Browser skill they can follow without inferring paths", async () => {
     const fixture = await makeRuntime();
     const source = fs.readFileSync(fixture.bundle.paths.browserPluginDocs, "utf8");
     const result = await materializeBundledDesktopToolMarketplace({
@@ -197,23 +197,43 @@ describe("materializeBundledDesktopToolMarketplace", () => {
       includeComputerUse: false,
     });
     const skill = fs.readFileSync(
-      path.join(
-        result.browser.rootPath,
-        path.relative(fixture.bundle.browserPluginRoot, fixture.bundle.paths.browserPluginDocs),
-      ),
+      path.join(result.browser.rootPath, "skills", "control-browsers", "SKILL.md"),
       "utf8",
     );
-    expect(result.browser.version).toBe("1.0.0-test+nodex.6");
+    expect(result.browser.version).toBe("1.0.0-test+nodex.7");
     const manifest = JSON.parse(
       fs.readFileSync(path.join(result.browser.rootPath, ".codex-plugin", "plugin.json"), "utf8"),
     );
     expect(manifest.version).toBe(result.browser.version);
-    expect(skill).toMatch(/Chrome, Edge, Brave, Opera, Vivaldi, Dia, and Arc/u);
+    expect(manifest.description).toMatch(/Dia or Arc/u);
+    expect(
+      JSON.parse(
+        fs.readFileSync(
+          path.join(result.browser.rootPath, ".claude-plugin", "plugin.json"),
+          "utf8",
+        ),
+      ).description,
+    ).toBe(manifest.description);
+
+    // The skill names every browser it controls and imports its client from where it lives.
+    expect(skill).toMatch(/^---\nname: control-browsers\ndescription: "Control web browsers/u);
+    expect(skill).toContain(
+      `await import(${JSON.stringify(path.join(result.browser.rootPath, "scripts", "browser-client.mjs"))})`,
+    );
+    expect(skill).not.toContain("<plugin root>");
+    expect(fs.existsSync(path.join(result.browser.rootPath, "docs", "SKILL.md"))).toBe(false);
+
+    // Nodex owns setup through recovery; the vendor keeps the sections around them.
+    expect(skill).toContain("Vendor surface policy.");
+    expect(skill).not.toContain("chrome-troubleshooting");
+    expect(skill).not.toMatch(/Vendor (selection|recovery) guidance|Vendor plugin mention rules/u);
     expect(skill).toMatch(/nodex_browser_connections/u);
-    expect(skill).toContain("## Using the Browser");
-    expect(skill).not.toContain("Vendor selection guidance");
-    expect(skill).toMatch(/agent\.browsers\.get\(match\.id\)/u);
-    expect(skill).toMatch(/When falling back from the expected browser, say once/u);
+    expect(skill).toMatch(
+      /“Browser”, “browser use” and “browser-use” name this skill, not a browser/u,
+    );
+    expect(skill.indexOf("## After setup")).toBeLessThan(skill.indexOf("## Using the Browser"));
+    expect(skill.trimEnd().endsWith("Do not request additional lines. -->")).toBe(true);
+    expect(skill.match(/BROWSER_SKILL_EOF/gu)).toHaveLength(1);
     expect(fs.readFileSync(fixture.bundle.paths.browserPluginDocs, "utf8")).toBe(source);
   });
 

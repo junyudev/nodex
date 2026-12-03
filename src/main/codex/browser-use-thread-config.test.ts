@@ -183,7 +183,12 @@ describe("BrowserUseThreadConfigBuilder", () => {
     };
 
     expect(nodeRepl.env?.BROWSER_USE_AVAILABLE_BACKENDS).toBe("iab,chrome");
-    expect(nodeRepl.env?.NODE_REPL_INSTRUCTIONS_USE_CASE_CHROME).toContain("Chrome browser");
+    const overrides = JSON.parse(nodeRepl.env?.NODE_REPL_TOOL_OVERRIDES ?? "null");
+    // The entry Agents see first names what it controls and where the setup code is.
+    expect(overrides.tools.js.description).toMatch(
+      /^Controls the in-app Browser and the user's own browsers \(Chrome, Edge, Brave, Opera, Vivaldi, Dia or Arc\) connected through the ChatGPT extension\. Before browser work, read the Browser skill at `[^`]+\/plugins\/browser\/skills\/control-browsers\/SKILL\.md`/u,
+    );
+    expect(overrides.server_instructions).toContain("the `nodex` CLI has no browser commands");
   });
 
   test("disables foreign desktop peers only for the current Thread", async () => {
@@ -248,8 +253,6 @@ describe("BrowserUseThreadConfigBuilder", () => {
     });
     expect(nodeRepl.env).toMatchObject({
       NODE_REPL_HOST_SERVICES_PIPE_PATH: "/tmp/nodex-host-services/runtime.sock",
-      NODE_REPL_INSTRUCTIONS_USE_CASE_COMPUTER_USE:
-        "Control desktop apps on macOS through Computer Use.",
       NODE_REPL_TRUSTED_CODE_PATHS: [
         path.resolve(runtimeStateHome),
         path.join(
@@ -399,15 +402,14 @@ describe("host Desktop Tools", () => {
       const tools = builder.buildDesktopTools(plugins);
       expect(tools?.pluginRoots).toEqual(roots);
       expect(tools?.server.env.BROWSER_USE_AVAILABLE_BACKENDS).toBe(expectedBackends);
-      expect(Boolean(tools?.server.env.NODE_REPL_INSTRUCTIONS_USE_CASE_BROWSER)).toBe(
+      // The tool names only what this chat received.
+      const description: string = JSON.parse(tools!.server.env.NODE_REPL_TOOL_OVERRIDES!).tools.js
+        .description;
+      expect(description.includes("the in-app Browser")).toBe(
         backends.some((backend) => backend === "iab"),
       );
-      expect(Boolean(tools?.server.env.NODE_REPL_INSTRUCTIONS_USE_CASE_CHROME)).toBe(
-        expectedBackends.includes("chrome"),
-      );
-      expect(Boolean(tools?.server.env.NODE_REPL_INSTRUCTIONS_USE_CASE_COMPUTER_USE)).toBe(
-        computerReady,
-      );
+      expect(description.includes("ChatGPT extension")).toBe(expectedBackends.includes("chrome"));
+      expect(description.includes("Computer Use")).toBe(computerReady);
       expect(Boolean(tools?.server.env.SKY_CUA_SERVICE_PATH)).toBe(computerReady);
       expect(Boolean(JSON.parse(tools!.server.env.NODE_REPL_TRUSTED_SERVICES!).sky)).toBe(
         computerReady,

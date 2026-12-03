@@ -381,7 +381,7 @@ for (const mode of ["full-access", "approval-required"] as const) {
           expect(request.tools.some((candidate) => candidate.name.includes("turn_ended"))).toBe(
             false,
           );
-          expect(text(request)).toContain("browser:control-in-app-browser");
+          expect(text(request)).toContain("browser:control-browsers");
           expect(text(request).includes("computer-use:computer-use")).toBe(computerUseReady);
           saveEvidence(`${mode}-discovery.json`, {
             model: request.model,
@@ -389,7 +389,7 @@ for (const mode of ["full-access", "approval-required"] as const) {
             browserSkill: true,
             computerUseSkill: computerUseReady,
           });
-          return tool("skill", "Skill", { skill: "browser:control-in-app-browser" });
+          return tool("skill", "Skill", { skill: "browser:control-browsers" });
         }
         if (phase === 2) {
           result("skill");
@@ -902,7 +902,7 @@ test("Claude completes a Turn when Desktop Tools are unavailable", async () => {
     const background = backgroundTitleResponse(request);
     if (background) return background;
     expect(request.tools.some((entry) => entry.name.startsWith("mcp__node_repl__"))).toBe(false);
-    expect(text(request)).not.toContain("browser:control-in-app-browser");
+    expect(text(request)).not.toContain("browser:control-browsers");
     return { type: "text", text: "CLAUDE_WITHOUT_DESKTOP_TOOLS_DONE" };
   });
   const harness = await ElectronScenarioHarness.create({
@@ -1245,7 +1245,7 @@ test("Claude Browser PiP retires on turn end, archive, and Runtime exit", async 
     }
     const skillId = `skill_${marker}`;
     if (!anthropicToolResult(request, skillId))
-      return tool(skillId, "Skill", { skill: "browser:control-in-app-browser" });
+      return tool(skillId, "Skill", { skill: "browser:control-browsers" });
     const content = request.messages
       .flatMap((message) =>
         typeof message.content === "string"
