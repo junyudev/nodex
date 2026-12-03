@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import net, { type Server } from "node:net";
 import path from "node:path";
-import { afterEach, describe, expect, test } from "vite-plus/test";
+import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import {
   BrowserUseNativePipeFrameDecoder,
   encodeBrowserUseNativePipeFrame,
@@ -32,7 +32,7 @@ interface FakeBackendOptions {
   readonly extensionId?: string;
   readonly extensionInstanceId?: string;
   readonly family?: string;
-  readonly responseDelayMs?: number;
+  readonly onFocus?: () => void;
   readonly type?: "extension" | "iab";
 }
 
@@ -49,12 +49,7 @@ async function makeBackend(
       return;
     }
     const decoder = new BrowserUseNativePipeFrameDecoder();
-    const replies = new Set<ReturnType<typeof setTimeout>>();
     socket.on("error", () => socket.destroy());
-    socket.on("close", () => {
-      for (const reply of replies) clearTimeout(reply);
-      replies.clear();
-    });
     socket.on("data", (chunk) => {
       for (const message of decoder.push(chunk)) {
         const request = JSON.parse(message) as {
@@ -74,21 +69,15 @@ async function makeBackend(
                 type: options.type ?? "extension",
               }
             : {};
-        const respond = () =>
-          socket.write(
-            encodeBrowserUseNativePipeFrame(
-              JSON.stringify({ jsonrpc: "2.0", id: request.id, result }),
-            ),
-          );
-        if (!options.responseDelayMs) {
-          respond();
+        if (request.method === "focusTab" && options.onFocus) {
+          options.onFocus();
           continue;
         }
-        const reply = setTimeout(() => {
-          replies.delete(reply);
-          if (!socket.destroyed) respond();
-        }, options.responseDelayMs);
-        replies.add(reply);
+        socket.write(
+          encodeBrowserUseNativePipeFrame(
+            JSON.stringify({ jsonrpc: "2.0", id: request.id, result }),
+          ),
+        );
       }
     });
   });
@@ -271,10 +260,11 @@ describe("Chrome extension pipe registry", () => {
     if (process.platform === "win32") return;
     const directory = await makeDirectory();
     const requests: Array<{ readonly method: string; readonly params: unknown }> = [];
+    const deadline = new AbortController();
     await makeBackend(
       directory,
       "slow-extension.sock",
-      { extensionInstanceId: "profile-slow", responseDelayMs: 300 },
+      { extensionInstanceId: "profile-slow", onFocus: () => deadline.abort() },
       requests,
     );
     const registry = new ChromeExtensionPipeRegistry({
@@ -285,18 +275,19 @@ describe("Chrome extension pipe registry", () => {
     });
     await registry.start();
 
+    // Expire the original connection deadline while focusTab is awaiting its reply.
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
     try {
-      const startedAt = Date.now();
       await expect(
         registry.focusPresentation({
           extensionInstanceId: "profile-slow",
           sessionId: "thread-1",
           tabId: "42",
         }),
-      ).rejects.toThrow(/timed out|deadline expired/);
-      expect(Date.now() - startedAt).toBeLessThan(650);
+      ).rejects.toMatchObject({ code: "probe-timeout" });
       expect(requests.slice(-2).map((request) => request.method)).toEqual(["getInfo", "focusTab"]);
     } finally {
+      timeout.mockRestore();
       registry.stop();
     }
   });

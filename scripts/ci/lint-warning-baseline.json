@@ -154,9 +154,6 @@
   "src/main/browser-use/browser-use-session-runtime.test.ts": {
     "nodex(no-real-time-wait-in-tests)": 1
   },
-  "src/main/browser-use/chrome/ChromeExtensionPipeRegistry.node.test.ts": {
-    "nodex(no-wall-clock-in-tests)": 1
-  },
   "src/main/codex-application/CodexAccount.node.test.ts": {
     "nodex(no-polling-loop-in-tests)": 2
   },

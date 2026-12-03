@@ -163,15 +163,15 @@ async function requestStream(
   stream: Duplex,
   method: string,
   params: Record<string, unknown>,
-  timeoutMs: number,
-  connect?: (send: () => void) => void,
+  signal: AbortSignal,
 ): Promise<unknown> {
+  signal.throwIfAborted();
   const requestId = nextRequestId;
   nextRequestId = nextRequestId >= Number.MAX_SAFE_INTEGER ? 1 : nextRequestId + 1;
   const decoder = new BrowserUseNativePipeFrameDecoder();
   return await new Promise<unknown>((resolve, reject) => {
     const finish = (outcome: { readonly error?: unknown; readonly result?: unknown }): void => {
-      clearTimeout(timeout);
+      signal.removeEventListener("abort", onAbort);
       stream.pause();
       stream.off("data", onData);
       stream.off("close", onClose);
@@ -187,17 +187,7 @@ async function requestStream(
           "Chrome extension pipe closed before responding",
         ),
       });
-    const timeout = setTimeout(
-      () =>
-        finish({
-          error: new ChromeExtensionPipeError(
-            "probe-timeout",
-            "Chrome extension pipe request timed out",
-          ),
-        }),
-      timeoutMs,
-    );
-    timeout.unref();
+    const onAbort = () => finish({ error: signal.reason });
     const onData = (chunk: Buffer) => {
       try {
         const responses = decoder
@@ -227,14 +217,14 @@ async function requestStream(
           JSON.stringify({ jsonrpc: "2.0", id: requestId, method, params }),
         ),
       );
+    signal.addEventListener("abort", onAbort, { once: true });
     stream.on("error", (error) => finish({ error }));
     stream.once("close", onClose);
     if (stream.errored) return finish({ error: stream.errored });
     if (stream.destroyed) return onClose();
     stream.on("data", onData);
     stream.resume();
-    if (connect) connect(send);
-    else send();
+    send();
   });
 }
 
@@ -393,49 +383,56 @@ export class ChromeExtensionPipeRegistry {
     }
     if (!instance) throw new Error("Chrome extension instance is unavailable");
 
-    const deadline = Date.now() + this.requestTimeoutMs;
-    const remainingTimeout = (): number => {
-      const remaining = deadline - Date.now();
-      if (remaining > 0) return remaining;
-      throw new Error("Chrome extension focus deadline expired");
-    };
     const exactInstance = instance;
-    await this.transport.withPeer(
-      exactInstance.socketPath,
-      AbortSignal.timeout(remainingTimeout()),
-      async (stream, browser) => {
-        const current = parseBackendInfo(
-          await requestStream(
-            stream,
-            "getInfo",
-            { session_id: sessionId, turn_id: "pip-focus" },
-            remainingTimeout(),
-          ),
-          this.authority,
-        );
-        if (
-          !current ||
-          current.extensionInstanceId !== exactInstance.extensionInstanceId ||
-          current.extensionId !== exactInstance.extensionId ||
-          current.family !== exactInstance.family ||
-          this.stopped
-        ) {
-          throw new Error("Chrome extension instance changed before focus");
+    await this.withPeer(exactInstance.socketPath, async (request, browser) => {
+      const current = parseBackendInfo(
+        await request("getInfo", { session_id: sessionId, turn_id: "pip-focus" }),
+        this.authority,
+      );
+      if (
+        !current ||
+        current.extensionInstanceId !== exactInstance.extensionInstanceId ||
+        current.extensionId !== exactInstance.extensionId ||
+        current.family !== exactInstance.family ||
+        this.stopped
+      ) {
+        throw new Error("Chrome extension instance changed before focus");
+      }
+      if (exactInstance.application) {
+        const application = resolveBrowserApplication(this.authority, current, browser);
+        if (application?.family !== exactInstance.application.family) {
+          throw new Error("Browser application changed before focus");
         }
-        if (exactInstance.application) {
-          const application = resolveBrowserApplication(this.authority, current, browser);
-          if (application?.family !== exactInstance.application.family) {
-            throw new Error("Browser application changed before focus");
-          }
-        }
-        await requestStream(
-          stream,
-          "focusTab",
-          { session_id: sessionId, tabId: numericTabId },
-          remainingTimeout(),
-        );
-      },
-    );
+      }
+      await request("focusTab", { session_id: sessionId, tabId: numericTabId });
+    });
+  }
+
+  private async withPeer<T>(
+    socketPath: string,
+    use: (
+      request: (method: string, params: Record<string, unknown>) => Promise<unknown>,
+      browser: ChromeBrowserPeerIdentity | null,
+    ) => Promise<T>,
+  ): Promise<T> {
+    // Transport teardown can report a closed pipe before the pending request sees the abort.
+    // One deadline owns both the connection and every request on it.
+    const expiresAt = performance.now() + this.requestTimeoutMs;
+    const signal = AbortSignal.timeout(this.requestTimeoutMs);
+    const timeoutError = () =>
+      new ChromeExtensionPipeError("probe-timeout", "Chrome extension pipe request timed out");
+    try {
+      return await this.transport.withPeer(socketPath, signal, (stream, browser) =>
+        use((method, params) => {
+          // A busy event loop can deliver a reply before running the overdue abort callback.
+          if (performance.now() >= expiresAt) throw timeoutError();
+          return requestStream(stream, method, params, signal);
+        }, browser),
+      );
+    } catch (error) {
+      if (!signal.aborted) throw error;
+      throw timeoutError();
+    }
   }
 
   private scheduleWatchedRefresh(): void {
@@ -480,14 +477,10 @@ export class ChromeExtensionPipeRegistry {
       const params = { session_id: PROBE_SESSION_ID, turn_id: PROBE_SESSION_ID };
       try {
         let browser: ChromeBrowserPeerIdentity | null = null;
-        const response = await this.transport.withPeer(
-          socketPath,
-          AbortSignal.timeout(this.requestTimeoutMs),
-          async (stream, peer) => {
-            browser = peer;
-            return await requestStream(stream, "getInfo", params, this.requestTimeoutMs);
-          },
-        );
+        const response = await this.withPeer(socketPath, async (request, peer) => {
+          browser = peer;
+          return await request("getInfo", params);
+        });
         const info = parseBackendInfo(response, this.authority);
         if (!info) return null;
         const application = resolveBrowserApplication(this.authority, info, browser);
