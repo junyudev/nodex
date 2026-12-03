@@ -330,12 +330,12 @@ const runPaidCase = async (
       if (skills.some((skill) => skill.name === "agent-browser")) {
         throw new Error("Competing Agent Browser skill remained enabled after Thread launch");
       }
-      if (!skills.some((skill) => skill.name === "browser:control-in-app-browser")) {
+      if (!skills.some((skill) => skill.name === "browser:control-browsers")) {
         throw new Error("Browser plugin skill was not available after Thread launch");
       }
       const relevantSkills = skills.filter(
         (skill) =>
-          skill.name === "agent-browser" || skill.name === "browser:control-in-app-browser",
+          skill.name === "agent-browser" || skill.name === "browser:control-browsers",
       );
       await expect
         .poll(

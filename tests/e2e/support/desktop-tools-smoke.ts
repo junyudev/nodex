@@ -25,8 +25,9 @@ import { startBrowserHttpFixture } from "./browser-http-fixture";
 const browserPlugin = path.resolve(
   ".generated/codex-runtime/agent-runtime/browser-runtime/marketplace/plugins/browser",
 );
-export const browserSkillName = "control-in-app-browser";
-const browserSkill = path.join(browserPlugin, "skills", browserSkillName, "SKILL.md");
+/** The Browser skill as Agents see it; Nodex materializes the bundled skill under this name. */
+export const browserSkillName = "control-browsers";
+const browserSkill = path.join(browserPlugin, "skills", "control-in-app-browser", "SKILL.md");
 const browserClient = path.join(browserPlugin, "scripts/browser-client.mjs");
 
 export type DesktopCall = { code: string; title: string; timeout_ms: number };

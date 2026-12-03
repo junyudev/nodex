@@ -32,7 +32,7 @@ are deliberately excluded. Codex still discovers user-level `~/.agents/skills`
 by design, so the disposable Profile disables only the competing `agent-browser`
 and `qa-testing` skill names. Other bundled skills and Desktop tool plugin skills
 reconciled by Nodex remain available. The Browser case fails fast unless the
-namespaced `browser:control-in-app-browser` skill is present and the competing
+namespaced `browser:control-browsers` skill is present and the competing
 skill is absent. File and Browser canaries also disable both multi-agent protocol
 versions so Luna sees only the capabilities those cases exercise. The subagent
 canary leaves protocol selection to Terra's model metadata and verifies the

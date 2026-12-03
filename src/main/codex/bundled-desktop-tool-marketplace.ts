@@ -1,14 +1,19 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, promises as fs } from "node:fs";
 import path from "node:path";
-import { BROWSER_CONNECTIONS_COMMAND } from "../browser-use/chrome/browser-connection-facts";
 import type { BrowserRuntimeArtifact } from "../../shared/browser-runtime-metadata";
 import type { VerifiedBrowserRuntimeBundle } from "./browser-runtime-bundle";
+import {
+  BROWSER_SKILL_PATH,
+  COMPUTER_USE_SKILL_PATH,
+  nodexBrowserPluginManifest,
+  nodexBrowserSkill,
+  nodexComputerUseSkill,
+} from "./desktop-tool-agent-guidance";
 
 const SOURCE_MARKETPLACE_NAME = "openai-bundled";
-const MATERIALIZATION_SCHEMA_VERSION = 6;
+const MATERIALIZATION_SCHEMA_VERSION = 7;
 const MATERIALIZATION_KEY_FILENAME = ".materialization-key";
-const COMPUTER_USE_SKILL_TARGET = path.join("skills", "computer-use", "SKILL.md");
 /** Bumped when Nodex adds files the vendor Chrome plugin's skill imports. */
 const CHROME_PLUGIN_CONTENT_REVISION = 1;
 
@@ -46,6 +51,20 @@ export const nodexDesktopToolMarketplaceName = (
       ? path.win32.resolve(runtimeStateHome).toLowerCase()
       : path.resolve(runtimeStateHome);
   return `nodex-desktop-${createHash("sha256").update(canonical).digest("hex").slice(0, 12)}`;
+};
+
+/** Where this Profile's desktop plugins are materialized; Agents import from here by absolute path. */
+export const desktopToolMarketplaceRoot = (
+  runtimeStateHome: string,
+  platform: NodeJS.Platform = process.platform,
+): string => {
+  const targetPath = platform === "win32" ? path.win32 : path;
+  return targetPath.join(
+    targetPath.resolve(runtimeStateHome),
+    ".tmp",
+    "bundled-marketplaces",
+    nodexDesktopToolMarketplaceName(runtimeStateHome, platform),
+  );
 };
 
 /** Known desktop peers from another host must not load beside this Profile's signed peers. */
@@ -121,8 +140,11 @@ async function writeClaudePluginManifest(pluginRoot: string): Promise<void> {
 }
 
 type PluginSkill = {
+  /** The skill file in the materialized plugin. */
   relativePath: string;
-  revision?: { number: number; rewrite: (source: string) => string };
+  /** The vendor's skill file, when Nodex materializes it under another name. */
+  sourceRelativePath?: string;
+  revision?: { number: number; rewrite: (source: string, pluginRoot: string) => string };
 };
 
 type PluginMaterialization = {
@@ -130,6 +152,7 @@ type PluginMaterialization = {
   plugin: MaterializedDesktopToolPlugin;
   sourceRoot: string;
   skill?: PluginSkill;
+  manifest?: (manifest: Record<string, unknown>) => Record<string, unknown>;
   /** Files another bundled plugin's skill imports from this plugin's root. */
   sharedEntrypoints?: ReadonlyArray<{
     readonly relativePath: string;
@@ -330,95 +353,28 @@ async function replaceDirectoryAtomically(stagingPath: string, targetPath: strin
   }
 }
 
-/** Node's Windows ESM loader expects file URLs for drive-letter paths. */
-export function windowsBrowserSkillBootstrap(source: string): string {
-  return source.replace(
-    'const { setupBrowserRuntime } = await import("<plugin root>/scripts/browser-client.mjs");',
-    [
-      "// Replace <plugin root> with the absolute plugin path using forward slashes.",
-      'const { pathToFileURL } = await import("node:url");',
-      'const { setupBrowserRuntime } = await import(pathToFileURL("<plugin root>/scripts/browser-client.mjs").href);',
-    ].join("\n"),
-  );
-}
-
-function nodexBrowserSkill(vendorSkill: string, platform: NodeJS.Platform): string {
-  const source = vendorSkill
-    .replace(
-      "Control the in-app Browser for opening",
-      "Control the in-app Browser and connected browser profiles for opening",
-    )
-    .replace(" It can have existing signed-in sessions.", "")
-    .replace(/^- `chrome-troubleshooting`:.*\n/mu, "");
-  const supported =
-    platform === "darwin" ? "Chrome, Edge, Brave, Opera, Vivaldi, Dia, and Arc" : "Chrome and Edge";
-  const selection = `## Browser selection
-
-The in-app Browser keeps its own sign-ins. Your connected browser profiles carry your sign-ins. Nodex can connect to ${supported} through the ChatGPT extension.
-
-An explicitly named browser or tab is a hard requirement. Follow the tab-mention instructions for a named tab. Use \`agent.browsers.get("iab")\` for the in-app Browser and \`agent.browsers.get("dot")\` for Dot. A Browser plugin mention names the in-app Browser unless it specifies a \`browserFamily\`. A Chrome plugin mention names Chrome.
-
-After bootstrap, read the live connections for a named external browser, the system default, or account work.
-
-\`\`\`js
-const connections = await nodeRepl.rpc("browser", {
-  method: "execute",
-  params: { type: "${BROWSER_CONNECTIONS_COMMAND}", browser_id: "iab" },
-});
-const inventory = await agent.browsers.list();
-nodeRepl.write({ connections, inventory });
-\`\`\`
-
-Join a connected browser's \`extensionInstanceId\` to \`inventory[].metadata.extensionInstanceId\` and use \`agent.browsers.get(match.id)\`. Use the family and app name in \`connections.connectedBrowsers\` to identify the app. This works for Dia and Arc, whose extension can report Chrome. Use the exact connected instance for all actions. Use the live connection and running status for diagnosis. Open or focus tabs through the connected instance.
-
-- For a named external browser or the user's own browser explicitly requested without a name, honor that constraint. If the requested browser is unavailable, explain the connection status and how to fix it. If multiple profiles match and the account matters, ask which profile to use.
-- For account work with no browser named, first prefer a connected profile with the site open. Use \`browser.user.openTabs()\` and match the site's origin. An open tab is a clue. Confirm access on the requested page. Next prefer a connected profile of the system default browser. If neither is available to this chat, use the in-app Browser. For other tasks, reuse a suitable binding or use \`getForUrl(url)\` or \`getDefault()\`.
-- When falling back from the expected browser, say once which browser you selected, why, and what the user can do. If Dia's extension is disconnected and the in-app Browser shows GitHub's sign-in screen, say something like “Dia is your default browser, and its ChatGPT extension isn't connected to Nodex. I selected the in-app Browser, which is asking you to sign in to GitHub. Open Dia with the ChatGPT extension enabled to use your Dia session, or sign in here.” If the connection exists but is absent from this chat's inventory, tell the user to retry in a fresh chat. When the app identity is unknown, say so.
-- If authentication stops a task in an explicitly chosen browser, ask the user to sign in there or choose another browser. Keep cookie, storage, history, and profile data out of browser selection. Use the requested site and its supported sign-in flow.
-
-After selecting a browser, return its complete documentation with \`nodeRepl.write(await browser.documentation())\` before using it.
-
-## After setup
-If setup or selection fails, read \`await agent.documentation.get("bootstrap-troubleshooting")\`. For an external browser, use the live connection facts to distinguish an unsupported browser, blocked host setup, and a disconnected extension. If the browser is closed, ask the user to open it. Direct the user to Browser Settings for host setup or to the named browser to enable the ChatGPT extension.
-
-`;
-  const start = source.indexOf("## Browser selection");
-  const afterSetup = source.indexOf("## After setup", start);
-  const end = source.indexOf("\n## ", (afterSetup < 0 ? start : afterSetup) + 1);
-  const materialized =
-    start < 0
-      ? `${source.trimEnd()}\n\n${selection}`
-      : source.slice(0, start) + selection + (end < 0 ? "" : source.slice(end + 1));
-  return platform === "win32" ? windowsBrowserSkillBootstrap(materialized) : materialized;
-}
-
-function nodexComputerUseSkill(source: string): string {
-  const guidance = `## Web pages and safe actions in Nodex
-
-Use the Browser skill, not Computer Use, for work inside a web page in the in-app Browser or in Chrome, Edge, Brave, Opera, Vivaldi, Dia or Arc. The Browser skill reads and operates the page itself, so text cannot land in the wrong field and its element references stay tied to the page.
-
-- If the browser the task needs isn't connected to Nodex, tell the user how to connect it (turn on the ChatGPT extension in that browser) rather than operating its pages through Computer Use. Use Computer Use on a web page only when the user asks for it, or for the browser's own windows, menus and dialogs.
-- To open a URL in a particular browser, run \`open -a "<App name>" "<url>"\` in a terminal instead of typing into its address bar.
-
-Element indexes, focus and screenshots can change between reading an app and acting on it:
-
-- Read the app state again after a keyboard shortcut, a focus change, an opened menu or popup, or an error saying the user changed the app. Never reuse earlier element indexes.
-- Before acting on an \`element_index\`, check that the element in the latest state still has the role and name you expect. If it doesn't, read the state again instead of acting.
-- Before \`type_text\`, or \`press_key\` with printable keys, confirm in the latest state that the intended field has focus. Prefer \`set_value\` when the field is settable. If you can't confirm focus, stop rather than type.
-- Never enter passwords, tokens or other secrets with Computer Use.
-- A screenshot can lag behind the app, especially while the app is in the background. When the screenshot and the accessibility text disagree, treat the screenshot as possibly stale and say so before showing it to the user as evidence.
-`;
-  const policy = /^# Computer Use Confirmations Policy\r?$/mu.exec(source);
-  if (!policy) return `${source.trimEnd()}\n\n${guidance}`;
-  return `${source.slice(0, policy.index)}${guidance}\n${source.slice(policy.index)}`;
-}
-
 async function materializePlugin(
-  { name, sourceRoot, plugin, skill, sharedEntrypoints }: PluginMaterialization,
+  {
+    name,
+    sourceRoot,
+    plugin,
+    skill,
+    manifest: reviseManifest,
+    sharedEntrypoints,
+  }: PluginMaterialization,
   stagingPath: string,
 ): Promise<void> {
   const target = path.join(stagingPath, "plugins", name);
   await fs.cp(sourceRoot, target, { recursive: true });
+  if (skill?.sourceRelativePath && skill.sourceRelativePath !== skill.relativePath) {
+    // A skill in its own directory moves with its metadata; a loose file moves alone.
+    const ownDirectory = path.dirname(path.dirname(skill.sourceRelativePath)) === "skills";
+    const [from, to] = ownDirectory
+      ? [path.dirname(skill.sourceRelativePath), path.dirname(skill.relativePath)]
+      : [skill.sourceRelativePath, skill.relativePath];
+    await fs.mkdir(path.dirname(path.join(target, to)), { recursive: true });
+    await fs.rename(path.join(target, from), path.join(target, to));
+  }
   for (const entrypoint of sharedEntrypoints ?? []) {
     const destination = path.join(target, entrypoint.relativePath);
     await fs.mkdir(path.dirname(destination), { recursive: true });
@@ -426,13 +382,13 @@ async function materializePlugin(
   }
   const manifestPath = path.join(target, ".codex-plugin", "plugin.json");
   const manifest = parseRecord(await readJson(manifestPath), "Bundled plugin manifest");
-  if (manifest.version !== plugin.version) {
-    await writeJson(manifestPath, { ...manifest, version: plugin.version });
-  }
+  const revised = { ...(reviseManifest?.(manifest) ?? manifest), version: plugin.version };
+  if (JSON.stringify(revised) !== JSON.stringify(manifest)) await writeJson(manifestPath, revised);
   if (skill?.revision) {
     const skillPath = path.join(target, skill.relativePath);
     const source = await fs.readFile(skillPath, "utf8");
-    await fs.writeFile(skillPath, skill.revision.rewrite(source), "utf8");
+    // Agents read the skill from its final location, not the staging copy.
+    await fs.writeFile(skillPath, skill.revision.rewrite(source, plugin.rootPath), "utf8");
   }
   await writeClaudePluginManifest(target);
 }
@@ -486,23 +442,25 @@ export async function materializeBundledDesktopToolMarketplace(
 ): Promise<MaterializedDesktopToolMarketplace> {
   const { bundle } = options;
   const marketplaceName = nodexDesktopToolMarketplaceName(options.runtimeStateHome);
-  const rootPath = path.join(
-    path.resolve(options.runtimeStateHome),
-    ".tmp",
-    "bundled-marketplaces",
-    marketplaceName,
-  );
+  const rootPath = desktopToolMarketplaceRoot(options.runtimeStateHome);
   const platform = bundle.manifest.targetPlatform;
-  const browser = planPlugin(
-    rootPath,
-    "browser",
-    bundle.browserPluginRoot,
-    bundle.manifest.browserPlugin.version,
-    {
-      relativePath: path.relative(bundle.browserPluginRoot, bundle.paths.browserPluginDocs),
-      revision: { number: 6, rewrite: (source) => nodexBrowserSkill(source, platform) },
-    },
-  );
+  const browser = {
+    ...planPlugin(
+      rootPath,
+      "browser",
+      bundle.browserPluginRoot,
+      bundle.manifest.browserPlugin.version,
+      {
+        relativePath: BROWSER_SKILL_PATH,
+        sourceRelativePath: path.relative(bundle.browserPluginRoot, bundle.paths.browserPluginDocs),
+        revision: {
+          number: 7,
+          rewrite: (source, pluginRoot) => nodexBrowserSkill(source, { platform, pluginRoot }),
+        },
+      },
+    ),
+    manifest: (manifest: Record<string, unknown>) => nodexBrowserPluginManifest(manifest, platform),
+  };
   const chromeCapability = bundle.manifest.capabilities.browserUse.backends.chrome;
   const chrome =
     chromeCapability.status === "available"
@@ -527,7 +485,7 @@ export async function materializeBundledDesktopToolMarketplace(
           bundle.paths.computerUsePluginRoot,
           computerUseCapability.plugin.version,
           {
-            relativePath: COMPUTER_USE_SKILL_TARGET,
+            relativePath: COMPUTER_USE_SKILL_PATH,
             ...(platform === "darwin"
               ? { revision: { number: 1, rewrite: nodexComputerUseSkill } }
               : {}),

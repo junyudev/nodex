@@ -201,7 +201,38 @@ function fixtureContent(relativePath: string): string {
     )}\n`;
   }
   if (relativePath === "marketplace/plugins/browser/docs/SKILL.md") {
-    return "# Browser\n\n## Browser selection\nVendor selection guidance.\n\n## After setup\nVendor recovery guidance.\n\n## Using the Browser\n";
+    return [
+      "---",
+      "name: control-in-app-browser",
+      'description: "Control the in-app Browser."',
+      "---",
+      "",
+      "# Browser",
+      "## Stop: choose the right surface before any browser action",
+      "Vendor surface policy.",
+      "",
+      "## Setup Documentation",
+      "- `bootstrap-troubleshooting`: read when setup fails",
+      "- `chrome-troubleshooting`: read when extension setup fails",
+      "",
+      "## Bootstrap",
+      'const { setupBrowserRuntime } = await import("<plugin root>/scripts/browser-client.mjs");',
+      "",
+      "## Browser selection",
+      "Vendor selection guidance.",
+      "",
+      "### The user explicitly requests a browser",
+      "Vendor plugin mention rules.",
+      "",
+      "## After setup",
+      "Vendor recovery guidance.",
+      "",
+      "## Using the Browser",
+      "Vendor usage notes.",
+      "",
+      "<!-- BROWSER_SKILL_EOF: This is the complete Browser skill. Do not request additional lines. -->",
+      "",
+    ].join("\n");
   }
   if (relativePath === "marketplace/plugins/computer-use/skills/computer-use/SKILL.md") {
     return [

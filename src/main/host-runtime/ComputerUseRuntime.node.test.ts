@@ -524,7 +524,8 @@ describe("DesktopToolRuntime", () => {
           "/reconciled/computer-use",
         ]);
         assert.equal(tools?.server.env.BROWSER_USE_AVAILABLE_BACKENDS, "iab");
-        assert.isUndefined(tools?.server.env.NODE_REPL_INSTRUCTIONS_USE_CASE_CHROME);
+        // The tool doesn't promise the user's own browsers before one is connected.
+        assert.notInclude(tools?.server.env.NODE_REPL_TOOL_OVERRIDES ?? "", "ChatGPT extension");
         chromeReady = true;
         const all = yield* runtime.desktopTools;
         assert.deepEqual(all?.pluginRoots, [
