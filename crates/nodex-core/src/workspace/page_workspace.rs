@@ -81,7 +81,7 @@ fn bind(connection: &Connection, value: &PageWorkspace, session: &str) -> Result
     Ok(())
 }
 fn terminal(connection: &Connection, page: &str) -> Result<bool, StoreError> {
-    let state: Option<String> = connection.query_row("SELECT json_extract(v.value_json,'$') FROM data_source_property_values v JOIN data_source_page_memberships m ON m.id=v.membership_id AND m.data_source_id=v.data_source_id WHERE m.page_block_id=?1 AND v.property_id='status'", [page], |r|r.get(0)).optional()?.flatten();
+    let state: Option<String> = connection.query_row("SELECT json_extract(v.value_json,'$') FROM data_source_property_values v JOIN data_source_page_memberships m ON m.id=v.membership_id AND m.data_source_id=v.data_source_id JOIN data_source_properties property ON property.data_source_id=m.data_source_id AND property.id=v.property_id AND property.lifecycle='active' WHERE m.page_block_id=?1 AND m.removed_at IS NULL AND property.id='status'", [page], |r|r.get(0)).optional()?.flatten();
     Ok(state
         .as_deref()
         .is_some_and(|s| CLEANUP_STATUSES.contains(&s)))

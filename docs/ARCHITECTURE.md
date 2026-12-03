@@ -353,15 +353,15 @@ The Rust Core is the only production authority allowed to open `nodex.db`, write
 
 Core is organized as seven deep semantic Modules under [`crates/nodex-core/src`](../crates/nodex-core/src):
 
-| Module         | Owns                                                                                                  |
-| -------------- | ----------------------------------------------------------------------------------------------------- |
-| Library        | Block/Page ownership, Files, navigation, lifecycle, content operations, Space Members and credentials |
-| Database       | Database/Data Source/View schema, values, relations, queries, and positions                           |
-| Query          | Cross-domain SQL observations, lazy public projections, query budgets                                 |
-| Document       | Yrs/Canvas persistence, live sync, versions, and content operations                                   |
-| Workspace      | Projects, Sessions, execution references, sidebar order and Inbox triage                              |
-| Automation     | Automations, decisions, schedules, runs, occurrences, reminders, leases                               |
-| Administration | Backup, restore, retention, compaction, Store maintenance                                             |
+| Module         | Owns                                                                                                           |
+| -------------- | -------------------------------------------------------------------------------------------------------------- |
+| Library        | Block/Page ownership, Files, navigation, lifecycle, content operations, imports, Space Members and credentials |
+| Database       | Database/Data Source/View schema, values, relations, queries, and positions                                    |
+| Query          | Cross-domain SQL observations, lazy public projections, query budgets                                          |
+| Document       | Yrs/Canvas persistence, live sync, versions, and content operations                                            |
+| Workspace      | Projects, Sessions, execution references, sidebar order and Inbox triage                                       |
+| Automation     | Automations, decisions, schedules, runs, occurrences, reminders, leases                                        |
+| Administration | Backup, restore, retention, compaction, Store maintenance                                                      |
 
 Each public Module presents a versioned `read` Interface and, where it owns mutations, an `apply` Interface in [`crates/nodex-core-contracts`](../crates/nodex-core-contracts). Module implementations may share internal transaction kernels, but callers may not compose several public Module calls and call the result atomic. A cross-domain mutation belongs to one owning aggregate that invokes the other domain seams inside the same Core transaction.
 

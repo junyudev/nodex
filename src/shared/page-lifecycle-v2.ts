@@ -112,7 +112,7 @@ export interface CreatePageOperationV2 {
   readonly title: string;
   readonly richTitle?: PortableRichText;
   readonly markdown: string;
-  readonly status: WorkflowStatus;
+  readonly status: WorkflowStatus | null;
   readonly priority: Priority | null;
   readonly estimate: Estimate | null;
   readonly dueDate: string | null;
@@ -172,7 +172,7 @@ export interface RestorePageOperationV2 {
     membershipId: string;
     databaseId: string;
     dataSourceId: string;
-    status: WorkflowStatus;
+    status: WorkflowStatus | null;
     position: null | Readonly<{
       viewId: string;
       beforeViewPageId?: string;
@@ -623,7 +623,7 @@ const parseCreateOperationV2 = (value: unknown): CreatePageOperationV2 => {
       );
     }
   }
-  if (!isWorkflowStatus(operation.status)) {
+  if (operation.status !== null && !isWorkflowStatus(operation.status)) {
     throw new PageLifecycleV2ContractError(`${label}.status is invalid`);
   }
   if (
@@ -797,7 +797,7 @@ const parseOperationV2 = (value: unknown): PageLifecycleOperationV2 => {
         "status",
         "position",
       ]);
-      if (!isWorkflowStatus(candidate.status)) {
+      if (candidate.status !== null && !isWorkflowStatus(candidate.status)) {
         throw new PageLifecycleV2ContractError(`${label}.membership.status is invalid`);
       }
       let dataSourceId: DataSourceId;

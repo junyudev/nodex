@@ -273,6 +273,7 @@ pub(crate) fn apply_value_edit(
                 .optional()?
                 .ok_or_else(|| not_found("Prerequisite must be a Database Page"))?;
             validate_active_targets(connection, &source, std::slice::from_ref(target))?;
+            require_work_tracking_prerequisite(connection, &source)?;
         }
     } else {
         validate_active_targets(connection, &definition.target_data_source_id, &additions)?;
@@ -355,6 +356,18 @@ pub(crate) fn new_edge_id() -> Result<String, StoreError> {
     Ok(hex::encode(bytes))
 }
 
+fn require_work_tracking_prerequisite(
+    connection: &Connection,
+    data_source_id: &str,
+) -> Result<(), StoreError> {
+    if super::property_semantics::source_tracks_work(connection, data_source_id)? {
+        return Ok(());
+    }
+    Err(invalid(
+        "The prerequisite’s Data Source does not track work",
+    ))
+}
+
 pub(crate) fn copy_relation_edges(
     connection: &Connection,
     data_source_id: &str,
@@ -364,16 +377,21 @@ pub(crate) fn copy_relation_edges(
 ) -> Result<(), StoreError> {
     let edges = connection
         .prepare(
-            "SELECT property_id, target_page_block_id, target_data_source_id \
-             FROM data_source_relation_edges \
-             WHERE source_data_source_id = ?1 AND source_membership_id = ?2 \
-             ORDER BY property_id, target_page_block_id",
+            "SELECT edge.property_id, edge.target_page_block_id, edge.target_data_source_id,
+                    target.parent_id
+             FROM data_source_relation_edges edge
+             LEFT JOIN blocks block ON edge.property_id = 'blocked_by'
+               AND block.id = edge.target_page_block_id AND block.lifecycle = 'active'
+             LEFT JOIN pages target ON target.block_id = block.id AND target.parent_kind = 'data_source'
+             WHERE edge.source_data_source_id = ?1 AND edge.source_membership_id = ?2
+             ORDER BY edge.property_id, edge.target_page_block_id",
         )?
         .query_map(params![data_source_id, source_membership_id], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -386,9 +404,12 @@ pub(crate) fn copy_relation_edges(
            target_page_block_id, created_at, target_data_source_id\
          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
     )?;
-    for (property_id, target_page_id, target_source) in edges {
+    for (property_id, target_page_id, target_source, active_prerequisite_source) in edges {
         if property_id == TASK_PARENT_PROPERTY_ID {
             continue;
+        }
+        if let Some(source) = active_prerequisite_source {
+            require_work_tracking_prerequisite(connection, &source)?;
         }
         insert.execute(params![
             new_edge_id()?,

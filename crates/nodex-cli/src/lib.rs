@@ -17,6 +17,7 @@ mod draft;
 pub mod error;
 mod files;
 mod identity;
+mod import;
 mod inbox;
 mod input;
 mod input_document;

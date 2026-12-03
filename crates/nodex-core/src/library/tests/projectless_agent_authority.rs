@@ -246,6 +246,7 @@ fn projectless_agent_authority_creates_copies_and_moves_pages_with_exact_receipt
     fixture.apply(
         "destination-database",
         LibraryIntent::CreateDatabase {
+            include_status: None,
             database_id: "01980000-0000-7000-8000-000000000041".into(),
             data_source_id: "01980000-0000-7000-8000-000000000042".into(),
             view_id: "01980000-0000-7000-8000-000000000043".into(),
@@ -321,6 +322,7 @@ fn agent_page_content_and_properties_commit_or_roll_back_together() {
     fixture.apply(
         "atomic-update:database",
         LibraryIntent::CreateDatabase {
+            include_status: None,
             database_id: "01980000-0000-7000-8000-000000000105".into(),
             data_source_id: source.into(),
             view_id: "01980000-0000-7000-8000-000000000107".into(),

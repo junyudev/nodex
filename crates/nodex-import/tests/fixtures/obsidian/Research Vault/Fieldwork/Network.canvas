@@ -1,0 +1,51 @@
+{
+  "nodes": [
+    {
+      "id": "title",
+      "type": "text",
+      "x": 0,
+      "y": 0,
+      "width": 180,
+      "height": 80,
+      "text": "Sample network"
+    },
+    {
+      "id": "map",
+      "type": "file",
+      "x": 260,
+      "y": 90,
+      "width": 80,
+      "height": 80,
+      "file": "Attachments/canvas-only.png"
+    },
+    {
+      "id": "note",
+      "type": "file",
+      "x": 0,
+      "y": 200,
+      "width": 180,
+      "height": 80,
+      "file": "Fieldwork/Site 2.md",
+      "subpath": "#^canvas-only"
+    },
+    {
+      "id": "handout",
+      "type": "file",
+      "x": 265,
+      "y": 215,
+      "width": 150,
+      "height": 80,
+      "file": "Attachments/canvas-handout.txt"
+    }
+  ],
+  "edges": [
+    {
+      "id": "arrow",
+      "fromNode": "title",
+      "fromSide": "right",
+      "toNode": "map",
+      "toSide": "left",
+      "label": "Samples"
+    }
+  ]
+}

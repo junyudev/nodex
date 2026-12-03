@@ -5544,8 +5544,8 @@ mod tests {
         assert_eq!(items.len(), 2);
         assert_eq!(items[0].title, "Calendar authority");
         assert_eq!(items[0].page_key.as_deref(), Some("NODEX-1"));
-        assert_eq!(items[0].status, "triage");
-        assert_eq!(items[0].status_name, "Triage");
+        assert_eq!(items[0].status.as_deref(), Some("triage"));
+        assert_eq!(items[0].status_name.as_deref(), Some("Triage"));
         assert_eq!(items[0].reminders[0].offset_minutes, 30);
         assert!(items[0].is_recurring);
         assert!(!items[0].this_and_future_equivalent_to_all);
@@ -5590,6 +5590,102 @@ mod tests {
             stale.code,
             nodex_core_contracts::CoreErrorCode::StoreCorrupt
         );
+    }
+
+    #[test]
+    fn collection_occurrences_have_no_status_and_cannot_be_marked_done() {
+        const PAGE: &str = "page:scheduled-collection";
+        let harness = harness();
+        let start = "2026-07-17T09:00:00Z"
+            .parse::<chrono::DateTime<Utc>>()
+            .unwrap();
+        let end = "2026-07-17T10:00:00Z"
+            .parse::<chrono::DateTime<Utc>>()
+            .unwrap();
+        seed_scheduled_page(
+            &harness,
+            PAGE,
+            "Collection schedule",
+            start,
+            end,
+            Value::Null,
+            json!([]),
+        );
+        let context = project_context(&harness);
+        let (source_id, source_revision, property_revision) = harness
+            .kernel
+            .readers()
+            .read_default(|connection| {
+                Ok(connection.query_row(
+                    "SELECT source.id, source.schema_revision, property.schema_revision
+                     FROM pages page JOIN data_sources source ON source.id = page.parent_id
+                     JOIN data_source_properties property ON property.data_source_id = source.id
+                     WHERE page.block_id = ?1 AND property.id = 'status'",
+                    [PAGE],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, i64>(1)?,
+                            row.get::<_, i64>(2)?,
+                        ))
+                    },
+                )?)
+            })
+            .unwrap();
+        crate::database::DatabaseModule::new("profile-1", "library-1", &harness.kernel)
+            .apply(
+                &context,
+                ModuleApplyRequest {
+                    contract_version: nodex_core_contracts::DATABASE_CONTRACT_VERSION,
+                    operation_id: "occurrence:remove-status".into(),
+                    store_epoch: harness.store_epoch.clone(),
+                    intent: vec![
+                        nodex_core_contracts::database::DatabaseIntent::DeleteProperty {
+                            data_source_id: source_id,
+                            property_id: "status".into(),
+                            expected_data_source_revision: source_revision,
+                            expected_property_revision: property_revision,
+                        },
+                    ],
+                },
+            )
+            .unwrap();
+        let snapshot = harness
+            .module
+            .read(
+                &context,
+                ModuleReadRequest {
+                    contract_version: AUTOMATION_CONTRACT_VERSION,
+                    read: AutomationRead::Occurrences {
+                        window_start_ms: start.timestamp_millis() - 1,
+                        window_end_ms: end.timestamp_millis() + 1,
+                        search_query: None,
+                        window: Default::default(),
+                    },
+                },
+            )
+            .unwrap();
+        let AutomationReadValue::Occurrences { window } = snapshot.value else {
+            panic!("Scheduled occurrences");
+        };
+        assert_eq!(window.items.len(), 1);
+        assert_eq!(window.items[0].status, None);
+        assert_eq!(window.items[0].status_name, None);
+
+        let completed = apply_with_context(
+            &harness,
+            &context,
+            "occurrence:complete-collection",
+            AutomationIntent::CompletePageOccurrence {
+                page_id: PAGE.into(),
+                occurrence_start_ms: start.timestamp_millis(),
+                created_page_id: "018f1000-0000-7000-8000-000000000110".into(),
+            },
+        )
+        .unwrap();
+        let result = completed.committed.value.page_occurrence_mutation.unwrap();
+        assert!(!result.success);
+        assert!(result.created_page_id.is_none());
     }
 
     #[test]

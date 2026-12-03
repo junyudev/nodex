@@ -121,7 +121,8 @@ entered In Review on that report returns to In Progress. The root Agent reports 
 when the new round is done. Dropped attempts Triage/Todo/In Progress → Canceled. Blocked
 and failed leave Status unchanged. Each automatic move requires the expected predecessor
 and no person Status edit since that attempt began. An older chat's report remains evidence
-and cannot move a Page whose active chat has changed.
+and cannot move a Page whose active chat has changed. Nodex also records work facts for
+collection Pages, where there is no Status to move.
 
 Nodex observes every active chat and turns what it sees into Page Turn facts. For a managed
 chat that means:
@@ -271,9 +272,9 @@ A Page's Status row carries its Turn: the stage control, then the phrase, then i
 action: Resume for a Page hold, Resume Project for an inherited Project hold, Resume all work for
 a Space hold, Start for ready work, Accept for Review, and Open chat for Question, Approval,
 Reply, Blocked, Failed, Stalled or Working when there is an active chat. Start explains when this device
-cannot run the work. A Page with work always shows its Status row; one without work keeps a plain
-Status row. The Assignee row names only the Assignee, such as GPT-5.5; its menu chooses the
-model and effort through the provider catalog.
+cannot run the work. When a Page has Status and no work activity, its Status row shows the
+stage. Collection Pages have no Status row. The Assignee row names only the Assignee, such as GPT-5.5.
+Its menu chooses the model and effort through the provider catalog.
 
 Main records revisioned observations for all active chats, including unmanaged
 chats: execution state, pending question/approval identities, queue class and

@@ -1,4 +1,4 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   initializeStandaloneDataAuthority,
@@ -62,6 +62,12 @@ export const materializeDevelopmentSeed = async (input: {
     throw new AggregateError(teardownErrors, `Seed ${input.scenarioId} Core teardown failed`);
   }
   if (!manifest || !runtime) throw new Error(`Seed ${input.scenarioId} produced no manifest`);
+  if (manifest.sourcePathsByKey) {
+    await writeFile(
+      path.join(path.dirname(input.nodexHome), "scenario-manifest.json"),
+      JSON.stringify(manifest, null, 2) + "\n",
+    );
+  }
   if (input.scenarioId === CROSS_PROVIDER_SCENARIO_ID) {
     const { prepareCrossProviderDelegationRuntime } =
       await import("../runtime/cross-provider-delegation");

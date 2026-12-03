@@ -142,7 +142,11 @@ pub(super) fn apply(
             let page = reported_page(connection, library, &session, page_id.as_deref())?;
             crate::library::require_page_read_access(connection, library, &page)?;
             let (fence, previous_ready_move): (Option<i64>, bool) = connection.query_row(
-                "SELECT status_fence, COALESCE(report_outcome='ready' AND report_status_moved,0)
+                "SELECT status_fence, COALESCE(report_outcome='ready' AND report_status_moved
+                     AND status_fence=(SELECT status_person_revision FROM pages WHERE block_id=?1)
+                     AND EXISTS(SELECT 1 FROM pages page JOIN data_source_properties property
+                       ON property.data_source_id=page.parent_id AND property.id='status' AND property.lifecycle='active'
+                       WHERE page.block_id=?1 AND page.parent_kind='data_source'),0)
                  FROM project_session_pages WHERE page_id=?1 AND session_id=?2",
                 params![page, session],
                 |r| Ok((r.get(0)?, r.get(1)?)),

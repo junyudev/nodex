@@ -182,6 +182,7 @@ const commandHandlers: CommandPaletteShellCommandHandlers = {
   manageTasks: ignore,
   openInbox: ignore,
   openLibraryFiles: ignore,
+  importNotes: ignore,
   openProcessManager: ignore,
   settings: ignore,
   showKeyboardShortcuts: ignore,

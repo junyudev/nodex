@@ -270,6 +270,7 @@ pub mod document;
 pub mod events;
 pub mod inbox;
 pub mod library;
+mod library_import;
 pub mod query;
 pub mod sql;
 pub mod workspace;

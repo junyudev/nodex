@@ -965,19 +965,25 @@ export const bindLibraryModuleApply = (value: unknown): LibraryModuleApplyReques
     };
   }
   if (operation.kind === "create_database") {
-    exactKeys(operation, "libraryModuleApply.operation", [
-      "kind",
-      "databaseId",
-      "dataSourceId",
-      "viewId",
-      "name",
-      "parent",
-    ]);
+    exactKeys(
+      operation,
+      "libraryModuleApply.operation",
+      ["kind", "databaseId", "dataSourceId", "viewId", "name", "parent"],
+      ["includeStatus"],
+    );
     return {
       operationId,
       storeEpoch,
       operation: {
         kind: "create_database",
+        ...(operation.includeStatus === undefined
+          ? {}
+          : {
+              includeStatus: boolean(
+                operation.includeStatus,
+                "libraryModuleApply.operation.includeStatus",
+              ),
+            }),
         databaseId: parseDatabaseId(uuidV7(operation.databaseId, "databaseId")),
         dataSourceId: parseDataSourceId(uuidV7(operation.dataSourceId, "dataSourceId")),
         viewId: parseDatabaseViewId(uuidV7(operation.viewId, "viewId")),

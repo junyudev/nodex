@@ -46,7 +46,7 @@ export const NODEX_AGENT_V6_TOOL_CONTRACTS = {
   }),
   set_page_properties: defineV6Contract({
     description:
-      "Atomically set Properties on existing Data Source Pages. Use Page IDs or keys, and Property and option IDs or exact unique names. Supply null to clear a value. For an optional fence on a single Page, supply expectedValueRevisions keyed by Property. Returns before and after values and fresh revisions per Page.",
+      "Atomically set Properties on existing Data Source Pages. Use Page IDs or keys, and Property and option IDs or exact unique names. Supply null to clear an optional value. Set Status only on Data Sources that track work. For an optional fence on a single Page, supply expectedValueRevisions keyed by Property. Returns before and after values and fresh revisions per Page.",
     inputSchema: SetPagePropertiesV6InputSchema,
     outputSchema: SetPagePropertiesV6OutputSchema,
     classifyEffect: () => "write",

@@ -47,6 +47,7 @@ interface UsePageStageControllerResult {
   currentSessionId: string | null;
   schedule: ReturnType<typeof useScheduleState>;
   schedulePage: PageScheduleSource | null;
+  canCompleteOccurrence: boolean;
   onCreateRelatedChat?: () => Promise<void> | void;
   onLinkRelatedChat?: (sessionId: string) => Promise<void>;
   onOpenPage?: PageStageProps["onOpenPage"];
@@ -397,6 +398,7 @@ export function usePageStageController(
     currentSessionId: sessionId,
     schedule,
     schedulePage,
+    canCompleteOccurrence: databaseSemantic?.status != null,
     onCreateRelatedChat,
     onLinkRelatedChat,
     onOpenPage: props.onOpenPage,

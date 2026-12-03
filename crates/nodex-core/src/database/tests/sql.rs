@@ -371,6 +371,7 @@ fn public_sql_counts_complete_windows_and_enforces_cross_source_authority() {
                 operation_id: "sql:other-database".into(),
                 store_epoch: StoreEpoch("epoch-1".into()),
                 intent: LibraryIntent::CreateDatabase {
+                    include_status: None,
                     database_id: second_db.into(),
                     data_source_id: second_source.into(),
                     view_id: "018f1000-0000-7000-8000-000000000013".into(),

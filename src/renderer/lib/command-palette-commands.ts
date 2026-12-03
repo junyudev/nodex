@@ -100,6 +100,7 @@ export type CommandPaletteShellCommandId =
   | "manageTasks"
   | "openInbox"
   | "openLibraryFiles"
+  | "importNotes"
   | "openProcessManager"
   | "runSetupAgain"
   | "settings"
@@ -119,6 +120,8 @@ export interface CommandPaletteShellCommandContext {
   canStartNewChatInProject: boolean;
   /** Whether the current place has somewhere for a new Page to live. */
   canCreatePage: boolean;
+  /** Whether this Space can import notes from this computer. */
+  canImportNotes?: boolean;
   hasActiveSession: boolean;
   activeSessionPinned: boolean;
   activeSessionUnread: boolean;
@@ -180,6 +183,7 @@ export function isCommandPaletteShellCommandId(id: string): id is CommandPalette
     id === "manageTasks" ||
     id === "openInbox" ||
     id === "openLibraryFiles" ||
+    id === "importNotes" ||
     id === "openProcessManager" ||
     id === "runSetupAgain" ||
     id === "settings" ||
@@ -375,6 +379,25 @@ export function buildCommandPaletteCommands(
       1180,
       { shortcut: shortcutLabel("openLibraryFiles") },
     ),
+    ...(context.canImportNotes
+      ? [
+          command(
+            "importNotes",
+            "Suggested",
+            {
+              id: "lib.commandPaletteCommands.importNotes.title",
+              defaultMessage: "Import notes",
+            },
+            {
+              id: "lib.commandPaletteCommands.importNotes.description",
+              defaultMessage:
+                "Bring an Obsidian vault, Notion export, Evernote or Markdown notes into the Library",
+            },
+            ["import", "obsidian", "notion", "evernote", "markdown", "vault", "notes", "migrate"],
+            1176,
+          ),
+        ]
+      : []),
     command(
       "newThread",
       "Chat",

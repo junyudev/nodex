@@ -98,13 +98,14 @@ fn property_descriptor(
     let active = row.lifecycle == "active";
     let custom = super::property_semantics::is_custom_property_id(&row.property_id);
     let virtual_field = matches!(row.property_id.as_str(), "owner" | "assignee");
-    let removable = system_role.is_none();
+    let removable =
+        !virtual_field && !super::property_semantics::is_required_property_id(&row.property_id);
     let option_backed = matches!(row.value_type.as_str(), "select" | "multi_select");
     let mut blocked_reasons = Vec::new();
     if !active {
         blocked_reasons.push("Deleted Properties must be restored before editing".to_owned());
     }
-    if system_role.is_some() {
+    if !removable {
         blocked_reasons.push("This Property has a required Nodex system role".to_owned());
     }
     if active && non_empty_value_count > 0 {
@@ -122,7 +123,10 @@ fn property_descriptor(
             && system_role != Some(DatabasePropertySystemRole::TaskParent),
         can_delete: active && removable,
         can_restore: !active && removable,
-        can_permanently_delete: !active && removable && referenced_view_ids.is_empty(),
+        can_permanently_delete: !active
+            && removable
+            && referenced_view_ids.is_empty()
+            && system_role != Some(DatabasePropertySystemRole::Status),
         can_manage_options: active && option_backed,
         allowed_types: if active && custom {
             vec![
@@ -2202,14 +2206,21 @@ pub(crate) fn view_descriptor_query(
             "Default Data Source tags Property is unavailable",
         ));
     }
+    let mut properties = vec![tags_property];
+    if super::property_semantics::source_tracks_work(connection, &view.data_source_id)? {
+        properties.push(property_record(
+            connection,
+            &view.data_source_id,
+            super::property_semantics::STATUS_PROPERTY_ID,
+        )?);
+    }
     let database = container_record(connection, library_id, &view.database_id)?;
     let data_source = source_record(connection, library_id, &view.data_source_id)?;
     Ok(json!({
         "database": container_record_value(&database),
         "dataSource": data_source_record_value(&data_source),
         "view": view_record_value(&view)?,
-        "properties": [serde_json::to_value(tags_property)
-            .map_err(|_| corrupt("Property descriptor cannot encode"))?],
+        "properties": properties,
         "rows": [],
     }))
 }

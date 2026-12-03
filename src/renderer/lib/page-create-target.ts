@@ -39,6 +39,5 @@ export function materializePageCreateTarget({
     clientSessionId,
     routingContext: databaseView.routingContext,
     properties: databaseView.query.properties,
-    columns: board.columns,
   };
 }

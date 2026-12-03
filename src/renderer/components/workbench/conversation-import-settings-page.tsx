@@ -1,4 +1,5 @@
 import { AutomationImportSection, useAutomationImportCatalog } from "./automation-import-section";
+import { LibraryImportSettingsSections } from "@/features/library-import/library-import-section";
 import { listNativeAutomations } from "@/lib/native-automation-import";
 import {
   nativeAutomationConversationKey,
@@ -286,9 +287,10 @@ export function ConversationImportSettingsPage({
       subtitle={intl.formatMessage({
         id: "settings.conversationImport.lead",
         defaultMessage:
-          "Bring in chats and scheduled tasks from your agents. Each lands in the project for its folder, and the originals stay unchanged.",
+          "Bring in notes from other apps, and chats and scheduled tasks from your agents. The originals stay unchanged.",
       })}
     >
+      <LibraryImportSettingsSections />
       {PROFILE_AGENTS.map((agent) => {
         const message = profileErrors[agent.driver];
         return message ? (

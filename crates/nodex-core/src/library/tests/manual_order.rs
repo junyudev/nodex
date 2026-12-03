@@ -43,6 +43,7 @@ fn fixture() -> (
         &library,
         "create-database",
         LibraryIntent::CreateDatabase {
+            include_status: None,
             database_id: DATABASE.into(),
             data_source_id: SOURCE.into(),
             view_id: VIEW.into(),
@@ -393,6 +394,7 @@ fn whole_database_clipboard_copy_preserves_explicit_and_implicit_order() {
         &library,
         "create-embedded-database",
         LibraryIntent::CreateDatabase {
+            include_status: None,
             database_id: NESTED_DB.into(),
             data_source_id: NESTED_SOURCE.into(),
             view_id: INITIAL_VIEW.into(),

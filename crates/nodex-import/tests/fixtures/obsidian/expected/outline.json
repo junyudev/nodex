@@ -1,0 +1,203 @@
+{
+  "kind": "obsidian",
+  "name": "Research Vault",
+  "root": {
+    "key": "",
+    "title": "Research Vault",
+    "kind": "root",
+    "pages": 2,
+    "files": 7,
+    "mode": "pages",
+    "skipped_by_default": false,
+    "children": [
+      {
+        "key": "Books",
+        "title": "Books",
+        "kind": "folder",
+        "pages": 5,
+        "files": 0,
+        "mode": "pages",
+        "database": {
+          "keeps_folder_page": true,
+          "tracks_work": true,
+          "properties": [
+            {
+              "name": "author",
+              "kind": "select"
+            },
+            {
+              "name": "rating",
+              "kind": "number"
+            },
+            {
+              "name": "Status",
+              "kind": "status"
+            },
+            {
+              "name": "read date",
+              "kind": "date"
+            },
+            {
+              "name": "Tags",
+              "kind": "tags"
+            },
+            {
+              "name": "topics",
+              "kind": "multi_select"
+            },
+            {
+              "name": "related",
+              "kind": "relation"
+            },
+            {
+              "name": "outside",
+              "kind": "text"
+            },
+            {
+              "name": "verified",
+              "kind": "checkbox"
+            },
+            {
+              "name": "entered",
+              "kind": "datetime"
+            },
+            {
+              "name": "local check-in",
+              "kind": "text"
+            }
+          ]
+        },
+        "skipped_by_default": false,
+        "children": [
+          {
+            "key": "Books/Archive",
+            "title": "Archive",
+            "kind": "folder",
+            "pages": 1,
+            "files": 0,
+            "mode": "pages",
+            "skipped_by_default": false,
+            "children": []
+          }
+        ]
+      },
+      {
+        "key": "Fieldwork",
+        "title": "Fieldwork",
+        "kind": "folder",
+        "pages": 2,
+        "files": 3,
+        "mode": "pages",
+        "skipped_by_default": false,
+        "children": [
+          {
+            "key": "Fieldwork/Surveys",
+            "title": "Surveys",
+            "kind": "folder",
+            "pages": 1,
+            "files": 0,
+            "mode": "pages",
+            "skipped_by_default": false,
+            "children": []
+          }
+        ]
+      },
+      {
+        "key": "Templates",
+        "title": "Templates",
+        "kind": "folder",
+        "pages": 1,
+        "files": 0,
+        "mode": "pages",
+        "skipped_by_default": true,
+        "children": []
+      }
+    ]
+  },
+  "totals": {
+    "pages": 18,
+    "databases": 0,
+    "files": 10,
+    "file_bytes": 997,
+    "canvases": 3,
+    "links": 35,
+    "unresolved_links": 2
+  },
+  "notices": [
+    {
+      "code": "unresolved_link",
+      "count": 2,
+      "samples": [
+        {
+          "path": "Index.md",
+          "detail": "Site 2#Missing heading"
+        },
+        {
+          "path": "Index.md",
+          "detail": "Lost note"
+        }
+      ]
+    },
+    {
+      "code": "unsupported_embed",
+      "count": 3,
+      "samples": [
+        {
+          "path": "Index.md",
+          "detail": "Site 2#Observations"
+        },
+        {
+          "path": "Fieldwork/Network.canvas",
+          "detail": "Fieldwork/Site 2.md"
+        },
+        {
+          "path": "Fieldwork/Network.canvas",
+          "detail": "Attachments/canvas-handout.txt"
+        }
+      ]
+    },
+    {
+      "code": "live_query",
+      "count": 1,
+      "samples": [
+        {
+          "path": "Index.md",
+          "detail": "dataview"
+        }
+      ]
+    },
+    {
+      "code": "footnotes",
+      "count": 1,
+      "samples": [
+        {
+          "path": "Index.md"
+        }
+      ]
+    },
+    {
+      "code": "property_became_text",
+      "count": 2,
+      "samples": [
+        {
+          "path": "Books/Atlas 2.md",
+          "detail": "local check-in"
+        },
+        {
+          "path": "Books/Field Guide.md",
+          "detail": "local check-in"
+        }
+      ]
+    },
+    {
+      "code": "unreadable_drawing",
+      "count": 1,
+      "samples": [
+        {
+          "path": "Broken.excalidraw.md",
+          "detail": "Compressed drawing is invalid or exceeds the note size limit"
+        }
+      ]
+    }
+  ]
+}

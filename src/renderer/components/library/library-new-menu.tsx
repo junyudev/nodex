@@ -1,9 +1,13 @@
 import { useIntl } from "@/lib/i18n";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
-import type { ReactElement } from "react";
+import { useRef, type ReactElement } from "react";
 
-import { BoardIcon, PageIcon } from "@/components/shared/icons";
-import { NodexDropdownItem, NodexDropdownMenu } from "@/components/ui/dropdown";
+import { BoardIcon, PageIcon, SettingsImportIcon } from "@/components/shared/icons";
+import {
+  NodexDropdownItem,
+  NodexDropdownMenu,
+  NodexDropdownSeparator,
+} from "@/components/ui/dropdown";
 import { toast } from "@/components/ui/toast";
 import { useApplyLibraryOperation } from "@/lib/use-library-navigation";
 import { requestPageTitleFocus } from "@/lib/page-title-focus-intent";
@@ -21,13 +25,17 @@ export function LibraryNewMenu({
   triggerButton,
   parent = LIBRARY_ROOT_PARENT,
   onCreated,
+  onImport,
 }: {
   readonly triggerButton: ReactElement;
   readonly parent?: LibraryWriteParent;
   readonly onCreated: (target: LibraryRouteTarget) => void;
+  /** Opens the import dialog once the menu has closed. */
+  readonly onImport?: () => void;
 }) {
   const intl = useIntl();
   const commands = useLibraryCreateCommands({ parent, onCreated });
+  const importPending = useRef(false);
 
   return (
     <NodexDropdownMenu
@@ -35,6 +43,12 @@ export function LibraryNewMenu({
       disabled={commands.isPending}
       align="end"
       contentWidth="sm"
+      finalFocus={() => {
+        if (!importPending.current) return true;
+        importPending.current = false;
+        onImport?.();
+        return false;
+      }}
     >
       <NodexDropdownItem leftSlot={<PageIcon />} onSelect={() => void commands.createPage()}>
         {intl.formatMessage({ id: "components.libraryNewMenu.page", defaultMessage: "Page" })}
@@ -45,6 +59,22 @@ export function LibraryNewMenu({
           defaultMessage: "Database",
         })}
       </NodexDropdownItem>
+      {onImport ? (
+        <>
+          <NodexDropdownSeparator />
+          <NodexDropdownItem
+            leftSlot={<SettingsImportIcon />}
+            onSelect={() => {
+              importPending.current = true;
+            }}
+          >
+            {intl.formatMessage({
+              id: "components.libraryNewMenu.import",
+              defaultMessage: "Import",
+            })}
+          </NodexDropdownItem>
+        </>
+      ) : null}
     </NodexDropdownMenu>
   );
 }

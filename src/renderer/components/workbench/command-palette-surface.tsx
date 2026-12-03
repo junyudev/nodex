@@ -52,6 +52,7 @@ import {
   InboxIcon,
   InstructionsIcon,
   NewPageIcon,
+  SettingsImportIcon,
   PageIcon,
   FileIcon,
   FolderIcon,
@@ -276,6 +277,7 @@ function CommandGlyph({ id, className }: { id: string; className: string }) {
   if (id === "captureToInbox") return <InboxIcon className={className} />;
   if (isSpaceSwitchCommandId(id)) return <WorkbenchSpaceIcon className={className} />;
   if (id === "newPage") return <NewPageIcon className={className} />;
+  if (id === "importNotes") return <SettingsImportIcon className={className} />;
   if (id === TOGGLE_SIDEBAR_COMMAND_ID) return <SidebarVisibleIcon className={className} />;
   if (id === "wakeThread" || isSnoozeThreadCommandId(id))
     return <ClockIcon className={className} />;

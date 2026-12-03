@@ -2823,6 +2823,34 @@ export interface IpcApi
     args: [input: NativeConversationImportInput];
     result: NativeConversationImportOutcome;
   };
+  "library-import:pick-source": {
+    args: [kind: import("./library-import").LibraryImportSourceKind];
+    result: string | null;
+  };
+  "library-import:preview": {
+    args: [sourcePath: string];
+    result: import("./library-import").LibraryImportPreviewResult;
+  };
+  "library-import:list": {
+    args: [];
+    result: readonly import("./library-import").LibraryImportSummary[];
+  };
+  "library-import:read": {
+    args: [importId: string];
+    result: import("./library-import").LibraryImportDetail | null;
+  };
+  "library-import:start": {
+    args: [input: import("./library-import").LibraryImportStartInput];
+    result: import("./library-import").LibraryImportSummary;
+  };
+  "library-import:cancel": {
+    args: [importId: string];
+    result: import("./library-import").LibraryImportSummary;
+  };
+  "library-import:retry": {
+    args: [importId: string];
+    result: import("./library-import").LibraryImportSummary;
+  };
   "codex:hooks:list": {
     args: [input: CodexHooksListInput];
     result: CodexHooksListResponse;

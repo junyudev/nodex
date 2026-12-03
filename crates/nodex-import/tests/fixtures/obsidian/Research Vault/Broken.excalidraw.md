@@ -1,0 +1,3 @@
+```compressed-json
+Invalid!
+```

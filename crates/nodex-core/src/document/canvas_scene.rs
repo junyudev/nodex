@@ -622,6 +622,25 @@ pub(crate) fn parse_canvas_mutation(value: &Value) -> Result<CanvasMutation, Sto
     })
 }
 
+pub(crate) fn prepare_import_canvas_scene(
+    elements: &Value,
+    files: &Map<String, Value>,
+) -> Result<CanvasScene, StoreError> {
+    let elements = elements
+        .as_array()
+        .ok_or_else(|| invalid("The drawing does not contain a list of elements"))?;
+    let elements = elements
+        .iter()
+        .enumerate()
+        .map(|(ordinal, value)| parse_element(value, None, legacy_order_key(ordinal)))
+        .collect::<Result<Vec<_>, _>>()?;
+    let files = files
+        .iter()
+        .map(|(id, value)| parse_file(value, id).map(|file| (id.clone(), file)))
+        .collect::<Result<BTreeMap<_, _>, _>>()?;
+    materialize_loaded_scene(elements, &Value::Object(Map::new()), files)
+}
+
 pub(crate) fn materialize_loaded_scene(
     elements: Vec<CanvasElement>,
     app_state: &Value,

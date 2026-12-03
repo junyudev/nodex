@@ -1,0 +1,56 @@
+{
+  "kind": "markdown",
+  "name": "Project Notes",
+  "root": {
+    "key": "",
+    "title": "Project Notes",
+    "kind": "root",
+    "pages": 2,
+    "files": 0,
+    "mode": "pages",
+    "skipped_by_default": false,
+    "children": [
+      {
+        "key": "guides",
+        "title": "guides",
+        "kind": "folder",
+        "pages": 1,
+        "files": 1,
+        "mode": "pages",
+        "skipped_by_default": false,
+        "children": []
+      }
+    ]
+  },
+  "totals": {
+    "pages": 5,
+    "databases": 0,
+    "files": 1,
+    "file_bytes": 27,
+    "canvases": 0,
+    "links": 4,
+    "unresolved_links": 1
+  },
+  "notices": [
+    {
+      "code": "unresolved_link",
+      "count": 1,
+      "samples": [
+        {
+          "path": "Readme.markdown",
+          "detail": "missing.md"
+        }
+      ]
+    },
+    {
+      "code": "unsupported_block",
+      "count": 1,
+      "samples": [
+        {
+          "path": "Invalid YAML.md",
+          "detail": "Frontmatter: while parsing a flow sequence, expected ',' or ']' at byte 12 line 2 column 1"
+        }
+      ]
+    }
+  ]
+}

@@ -1571,6 +1571,7 @@ fn finish_rejection(
     let commit_seq = crate::infrastructure::local_commit::head(connection)?;
     let committed = crate::ModuleWriterResult {
         value: LibraryCommitValue {
+            import: None,
             page_file_entries: Vec::new(),
             file_mutation: Default::default(),
             affected_resource_ids: Vec::new(),

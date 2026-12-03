@@ -2522,6 +2522,7 @@ fn create_project_records(
         &identities.data_source_id,
         &identities.view_id,
         &database_name,
+        true,
         &now,
     )?;
     create_page_key_namespace(
@@ -3852,6 +3853,7 @@ mod tests {
                     operation_id: "legacy:create-unbound".to_owned(),
                     store_epoch: StoreEpoch("epoch-1".to_owned()),
                     intent: LibraryIntent::CreateDatabase {
+                        include_status: None,
                         database_id: "018f0000-0000-7000-8000-000000000021".to_owned(),
                         data_source_id: "018f0000-0000-7000-8000-000000000022".to_owned(),
                         view_id: "018f0000-0000-7000-8000-000000000023".to_owned(),

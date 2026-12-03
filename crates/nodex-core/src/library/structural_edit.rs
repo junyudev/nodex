@@ -7266,25 +7266,29 @@ fn refresh_cloned_database_row_projections(
             let page_id = mapped(block_ids, &row.page_id, "Database row Page")?;
             let membership_id = mapped(membership_ids, &row.membership_id, "Membership")?;
             let source_id = mapped(data_source_ids, &row.source_id, "Data Source")?;
-            let (status_json, status_revision) = connection.query_row(
-                "SELECT value_json, revision FROM data_source_property_values
-                 WHERE data_source_id = ?1 AND membership_id = ?2 AND property_id = ?3",
+            let status = connection.query_row(
+                "SELECT value.value_json, value.revision FROM data_source_property_values value
+                 JOIN data_source_properties property ON property.data_source_id = value.data_source_id
+                   AND property.id = value.property_id AND property.lifecycle = 'active'
+                 WHERE value.data_source_id = ?1 AND value.membership_id = ?2 AND value.property_id = ?3",
                 params![
                     source_id,
                     membership_id,
                     crate::database::property_semantics::STATUS_PROPERTY_ID
                 ],
                 |stored| Ok((stored.get::<_, String>(0)?, stored.get::<_, i64>(1)?)),
-            )?;
+            ).optional()?;
             let mut property_revisions = row
                 .property_values
                 .iter()
                 .map(|value| (value.property_id.clone(), serde_json::Value::from(1)))
                 .collect::<serde_json::Map<_, _>>();
-            property_revisions.insert(
-                crate::database::property_semantics::STATUS_PROPERTY_ID.to_owned(),
-                serde_json::Value::from(status_revision),
-            );
+            if let Some((_, revision)) = &status {
+                property_revisions.insert(
+                    crate::database::property_semantics::STATUS_PROPERTY_ID.to_owned(),
+                    serde_json::Value::from(*revision),
+                );
+            }
             let current_revisions = connection.query_row(
                 "SELECT property_revisions_json FROM page_read_model WHERE page_block_id = ?1",
                 [page_id],
@@ -7317,7 +7321,8 @@ fn refresh_cloned_database_row_projections(
                      SELECT 1 FROM database_views WHERE id = ?3
                        AND json_extract(config_json, '$.presentation.group.propertyId') = 'status'
                    ) THEN json_extract(?10, '$') ELSE ?4 END, view_rank_key = ?5,
-                   database_values_json = json_set(?6, '$.status', json(?10)),
+                   database_values_json = CASE WHEN ?10 IS NULL THEN json_remove(?6, '$.status')
+                     ELSE json_set(?6, '$.status', json(?10)) END,
                    property_revisions_json = ?7, updated_at = ?8
                  WHERE page_block_id = ?9",
                 params![
@@ -7330,7 +7335,7 @@ fn refresh_cloned_database_row_projections(
                     revisions_json,
                     now,
                     page_id,
-                    status_json,
+                    status.as_ref().map(|(value, _)| value),
                 ],
             )?;
             if changed != 1 {
@@ -8510,6 +8515,7 @@ mod tests {
                     operation_id: "structural:create-database".to_owned(),
                     store_epoch: StoreEpoch("epoch-1".to_owned()),
                     intent: LibraryIntent::CreateDatabase {
+                        include_status: None,
                         database_id: DATABASE.to_owned(),
                         data_source_id: DATA_SOURCE.to_owned(),
                         view_id: VIEW.to_owned(),

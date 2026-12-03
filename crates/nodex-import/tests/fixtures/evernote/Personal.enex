@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<en-export><note><title>Weekly plan</title><content><![CDATA[<en-note><div>Monday</div>
+<ul><li><en-todo checked="false"/> Do something<ul><li>One step</li></ul></li></ul>
+<pre>let variable = 1;</pre><div><a href="https://example.org/">Read more</a></div>
+</en-note>]]></content><created>20240107T121000Z</created><tag>todo</tag></note></en-export>

@@ -335,10 +335,10 @@ fn read_membership(
                ON container.block_id = source.home_database_block_id \
              JOIN database_views view ON view.database_block_id = container.block_id \
                AND view.data_source_id = source.id AND view.lifecycle = 'active' \
-             JOIN data_source_properties property ON property.data_source_id = source.id \
+             LEFT JOIN data_source_properties property ON property.data_source_id = source.id \
                AND property.id = 'status' AND property.lifecycle = 'active' \
                AND property.value_type = 'select' \
-             JOIN data_source_property_values value ON value.membership_id = membership.id \
+             LEFT JOIN data_source_property_values value ON value.membership_id = membership.id \
                AND value.data_source_id = source.id AND value.property_id = property.id \
              {joins} \
              WHERE membership.page_block_id = ?1 AND membership.removed_at IS NULL \
@@ -356,9 +356,9 @@ fn read_membership(
                 row.get::<_, String>(3)?,
                 row.get::<_, String>(4)?,
                 row.get::<_, i64>(5)?,
-                row.get::<_, String>(6)?,
-                row.get::<_, i64>(7)?,
-                row.get::<_, String>(8)?,
+                row.get::<_, Option<String>>(6)?,
+                row.get::<_, Option<i64>>(7)?,
+                row.get::<_, Option<String>>(8)?,
                 row.get::<_, Option<String>>(9)?,
                 row.get::<_, Option<i64>>(10)?,
             ))
@@ -374,17 +374,24 @@ fn read_membership(
         if active == 0 {
             return Ok(None);
         }
-        return Err(corrupt(
-            "Page membership has no active View/status coordinate",
-        ));
+        return Err(corrupt("Page membership has no active View coordinate"));
     };
     let membership_id = &row.0;
     if rows.iter().any(|candidate| candidate.0 != *membership_id) {
         return Err(corrupt("Page has multiple active Data Source memberships"));
     }
-    let status_value: Value = serde_json::from_str(&row.8)
-        .map_err(|_| corrupt("Page membership status JSON is invalid"))?;
-    let status = workflow_status(&status_value)?;
+    let status = row
+        .8
+        .as_ref()
+        .map(|raw| {
+            let value = serde_json::from_str(raw)
+                .map_err(|_| corrupt("Page membership Status JSON is invalid"))?;
+            workflow_status(&value)
+        })
+        .transpose()?;
+    if row.6.is_some() != status.is_some() || status.is_some() != row.7.is_some() {
+        return Err(corrupt("Page membership has incomplete Status"));
+    }
     let position = match (&row.9, row.10) {
         (Some(rank_key), Some(revision)) => Some(LibraryPageLifecyclePosition {
             rank_key: rank_key.clone(),
@@ -401,7 +408,10 @@ fn read_membership(
         view_id: row.4.clone(),
         view_revision: positive(row.5, "Database View revision")?,
         status_property_id: row.6.clone(),
-        status_value_revision: positive(row.7, "Page status value revision")?,
+        status_value_revision: row
+            .7
+            .map(|revision| positive(revision, "Page Status value revision"))
+            .transpose()?,
         status,
         position,
     }))
@@ -429,15 +439,14 @@ pub(super) fn read_page_workflow_status(
         params![page_id, crate::database::property_semantics::STATUS_PROPERTY_ID],
         |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<String>>(1)?)),
     ).optional()?;
-    let Some((value, config)) = row else {
+    let Some((value, Some(config))) = row else {
         return Ok(None);
     };
     let value: Value = serde_json::from_str(&required(value, "Page is missing workflow Status")?)
         .map_err(|_| corrupt("Page workflow Status is invalid"))?;
     let option_id = workflow_status(&value)?;
     let config: crate::database::property_semantics::PropertyOptionConfig =
-        serde_json::from_str(&required(config, "Page is missing the Status Property")?)
-            .map_err(|_| corrupt("Status options are invalid"))?;
+        serde_json::from_str(&config).map_err(|_| corrupt("Status options are invalid"))?;
     let label = config
         .options
         .into_iter()

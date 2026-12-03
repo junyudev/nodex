@@ -5767,7 +5767,7 @@ fn is_typed_resource(connection: &Connection, block_id: &str) -> Result<bool, St
     ))
 }
 
-fn assert_fresh_copy_identities(
+pub(super) fn assert_fresh_copy_identities(
     connection: &Connection,
     block_ids: &[String],
 ) -> Result<(), StoreError> {

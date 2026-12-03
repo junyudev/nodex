@@ -548,6 +548,16 @@ const MIGRATION_STEPS: &[MigrationStep] = &[
         to_revision: 226,
         apply: migrate_v225_to_v226,
     },
+    MigrationStep {
+        from_revision: 226,
+        to_revision: 227,
+        apply: migrate_v226_to_v227,
+    },
+    MigrationStep {
+        from_revision: 227,
+        to_revision: 228,
+        apply: migrate_v227_to_v228,
+    },
 ];
 
 fn resolve_migration_path(
@@ -2942,6 +2952,36 @@ fn migrate_v219_to_v220(
     Ok(())
 }
 
+fn migrate_v227_to_v228(
+    connection: &Connection,
+    context: &MigrationContext,
+) -> Result<(), StoreError> {
+    connection.execute_batch(include_str!("../../schema/migrations/v227_to_v228.sql"))?;
+    connection.execute(
+        "INSERT INTO core_store_migration_history(source_revision,target_revision,source_schema_fingerprint,target_schema_fingerprint,backup_name,completed_at_unix_ms,evidence_json) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![context.source_revision, context.target_revision, context.source_schema_fingerprint,
+            context.target_schema_fingerprint, context.backup_name, context.completed_at_unix_ms,
+            r#"{"optional_workflow_status":true}"#],
+    )?;
+    connection.pragma_update(None, "user_version", context.target_revision)?;
+    Ok(())
+}
+
+fn migrate_v226_to_v227(
+    connection: &Connection,
+    context: &MigrationContext,
+) -> Result<(), StoreError> {
+    connection.execute_batch(include_str!("../../schema/migrations/v226_to_v227.sql"))?;
+    connection.execute(
+        "INSERT INTO core_store_migration_history(source_revision,target_revision,source_schema_fingerprint,target_schema_fingerprint,backup_name,completed_at_unix_ms,evidence_json) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![context.source_revision, context.target_revision, context.source_schema_fingerprint,
+            context.target_schema_fingerprint, context.backup_name, context.completed_at_unix_ms,
+            r#"{"library_imports":true}"#],
+    )?;
+    connection.pragma_update(None, "user_version", context.target_revision)?;
+    Ok(())
+}
+
 fn migrate_v225_to_v226(
     connection: &Connection,
     context: &MigrationContext,
@@ -4608,7 +4648,15 @@ fn finish_current_inbox_capture_columns(connection: &Connection) -> Result<(), S
 }
 
 #[cfg(test)]
+fn rewind_optional_status_to_v227(connection: &Connection) -> Result<(), StoreError> {
+    connection.execute_batch(include_str!("../../tests/fixtures/rewind-v228-to-v227.sql"))?;
+    Ok(())
+}
+
+#[cfg(test)]
 fn rewind_borrowed_chat_scope_to_v225(connection: &Connection) -> Result<(), StoreError> {
+    rewind_optional_status_to_v227(connection)?;
+    connection.execute_batch("DROP TABLE library_import_items; DROP TABLE library_imports;")?;
     connection.execute_batch(include_str!("../../tests/fixtures/rewind-v226-to-v225.sql"))?;
     Ok(())
 }
@@ -5132,6 +5180,7 @@ mod tests {
                 source,
                 view,
                 "Work",
+                true,
                 now,
             )
             .unwrap();
@@ -9659,7 +9708,10 @@ mod tests {
             .unwrap()
             .collect::<rusqlite::Result<Vec<_>>>()
             .unwrap();
-        assert_eq!(history, [(223, 224), (224, 225), (225, 226)]);
+        assert_eq!(
+            history,
+            [(223, 224), (224, 225), (225, 226), (226, 227), (227, 228)]
+        );
     }
 
     #[test]
@@ -10862,7 +10914,7 @@ mod tests {
                 correction: Some("Give this a concrete action".into()),
             },
         );
-        predecessor.writer().call(move |connection| {
+        let prepare_predecessor = move |connection: &mut Connection| {
             with_immediate_transaction(connection, |transaction| {
                 // Only the retired storage action and its historical handled state need SQL.
                 transaction.execute(
@@ -10893,9 +10945,15 @@ mod tests {
             })?;
             finish_historical_inbox_capture(connection)?;
             super::derivation_tests::rewrite_as_predecessor(connection, 184);
-            connection.execute_batch("ALTER TABLE document_materializations RENAME COLUMN markdown TO nfm")?;
+            connection.execute_batch(
+                "ALTER TABLE document_materializations RENAME COLUMN markdown TO nfm",
+            )?;
             validate_migration_source(connection, 184)
-        }).expect("valid historical Inbox closure");
+        };
+        crate::infrastructure::request_execution::with_test_request_budget(|| {
+            predecessor.writer().call(prepare_predecessor)
+        })
+        .expect("valid historical Inbox closure");
         drop(module);
         drop(predecessor);
 
@@ -12116,6 +12174,7 @@ mod tests {
             "source",
             "view",
             "Work",
+            true,
             now,
         )
         .unwrap();

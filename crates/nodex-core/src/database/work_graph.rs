@@ -105,10 +105,10 @@ const TARGET_JOINS: &str = "\
  LEFT JOIN data_source_page_memberships target_membership \
    ON target_membership.page_block_id = target_page.block_id \
   AND target_membership.data_source_id = target_source.id AND target_membership.removed_at IS NULL \
- LEFT JOIN data_source_property_values status ON status.data_source_id = target_membership.data_source_id \
-  AND status.membership_id = target_membership.id AND status.property_id = 'status' \
- LEFT JOIN data_source_properties status_property ON status_property.data_source_id = status.data_source_id \
+ LEFT JOIN data_source_properties status_property ON status_property.data_source_id = target_membership.data_source_id \
   AND status_property.id = 'status' AND status_property.lifecycle = 'active' \
+ LEFT JOIN data_source_property_values status ON status.data_source_id = target_membership.data_source_id \
+  AND status.membership_id = target_membership.id AND status.property_id = status_property.id \
  LEFT JOIN project_session_pages report ON report.page_id = target_page.block_id \
   AND report.session_id = (SELECT latest.session_id FROM project_session_pages latest \
    WHERE latest.page_id = target_page.block_id AND latest.report_outcome IS NOT NULL \
@@ -333,7 +333,8 @@ fn ready_work_filtered(
       JOIN blocks block ON block.id = page.block_id \
       JOIN data_source_page_memberships membership ON membership.page_block_id = page.block_id AND membership.data_source_id = source.id AND membership.removed_at IS NULL \
       JOIN block_properties work ON work.block_id = page.block_id AND work.property_key = 'work' AND work.value_type = 'json' AND json_extract(work.value_json, '$.assignee.kind') = 'agent' \
-      JOIN data_source_property_values current_status ON current_status.data_source_id = source.id AND current_status.membership_id = membership.id AND current_status.property_id = 'status' \
+      JOIN data_source_properties status_property ON status_property.data_source_id = source.id AND status_property.id = 'status' AND status_property.lifecycle = 'active' \
+      JOIN data_source_property_values current_status ON current_status.data_source_id = source.id AND current_status.membership_id = membership.id AND current_status.property_id = status_property.id \
       WHERE project.library_id = ?1 AND project.lifecycle = 'active' AND database.lifecycle = 'active' AND source.lifecycle = 'active' AND block.lifecycle = 'active' \
         AND (?2 IS NULL OR project.id = ?2) AND (?4 IS NULL OR page.block_id = ?4) AND (?5 IS NULL OR page.block_id > ?5) AND json_extract(current_status.value_json, '$') IN ('triage', 'plan') \
         AND NOT EXISTS (SELECT 1 FROM page_active_chats active WHERE active.page_id = page.block_id) \
@@ -482,7 +483,8 @@ pub(crate) fn blocking(
       JOIN blocks block ON block.id = page.block_id AND block.library_id = ?1 AND block.lifecycle = 'active' \
       JOIN data_source_properties property ON property.data_source_id = source.id AND property.id = 'blocked_by' AND property.lifecycle = 'active' \
       JOIN page_read_model model ON model.page_block_id = page.block_id \
-      LEFT JOIN data_source_property_values status ON status.data_source_id = source.id AND status.membership_id = membership.id AND status.property_id = 'status' \
+      LEFT JOIN data_source_properties status_property ON status_property.data_source_id = source.id AND status_property.id = 'status' AND status_property.lifecycle = 'active' \
+      LEFT JOIN data_source_property_values status ON status.data_source_id = source.id AND status.membership_id = membership.id AND status.property_id = status_property.id \
       WHERE edge.target_page_block_id = ?2 AND edge.property_id = 'blocked_by' AND (?3 IS NULL OR page.block_id > ?3) \
       ORDER BY membership.page_block_id LIMIT ?4")?.query_map(params![library_id, page_id, after, normalized.first as i64 + 1], |row| Ok(DatabaseWorkPage { page_id: row.get(0)?, page_key: None, title: row.get(1)?, status: row.get(2)? }))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let candidates = candidates
@@ -538,7 +540,8 @@ pub(crate) fn work_context(
          JOIN database_containers database ON database.block_id=source.home_database_block_id AND database.lifecycle='active' \
          JOIN projects project ON project.library_id=?1 AND project.lifecycle='active' AND database.block_id=COALESCE(project.database_block_id,(SELECT binding.database_block_id FROM project_database_bindings binding WHERE binding.project_id=project.id AND binding.lifecycle='active')) \
          JOIN data_source_page_memberships member ON member.page_block_id=page.block_id AND member.data_source_id=source.id AND member.removed_at IS NULL \
-         LEFT JOIN data_source_property_values status ON status.membership_id=member.id AND status.property_id='status' \
+         LEFT JOIN data_source_properties status_property ON status_property.data_source_id=source.id AND status_property.id='status' AND status_property.lifecycle='active' \
+         LEFT JOIN data_source_property_values status ON status.data_source_id=source.id AND status.membership_id=member.id AND status.property_id=status_property.id \
          LEFT JOIN page_read_model model ON model.page_block_id=page.block_id \
          LEFT JOIN block_properties work ON work.block_id=page.block_id AND work.property_key='work' AND work.value_type='json' \
          WHERE page.block_id=?2 ORDER BY project.id LIMIT 1",params![library_id,page_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?.ok_or_else(||invalid("Work requires an active Page in an active Project's primary Database"))?;

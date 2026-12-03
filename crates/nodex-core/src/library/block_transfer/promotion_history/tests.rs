@@ -86,6 +86,7 @@ impl Fixture {
             .unwrap();
         fixture
             .apply(LibraryIntent::CreateDatabase {
+                include_status: None,
                 database_id: DATABASE.into(),
                 data_source_id: DATA_SOURCE.into(),
                 view_id: VIEW.into(),

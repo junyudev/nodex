@@ -282,10 +282,6 @@ describe("page create target registry", () => {
     clientSessionId: "session-test",
     routingContext: { kind: "project", projectId },
     properties: [],
-    columns: [
-      { id: "triage", name: "Triage" },
-      { id: "plan", name: "Plan" },
-    ],
   });
 
   describe("Page create target registration", () => {

@@ -104,7 +104,7 @@ pub(crate) use canvas::{
 pub(crate) use canvas_scene::{
     CANVAS_OWNER_TYPE, CANVAS_SCHEMA_KEY, CANVAS_SCHEMA_VERSION, CanvasScene,
     canonical_json as canonical_canvas_json,
-    parse_canvas_scene as parse_migrated_canvas_checkpoint,
+    parse_canvas_scene as parse_migrated_canvas_checkpoint, prepare_import_canvas_scene,
 };
 pub(crate) use file_snapshots::resolve_target as resolve_document_file_target;
 pub(crate) use genesis::{

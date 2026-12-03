@@ -92,6 +92,16 @@ type SuccessfulPayload<Response> = Response extends {
 
 export type LibraryReadSnapshot = SuccessfulPayload<LibraryReadResponse>;
 export type LibraryApplyResult = SuccessfulPayload<LibraryApplyResponse>;
+type ImportReadKind = "import_preview" | "imports" | "import";
+export type LibraryImportRead = Extract<LibraryRead, { kind: ImportReadKind }>;
+export type LibraryImportReadValue = Extract<
+  LibraryReadSnapshot["value"],
+  { kind: ImportReadKind }
+>;
+export type LibraryImportIntent = Extract<
+  LibraryIntent,
+  { kind: "start_import" | "cancel_import" | "retry_import" }
+>;
 export type PreparedBlobReceipt = components["schemas"]["PreparedBlobReceipt"];
 
 export interface ManagedBlobBytes {

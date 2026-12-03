@@ -79,8 +79,11 @@ request binds Space, Member, Device, Session and role into trusted Module contex
 Semantic admission fails closed and decides each command: every Module command
 variant is explicitly admitted or refused for remote Members, a new variant does
 not compile until it is, and Clippy rejects a wildcard arm that would decide one
-silently. Source commands, native execution bindings, Runner administration,
-backups, restore and maintenance stay host-only. A remote Member reads a chat's
+silently. Source commands, Library imports, native execution bindings, Runner
+administration, backups, restore and maintenance stay host-only. A Library import
+is the one Core read of a caller-chosen host path: Core accepts it only from the
+local Desktop Host or an authenticated local CLI, lists the source without
+following symbolic links, and reads entries only through that listing. A remote Member reads a chat's
 linked Thread without the host's folders, writable roots and tool catalogs.
 Receipt admission checks the initiating Member, including exact retries and
 explicit resolution. Physical connection and session identities do not change

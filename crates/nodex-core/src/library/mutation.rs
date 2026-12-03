@@ -146,6 +146,7 @@ pub(super) struct ResourceAuthority {
     pub(super) resource_metadata_revision: i64,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn apply(
     writer: &StoreWriter,
     profile_id: &str,
@@ -154,6 +155,7 @@ pub(super) fn apply(
     request: ModuleApplyRequest<LibraryIntent>,
     assets_root: &Path,
     prepared_transfer: Option<super::block_transfer::PreparedBlockTransfer>,
+    import_source: Option<Result<String, StoreError>>,
 ) -> Result<LibraryApplyOutcome, StoreError> {
     let profile_id = profile_id.to_owned();
     let library_id = library_id.to_owned();
@@ -211,6 +213,9 @@ pub(super) fn apply(
                     sha256(&fingerprint)
                 }
             };
+            if super::import::is_control(&request.intent) {
+                super::import::authorize(transaction, context)?;
+            }
             crate::infrastructure::member_admission::admit_operation(transaction, context, MODULE_NAME, &request.operation_id)?;
             if let Some(replayed) = durable_mutation::replay_existing(
                 transaction,
@@ -228,6 +233,9 @@ pub(super) fn apply(
                 super::structural_edit::history_owner::require_active(transaction, context, &store_epoch)?;
             }
             match &request.intent {
+                LibraryIntent::StartImport { .. } | LibraryIntent::CancelImport { .. } | LibraryIntent::RetryImport { .. } => {
+                    super::import::control(transaction, context, &store_epoch, &request.operation_id, &request_hash, &request.intent, import_source)
+                }
                 LibraryIntent::PutPageFileEntry { page_id, expected_manifest_revision, file_id, logical_path, mime_type, prepared_blob_receipt_id, replace_entry, turn_id } => super::page_file_entry_mutation::put(
                     transaction, context, &super::page_file_attachment::resolve_actor(context)?, &store_epoch, &request.operation_id, &request_hash,
                     page_id, *expected_manifest_revision, file_id, logical_path, mime_type,
@@ -309,6 +317,7 @@ pub(super) fn apply(
                     view_id,
                     name,
                     parent,
+                    include_status,
                 } => create_database(
                     transaction,
                     context,
@@ -321,6 +330,7 @@ pub(super) fn apply(
                     view_id,
                     name,
                     parent,
+                    include_status.unwrap_or(true),
                 ),
                 LibraryIntent::CreateCanvas {
                     canvas_id,
@@ -1829,6 +1839,7 @@ fn create_database(
     view_id: &str,
     name: &str,
     parent: &LibraryWriteParent,
+    include_status: bool,
 ) -> Result<LibraryApplyOutcome, StoreError> {
     validate_uuid_v7("database_id", database_id)?;
     validate_uuid_v7("data_source_id", data_source_id)?;
@@ -1910,6 +1921,7 @@ fn create_database(
                 data_source_id,
                 view_id,
                 name,
+                include_status,
                 &now,
             )?;
             let parent_head_seq = resolved_parent
@@ -2014,6 +2026,7 @@ fn create_page_records_and_genesis(
     commit: &CommitContext,
 ) -> Result<LibraryPageCreateResult, StoreError> {
     let prepared = match genesis {
+        PageGenesisInput::Prepared(prepared) => *prepared,
         PageGenesisInput::Retained {
             rich_title,
             markdown,
@@ -2662,7 +2675,8 @@ fn create_page_mention(
     library_commit_result(connection, commit_result)
 }
 
-enum PageGenesisInput<'a> {
+pub(super) enum PageGenesisInput<'a> {
+    Prepared(Box<crate::document::PreparedYjsGenesis>),
     Retained {
         rich_title: &'a serde_json::Value,
         markdown: &'a str,
@@ -2673,6 +2687,7 @@ enum PageGenesisInput<'a> {
 impl PageGenesisInput<'_> {
     fn title_len(&self) -> usize {
         match self {
+            Self::Prepared(_) => 0,
             Self::PlainTitle(title) => title.len(),
             Self::Retained { rich_title, .. } => rich_title.to_string().len(),
         }
@@ -2734,6 +2749,21 @@ pub(super) fn seal_mutation_with(
     ) -> Result<(), StoreError>,
 ) -> Result<SealedOutcome<crate::ModuleWriterResult<LibraryCommitValue, LibraryReceipt>>, StoreError>
 {
+    seal_mutation_with_import(scope, context, operation_id, effects, None, before_seal)
+}
+
+pub(super) fn seal_mutation_with_import(
+    scope: &DurableMutationScope<'_>,
+    context: &BoundModuleContext,
+    operation_id: &str,
+    effects: MutationEffects,
+    import: Option<nodex_core_contracts::library::ImportSummary>,
+    before_seal: impl FnOnce(
+        &crate::ModuleWriterResult<LibraryCommitValue, LibraryReceipt>,
+        i64,
+    ) -> Result<(), StoreError>,
+) -> Result<SealedOutcome<crate::ModuleWriterResult<LibraryCommitValue, LibraryReceipt>>, StoreError>
+{
     let committed_at = effects.committed_at.clone();
     let operation_kind = effects.operation_kind;
     if !effects.did_mutate {
@@ -2743,13 +2773,14 @@ pub(super) fn seal_mutation_with(
             [],
             |row| row.get::<_, i64>(0),
         )?;
-        let committed = assemble_mutation_result(
+        let mut committed = assemble_mutation_result(
             scope.store_epoch(),
             operation_id,
             effects,
             commit_seq,
             event_sequence,
         );
+        committed.value.import = import;
         before_seal(&committed, event_sequence)?;
         return Ok(scope.no_op(
             committed,
@@ -2772,7 +2803,7 @@ pub(super) fn seal_mutation_with(
         operation_id,
         &lifecycle_pages,
     )?;
-    let (committed, event_sequence) = build_mutation_result(
+    let (mut committed, event_sequence) = build_mutation_result(
         scope.connection(),
         context,
         scope.store_epoch(),
@@ -2780,6 +2811,7 @@ pub(super) fn seal_mutation_with(
         effects,
         scope.evidence(),
     )?;
+    committed.value.import = import;
     before_seal(&committed, event_sequence)?;
     if let Some(history) = committed
         .value
@@ -3218,6 +3250,7 @@ fn assemble_mutation_result(
     };
     crate::ModuleWriterResult {
         value: LibraryCommitValue {
+            import: None,
             page_file_entries: effects.page_file_entries,
             file_mutation: effects.file_mutation,
             affected_resource_ids: block_ids,
@@ -3668,7 +3701,7 @@ fn deterministic_block_id(seed: &str) -> String {
     )
 }
 
-fn materialized_block_ids(blocks: &[MaterializedBlockNode]) -> Vec<String> {
+pub(super) fn materialized_block_ids(blocks: &[MaterializedBlockNode]) -> Vec<String> {
     blocks
         .iter()
         .flat_map(|block| {
@@ -3712,7 +3745,7 @@ fn internal(message: &str) -> StoreError {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn execute_page_create(
+pub(super) fn execute_page_create(
     connection: &Connection,
     context: &BoundModuleContext,
     store_epoch: &str,
@@ -4218,6 +4251,7 @@ mod tests {
             operation_id: operation_id.to_owned(),
             store_epoch: StoreEpoch("epoch-1".to_owned()),
             intent: LibraryIntent::CreateDatabase {
+                include_status: None,
                 database_id: "018f0000-0000-7000-8000-000000000001".to_owned(),
                 data_source_id: "018f0000-0000-7000-8000-000000000002".to_owned(),
                 view_id: "018f0000-0000-7000-8000-000000000003".to_owned(),
@@ -4855,6 +4889,7 @@ mod tests {
                     operation_id: "operation:create-nested-database".to_owned(),
                     store_epoch: StoreEpoch("epoch-1".to_owned()),
                     intent: LibraryIntent::CreateDatabase {
+                        include_status: None,
                         database_id: "018f0000-0000-7000-8000-000000000011".to_owned(),
                         data_source_id: "018f0000-0000-7000-8000-000000000012".to_owned(),
                         view_id: "018f0000-0000-7000-8000-000000000013".to_owned(),
@@ -5021,6 +5056,7 @@ mod tests {
                     operation_id: "operation:edit-parent-after-archive".to_owned(),
                     store_epoch: StoreEpoch("epoch-1".to_owned()),
                     intent: LibraryIntent::CreateDatabase {
+                        include_status: None,
                         database_id: "018f0000-0000-7000-8000-000000000021".to_owned(),
                         data_source_id: "018f0000-0000-7000-8000-000000000022".to_owned(),
                         view_id: "018f0000-0000-7000-8000-000000000023".to_owned(),
@@ -8724,6 +8760,7 @@ Prefix **bold**suffix.",
                     operation_id: "page-with-database:create-database".to_owned(),
                     store_epoch: StoreEpoch("epoch-1".to_owned()),
                     intent: LibraryIntent::CreateDatabase {
+                        include_status: None,
                         database_id: "018f0000-0000-7000-8000-000000000021".to_owned(),
                         data_source_id: "018f0000-0000-7000-8000-000000000022".to_owned(),
                         view_id: "018f0000-0000-7000-8000-000000000023".to_owned(),

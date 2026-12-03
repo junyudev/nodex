@@ -1,4 +1,5 @@
 import type { CreateLibraryDatabaseOperation } from "../../src/shared/library-module";
+import type { LibraryImportSourceKind } from "../../src/shared/library-import";
 import type { Page } from "../../src/shared/page";
 import type { AgentSelection } from "../../src/shared/work-graph";
 import type { PageDocumentEnvelope } from "../../src/shared/block-documents/page-document";
@@ -256,6 +257,11 @@ export interface ScenarioSeedPort {
   settleRoutingSuggestion(input: ScenarioRoutingSuggestionSeed): Promise<string>;
   setInboxRoutingConsent(startMyRequests: boolean): Promise<void>;
   confirmInboxRequestByNodex(proposalId: string, selection: AgentSelection): Promise<void>;
+  /** Runs a real import to completion before Electron starts. Core seeding only. */
+  completeLibraryImport?(
+    sourcePath: string,
+    kind: LibraryImportSourceKind,
+  ): Promise<{ readonly importId: string; readonly rootPageId: string }>;
   createProject(input: ProjectCreateInput): Promise<Project>;
   createPage(input: ScenarioPageSeed): Promise<{ readonly documentId: string }>;
   createStandalonePage(input: ScenarioStandalonePageSeed): Promise<void>;
@@ -341,6 +347,8 @@ export interface ScenarioManifest {
   readonly pageIdsByKey: Readonly<Record<string, string>>;
   /** Stable identities for non-Page entities needed by inspection and UI acceptance. */
   readonly entityIdsByKey?: Readonly<Record<string, string>>;
+  /** Absolute paths to import sources materialized in the disposable workspace. */
+  readonly sourcePathsByKey?: Readonly<Record<string, string>>;
   readonly minimumCommitSeq: number;
   readonly materializedAt: string;
 }
@@ -381,7 +389,10 @@ export const parseScenarioManifest = (value: unknown): ScenarioManifest => {
     !Object.values(value.pageIdsByKey).every(isNonEmptyString) ||
     (value.entityIdsByKey !== undefined &&
       (!isRecord(value.entityIdsByKey) ||
-        !Object.values(value.entityIdsByKey).every(isNonEmptyString)))
+        !Object.values(value.entityIdsByKey).every(isNonEmptyString))) ||
+    (value.sourcePathsByKey !== undefined &&
+      (!isRecord(value.sourcePathsByKey) ||
+        !Object.values(value.sourcePathsByKey).every(isNonEmptyString)))
   ) {
     throw new Error("Scenario manifest is invalid or unsupported");
   }

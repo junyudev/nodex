@@ -156,6 +156,8 @@ pub enum Command {
     Page(PageArgs),
     /// Manage shared Library Files and their content versions.
     File(FileArgs),
+    /// Import local notes into the Library and follow their progress.
+    Import(crate::import::ImportArgs),
     /// Insert, update, move or delete individual Blocks in a Page.
     Block(BlockArgs),
     /// List a Page’s retained document history.

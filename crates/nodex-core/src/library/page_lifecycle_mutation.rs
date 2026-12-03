@@ -78,7 +78,7 @@ struct MembershipCoordinates {
     database_id: String,
     data_source_id: String,
     membership_revision: i64,
-    status: LibraryPageWorkflowStatus,
+    status: Option<LibraryPageWorkflowStatus>,
     view_id: Option<String>,
     view_rank_key: Option<String>,
 }
@@ -731,14 +731,13 @@ fn read_create_source(
 ) -> Result<CreateSource, StoreError> {
     let row = connection
         .query_row(
-            "SELECT source.home_database_block_id, view.id, view.config_json \
+            "SELECT source.home_database_block_id, view.id, view.config_json, view.layout \
              FROM data_sources source \
              JOIN database_containers container ON container.block_id = source.home_database_block_id \
                AND container.library_id = source.library_id AND container.lifecycle = 'active' \
              JOIN database_views view ON view.id = container.default_view_id \
                AND view.database_block_id = container.block_id \
                AND view.data_source_id = source.id AND view.lifecycle = 'active' \
-               AND view.layout = 'board' \
              WHERE source.id = ?1 AND source.library_id = ?2 AND source.lifecycle = 'active'",
             params![data_source_id, library_id],
             |row| {
@@ -746,18 +745,20 @@ fn read_create_source(
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
                 ))
             },
         )
         .optional()?;
-    let Some((database_id, view_id, config_json)) = row else {
-        return Err(invalid(
-            "Data Source or its default Board View is unavailable",
-        ));
+    let Some((database_id, view_id, config_json, layout)) = row else {
+        return Err(invalid("Data Source or its default View is unavailable"));
     };
     let view_config = serde_json::from_str(&config_json)
         .map_err(|_| corrupt("Default View config is invalid JSON"))?;
-    if !database::is_exact_primary_board_config(&view_config) {
+    if layout == "board"
+        && !database::is_exact_primary_board_config(&view_config)
+        && database::property_semantics::source_tracks_work(connection, data_source_id)?
+    {
         return Err(invalid(
             "Default View cannot provide exact primary Board placement",
         ));
@@ -861,7 +862,7 @@ fn normalize_selected_options(
 #[allow(clippy::too_many_arguments)]
 fn validate_create_values(
     properties: &BTreeMap<String, CreateProperty>,
-    status: LibraryPageWorkflowStatus,
+    status: Option<LibraryPageWorkflowStatus>,
     priority: Option<&str>,
     estimate: Option<&str>,
     due_date: Option<&str>,
@@ -869,6 +870,12 @@ fn validate_create_values(
     scheduled_end: Option<&str>,
     selected_tags: Value,
 ) -> Result<BTreeMap<String, (String, Value)>, StoreError> {
+    if status.is_some() && !properties.contains_key("status") {
+        return Err(invalid(
+            "This Data Source does not track work because it has no Status Property",
+        ));
+    }
+    let status = status.unwrap_or(LibraryPageWorkflowStatus::Triage);
     let inputs = BTreeMap::from([
         (
             "status",
@@ -2802,8 +2809,7 @@ fn restore_membership(
         now,
     )?;
     let status = super::page_lifecycle::read_page_workflow_status(connection, page_id)?
-        .ok_or_else(|| corrupt("Restored Database Page has no workflow Status"))?
-        .option_id;
+        .map(|status| status.option_id);
     database::ensure_database_page_key(connection, library_id, &database_id, page_id, now)?;
     Ok(MembershipCoordinates {
         membership_id: requested.membership_id.clone(),
@@ -2922,7 +2928,10 @@ fn synchronize_restored_page(
         "intrinsic": intrinsic_revisions,
     }))
     .map_err(|_| corrupt("Restored Page Property revisions cannot encode"))?;
-    let view_group_key = membership.map(|membership| workflow_status_key(membership.status));
+    let view_group_key = view_id
+        .map(|id| database::view_page_group_key(connection, id, &page.page_id))
+        .transpose()?
+        .flatten();
     let changed = connection.execute(
         "UPDATE page_read_model SET lifecycle = ?1, metadata_revision = ?2, \
            placement_revision = ?3, library_rank_key = ?4, membership_id = ?5, \
@@ -3082,8 +3091,10 @@ fn read_active_membership(
                  ELSE coalesce(position.view_id, position_import.view_id) END, {rank} \
              FROM data_source_page_memberships membership \
              JOIN data_sources source ON source.id = membership.data_source_id \
-             JOIN data_source_property_values status ON status.data_source_id = membership.data_source_id \
-               AND status.membership_id = membership.id AND status.property_id = 'status' \
+             LEFT JOIN data_source_properties status_property ON status_property.data_source_id = source.id \
+               AND status_property.id = 'status' AND status_property.lifecycle = 'active' \
+             LEFT JOIN data_source_property_values status ON status.data_source_id = membership.data_source_id \
+               AND status.membership_id = membership.id AND status.property_id = status_property.id \
              LEFT JOIN database_views position_view \
                ON position_view.id = (SELECT view.id FROM database_views view \
                  JOIN database_containers container ON container.block_id = view.database_block_id \
@@ -3102,7 +3113,7 @@ fn read_active_membership(
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
                     row.get::<_, i64>(3)?,
-                    row.get::<_, String>(4)?,
+                    row.get::<_, Option<String>>(4)?,
                     row.get::<_, Option<String>>(5)?,
                     row.get::<_, Option<String>>(6)?,
                 ))
@@ -3122,10 +3133,14 @@ fn read_active_membership(
     else {
         return Ok(None);
     };
-    let status = serde_json::from_str::<String>(&status_json)
-        .ok()
-        .and_then(|status| workflow_status(&status))
-        .ok_or_else(|| corrupt("Page membership has no valid workflow status"))?;
+    let status = status_json
+        .map(|json| {
+            serde_json::from_str::<String>(&json)
+                .ok()
+                .and_then(|status| workflow_status(&status))
+                .ok_or_else(|| corrupt("Page membership has no valid workflow Status"))
+        })
+        .transpose()?;
     Ok(Some(MembershipCoordinates {
         membership_id,
         database_id,
@@ -3462,6 +3477,8 @@ mod tests {
                  CREATE TABLE database_views( \
                    id TEXT NOT NULL, database_block_id TEXT NOT NULL, data_source_id TEXT NOT NULL, \
                    lifecycle TEXT NOT NULL, layout TEXT NOT NULL, config_json TEXT NOT NULL); \
+                 CREATE TABLE data_source_properties(data_source_id TEXT, id TEXT, lifecycle TEXT); \
+                 INSERT INTO data_source_properties VALUES ('source-1', 'status', 'active'); \
                  INSERT INTO data_sources VALUES \
                    ('source-1', 'library-1', 'active', 'database-1'); \
                  INSERT INTO database_containers VALUES \
@@ -3541,7 +3558,7 @@ mod tests {
 
         let values = validate_create_values(
             &properties,
-            LibraryPageWorkflowStatus::Doing,
+            Some(LibraryPageWorkflowStatus::Doing),
             Some("p1-high"),
             Some("m"),
             Some("2026-08-04"),

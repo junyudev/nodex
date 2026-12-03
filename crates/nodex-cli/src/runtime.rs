@@ -504,6 +504,13 @@ pub(crate) fn execute_with_presentation(
             arguments.command,
             presentation.json_result,
         ),
+        Command::Import(arguments) => crate::import::execute(
+            &client,
+            cli.project.as_deref(),
+            &cwd,
+            arguments.command,
+            presentation.json_result,
+        ),
         Command::File(arguments) => crate::files::execute(
             &client,
             cli.project.as_deref(),
@@ -1321,7 +1328,7 @@ enum PageSelectorLookup {
 const PAGE_SELECTOR_LOOKUP_ORDER: [PageSelectorLookup; 2] =
     [PageSelectorLookup::PageKey, PageSelectorLookup::TitlePath];
 
-fn canonical_page_selector(selector: &str) -> Result<Option<&str>, CliError> {
+pub(crate) fn canonical_page_selector(selector: &str) -> Result<Option<&str>, CliError> {
     if let Some(page_id) = selector.strip_prefix('@') {
         if !page_id.is_empty() && page_id.len() <= 512 && page_id.trim() == page_id {
             return Ok(Some(page_id));

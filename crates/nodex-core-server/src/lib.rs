@@ -251,6 +251,7 @@ struct ServerState {
     metrics: ServerMetrics,
     request_executor: RequestExecutor,
     order_maintenance_wake: ViewOrderMaintenanceWake,
+    import_wake: tokio::sync::Notify,
     logging: logging::LoggingHandle,
 }
 
@@ -1529,6 +1530,11 @@ async fn library_apply(
     Json(LibraryApplyRequest(request)): Json<LibraryApplyRequest>,
 ) -> Result<Json<LibraryApplyResponse>, AdmissionRefusal> {
     record_operation("library", &request.operation_id);
+    let wakes_import = matches!(
+        request.intent,
+        nodex_core_contracts::library::LibraryIntent::StartImport { .. }
+            | nodex_core_contracts::library::LibraryIntent::RetryImport { .. }
+    );
     let operation_id = request.operation_id.clone();
     let context = match module_context(&state, &headers, &bound) {
         Ok(context) => context,
@@ -1559,6 +1565,9 @@ async fn library_apply(
         .await?;
     if let Err(error) = &response {
         wake_view_order_maintenance(&state, error);
+    }
+    if wakes_import && response.is_ok() {
+        state.import_wake.notify_one();
     }
     Ok(Json(LibraryApplyResponse(response_envelope(response))))
 }
@@ -4902,6 +4911,7 @@ pub async fn run_with_options(
         metrics: ServerMetrics::default(),
         request_executor: RequestExecutor::new(),
         order_maintenance_wake: ViewOrderMaintenanceWake::default(),
+        import_wake: tokio::sync::Notify::new(),
         logging: logging_handle,
     });
     if let Some(request) = listen_request {
@@ -4993,6 +5003,49 @@ pub async fn run_with_options(
                 .await;
         }
     });
+    let import_state = Arc::clone(&state);
+    let import_maintenance = tokio::spawn(async move {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            request_execution::REQUEST_ID_HEADER,
+            "library-import".parse().expect("static request identity"),
+        );
+        loop {
+            let state = Arc::clone(&import_state);
+            let result = import_state
+                .request_executor
+                .execute(
+                    "library-import-maintenance",
+                    &headers,
+                    RequestClass::Maintenance,
+                    "library.maintain_imports",
+                    move || {
+                        state
+                            .library
+                            .maintain_imports()
+                            .map_err(apply_response_store_error)
+                    },
+                )
+                .await;
+            match completed_maintenance_slice(
+                result,
+                "library_import",
+                "Notes import work will retry",
+            ) {
+                Some(true) => tokio::task::yield_now().await,
+                // Idle Core stays asleep until a start or retry; the first pass above resumes
+                // imports an earlier run left unfinished.
+                Some(false) => import_state.import_wake.notified().await,
+                // A refused or failed slice tries again shortly, or sooner when woken.
+                None => {
+                    tokio::select! {
+                        () = import_state.import_wake.notified() => {}
+                        () = tokio::time::sleep(Duration::from_secs(5)) => {}
+                    }
+                }
+            }
+        }
+    });
     let search_state = Arc::clone(&state);
     let search_maintenance = tokio::spawn(async move {
         let mut headers = axum::http::HeaderMap::new();
@@ -5058,6 +5111,11 @@ pub async fn run_with_options(
     state
         .request_executor
         .cancel("page-search-maintenance", "page-search-build");
+    state
+        .request_executor
+        .cancel("library-import-maintenance", "library-import");
+    import_maintenance.abort();
+    let _ = import_maintenance.await;
     search_maintenance.abort();
     let _ = search_maintenance.await;
     match &result {
@@ -5150,6 +5208,10 @@ fn server_is_idle(state: &ServerState) -> bool {
         .automation
         .has_due_background_work(now_ms)
         .is_ok_and(|due| !due)
+        && state
+            .library
+            .has_active_imports()
+            .is_ok_and(|active| !active)
 }
 
 async fn shutdown_signal(lifecycle: LifecycleCoordinator) {

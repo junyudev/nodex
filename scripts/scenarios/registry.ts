@@ -26,6 +26,7 @@ import { sidebarPaginationScenario } from "./scenarios/sidebar-pagination";
 import { sidebarSettledHistoryScenario } from "./scenarios/sidebar-settled-history";
 import { sidebarLinkedPageStatusScenario } from "./scenarios/sidebar-linked-page-status";
 import { libraryFilesScenario } from "./scenarios/library-files";
+import { libraryImportScenario } from "./scenarios/library-import";
 import { libraryLocationsScenario } from "./scenarios/library-locations";
 import { pageFileProvenanceScenario } from "./scenarios/page-file-provenance";
 import { inboxTriageScenario } from "./scenarios/inbox-triage";
@@ -63,6 +64,7 @@ const scenarios = new Map<string, ScenarioDomainRecipe>([
   [sidebarSettledHistoryScenario.id, sidebarSettledHistoryScenario],
   [sidebarLinkedPageStatusScenario.id, sidebarLinkedPageStatusScenario],
   [libraryFilesScenario.id, libraryFilesScenario],
+  [libraryImportScenario.id, libraryImportScenario],
   [libraryLocationsScenario.id, libraryLocationsScenario],
   [pageFileProvenanceScenario.id, pageFileProvenanceScenario],
   [inboxTriageScenario.id, inboxTriageScenario],

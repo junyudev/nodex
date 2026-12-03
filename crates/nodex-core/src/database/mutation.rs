@@ -503,8 +503,10 @@ pub(crate) fn follow_workflow_status(
              JOIN database_containers container ON container.block_id=source.home_database_block_id AND container.lifecycle='active' \
              JOIN data_source_page_memberships membership ON membership.data_source_id=page.parent_id \
                AND membership.page_block_id=page.block_id AND membership.removed_at IS NULL \
+             JOIN data_source_properties property ON property.data_source_id=page.parent_id \
+               AND property.id=?2 AND property.lifecycle='active' AND property.value_type='select' \
              LEFT JOIN data_source_property_values value ON value.data_source_id=page.parent_id \
-               AND value.membership_id=membership.id AND value.property_id=?2 \
+               AND value.membership_id=membership.id AND value.property_id=property.id \
              WHERE page.block_id=?1 AND page.parent_kind='data_source'",
             params![step.page_id,status_property],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?))
         ).optional()? else { continue; };
@@ -1538,6 +1540,10 @@ fn put_property(
             "Data Source Property collection",
         )?;
     }
+    let activates_status = property_id == super::property_semantics::STATUS_PROPERTY_ID
+        && existing
+            .as_ref()
+            .is_none_or(|property| property.lifecycle != "active");
     let config = property_config_for_put(property_id, schema, existing.as_ref())?;
     let preserve_rank = existing
         .as_ref()
@@ -1651,6 +1657,9 @@ fn put_property(
         "UPDATE data_sources SET schema_revision = ?1, updated_at = ?2 WHERE id = ?3",
         params![source_revision, now, data_source_id],
     )?;
+    if activates_status {
+        refresh_source_workflow(connection, data_source_id, true, now, effects)?;
+    }
     touch_source(effects, &source);
     effects
         .revisions
@@ -2062,6 +2071,9 @@ fn permanently_delete_property(
             false,
         ));
     }
+    if property_id == super::property_semantics::STATUS_PROPERTY_ID {
+        return Err(invalid("Status can be restored from Deleted properties"));
+    }
     let source = require_source(connection, library_id, data_source_id)?;
 
     require_revision(
@@ -2170,7 +2182,10 @@ fn delete_property(
         property.revision,
         "Property revision changed",
     )?;
-    if active_view_references_property(connection, data_source_id, property_id)? {
+    let is_status = property_id == super::property_semantics::STATUS_PROPERTY_ID;
+    if is_status {
+        remove_status_from_views(connection, &source, now, effects)?;
+    } else if active_view_references_property(connection, data_source_id, property_id)? {
         return Err(StoreError::new(
             StoreErrorCode::Conflict,
             "Property is referenced by an active Database View",
@@ -2183,6 +2198,9 @@ fn delete_property(
          WHERE data_source_id = ?2 AND id = ?3",
         params![now, data_source_id, property_id],
     )?;
+    if is_status {
+        refresh_source_workflow(connection, data_source_id, false, now, effects)?;
+    }
     if matches!(property_id, "scheduled_start" | "scheduled_end") {
         let page_ids = connection
             .prepare(
@@ -2206,6 +2224,159 @@ fn delete_property(
         format!("property:{data_source_id}:{property_id}"),
         property.revision + 1,
     );
+    Ok(())
+}
+
+/// Keep the normal soft-delete history but fence work attempts across a schema change.
+fn refresh_source_workflow(
+    connection: &Connection,
+    data_source_id: &str,
+    active: bool,
+    now: &str,
+    effects: &mut MutationEffects,
+) -> Result<(), StoreError> {
+    let status_id = super::property_semantics::STATUS_PROPERTY_ID;
+    let property = active
+        .then(|| active_property(connection, data_source_id, status_id))
+        .transpose()?;
+    let memberships = connection
+        .prepare(
+            "SELECT membership.id, membership.page_block_id, value.value_json, value.revision
+             FROM data_source_page_memberships membership
+             LEFT JOIN data_source_property_values value ON value.data_source_id = membership.data_source_id
+               AND value.membership_id = membership.id AND value.property_id = ?2
+             WHERE membership.data_source_id = ?1 AND membership.removed_at IS NULL",
+        )?
+        .query_map(params![data_source_id, status_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?, row.get::<_, Option<i64>>(3)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if !active {
+        connection.execute(
+            "UPDATE data_source_page_memberships SET completed_at = NULL WHERE data_source_id = ?1",
+            [data_source_id],
+        )?;
+    }
+    for (membership_id, page_id, stored, revision) in memberships {
+        record_person_status_edit(connection, &page_id)?;
+        let previous = stored
+            .as_deref()
+            .map(|value| parse_json(value, "Workflow Status"))
+            .transpose()?;
+        if let Some(property) = &property {
+            let value = previous.unwrap_or(default_built_in_value(property)?);
+            let value = normalize_value(property, &value)?;
+            let revision = revision.unwrap_or(0) + 1;
+            write_scalar_value(
+                connection,
+                data_source_id,
+                &membership_id,
+                property,
+                &value,
+                revision,
+                now,
+            )?;
+            update_membership_completion_timestamp(
+                connection,
+                &membership_id,
+                status_id,
+                &value,
+                now,
+            )?;
+            let metadata_revision = bump_page_metadata_revision(connection, &page_id, now)?;
+            refresh_value_projection(
+                connection,
+                &page_id,
+                status_id,
+                &value,
+                revision,
+                metadata_revision,
+                property,
+                now,
+            )?;
+            crate::workspace::inbox::status_changed(
+                connection,
+                &page_id,
+                None,
+                value.as_str(),
+                now,
+            )?;
+        } else {
+            connection.execute(
+                "UPDATE page_read_model SET database_values_json = json_remove(database_values_json, '$.status'),
+                   property_revisions_json = json_remove(property_revisions_json, '$.database.status'),
+                   projection_version = projection_version + 1
+                 WHERE page_block_id = ?1",
+                [&page_id],
+            )?;
+            crate::workspace::inbox::status_changed(
+                connection,
+                &page_id,
+                previous.as_ref().and_then(Value::as_str),
+                None,
+                now,
+            )?;
+        }
+        effects.page_ids.insert(page_id);
+    }
+    Ok(())
+}
+
+fn remove_status_from_views(
+    connection: &Connection,
+    source: &SourceRow,
+    now: &str,
+    effects: &mut MutationEffects,
+) -> Result<(), StoreError> {
+    let views = connection
+        .prepare(
+            "SELECT id, layout, config_json, revision FROM database_views
+         WHERE data_source_id = ?1 AND lifecycle = 'active' ORDER BY id",
+        )?
+        .query_map([&source.id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut changed = false;
+    for (id, layout, config, revision) in views {
+        let original = super::view_contract::decode_definition_json(&config).map_err(corrupt)?;
+        let mut definition = original.clone();
+        super::view_contract::remove_workflow_status(&mut definition);
+        let valid_board_group =
+            collection_board_group(connection, &source.id, view_group_property(&definition))?;
+        if view_group_property(&original) == Some(super::property_semantics::STATUS_PROPERTY_ID)
+            && !valid_board_group
+        {
+            definition.presentation.group = None;
+        }
+        let collection_layout = if layout == "board" && !valid_board_group {
+            "list"
+        } else {
+            &layout
+        };
+        if definition == original && layout == collection_layout {
+            continue;
+        }
+        let encoded =
+            super::view_contract::encode_definition_json(&definition).map_err(internal)?;
+        connection.execute(
+            "UPDATE database_views SET config_json = ?1, layout = ?2, revision = revision + 1,
+               updated_at = ?3 WHERE id = ?4",
+            params![encoded, collection_layout, now, id],
+        )?;
+        effects.view_ids.insert(id.clone());
+        effects.revisions.insert(format!("view:{id}"), revision + 1);
+        changed = true;
+    }
+    if changed {
+        refresh_default_view_projection(connection, &source.database_id, now)?;
+    }
     Ok(())
 }
 
@@ -3028,18 +3199,23 @@ pub(crate) fn synchronize_membership_completion_timestamp(
 ) -> Result<(), StoreError> {
     let status = connection
         .query_row(
-            "SELECT value_json FROM data_source_property_values \
-             WHERE data_source_id = ?1 AND membership_id = ?2 AND property_id = ?3",
+            "SELECT value.value_json FROM data_source_properties property
+             LEFT JOIN data_source_property_values value ON value.data_source_id = property.data_source_id
+               AND value.membership_id = ?2 AND value.property_id = property.id
+             WHERE property.data_source_id = ?1 AND property.id = ?3 AND property.lifecycle = 'active'",
             params![
                 data_source_id,
                 membership_id,
                 super::property_semantics::STATUS_PROPERTY_ID
             ],
-            |row| row.get::<_, String>(0),
+            |row| row.get::<_, Option<String>>(0),
         )
-        .optional()?
-        .ok_or_else(|| corrupt("Membership is missing its workflow Status"))?;
-    let status = parse_json(&status, "Workflow status value")?;
+        .optional()?;
+    let status = match status {
+        Some(Some(status)) => parse_json(&status, "Workflow status value")?,
+        Some(None) => return Err(corrupt("Membership is missing its workflow Status")),
+        None => Value::Null,
+    };
     update_membership_completion_timestamp(
         connection,
         membership_id,
@@ -4900,6 +5076,14 @@ fn transfer_page(
         return Err(corrupt("Transferred Page lost its typed parent authority"));
     }
 
+    if let (Some(previous), DatabaseTransferTarget::DataSource { data_source_id }) =
+        (&active_membership, target)
+        && super::property_semantics::source_tracks_work(connection, &previous.data_source_id)?
+            != super::property_semantics::source_tracks_work(connection, data_source_id)?
+    {
+        record_person_status_edit(connection, page_id)?;
+    }
+
     let (target_membership_id, target_data_source_id) = match target {
         DatabaseTransferTarget::Library {
             library_id: target_library_id,
@@ -5191,6 +5375,8 @@ pub(crate) fn repair_required_workflow_statuses(
              LEFT JOIN data_source_property_values value
                ON value.data_source_id = membership.data_source_id
                AND value.membership_id = membership.id AND value.property_id = ?1
+             JOIN data_source_properties property ON property.data_source_id = membership.data_source_id
+               AND property.id = ?1 AND property.lifecycle = 'active'
              WHERE value.value_type IS NOT 'select'
                 OR json_type(value.value_json) IS NOT 'text'
                 OR json_extract(value.value_json, '$') NOT IN (SELECT value FROM json_each(?2))",
@@ -5617,6 +5803,17 @@ fn preferred_view_placement(
     })
 }
 
+pub(crate) fn view_page_group_key(
+    connection: &Connection,
+    view_id: &str,
+    page_id: &str,
+) -> Result<Option<String>, StoreError> {
+    let view = view_row(connection, view_id)?.ok_or_else(|| not_found("View is unavailable"))?;
+    let definition =
+        super::view_contract::decode_definition_json(&view.config_json).map_err(corrupt)?;
+    derived_view_group_key(connection, &view.data_source_id, page_id, &definition)
+}
+
 fn derived_view_group_key(
     connection: &Connection,
     data_source_id: &str,
@@ -5651,6 +5848,25 @@ fn deterministic_membership_id(data_source_id: &str, page_id: &str) -> String {
 
 fn is_built_in_property(property_id: &str) -> bool {
     super::property_semantics::is_built_in_property_id(property_id)
+}
+
+fn collection_board_group(
+    connection: &Connection,
+    data_source_id: &str,
+    property_id: Option<&str>,
+) -> Result<bool, StoreError> {
+    let Some(property_id) = property_id else {
+        return Ok(false);
+    };
+    connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM data_source_properties WHERE data_source_id = ?1
+            AND id = ?2 AND lifecycle = 'active' AND id <> 'status'
+            AND value_type IN ('select', 'multi_select'))",
+            params![data_source_id, property_id],
+            |row| row.get(0),
+        )
+        .map_err(StoreError::from)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -5723,6 +5939,32 @@ fn put_view(
         data_source_id,
         definition,
     )?;
+    let mut collection_definition = None;
+    let mut layout = layout;
+    if layout == DatabaseViewLayout::Board
+        && !super::property_semantics::source_tracks_work(connection, data_source_id)?
+        && !collection_board_group(connection, data_source_id, view_group_property(definition))?
+    {
+        let mut config = definition.clone();
+        if config.presentation.group.is_none()
+            && existing.as_ref().is_none_or(|view| view.layout != "board")
+        {
+            config.presentation.group = connection.query_row(
+                "SELECT id FROM data_source_properties WHERE data_source_id = ?1 AND lifecycle = 'active'
+                   AND value_type IN ('select', 'multi_select')
+                 ORDER BY (id = 'tags') DESC, rank_key, id LIMIT 1",
+                [data_source_id], |row| Ok(nodex_core_contracts::database::DatabaseViewGroup { property_id: row.get(0)? }),
+            ).optional()?;
+            if config.presentation.group == config.presentation.subgroup {
+                config.presentation.subgroup = None;
+            }
+        }
+        if !collection_board_group(connection, data_source_id, view_group_property(&config))? {
+            layout = DatabaseViewLayout::List;
+        }
+        collection_definition = Some(config);
+    }
+    let definition = collection_definition.as_ref().unwrap_or(definition);
     let encoded_config =
         super::view_contract::encode_definition_json(definition).map_err(invalid)?;
     if encoded_config.len() > 262_144 {
@@ -7449,6 +7691,9 @@ fn property_config_for_put(
         }
         return Ok(config);
     }
+    if property_id == super::property_semantics::STATUS_PROPERTY_ID {
+        return Ok(super::genesis::initial_status_option_config());
+    }
     if matches!(value_type, "select" | "multi_select") {
         return Ok(json!({ "options": [] }));
     }
@@ -8242,12 +8487,14 @@ pub(crate) fn active_property(
     data_source_id: &str,
     property_id: &str,
 ) -> Result<PropertyRow, StoreError> {
-    let property = property_row(connection, data_source_id, property_id)?
-        .ok_or_else(|| not_found("Property is unavailable"))?;
-    if property.lifecycle != "active" {
-        return Err(not_found("Property is not active"));
+    match property_row(connection, data_source_id, property_id)? {
+        Some(property) if property.lifecycle == "active" => Ok(property),
+        _ if property_id == super::property_semantics::STATUS_PROPERTY_ID => Err(invalid(
+            "This Data Source does not track work because it has no Status Property",
+        )),
+        Some(_) => Err(not_found("Property is not active")),
+        None => Err(not_found("Property is unavailable")),
     }
-    Ok(property)
 }
 
 fn mutation_route(context: &BoundModuleContext) -> DatabaseMutationRoute {

@@ -1,0 +1,190 @@
+{
+  "kind": "notion",
+  "name": "Home",
+  "root": {
+    "key": "Home 11111111111111111111111111111111",
+    "title": "Home",
+    "kind": "root",
+    "pages": 1,
+    "files": 1,
+    "mode": "pages",
+    "skipped_by_default": false,
+    "children": [
+      {
+        "key": "Home 11111111111111111111111111111111/Projects 22222222222222222222222222222222",
+        "title": "Projects",
+        "kind": "database",
+        "pages": 2,
+        "files": 1,
+        "mode": "database",
+        "database": {
+          "keeps_folder_page": false,
+          "tracks_work": true,
+          "properties": [
+            {
+              "name": "Status",
+              "kind": "status"
+            },
+            {
+              "name": "Effort",
+              "kind": "select"
+            },
+            {
+              "name": "Topics",
+              "kind": "multi_select"
+            },
+            {
+              "name": "Due",
+              "kind": "date"
+            },
+            {
+              "name": "Ready",
+              "kind": "checkbox"
+            },
+            {
+              "name": "Estimate",
+              "kind": "number"
+            },
+            {
+              "name": "Related",
+              "kind": "relation"
+            },
+            {
+              "name": "Site",
+              "kind": "text"
+            },
+            {
+              "name": "Contact",
+              "kind": "text"
+            },
+            {
+              "name": "People",
+              "kind": "text"
+            },
+            {
+              "name": "Formula",
+              "kind": "number"
+            },
+            {
+              "name": "Rollup",
+              "kind": "text"
+            },
+            {
+              "name": "Created",
+              "kind": "datetime"
+            },
+            {
+              "name": "Last edited",
+              "kind": "datetime"
+            }
+          ]
+        },
+        "skipped_by_default": false,
+        "children": []
+      }
+    ]
+  },
+  "totals": {
+    "pages": 4,
+    "databases": 1,
+    "files": 2,
+    "file_bytes": 93,
+    "canvases": 0,
+    "links": 3,
+    "unresolved_links": 1
+  },
+  "notices": [
+    {
+      "code": "unresolved_link",
+      "count": 1,
+      "samples": [
+        {
+          "path": "Home 11111111111111111111111111111111.html",
+          "detail": "missing.html"
+        }
+      ]
+    },
+    {
+      "code": "unsupported_embed",
+      "count": 1,
+      "samples": [
+        {
+          "path": "Home 11111111111111111111111111111111.html"
+        }
+      ]
+    },
+    {
+      "code": "columns_flattened",
+      "count": 1,
+      "samples": [
+        {
+          "path": "Home 11111111111111111111111111111111.html"
+        }
+      ]
+    },
+    {
+      "code": "computed_value_copied",
+      "count": 2,
+      "samples": [
+        {
+          "path": "Home 11111111111111111111111111111111/Projects 22222222222222222222222222222222/Project A 33333333333333333333333333333333.html",
+          "detail": "Formula"
+        },
+        {
+          "path": "Home 11111111111111111111111111111111/Projects 22222222222222222222222222222222/Project A 33333333333333333333333333333333.html",
+          "detail": "Rollup"
+        }
+      ]
+    },
+    {
+      "code": "property_became_text",
+      "count": 3,
+      "samples": [
+        {
+          "path": "Home 11111111111111111111111111111111/Projects 22222222222222222222222222222222/Project A 33333333333333333333333333333333.html",
+          "detail": "Site"
+        },
+        {
+          "path": "Home 11111111111111111111111111111111/Projects 22222222222222222222222222222222/Project A 33333333333333333333333333333333.html",
+          "detail": "Contact"
+        },
+        {
+          "path": "Home 11111111111111111111111111111111/Projects 22222222222222222222222222222222/Project A 33333333333333333333333333333333.html",
+          "detail": "People"
+        }
+      ]
+    },
+    {
+      "code": "relation_outside_import",
+      "count": 1,
+      "samples": [
+        {
+          "path": "Home 11111111111111111111111111111111/Projects 22222222222222222222222222222222/Project A 33333333333333333333333333333333.html",
+          "detail": "Related"
+        }
+      ]
+    },
+    {
+      "code": "unsupported_block",
+      "count": 1,
+      "samples": [
+        {
+          "path": "Home 11111111111111111111111111111111.html",
+          "detail": "Table of contents"
+        }
+      ]
+    },
+    {
+      "code": "page_decoration_dropped",
+      "count": 2,
+      "samples": [
+        {
+          "path": "Home 11111111111111111111111111111111.html"
+        },
+        {
+          "path": "Home 11111111111111111111111111111111.html"
+        }
+      ]
+    }
+  ]
+}

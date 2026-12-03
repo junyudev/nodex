@@ -25,19 +25,29 @@ const editorState = vi.hoisted(() => ({
 }));
 const optionRuntime = vi.hoisted(() => ({ readWindow: vi.fn() }));
 
-const property = (propertyId: "priority" | "estimate"): DataSourcePropertyRecordV2 => {
+const workflowOptions = [
+  { id: "triage", name: "Triage" },
+  { id: "plan", name: "Plan" },
+  { id: "doing", name: "Doing" },
+  { id: "done", name: "Done" },
+] as const;
+
+const property = (propertyId: "priority" | "estimate" | "status"): DataSourcePropertyRecordV2 => {
   const options =
     propertyId === "priority"
       ? BOARD_PRIORITY_OPTIONS.map(({ label, value }) => ({ id: value, name: label }))
-      : (["xs", "s", "m", "l", "xl"] as const).map((id) => ({
-          id,
-          name: estimateStyles[id].label,
-        }));
+      : propertyId === "status"
+        ? workflowOptions
+        : (["xs", "s", "m", "l", "xl"] as const).map((id) => ({
+            id,
+            name: estimateStyles[id].label,
+          }));
   return {
     propertyId: parseDataSourcePropertyId(propertyId),
     dataSourceId: parseDataSourceId("source-test"),
     name: propertyId,
     ...testPropertySemantics("select", options.length),
+    systemRole: propertyId === "status" ? "status" : null,
     valueType: "select",
     config: { options },
     rankKey: propertyId,
@@ -132,13 +142,7 @@ const target: PageCreateTarget = {
   databaseViewId: "view-test",
   clientSessionId: "session-test",
   routingContext: { kind: "project", projectId: "project-test" },
-  properties: [property("priority"), property("estimate")],
-  columns: [
-    { id: "triage", name: "Triage" },
-    { id: "plan", name: "Plan" },
-    { id: "doing", name: "Doing" },
-    { id: "done", name: "Done" },
-  ],
+  properties: [property("status"), property("priority"), property("estimate")],
 };
 
 const origin = {

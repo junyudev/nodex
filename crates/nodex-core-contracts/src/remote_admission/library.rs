@@ -38,7 +38,10 @@ impl RemoteAdmission for LibraryRead {
             | Self::PageHistory { .. }
             | Self::StructuralHistoryStates { .. }
             | Self::BlockTransferPresentationPlan { .. } => true,
-            Self::PreparePageOperation { .. }
+            Self::ImportPreview { .. }
+            | Self::Imports { .. }
+            | Self::Import { .. }
+            | Self::PreparePageOperation { .. }
             | Self::PageProjectionFile { .. }
             | Self::PageDraftProjection { .. }
             | Self::AcquireSearchSnapshot { .. }
@@ -86,7 +89,10 @@ impl RemoteAdmission for LibraryIntent {
             | Self::TransferBlocks { .. }
             | Self::UndoBlockTransfer { .. }
             | Self::UndoPageRelocation { .. } => true,
-            Self::CloseEditorHistoryOwner { .. }
+            Self::StartImport { .. }
+            | Self::CancelImport { .. }
+            | Self::RetryImport { .. }
+            | Self::CloseEditorHistoryOwner { .. }
             | Self::MovePages { .. }
             | Self::ExecutePreparedAgentPageCopy { .. }
             | Self::ExecutePreparedAgentCreatePages { .. }
