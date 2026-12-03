@@ -112,6 +112,7 @@ export function parseBrowserWebviewInstanceId(value: unknown): number | null {
 }
 
 interface BrowserPageGuestParams {
+  src?: string;
   partition?: string;
   allowpopups?: string;
   disablewebsecurity?: string;
@@ -152,6 +153,9 @@ export function forceBrowserPageGuestPreferences(
     webSecurity: true,
     webviewTag: false,
   });
+  // A nonempty DOM src creates the guest. Suppress Electron’s automatic navigation
+  // so Main can choose history or a URL once the authorized host attaches.
+  params.src = "";
   params.partition = options.partition;
   delete params.allowpopups;
   delete params.disablewebsecurity;

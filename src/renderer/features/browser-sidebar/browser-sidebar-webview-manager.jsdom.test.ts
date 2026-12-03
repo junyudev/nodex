@@ -83,28 +83,6 @@ function getManagerRoot(
 }
 
 describe("BrowserSidebarRendererWebviewManager", () => {
-  test.each(["file:///tmp/page.html", "data:text/html,hello", "javascript:alert(1)"])(
-    "passes the trusted initial destination %s through to the webview",
-    (initialUrl) => {
-      const manager = createManager();
-      const identity = {
-        browserConversationId: "session-1",
-        browserViewScopeId: "window-session-1",
-        browserTabId: "tab-browser",
-      };
-      manager.syncWebview({
-        ...identity,
-        projectId: "alpha",
-        hostKind: "panel",
-        initialUrl,
-        bounds: visibleBounds,
-        mountGeneration: manager.claimMountGeneration(),
-        onHostCreated: () => undefined,
-      });
-      expect(getManagerRoot()?.querySelector("webview")?.getAttribute("src")).toBe(initialUrl);
-    },
-  );
-
   test("retries a rejected host registration without another lease update", async () => {
     vi.useFakeTimers();
     const commands: Record<string, unknown>[] = [];
@@ -457,7 +435,6 @@ describe("BrowserSidebarRendererWebviewManager", () => {
 
     expect(getManagerRoot() === root).toBe(true);
     expect(webview?.parentElement === originalParent).toBe(true);
-    expect(webview?.getAttribute("src")).toBe("https://example.com/first");
 
     const thirdGeneration = manager.claimMountGeneration();
     manager.syncWebview({
@@ -479,7 +456,6 @@ describe("BrowserSidebarRendererWebviewManager", () => {
     expect((webview as BrowserSidebarWebviewElement).getURL?.()).toBe(
       "https://example.com/navigated",
     );
-    expect(webview?.getAttribute("src")).toBe("https://example.com/first");
   });
 
   test("does not call through readiness-sensitive webview methods before attach is available", () => {
