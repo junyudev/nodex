@@ -177,8 +177,8 @@ must not require rewriting the historical contract.
 ## Paid provider canaries
 
 The explicit commands in [Paid Agent smoke tests](./paid-agent-smoke.md) add the
-one boundary deterministic tests cannot provide: a signed-in subscription
-account talking to the real provider. They verify provider availability,
+one boundary deterministic tests cannot provide: a live provider using a
+subscription account or a dedicated API key. They verify provider availability,
 catalog/profile negotiation, production network transport, and whether a live
 model can complete the same owned workflows.
 

@@ -36,13 +36,16 @@ export const refreshComposerModels = async (page: Page): Promise<void> => {
 export const chooseComposerModel = async (
   page: Page,
   query: string,
-  optionName?: string,
+  optionName?: string | RegExp,
 ): Promise<void> => {
   const search = await openComposerModelPicker(page);
   await search.fill(query);
   const options = page
     .getByRole("listbox")
-    .getByRole("option", optionName === undefined ? {} : { name: optionName, exact: true });
+    .getByRole(
+      "option",
+      optionName === undefined ? {} : { name: optionName, exact: typeof optionName === "string" },
+    );
   await expect(options).toHaveCount(1);
   if (optionName === undefined) await search.press("Enter");
   else await options.click();
@@ -56,6 +59,14 @@ export const chooseComposerModel = async (
 export const chooseComposerEffort = async (page: Page, label: string): Promise<void> => {
   await openComposerModelPicker(page);
   const effort = page.getByRole("slider", { name: "Effort", exact: true });
+  // Levels discovered from a gateway, rather than advertised in order, appear as a list.
+  const list = page.getByRole("button", { name: /^Effort /u });
+  await expect(effort.or(list).first()).toBeVisible();
+  if ((await effort.count()) === 0) {
+    await list.click();
+    await page.getByRole("menuitem", { name: new RegExp(`^${label}\\b`, "iu") }).click();
+    return;
+  }
   await expect(effort).toBeEnabled();
   const last = Number(await effort.getAttribute("max"));
   const track = page.locator('[data-slot="slider-track"]').filter({ has: effort });

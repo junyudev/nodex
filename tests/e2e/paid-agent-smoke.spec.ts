@@ -12,10 +12,23 @@ import {
   isPaidChatGptPlan,
   PAID_AGENT_SMOKE_DISABLED_SKILL_NAMES,
   PAID_AGENT_SMOKE_DEFINITIONS,
+  paidAgentSmokeProfile,
+  requirePaidAgentSmokeProvider,
   type PaidAgentSmokeCase,
+  type PaidAgentSmokeCaseDefinition,
+  type PaidAgentSmokeProvider,
 } from "../../scripts/paid-agent-smoke-contract";
-import { readPaidAgentRolloutEvidence } from "../../scripts/paid-agent-rollout-evidence";
+import {
+  MAX_BROWSER_DISCOVERY_TOOL_CALLS,
+  readPaidAgentRolloutEvidence,
+} from "../../scripts/paid-agent-rollout-evidence";
+import { providerKeyHome } from "../../src/main/agent-runtime/provider-key-providers";
+import type { AgentRuntimeConversation } from "../../src/shared/agent-runtime-api";
+import { formatCodexReasoningEffortLabel } from "../../src/renderer/lib/codex-thread-settings";
+import type { IpcApi } from "../../src/shared/ipc-api";
+import { providerKeyRuntimeInstanceId } from "../../src/shared/provider-keys";
 import type { CodexExecutionProfile } from "../../src/shared/codex-execution-profile";
+import { normalizeCodexServiceTier } from "../../src/shared/codex-service-tier";
 import type { CodexModelOption } from "../../src/shared/types";
 import { resolveInboxModel, type InboxItem } from "../../src/shared/inbox";
 import { RendererIpcSeedAdapter } from "../../scripts/scenarios/adapters/renderer-ipc-seed-adapter";
@@ -27,13 +40,20 @@ import {
   isRecord,
   readCodexModelCatalog,
   requireRecord,
+  readRuntimeConversation,
   selectCodexExecutionProfile,
   sendAgentPromptWithEvidence,
   type AgentFirstSubmissionEvidence,
   waitForCompletedAgentTurn,
+  waitForRuntimeCompletedAgentTurn,
   waitForFinalMarker as waitForAgentFinalMarker,
 } from "./support/agent-smoke-harness";
-import { startBrowserHttpFixture } from "./support/browser-http-fixture";
+import { startBrowserHttpFixture, type BrowserHttpFixture } from "./support/browser-http-fixture";
+import {
+  chooseComposerEffort,
+  chooseComposerModel,
+  refreshComposerModels,
+} from "./support/composer-model-picker";
 
 const repositoryRoot = process.cwd();
 const profileFor = (model: CodexModelOption, reasoningEffort: string): CodexExecutionProfile => ({
@@ -240,6 +260,7 @@ const digest = (contents: Buffer | string): string =>
 
 interface PaidCaseContext {
   readonly codexHome: string;
+  readonly nativeThreadId?: string;
   readonly page: Page;
   readonly profile: CodexExecutionProfile;
   readonly projectSessionId: string;
@@ -272,6 +293,146 @@ const preflightPaidAccount = async (page: Page): Promise<{ type: "chatgpt"; plan
   return { type: "chatgpt", planType: account.planType };
 };
 
+interface BrowserDiscoveryMarkers {
+  readonly pageToken: string;
+  readonly finalMarker: string;
+}
+
+type KeyedProviderTarget =
+  | { readonly preset: "deepseek"; readonly agent: "codex"; readonly endpoint: "international" }
+  | { readonly preset: "custom"; readonly agent: "codex"; readonly baseUrl: string };
+
+const connectKeyedProvider = async (
+  harness: ElectronScenarioHarness,
+  page: Page,
+  keyFile: string,
+  target: KeyedProviderTarget,
+): Promise<string> => {
+  const window = await harness.application.browserWindow(page);
+  // Playwright sees only the file path. The key is read in Electron and passed directly to
+  // the same trusted renderer IPC used by Model Settings.
+  const connection = await window.evaluate(
+    async (nativeWindow, { source, target }) => {
+      try {
+        const files = process.getBuiltinModule("node:fs");
+        const apiKey = files?.readFileSync(source, "utf8").trim();
+        if (!apiKey) return { ok: false as const, reason: "empty-file" };
+        const input = { target, displayName: "Browser Discovery", apiKey };
+        return (await nativeWindow.webContents.executeJavaScript(
+          `(async () => {
+          try {
+            const result = await window.api.invoke("provider-keys:connect", ${JSON.stringify(input)});
+            return result.ok
+              ? { ok: true, connectionId: result.connectionId }
+              : { ok: false, reason: result.reason };
+          } catch {
+            return { ok: false, reason: "connection-error" };
+          }
+        })()`,
+        )) as { ok: true; connectionId: string } | { ok: false; reason: string };
+      } catch {
+        return { ok: false as const, reason: "private-file-or-window-error" };
+      }
+    },
+    { source: keyFile, target },
+  );
+  if (!connection.ok) throw new Error(`API key connection failed: ${connection.reason}`);
+  return connection.connectionId;
+};
+
+const selectDiscoveryProfile = async (
+  page: Page,
+  instanceId: string,
+  definition: PaidAgentSmokeCaseDefinition,
+): Promise<CodexExecutionProfile> => {
+  const readInstance = async () => {
+    const providers = (await invokeIpc(
+      page,
+      "agent-runtime:providers:read",
+      {},
+    )) as IpcApi["agent-runtime:providers:read"]["result"];
+    const instance = providers.find((provider) => provider.instanceId === instanceId);
+    return instance?.driver === "codex" &&
+      instance.enabled &&
+      instance.installed &&
+      instance.status !== "error"
+      ? instance
+      : null;
+  };
+  const ready = async () => {
+    const instance = await readInstance();
+    const model = instance?.models.find(({ slug }) => slug === definition.modelId);
+    return (
+      model?.capabilities?.optionDescriptors?.some(
+        (option) =>
+          option.id === "reasoningEffort" &&
+          option.type === "select" &&
+          option.options.some(({ id }) => id === definition.reasoningEffort),
+      ) ?? false
+    );
+  };
+  await refreshComposerModels(page);
+  // oxlint-disable-next-line nodex/no-explicit-test-timeout -- A custom gateway discovers its effort levels with background requests after it connects.
+  await expect
+    .poll(ready, {
+      message: "Expected provider, model and effort in the Composer catalog",
+      timeout: 180_000,
+    })
+    .toBe(true);
+  // An endpoint can list a model whose name extends this one; pick this exact row.
+  const models = (await readInstance())?.models ?? [];
+  const names = models.map(({ name }) => name);
+  const label = models.find(({ slug }) => slug === definition.modelId)?.name ?? definition.modelId;
+  const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  const longer = names
+    .filter((name) => name !== label && name.startsWith(label))
+    .map((name) => escape(name.slice(label.length)));
+  await chooseComposerModel(
+    page,
+    definition.modelId,
+    longer.length > 0 ? new RegExp(`^${escape(label)}(?!${longer.join("|")})`, "u") : undefined,
+  );
+  await chooseComposerEffort(page, formatCodexReasoningEffortLabel(definition.reasoningEffort));
+  await page.keyboard.press("Escape");
+  expect(await ready()).toBe(true);
+  return {
+    modelId: definition.modelId,
+    reasoningEffort: definition.reasoningEffort,
+    serviceTier: null,
+  };
+};
+
+const readBrowserDiscoveryRollout = async (
+  conversation: AgentRuntimeConversation,
+  codexHome: string,
+  markers: BrowserDiscoveryMarkers,
+) => {
+  const { runs, providerThreads, providerTurns } = conversation.snapshot.projection;
+  const run = runs.at(-1);
+  const providerThread = providerThreads.find(({ id }) => id === run?.providerThreadId);
+  const providerTurn = providerTurns.findLast(
+    (turn) => turn.providerThreadId === providerThread?.id,
+  );
+  const nativeThreadId = providerThread?.nativeThreadRef?.nativeId;
+  const rollout = nativeThreadId
+    ? await readPaidAgentRolloutEvidence(codexHome, nativeThreadId, markers)
+    : null;
+  return { run, nativeThreadId, turnId: providerTurn?.nativeTurnRef?.nativeId, rollout };
+};
+
+const discoveryEvidence = (
+  provider: PaidAgentSmokeProvider,
+  model: string,
+  facts?: NonNullable<Awaited<ReturnType<typeof readPaidAgentRolloutEvidence>>>["discovery"],
+) => ({
+  provider,
+  model,
+  toolCallsBeforeFirstBrowserJs: facts?.toolCallsBeforeFirstBrowserJs ?? null,
+  stepsBeforeSetup: facts?.stepsBeforeSetup ?? [],
+  toolKinds: facts?.toolKinds ?? [],
+  browserSkillReadOrInvoked: facts?.browserSkillReadOrInvoked ?? false,
+});
+
 const runPaidCase = async (
   caseId: PaidAgentSmokeCase,
   prompt: string,
@@ -279,27 +440,38 @@ const runPaidCase = async (
   testInfo: TestInfo,
   verify: (context: PaidCaseContext & { snapshot: unknown }) => Promise<Record<string, unknown>>,
   beforeSend: (context: { readonly page: Page }) => Promise<void> = async () => undefined,
+  discoveryMarkers?: BrowserDiscoveryMarkers,
 ): Promise<void> => {
+  const provider = requirePaidAgentSmokeProvider(process.env.NODEX_PAID_AGENT_SMOKE_PROVIDER);
+  const customBaseUrl = process.env.NODEX_PAID_AGENT_SMOKE_BASE_URL || undefined;
+  const definition = paidAgentSmokeProfile(
+    caseId,
+    provider,
+    process.env.NODEX_PAID_AGENT_SMOKE_MODEL || undefined,
+  );
   const sourceCodexHome = process.env.NODEX_PAID_AGENT_SMOKE_SOURCE_CODEX_HOME;
-  if (!sourceCodexHome)
+  const keyFile = process.env.NODEX_PAID_AGENT_SMOKE_KEY_FILE;
+  if (provider === "codex" && !sourceCodexHome) {
     throw new Error("Use `vp run agent:smoke:paid --case ...` to run this test");
+  }
   const harness = await ElectronScenarioHarness.create({
     label: `paid-agent-${caseId}`,
-    codex: "copy-auth",
+    codex: provider === "codex" ? "copy-auth" : "empty",
     sourceCodexHome,
     cwd: repositoryRoot,
     prepareAgentRuntime: false,
-    environment: { NODEX_LOG_FILE: "1", NODEX_LOG_CONSOLE: "0" },
+    isolateHostDirectories: caseId === "browser-discovery",
+    environment: {
+      NODEX_LOG_FILE: "1",
+      NODEX_LOG_CONSOLE: "0",
+      NODEX_PAID_AGENT_SMOKE_KEY_FILE: undefined,
+      NODEX_PAID_AGENT_SMOKE_SOURCE_CODEX_HOME: undefined,
+      NODEX_PAID_AGENT_SMOKE_BASE_URL: undefined,
+      NODEX_PAID_AGENT_SMOKE_MODEL: undefined,
+    },
   });
   const copiedAuthPath = path.join(harness.profile.codexHome, "auth.json");
   const codexConfigPath = path.join(harness.profile.codexHome, "config.toml");
-  // These canaries validate one named tool boundary. The ambient QA skill can redirect the model
-  // to an unrelated CLI; all other bundled and DesktopToolRuntime plugin skills stay enabled.
-  fs.writeFileSync(codexConfigPath, buildPaidAgentSmokeCodexConfig(caseId), {
-    encoding: "utf8",
-    flag: "wx",
-    mode: 0o600,
-  });
   const diagnostics: string[] = [];
   const startedAt = Date.now();
   let page: Page | null = null;
@@ -308,17 +480,41 @@ const runPaidCase = async (
   let runtimePreflight: Record<string, unknown> | null = null;
   let firstSubmissionEvidence: AgentFirstSubmissionEvidence | null = null;
   let failure: unknown;
+  let discovery = discoveryMarkers ? discoveryEvidence(provider, definition.modelId) : undefined;
+  let discoveryHome = harness.profile.codexHome;
+  let discoveryTarget: { sessionId: string; threadId: string } | undefined;
+  let discoveryStage = "preflight";
   try {
+    // These canaries validate one named tool boundary. The ambient QA skill can redirect the model
+    // to an unrelated CLI; all other bundled and DesktopToolRuntime plugin skills stay enabled.
+    fs.writeFileSync(codexConfigPath, buildPaidAgentSmokeCodexConfig(caseId), {
+      encoding: "utf8",
+      flag: "wx",
+      mode: 0o600,
+    });
     page = await harness.launch();
     page.on("pageerror", (error) => diagnostics.push(`pageerror: ${error.message}`));
     page.on("console", (message) => {
       if (message.type() === "error") diagnostics.push(`console: ${message.text()}`);
     });
-    const account = await preflightPaidAccount(page);
+    const account = provider === "codex" ? await preflightPaidAccount(page) : { type: "apiKey" };
+    let instanceId = "codex";
+    if (provider !== "codex") {
+      if (!keyFile) throw new Error("Run an API-key provider with --api-key-file.");
+      const target: KeyedProviderTarget =
+        provider === "custom"
+          ? { preset: "custom", agent: "codex", baseUrl: customBaseUrl ?? "" }
+          : { preset: "deepseek", agent: "codex", endpoint: "international" };
+      const id = await connectKeyedProvider(harness, page, keyFile, target);
+      instanceId = providerKeyRuntimeInstanceId({ id, preset: target.preset });
+      discoveryHome = providerKeyHome(harness.profile.nodexHome, { id, agent: "codex" });
+    }
     const draft = await createPaidSmokeDraft(page, harness.profile.projectsDirectory, caseId);
-    const preflight = await preflightExecutionProfile(page, caseId);
-    const selectedProfile = await selectExecutionProfile(page, preflight);
+    const selectedProfile = discoveryMarkers
+      ? await selectDiscoveryProfile(page, instanceId, definition)
+      : await selectExecutionProfile(page, await preflightExecutionProfile(page, caseId));
     await beforeSend({ page });
+    discoveryStage = "submission";
     const submission = await sendPrompt(page, draft.projectSessionId, prompt);
     threadId = submission.threadId;
     firstSubmissionEvidence = submission.firstSubmission;
@@ -334,8 +530,7 @@ const runPaidCase = async (
         throw new Error("Browser plugin skill was not available after Thread launch");
       }
       const relevantSkills = skills.filter(
-        (skill) =>
-          skill.name === "agent-browser" || skill.name === "browser:control-browsers",
+        (skill) => skill.name === "agent-browser" || skill.name === "browser:control-browsers",
       );
       await expect
         .poll(
@@ -365,21 +560,80 @@ const runPaidCase = async (
         )
         .toBe("connected:true");
     }
-    await waitForCompletedAgentTurn(page, threadId, 150_000);
-    await waitForAgentFinalMarker(page, marker, 10_000);
-    const completed = await readCompletedThreadEvidence(page, threadId, selectedProfile);
-    const rollout = await readPaidAgentRolloutEvidence(harness.profile.codexHome, threadId);
-    expect(rollout).not.toBeNull();
-    expect(rollout?.modelProvider).toBe("openai");
-    // A multi-agent runtime records descendant work in the root session rollout. Anchor the
-    // provider cross-check to the root Turn selected by the canonical Thread snapshot.
-    expect(rollout?.turnContexts.filter((context) => context.turnId === completed.turnId)).toEqual([
-      expect.objectContaining({
-        turnId: completed.turnId,
+    let snapshot: unknown = null;
+    let nativeThreadId: string | undefined;
+    let rollout: Awaited<ReturnType<typeof readPaidAgentRolloutEvidence>> = null;
+    if (discoveryMarkers) {
+      discoveryTarget = { sessionId: draft.projectSessionId, threadId };
+      discoveryStage = "completion";
+      const conversation = await waitForRuntimeCompletedAgentTurn(page, discoveryTarget, 150_000);
+      const completed = await readBrowserDiscoveryRollout(
+        conversation,
+        discoveryHome,
+        discoveryMarkers,
+      );
+      nativeThreadId = completed.nativeThreadId ?? undefined;
+      const facts = completed.rollout?.discovery;
+      discovery = discoveryEvidence(provider, definition.modelId, facts);
+      discoveryStage = "tool discovery and reply";
+      expect(completed.run?.providerInstanceId, "The Run used the selected provider").toBe(
+        instanceId,
+      );
+      expect(completed.run?.modelSelection).toMatchObject({
+        instanceId,
         model: selectedProfile.modelId,
-        effort: selectedProfile.reasoningEffort,
-      }),
-    ]);
+        options: expect.arrayContaining([
+          { id: "reasoningEffort", value: selectedProfile.reasoningEffort },
+        ]),
+      });
+      const selectedOptions = completed.run?.modelSelection.options ?? [];
+      expect(
+        normalizeCodexServiceTier(selectedOptions.find(({ id }) => id === "serviceTier")?.value),
+      ).toBe(selectedProfile.serviceTier);
+      expect(selectedOptions.find(({ id }) => id === "fastMode")?.value).not.toBe(true);
+      expect(completed.rollout?.modelProvider).toBe(
+        provider === "codex" ? "openai" : "key_connection",
+      );
+      expect(completed.rollout?.malformedLineCount).toBe(0);
+      expect(completed.turnId).toBeTruthy();
+      expect(
+        completed.rollout?.turnContexts.filter((item) => item.turnId === completed.turnId),
+      ).toEqual([
+        {
+          turnId: completed.turnId,
+          model: selectedProfile.modelId,
+          effort: selectedProfile.reasoningEffort,
+        },
+      ]);
+      const count = facts?.toolCallsBeforeFirstBrowserJs;
+      if (count == null) throw new Error("The Agent did not call Browser setup through JavaScript");
+      expect(count).toBeLessThanOrEqual(MAX_BROWSER_DISCOVERY_TOOL_CALLS);
+      expect(facts?.forbiddenProbe, "The Agent avoided unrelated discovery probes").toBe(false);
+      expect(facts?.browserSkillReadOrInvoked, "The Agent reached the Browser skill").toBe(true);
+      expect(facts?.reportedPageTokenAndFinalMarker, "The final reply reported both markers").toBe(
+        true,
+      );
+    } else {
+      await waitForCompletedAgentTurn(page, threadId, 150_000);
+      await waitForAgentFinalMarker(page, marker, 10_000);
+      const completed = await readCompletedThreadEvidence(page, threadId, selectedProfile);
+      snapshot = completed.snapshot;
+      rollout = await readPaidAgentRolloutEvidence(harness.profile.codexHome, threadId);
+      expect(rollout).not.toBeNull();
+      expect(rollout?.modelProvider).toBe("openai");
+      // A multi-agent runtime records descendant work in the root session rollout. Anchor the
+      // provider cross-check to the root Turn selected by the canonical Thread snapshot.
+      expect(
+        rollout?.turnContexts.filter((context) => context.turnId === completed.turnId),
+      ).toEqual([
+        expect.objectContaining({
+          turnId: completed.turnId,
+          model: selectedProfile.modelId,
+          effort: selectedProfile.reasoningEffort,
+        }),
+      ]);
+    }
+    discoveryStage = "browser visit";
     result = {
       schemaVersion: 1,
       case: caseId,
@@ -390,13 +644,14 @@ const runPaidCase = async (
       projectSessionId: draft.projectSessionId,
       threadId,
       firstSubmission: firstSubmissionEvidence,
-      rollout,
+      ...(rollout ? { rollout } : {}),
       ...(await verify({
         codexHome: harness.profile.codexHome,
+        nativeThreadId,
         page,
         profile: selectedProfile,
         projectSessionId: draft.projectSessionId,
-        snapshot: completed.snapshot,
+        snapshot,
         threadId,
       })),
     };
@@ -409,19 +664,36 @@ const runPaidCase = async (
   let credentialScrubFailure: unknown;
   let cleanupFailure: unknown;
   try {
+    if (
+      page &&
+      discoveryMarkers &&
+      discoveryTarget &&
+      discovery?.toolCallsBeforeFirstBrowserJs == null
+    ) {
+      const conversation = await readRuntimeConversation(page, discoveryTarget).catch(() => null);
+      const observed = conversation
+        ? await readBrowserDiscoveryRollout(conversation, discoveryHome, discoveryMarkers).catch(
+            () => null,
+          )
+        : null;
+      if (observed?.rollout?.discovery) {
+        discovery = discoveryEvidence(provider, definition.modelId, observed.rollout.discovery);
+      }
+    }
     if (page) {
       await page
         .screenshot({ path: testInfo.outputPath("final.png"), fullPage: true })
         .catch(() => undefined);
-      result = {
-        ...result,
-        runtimeState: await readRuntimeStateEvidence(
-          page,
-          threadId,
-          harness.profile.codexHome,
-          caseId,
-        ).catch((error) => ({ unavailable: sanitizeFailure(error) })),
-      };
+      if (!discoveryMarkers)
+        result = {
+          ...result,
+          runtimeState: await readRuntimeStateEvidence(
+            page,
+            threadId,
+            harness.profile.codexHome,
+            caseId,
+          ).catch((error) => ({ unavailable: sanitizeFailure(error) })),
+        };
     }
     await harness.stopElectron().catch((error) => diagnostics.push(`shutdown: ${String(error)}`));
     const runtimeLogs = await readBoundedElectronRuntimeLogs(harness.profile).catch(
@@ -431,9 +703,11 @@ const runPaidCase = async (
       ...result,
       ...(runtimePreflight ? { runtimePreflight } : {}),
       durationMs: Date.now() - startedAt,
-      diagnostics,
+      ...(discovery ? { discovery, diagnosticCount: diagnostics.length } : { diagnostics }),
       failed: Boolean(failure),
-      ...(failure ? { failure: sanitizeFailure(failure) } : {}),
+      ...(failure
+        ? { failure: discoveryMarkers ? { stage: discoveryStage } : sanitizeFailure(failure) }
+        : {}),
     };
     const runtimeLogPath = testInfo.outputPath("runtime.log");
     fs.writeFileSync(runtimeLogPath, runtimeLogs);
@@ -454,6 +728,12 @@ const runPaidCase = async (
   } finally {
     try {
       fs.rmSync(copiedAuthPath, { force: true });
+      if (provider !== "codex") {
+        fs.rmSync(path.join(harness.profile.nodexHome, "agent-secrets", "provider-keys"), {
+          force: true,
+          recursive: true,
+        });
+      }
     } catch (error) {
       credentialScrubFailure = error;
     }
@@ -499,6 +779,43 @@ test("creates and verifies exact file bytes @paid-agent-file", async ({}, testIn
   }
 });
 
+const allowBrowserFixtureOrigin =
+  (fixture: BrowserHttpFixture) =>
+  async ({ page }: { page: Page }) => {
+    await invokeIpc(page, "browser-use-policy-update-origin-rule", {
+      action: "add",
+      kind: "allowed",
+      origin: new URL(fixture.url).origin,
+      resource: "origin",
+    });
+  };
+
+const verifyBrowserFixtureVisit = async (
+  fixture: BrowserHttpFixture,
+  { nativeThreadId, page, projectSessionId, threadId }: PaidCaseContext,
+) => {
+  expect(fixture.requests).toContain("/browser-smoke");
+  const events = await capturedEvents(page);
+  const browserTabs = events.browserStates.flatMap((state) =>
+    isRecord(state) && Array.isArray(state.tabs) ? state.tabs : [],
+  );
+  const sessionIds = [threadId, projectSessionId, ...(nativeThreadId ? [nativeThreadId] : [])];
+  expect(
+    browserTabs.some(
+      (tab) =>
+        isRecord(tab) &&
+        tab.url === fixture.url &&
+        typeof tab.codexSessionId === "string" &&
+        sessionIds.includes(tab.codexSessionId),
+    ),
+  ).toBe(true);
+  return {
+    targetOrigin: new URL(fixture.url).origin,
+    targetPathObserved: true,
+    browserUseStateObserved: true,
+  };
+};
+
 test("opens a local fixture through Browser Use @paid-agent-browser", async ({}, testInfo) => {
   test.setTimeout(180_000);
   const token = randomUUID();
@@ -511,45 +828,42 @@ test("opens a local fixture through Browser Use @paid-agent-browser", async ({},
       `Use the in-app Browser tool to open ${fixture.url}, read the visible page token, and report it. Do not use shell, curl, web search, or a direct fetch. Finish with the exact marker ${finalMarker}.`,
       finalMarker,
       testInfo,
-      async ({ page, projectSessionId, snapshot, threadId }) => {
-        expect(fixture.requests).toContain("/browser-smoke");
-        const events = await capturedEvents(page);
-        const browserTabs = events.browserStates.flatMap((state) =>
-          isRecord(state) && Array.isArray(state.tabs) ? state.tabs : [],
-        );
-        expect(
-          browserTabs.some(
-            (tab) =>
-              isRecord(tab) &&
-              tab.url === fixture.url &&
-              (tab.codexSessionId === threadId || tab.codexSessionId === projectSessionId),
-          ),
-        ).toBe(true);
-        const browserMcpItems = collectRecords(snapshot).filter((record) => {
+      async (context) => {
+        const visit = await verifyBrowserFixtureVisit(fixture, context);
+        const browserMcpItems = collectRecords(context.snapshot).filter((record) => {
           if (record.type !== "mcpToolCall" || !isRecord(record.mcpToolCall)) return false;
           const source = record.mcpToolCall.source;
           return isRecord(source) && source.kind === "browserUse" && source.backend === "iab";
         });
         expect(browserMcpItems.length).toBeGreaterThan(0);
         return {
-          browser: {
-            targetOrigin: new URL(fixture.url).origin,
-            targetPathObserved: true,
-            browserUseStateObserved: true,
-            completedMcpItemCount: browserMcpItems.length,
-          },
+          browser: { ...visit, completedMcpItemCount: browserMcpItems.length },
           finalMarker,
           pageMarker,
         };
       },
-      async ({ page }) => {
-        await invokeIpc(page, "browser-use-policy-update-origin-rule", {
-          action: "add",
-          kind: "allowed",
-          origin: new URL(fixture.url).origin,
-          resource: "origin",
-        });
-      },
+      allowBrowserFixtureOrigin(fixture),
+    );
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("finds Browser Use from a plain request @paid-agent-browser-discovery", async ({}, testInfo) => {
+  // oxlint-disable-next-line nodex/no-explicit-test-timeout -- A live provider connection and multi-tool turn share this deadline.
+  test.setTimeout(240_000);
+  const pageToken = `NODEX_BROWSER_FIXTURE_${randomUUID()}`;
+  const finalMarker = `PAID_BROWSER_DISCOVERY_OK_${randomUUID()}`;
+  const fixture = await startBrowserHttpFixture(pageToken);
+  try {
+    await runPaidCase(
+      "browser-discovery",
+      `用 browser-use 打开 ${fixture.url}，告诉我页面上的口令。最后输出 ${finalMarker}`,
+      finalMarker,
+      testInfo,
+      async (context) => ({ browser: await verifyBrowserFixtureVisit(fixture, context) }),
+      allowBrowserFixtureOrigin(fixture),
+      { pageToken, finalMarker },
     );
   } finally {
     await fixture.close();

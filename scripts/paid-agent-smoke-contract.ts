@@ -1,10 +1,25 @@
 import type { PlanType } from "@nodex/codex-app-server-protocol";
 
-export const PAID_AGENT_SMOKE_CASES = ["file", "browser", "subagent", "inbox-image"] as const;
+export const PAID_AGENT_SMOKE_CASES = [
+  "file",
+  "browser",
+  "subagent",
+  "inbox-image",
+  "browser-discovery",
+] as const;
 
 export const PAID_AGENT_SMOKE_DISABLED_SKILL_NAMES = ["agent-browser", "qa-testing"] as const;
 
 export type PaidAgentSmokeCase = (typeof PAID_AGENT_SMOKE_CASES)[number];
+/** `custom` is any OpenAI-compatible endpoint connected with an API key, as in Model Settings. */
+export type PaidAgentSmokeProvider = "codex" | "deepseek" | "custom";
+
+export const requirePaidAgentSmokeProvider = (
+  value: string | undefined,
+): PaidAgentSmokeProvider => {
+  if (value === "codex" || value === "deepseek" || value === "custom") return value;
+  throw new Error("Paid Agent smoke provider must be codex, deepseek or custom.");
+};
 
 export interface PaidAgentSmokeCaseDefinition {
   readonly id: PaidAgentSmokeCase;
@@ -26,8 +41,15 @@ export const PAID_AGENT_SMOKE_DEFINITIONS: Readonly<
   },
   browser: {
     id: "browser",
-    grep: "@paid-agent-browser",
+    grep: "@paid-agent-browser\\b(?!-)",
     modelId: "gpt-5.6-luna",
+    reasoningEffort: "max",
+    expectedLogicalExecutions: 1,
+  },
+  "browser-discovery": {
+    id: "browser-discovery",
+    grep: "@paid-agent-browser-discovery",
+    modelId: "gpt-6-luna",
     reasoningEffort: "max",
     expectedLogicalExecutions: 1,
   },
@@ -46,6 +68,23 @@ export const PAID_AGENT_SMOKE_DEFINITIONS: Readonly<
     reasoningEffort: "high",
     expectedLogicalExecutions: 1,
   },
+};
+
+export const paidAgentSmokeProfile = (
+  caseId: PaidAgentSmokeCase,
+  provider: PaidAgentSmokeProvider,
+  customModel?: string,
+): PaidAgentSmokeCaseDefinition => {
+  const definition = PAID_AGENT_SMOKE_DEFINITIONS[caseId];
+  if (provider === "codex") return definition;
+  if (caseId !== "browser-discovery") {
+    throw new Error(`The ${provider} provider is supported only by the browser-discovery case.`);
+  }
+  if (provider === "custom") {
+    if (!customModel) throw new Error("The custom provider requires --model.");
+    return { ...definition, modelId: customModel, reasoningEffort: "high" };
+  }
+  return { ...definition, modelId: "deepseek-flash", reasoningEffort: "high" };
 };
 
 export const isPaidAgentSmokeCase = (value: string): value is PaidAgentSmokeCase =>
