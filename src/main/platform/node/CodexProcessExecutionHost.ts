@@ -1,7 +1,12 @@
 import { delimiter as pathDelimiter } from "node:path";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import { live as sessionLive } from "../../codex-runtime/CodexAppServerSession";
+import * as Layer from "effect/Layer";
+import {
+  CodexAppServerSession,
+  live as sessionLive,
+} from "../../codex-runtime/CodexAppServerSession";
 import type { CodexSessionProcessConfig } from "./CodexSessionTransport";
 import type { CodexExecutionHostConfig } from "../../codex-runtime/CodexEndpointMap";
 import { codexRuntimeError } from "../../codex-runtime/CodexRuntimeError";
@@ -93,3 +98,12 @@ export const makeCodexProcessExecutionHost = (
       }),
   };
 };
+
+/** Keep an app-server used outside the gateway alive for the caller's scope. */
+export const openCodexProcessSession = Effect.fn("CodexProcessExecutionHost.openSession")(
+  function* (hostId: string, options: CodexAppServerClientOptions) {
+    const endpoint = makeCodexProcessExecutionHost(hostId, options);
+    const context = yield* Layer.build(endpoint.sessionLayer(0));
+    return Context.get(context, CodexAppServerSession);
+  },
+);

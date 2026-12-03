@@ -864,7 +864,9 @@ const supervisor = Layer.effectContext(
           workspaceEnvironment: workspace.environment,
           presentation,
           projectlessId,
-          providers: configuration.providers,
+          get providers() {
+            return prepared.get(connection.identity)?.providers ?? configuration.providers;
+          },
           providerDriver: (id) => drivers.get(id),
           ...(offersCodex
             ? {

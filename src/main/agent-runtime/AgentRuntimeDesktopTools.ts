@@ -5,7 +5,7 @@ import { CODEX_DESKTOP_THREAD_FEATURE_CONFIG } from "../codex/codex-thread-confi
 import type { CodexTurnPresentation } from "../../host/TurnPresentation";
 import type { ComputerUseRuntime } from "../host-runtime/ComputerUseRuntime";
 import type { BrowserUseRuntime } from "../host-runtime/BrowserUseRuntime";
-import type { DesktopToolRuntime } from "../host-runtime/DesktopToolRuntime";
+import type { DesktopToolCodexHome, DesktopToolRuntime } from "../host-runtime/DesktopToolRuntime";
 import type { WindowRuntime } from "../window-runtime/WindowRuntime";
 
 /** A Desktop Tool turn of Agent execution. A starting Turn belongs to an authorized Run. */
@@ -32,6 +32,7 @@ export interface AgentRuntimeDesktopTools {
   readonly desktopTools: Effect.Effect<HostDesktopTools | null, unknown>;
   readonly threadConfig: (
     cwd: string | null,
+    home?: DesktopToolCodexHome | null,
   ) => Effect.Effect<Readonly<Record<string, unknown>>, unknown>;
   readonly observeNativeTurn: (turn: AgentRuntimeNativeTurn) => Effect.Effect<void>;
   /** An archived or deleted Session gives up the Browser pages its Agents opened. */
@@ -73,9 +74,9 @@ export const make = (ports: {
     pip: ports.pip,
     codexCompatible: ports.tools.codexCompatible,
     desktopTools: ports.tools.desktopTools,
-    threadConfig: (cwd) =>
+    threadConfig: (cwd, home) =>
       ports.tools
-        .threadConfig(cwd)
+        .threadConfig(cwd, home)
         .pipe(Effect.map((tools) => ({ ...CODEX_DESKTOP_THREAD_FEATURE_CONFIG, ...tools }))),
     observeNativeTurn: (turn) => {
       const computerUse = ports.computerUse?.observeTurn(turn) ?? Effect.void;

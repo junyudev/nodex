@@ -6,6 +6,7 @@ import type {
   AgentHostToolIdentity,
   AgentHostTurnIdentity,
   AgentHostRequest,
+  AgentRuntimeConfiguration,
   AgentRuntimeMethod,
   AgentRuntimeOperations,
 } from "@nodex/agent-runtime/contracts";
@@ -274,6 +275,18 @@ const makeFixture = Effect.fnUntraced(function* ({
     });
   const scope = yield* Scope.make();
   yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
+  let providers: AgentRuntimeConfiguration["providers"] = {
+    acp: { driver: "acpRegistry", config: {} },
+    claude: { driver: "claudeAgent", config: {} },
+    antigravity: { driver: "antigravity", config: {} },
+    codex: { driver: "codex", config: {} },
+    codex_personal: {
+      driver: "codex",
+      config: { homePath: "/user/.codex-personal", binaryPath: "/bin/codex" },
+    },
+    "codex-wsl": { driver: "codex", config: { binaryPath: "C:/Windows/System32/wsl.exe" } },
+    external: { driver: "opencode", config: { serverUrl: "https://opencode.example" } },
+  };
   const execute = yield* make(connection, {
     ...(readThread
       ? {
@@ -296,13 +309,8 @@ const makeFixture = Effect.fnUntraced(function* ({
         }
       : {}),
     projectlessId: "projectless",
-    providers: {
-      acp: { driver: "acpRegistry", config: {} },
-      claude: { driver: "claudeAgent", config: {} },
-      antigravity: { driver: "antigravity", config: {} },
-      codex: { driver: "codex", config: {} },
-      "codex-wsl": { driver: "codex", config: { binaryPath: "C:/Windows/System32/wsl.exe" } },
-      external: { driver: "opencode", config: { serverUrl: "https://opencode.example" } },
+    get providers() {
+      return providers;
     },
     workspaceEnvironment: (cwd) =>
       Effect.succeed(
@@ -326,7 +334,10 @@ const makeFixture = Effect.fnUntraced(function* ({
         if (desktopToolsFailure) return Effect.fail(new Error("secret launch environment"));
         return Effect.succeed(desktopToolsAvailable ? desktopTools : null);
       }),
-      threadConfig: (cwd) => Effect.succeed({ "mcp_servers.node_repl": { cwd } }),
+      threadConfig: (cwd, home) =>
+        Effect.succeed({
+          "mcp_servers.node_repl": { cwd, ...(home === undefined ? {} : { home }) },
+        }),
       observeNativeTurn: (turn) =>
         Effect.sync(() => {
           desktopCalls.push(turn);
@@ -384,6 +395,20 @@ const makeFixture = Effect.fnUntraced(function* ({
     desktopCalls,
     pipReports,
     retiredLeases,
+    connectKeyedCodex: () => {
+      providers = {
+        ...providers,
+        key_deepseek_fixture: {
+          driver: "codex",
+          enabled: true,
+          config: {
+            isolated: true,
+            homePath: "/profile/account/keys/fixture/codex",
+            binaryPath: "/bin/codex",
+          },
+        },
+      };
+    },
     desktopPreparations: () => desktopPreparations,
     failDesktopTools: () => {
       desktopToolsFailure = true;
@@ -835,7 +860,10 @@ const prepareThread = (
     threadId: "thread:child",
     providerInstanceId,
     nativeDriver:
-      providerInstanceId === "codex" || providerInstanceId === "codex-wsl"
+      providerInstanceId === "codex" ||
+      providerInstanceId === "codex-wsl" ||
+      providerInstanceId === "codex_personal" ||
+      providerInstanceId === "key_deepseek_fixture"
         ? "codex"
         : providerInstanceId === "claude"
           ? "claudeAgent"
@@ -851,6 +879,18 @@ it.effect("only the current lease's Codex threads receive the desktop tool confi
     const f = yield* fixture;
     assert.deepEqual(yield* f.execute(prepareThread("codex")), {
       config: { "mcp_servers.node_repl": { cwd: "/worktree" } },
+    });
+    f.connectKeyedCodex();
+    assert.deepEqual(yield* f.execute(prepareThread("key_deepseek_fixture")), {
+      config: {
+        "mcp_servers.node_repl": {
+          cwd: "/worktree",
+          home: { path: "/profile/account/keys/fixture/codex", binaryPath: "/bin/codex" },
+        },
+      },
+    });
+    assert.deepEqual(yield* f.execute(prepareThread("codex_personal")), {
+      config: { "mcp_servers.node_repl": { cwd: "/worktree", home: null } },
     });
     yield* Effect.flip(f.execute(prepareThread("codex", "previous-lease")));
   }).pipe(Effect.scoped),

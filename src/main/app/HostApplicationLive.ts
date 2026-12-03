@@ -40,6 +40,7 @@ import {
   live as workspaceRoutingLive,
 } from "../codex-runtime/CodexWorkspaceRouting";
 import * as CodexSessionTransport from "../platform/node/CodexSessionTransport";
+import { openCodexProcessSession } from "../platform/node/CodexProcessExecutionHost";
 import {
   CodexAttachments,
   live as codexAttachmentsLive,
@@ -316,6 +317,7 @@ const desktopTools = Layer.unwrap(
     const config = yield* MainConfig;
     const codex = yield* CodexPlatform;
     const nodeRuntime = yield* ExecutionNode;
+    const transport = yield* CodexSessionTransport.CodexSessionTransport;
     return desktopToolRuntimeLive({
       get browserRuntime() {
         return codex.desktopTools.browserRuntime;
@@ -346,9 +348,23 @@ const desktopTools = Layer.unwrap(
       resourcesPath: config.resourcesPath,
       runtimeStateHome: codex.runtimeStateHome,
       codexHome: codex.accountHome.effectiveHome,
+      // Provisioning uses local plugin APIs without the provider's model credentials.
+      openCodexHome: (home) =>
+        openCodexProcessSession("desktop-plugins", {
+          binaryPath: home.binaryPath,
+          env: { ...config.environment, CODEX_HOME: home.path, CODEX_SQLITE_HOME: home.path },
+          args: ["app-server", "-c", 'cli_auth_credentials_store="ephemeral"'],
+          expectedCodexHome: home.path,
+        }).pipe(
+          Effect.provideService(CodexSessionTransport.CodexSessionTransport, transport),
+          Effect.map(({ client }) => client),
+        ),
     });
   }),
-).pipe(Layer.provideMerge(Layer.mergeAll(browserPresentation, computerUse)));
+).pipe(
+  Layer.provide(CodexSessionTransport.nodeLive),
+  Layer.provideMerge(Layer.mergeAll(browserPresentation, computerUse)),
+);
 
 const workspaceRuntime = Layer.unwrap(
   Effect.gen(function* () {

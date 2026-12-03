@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream, promises as fs } from "node:fs";
+import { promises as fs } from "node:fs";
 import path from "node:path";
-import type { BrowserRuntimeArtifact } from "../../shared/browser-runtime-metadata";
 import type { VerifiedBrowserRuntimeBundle } from "./browser-runtime-bundle";
 import {
   BROWSER_SKILL_PATH,
@@ -14,8 +13,6 @@ import {
 const SOURCE_MARKETPLACE_NAME = "openai-bundled";
 const MATERIALIZATION_SCHEMA_VERSION = 7;
 const MATERIALIZATION_KEY_FILENAME = ".materialization-key";
-/** Bumped when Nodex adds files the vendor Chrome plugin's skill imports. */
-const CHROME_PLUGIN_CONTENT_REVISION = 1;
 
 type MarketplaceManifest = {
   name: string;
@@ -34,7 +31,6 @@ export type MaterializedDesktopToolPlugin = {
 
 export type MaterializedDesktopToolMarketplace = {
   browser: MaterializedDesktopToolPlugin;
-  chrome: MaterializedDesktopToolPlugin | null;
   computerUse: MaterializedDesktopToolPlugin | null;
   materializationKey: string;
   marketplaceName: string;
@@ -75,17 +71,13 @@ export const isForeignDesktopToolPlugin = (pluginId: string, runtimeStateHome: s
   return match !== null && match[2] !== nodexDesktopToolMarketplaceName(runtimeStateHome);
 };
 
+export const isRetiredDesktopToolPlugin = (pluginId: string): boolean =>
+  /^chrome@(openai-bundled|nodex-desktop-[a-f0-9]{12})$/u.test(pluginId);
+
 type MaterializeDesktopToolMarketplaceOptions = {
   bundle: VerifiedBrowserRuntimeBundle;
   includeComputerUse: boolean;
   runtimeStateHome: string;
-};
-
-type MaterializedChromeArtifact = Pick<
-  BrowserRuntimeArtifact,
-  "executable" | "kind" | "sha256" | "size"
-> & {
-  relativePath: string;
 };
 
 function parseRecord(value: unknown, label: string): Record<string, unknown> {
@@ -153,11 +145,6 @@ type PluginMaterialization = {
   sourceRoot: string;
   skill?: PluginSkill;
   manifest?: (manifest: Record<string, unknown>) => Record<string, unknown>;
-  /** Files another bundled plugin's skill imports from this plugin's root. */
-  sharedEntrypoints?: ReadonlyArray<{
-    readonly relativePath: string;
-    readonly sourcePath: string;
-  }>;
 };
 
 function planPlugin(
@@ -166,10 +153,9 @@ function planPlugin(
   sourceRoot: string | null,
   vendorVersion: string,
   skill?: PluginSkill,
-  contentRevision?: number,
 ): PluginMaterialization {
   if (!sourceRoot) throw new Error(`Verified ${name} plugin path is unavailable`);
-  const revisionNumber = skill?.revision?.number ?? contentRevision;
+  const revisionNumber = skill?.revision?.number;
   // Codex installs by version. Revise each plugin independently to refresh its cache entry.
   const separator = vendorVersion.includes("+") ? "." : "+";
   return {
@@ -189,13 +175,10 @@ function planPlugin(
 
 function materializationKey(
   bundle: VerifiedBrowserRuntimeBundle,
-  plugins: Pick<MaterializedDesktopToolMarketplace, "browser" | "chrome" | "computerUse">,
-  chromeClosure: readonly MaterializedChromeArtifact[],
+  plugins: Pick<MaterializedDesktopToolMarketplace, "browser" | "computerUse">,
 ): string {
   return JSON.stringify({
     browserPluginVersion: plugins.browser.version,
-    chromePluginClosure: chromeClosure,
-    chromePluginVersion: plugins.chrome?.version ?? null,
     computerUsePluginVersion: plugins.computerUse?.version ?? null,
     desktopBuild: bundle.manifest.desktopBuild,
     desktopBuildNumber: bundle.manifest.desktopBuildNumber,
@@ -205,120 +188,15 @@ function materializationKey(
   });
 }
 
-/** Entry points the Chrome plugin's own skill imports from its plugin root. */
-function sharedBrowserEntrypoints(
-  bundle: VerifiedBrowserRuntimeBundle,
-): Array<{ readonly relativePath: string; readonly sourcePath: string }> {
-  const pluginRoot = bundle.browserPluginRoot;
-  return [bundle.paths.browserPluginClient, bundle.paths.browserPluginService].map((sourcePath) => {
-    const relativePath = path.relative(pluginRoot, sourcePath);
-    if (!relativePath || relativePath.startsWith("..") || path.isAbsolute(relativePath)) {
-      throw new Error("Browser plugin entrypoint escaped its plugin root");
-    }
-    return { relativePath, sourcePath };
-  });
-}
-
-async function chromePluginClosure(
-  bundle: VerifiedBrowserRuntimeBundle,
-  materializedVersion: string,
-): Promise<MaterializedChromeArtifact[]> {
-  const chrome = bundle.manifest.capabilities.browserUse.backends.chrome;
-  if (chrome.status === "unavailable") return [];
-  const rootPrefix = `${chrome.plugin.root}/`;
-  const artifacts = await Promise.all(
-    bundle.manifest.artifacts
-      .filter((artifact) => artifact.path.startsWith(rootPrefix))
-      .map(async (artifact) => {
-        const relativePath = artifact.path.slice(rootPrefix.length);
-        const chromePluginRoot = bundle.paths.chromePluginRoot;
-        if (
-          relativePath !== path.join(".codex-plugin", "plugin.json") ||
-          chromePluginRoot === null
-        ) {
-          return {
-            executable: artifact.executable,
-            kind: artifact.kind,
-            relativePath,
-            sha256: artifact.sha256,
-            size: artifact.size,
-          };
-        }
-        // Materialization rewrites the manifest version, so the closure anchor
-        // has to describe the bytes Nodex writes rather than the vendor bytes.
-        const manifest = parseRecord(
-          await readJson(path.join(chromePluginRoot, relativePath)),
-          "Bundled plugin manifest",
-        );
-        const bytes = `${JSON.stringify({ ...manifest, version: materializedVersion }, null, 2)}\n`;
-        return {
-          executable: false,
-          kind: "data" as const,
-          relativePath,
-          sha256: createHash("sha256").update(bytes).digest("hex"),
-          size: Buffer.byteLength(bytes),
-        };
-      }),
-  );
-  const present = new Set(artifacts.map((artifact) => artifact.relativePath));
-  for (const entrypoint of sharedBrowserEntrypoints(bundle)) {
-    if (present.has(entrypoint.relativePath)) continue;
-    const stats = await fs.stat(entrypoint.sourcePath);
-    artifacts.push({
-      executable: false,
-      kind: "data",
-      relativePath: entrypoint.relativePath,
-      sha256: await sha256(entrypoint.sourcePath),
-      size: stats.size,
-    });
-  }
-  return artifacts.sort((left, right) => left.relativePath.localeCompare(right.relativePath));
-}
-
-async function sha256(filePath: string): Promise<string> {
-  const hash = createHash("sha256");
-  for await (const chunk of createReadStream(filePath)) hash.update(chunk);
-  return hash.digest("hex");
-}
-
-async function isCurrentChromeClosure(
-  rootPath: string,
-  closure: readonly MaterializedChromeArtifact[],
-): Promise<boolean> {
-  for (const artifact of closure) {
-    const artifactPath = path.join(rootPath, "plugins", "chrome", artifact.relativePath);
-    let stats;
-    try {
-      stats = await fs.lstat(artifactPath);
-    } catch {
-      return false;
-    }
-    if (
-      !stats.isFile() ||
-      stats.isSymbolicLink() ||
-      stats.size !== artifact.size ||
-      (process.platform !== "win32" && artifact.executable && (stats.mode & 0o111) === 0)
-    ) {
-      return false;
-    }
-    if ((await sha256(artifactPath)) !== artifact.sha256) return false;
-  }
-  return true;
-}
-
 async function isCurrentMaterialization(
   rootPath: string,
   key: string,
-  chromeClosure: readonly MaterializedChromeArtifact[],
   plans: readonly PluginMaterialization[],
 ): Promise<boolean> {
   try {
     const storedKey = await fs.readFile(path.join(rootPath, MATERIALIZATION_KEY_FILENAME), "utf8");
     if (storedKey.trim() !== key) return false;
     await fs.access(path.join(rootPath, ".agents", "plugins", "marketplace.json"));
-    if (chromeClosure.length > 0 && !(await isCurrentChromeClosure(rootPath, chromeClosure))) {
-      return false;
-    }
     for (const { plugin, skill } of plans) {
       const expected = await claudePluginManifest(plugin.rootPath);
       if (expected.version !== plugin.version) return false;
@@ -354,14 +232,7 @@ async function replaceDirectoryAtomically(stagingPath: string, targetPath: strin
 }
 
 async function materializePlugin(
-  {
-    name,
-    sourceRoot,
-    plugin,
-    skill,
-    manifest: reviseManifest,
-    sharedEntrypoints,
-  }: PluginMaterialization,
+  { name, sourceRoot, plugin, skill, manifest: reviseManifest }: PluginMaterialization,
   stagingPath: string,
 ): Promise<void> {
   const target = path.join(stagingPath, "plugins", name);
@@ -374,11 +245,6 @@ async function materializePlugin(
       : [skill.sourceRelativePath, skill.relativePath];
     await fs.mkdir(path.dirname(path.join(target, to)), { recursive: true });
     await fs.rename(path.join(target, from), path.join(target, to));
-  }
-  for (const entrypoint of sharedEntrypoints ?? []) {
-    const destination = path.join(target, entrypoint.relativePath);
-    await fs.mkdir(path.dirname(destination), { recursive: true });
-    await fs.copyFile(entrypoint.sourcePath, destination);
   }
   const manifestPath = path.join(target, ".codex-plugin", "plugin.json");
   const manifest = parseRecord(await readJson(manifestPath), "Bundled plugin manifest");
@@ -461,21 +327,6 @@ export async function materializeBundledDesktopToolMarketplace(
     ),
     manifest: (manifest: Record<string, unknown>) => nodexBrowserPluginManifest(manifest, platform),
   };
-  const chromeCapability = bundle.manifest.capabilities.browserUse.backends.chrome;
-  const chrome =
-    chromeCapability.status === "available"
-      ? {
-          ...planPlugin(
-            rootPath,
-            "chrome",
-            bundle.paths.chromePluginRoot,
-            chromeCapability.plugin.version,
-            undefined,
-            CHROME_PLUGIN_CONTENT_REVISION,
-          ),
-          sharedEntrypoints: sharedBrowserEntrypoints(bundle),
-        }
-      : null;
   const computerUseCapability = bundle.manifest.capabilities.computerUse;
   const computerUse =
     options.includeComputerUse && computerUseCapability.status === "available"
@@ -494,14 +345,12 @@ export async function materializeBundledDesktopToolMarketplace(
       : null;
   const plugins = {
     browser: browser.plugin,
-    chrome: chrome?.plugin ?? null,
     computerUse: computerUse?.plugin ?? null,
   };
-  const plans = [browser, chrome, computerUse].filter((plan) => plan !== null);
-  const chromeClosure = chrome ? await chromePluginClosure(bundle, chrome.plugin.version) : [];
-  const key = materializationKey(bundle, plugins, chromeClosure);
+  const plans = [browser, computerUse].filter((plan) => plan !== null);
+  const key = materializationKey(bundle, plugins);
   const marketplace = { ...plugins, materializationKey: key, marketplaceName, rootPath };
-  if (!(await isCurrentMaterialization(rootPath, key, chromeClosure, plans))) {
+  if (!(await isCurrentMaterialization(rootPath, key, plans))) {
     await materializeFresh(bundle, marketplace, plans);
   }
   return marketplace;

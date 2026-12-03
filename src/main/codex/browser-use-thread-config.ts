@@ -234,16 +234,9 @@ export class BrowserUseThreadConfigBuilder {
         status: "unavailable",
       };
     }
-    if (plugins) {
-      requestedBackends = requestedBackends.filter((backend) =>
-        backend === "chrome"
-          ? plugins.chrome.status === "ready" && plugins.chrome.enabled
-          : plugins.enabled,
-      );
-    }
     const availableBackends = resolveAvailableBrowserUseBackends(
       this.browserRuntime.bundle.manifest.supportedBackends,
-      requestedBackends,
+      plugins?.enabled === false ? [] : requestedBackends,
     );
     const computerUseReady =
       this.computerUsePluginReady() &&
@@ -288,16 +281,16 @@ export class BrowserUseThreadConfigBuilder {
     };
   }
 
-  buildResult(): BrowserUseThreadConfigResult {
+  buildResult({ enablePlugins = true } = {}): BrowserUseThreadConfigResult {
     const runtime = this.resolveRuntime();
     if (runtime.status === "unavailable") return runtime;
     const config: BrowserUseThreadConfig = {
       ...buildDesktopToolPluginOverrides(this.disabledDesktopPluginIds),
       ...Object.fromEntries(
         [
-          ["browser", runtime.availableBackends.length > 0],
-          ["chrome", runtime.availableBackends.includes("chrome")],
-          ["computer-use", runtime.computerUseAvailable],
+          ["browser", enablePlugins && runtime.availableBackends.length > 0],
+          ["chrome", false],
+          ["computer-use", enablePlugins && runtime.computerUseAvailable],
         ].map(([name, enabled]) => [
           `plugins.${name}@${nodexDesktopToolMarketplaceName(this.runtimeStateHome, this.windows ? "win32" : undefined)}.enabled`,
           enabled,
@@ -327,11 +320,8 @@ export class BrowserUseThreadConfigBuilder {
     return {
       server: { command, args, env },
       pluginRoots: [
-        ...(runtime.availableBackends.includes("iab")
+        ...(runtime.availableBackends.length > 0
           ? [(this.windows ? path.win32 : path).join(plugins.marketplaceRoot, "plugins", "browser")]
-          : []),
-        ...(runtime.availableBackends.includes("chrome") && plugins.chrome.status === "ready"
-          ? [plugins.chrome.pluginRoot]
           : []),
         ...(runtime.computerUseAvailable && plugins.computerUse.status === "ready"
           ? [plugins.computerUse.pluginRoot]

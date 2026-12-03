@@ -26,10 +26,10 @@ Use service discovery.
 
 ### One verified Desktop Tool closure
 
-The sealed runtime contains the signed Codex CLI, Node, Node REPL, Browser and
-Chrome plugins, their shared client and service, the Browser peer authorizer,
-Chrome native-messaging host, native PiP bridge, and, when the target supports
-it, the Computer Use plugin, `sky.node`, and signed helper app. The release lock
+The sealed runtime contains the signed Codex CLI, Node, Node REPL, Browser
+plugin with its client and service, Browser peer authorizer, existing-browser
+registration assets and native-messaging host, native PiP bridge, and, where supported,
+the Computer Use plugin, `sky.node`, and signed helper app. The release lock
 and inner manifest bind every file, backend, capability, architecture,
 artifact and product operating-system minimum, signing-team expectation, and
 the exact sorted native-addon export set. Runtime loading requires that complete
@@ -43,8 +43,8 @@ The macOS Desktop Tool runtime supports Apple Silicon. Chrome is
 advertised only while its attested native host and an allowed exact extension
 instance are ready. Computer Use is installed and configured only when its
 architecture and operating-system capability verifies. One unavailable
-capability does not weaken another, and a failed native host cannot leave its
-skill or backend advertised.
+capability does not weaken another. The Browser skill serves both browser backends,
+and a failed native host removes the existing-browser backend from discovery.
 
 Packaging signs Nodex-owned artifacts, restores the entire vendor-signed Desktop
 Tool closure, refreshes the enclosing manifests, and reseals the outer app. It

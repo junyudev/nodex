@@ -37,18 +37,6 @@ async function makeRuntime() {
   return { bundle: runtime.bundle, runtimeStateHome: path.join(root, "state") };
 }
 
-function relativeFiles(root: string, current = root): string[] {
-  return fs
-    .readdirSync(current, { withFileTypes: true })
-    .flatMap((entry) => {
-      const entryPath = path.join(current, entry.name);
-      return entry.isDirectory()
-        ? relativeFiles(root, entryPath)
-        : [path.relative(root, entryPath)];
-    })
-    .sort();
-}
-
 afterEach(() => {
   for (const root of temporaryRoots.splice(0)) {
     fs.rmSync(root, { force: true, recursive: true });
@@ -126,40 +114,12 @@ describe("materializeBundledDesktopToolMarketplace", () => {
       fs.readFileSync(path.join(result.rootPath, ".agents", "plugins", "marketplace.json"), "utf8"),
     ) as { name: string; plugins: Array<{ name: string; source: unknown }> };
     expect(marketplace.name).toBe(nodexDesktopToolMarketplaceName(fixture.runtimeStateHome));
-    expect(marketplace.plugins.map(({ name }) => name)).toEqual([
-      "browser",
-      "computer-use",
-      "chrome",
-    ]);
-    expect(marketplace.plugins.find(({ name }) => name === "chrome")?.source).toEqual({
-      path: "./plugins/chrome",
-      source: "local",
-    });
-    expect(
-      JSON.parse(
-        fs.readFileSync(path.join(result.chrome!.rootPath, ".codex-plugin", "plugin.json"), "utf8"),
-      ),
-    ).toMatchObject({ name: "chrome", version: "1.0.0-test+nodex.1" });
-    expect(
-      fs.readFileSync(path.join(result.chrome!.rootPath, "scripts", "extension-ids.json"), "utf8"),
-    ).toContain("fixture:marketplace/plugins/chrome/scripts/extension-ids.json");
-    // The Chrome plugin's own skill imports the shared Browser client from its root.
-    expect(fs.existsSync(path.join(result.chrome!.rootPath, "client.js"))).toBe(true);
-    expect(fs.existsSync(path.join(result.chrome!.rootPath, "service.js"))).toBe(true);
-    expect(fs.existsSync(path.join(result.browser.rootPath, "client.js"))).toBe(true);
-    expect(relativeFiles(result.chrome!.rootPath)).toEqual(
-      [
-        path.join(".claude-plugin", "plugin.json"),
-        "client.js",
-        "service.js",
-        ...relativeFiles(fixture.bundle.paths.chromePluginRoot!),
-      ].sort(),
-    );
-    for (const pluginRoot of [
-      result.browser.rootPath,
-      result.chrome!.rootPath,
-      result.computerUse!.rootPath,
-    ]) {
+    expect(marketplace.plugins.map(({ name }) => name)).toEqual(["browser", "computer-use"]);
+    expect(fs.existsSync(path.join(result.rootPath, "plugins", "chrome"))).toBe(false);
+    expect(fs.existsSync(fixture.bundle.paths.chromeNativeHost!)).toBe(true);
+    expect(fs.existsSync(fixture.bundle.paths.chromeFamilyDescriptor!)).toBe(true);
+    expect(fs.existsSync(fixture.bundle.paths.chromeInstallManifest!)).toBe(true);
+    for (const pluginRoot of [result.browser.rootPath, result.computerUse!.rootPath]) {
       const vendor = JSON.parse(
         fs.readFileSync(path.join(pluginRoot, ".codex-plugin", "plugin.json"), "utf8"),
       );
@@ -174,17 +134,6 @@ describe("materializeBundledDesktopToolMarketplace", () => {
     ]) {
       expect(fs.existsSync(path.join(sourceRoot, ".claude-plugin"))).toBe(false);
     }
-    expect(JSON.parse(result.materializationKey)).toMatchObject({
-      chromePluginClosure: expect.arrayContaining([
-        expect.objectContaining({ relativePath: ".codex-plugin/plugin.json" }),
-        expect.objectContaining({ relativePath: "client.js" }),
-        expect.objectContaining({ relativePath: "scripts/installManifest.mjs" }),
-        expect.objectContaining({ relativePath: "service.js" }),
-      ]),
-      chromePluginVersion: "1.0.0-test+nodex.1",
-      computerUsePluginVersion: "1.0.0-test+nodex.1",
-      schemaVersion: 7,
-    });
     expect(fs.readFileSync(sourceSkill, "utf8")).toBe(originalSkill);
     expect(fs.readFileSync(sourceManifest, "utf8")).toBe(originalManifest);
   });
@@ -257,7 +206,7 @@ describe("materializeBundledDesktopToolMarketplace", () => {
     expect(fs.readFileSync(marker, "utf8")).toBe("preserved");
   });
 
-  test.each(["browser", "chrome", "computer-use"])(
+  test.each(["browser", "computer-use"])(
     "rebuilds a materialization missing the %s Claude manifest",
     async (pluginName) => {
       const fixture = await makeRuntime();
@@ -298,31 +247,6 @@ describe("materializeBundledDesktopToolMarketplace", () => {
     expect(second.materializationKey).toBe(first.materializationKey);
   });
 
-  test("rebuilds when an attested Chrome closure artifact no longer matches", async () => {
-    const fixture = await makeRuntime();
-    const first = await materializeBundledDesktopToolMarketplace({
-      bundle: fixture.bundle,
-      includeComputerUse: false,
-      runtimeStateHome: fixture.runtimeStateHome,
-    });
-    const installManifest = path.join(first.chrome!.rootPath, "scripts", "installManifest.mjs");
-    const marker = path.join(first.browser.rootPath, "stale-materialization-marker");
-    fs.writeFileSync(marker, "remove on rebuild");
-    fs.writeFileSync(installManifest, "tampered");
-
-    const second = await materializeBundledDesktopToolMarketplace({
-      bundle: fixture.bundle,
-      includeComputerUse: false,
-      runtimeStateHome: fixture.runtimeStateHome,
-    });
-
-    expect(second.materializationKey).toBe(first.materializationKey);
-    expect(fs.existsSync(marker)).toBe(false);
-    expect(fs.readFileSync(installManifest, "utf8")).toContain(
-      "fixture:marketplace/plugins/chrome/scripts/installManifest.mjs",
-    );
-  });
-
   test("omits Computer Use when the runtime capability is unavailable", async () => {
     const fixture = await makeRuntime();
     if (fixture.bundle.manifest.targetPlatform !== "darwin")
@@ -352,7 +276,6 @@ describe("materializeBundledDesktopToolMarketplace", () => {
           "utf8",
         ),
       ).plugins.map((plugin: { name: string }) => plugin.name),
-    ).toEqual(["browser", "chrome"]);
-    expect(result.chrome?.rootPath).toBe(path.join(result.rootPath, "plugins", "chrome"));
+    ).toEqual(["browser"]);
   });
 });

@@ -3,6 +3,7 @@ import path from "node:path";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import type {
   ClientRequestParamsByMethod,
@@ -38,6 +39,13 @@ export interface BrowserPluginRequestPort {
   ) => Effect.Effect<ClientRequestResponsesByMethod[M], BrowserPluginReconcileError>;
 }
 
+type PluginReconcileFailure = {
+  readonly cause?: BrowserPluginReconcileError;
+  readonly message: string;
+  readonly reason: "reconciliation-failed";
+  readonly status: "unavailable";
+};
+
 export type ComputerUsePluginReconcileResult =
   | {
       enabled: boolean;
@@ -47,26 +55,13 @@ export type ComputerUsePluginReconcileResult =
     }
   | {
       message: string;
-      reason: "capability-unavailable" | "reconciliation-failed";
+      reason: "capability-unavailable";
       status: "unavailable";
-    };
-
-export type ChromePluginReconcileResult =
-  | {
-      enabled: boolean;
-      installedVersion: string;
-      pluginRoot: string;
-      status: "ready";
     }
-  | {
-      message: string;
-      reason: "backend-unavailable" | "capability-unavailable" | "reconciliation-failed";
-      status: "unavailable";
-    };
+  | PluginReconcileFailure;
 
 export type BrowserPluginReconcileResult =
   | {
-      chrome: ChromePluginReconcileResult;
       computerUse: ComputerUsePluginReconcileResult;
       enabled: boolean;
       installedVersion: string | null;
@@ -75,19 +70,33 @@ export type BrowserPluginReconcileResult =
     }
   | {
       message: string;
-      reason: "backend-unavailable" | "reconciliation-failed" | "runtime-unavailable";
+      reason: "backend-unavailable" | "runtime-unavailable";
       status: "unavailable";
-    };
+    }
+  | PluginReconcileFailure;
 
-export interface BrowserPluginReconciler {
+interface BrowserPluginHomeState<Inventory> {
+  readonly plugins: BrowserPluginReconcileResult;
+  readonly inventory: Inventory | null;
+}
+
+export interface BrowserPluginReconciler<Inventory = null> {
   readonly result: Effect.Effect<BrowserPluginReconcileResult | null>;
-  readonly ensureInstalled: Effect.Effect<BrowserPluginReconcileResult>;
+  readonly ensureInstalled: <E>(
+    openHome: Effect.Effect<
+      {
+        readonly client: BrowserPluginRequestPort;
+        readonly readInventory: Effect.Effect<Inventory, E>;
+      },
+      E,
+      Scope.Scope
+    >,
+  ) => Effect.Effect<BrowserPluginHomeState<Inventory>, E>;
 }
 
 export interface BrowserPluginReconcilerOptions {
   readonly availableBackends?: () => readonly BrowserRuntimeBackend[];
   readonly browserRuntime: BrowserRuntimeAvailability;
-  readonly client: BrowserPluginRequestPort;
   readonly computerUseAvailable?: () => boolean;
   readonly codexHome: string;
   readonly runtimeStateHome: string;
@@ -96,7 +105,6 @@ export interface BrowserPluginReconcilerOptions {
 type BrowserPluginDesiredState =
   | {
       browserAvailable: boolean;
-      chromeAvailable: boolean;
       computerUseAvailable: boolean;
       key: string;
       status: "available";
@@ -111,7 +119,8 @@ type BrowserPluginDesiredState =
 type MarketplacePlugin =
   ClientRequestResponsesByMethod["plugin/list"]["marketplaces"][number]["plugins"][number];
 
-type DesktopToolPluginName = "browser" | "chrome" | "computer-use";
+const desktopToolPluginNames = ["browser", "computer-use"] as const;
+type DesktopToolPluginName = (typeof desktopToolPluginNames)[number];
 
 type BundledMarketplaceSnapshot = {
   marketplacePath: string;
@@ -163,7 +172,6 @@ function resolveDesiredState(
     requestedBackends,
   );
   const browserAvailable = resolvedBackends.length > 0;
-  const chromeAvailable = resolvedBackends.includes("chrome");
   if (!browserAvailable && !computerUseReady) {
     return {
       key: "backend-unavailable",
@@ -174,14 +182,17 @@ function resolveDesiredState(
   }
   return {
     browserAvailable,
-    chromeAvailable,
     computerUseAvailable: computerUseReady,
-    key: `available:browser=${String(browserAvailable)};chrome=${String(chromeAvailable)};computer-use=${String(computerUseReady)}`,
+    key: `available:browser=${String(browserAvailable)};computer-use=${String(computerUseReady)}`,
     status: "available",
   };
 }
 
-const reconciliationFailure = (message: string): BrowserPluginReconcileResult => ({
+const reconciliationFailure = (
+  message: string,
+  cause?: BrowserPluginReconcileError,
+): PluginReconcileFailure => ({
+  ...(cause ? { cause } : {}),
   message,
   reason: "reconciliation-failed",
   status: "unavailable",
@@ -343,7 +354,7 @@ function removeInstalledPlugins(
     const current = yield* readBundledMarketplace(environment);
     if (!current) return;
     let changed = false;
-    for (const pluginName of ["browser", "chrome", "computer-use"] as const) {
+    for (const pluginName of desktopToolPluginNames) {
       const plugin = findPlugin(current, pluginName);
       if (!plugin?.installed && !plugin?.enabled) continue;
       yield* environment.client.request("plugin/uninstall", { pluginId: plugin.id });
@@ -353,8 +364,8 @@ function removeInstalledPlugins(
     yield* environment.client.request("skills/list", { forceReload: true });
     const reconciled = yield* readBundledMarketplace(environment);
     if (!reconciled) return;
-    const retained = ["browser", "chrome", "computer-use"].some((pluginName) => {
-      const plugin = findPlugin(reconciled, pluginName as DesktopToolPluginName);
+    const retained = desktopToolPluginNames.some((pluginName) => {
+      const plugin = findPlugin(reconciled, pluginName);
       return plugin?.installed || plugin?.enabled;
     });
     if (retained) {
@@ -366,41 +377,6 @@ function removeInstalledPlugins(
       );
     }
   });
-}
-
-function resolveChromeResult(input: {
-  desired: boolean;
-  materialized: MaterializedDesktopToolPlugin | null;
-  ready: boolean;
-}): ChromePluginReconcileResult {
-  const { materialized } = input;
-  if (!materialized) {
-    return {
-      message: "Chrome runtime capability is unavailable",
-      reason: "capability-unavailable",
-      status: "unavailable",
-    };
-  }
-  if (!input.desired) {
-    return {
-      message: "Chrome provider backend is unavailable",
-      reason: "backend-unavailable",
-      status: "unavailable",
-    };
-  }
-  if (!input.ready) {
-    return {
-      message: "Chrome plugin reconciliation did not produce the verified Thread-scoped version",
-      reason: "reconciliation-failed",
-      status: "unavailable",
-    };
-  }
-  return {
-    enabled: true,
-    installedVersion: materialized.version,
-    pluginRoot: materialized.rootPath,
-    status: "ready",
-  };
 }
 
 function resolveComputerUseResult(input: {
@@ -432,8 +408,8 @@ function resolveComputerUseResult(input: {
   };
 }
 
-/** Host Agent adapters load verified plugin roots directly. No Codex catalog registers these. */
-export const materializeHostDesktopToolPlugins = Effect.fn("DesktopTools.materializeHostPlugins")(
+/** Prepare verified plugin files for direct use without changing a Codex home. */
+export const materializeDesktopToolPlugins = Effect.fn("DesktopTools.materializePlugins")(
   function* (input: {
     readonly browserRuntime: BrowserRuntimeAvailability;
     readonly availableBackends: () => readonly BrowserRuntimeBackend[];
@@ -459,30 +435,16 @@ export const materializeHostDesktopToolPlugins = Effect.fn("DesktopTools.materia
         materializeBundledDesktopToolMarketplace({
           bundle,
           includeComputerUse: desired.computerUseAvailable,
-          // Host agents and Codex can materialize at the same time.
-          runtimeStateHome: path.join(input.runtimeStateHome, "host-desktop-tools"),
+          runtimeStateHome: input.runtimeStateHome,
         }),
-      catch: (cause) => reconcileError("materialize-host-marketplace", cause),
+      catch: (cause) => reconcileError("materialize-marketplace", cause),
     });
-    const { browser, chrome, computerUse } = materialized;
+    const { browser, computerUse } = materialized;
     return {
       status: "ready",
       marketplaceRoot: materialized.rootPath,
       enabled: desired.browserAvailable,
       installedVersion: desired.browserAvailable ? browser.version : null,
-      chrome:
-        desired.chromeAvailable && chrome
-          ? {
-              status: "ready",
-              enabled: true,
-              installedVersion: chrome.version,
-              pluginRoot: chrome.rootPath,
-            }
-          : {
-              status: "unavailable",
-              reason: "backend-unavailable",
-              message: "Chrome is unavailable.",
-            },
       computerUse:
         desired.computerUseAvailable && computerUse
           ? {
@@ -505,6 +467,18 @@ function reconcile(
   desiredState: BrowserPluginDesiredState,
 ): Effect.Effect<BrowserPluginReconcileResult> {
   return Effect.gen(function* () {
+    const retiredPluginId = `chrome@${environment.marketplaceName}`;
+    // The new marketplace no longer lists Chrome. Its old cache can still be active in this home.
+    const retiredPluginCache = path.join(
+      environment.codexHome,
+      "plugins",
+      "cache",
+      environment.marketplaceName,
+      "chrome",
+    );
+    if (fs.existsSync(retiredPluginCache)) {
+      yield* environment.client.request("plugin/uninstall", { pluginId: retiredPluginId });
+    }
     if (desiredState.status === "unavailable") {
       yield* removeInstalledPlugins(environment);
       return {
@@ -555,7 +529,6 @@ function reconcile(
 
     const tools = [
       ["browser", materialized.browser, desiredState.browserAvailable],
-      ["chrome", materialized.chrome, desiredState.chromeAvailable],
       ["computer-use", materialized.computerUse, desiredState.computerUseAvailable],
     ] as const;
     let changed = false;
@@ -587,20 +560,6 @@ function reconcile(
       );
     }
 
-    const chrome = resolveChromeResult({
-      desired: desiredState.chromeAvailable,
-      materialized: materialized.chrome,
-      ready: yield* isReconciledPluginReady(
-        environment,
-        "chrome",
-        findPlugin(marketplace, "chrome"),
-        materialized.chrome,
-      ),
-    });
-    if (desiredState.chromeAvailable && chrome.status === "unavailable") {
-      return reconciliationFailure(chrome.message);
-    }
-
     const computerUse = resolveComputerUseResult({
       desired: desiredState.computerUseAvailable,
       materialized: materialized.computerUse,
@@ -620,25 +579,25 @@ function reconcile(
     }
 
     return {
-      chrome,
       computerUse,
       enabled: desiredState.browserAvailable,
       installedVersion: desiredState.browserAvailable ? materialized.browser.version : null,
       marketplaceRoot: materialized.rootPath,
       status: "ready" as const,
     };
-  }).pipe(Effect.catch((error) => Effect.succeed(reconciliationFailure(errorMessage(error)))));
+  }).pipe(
+    Effect.catch((error) => Effect.succeed(reconciliationFailure(errorMessage(error), error))),
+  );
 }
 
-export const makeBrowserPluginReconciler = (
+export const makeBrowserPluginReconciler = <Inventory = null>(
   options: BrowserPluginReconcilerOptions,
-): Effect.Effect<BrowserPluginReconciler> =>
+): Effect.Effect<BrowserPluginReconciler<Inventory>> =>
   Effect.gen(function* () {
     const availableBackends = options.availableBackends ?? (() => ["iab"] as const);
     const computerUseAvailable = options.computerUseAvailable ?? (() => false);
     const runtimeStateHome = path.resolve(options.runtimeStateHome);
-    const environment: Omit<ReconcileEnvironment, "browserRuntime"> = {
-      client: options.client,
+    const environment: Omit<ReconcileEnvironment, "browserRuntime" | "client"> = {
       codexHome: options.codexHome,
       runtimeStateHome,
       marketplaceName: nodexDesktopToolMarketplaceName(runtimeStateHome),
@@ -646,34 +605,58 @@ export const makeBrowserPluginReconciler = (
     const cached = yield* Ref.make<{
       readonly key: string;
       readonly runtime: BrowserRuntimeAvailability;
-      readonly value: BrowserPluginReconcileResult;
+      readonly value: BrowserPluginHomeState<Inventory>;
     } | null>(null);
     const lock = yield* Semaphore.make(1);
-    const ensureInstalled = lock.withPermits(1)(
-      Effect.gen(function* () {
-        const runtime = options.browserRuntime;
-        const desiredState = resolveDesiredState(runtime, availableBackends, computerUseAvailable);
-        const current = yield* Ref.get(cached);
-        const computerUse = current?.value.status === "ready" ? current.value.computerUse : null;
-        const retryComputerUse =
-          computerUse?.status === "unavailable" && computerUse.reason === "reconciliation-failed";
-        if (current?.runtime === runtime && current.key === desiredState.key && !retryComputerUse) {
-          return current.value;
-        }
-        const result = yield* reconcile({ ...environment, browserRuntime: runtime }, desiredState);
-        yield* Ref.set(
-          cached,
-          result.status === "unavailable" && result.reason === "reconciliation-failed"
-            ? null
-            : { key: desiredState.key, runtime, value: result },
-        );
-        return result;
-      }),
-    );
+    const ensureInstalled: BrowserPluginReconciler<Inventory>["ensureInstalled"] = (openHome) =>
+      lock.withPermits(1)(
+        Effect.gen(function* () {
+          const runtime = options.browserRuntime;
+          const desiredState = resolveDesiredState(
+            runtime,
+            availableBackends,
+            computerUseAvailable,
+          );
+          const current = yield* Ref.get(cached);
+          const computerUse =
+            current?.value.plugins.status === "ready" ? current.value.plugins.computerUse : null;
+          const retryComputerUse =
+            computerUse?.status === "unavailable" && computerUse.reason === "reconciliation-failed";
+          if (
+            current?.runtime === runtime &&
+            current.key === desiredState.key &&
+            !retryComputerUse
+          ) {
+            return current.value;
+          }
+          yield* Ref.set(cached, null);
+          const value = yield* Effect.gen(function* () {
+            const { client, readInventory } = yield* openHome;
+            const plugins = yield* reconcile(
+              { ...environment, client, browserRuntime: runtime },
+              desiredState,
+            );
+            // Keep the first failure when a failed request has already closed the client.
+            const inventory =
+              plugins.status === "unavailable" && plugins.reason === "reconciliation-failed"
+                ? null
+                : yield* readInventory;
+            return { plugins, inventory };
+          }).pipe(Effect.scoped);
+          yield* Ref.set(
+            cached,
+            value.plugins.status === "unavailable" &&
+              value.plugins.reason === "reconciliation-failed"
+              ? null
+              : { key: desiredState.key, runtime, value },
+          );
+          return value;
+        }),
+      );
     return {
       result: Ref.get(cached).pipe(
         Effect.map((current) =>
-          current?.runtime === options.browserRuntime ? current.value : null,
+          current?.runtime === options.browserRuntime ? current.value.plugins : null,
         ),
       ),
       ensureInstalled,

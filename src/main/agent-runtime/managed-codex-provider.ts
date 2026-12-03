@@ -1,5 +1,8 @@
+import { isAbsolute } from "node:path";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
-import type { AgentRuntimeConfiguration } from "@nodex/agent-runtime/contracts";
+import * as Schema from "effect/Schema";
+import { CodexSettings, type AgentRuntimeConfiguration } from "@nodex/agent-runtime/contracts";
 import { codexAgent } from "../../shared/agents/codex";
 import { shellQuote } from "../platform/node/NodexCliShell";
 import { declaredProviderEnvironment } from "./provider-environment";
@@ -10,6 +13,25 @@ export type ManagedCodexComponent = {
   /** The search path the managed Codex needs when execution's own lacks its package tools. */
   readonly codexSearchPath?: string;
 };
+
+const readCodexHomeSettings = Schema.decodeUnknownOption(
+  Schema.Struct({
+    isolated: CodexSettings.fields.isolated,
+    homePath: CodexSettings.fields.homePath,
+    binaryPath: CodexSettings.fields.binaryPath,
+  }),
+);
+
+export function managedCodexHome(
+  provider: AgentRuntimeConfiguration["providers"][string] | undefined,
+) {
+  if (provider?.driver !== codexAgent.driver || provider.enabled === false) return null;
+  const settings = readCodexHomeSettings(provider.config);
+  if (Option.isNone(settings)) return null;
+  const { homePath, binaryPath, isolated } = settings.value;
+  if (!isolated || !isAbsolute(homePath) || !isAbsolute(binaryPath)) return null;
+  return { path: homePath, binaryPath };
+}
 
 export function managedCodexProvider<
   Model extends { readonly slug: string; readonly name: string },

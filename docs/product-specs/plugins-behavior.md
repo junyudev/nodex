@@ -106,7 +106,7 @@ instruction or instruction file opened from a chat opens beside that chat instea
   Codex. Local command servers receive their declared environment and
   plugin paths. On Windows, they also receive the system root. Servers that need a sign-in, connected
   apps and hooks stay in Codex, because their credentials and review live there; Installation ›
-  Agents names them. Browser, Chrome and Computer Use reach every Agent once, as Desktop Tools.
+  Agents names them. Desktop Tools deliver the Browser and Computer Use skills to local Agents.
   OpenCode does not receive plugins yet. Disabling or uninstalling a plugin, or narrowing its
   Projects, cuts off its servers for other Agents as soon as Nodex reads the change; a call
   already running finishes, and its result is not returned.
@@ -194,9 +194,10 @@ use the same asset authorization as plugin logos, with an HTTPS small-icon fallb
 Switches address the installed skill by name when it contains a colon, otherwise by path.
 `skillsError` distinguishes a failed inventory read from a complete inventory with no match.
 
-Each Profile's Browser, Chrome and Computer Use plugins are managed desktop tools. Local
-inventory omits foreign desktop copies, retains unrelated same-name plugins, and presents
-installed managed tools as effectively enabled. Managed IDs, alternate identities,
+Each Profile's Browser and Computer Use plugins are managed desktop tools. Browser Settings
+controls access to existing browser profiles. Local inventory omits foreign desktop copies,
+retains unrelated same-name plugins, and presents installed managed tools as effectively
+enabled. Managed IDs, alternate identities,
 contained skills and their source marketplace cannot bypass protection through direct
 commands. Required installations cannot be uninstalled; administrator-disabled plugins
 cannot be toggled. Hidden desktop copies also protect their source marketplaces from page

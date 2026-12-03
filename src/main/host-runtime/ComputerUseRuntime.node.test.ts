@@ -449,7 +449,7 @@ describe("DesktopToolRuntime", () => {
               codexHome: "/codex",
               codexDesktopToolsCompatible: () => false,
               runtimeStateHome,
-              availableBackends: () => ["iab", "chrome"],
+              availableBackends: () => (chromeReady ? ["iab", "chrome"] : ["iab"]),
               computerUse: ComputerUseRuntime.of({
                 current: () => computerUse,
                 ensureReady: Effect.sync(() => {
@@ -460,49 +460,37 @@ describe("DesktopToolRuntime", () => {
                 managedServiceSnapshot: () => ({ generation: 0, status: "pending" }),
                 reconcileManagedService: () => Effect.succeed({ generation: 0, status: "pending" }),
               }),
-              plugins: () =>
-                Effect.succeed({
-                  ensureInstalled: Effect.sync(() => {
-                    readiness.push("plugins");
-                    pluginResult = {
-                      status: "ready",
-                      enabled: browserReady,
-                      installedVersion: "1.0.0-test",
-                      marketplaceRoot: "/reconciled/marketplace",
-                      chrome: chromeReady
-                        ? {
-                            status: "ready",
-                            enabled: true,
-                            installedVersion: "1.0.0-test",
-                            pluginRoot: "/reconciled/chrome",
-                          }
-                        : {
-                            status: "unavailable",
-                            reason: "backend-unavailable",
-                            message: "unavailable",
-                          },
-                      computerUse: computerReady
-                        ? {
-                            status: "ready",
-                            enabled: true,
-                            installedVersion: "1.0.0-test",
-                            pluginRoot: "/reconciled/computer-use",
-                          }
-                        : {
-                            status: "unavailable",
-                            reason: "capability-unavailable",
-                            message: "unavailable",
-                          },
-                    };
-                    return pluginResult;
-                  }),
-                  result: Effect.sync(() => pluginResult),
+              hostPlugins: () =>
+                Effect.sync(() => {
+                  readiness.push("plugins");
+                  pluginResult = {
+                    status: "ready",
+                    enabled: browserReady,
+                    installedVersion: "1.0.0-test",
+                    marketplaceRoot: "/reconciled/marketplace",
+                    computerUse: computerReady
+                      ? {
+                          status: "ready",
+                          enabled: true,
+                          installedVersion: "1.0.0-test",
+                          pluginRoot: "/reconciled/computer-use",
+                        }
+                      : {
+                          status: "unavailable",
+                          reason: "capability-unavailable",
+                          message: "unavailable",
+                        },
+                  };
+                  return pluginResult;
                 }),
               artifactTemplatePickerEnabled: Effect.die(
                 "host tools must not prepare artifact templates",
               ),
-              listPlugins: () => Effect.die("host tools must not inspect foreign plugins"),
-              listSkills: () => Effect.die("host tools must not inspect artifact templates"),
+              localPlugins: {
+                client: { request: () => Effect.die("unexpected app-server request") },
+                listPlugins: () => Effect.die("host tools must not inspect foreign plugins"),
+                listSkills: () => Effect.die("host tools must not inspect artifact templates"),
+              },
               readConfigRequirements: Effect.succeed({
                 requirements: null,
                 supportsIndependentSpeedModes: false,
@@ -530,7 +518,6 @@ describe("DesktopToolRuntime", () => {
         const all = yield* runtime.desktopTools;
         assert.deepEqual(all?.pluginRoots, [
           path.join("/reconciled/marketplace", "plugins", "browser"),
-          "/reconciled/chrome",
           "/reconciled/computer-use",
         ]);
         assert.equal(all?.server.env.BROWSER_USE_AVAILABLE_BACKENDS, "iab,chrome");
