@@ -27,7 +27,8 @@ import { windowRuntimeWorkId } from "./AgentRuntimeWork";
 
 /** Today's runtime-short snapshot excluding the platform-dependent fixture metadata. */
 const SHORT_SNAPSHOT_BYTES = 43_385;
-const DUAL_WINDOW_STREAM_BYTES = 2_006;
+/** Three text patches, including the controlled fixture's turn-qualified item IDs. */
+const DUAL_WINDOW_STREAM_BYTES = 2_066;
 
 it.live(
   "runtime-short: opening and switching back to a conversation does today's fixed work at each boundary",
@@ -161,6 +162,7 @@ it.live(
         };
         const perWindow = windows.map((_, index) => ({
           runtimeToMain: delta(main[index]!, atStart[index]!, "runtime.event:"),
+          patches: delta(main[index]!, atStart[index]!, "runtime.event:item-patch"),
           deliveries: delta(main[index]!, atStart[index]!, "renderer.delivery:"),
           leaves: delta(renderer[index]!, rendererAtStart[index]!, "renderer.leaf"),
           events: delta(renderer[index]!, rendererAtStart[index]!, "renderer.event:"),
@@ -179,12 +181,13 @@ it.live(
 
         // Each window holds its own upstream observation of the one Thread.
         expect(allObserves).toBe(corpus.observers);
-        // Every paragraph reaches each window once, as the whole reply so far.
+        // Every paragraph reaches each window once as a patch to the live reply.
         for (const window of perWindow) {
           expect(window.runtimeToMain.count).toBe(
             corpusStreamChunks(stream, stream.items[0]!).length,
           );
           expect(window.runtimeToMain.bytes).toBeLessThanOrEqual(DUAL_WINDOW_STREAM_BYTES);
+          expect(window.patches.count).toBe(window.runtimeToMain.count);
           expect(window.deliveries.count).toBe(window.runtimeToMain.count);
           expect(window.events.count).toBe(window.runtimeToMain.count);
           // Only the streamed reply's own leaf changes; its siblings stay untouched.
