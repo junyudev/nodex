@@ -1,9 +1,15 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createBuildIdentity } from "./release/candidate";
 import { describe, expect, test } from "vite-plus/test";
 
 import {
   assertLocalInstallDestination,
   createFreshLocalMacPackagePlan,
   parseLocalMacInstallOptions,
+  usesOfficialUpdates,
+  prepareLocalMacEnvironment,
   type LocalMacBuildInstallOptions,
 } from "./install-local-macos";
 
@@ -31,6 +37,51 @@ describe.skipIf(process.platform === "win32")("local macOS app installer", () =>
     expect(parsed.installCli).toBe(true);
     expect(parsed.targetArch).toBe("arm64");
     expect(parsed.strictSign).toBe(false);
+  });
+
+  test("selects official updates by destination and honors opt-out for fresh and prebuilt apps", () => {
+    const production = [
+      "--destination",
+      "/Applications/Nodex.app",
+      "--allow-production-destination",
+    ];
+    for (const source of [[], ["--app-path", "/tmp/Nodex.app"]]) {
+      const enabled = (...args: string[]) =>
+        usesOfficialUpdates(parseLocalMacInstallOptions([...source, ...args], "arm64"));
+      expect(enabled()).toBe(false);
+      expect(enabled("--destination", "/tmp/Nodex.app")).toBe(false);
+      expect(enabled(...production)).toBe(true);
+      expect(enabled(...production, "--disable-updates")).toBe(false);
+    }
+  });
+
+  test("uses the same release identity for Sparkle, the prepared build and the app bundle", () => {
+    const root = mkdtempSync(join(tmpdir(), "nodex-local-install-"));
+    try {
+      const identity = createBuildIdentity({
+        mainlineOrdinal: 842,
+        sourceDate: "2026-10-29",
+        sourceSha: "a".repeat(40),
+        sourceTree: "b".repeat(40),
+        version: "0.6.2",
+      });
+      const plan = createFreshLocalMacPackagePlan(root, "arm64", "test", false, identity);
+      mkdirSync(plan.outputRoot, { recursive: true });
+      const environment = prepareLocalMacEnvironment(plan);
+      expect(environment.NODEX_APP_UPDATES).toBe("enabled");
+      expect(environment.NODEX_BUILD_VERSION).toBe("1.8.42");
+      expect(JSON.parse(readFileSync(environment.NODEX_BUILD_IDENTITY_PATH ?? "", "utf8"))).toEqual(
+        identity,
+      );
+      expect(plan.commands.flatMap((command) => command.arguments)).toContain(
+        "--config.buildVersion=1.8.42",
+      );
+      const development = prepareLocalMacEnvironment(createFreshLocalMacPackagePlan(root, "arm64"));
+      expect(development.NODEX_APP_UPDATES).toBe("disabled");
+      expect(development.NODEX_BUILD_IDENTITY_PATH).toBeUndefined();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   test("accepts an explicit strict-sign override for release-equivalent signing", () => {

@@ -420,7 +420,19 @@ const verifyMacCodeObjectEntitlements = (input: {
   readonly nativeCodeObjects: readonly string[];
   readonly sparkleCodeObjects: readonly string[];
 }): void => {
-  const productName = basename(input.appPath, ".app");
+  // The installer temporarily renames the outer bundle while staging it.
+  const productName = run(
+    "/usr/bin/plutil",
+    [
+      "-extract",
+      "CFBundleExecutable",
+      "raw",
+      "-o",
+      "-",
+      join(input.appPath, "Contents/Info.plist"),
+    ],
+    "Read packaged executable name",
+  ).stdout.trim();
   const electronCodeObjects = [
     join(input.appPath, "Contents/Frameworks/Electron Framework.framework"),
     join(input.appPath, `Contents/Frameworks/${productName} Helper.app`),
