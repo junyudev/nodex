@@ -1,3 +1,4 @@
+import { displayOptions, propertyLabel } from "@/lib/database-labels";
 import { getIntl, type IntlShape } from "@/lib/i18n";
 import type {
   DatabaseViewFilterNode,
@@ -57,22 +58,23 @@ const taskFilterProperty = (
 ): DatabaseTaskFilterProperty | null => {
   const role = matchBuiltInDataSourceProperty(property);
   if (role !== "status" && role !== "priority" && role !== "tags") return null;
-  const authoredOptions = readDatabasePropertyOptions(property);
+  const authoredOptions = displayOptions(role, readDatabasePropertyOptions(property), intl);
   const fallbackOptions =
     role === "status"
-      ? WORKFLOW_STATUS_ORDER.map((id) => ({
-          id,
-          name:
-            authoredOptions.find((option) => option.id === id)?.name ??
-            intl.formatMessage(DEFAULT_WORKFLOW_STATUS_LABEL_MESSAGES[id]),
-        }))
+      ? WORKFLOW_STATUS_ORDER.map(
+          (id) =>
+            authoredOptions.find((option) => option.id === id) ?? {
+              id,
+              name: intl.formatMessage(DEFAULT_WORKFLOW_STATUS_LABEL_MESSAGES[id]),
+            },
+        )
       : role === "priority"
         ? PRIORITY_VALUES.map((id) => ({ id, name: getPriorityLabel(id, intl) }))
         : observedOptions;
   return {
     role,
     propertyId: property.propertyId,
-    name: property.name,
+    name: propertyLabel(property, intl),
     options:
       role === "status"
         ? fallbackOptions

@@ -1,3 +1,10 @@
+import {
+  selectedPropertyLabel,
+  propertyLabel,
+  propertySearchText,
+  viewLabel,
+  optionLabel,
+} from "@/lib/database-labels";
 import { defineMessage, useIntl, type MessageDescriptor } from "@/lib/i18n";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { PropertyEditorIcon } from "@/components/database/property-editor-icons";
@@ -598,7 +605,8 @@ function ViewOverview({
               id: "settings.database.viewName",
               defaultMessage: "View name",
             })}
-            value={activeView.name}
+            key={activeView.name}
+            value={viewLabel(activeView, intl)}
             busy={runtime.pendingKey !== null}
             variant="framed"
             focusRequest={viewNameFocusRequest}
@@ -673,10 +681,11 @@ function ViewOverview({
           label={intl.formatMessage({ id: "settings.database.group", defaultMessage: "Group" })}
           value={
             activeView.config.presentation.group
-              ? (authority.source.properties.find(
-                  (property) =>
-                    property.propertyId === activeView.config.presentation.group?.propertyId,
-                )?.name ??
+              ? (selectedPropertyLabel(
+                  authority.source.properties,
+                  activeView.config.presentation.group?.propertyId,
+                  intl,
+                ) ??
                 intl.formatMessage({ id: "settings.database.grouped", defaultMessage: "Grouped" }))
               : intl.formatMessage({
                   id: "settings.database.notGrouped",
@@ -693,10 +702,11 @@ function ViewOverview({
           })}
           value={
             activeView.config.presentation.subgroup
-              ? (authority.source.properties.find(
-                  (property) =>
-                    property.propertyId === activeView.config.presentation.subgroup?.propertyId,
-                )?.name ??
+              ? (selectedPropertyLabel(
+                  authority.source.properties,
+                  activeView.config.presentation.subgroup?.propertyId,
+                  intl,
+                ) ??
                 intl.formatMessage({
                   id: "settings.database.subGrouped",
                   defaultMessage: "Sub-grouped",
@@ -893,7 +903,9 @@ function PropertyVisibilityRowContent({
         property={property}
         className="ml-1 icon-xs shrink-0 text-token-text-primary"
       />
-      <span className="ml-2 min-w-0 flex-1 truncate text-token-text-primary">{property.name}</span>
+      <span className="ml-2 min-w-0 flex-1 truncate text-token-text-primary">
+        {propertyLabel(property, intl)}
+      </span>
       {overlay ? (
         <span
           aria-hidden
@@ -908,8 +920,11 @@ function PropertyVisibilityRowContent({
         <button
           type="button"
           aria-label={intl.formatMessage(
-            { id: "settings.database.text", defaultMessage: "{value} {name}" },
-            { value: visible ? "Hide" : "Show", name: property.name },
+            {
+              id: "settings.database.visibilityAction",
+              defaultMessage: "{action, select, hide {Hide} other {Show}} {name}",
+            },
+            { action: visible ? "hide" : "show", name: propertyLabel(property, intl) },
           )}
           disabled={busy}
           onClick={onToggle}
@@ -1091,7 +1106,8 @@ function ViewPropertiesRoute({
     );
   };
   const matchesQuery = (property: DataSourcePropertyRecordV2) =>
-    !deferredQuery || property.name.toLocaleLowerCase().includes(deferredQuery);
+    !deferredQuery ||
+    propertySearchText(property, intl).toLocaleLowerCase().includes(deferredQuery);
   const filteredShown = shownProperties.filter(matchesQuery);
   const filteredHidden = hiddenProperties.filter(matchesQuery);
   const showName = !deferredQuery || "name".includes(deferredQuery);
@@ -1392,7 +1408,7 @@ function ViewGroupingRoute({
             })}
             value={selected?.propertyId ?? ""}
             valueLabel={
-              candidates.find((property) => property.propertyId === selected?.propertyId)?.name ??
+              selectedPropertyLabel(candidates, selected?.propertyId, intl) ??
               (kind === "group"
                 ? intl.formatMessage({
                     id: "settings.database.noGrouping",
@@ -1441,7 +1457,8 @@ function ViewGroupingRoute({
                   ]),
               ...candidates.map((property) => ({
                 value: property.propertyId,
-                label: property.name,
+                label: propertyLabel(property, intl),
+                searchText: propertySearchText(property, intl),
               })),
             ]}
             className="w-full"
@@ -1929,7 +1946,7 @@ function ConditionalColorPicker({
               id: "settings.database.backgroundColorFor",
               defaultMessage: "Background color for {name}",
             },
-            { name: property.name },
+            { name: propertyLabel(property, intl) },
           )}
           disabled={disabled}
           className="inline-flex h-6 min-w-0 max-w-[164px] shrink-0 items-center gap-1 rounded-md px-1 text-sm text-token-text-primary outline-hidden hover:bg-token-foreground/5 focus-visible:ring-2 focus-visible:ring-token-focus-border disabled:opacity-40"
@@ -2048,7 +2065,7 @@ function SortableConditionalColorRule({
             id: "settings.database.reorderConditionalColorFor",
             defaultMessage: "Reorder conditional color for {name}",
           },
-          { name: property.name },
+          { name: propertyLabel(property, intl) },
         )}
         disabled={disabled}
         {...attributes}
@@ -2068,7 +2085,7 @@ function SortableConditionalColorRule({
               id: "settings.database.conditionalColorOperatorFor",
               defaultMessage: "Conditional color operator for {name}",
             },
-            { name: property.name },
+            { name: propertyLabel(property, intl) },
           )}
           value={rule.operator}
           valueLabel={intl.formatMessage(FILTER_OPERATOR_MESSAGES[rule.operator])}
@@ -2098,7 +2115,7 @@ function SortableConditionalColorRule({
               id: "settings.database.deleteConditionalColorFor",
               defaultMessage: "Delete conditional color for {name}",
             },
-            { name: property.name },
+            { name: propertyLabel(property, intl) },
           )}
           disabled={disabled}
           onClick={onDelete}
@@ -2434,7 +2451,7 @@ function ViewConditionalColorRoute({
             options={eligibleProperties.map((property) => ({
               value: property.propertyId,
               label: <DatabaseRulePropertyLabel property={property} />,
-              searchText: property.name,
+              searchText: propertySearchText(property, intl),
             }))}
             onValueChange={(propertyId) => {
               const property = eligibleProperties.find(
@@ -2470,7 +2487,8 @@ function SourcePropertiesRoute({
   const properties = source.properties.filter(
     (property) =>
       property.lifecycle === "active" &&
-      (!deferredQuery || property.name.toLocaleLowerCase().includes(deferredQuery)),
+      (!deferredQuery ||
+        propertySearchText(property, intl).toLocaleLowerCase().includes(deferredQuery)),
   );
   const deletedCount = source.properties.filter(
     (property) => property.lifecycle === "deleted",
@@ -2499,7 +2517,7 @@ function SourcePropertiesRoute({
           <RailRow
             key={property.propertyId}
             icon={Icon}
-            label={property.name}
+            label={propertyLabel(property, intl)}
             onClick={() =>
               push({
                 kind: "property",
@@ -2793,7 +2811,8 @@ function PropertyRoute({
               id: "settings.database.propertyName",
               defaultMessage: "Property name",
             })}
-            value={property.name}
+            key={property.name}
+            value={propertyLabel(property, intl)}
             busy={runtime.pendingKey !== null || !policy.canRename}
             onCommit={async (name) => {
               await runtime.mutate({
@@ -3546,9 +3565,10 @@ function PropertyOptionsRoute({
               <InlineNameEditor
                 label={intl.formatMessage(
                   { id: "settings.database.option", defaultMessage: "Option {name}" },
-                  { name: option.name },
+                  { name: optionLabel(property.propertyId, option, intl) },
                 )}
-                value={option.name}
+                key={option.name}
+                value={optionLabel(property.propertyId, option, intl)}
                 busy={runtime.pendingKey !== null}
                 onCommit={(nextName) => putOption(option, nextName, option.color)}
               />
@@ -3556,7 +3576,7 @@ function PropertyOptionsRoute({
             <DatabaseViewSelect
               ariaLabel={intl.formatMessage(
                 { id: "settings.database.colorFor", defaultMessage: "Color for {name}" },
-                { name: option.name },
+                { name: optionLabel(property.propertyId, option, intl) },
               )}
               value={option.color ?? "gray"}
               valueLabel={option.color ?? "gray"}
@@ -3570,7 +3590,7 @@ function PropertyOptionsRoute({
               size="xs"
               ariaLabel={intl.formatMessage(
                 { id: "settings.database.moveOptionUp", defaultMessage: "Move option {name} up" },
-                { name: option.name },
+                { name: optionLabel(property.propertyId, option, intl) },
               )}
               disabled={runtime.pendingKey !== null || fixedWorkflowOptions || index === 0}
               onClick={() => {
@@ -3587,7 +3607,7 @@ function PropertyOptionsRoute({
                   id: "settings.database.moveOptionDown",
                   defaultMessage: "Move option {name} down",
                 },
-                { name: option.name },
+                { name: optionLabel(property.propertyId, option, intl) },
               )}
               disabled={
                 runtime.pendingKey !== null || fixedWorkflowOptions || index === options.length - 1
@@ -3606,7 +3626,7 @@ function PropertyOptionsRoute({
               tone="danger"
               ariaLabel={intl.formatMessage(
                 { id: "settings.database.deleteOption", defaultMessage: "Delete option {name}" },
-                { name: option.name },
+                { name: optionLabel(property.propertyId, option, intl) },
               )}
               disabled={runtime.pendingKey !== null || fixedWorkflowOptions}
               onClick={() => {
@@ -3796,7 +3816,7 @@ function PageLayoutRoute({
               className="icon-xs shrink-0 text-token-text-primary"
             />
             <span className="ml-1 min-w-0 flex-1 truncate text-sm leading-[16.8px] text-token-text-primary">
-              {property.name}
+              {propertyLabel(property, intl)}
             </span>
             <DatabaseViewSelect
               ariaLabel={intl.formatMessage(
@@ -3804,7 +3824,7 @@ function PageLayoutRoute({
                   id: "settings.database.pageVisibilityFor",
                   defaultMessage: "Page visibility for {name}",
                 },
-                { name: property.name },
+                { name: propertyLabel(property, intl) },
               )}
               value={entry.visibility}
               valueLabel={
@@ -3837,7 +3857,7 @@ function PageLayoutRoute({
                     id: "settings.database.moveUpInPageLayout",
                     defaultMessage: "Move {name} up in Page layout",
                   },
-                  { name: property.name },
+                  { name: propertyLabel(property, intl) },
                 )}
                 disabled={runtime.pendingKey !== null || index === 0}
                 onClick={() => {
@@ -3857,7 +3877,7 @@ function PageLayoutRoute({
                     id: "settings.database.moveDownInPageLayout",
                     defaultMessage: "Move {name} down in Page layout",
                   },
-                  { name: property.name },
+                  { name: propertyLabel(property, intl) },
                 )}
                 disabled={runtime.pendingKey !== null || index === layout.entries.length - 1}
                 onClick={() => {
@@ -3893,7 +3913,7 @@ function DeletedPropertiesRoute({ runtime }: { readonly runtime: DatabaseSetting
             <div className="flex min-h-9 items-center gap-2">
               <PropertyEditorIcon property={property} className="size-4 text-token-text-primary" />
               <span className="min-w-0 flex-1 truncate text-left text-sm text-token-text-primary">
-                {property.name}
+                {propertyLabel(property, intl)}
               </span>
               <NodexButton
                 size="xs"
@@ -3922,7 +3942,7 @@ function DeletedPropertiesRoute({ runtime }: { readonly runtime: DatabaseSetting
                     id: "settings.database.permanentlyDelete",
                     defaultMessage: "Permanently delete {name}",
                   },
-                  { name: property.name },
+                  { name: propertyLabel(property, intl) },
                 )}
                 disabled={
                   runtime.pendingKey !== null || !property.managementPolicy.canPermanentlyDelete
@@ -3943,7 +3963,7 @@ function DeletedPropertiesRoute({ runtime }: { readonly runtime: DatabaseSetting
                       defaultMessage:
                         "Permanently delete “{name}”, its saved values, and retire this identity? This cannot be undone.",
                     },
-                    { name: property.name },
+                    { name: propertyLabel(property, intl) },
                   )}
                 </p>
                 <div className="mt-2 flex justify-end gap-1.5 pr-2">

@@ -1,3 +1,4 @@
+import { propertyLabel, propertySearchText } from "@/lib/database-labels";
 import {
   defineMessage,
   defineMessages,
@@ -139,13 +140,14 @@ export function DatabaseRulePropertyLabel({
   readonly property: DataSourcePropertyRecordV2;
   readonly className?: string;
 }) {
+  const intl = useIntl();
   return (
     <span className={cn("flex min-w-0 items-center gap-1.5", className)}>
       <PropertyEditorIcon
         property={property}
         className="size-4 shrink-0 text-token-text-secondary"
       />
-      <span className="truncate">{property.name}</span>
+      <span className="truncate">{propertyLabel(property, intl)}</span>
     </span>
   );
 }
@@ -625,7 +627,7 @@ function RelationFilterValuePicker({
               id: "database.databaseViewFilterEditors.searchPagesForProperty",
               defaultMessage: "Search Pages for {property}",
             },
-            { property: property.name },
+            { property: propertyLabel(property, intl) },
           )}
           className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-token-description-foreground"
         />
@@ -708,7 +710,9 @@ function RelationFilterValuePicker({
       <NodexPopoverTrigger disabled={disabled || !routingContext}>
         <button
           type="button"
-          aria-label={intl.formatMessage(filterValueMessage, { property: property.name })}
+          aria-label={intl.formatMessage(filterValueMessage, {
+            property: propertyLabel(property, intl),
+          })}
           className={cn(inputClass, "inline-flex max-w-48 items-center gap-1.5 text-left")}
         >
           <PageIcon className="size-3.5 shrink-0" />
@@ -757,6 +761,7 @@ export function DatabaseViewFilterValueField({
   readonly onChange: (value: DatabaseJsonValue) => void;
 }) {
   const intl = useIntl();
+  const displayName = propertyLabel(property, intl);
   const role = resolveDataSourcePropertyPresentationRole(property);
   const fillRow = presentation === "quick" || presentation === "conditional";
   const semanticKind: SemanticSelectPropertyKind | null =
@@ -784,7 +789,9 @@ export function DatabaseViewFilterValueField({
       return (
         <div
           role="listbox"
-          aria-label={intl.formatMessage(filterValueMessage, { property: property.name })}
+          aria-label={intl.formatMessage(filterValueMessage, {
+            property: displayName,
+          })}
           className="p-1"
         >
           {[
@@ -818,7 +825,9 @@ export function DatabaseViewFilterValueField({
     }
     return (
       <DatabaseViewSelect
-        ariaLabel={intl.formatMessage(filterValueMessage, { property: property.name })}
+        ariaLabel={intl.formatMessage(filterValueMessage, {
+          property: displayName,
+        })}
         value={value}
         valueLabel={
           value === "true"
@@ -850,20 +859,23 @@ export function DatabaseViewFilterValueField({
       options,
       selectedId,
       "ready",
+      intl,
     );
     const selectedOption = presentedOptions.find((option) => option.id === selectedId);
     return (
       <SemanticSelectPropertyEditor
         host={presentation === "quick" ? "embedded" : "popover"}
         kind={semanticKind}
-        label={property.name}
-        triggerAriaLabel={intl.formatMessage(filterValueMessage, { property: property.name })}
+        label={displayName}
+        triggerAriaLabel={intl.formatMessage(filterValueMessage, {
+          property: displayName,
+        })}
         options={options}
         selectedId={selectedId}
         disabled={disabled}
         presentation="compact"
         searchPlaceholder={intl.formatMessage(searchPropertyOptionsMessage, {
-          property: property.name,
+          property: displayName,
         })}
         contentClassName="w-[260px]"
         emptyOptionLabel={intl.formatMessage(
@@ -871,7 +883,7 @@ export function DatabaseViewFilterValueField({
             id: "database.databaseViewFilterEditors.emptyPropertyOption",
             defaultMessage: "No {property}",
           },
-          { property: property.name.toLocaleLowerCase() },
+          { property: displayName.toLocaleLowerCase() },
         )}
         allowClear
         onRequestOptions={() => onRequestOptions?.(property)}
@@ -879,7 +891,9 @@ export function DatabaseViewFilterValueField({
         triggerButton={
           <button
             type="button"
-            aria-label={intl.formatMessage(filterValueMessage, { property: property.name })}
+            aria-label={intl.formatMessage(filterValueMessage, {
+              property: displayName,
+            })}
             className={cn(
               inputClass,
               "inline-flex items-center gap-1.5 truncate text-left",
@@ -914,14 +928,16 @@ export function DatabaseViewFilterValueField({
     return (
       <PropertyOptionPicker
         host={presentation === "quick" ? "embedded" : "popover"}
-        label={property.name}
-        triggerAriaLabel={intl.formatMessage(filterValueMessage, { property: property.name })}
+        label={displayName}
+        triggerAriaLabel={intl.formatMessage(filterValueMessage, {
+          property: displayName,
+        })}
         mode={property.valueType === "multi_select" ? "multiple" : "single"}
         options={options}
         selectedIds={selectedIds}
         disabled={disabled}
         searchPlaceholder={intl.formatMessage(searchPropertyOptionsMessage, {
-          property: property.name,
+          property: displayName,
         })}
         onOpen={() => onRequestOptions?.(property)}
         onSelectedIdsChange={(next) =>
@@ -931,7 +947,9 @@ export function DatabaseViewFilterValueField({
         triggerButton={
           <button
             type="button"
-            aria-label={intl.formatMessage(filterValueMessage, { property: property.name })}
+            aria-label={intl.formatMessage(filterValueMessage, {
+              property: displayName,
+            })}
             className={cn(
               inputClass,
               "gap-1.5 truncate text-left",
@@ -951,7 +969,9 @@ export function DatabaseViewFilterValueField({
     return (
       <input
         type="number"
-        aria-label={intl.formatMessage(filterValueMessage, { property: property.name })}
+        aria-label={intl.formatMessage(filterValueMessage, {
+          property: displayName,
+        })}
         value={typeof clause.value === "number" ? String(clause.value) : ""}
         disabled={disabled}
         onChange={(event) =>
@@ -981,7 +1001,7 @@ export function DatabaseViewFilterValueField({
               id: "database.databaseViewFilterEditors.rangeStart",
               defaultMessage: "Filter range start for {property}",
             },
-            { property: property.name },
+            { property: displayName },
           )}
           value={start}
           disabled={disabled}
@@ -1002,7 +1022,7 @@ export function DatabaseViewFilterValueField({
               id: "database.databaseViewFilterEditors.rangeEnd",
               defaultMessage: "Filter range end for {property}",
             },
-            { property: property.name },
+            { property: displayName },
           )}
           value={end}
           disabled={disabled}
@@ -1034,7 +1054,7 @@ export function DatabaseViewFilterValueField({
               id: "database.databaseViewFilterEditors.relativeDirection",
               defaultMessage: "Relative date direction for {property}",
             },
-            { property: property.name },
+            { property: displayName },
           )}
           value={direction}
           valueLabel={
@@ -1066,7 +1086,7 @@ export function DatabaseViewFilterValueField({
               id: "database.databaseViewFilterEditors.relativeCount",
               defaultMessage: "Relative date count for {property}",
             },
-            { property: property.name },
+            { property: displayName },
           )}
           value={count}
           disabled={disabled}
@@ -1081,7 +1101,7 @@ export function DatabaseViewFilterValueField({
               id: "database.databaseViewFilterEditors.relativeUnit",
               defaultMessage: "Relative date unit for {property}",
             },
-            { property: property.name },
+            { property: displayName },
           )}
           value={unit}
           valueLabel={intl.formatMessage(
@@ -1154,7 +1174,7 @@ export function DatabaseViewFilterValueField({
     return (
       <DatePropertyEditor
         host="embedded"
-        label={property.name}
+        label={displayName}
         mode={property.valueType}
         value={stringValue(clause.value) || null}
         revision={property.revision}
@@ -1178,7 +1198,9 @@ export function DatabaseViewFilterValueField({
   return (
     <DebouncedFilterTextInput
       type={type}
-      ariaLabel={intl.formatMessage(filterValueMessage, { property: property.name })}
+      ariaLabel={intl.formatMessage(filterValueMessage, {
+        property: displayName,
+      })}
       value={value}
       disabled={disabled}
       className={fillRow ? "w-full" : undefined}
@@ -1456,7 +1478,7 @@ function FilterClauseCells({
             id: "database.databaseViewFilterEditors.filterProperty",
             defaultMessage: "Filter property {property}",
           },
-          { property: property.name },
+          { property: propertyLabel(property, intl) },
         )}
         search="filter"
         searchPlaceholder={intl.formatMessage({
@@ -1476,7 +1498,7 @@ function FilterClauseCells({
         options={context.properties.map((candidate) => ({
           value: candidate.propertyId,
           label: <DatabaseRulePropertyLabel property={candidate} />,
-          searchText: candidate.name,
+          searchText: propertySearchText(candidate, intl),
         }))}
         size="rule"
         triggerWidth="content"
@@ -1696,7 +1718,7 @@ function FilterOperatorPicker({
           id: "database.databaseViewFilterEditors.filterOperator",
           defaultMessage: "Filter operator for {property}",
         },
-        { property: property.name },
+        { property: propertyLabel(property, intl) },
       )}
       value={clause.operator}
       valueLabel={intl.formatMessage(FILTER_OPERATOR_MESSAGES[clause.operator])}
@@ -1764,7 +1786,9 @@ function AssignmentFilterValue({
     <NodexDropdownButtonTrigger
       size="xs"
       chrome="transparent"
-      aria-label={intl.formatMessage(filterValueMessage, { property: property.name })}
+      aria-label={intl.formatMessage(filterValueMessage, {
+        property: propertyLabel(property, intl),
+      })}
     >
       <PageAssigneeLabel assignee={assignment} />
     </NodexDropdownButtonTrigger>

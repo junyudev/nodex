@@ -1,3 +1,4 @@
+import { viewLabel } from "@/lib/database-labels";
 import { isEventWithinCurrentTarget } from "@/lib/react-event-ownership";
 import { useIntl } from "@/lib/i18n";
 import { DEFAULT_WORKFLOW_STATUS_LABEL_MESSAGES } from "../../../shared/workflow-status";
@@ -367,7 +368,7 @@ export function DatabaseViewReferenceSurface({
   }
 
   const name =
-    model.view.name.trim() ||
+    viewLabel(model.view, intl).trim() ||
     displayHint.trim() ||
     intl.formatMessage({
       id: "components.referenceBlockSurfaces.databaseView",

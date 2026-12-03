@@ -45,7 +45,7 @@ const property = (propertyId: "priority" | "estimate" | "status"): DataSourcePro
   return {
     propertyId: parseDataSourcePropertyId(propertyId),
     dataSourceId: parseDataSourceId("source-test"),
-    name: propertyId,
+    name: propertyId[0]!.toUpperCase() + propertyId.slice(1),
     ...testPropertySemantics("select", options.length),
     systemRole: propertyId === "status" ? "status" : null,
     valueType: "select",

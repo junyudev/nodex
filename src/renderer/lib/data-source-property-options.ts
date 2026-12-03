@@ -49,12 +49,16 @@ const normalizedSearchText = (value: string): string =>
   value.normalize("NFKC").trim().toLocaleLowerCase();
 
 export const filterDataSourcePropertyOptions = (
-  options: readonly DatabasePropertyOption[],
+  options: readonly (DatabasePropertyOption & { readonly canonicalName?: string })[],
   query: string,
 ): readonly DatabasePropertyOption[] => {
   const normalized = normalizedSearchText(query);
   if (!normalized) return options;
-  return options.filter((option) => normalizedSearchText(option.name).includes(normalized));
+  return options.filter(
+    (option) =>
+      normalizedSearchText(option.name).includes(normalized) ||
+      normalizedSearchText(option.canonicalName ?? "").includes(normalized),
+  );
 };
 
 export const canCreateDataSourcePropertyOption = (

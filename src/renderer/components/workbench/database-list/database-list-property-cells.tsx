@@ -1,3 +1,4 @@
+import { propertyLabel } from "@/lib/database-labels";
 import { parsePageAssignee } from "../../../../shared/work-graph";
 import { PageAssigneeLabel } from "@/components/database/page-assignee-label";
 import { type ReactNode } from "react";
@@ -161,6 +162,7 @@ function PropertyEditor({
   readonly authority: DataSourcePageRowV2;
   readonly runtime: DatabaseListPropertyRuntime;
 }) {
+  const intl = useIntl();
   const binding = createDatabaseListPropertyEditorBinding(property, authority, runtime);
   const current = authority.values[property.propertyId];
   const error = binding.error;
@@ -173,7 +175,7 @@ function PropertyEditor({
   }
 
   return (
-    <NodexTooltip tooltipContent={error ?? property.name}>
+    <NodexTooltip tooltipContent={error ?? propertyLabel(property, intl)}>
       <span
         className="inline-flex min-w-0 shrink-0 items-center"
         data-list-property={property.propertyId}

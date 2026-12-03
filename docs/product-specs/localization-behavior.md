@@ -32,6 +32,20 @@ translated, and the Simplified Chinese terminology.
 - Untitled chats, built-in tab names, and Library root labels follow the display
   language. Names supplied by the user, a shell, or a website remain as written.
 
+## Database names
+
+- A reserved Property uses its translated label while its stored name exactly matches
+  the English default. Status and Priority options also match the owning Property
+  and option ID. Custom Properties, tags and renamed options keep their spelling.
+  Restoring the canonical spelling opts back into translation.
+- The default View follows the language when its name matches its layout's default
+  (Board or List). Other saved Views and Database names, including Project names
+  ending in DB, are content. Changing the display language never renames anything.
+  Name editors start with the displayed label. Confirming it unchanged leaves the
+  stored name alone. Property and option pickers accept translated and stored names.
+- Present Database names through `src/renderer/lib/database-labels.ts`. Keep the
+  original records for edits, links, exports and Agent tools.
+
 ## Writing translatable copy
 
 - Every user-visible string is a message: a stable dotted `id`, an English ICU

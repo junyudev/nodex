@@ -1,3 +1,5 @@
+import { getIntl } from "@/lib/i18n";
+import { propertyLabel } from "@/lib/database-labels";
 import type {
   DatabaseViewFilterGroup,
   DatabaseViewFilterNode,
@@ -293,7 +295,10 @@ export const duplicateDataSourcePropertyOperation = (input: {
     expectedDataSourceRevision: input.source.dataSource.schemaRevision,
     expectedPropertyRevision: input.property.revision,
     newPropertyId,
-    name: `${input.property.name} copy`,
+    name: getIntl().formatMessage(
+      { id: "database.defaults.copy", defaultMessage: "{name} copy" },
+      { name: propertyLabel(input.property, getIntl()) },
+    ),
     optionIds: input.options.map((option) => ({
       sourceOptionId: parseDataSourceOptionId({
         propertyId: input.property.propertyId,

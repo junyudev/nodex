@@ -1,3 +1,4 @@
+import { propertyLabel, displayOptions } from "@/lib/database-labels";
 import { DatabaseViewSearchNotice } from "./database-view-search-evidence";
 import { getIntl, useIntl } from "@/lib/i18n";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
@@ -577,7 +578,11 @@ function BoardDatabaseViewSurface({
           readonly rows: readonly DatabaseViewRenderRow[];
         }[]
       >();
-    const options = readDatabasePropertyOptions(property);
+    const options = displayOptions(
+      property.propertyId,
+      readDatabasePropertyOptions(property),
+      intl,
+    );
     const optionNames = new Map(options.map((option) => [option.id, option.name]));
     const showEmpty = presentation.display.showEmptyGroups;
     const finiteKeys = showEmpty
@@ -604,7 +609,7 @@ function BoardDatabaseViewSurface({
                       id: "database.databaseViewSurface.noGroupProperty",
                       defaultMessage: "No {property}",
                     },
-                    { property: property.name },
+                    { property: propertyLabel(property, intl) },
                   )
                 : (optionNames.get(key) ??
                   (key === "true"
@@ -1117,13 +1122,17 @@ function BoardDatabaseViewSurface({
           },
         })
       : [];
-    const propertyLabel = values
+    const changesLabel = values
       .flatMap(({ propertyId, value }) => {
         const property = model.query.properties.find(
           (candidate) => candidate.lifecycle === "active" && candidate.propertyId === propertyId,
         );
         if (!property) return [];
-        const options = optionRegistries[propertyId] ?? readDatabasePropertyOptions(property);
+        const options = displayOptions(
+          propertyId,
+          optionRegistries[propertyId] ?? readDatabasePropertyOptions(property),
+          intl,
+        );
         const formatted =
           value === null
             ? intl.formatMessage({
@@ -1148,7 +1157,7 @@ function BoardDatabaseViewSurface({
               id: "database.databaseViewSurface.dropPropertyValue",
               defaultMessage: "{property}: {value}",
             },
-            { property: property.name, value: formatted },
+            { property: propertyLabel(property, intl), value: formatted },
           ),
         ];
       })
@@ -1161,7 +1170,7 @@ function BoardDatabaseViewSurface({
           literal: !readTaskShorthandPagePromotionEnabled() || event.shiftKey,
         })
       : "";
-    const label = [promotionLabel, propertyLabel].filter(Boolean).join(" · ");
+    const label = [promotionLabel, changesLabel].filter(Boolean).join(" · ");
     setDropIndicator((current) =>
       current?.scopeKey === scopeKey &&
       current.index === index &&

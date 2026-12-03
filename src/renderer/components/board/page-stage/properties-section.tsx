@@ -1,3 +1,4 @@
+import { propertyLabel } from "@/lib/database-labels";
 import { presentSessionTitle } from "@/lib/session-title-presentation";
 import { getIntl, useIntl } from "@/lib/i18n";
 import { createElement, useMemo, useState, type ReactNode } from "react";
@@ -443,10 +444,11 @@ function DataSourcePropertyRow({
   readonly trailing?: ReactNode;
   readonly openOnMount: boolean;
 }) {
+  const intl = useIntl();
   return (
     <PageStagePropertyRow
       icon={createElement(dataSourcePropertyIcon(item.property))}
-      label={item.property.name}
+      label={propertyLabel(item.property, intl)}
       data-page-stage-property-id={item.property.propertyId}
     >
       {trailing ? (
@@ -688,7 +690,7 @@ export function PageStagePropertiesSection({ controller }: PageStagePropertiesSe
               ? {
                   key: row.key,
                   icon: createElement(dataSourcePropertyIcon(row.item.property)),
-                  label: row.item.property.name,
+                  label: propertyLabel(row.item.property, intl),
                 }
               : {
                   key: row.key,
@@ -819,7 +821,7 @@ export function PageStagePropertiesSection({ controller }: PageStagePropertiesSe
               )}
             />
           </span>
-          {formatPageStageQuietPropertyCountLabel(tuckedCount, propertiesExpanded)}
+          {formatPageStageQuietPropertyCountLabel(tuckedCount, propertiesExpanded, intl)}
         </button>
       ) : null}
     </section>

@@ -7,7 +7,7 @@ interface PriorityPresentation {
   readonly className: string;
 }
 
-const PRIORITY_LABEL_MESSAGES = defineMessages({
+export const PRIORITY_LABEL_MESSAGES = defineMessages({
   "p0-critical": {
     id: "lib.priorityPresentation.critical",
     defaultMessage: "P0 - Critical",

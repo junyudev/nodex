@@ -1,3 +1,4 @@
+import { selectedPropertyLabel, propertyLabel, propertySearchText } from "@/lib/database-labels";
 import { defineMessages, useIntl } from "@/lib/i18n";
 import { DndContext, type DragEndEvent, type DragStartEvent } from "@dnd-kit/core";
 import {
@@ -338,7 +339,7 @@ function QuickFilterEditor({
             defaultMessage: "Search properties…",
           })}
           value={property.propertyId}
-          valueLabel={property.name}
+          valueLabel={propertyLabel(property, intl)}
           disabled={busy}
           onValueChange={(propertyId) => {
             const next = properties.find((candidate) => candidate.propertyId === propertyId);
@@ -347,7 +348,7 @@ function QuickFilterEditor({
           options={properties.map((candidate) => ({
             value: candidate.propertyId,
             label: <DatabaseRulePropertyLabel property={candidate} />,
-            searchText: candidate.name,
+            searchText: propertySearchText(candidate, intl),
           }))}
           chrome="transparent"
           className="h-5 w-full min-w-0 px-1 text-xs"
@@ -484,7 +485,7 @@ function SortableQuickFilterToken({
                 id: "database.databaseViewRulesBar.editFilterWithProperty",
                 defaultMessage: "Edit filter {property}",
               },
-              { property: property?.name ?? missingProperty },
+              { property: property ? propertyLabel(property, intl) : missingProperty },
             )}
             className={empty ? "bg-token-foreground/5 text-token-text-secondary" : undefined}
             actionPreview={actionPreview}
@@ -498,7 +499,7 @@ function SortableQuickFilterToken({
                   id: "database.databaseViewRulesBar.reorderFilterWithProperty",
                   defaultMessage: "Reorder filter {property}",
                 },
-                { property: property?.name ?? missingProperty },
+                { property: property ? propertyLabel(property, intl) : missingProperty },
               )}
             >
               <DragHandleDotsIcon className="size-3" />
@@ -517,7 +518,9 @@ function SortableQuickFilterToken({
                     },
                     { label: summary.label, value: summary.value },
                   )
-                : (property?.name ?? missingProperty)}
+                : property
+                  ? propertyLabel(property, intl)
+                  : missingProperty}
             </span>
             <ChevronDownIcon className="size-3" />
           </RuleToken>
@@ -620,7 +623,7 @@ function SortableSortRow({
       .map((candidate) => ({
         value: `property:${candidate.propertyId}`,
         label: <DatabaseRulePropertyLabel property={candidate} />,
-        searchText: candidate.name,
+        searchText: propertySearchText(candidate, intl),
       })),
   ].filter((field) => field.value === id || !unavailableFieldKeys.has(field.value));
   return (
@@ -757,7 +760,7 @@ function SortPopover({
       .map((property) => ({
         value: `property:${property.propertyId}`,
         label: <DatabaseRulePropertyLabel property={property} />,
-        searchText: property.name,
+        searchText: propertySearchText(property, intl),
       })),
   ].filter((field) => !ids.includes(field.value));
   const activeSort = visibleSorts.find((sort) => sortKey(sort) === activeId) ?? null;
@@ -851,6 +854,7 @@ function SortPopover({
 }
 
 interface RulePropertyPickerOption {
+  readonly searchText?: string;
   readonly key: string;
   readonly label: string;
   readonly icon: ReactNode;
@@ -893,7 +897,7 @@ function RulePropertyPicker({
   const [query, setQuery] = useState("");
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const candidates = options.filter((option) =>
-    option.label.toLocaleLowerCase().includes(normalizedQuery),
+    (option.searchText ?? option.label).toLocaleLowerCase().includes(normalizedQuery),
   );
   const showSearch = query.length > 0 || options.length > 6;
   return (
@@ -985,7 +989,8 @@ function FilterPropertyPicker({
       })}
       options={candidates.map((property) => ({
         key: property.propertyId,
-        label: property.name,
+        label: propertyLabel(property, intl),
+        searchText: propertySearchText(property, intl),
         icon: <PropertyEditorIcon property={property} className="size-4" />,
         onSelect: () => controller.addQuickFilter(property),
       }))}
@@ -1042,7 +1047,8 @@ function SortPropertyPicker({
       .filter((property) => property.lifecycle === "active" && property.capabilities.sortable)
       .map((property) => ({
         key: `property:${property.propertyId}`,
-        label: property.name,
+        label: propertyLabel(property, intl),
+        searchText: propertySearchText(property, intl),
         icon: <PropertyEditorIcon property={property} className="size-4" />,
         onSelect: () => controller.addSort({ kind: "property", propertyId: property.propertyId }),
       })),
@@ -1394,9 +1400,8 @@ export function DatabaseViewRulesBar({
           <ContinuousSortableDragOverlay>
             {activeFilter ? (
               <div className={TOKEN_CLASS}>
-                {properties.find(
-                  (property) => property.propertyId === activeFilter.clause.propertyId,
-                )?.name ?? intl.formatMessage(messages.filter)}
+                {selectedPropertyLabel(properties, activeFilter.clause.propertyId, intl) ??
+                  intl.formatMessage(messages.filter)}
               </div>
             ) : null}
           </ContinuousSortableDragOverlay>

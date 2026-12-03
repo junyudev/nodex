@@ -1,3 +1,4 @@
+import { viewLabel } from "@/lib/database-labels";
 import { useIntl } from "@/lib/i18n";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import type {
@@ -63,6 +64,7 @@ interface ReferenceModel {
   readonly tooltip: ReactNode;
   /** The live name, carried into the tab or window the reference opens. */
   readonly title?: string;
+  readonly storedName?: string;
 }
 
 function PageReference(
@@ -107,7 +109,7 @@ function ViewReference(
 ) {
   const intl = useIntl();
   const view = useDatabaseViewReadModel(libraryContentRoute, props.destination.viewId);
-  const name = view.data?.view.name.trim();
+  const name = view.data ? viewLabel(view.data.view, intl).trim() : undefined;
   // Only a read that finds no View proves it gone; a failed read leaves the View openable.
   const unavailable = !view.loading && !view.error && !view.data;
   const label =
@@ -147,7 +149,7 @@ function ViewReference(
             }
           />
         ),
-        ...(name ? { title: name } : {}),
+        ...(name && view.data ? { title: name, storedName: view.data.view.name } : {}),
       }}
     />
   );
@@ -448,7 +450,8 @@ function ReferenceSurface({
     variant === "link" &&
     typeof children === "string" &&
     model.title !== undefined &&
-    sameName(children, model.title);
+    (sameName(children, model.title) ||
+      (model.storedName !== undefined && sameName(children, model.storedName)));
   const trigger =
     variant === "mention" || restatesName ? (
       <InlineReferenceVisual

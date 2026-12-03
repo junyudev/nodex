@@ -1,4 +1,4 @@
-import { getIntl } from "@/lib/i18n";
+import { getIntl, type IntlShape } from "@/lib/i18n";
 export type PageStagePropertySignal = "unresolved" | "quiet" | "informative" | "attention";
 
 export interface PageStageQuietPropertiesInput {
@@ -50,17 +50,21 @@ export function resolveLinkedChatsPropertySignal(input: {
   return input.loading ? "unresolved" : "quiet";
 }
 
-export function formatPageStageQuietPropertyCountLabel(count: number, expanded: boolean): string {
+export function formatPageStageQuietPropertyCountLabel(
+  count: number,
+  expanded: boolean,
+  intl: IntlShape = getIntl(),
+): string {
   const normalizedCount = Number.isFinite(count) ? Math.max(0, Math.round(count)) : 0;
   return expanded
-    ? getIntl().formatMessage(
+    ? intl.formatMessage(
         {
           id: "lib.pageStageQuietProperties.hide",
           defaultMessage: "Hide {count, plural, one {# property} other {# properties}}",
         },
         { count: normalizedCount },
       )
-    : getIntl().formatMessage(
+    : intl.formatMessage(
         {
           id: "lib.pageStageQuietProperties.show",
           defaultMessage: "{count, plural, one {# more property} other {# more properties}}",
