@@ -1,5 +1,5 @@
 import { FormattedMessage, useIntl } from "@/lib/i18n";
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { AgentProviderIcon, NodexLogoMarkIcon } from "@/components/shared/icons";
 import { agentDefinition } from "../../../shared/agents/registry";
 import { NodexSwitch } from "@/components/ui/button";
@@ -489,6 +489,10 @@ export function AgentModelsProvider({
   const catalog = useModelPolicyCatalog();
   const account = useNodexAccount(true);
   const signedIn = resolveNodexAccountView(account, intl).signedIn;
+  const { refreshModels } = account;
+  useEffect(() => {
+    if (signedIn) refreshModels();
+  }, [signedIn, refreshModels]);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [pendingCut, setPendingCut] = useState<{
     readonly next: ModelPolicy;

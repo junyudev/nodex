@@ -624,7 +624,7 @@ it.effect("reports paused supply and checkout errors without changing wallet cre
   }).pipe(Effect.scoped),
 );
 
-it.effect("renews remembered model access once per launch and keeps it when offline", () =>
+it.effect("renews remembered model access on launch and keeps it when offline", () =>
   Effect.gen(function* () {
     const stale = { ...modelAccessFixture, models: modelAccessFixture.models.slice(0, 3) };
     for (const online of [true, false]) {
@@ -788,4 +788,78 @@ it.effect("a hidden meter skips credit after an already-started model exchange c
       expect(balances).toBe(1);
     }),
   ),
+);
+
+it.effect(
+  "refreshes signed-in grants on supply changes with the meter hidden and retries a failed exchange",
+  () =>
+    Effect.gen(function* () {
+      let changed = false;
+      let offline = false;
+      const next = {
+        ...modelAccessFixture,
+        models: [{ id: "future", label: "Future", protocol: "openai" as const }],
+      };
+      const value = yield* harness(
+        { load: Effect.succeed(alice) },
+        {
+          status: Effect.sync(() =>
+            changed
+              ? {
+                  ...modelStatusFixture,
+                  models: [
+                    { id: "future", available: true },
+                    { id: "public-only", available: true },
+                  ],
+                }
+              : modelStatusFixture,
+          ),
+          exchange: () =>
+            Effect.suspend(() =>
+              offline
+                ? Effect.fail(new NodexModelAccessError({ code: "unavailable" }))
+                : Effect.succeed(changed ? next : modelAccessFixture),
+            ),
+        },
+        { meterEnabled: false },
+      );
+      yield* value.owner.refresh;
+      changed = true;
+      offline = true;
+      yield* TestClock.adjust("60 seconds");
+      expect((yield* value.owner.managed)?.access.models).toEqual(modelAccessFixture.models);
+      offline = false;
+      yield* TestClock.adjust("30 seconds");
+      expect((yield* value.owner.managed)?.access.models).toEqual(next.models);
+    }).pipe(Effect.scoped),
+);
+
+it.effect("rechecks unchanged IDs for new labels and retires cached access on denial", () =>
+  Effect.gen(function* () {
+    let denied = false;
+    let label = "First";
+    const value = yield* harness(
+      { load: Effect.succeed(alice) },
+      {
+        exchange: () =>
+          Effect.suspend(() =>
+            denied
+              ? Effect.fail(new NodexModelAccessError({ code: "forbidden_client" }))
+              : Effect.succeed({
+                  ...modelAccessFixture,
+                  models: [{ id: "same", label, protocol: "openai" as const }],
+                }),
+          ),
+      },
+    );
+    yield* value.owner.refresh;
+    expect((yield* value.owner.managed)?.access.models[0]?.label).toBe("First");
+    label = "Renamed";
+    yield* TestClock.adjust("10 minutes");
+    expect((yield* value.owner.managed)?.access.models[0]?.label).toBe("Renamed");
+    denied = true;
+    yield* TestClock.adjust("10 minutes");
+    expect(yield* value.owner.managed).toBeNull();
+    expect((yield* value.owner.read).modelAccessError).toBe("forbidden_client");
+  }).pipe(Effect.scoped),
 );

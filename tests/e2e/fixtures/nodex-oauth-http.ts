@@ -1,5 +1,6 @@
-import { modelPricingFixture } from "../../../src/main/nodex-account/model-access-fixture";
-import { NODEX_MODELS } from "../../../src/shared/nodex-models";
+import type { NodexModelAccess } from "../../../src/main/platform/NodexModelAccessPlatform";
+import { modelPricingFixture, NODEX_MODELS } from "../../../src/main/nodex-account/model-access-fixture";
+
 import { createHash, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 
@@ -39,6 +40,7 @@ export interface NodexOAuthHttpFixture {
   readonly evidence: () => NodexOAuthEvidence;
   readonly authorize: (authorizationUrl: string) => Promise<URL>;
   readonly revokeGrants: () => void;
+  readonly replaceModel: (id: string, next: NodexModelAccess["models"][number]) => void;
   readonly setModelAvailable: (id: string, available: boolean) => void;
   readonly setTopUpAvailable: (available: boolean) => void;
   readonly setBalance: (balance: number) => void;
@@ -73,6 +75,7 @@ export async function startNodexOAuthHttpFixture(
   let verifiedCodeExchanges = 0;
   let refreshes = 0;
   let revocations = 0;
+  let catalog: NodexModelAccess["models"] = NODEX_MODELS;
   let modelAccesses = 0;
   let usageReads = 0;
   let balance = 12.5;
@@ -123,7 +126,7 @@ export async function startNodexOAuthHttpFixture(
       return sendJson(response, 200, {
         creditsPerUsd: 25,
         pricing: modelPricingFixture,
-        models: NODEX_MODELS.map(({ id }) => ({ id, available: modelAvailability.get(id) ?? true })),
+        models: catalog.map(({ id }) => ({ id, available: modelAvailability.get(id) ?? true })),
         topUp: { available: topUpAvailable, currency: "USD", tiers },
       });
     }
@@ -148,10 +151,7 @@ export async function startNodexOAuthHttpFixture(
       if (modelAccessError) return sendJson(response, modelAccessError === "unavailable" ? 503 : 403, { error: { code: modelAccessError, message: "Model access unavailable" } });
       return sendJson(response, 200, {
         apiKey: "scenario-gateway-key", openaiBaseUrl: "https://api.jyu.app/v1", anthropicBaseUrl: "https://api.jyu.app",
-        models: [
-          ...NODEX_MODELS,
-          { id: "unapproved-model", label: "Unapproved", protocol: "openai" },
-        ],
+        models: catalog,
       });
     }
     if (request.method === "GET" && url.pathname === "/v1/usage") {
@@ -296,6 +296,7 @@ export async function startNodexOAuthHttpFixture(
     revokeGrants: () => {
       for (const grant of grants) grant.revoked = true;
     },
+    replaceModel: (id, next) => { catalog = catalog.map((model) => model.id === id ? next : model); },
     setModelAvailable: (id, next) => { modelAvailability.set(id, next); },
     setTopUpAvailable: (next) => { topUpAvailable = next; },
     setBalance: (next) => { balance = next; },

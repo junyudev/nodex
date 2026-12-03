@@ -49,7 +49,7 @@ import {
   type ComposerChatKey,
 } from "@/lib/composer-draft-intents";
 import { nodexCreditBalance } from "../../../shared/nodex-account";
-import { isNodexProviderId, NODEX_MODELS } from "../../../shared/nodex-models";
+import { isNodexProviderId } from "../../../shared/nodex-models";
 import { isManagedRuntimeInstanceId } from "../../../shared/managed-runtime-instances";
 import { useNodexAccount } from "../nodex-account/use-nodex-account";
 import { subscribeNodexAccountChanges } from "../../lib/nodex-account-runtime";
@@ -1692,10 +1692,7 @@ export function useAgentRuntimeConversationAdapter(input: {
   });
   const policyProvider = provider ?? selection.binding ?? undefined;
   const currentModel = provider?.models.find((model) => model.slug === selection.model);
-  const currentModelLabel =
-    currentModel?.name ??
-    NODEX_MODELS.find((model) => model.id === selection.model)?.label ??
-    selection.model;
+  const currentModelLabel = currentModel?.name ?? selection.model;
   const currentModelSpendsCredit = policyProvider ? spendsNodexCredit(policyProvider) : false;
   const currentModelFailure = policyProvider
     ? modelPolicyFailure(

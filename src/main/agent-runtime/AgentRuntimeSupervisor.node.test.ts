@@ -126,7 +126,11 @@ it.live("enforces the saved Profile model switch from the first request to a fre
           driver: provider.driver,
           source: provider.source,
           enabled: false,
-          config: { setupMode: "existing", binaryPath: "/missing" },
+          config: {
+            setupMode: "existing",
+            binaryPath: "/missing",
+            customModels: [{ slug: "gpt-6.1-sol", name: "GPT-6.1 Sol" }],
+          },
         },
       },
     });

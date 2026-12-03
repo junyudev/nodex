@@ -1,7 +1,7 @@
 import type { CodexPackageUnavailableReason } from "@nodex/agent-runtime/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { NODEX_MODELS } from "../../shared/nodex-models";
+
 import type {
   AppComponentState,
   CodexComponentUnavailableReason,
@@ -15,12 +15,7 @@ import * as Stream from "effect/Stream";
 
 export const hasCodexCreditModels = (
   models: readonly { readonly id: string; readonly protocol: string }[],
-): boolean =>
-  models.some(
-    ({ id, protocol }) =>
-      protocol === "openai" &&
-      NODEX_MODELS.some((model) => model.id === id && model.protocol === protocol),
-  );
+): boolean => models.some(({ protocol }) => protocol === "openai");
 
 export const needsCodexComponentForAccounts = (input: {
   readonly usesExternalExecutable: boolean;

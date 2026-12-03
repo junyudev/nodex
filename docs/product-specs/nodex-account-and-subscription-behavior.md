@@ -6,9 +6,9 @@
 
 ## Experience
 
-A person signed in with their Nodex Account can explicitly choose GPT-6.2 Sol, GPT-6.2 Astra,
-GPT-6 Luna, Claude Opus 5.5 or Claude Sonnet 5.5 from the existing model picker. All five have the
-Nodex source label and mark. The GPT models use the existing Codex app-server
+A person signed in with their Nodex Account can choose the models their account offers.
+Settings and the model picker follow additions, renames and removals while Nodex is open.
+Each model carries the Nodex source label and mark. The GPT models use the existing Codex app-server
 driver; Claude uses the existing Claude Agent SDK driver and its bundled runtime.
 They run with the same conversation, tool and workspace behavior as those drivers.
 
@@ -98,9 +98,14 @@ grant/reservation system or recurring-plan projection.
 `Authorization: Bearer <Clerk OAuth access token>` and returns `apiKey`,
 `openaiBaseUrl`, `anthropicBaseUrl` and `models`.
 The protocol URLs are `https://api.jyu.app/v1` for OpenAI Responses and
-`https://api.jyu.app` for Anthropic. One key serves both protocols. Desktop
-accepts only the five declared model IDs with their expected protocols;
-additional server models do not expand this catalog automatically.
+`https://api.jyu.app` for Anthropic. One key serves both protocols. The authenticated response owns model IDs, display names and protocols for this account.
+Desktop accepts unique IDs on the two supported protocols and keeps the gateway origins fixed.
+A change in the public list of IDs triggers a fresh exchange during the regular supply check
+(about once a minute) or when opening a model surface. Desktop also renews access every ten
+minutes to pick up changes such as a new display name or a rotated key. A temporary exchange
+failure keeps the last confirmed list and retries. A denied grant retires managed access.
+Availability changes alone leave model choices and their switches intact. Changes reach open
+windows even when the credit meter is hidden or execution is idle.
 
 Errors have the shape `{error: {code, message}}`: `unauthenticated` (401),
 `forbidden_client` (403), `email_unverified` (403) or `unavailable` (503).

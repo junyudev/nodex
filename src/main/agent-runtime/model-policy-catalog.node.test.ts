@@ -5,6 +5,7 @@ import { projectAgentCatalog } from "../../host/mobile/catalog";
 import { inboxAgentCandidates } from "../../host/inbox-application/inbox-agent-candidates";
 import { selectPageTextRewriteModel } from "../page-text-rewrite/rewrite-model";
 import type { AgentRuntimeOperations } from "@nodex/agent-runtime/contracts";
+import { modelAccessFixture as access } from "../nodex-account/model-access-fixture";
 const alice = {
   issuer: "https://clerk.nodex.jyu.app",
   subject: "alice",
@@ -38,8 +39,8 @@ it("keeps Nodex inventory when managed processes are absent and preserves model 
     "gpt-6.2-sol",
     false,
   );
-  const first = modelPolicyCatalog([], policy, alice);
-  const second = modelPolicyCatalog([], policy, { ...alice, subject: "bob" });
+  const first = modelPolicyCatalog([], policy, { identity: alice, access });
+  const second = modelPolicyCatalog([], policy, { identity: { ...alice, subject: "bob" }, access });
   expect(first).toHaveLength(2);
   expect(second.map((provider) => provider.instanceId)).not.toEqual(
     first.map((provider) => provider.instanceId),
@@ -53,7 +54,7 @@ it("keeps Nodex inventory when managed processes are absent and preserves model 
 });
 it("planner, Mobile and Refine automatic paths skip credit and disabled model defaults", () => {
   const policy = setModelOn(DEFAULT_MODEL_POLICY, native, "off", false);
-  const providers = modelPolicyCatalog([native], policy, alice);
+  const providers = modelPolicyCatalog([native], policy, { identity: alice, access });
   expect(
     automaticModelCatalog(providers).flatMap((provider) =>
       provider.models.map((model) => model.slug),
@@ -74,4 +75,19 @@ it("planner, Mobile and Refine automatic paths skip credit and disabled model de
   expect(projectAgentCatalog(onlyCredit, choice).defaultChoice).toBeNull();
   expect(inboxAgentCandidates(onlyCredit, { now: 0, useModelGuide: false })).toEqual([]);
   expect(selectPageTextRewriteModel(onlyCredit, { suggestionAgent: choice })).toBeNull();
+});
+
+it("projects current grants over late runtime results and removes retired accounts", () => {
+  const managed = { identity: alice, access };
+  const stale = modelPolicyCatalog([native], DEFAULT_MODEL_POLICY, managed);
+  const next = {
+    identity: alice,
+    access: { models: [{ id: "future", label: "Future", protocol: "openai" as const }] },
+  };
+  const updated = modelPolicyCatalog(stale, DEFAULT_MODEL_POLICY, next);
+  expect(updated.map((p) => p.models.map((m) => m.slug))).toEqual([["off", "on"], ["future"]]);
+  for (const account of [null, { identity: { ...alice, subject: "bob" }, access: { models: [] } }])
+    expect(
+      modelPolicyCatalog(stale, DEFAULT_MODEL_POLICY, account).map((p) => p.instanceId),
+    ).toEqual(["codex"]);
 });

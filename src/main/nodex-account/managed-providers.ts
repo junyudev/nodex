@@ -1,11 +1,8 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import type {
-  AgentRuntimeOperations,
-  AgentRuntimeConfiguration,
-} from "@nodex/agent-runtime/contracts";
+import type { AgentRuntimeConfiguration } from "@nodex/agent-runtime/contracts";
 import type { NodexAccountIdentity } from "../../shared/nodex-account";
-import { NODEX_MODELS, isNodexProviderId } from "../../shared/nodex-models";
+
 import type { NodexModelAccess } from "../platform/NodexModelAccessPlatform";
 import {
   managedCodexProvider,
@@ -18,21 +15,6 @@ export const managedNodexAccountId = (identity: NodexAccountIdentity) =>
     .update(JSON.stringify([identity.issuer, identity.subject]))
     .digest("hex")
     .slice(0, 32);
-
-/** A late live or cached catalog cannot reintroduce retired account instances. */
-export function projectManagedNodexCatalog(
-  providers: AgentRuntimeOperations["providers.read"]["output"],
-  managed: { readonly identity: NodexAccountIdentity; readonly access: NodexModelAccess } | null,
-) {
-  const account = managed ? managedNodexAccountId(managed.identity) : null;
-  return providers.filter(
-    (provider) =>
-      (provider.source !== "nodex" && !isNodexProviderId(provider.instanceId)) ||
-      (account !== null &&
-        (provider.instanceId === `nodex_codex_${account}` ||
-          provider.instanceId === `nodex_claude_${account}`)),
-  );
-}
 
 export function managedNodexProviders(
   input: ManagedCodexComponent & {
@@ -47,9 +29,7 @@ export function managedNodexProviders(
   const { identity, access } = input.managed;
   const account = managedNodexAccountId(identity);
   const root = join(input.home, "account", "models", account);
-  const models = NODEX_MODELS.filter((model) =>
-    access.models.some((allowed) => allowed.id === model.id && allowed.protocol === model.protocol),
-  );
+  const models = access.models;
   const codexModels = models.filter((model) => model.protocol === "openai");
   const claudeModels = models.filter((model) => model.protocol === "anthropic");
   const codexHome = join(root, "codex");

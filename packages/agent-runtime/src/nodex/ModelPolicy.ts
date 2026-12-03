@@ -1,4 +1,4 @@
-import { NODEX_MODELS } from "../../../../src/shared/nodex-models.ts";
+import { readCustomModelEntries } from "@nodex/runtime-shared/model";
 import * as Deferred from "effect/Deferred";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -58,6 +58,20 @@ export const providerForPolicy = (
     displayName: declaration?.displayName,
   };
 };
+const declaredModels = (config: unknown) =>
+  readCustomModelEntries(
+    config && typeof config === "object" && "customModels" in config
+      ? config.customModels
+      : undefined,
+  );
+const modelLabel = (
+  providers: ProviderInstanceConfigMap,
+  selection: Pick<ModelSelection, "instanceId" | "model">,
+) =>
+  declaredModels(providers[selection.instanceId]?.config).find(
+    (entry) => entry.slug === selection.model,
+  )?.name;
+
 const service = (
   current: Effect.Effect<Snapshot>,
   replace: (value: Snapshot) => Effect.Effect<void>,
@@ -96,7 +110,7 @@ const service = (
                 providerForPolicy(next.providers, selection.instanceId),
                 selection.model,
                 "person",
-                NODEX_MODELS.find((model) => model.id === selection.model)?.label,
+                modelLabel(next.providers, selection),
               )!,
             ),
           ),
@@ -163,7 +177,7 @@ const service = (
               provider,
               model,
               origin,
-              NODEX_MODELS.find((entry) => entry.id === model)?.label,
+              spendsNodexCredit(provider) ? modelLabel(providers, selection) : undefined,
             );
             if (error) return yield* new ModelPolicyError(error);
           }),
@@ -188,7 +202,11 @@ const withoutCredentials = (providers: ProviderInstanceConfigMap): ProviderInsta
   Object.fromEntries(
     Object.entries(providers).map(([id, provider]) => {
       const { environment: _environment, config: _config, ...safe } = provider;
-      return [id, { ...safe, config: {} }];
+      const config =
+        provider.source === "nodex"
+          ? { customModels: declaredModels(_config).map(({ slug, name }) => ({ slug, name })) }
+          : {};
+      return [id, { ...safe, config }];
     }),
   );
 export const make = Effect.fn("RuntimeModelPolicy.make")(function* (

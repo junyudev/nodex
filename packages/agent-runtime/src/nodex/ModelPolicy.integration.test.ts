@@ -23,7 +23,11 @@ it.live(
           driver: "codex",
           source: "nodex" as const,
           enabled: false,
-          config: { setupMode: "existing", binaryPath: "/missing" },
+          config: {
+            setupMode: "existing",
+            binaryPath: "/missing",
+            customModels: [{ slug: "gpt-6.1-sol", name: "Account Sol" }],
+          },
         },
       };
       return yield* Effect.gen(function* () {
@@ -117,7 +121,7 @@ it.live(
           expect(yield* Effect.flip(send("credit", sender))).toMatchObject({
             code: "model_off",
             retryable: false,
-            message: "GPT-6.1 Sol on Nodex is off in Settings → Agents. Choose another model.",
+            message: "Account Sol on Nodex is off in Settings → Agents. Choose another model.",
           });
         }
         expect(

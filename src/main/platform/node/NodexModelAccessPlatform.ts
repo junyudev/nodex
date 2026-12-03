@@ -12,9 +12,18 @@ export const modelAccessSchema = z.object({
   anthropicBaseUrl: z.literal("https://api.jyu.app"),
   models: z
     .array(
-      z.object({ id: z.string(), label: z.string(), protocol: z.enum(["openai", "anthropic"]) }),
+      z.object({
+        id: z
+          .string()
+          .min(1)
+          .max(256)
+          .regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/u),
+        label: z.string().trim().min(1).max(128),
+        protocol: z.enum(["openai", "anthropic"]),
+      }),
     )
-    .max(100),
+    .max(100)
+    .refine((models) => new Set(models.map((m) => m.id)).size === models.length),
 });
 const errorSchema = z.object({
   error: z.object({

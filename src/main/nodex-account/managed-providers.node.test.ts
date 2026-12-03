@@ -1,6 +1,6 @@
 import path from "node:path";
 import { expect, it } from "vite-plus/test";
-import { managedNodexProviders, projectManagedNodexCatalog } from "./managed-providers";
+import { managedNodexProviders } from "./managed-providers";
 import { modelAccessFixture } from "./model-access-fixture";
 
 const identity = {
@@ -56,21 +56,20 @@ it("declares only the managed models with private per-account homes and credenti
   const token = codex.environment!.find((entry) => entry.name === "NODEX_GATEWAY_API_KEY")!;
   expect(token).toMatchObject({ sensitive: true, value: "synthetic-gateway-key" });
 });
-it("ignores gateway catalog expansion and mismatched protocols", () => {
-  const providers = managedNodexProviders({
-    ...input,
-    managed: {
-      identity,
-      access: {
-        ...modelAccessFixture,
-        models: [
-          { id: "gpt-6.2-sol", label: "Wrong", protocol: "anthropic" },
-          { id: "extra", label: "Extra", protocol: "openai" },
-        ],
+it("runs newly granted models with the matching driver and omits empty providers", () => {
+  const providers = Object.values(
+    managedNodexProviders({
+      ...input,
+      managed: {
+        identity,
+        access: {
+          ...modelAccessFixture,
+          models: [{ id: "future", label: "Future", protocol: "openai" }],
+        },
       },
-    },
-  });
-  expect(providers).toEqual({});
+    }),
+  );
+  expect(providers).toMatchObject([{ driver: "codex", modelAllowlist: ["future"] }]);
 });
 it("retains no signed-out providers and never reuses another account's runtime identity or home", () => {
   expect(managedNodexProviders({ ...input, managed: null })).toEqual({});
@@ -81,20 +80,4 @@ it("retains no signed-out providers and never reuses another account's runtime i
   });
   expect(Object.keys(bob).some((id) => Object.hasOwn(alice, id))).toBe(false);
   expect(Object.values(bob)[0]!.config).not.toEqual(Object.values(alice)[0]!.config);
-});
-
-it("filters retired and other-account catalogs even when their replies arrive late", () => {
-  const catalog = Object.entries(managedNodexProviders(input)).map(([instanceId, provider]) => ({
-    instanceId,
-    source: provider.source,
-    models: [],
-  })) as unknown as import("@nodex/agent-runtime/contracts").AgentRuntimeOperations["providers.read"]["output"];
-  expect(projectManagedNodexCatalog(catalog, null)).toEqual([]);
-  expect(
-    projectManagedNodexCatalog(catalog, {
-      ...input.managed,
-      identity: { ...identity, subject: "bob" },
-    }),
-  ).toEqual([]);
-  expect(projectManagedNodexCatalog(catalog, input.managed)).toEqual(catalog);
 });

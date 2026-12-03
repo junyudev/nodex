@@ -240,6 +240,17 @@ test("offers prepaid Nodex models and credit only for the signed-in account", as
     await refreshNodexAccount(page);
     await expect(page.getByLabel("Remaining credits")).toHaveText("0");
     await page.screenshot({ path: test.info().outputPath("account-credit.png") });
+    await page.getByRole("button", { name: "Choose which models can spend credits" }).click();
+    const astra = page.getByRole("switch", { name: "GPT-6.2 Astra" });
+    await expect(astra).toBeChecked();
+    oauth.replaceModel("gpt-6.2-astra", {
+      id: "gpt-future",
+      label: "GPT Future",
+      protocol: "openai",
+    });
+    await refreshNodexAccount(page);
+    await expect(page.getByRole("switch", { name: "GPT Future" })).toBeChecked();
+    await expect(astra).toHaveCount(0);
     await closeWorkbenchSettings(page);
     await page
       .getByRole("button", { name: /^Start new chat in /u })
@@ -247,9 +258,16 @@ test("offers prepaid Nodex models and credit only for the signed-in account", as
       .click();
     const search = await openComposerModelPicker(page);
     await search.fill("Nodex");
-    await expect(page.getByRole("option", { name: /GPT-6\.2 Astra/u })).toBeEnabled();
+    await expect(page.getByRole("option", { name: /GPT Future/u })).toBeEnabled();
+    oauth.replaceModel("gpt-future", {
+      id: "gpt-6.2-astra",
+      label: "GPT-6.2 Astra",
+      protocol: "openai",
+    });
     oauth.setModelAvailable("gpt-6-luna", false);
     await refreshNodexAccount(page);
+    await expect(page.getByRole("option", { name: /GPT-6\.2 Astra/u })).toBeEnabled();
+    await expect(page.getByRole("option", { name: /GPT Future/u })).toHaveCount(0);
     await expect(page.getByRole("option", { name: /GPT-6 Luna/u })).toBeDisabled();
     await expect(page.getByRole("option", { name: /GPT-6 Luna/u })).toContainText("Unavailable");
     const modelDisabled = await page.getByRole("option", { name: /GPT-6 Luna/u }).isDisabled();

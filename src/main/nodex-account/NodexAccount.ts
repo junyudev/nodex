@@ -67,8 +67,9 @@ export const make = Effect.fn("NodexAccount.make")(function* (options: NodexAcco
     readonly access: NodexModelAccess;
   } | null>(null);
   const modelsChanged = yield* Ref.make<Effect.Effect<void>>(Effect.void);
-  // Generation whose model access came from the service in this process; cached access only bridges offline starts.
-  const exchangedGeneration = yield* Ref.make<number | null>(null);
+  // Public IDs signal changes. Only an authenticated exchange grants models.
+  // Revalidate even without an ID change for renamed models and rotated keys.
+  const exchanged = yield* Ref.make<{ generation: number; ids: string; at: number } | null>(null);
   const snapshot = yield* SubscriptionRef.make<NodexAccountSnapshot>({
     revision: 0,
     configured: platform.configured,
@@ -99,12 +100,12 @@ export const make = Effect.fn("NodexAccount.make")(function* (options: NodexAcco
       ...patch,
       revision: value.revision + 1,
     }));
-  const refreshStatus = (force = false) =>
+  const refreshStatus = (force = false, minimumAge = 30_000) =>
     statusLane.withPermit(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
         const previous = yield* Ref.get(lastStatusAt);
-        if (!force && previous !== null && now - previous < 30_000) return;
+        if (!force && previous !== null && now - previous < minimumAge) return;
         yield* Ref.set(lastStatusAt, now);
         const result = yield* models.status.pipe(Effect.result);
         const modelStatus = result._tag === "Success" ? result.success : null;
@@ -127,19 +128,27 @@ export const make = Effect.fn("NodexAccount.make")(function* (options: NodexAcco
       checkoutError: null,
     });
   });
+  const catalogIds = Effect.map(current, (state) =>
+    JSON.stringify(state.modelStatus?.models.map((m) => m.id) ?? null),
+  );
   const syncModels = (captured: number, verified: boolean, creditRead: CreditRead) =>
     Effect.gen(function* () {
       if (!verified || (yield* Ref.get(generation)) !== captured) return;
       const saved = yield* Ref.get(credentials);
       if (!saved) return;
-      const fresh = (yield* Ref.get(exchangedGeneration)) === captured;
+      const ids = yield* catalogIds;
+      const last = yield* Ref.get(exchanged);
+      const now = yield* Clock.currentTimeMillis;
+      const fresh = last?.generation === captured && last.ids === ids && now - last.at < 600_000;
       const result = yield* (
         fresh && saved.modelAccess
-          ? Effect.succeed(saved.modelAccess)
+          ? Effect.succeed({ access: saved.modelAccess, stamp: last })
           : models.exchange(saved.accessToken).pipe(
-              Effect.tap(() => Ref.set(exchangedGeneration, captured)),
+              Effect.map((access) => ({ access, stamp: { generation: captured, ids, at: now } })),
               Effect.catch((error) =>
-                saved.modelAccess ? Effect.succeed(saved.modelAccess) : Effect.fail(error),
+                saved.modelAccess && error.code === "unavailable"
+                  ? Effect.succeed({ access: saved.modelAccess, stamp: null })
+                  : Effect.fail(error),
               ),
             )
       ).pipe(Effect.result);
@@ -147,6 +156,14 @@ export const make = Effect.fn("NodexAccount.make")(function* (options: NodexAcco
         yield* mutation.withPermit(
           Effect.gen(function* () {
             if ((yield* Ref.get(generation)) !== captured) return;
+            if (saved.modelAccess) {
+              const { modelAccess: _, ...withoutAccess } = saved;
+              yield* Ref.set(credentials, withoutAccess);
+              yield* retireModels;
+              yield* platform
+                .save(withoutAccess)
+                .pipe(Effect.catch(() => publish({ error: "secure-storage" })));
+            }
             yield* publish({
               modelAccessError:
                 result.failure.code === "tier_unavailable" || result.failure.code === "browser-open"
@@ -157,7 +174,7 @@ export const make = Effect.fn("NodexAccount.make")(function* (options: NodexAcco
         );
         return;
       }
-      const access = result.success;
+      const { access, stamp } = result.success;
       const balance =
         creditRead === "explicit" || (yield* Ref.get(meterEnabled))
           ? yield* models.balance(access).pipe(Effect.result)
@@ -174,6 +191,7 @@ export const make = Effect.fn("NodexAccount.make")(function* (options: NodexAcco
             return;
           }
           yield* Ref.set(credentials, next);
+          yield* Ref.set(exchanged, stamp);
           const previous = yield* Ref.get(managed);
           yield* Ref.set(managed, { identity: latest.identity, access });
           if (!previous || !sameModelAccess(previous.access, access))
@@ -280,7 +298,13 @@ export const make = Effect.fn("NodexAccount.make")(function* (options: NodexAcco
       yield* refreshLane.withPermit(
         Effect.gen(function* () {
           const last = yield* Ref.get(lastCreditAt);
-          if (!force && last !== null && now - last < 5_000) return;
+          if (
+            !force &&
+            last !== null &&
+            now - last < 5_000 &&
+            (yield* Ref.get(exchanged))?.ids === (yield* catalogIds)
+          )
+            return;
           yield* syncModels(yield* Ref.get(generation), true, creditRead);
         }),
       );
@@ -289,9 +313,11 @@ export const make = Effect.fn("NodexAccount.make")(function* (options: NodexAcco
   /** Opening an account/model surface or returning from the browser shares throttled reads. */
   const refreshModels = refreshStatus().pipe(Effect.andThen(refreshCredit("explicit")));
   yield* refreshStatus().pipe(Effect.forkScoped);
-  yield* refreshStatus().pipe(
-    Effect.repeat(Schedule.spaced("60 seconds")),
-    Effect.delay("60 seconds"),
+  // Read supply before checking access so a changed list reaches every window on this tick.
+  yield* refreshStatus(false, 60_000).pipe(
+    Effect.andThen(refreshCredit("meter")),
+    Effect.repeat(Schedule.spaced("30 seconds")),
+    Effect.delay("30 seconds"),
     Effect.forkScoped,
   );
 
@@ -320,11 +346,6 @@ export const make = Effect.fn("NodexAccount.make")(function* (options: NodexAcco
       Effect.catch((error) => publish({ error: error.code })),
     );
     if (yield* Ref.get(credentials)) yield* refreshAccount("meter").pipe(Effect.forkScoped);
-    yield* refreshCredit("meter").pipe(
-      Effect.repeat(Schedule.spaced("30 seconds")),
-      Effect.delay("30 seconds"),
-      Effect.forkScoped,
-    );
   }
 
   return NodexAccount.of({

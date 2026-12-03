@@ -15,14 +15,9 @@ import {
   needsCodexComponentForAccounts,
 } from "./CodexComponent";
 
-test("counts recognized OpenAI credit models and existing Codex Sessions as demand", () => {
-  expect(hasCodexCreditModels([{ id: "gpt-6-luna", protocol: "openai" }])).toBe(true);
-  expect(
-    hasCodexCreditModels([
-      { id: "claude-opus-5-5", protocol: "anthropic" },
-      { id: "unknown", protocol: "openai" },
-    ]),
-  ).toBe(false);
+test("counts OpenAI credit models and existing Codex Sessions as demand", () => {
+  expect(hasCodexCreditModels([{ id: "future", protocol: "openai" }])).toBe(true);
+  expect(hasCodexCreditModels([{ id: "claude-opus-5-5", protocol: "anthropic" }])).toBe(false);
   type Task = Extract<
     ProjectWorkspaceReadSnapshot["value"],
     { kind: "session_window" }

@@ -18,10 +18,7 @@ import { modelPolicyCatalog } from "../main/agent-runtime/model-policy-catalog";
 import { isProviderOn } from "../shared/model-policy";
 import { NodexAccount } from "../main/nodex-account/NodexAccount";
 import { ProductAnalytics } from "../main/product-analytics/ProductAnalytics";
-import {
-  managedNodexProviders,
-  projectManagedNodexCatalog,
-} from "../main/nodex-account/managed-providers";
+import { managedNodexProviders } from "../main/nodex-account/managed-providers";
 import { acpProviderStorageScopes } from "../main/platform/node/AcpProfilePaths";
 import { CodexVisualizationState } from "../main/codex-application/CodexVisualizationState";
 import { CodexConversations } from "../main/codex-application/CodexConversations";
@@ -118,7 +115,7 @@ import {
 } from "../main/platform/node/AgentRuntimeEntrypoint";
 import { isolatedClaudeProbe } from "@nodex/agent-runtime/contracts";
 import { isProviderKeyRuntimeInstanceId } from "../shared/provider-keys";
-import { isNodexProviderId, NODEX_MODELS } from "../shared/nodex-models";
+import { isNodexProviderId } from "../shared/nodex-models";
 import { appComponentDefinition } from "../main/app-components/AppComponentCatalog";
 import {
   codexComponentAvailability,
@@ -263,9 +260,7 @@ const supervisor = Layer.effectContext(
       if (
         claudeCode &&
         (keyDemand.claudeCode ||
-          managed?.access.models.some((entry) =>
-            NODEX_MODELS.some(({ id, protocol }) => id === entry.id && protocol === "anthropic"),
-          ))
+          managed?.access.models.some((entry) => entry.protocol === "anthropic"))
       ) {
         yield* components.request("claude-code");
       }
@@ -344,6 +339,7 @@ const supervisor = Layer.effectContext(
         const snapshot = yield* settings.snapshot();
         const recovered = yield* shell.latest;
         const codex = yield* readCodexAvailability;
+        const managed = yield* managedAccount;
         const declaration = {
           engine: [String(engine.size), Option.getOrNull(engine.mtime)?.getTime() ?? null],
           codex: [
@@ -359,7 +355,7 @@ const supervisor = Layer.effectContext(
           ],
           providers: [snapshot.agentProfiles, snapshot.acpAgents, snapshot.providerKeys],
           modelPolicy: snapshot.modelPolicy,
-          nodex: (yield* managedAccount)?.identity ?? null,
+          nodex: managed && { identity: managed.identity, models: managed.access.models },
         };
         return createHash("sha256").update(JSON.stringify(declaration)).digest("hex");
       }),
@@ -374,14 +370,14 @@ const supervisor = Layer.effectContext(
         Effect.gen(function* () {
           const managed = yield* managedAccount;
           const { modelPolicy } = yield* settings.snapshot().pipe(Effect.orDie);
-          const visible = projectManagedNodexCatalog(providers, managed);
+
           const probe = claudeCode
             ? isolatedClaudeProbe(claudeCodeReadiness(yield* claudeCodeState))
             : null;
           const component = yield* codexState;
           const codex = codexComponentAvailability(component, platform.package.current);
           // The kept catalog and deferred live refresh can both be older than Main's Components.
-          const current = visible.map((provider) => {
+          const current = providers.map((provider) => {
             if (!provider.enabled) return provider;
             const usesComponent =
               component &&
@@ -408,7 +404,7 @@ const supervisor = Layer.effectContext(
             const { message: _, ...descriptors } = provider;
             return { ...descriptors, ...probe };
           });
-          return modelPolicyCatalog(current, modelPolicy, managed?.identity ?? null);
+          return modelPolicyCatalog(current, modelPolicy, managed);
         }),
     };
     // Projectless work and Agent execution's own working directory share one Profile directory;
@@ -1036,7 +1032,7 @@ const supervisor = Layer.effectContext(
               ),
             )
             .pipe(Effect.orDie),
-        }),
+        }).pipe(Effect.ensuring(keptProviderCatalog.invalidate)),
       );
     if (components && offersCodex) {
       yield* components.changes.pipe(

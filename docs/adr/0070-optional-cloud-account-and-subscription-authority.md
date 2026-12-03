@@ -24,8 +24,7 @@ a checkout return, cached balance or local flag as spending authority. The
 gateway authorizes every model request and rejects exhausted credit.
 
 Two account-specific managed provider instances reuse the existing Codex
-app-server and Claude Agent SDK drivers. They appear as one Nodex source with
-GPT-6.1 Sol, GPT-6 Luna, Claude Opus 5.5 and Claude Sonnet 5.5. Runtime instance identity survives
+app-server and Claude Agent SDK drivers. They appear as one Nodex source with the models granted by the signed-in account. Runtime instance identity survives
 picker selection; a model allowlist constrains catalog observations and request
 admission. Managed models require explicit selection and are excluded from
 automatic defaults. User-configured Codex, Claude, OpenCode and ACP instances

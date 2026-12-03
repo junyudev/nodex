@@ -70,6 +70,7 @@ vi.mock("./model-policy", () => ({
 }));
 vi.mock("@/features/nodex-account/use-nodex-account", () => ({
   useNodexAccount: () => ({
+    refreshModels: vi.fn(),
     snapshot: {
       configured: true,
       status: signedIn ? "signed-in" : "signed-out",
