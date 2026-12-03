@@ -14,6 +14,8 @@ import { CodexMainConversationInterrupt } from "../codex-application/CodexMainCo
 import { CodexQueuedFollowUps } from "../codex-application/CodexQueuedFollowUps";
 import { CodexNativeThreadLookup } from "../codex-application/CodexNativeThreadLookup";
 import { TemporaryAssets } from "../local-store/TemporaryAssets";
+import { BrowserUseRuntime } from "../host-runtime/BrowserUseRuntime";
+import { ComputerUseRuntime } from "../host-runtime/ComputerUseRuntime";
 import { CodexGateway } from "../codex-runtime/CodexGateway";
 import { CodexThreadDirectory } from "../codex-application/CodexThreadDirectory";
 import { CodexMainConversationResume } from "../codex-application/CodexMainConversationResume";
@@ -74,6 +76,11 @@ export const hostToolTestServices = Layer.mergeAll(
   Layer.mock(CodexDelegatedMessages, {}),
   Layer.mock(FileExportRuntime, {}),
   Layer.mock(CodexGateway, {} as never),
+  Layer.mock(BrowserUseRuntime, { availableBackends: () => [] }),
+  Layer.mock(ComputerUseRuntime, {
+    current: () => null,
+    managedServiceSnapshot: () => ({ status: "closed", generation: 0 }),
+  }),
   Layer.mock(CodexNativeThreadLookup, {}),
   Layer.mock(TemporaryAssets, {} as never),
   Layer.mock(WorkApplication, {}),

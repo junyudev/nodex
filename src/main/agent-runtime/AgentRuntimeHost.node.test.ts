@@ -309,6 +309,7 @@ const makeFixture = Effect.fnUntraced(function* ({
         cwd === "/worktree" ? { set: { WORKTREE_READY: "prepared" }, exclude: ["NODE_ENV"] } : null,
       ),
     desktop: {
+      codexCompatible: () => true,
       pip: {
         observeRuntimeActivity: (report, isCurrent) =>
           Effect.sync(() => {
@@ -864,6 +865,16 @@ it.effect("WSL threads receive no local Desktop Tools", () =>
     assert.deepEqual(yield* f.execute(prepareThread("codex-wsl")), { config });
     assert.deepEqual(yield* f.execute(prepareThread("claude", "lease", cwd)), {});
     assert.equal(f.desktopPreparations(), 0);
+    const run = { ...codexTurn("run:wsl"), providerInstanceId: "codex-wsl" };
+    f.bind(run);
+    const call = request(run);
+    if (call.operation !== "tool.call") throw new Error("Expected an application tool call");
+    yield* f.execute({
+      ...call,
+      tool: "get_app_capabilities",
+      desktopToolAttachment: { browserBackends: ["iab"], computerUse: true },
+    });
+    assert.deepEqual(f.caller().desktopTools, { kind: "wsl" });
   }).pipe(Effect.scoped),
 );
 

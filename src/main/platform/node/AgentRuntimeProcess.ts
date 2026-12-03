@@ -46,6 +46,7 @@ import * as Stream from "effect/Stream";
 import * as Scope from "effect/Scope";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { z } from "zod";
+import { desktopToolAttachmentSchema } from "../../../shared/desktop-tool-attachment";
 import { createAgentRuntimeFrameDecoder } from "./agent-runtime-framing";
 import { classifyRuntimeFrame } from "../../../shared/diagnostics/runtime-work";
 import { AgentRuntimeWorkId, AgentRuntimeWorkLedger } from "../../agent-runtime/AgentRuntimeWork";
@@ -212,6 +213,7 @@ const hostRequestSchema = z.discriminatedUnion("operation", [
       id: z.string().min(1),
       operation: z.literal("tool.call"),
       identity: hostToolIdentitySchema,
+      desktopToolAttachment: desktopToolAttachmentSchema.optional(),
     })
     .passthrough(),
   z.object({

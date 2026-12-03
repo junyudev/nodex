@@ -1,3 +1,5 @@
+import type { DesktopToolAttachment } from "../../shared/desktop-tool-attachment";
+import type { DesktopToolCapabilityEvidence } from "../../shared/nodex-app-tools/desktop-tool-capabilities";
 import * as Effect from "effect/Effect";
 import type { NodexAgentTurnContext } from "../../shared/nodex-agent-authority";
 import type { CodexTurnAuthority } from "../codex-application/CodexTurnAuthority";
@@ -10,6 +12,9 @@ export interface AppToolCaller {
   readonly callId: string;
   readonly hostId: string;
   readonly generation: number;
+  readonly desktopTools?:
+    | { kind: "local"; attachment: DesktopToolAttachment | null }
+    | { kind: Exclude<DesktopToolCapabilityEvidence["kind"], "local"> };
   readonly isActive: () => boolean;
 }
 
@@ -47,6 +52,7 @@ export function createHostedAppToolCaller(input: {
   readonly isActive: () => boolean;
   readonly capture: Effect.Effect<NodexAgentTurnContext | null>;
   readonly sessionContext?: HostedAppToolSessionContext;
+  readonly desktopTools?: AppToolCaller["desktopTools"];
 }): AppToolCaller {
   const caller: AppToolCaller = Object.freeze({
     ...(input.backend ? { backend: input.backend } : {}),
@@ -55,6 +61,7 @@ export function createHostedAppToolCaller(input: {
     hostId: "local",
     callId: input.callId,
     generation: input.generation,
+    ...(input.desktopTools ? { desktopTools: input.desktopTools } : {}),
     isActive: input.isActive,
   });
   hostedClaims.set(caller, {

@@ -939,6 +939,11 @@ export interface ProviderAdapterV2SessionRuntime {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly reason?: string;
   }) => Effect.Effect<{ readonly feedbackId: string }, ProviderAdapterV2Error>;
+  /** Desktop tools configured for this native Thread in this provider session. */
+  readonly desktopToolAttachment?: (nativeThreadId: string) => {
+    browserBackends: ("iab" | "chrome")[];
+    computerUse: boolean;
+  } | null;
   /**
    * MCP Apps host operations through the provider's own MCP client, for
    * drivers whose protocol exposes them (Codex). Absent means apps from this

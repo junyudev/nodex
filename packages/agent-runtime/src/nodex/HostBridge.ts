@@ -1,3 +1,4 @@
+import type { DesktopToolAttachment } from "../../../../src/shared/desktop-tool-attachment.ts";
 import { NODEX_FAILURE_CODES } from "@nodex/provider-core/failureCause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -730,13 +731,19 @@ export const make = Effect.fn("AgentRuntime.makeHostBridge")(function* (
           ),
         ),
       ),
-    callTool: (identity: AgentHostToolIdentity, tool: string, input: unknown) =>
+    callTool: (
+      identity: AgentHostToolIdentity,
+      tool: string,
+      input: unknown,
+      desktopToolAttachment?: DesktopToolAttachment,
+    ) =>
       exchange({
         type: "host.request",
         operation: "tool.call",
         identity,
         tool,
         input,
+        ...(desktopToolAttachment ? { desktopToolAttachment } : {}),
       }),
   };
 });

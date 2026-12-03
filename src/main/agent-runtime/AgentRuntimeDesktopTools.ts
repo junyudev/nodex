@@ -24,6 +24,7 @@ export type AgentRuntimeNativeTurn = {
 );
 
 export interface AgentRuntimeDesktopTools {
+  readonly codexCompatible: () => boolean;
   readonly pip?: Pick<
     RemoteHostedPipRuntime["Service"],
     "observeRuntimeActivity" | "retireRuntimeLease" | "retireTasks"
@@ -45,7 +46,10 @@ export interface AgentRuntimeDesktopTools {
 export const make = (ports: {
   readonly pip?: AgentRuntimeDesktopTools["pip"];
   readonly computerUse?: ComputerUseRuntime["Service"]["windows"];
-  readonly tools: Pick<DesktopToolRuntime["Service"], "threadConfig" | "desktopTools">;
+  readonly tools: Pick<
+    DesktopToolRuntime["Service"],
+    "threadConfig" | "desktopTools" | "codexCompatible"
+  >;
   readonly browserUse: Pick<
     BrowserUseRuntime["Service"],
     "captureRoute" | "turnStarted" | "turnEnded" | "endSessionActivity" | "releaseSession"
@@ -67,6 +71,7 @@ export const make = (ports: {
 
   return {
     pip: ports.pip,
+    codexCompatible: ports.tools.codexCompatible,
     desktopTools: ports.tools.desktopTools,
     threadConfig: (cwd) =>
       ports.tools

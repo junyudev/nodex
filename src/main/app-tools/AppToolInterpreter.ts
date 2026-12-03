@@ -45,14 +45,31 @@ import { workbenchObservationSchemas } from "../../shared/nodex-app-tools/workbe
 import { workbenchControlSchemas } from "../../shared/nodex-app-tools/workbench-control-schemas";
 import { sessionPresentationSchemas } from "../../shared/nodex-app-tools/session-presentation-schemas";
 import { isNativeAppTool, nativeAppToolCatalog } from "./HostedAppToolCatalog";
-import { captureAppToolAuthority } from "./AppToolCaller";
+import { captureAppToolAuthority, type AppToolCaller } from "./AppToolCaller";
 import { CodexTurnAuthority } from "../codex-application/CodexTurnAuthority";
+import { makeDesktopToolCapabilities } from "./DesktopToolCapabilities";
+import { CodexGateway } from "../codex-runtime/CodexGateway";
+import { DesktopToolRuntime } from "../host-runtime/DesktopToolRuntime";
+import { isWslWorkspacePath } from "../../shared/codex-workspace-paths";
 import { agentDefinition } from "../../shared/agents/registry";
 
 export const make = Effect.gen(function* () {
   const workspace = yield* ProjectWorkspace;
   const git = yield* GitWorkerRuntime;
   const turns = yield* CodexTurnAuthority;
+  const gateway = yield* CodexGateway;
+  const desktopRuntime = yield* DesktopToolRuntime;
+  const readDesktopTools = yield* makeDesktopToolCapabilities;
+  const desktopEvidence = Effect.fnUntraced(function* (caller: AppToolCaller, cwd: string | null) {
+    if (caller.hostId !== gateway.localHostId) return { kind: "remote" } as const;
+    if (isWslWorkspacePath(cwd)) return { kind: "wsl" } as const;
+    if (caller.desktopTools) return caller.desktopTools;
+    if (!desktopRuntime.codexCompatible()) return { kind: "unverified_runtime" } as const;
+    const attachment = yield* (
+      gateway.desktopToolAttachment?.(caller.threadId, caller.generation) ?? Effect.succeed(null)
+    );
+    return { kind: "local", attachment } as const;
+  });
   const contentQueries = yield* makeContentQueries;
   const contentTools = yield* makeContentTools;
   const terminalTools = yield* makeTerminalTools;
@@ -166,8 +183,12 @@ export const make = Effect.gen(function* () {
       input.name === "session_question"
     )
       return yield* sessionCommands(input);
-    if (input.name === "get_app_capabilities")
+    if (input.name === "get_app_capabilities") {
+      const { caller } = input;
+      const desktopTools = yield* readDesktopTools(yield* desktopEvidence(caller, thread.cwd));
+      if (!caller.isActive()) return failure("call_withdrawn");
       return success({
+        desktopTools,
         backend: input.caller.backend ?? "codex",
         transport: "native_mcp",
         hostId: input.caller.hostId,
@@ -185,6 +206,7 @@ export const make = Effect.gen(function* () {
           : {}),
         cloudTasks: "unavailable",
       });
+    }
     if (input.name === "list_projects") {
       const projects = yield* workspace.listProjects.pipe(
         Effect.flatMap((items) =>

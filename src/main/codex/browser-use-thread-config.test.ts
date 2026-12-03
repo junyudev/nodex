@@ -2,6 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vite-plus/test";
+import { makeCodexDesktopToolAttachments } from "../../shared/desktop-tool-attachment";
+import { DISABLED_DESKTOP_TOOL_REPL_CONFIG } from "./codex-thread-config";
 import { BROWSER_RUNTIME_BUNDLE_DIRECTORY } from "../../shared/browser-runtime-metadata";
 import { resolveBrowserRuntimeBundle } from "./browser-runtime-bundle";
 import {
@@ -416,6 +418,28 @@ describe("host Desktop Tools", () => {
       );
     },
   );
+
+  test("a Thread's REPL admission survives metadata reads and is removed by a disabled resume", async () => {
+    const { browserRuntime } = await makeVerifiedRuntime();
+    const builder = new BrowserUseThreadConfigBuilder({
+      browserRuntime,
+      codexHome: "/codex",
+      runtimeStateHome: "/state",
+    });
+    const config = await builder.build();
+    const attachments = makeCodexDesktopToolAttachments();
+    const result = { thread: { id: "attached" } };
+    attachments.record("thread/start", { config }, result);
+    attachments.record("thread/resume", { threadId: "attached" }, result);
+    expect(attachments.read("attached")).toEqual({ browserBackends: ["iab"], computerUse: false });
+    expect(attachments.read("a different chat")).toBeNull();
+    attachments.record(
+      "thread/resume",
+      { threadId: "attached", config: DISABLED_DESKTOP_TOOL_REPL_CONFIG },
+      result,
+    );
+    expect(attachments.read("attached")).toBeNull();
+  });
 
   test("returns null when no capability or materialization is ready", async () => {
     const { browserRuntime } = await makeVerifiedRuntime();

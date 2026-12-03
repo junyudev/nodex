@@ -1,6 +1,7 @@
 import type { NodexAgentTurnContext } from "../../shared/nodex-agent-authority";
 import { runWithScenarioCore } from "../../../scripts/scenarios/adapters/core-client-seed-runtime";
 import { expect, test } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { components } from "@nodex/core-protocol";
@@ -13,7 +14,71 @@ import { CoreAuthority } from "../core-runtime/CoreAuthority";
 import type { ProjectWorkspaceRead, ProjectWorkspaceApplyInput } from "../core-client/types";
 import { CoreModules } from "../core-runtime/CoreModules";
 import { AgentRuntimeApplication } from "./AgentRuntimeApplication";
+import { BrowserUseRuntime } from "../host-runtime/BrowserUseRuntime";
+import { ComputerUseRuntime } from "../host-runtime/ComputerUseRuntime";
 import { make } from "./AgentRuntimeHostTools";
+
+it.effect(
+  "capabilities honor the calling Runtime chat's attachment and publish only browser names",
+  () => {
+    const authority = {
+      threadId: "thread",
+      turnId: "turn",
+      rootThreadId: "thread",
+      actorProjectId: "project",
+      libraryId: "library",
+      storeEpoch: "epoch",
+      admittedAtMs: 1,
+    };
+    const dia = { family: "dia", name: "Dia", extensionInstanceId: "extension-instance" };
+    return Effect.gen(function* () {
+      const execute = yield* make;
+      for (const attached of [true, false]) {
+        const result = yield* execute(
+          createHostedAppToolCaller({
+            backend: "claudeAgent",
+            authority,
+            callId: "call",
+            generation: 1,
+            isActive: () => true,
+            capture: Effect.succeed(authority),
+            desktopTools: {
+              kind: "local",
+              attachment: attached ? { browserBackends: ["chrome"], computerUse: true } : null,
+            },
+          }),
+          "get_app_capabilities",
+          {},
+        );
+        expect(result.structuredContent?.desktopTools).toMatchObject({
+          browser: attached
+            ? {
+                available: true,
+                entry: expect.stringContaining("Browser skill"),
+                connectedBrowsers: [{ family: "dia", name: "Dia" }],
+              }
+            : { available: false },
+          computerUse: attached
+            ? { available: true, entry: expect.stringContaining("Computer Use skill") }
+            : { available: false },
+        });
+        if (attached) expect(JSON.stringify(result)).not.toContain(dia.extensionInstanceId);
+      }
+    }).pipe(
+      Effect.provideService(BrowserUseRuntime, {
+        availableBackends: () => ["iab", "chrome"],
+        readConnectedBrowsers: Effect.succeed([
+          dia,
+          { ...dia, extensionInstanceId: "another-instance" },
+        ]),
+      } as unknown as BrowserUseRuntime["Service"]),
+      Effect.provideService(ComputerUseRuntime, {
+        current: () => ({ status: "available" }),
+      } as ComputerUseRuntime["Service"]),
+      Effect.provide(hostToolTestServices),
+    );
+  },
+);
 
 type Model = components["schemas"];
 test("decision runs assess events and active work chats reply to the GitHub requester", async () => {

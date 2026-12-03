@@ -1,3 +1,6 @@
+import { ProviderSessionId } from "@nodex/runtime-contracts";
+import { DesktopTools } from "../desktopTools/DesktopTools.ts";
+import { ProviderSessionManagerV2 } from "../orchestration-v2/ProviderSessionManager.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -25,6 +28,21 @@ export const layer = (configuration: AgentRuntimeConfiguration) =>
       if (configuration.host === undefined || configuration.host.tools.length === 0) return;
       const server = yield* McpServer.McpServer;
       const bridge = yield* HostBridge;
+      const desktop = yield* DesktopTools;
+      const providers = yield* ProviderSessionManagerV2;
+      const readAttachment = Effect.fnUntraced(function* (
+        prepared: ExecutionHost.HostTurnIdentity | ExecutionHost.HostNativeSessionIdentity,
+        thread: Parameters<typeof desktop.attachment>[0],
+      ) {
+        if (prepared.nativeDriver !== "codex") return desktop.attachment(thread);
+        const nativeThreadId = prepared.nativeThreadRef?.nativeId;
+        if (!nativeThreadId) return null;
+        const session = Option.getOrUndefined(
+          yield* providers.get(ProviderSessionId.make(prepared.providerSessionId)),
+        );
+        if (session?.nativeGeneration !== prepared.nativeGeneration) return null;
+        return session.desktopToolAttachment?.(nativeThreadId) ?? null;
+      });
       for (const descriptor of configuration.host.tools) {
         const tool = yield* decodeTool(descriptor);
         // Some providers silently drop a tool whose arguments are not one object.
@@ -49,18 +67,25 @@ export const layer = (configuration: AgentRuntimeConfiguration) =>
                   fiber.context,
                   Invocation.McpInvocationContext,
                 );
-                if (Option.isNone(invocation) || invocation.value.thread === undefined)
-                  return refusal("A native execution credential is required.");
+                const thread = Option.getOrUndefined(invocation)?.thread;
+                if (!thread) return refusal("A native execution credential is required.");
                 const admission = yield* ExecutionHost.McpTurnAdmission;
                 const prepared = admission?.actor;
                 if (
                   admission === undefined ||
                   prepared === undefined ||
-                  prepared.providerInstanceId !== invocation.value.thread.providerInstanceId
+                  prepared.providerInstanceId !== thread.providerInstanceId
                 )
                   return refusal("No execution identity was captured for this caller.");
                 yield* admission.assertCurrent();
                 const request = yield* McpSchema.McpRequestContext;
+                const attachment =
+                  descriptor.name === "get_app_capabilities"
+                    ? yield* readAttachment(prepared, thread).pipe(
+                        Effect.orElseSucceed(() => null),
+                        ExecutionHost.withMcpTurnLifetime,
+                      )
+                    : null;
                 const result = yield* bridge
                   .callTool(
                     {
@@ -80,6 +105,7 @@ export const layer = (configuration: AgentRuntimeConfiguration) =>
                           key !== "__nodexExecutionCall" && key !== "__nodexNativeExecution",
                       ),
                     ),
+                    attachment ?? undefined,
                   )
                   .pipe(ExecutionHost.withMcpTurnLifetime);
                 // Recheck after the host returns so a stale completion cannot be presented as a new Run's success.

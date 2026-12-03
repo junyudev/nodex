@@ -52,7 +52,7 @@ import type { CodexTurnPresentation } from "../../host/TurnPresentation";
 import { MainConfig } from "../app/MainConfig";
 import { CoreAuthority } from "../core-runtime/CoreAuthority";
 import { CoreModules } from "../core-runtime/CoreModules";
-import { createHostedAppToolCaller } from "../app-tools/AppToolCaller";
+import { createHostedAppToolCaller, type AppToolCaller } from "../app-tools/AppToolCaller";
 import { agentAttributionLabel, agentDefinition } from "../../shared/agents/registry";
 import {
   buildNodexCliBootstrap,
@@ -160,7 +160,7 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
     ) => Effect.Effect<readonly InstructionTargetProvider[]>;
     readonly desktop?: Pick<
       AgentRuntimeDesktopTools,
-      "threadConfig" | "desktopTools" | "observeNativeTurn" | "pip"
+      "threadConfig" | "desktopTools" | "observeNativeTurn" | "pip" | "codexCompatible"
     >;
     /** What a workspace's Environment setup changed, for providers that start their own processes. */
     readonly workspaceEnvironment?: (cwd: string) => Effect.Effect<
@@ -615,17 +615,28 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
     isWslWorkspacePath(cwd) ||
     (config.platform === "win32" && launchesWsl(options.providers[instanceId]?.config));
 
+  const desktopToolBlock = (providerInstanceId: string, cwd: string | null) => {
+    if (!options.desktop) return "headless";
+    if (isWslExecution(providerInstanceId, cwd)) return "wsl";
+    const driver = driverOf(providerInstanceId);
+    if (
+      driver === "opencode" &&
+      hasExternalProviderServer(options.providers[providerInstanceId]?.config)
+    )
+      return "external_provider";
+    if (driver === "codex" && !options.desktop.codexCompatible()) return "unverified_runtime";
+    return null;
+  };
+
   const prepareDesktop = (
     identity: { providerInstanceId: string; nativeDriver: string },
     cwd: string | null,
   ) => {
     if (
       !options.desktop ||
-      isWslExecution(identity.providerInstanceId, cwd) ||
       identity.nativeDriver === "codex" ||
       driverOf(identity.providerInstanceId) !== identity.nativeDriver ||
-      (identity.nativeDriver === "opencode" &&
-        hasExternalProviderServer(options.providers[identity.providerInstanceId]?.config))
+      desktopToolBlock(identity.providerInstanceId, cwd)
     )
       return Effect.succeed(null);
     return options.desktop.desktopTools.pipe(
@@ -849,11 +860,17 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
         typeof request.input !== "object"
       )
         return yield* unavailable("tool.call");
+      const desktopTools = (): NonNullable<AppToolCaller["desktopTools"]> => {
+        const blocked = desktopToolBlock(proof.providerInstanceId, proof.cwd);
+        if (blocked) return { kind: blocked };
+        return { kind: "local", attachment: request.desktopToolAttachment ?? null };
+      };
       const caller = createHostedAppToolCaller({
         backend,
         authority: context,
         callId,
         generation: proof.nativeGeneration,
+        ...(request.tool === "get_app_capabilities" ? { desktopTools: desktopTools() } : {}),
         sessionContext: {
           sessionId,
           projectId: context.actorProjectId,
