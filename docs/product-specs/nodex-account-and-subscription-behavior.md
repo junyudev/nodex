@@ -38,7 +38,7 @@ requires no website or web console.
 
 **Local currency.** People who read Nodex in Chinese pay in yuan, so wherever Account shows
 dollars or a balance it adds a yuan estimate at the server's reference rate. Top up leads with
-what one yuan buys (`¥1 ≈ 3.75 额度`), and hovering it states the dollar rate, the reference rate
+what one yuan buys (`¥1 ≈ 3.75 积分`), and hovering it states the dollar rate, the reference rate
 and when the server observed it. Each tile shows its estimate under the dollar price
 (`US$10` · `约 ¥66.61`), and the balance in Settings and on the rail's credit card shows its
 yuan value. Money still changes hands only in dollars, so the line under the tiles says so; an

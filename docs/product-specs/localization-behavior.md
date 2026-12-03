@@ -131,7 +131,7 @@ translated, and the Simplified Chinese terminology.
 | Settings                  | 设置                   | General                 | 常规               |
 | Appearance                | 外观                   | Keyboard shortcuts      | 键盘快捷键         |
 | Notifications             | 通知                   | Account                 | 账户               |
-| Sign in / Sign out        | 登录 / 退出登录        | Prepaid credit / Top up | 预付额度 / 充值    |
+| Sign in / Sign out        | 登录 / 退出登录        | Credits / Top up        | 积分 / 充值        |
 | Image                     | 图片                   | Fork / Side chat        | 分叉 / 侧边聊天    |
 | Schedule (Automation)     | 计划                   | Transcribe / Transcript | 转写 / 转写文本    |
 | Estimate                  | 预估                   | Annotate                | 批注               |

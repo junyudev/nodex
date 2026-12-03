@@ -306,8 +306,8 @@ describe("account settings page", () => {
           topUp: { ...snapshot.modelStatus!.topUp, paymentMethods: ["card", "alipay"] },
         },
       });
-      await screen.findByRole("button", { name: "支付 US$10（约 ¥71）购买 275 额度" });
-      expect(screen.getByText("¥1 ≈ 3.52 额度")).toBeDefined();
+      await screen.findByRole("button", { name: "支付 US$10（约 ¥71）购买 275 积分" });
+      expect(screen.getByText("¥1 ≈ 3.52 积分")).toBeDefined();
       expect(screen.getByText("约 ¥88.75")).toBeDefined();
       expect(
         screen.getByText("支持银行卡或支付宝付款 · 以美元结算，人民币金额为估算"),
