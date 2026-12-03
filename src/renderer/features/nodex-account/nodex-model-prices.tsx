@@ -1,7 +1,9 @@
 import { FormattedMessage, useIntl } from "@/lib/i18n";
 import { ClaudeIcon, OpenAIIcon } from "@/components/shared/icons";
+import { NodexSegmentedControl } from "@/components/ui/segmented-control";
 import { NodexSettingsSection } from "@/components/ui/settings";
 import { NodexTooltip } from "@/components/ui/tooltip";
+import { persistedAtom, usePersistedAtomValue, useSetPersistedAtom } from "@/lib/maitai";
 import {
   formatNodexCreditPrice,
   formatNodexMultiplier,
@@ -13,8 +15,24 @@ import {
   type NodexPriceKey,
   type NodexPriceRow,
 } from "@/lib/nodex-model-prices";
+import { formatLocalPrice, type NodexLocalCurrency } from "@/lib/nodex-money";
 import { cn } from "@/lib/utils";
+import { sentenceSeparator } from "../../../shared/i18n/locales";
 import type { NodexModelPricing } from "../../../shared/nodex-account";
+
+type PriceUnit = "credits" | "local";
+
+/**
+ * Whether the table reads in credits or in the person's own currency. Credits are what a balance
+ * spends; local money is how people compare models, so each reader keeps the one they chose.
+ */
+const priceUnitAtom = persistedAtom<PriceUnit>({
+  debugLabel: "nodex-model-price-unit",
+  storageKey: "nodex:model-price-unit:v1",
+  defaultValue: "credits",
+  hydration: "eager",
+  decode: (value) => (value === "local" ? "local" : "credits"),
+});
 
 /** The rate is the same mark wherever it appears: this table, Models settings and the picker. */
 export function NodexRateMark({ multiplier }: { readonly multiplier: number }) {
@@ -44,13 +62,23 @@ function PriceCell({
   row,
   column,
   creditsPerUsd,
+  local,
 }: {
   readonly row: NodexPriceRow;
   readonly column: NodexPriceKey;
   readonly creditsPerUsd: number;
+  /** Set when the table reads in local currency. */
+  readonly local: NodexLocalCurrency | null;
 }) {
+  const intl = useIntl();
   const value = row.effective[column];
   const reference = row.reference[column];
+  const format = (usd: number | null) =>
+    usd === null
+      ? "—"
+      : local
+        ? formatLocalPrice(usd, local, intl.locale)
+        : formatNodexCreditPrice(usd, creditsPerUsd);
   const price = (
     <span
       className={cn(
@@ -61,7 +89,7 @@ function PriceCell({
             : "text-token-text-primary",
       )}
     >
-      {formatNodexCreditPrice(value, creditsPerUsd)}
+      {format(value)}
     </span>
   );
   return (
@@ -69,14 +97,67 @@ function PriceCell({
       {value === null ? (
         price
       ) : (
-        <NodexTooltip tooltipContent={formatNodexUsdPrice(value)}>{price}</NodexTooltip>
+        <NodexTooltip
+          tooltipContent={
+            local
+              ? intl.formatMessage(
+                  {
+                    id: "account.nodexTopUp.creditsPerDollar",
+                    defaultMessage: "{credits} credits = {dollar}",
+                  },
+                  {
+                    credits: formatNodexCreditPrice(value, creditsPerUsd),
+                    dollar: formatNodexUsdPrice(value),
+                  },
+                )
+              : formatNodexUsdPrice(value)
+          }
+        >
+          {price}
+        </NodexTooltip>
       )}
       {row.crossesOutReference && reference !== null ? (
-        <s className="text-xs leading-4 text-token-description-foreground">
-          {formatNodexCreditPrice(reference, creditsPerUsd)}
-        </s>
+        <s className="text-xs leading-4 text-token-description-foreground">{format(reference)}</s>
       ) : null}
     </span>
+  );
+}
+
+/** Credits, or the person's own currency when the server has a rate for it. */
+function PriceUnitControl({
+  local,
+  unit,
+  onChange,
+}: {
+  readonly local: NodexLocalCurrency;
+  readonly unit: PriceUnit;
+  readonly onChange: (unit: PriceUnit) => void;
+}) {
+  const intl = useIntl();
+  return (
+    <NodexSegmentedControl
+      size="sm"
+      ariaLabel={intl.formatMessage({
+        id: "account.nodexModelPrices.priceUnit",
+        defaultMessage: "Show prices in",
+      })}
+      value={unit}
+      onChange={onChange}
+      options={[
+        {
+          value: "credits",
+          label: intl.formatMessage({
+            id: "account.nodexModelPrices.creditsUnit",
+            defaultMessage: "Credits",
+          }),
+        },
+        {
+          value: "local",
+          label:
+            new Intl.DisplayNames(intl.locale, { type: "currency" }).of(local.code) ?? local.code,
+        },
+      ]}
+    />
   );
 }
 
@@ -88,15 +169,25 @@ function PriceCell({
 export function NodexModelPrices({
   pricing,
   creditsPerUsd,
+  local,
   unavailableModels,
   onManageModels,
 }: {
   readonly pricing: NodexModelPricing;
   readonly creditsPerUsd: number;
+  /** The person's own currency, when they pay in one and the server has its rate. */
+  readonly local: NodexLocalCurrency | null;
   readonly unavailableModels: readonly string[];
   readonly onManageModels: (() => void) | undefined;
 }) {
   const intl = useIntl();
+  const savedUnit = usePersistedAtomValue(priceUnitAtom).value;
+  const writeUnit = useSetPersistedAtom(priceUnitAtom);
+  const unit: PriceUnit = local ? savedUnit : "credits";
+  const tableLocal = unit === "local" ? local : null;
+  const tokens = formatNodexTokenUnit(pricing.perTokens);
+  const notes = pricing.localizedNotes?.[intl.locale] ?? pricing.notes;
+  const gap = sentenceSeparator(intl.locale);
   const columns = visibleNodexPriceColumns(pricing);
   const gridStyle = {
     gridTemplateColumns: `minmax(0, 1fr) repeat(${columns.length}, 4.75rem)`,
@@ -106,22 +197,47 @@ export function NodexModelPrices({
   const describedGroups = pricing.groups.filter((group) => group.description);
   return (
     <section aria-labelledby="nodex-model-prices-title" className="flex flex-col">
-      <div className="flex min-h-toolbar items-baseline justify-between gap-3 pb-1.5">
+      <div
+        className={cn(
+          "flex min-h-toolbar justify-between gap-3 pb-1.5",
+          local ? "items-center" : "items-baseline",
+        )}
+      >
         <h2 id="nodex-model-prices-title" className="text-base font-medium text-token-text-primary">
           <FormattedMessage
             id="account.nodexModelPrices.modelPrices"
             defaultMessage="Model prices"
           />
         </h2>
-        <span className="text-xs text-token-description-foreground">
-          {intl.formatMessage(
-            {
-              id: "account.nodexModelPrices.creditsPerTokens",
-              defaultMessage: "Credits per {tokens} tokens",
-            },
-            { tokens: formatNodexTokenUnit(pricing.perTokens) },
-          )}
-        </span>
+        {local ? (
+          <span className="flex items-center gap-2">
+            <span className="text-xs text-token-description-foreground">
+              {intl.formatMessage(
+                { id: "account.nodexModelPrices.perTokens", defaultMessage: "Per {tokens} tokens" },
+                { tokens },
+              )}
+            </span>
+            <PriceUnitControl
+              local={local}
+              unit={unit}
+              onChange={(next) => {
+                void writeUnit(next).catch(() => {
+                  // The choice stays applied in this window; the next change retries the write.
+                });
+              }}
+            />
+          </span>
+        ) : (
+          <span className="text-xs text-token-description-foreground">
+            {intl.formatMessage(
+              {
+                id: "account.nodexModelPrices.creditsPerTokens",
+                defaultMessage: "Credits per {tokens} tokens",
+              },
+              { tokens },
+            )}
+          </span>
+        )}
       </div>
       <NodexSettingsSection>
         <div
@@ -199,6 +315,7 @@ export function NodexModelPrices({
                       row={row}
                       column={column.key}
                       creditsPerUsd={creditsPerUsd}
+                      local={tableLocal}
                     />
                   ))}
                 </div>
@@ -218,10 +335,10 @@ export function NodexModelPrices({
             id="account.nodexModelPrices.chargedToYourCreditsAs"
             defaultMessage="Charged to your credits as you use each model."
           />
-          {pricing.notes.length > 0 ? ` ${pricing.notes.join(" ")}` : ""}
+          {notes.map((note) => gap + note).join("")}
           {onManageModels ? (
             <>
-              {" "}
+              {gap}
               <button
                 type="button"
                 onClick={onManageModels}

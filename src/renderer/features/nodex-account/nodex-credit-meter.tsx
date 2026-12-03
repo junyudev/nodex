@@ -10,6 +10,7 @@ import { balanceGaugePercent, nextBalanceGauge, type BalanceGauge } from "@/lib/
 import { resolveNodexAccountView } from "./nodex-account-identity";
 import { nodexCreditBalance } from "../../../shared/nodex-account";
 import { formatNodexCredits } from "../../../shared/nodex-models";
+import { approximateBalance } from "./nodex-estimates";
 import { useNodexAccount, useNodexCreditRefreshOnFocus } from "./use-nodex-account";
 
 type Account = ReturnType<typeof useNodexAccount>;
@@ -124,6 +125,21 @@ function NodexCreditCard({
   const intl = useIntl();
   const view = resolveNodexAccountView(account, intl);
   const level = gauge ? describeCreditGauge(gauge) : null;
+  const balanceEstimate = approximateBalance(account.snapshot, intl);
+  const remaining = (
+    <span
+      aria-label={intl.formatMessage({
+        id: "account.nodexCreditMeter.remainingCredits",
+        defaultMessage: "Remaining credits",
+      })}
+      className={cn(
+        "text-sm font-medium text-token-foreground",
+        level && CREDIT_SEVERITY_TEXT[level.severity],
+      )}
+    >
+      {gauge ? formatNodexCredits(gauge.balance, intl.locale) : "—"}
+    </span>
+  );
   return (
     <div data-nodex-credit-card="" className="flex w-76 flex-col">
       <div className="flex items-center gap-2.5 py-2.5 pr-2 pl-3">
@@ -149,19 +165,16 @@ function NodexCreditCard({
             <FormattedMessage id="account.nodexCreditMeter.credits" defaultMessage="Credits" />
           </span>
           <span className="ml-auto tabular-nums">
-            <span
-              aria-label={intl.formatMessage({
-                id: "account.nodexCreditMeter.remainingCredits",
-                defaultMessage: "Remaining credits",
-              })}
-              className={cn(
-                "text-sm font-medium text-token-foreground",
-                level && CREDIT_SEVERITY_TEXT[level.severity],
-              )}
-            >
-              {gauge ? formatNodexCredits(gauge.balance, intl.locale) : "—"}
-            </span>
-            {gauge ? " left" : null}
+            {gauge ? (
+              <FormattedMessage
+                id="account.nodexCreditMeter.creditsLeft"
+                defaultMessage="{credits} left"
+                values={{ credits: remaining }}
+              />
+            ) : (
+              remaining
+            )}
+            {gauge && balanceEstimate ? <> · {balanceEstimate}</> : null}
           </span>
         </div>
         <NodexCreditBar gauge={gauge} />

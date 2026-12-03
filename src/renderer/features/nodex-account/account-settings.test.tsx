@@ -1,16 +1,10 @@
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-  renderHook,
-} from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within, renderHook } from "@testing-library/react";
 import { QueryClient, QueryClientProvider, onlineManager } from "@tanstack/react-query";
 import { describe, expect, test, vi } from "vite-plus/test";
 import type { NodexAccountSnapshot } from "../../../shared/nodex-account";
 import { installWindowApi } from "@/test/browser-globals";
+import { activateAppLocale, resetAppLocaleForTests } from "@/lib/i18n";
+import { renderWithAppMaitai } from "@/test/app-maitai";
 import { AccountSettingsPage } from "./account-settings-page";
 import type { ReactNode } from "react";
 import { useNodexAccount, useNodexCreditRefreshOnFocus } from "./use-nodex-account";
@@ -43,7 +37,7 @@ describe("account settings page", () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false, gcTime: Infinity } },
     });
-    render(
+    renderWithAppMaitai(
       <QueryClientProvider client={client}>
         <AccountSettingsPage open />
       </QueryClientProvider>,
@@ -188,16 +182,21 @@ describe("account settings page", () => {
       creditsPerUsd: 25,
       modelStatus: {
         creditsPerUsd: 25,
+        // English reads dollars, so a yuan rate changes nothing here.
+        exchangeRates: { base: "USD", asOf: "2026-12-03T08:40:00Z", rates: { CNY: 7.1 } },
         models: [],
         topUp: {
           available: true,
           currency: "USD",
+          paymentMethods: ["card", "alipay"],
           tiers: [{ amount: 10, credit: 11, available: true }],
         },
       },
     });
     await waitFor(() => expect(screen.getByLabelText("Remaining credits").textContent).toBe("312"));
     expect(screen.getByText("25 credits = $1")).toBeDefined();
+    expect(screen.getByText("Pay with card or Alipay")).toBeDefined();
+    expect(screen.queryByText(/≈/u)).toBeNull();
     fireEvent.click(await screen.findByRole("button", { name: "Pay $10 for 275 credits" }));
     await waitFor(() =>
       expect(account.invoke).toHaveBeenCalledWith("nodex-account:open-top-up", 10),
@@ -290,6 +289,45 @@ describe("account settings page", () => {
         .map((cell) => cell.textContent),
     ).toEqual(["62.5125", "6.2512.5", "375750"]);
     expect(within(prices).queryByText("API list price")).toBeNull();
+  });
+
+  test("in Chinese, estimates yuan at the server's rate and reads prices in yuan on request", async () => {
+    await act(() => activateAppLocale("zh-CN"));
+    try {
+      const snapshot = signedInWith({
+        ...pricingWith(1),
+        localizedNotes: { "zh-CN": ["服务器提供的说明。"] },
+      });
+      renderAccount({
+        ...snapshot,
+        modelStatus: {
+          ...snapshot.modelStatus!,
+          exchangeRates: { base: "USD", asOf: "2026-12-03T08:40:00Z", rates: { CNY: 7.1 } },
+          topUp: { ...snapshot.modelStatus!.topUp, paymentMethods: ["card", "alipay"] },
+        },
+      });
+      await screen.findByRole("button", { name: "支付 US$10（约 ¥71）购买 275 额度" });
+      expect(screen.getByText("¥1 ≈ 3.52 额度")).toBeDefined();
+      expect(screen.getByText("约 ¥88.75")).toBeDefined();
+      expect(
+        screen.getByText("支持银行卡或支付宝付款 · 以美元结算，人民币金额为估算"),
+      ).toBeDefined();
+
+      const prices = screen.getByRole("region", { name: "模型价格" });
+      expect(within(prices).getByText("服务器提供的说明。", { exact: false })).toBeDefined();
+      const cells = () =>
+        within(within(prices).getByRole("row", { name: /GPT-6.2 Sol/u }))
+          .getAllByRole("cell")
+          .map((cell) => cell.textContent);
+      expect(cells()).toEqual(["125", "12.5", "750"]);
+      await act(async () => {
+        fireEvent.click(within(prices).getByRole("button", { name: "人民币" }));
+        await Promise.resolve();
+      });
+      await waitFor(() => expect(cells()).toEqual(["¥35.50", "¥3.55", "¥213.00"]));
+    } finally {
+      act(resetAppLocaleForTests);
+    }
   });
 
   test("leaves Top up working when the server sends no prices", async () => {

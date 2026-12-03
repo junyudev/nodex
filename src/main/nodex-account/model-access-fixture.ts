@@ -40,6 +40,7 @@ export const modelPricingFixture = {
   currency: "USD" as const,
   perTokens: 1_000_000,
   notes: ["Standard speed and context."],
+  localizedNotes: { "zh-CN": ["以上为标准速度和上下文长度的价格。"] },
   groups: [
     {
       id: "nodex",
@@ -58,13 +59,21 @@ export const modelPricingFixture = {
   ],
 };
 
+export const exchangeRatesFixture = {
+  base: "USD" as const,
+  asOf: "2026-12-03T08:40:00Z",
+  rates: { CNY: 6.6605 },
+};
+
 export const modelStatusFixture = {
   creditsPerUsd: 25,
   pricing: modelPricingFixture,
+  exchangeRates: exchangeRatesFixture,
   models: NODEX_MODELS.map(({ id }) => ({ id, available: true })),
   topUp: {
     available: true,
     currency: "USD" as const,
+    paymentMethods: ["card" as const, "alipay" as const],
     tiers: [
       { amount: 5, credit: 5, available: true },
       { amount: 10, credit: 11, available: true },

@@ -95,3 +95,8 @@ export function localeDisplayName(locale: AppLocale, displayLocale: AppLocale): 
     return locale;
   }
 }
+
+/** What runs two sentences together: a Chinese full stop carries its own space, English needs one. */
+export function sentenceSeparator(locale: string): string {
+  return matchAppLocale(locale) === "zh-CN" ? "" : " ";
+}

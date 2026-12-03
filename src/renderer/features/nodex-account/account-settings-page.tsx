@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/settings";
 import { buildSettingsAnchorPath } from "@/components/workbench/workbench-settings-routes";
 import { NODEX_MODELS_ANCHOR } from "@/lib/agent-settings-navigation";
+import { nodexLocalCurrency } from "@/lib/nodex-money";
 import { cn } from "@/lib/utils";
 import { NodexAccountAvatar, resolveNodexAccountView } from "./nodex-account-identity";
 import {
@@ -22,7 +23,8 @@ import {
   useNodexCreditGauge,
 } from "./nodex-credit-meter";
 import { NodexModelPrices } from "./nodex-model-prices";
-import { NodexTopUpTiers } from "./nodex-top-up";
+import { approximateBalance } from "./nodex-estimates";
+import { NodexCreditRate, NodexTopUpTiers } from "./nodex-top-up";
 import { useNodexAccount, useNodexCreditRefreshOnFocus } from "./use-nodex-account";
 
 export function AccountSettingsPage({
@@ -299,6 +301,8 @@ function AccountCredit({
   const { gauge } = useNodexCreditGauge(account);
   const level = gauge ? describeCreditGauge(gauge) : null;
   const status = account.snapshot?.modelStatus;
+  const local = nodexLocalCurrency(status, intl.locale);
+  const balanceEstimate = approximateBalance(account.snapshot, intl);
   return (
     <>
       <NodexSettingsSection
@@ -329,6 +333,11 @@ function AccountCredit({
                 })}
               </span>
             ) : null}
+            {gauge && balanceEstimate ? (
+              <span className="ms-1 text-sm text-token-description-foreground tabular-nums">
+                {balanceEstimate}
+              </span>
+            ) : null}
           </span>
           <NodexCreditBar gauge={gauge} />
         </div>
@@ -343,19 +352,7 @@ function AccountCredit({
           id: "account.accountSettingsPage.topUp",
           defaultMessage: "Top up",
         })}
-        action={
-          status ? (
-            <span className="text-xs text-token-description-foreground tabular-nums">
-              {intl.formatMessage(
-                {
-                  id: "account.accountSettingsPage.creditsPerDollar",
-                  defaultMessage: "{credits} credits = $1",
-                },
-                { credits: formatNodexCredits(status.creditsPerUsd, intl.locale) },
-              )}
-            </span>
-          ) : null
-        }
+        action={status ? <NodexCreditRate status={status} /> : null}
       >
         <NodexTopUpTiers account={account} />
       </NodexSettingsSection>
@@ -363,6 +360,7 @@ function AccountCredit({
         <NodexModelPrices
           pricing={status.pricing}
           creditsPerUsd={status.creditsPerUsd}
+          local={local}
           unavailableModels={status.models.filter((model) => !model.available).map(({ id }) => id)}
           onManageModels={
             onPathChange &&

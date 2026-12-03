@@ -1,5 +1,9 @@
 import type { NodexModelAccess } from "../../../src/main/platform/NodexModelAccessPlatform";
-import { modelPricingFixture, NODEX_MODELS } from "../../../src/main/nodex-account/model-access-fixture";
+import {
+  exchangeRatesFixture,
+  modelPricingFixture,
+  NODEX_MODELS,
+} from "../../../src/main/nodex-account/model-access-fixture";
 
 import { createHash, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -126,8 +130,14 @@ export async function startNodexOAuthHttpFixture(
       return sendJson(response, 200, {
         creditsPerUsd: 25,
         pricing: modelPricingFixture,
+        exchangeRates: exchangeRatesFixture,
         models: catalog.map(({ id }) => ({ id, available: modelAvailability.get(id) ?? true })),
-        topUp: { available: topUpAvailable, currency: "USD", tiers },
+        topUp: {
+          available: topUpAvailable,
+          currency: "USD",
+          paymentMethods: ["card", "alipay"],
+          tiers,
+        },
       });
     }
     if (request.method === "POST" && url.pathname === "/v1/checkout") {

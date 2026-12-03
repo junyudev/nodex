@@ -36,9 +36,22 @@ keeps identity and settings only. Choosing an available tier asks Main to create
 Stripe Checkout and open its returned URL in the system browser. Account management
 requires no website or web console.
 
+**Local currency.** People who read Nodex in Chinese pay in yuan, so wherever Account shows
+dollars or a balance it adds a yuan estimate at the server's reference rate. Top up leads with
+what one yuan buys (`¥1 ≈ 3.75 额度`), and hovering it states the dollar rate, the reference rate
+and when the server observed it. Each tile shows its estimate under the dollar price
+(`US$10` · `约 ¥66.61`), and the balance in Settings and on the rail's credit card shows its
+yuan value. Money still changes hands only in dollars, so the line under the tiles says so; an
+estimate never computes, authorizes or limits anything. English shows no estimates. Without a
+fresh rate for the display language's currency, estimates and the yuan price switch are absent
+and everything else is unchanged. When the server declares Checkout's payment methods, that line
+also names them (`Pay with card or Alipay`).
+
 **Model prices** sits below the tiers and shows what each model costs in credits per
 1M tokens: input, cache hit, cache write and output. Hovering a price shows it in
-dollars. Prices come only from the server, so a change needs no Desktop release, and
+dollars. With a local currency, a switch beside the caption reads the whole table in yuan
+instead (`¥13.32`, keeping a third decimal below one yuan), hovering then shows credits and
+dollars, and the choice is a reading preference Nodex remembers. Prices come only from the server, so a change needs no Desktop release, and
 they keep the decimals they need, because only a balance rounds to whole credits. A
 column appears only when some model has that price, and a missing price reads `—`.
 Each row is something a person can actually run:
@@ -53,7 +66,8 @@ Each row is something a person can actually run:
 
 An unavailable model or group stays listed, dimmed, with “Unavailable”. When the
 server sends no prices, or malformed ones, the section is absent and Top up keeps
-working; Desktop never falls back to prices of its own.
+working; Desktop never falls back to prices of its own. Server notes may carry translations, and
+the table shows the one for the display language, falling back to the English notes.
 
 Main observes credit on opening Account settings, on window focus while a credit
 surface is mounted, during regular maintenance while the rail credit meter is
@@ -114,7 +128,7 @@ Responses are bounded, requests time out, redirects are rejected and raw
 backend messages never enter account IPC observations.
 
 `GET https://api.nodex.jyu.app/v1/status` is public and returns
-`{creditsPerUsd, pricing?, models: [{id, available}], topUp: {available, currency: "USD", tiers: [{amount, credit, available}]}}`.
+`{creditsPerUsd, pricing?, exchangeRates?, models: [{id, available}], topUp: {available, currency: "USD", paymentMethods?, tiers: [{amount, credit, available}]}}`.
 It advertises supply, not spending authority. A tier's `credit` and the wallet
 stay in USD, and Desktop converts them for display with `creditsPerUsd`; a status
 without a valid rate is a failed observation. Main keeps the last rate it saw, so a
@@ -127,7 +141,12 @@ official API price and `effective` what the group charges now, both resolved by 
 gateway's billing, so Desktop formats prices and never computes them. `multiplier`
 is set only when one factor explains every price. Pricing is validated on its own:
 a malformed table is dropped without affecting supply or Top up, and it never
-affects model admission or Checkout. `POST /v1/checkout` at the same
+affects model admission or Checkout. `pricing.localizedNotes` maps a display locale such as
+`zh-CN` to that language's notes. `exchangeRates` is `{base: "USD", asOf, rates: {CNY: 6.6605}}`:
+units of each currency per dollar, observed by the server at `asOf` and omitted once it is no
+longer fresh. `topUp.paymentMethods` lists Checkout's methods by their Stripe names (`card`,
+`alipay`, `wechat_pay`); Desktop ignores names it doesn't know. Like pricing, each of these is
+display data, validated on its own, and dropped when malformed. `POST /v1/checkout` at the same
 origin uses the Clerk Bearer token and `{amount}`, returning `{url}`. Main
 validates the chosen amount against current available tiers and accepts only
 HTTPS Stripe Checkout destinations. Checkout errors are `unauthenticated` (401),
@@ -181,7 +200,8 @@ tests cover error semantics, catalog constraints, admission and busy-instance
 retirement. Picker tests cover unavailable rows, exact instance identity,
 allowlisted choices and automatic default exclusion. Act-clean Account tests
 cover whole-credit balances, tiers, paused supply, model prices at each rate shape,
-absent pricing, focus refresh and pushed credit updates. Electron
+yuan estimates and the yuan price switch in Chinese, their absence in English, absent pricing,
+focus refresh and pushed credit updates. Electron
 account fixtures provide fake model-access, status, Checkout and usage endpoints
 for automatic payment observation, live supply changes, restart and sign-out
 without paid model calls.

@@ -36,11 +36,15 @@ const NodexTokenPricesSchema = z.object({
 });
 export type NodexTokenPrices = z.infer<typeof NodexTokenPricesSchema>;
 
+const pricingNotes = z.array(z.string().min(1).max(300)).max(8);
+
 /** What the gateway charges, resolved on the server; the desktop only formats it. */
 export const NodexModelPricingSchema = z.object({
   currency: z.literal("USD"),
   perTokens: z.number().int().positive(),
-  notes: z.array(z.string().min(1).max(300)).max(8),
+  notes: pricingNotes,
+  /** The same notes in another display language, keyed by locale; `notes` is the fallback. */
+  localizedNotes: z.record(z.string().min(2).max(16), pricingNotes).optional().catch(undefined),
   groups: z
     .array(
       z.object({
@@ -71,16 +75,46 @@ export const NodexModelPricingSchema = z.object({
 });
 export type NodexModelPricing = z.infer<typeof NodexModelPricingSchema>;
 
+/**
+ * Reference rates for estimating dollars in a person's own currency. Display only: money keeps
+ * moving in USD, and nothing is ever computed from an estimate.
+ */
+export const NodexExchangeRatesSchema = z.object({
+  base: z.literal("USD"),
+  /** When the server last observed these rates. */
+  asOf: z.iso.datetime({ offset: true }),
+  /** Units of each ISO 4217 currency per US dollar. */
+  rates: z
+    .record(z.string().regex(/^[A-Z]{3}$/u), z.number().finite().positive())
+    .refine((rates) => Object.keys(rates).length <= 16),
+});
+export type NodexExchangeRates = z.infer<typeof NodexExchangeRatesSchema>;
+
+/** Checkout methods the server declares, as Stripe names them; unknown ones are ignored. */
+export const NODEX_PAYMENT_METHODS = ["card", "alipay", "wechat_pay"] as const;
+export type NodexPaymentMethod = (typeof NODEX_PAYMENT_METHODS)[number];
+
 /** Public supply observations; never an authorization to spend. */
 export const NodexModelStatusSchema = z.object({
   /** The wallet stays in USD; people see credits at this server-owned rate. */
   creditsPerUsd: z.number().int().positive(),
   /** Display data can never cost a person their supply or Top up, so a bad table only hides. */
   pricing: NodexModelPricingSchema.nullable().optional().catch(null),
+  exchangeRates: NodexExchangeRatesSchema.nullable().optional().catch(null),
   models: z.array(z.object({ id: z.string().min(1).max(256), available: z.boolean() })).max(100),
   topUp: z.object({
     available: z.boolean(),
     currency: z.literal("USD"),
+    paymentMethods: z
+      .array(z.string().min(1).max(32))
+      .max(8)
+      .transform((methods) =>
+        methods.filter((method): method is NodexPaymentMethod =>
+          (NODEX_PAYMENT_METHODS as readonly string[]).includes(method),
+        ),
+      )
+      .optional()
+      .catch(undefined),
     tiers: z
       .array(
         z.object({
