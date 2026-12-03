@@ -169,6 +169,12 @@ describe("HostApplicationTools", () => {
         });
         const execute = yield* make.pipe(Effect.provide(services));
         const result = yield* execute(caller, tool.name, args!);
+        if (tool.name === "get_app_capabilities") {
+          expect(result.structuredContent?.desktopTools).toMatchObject({
+            browser: { available: false, reason: expect.stringContaining("headless host") },
+            computerUse: { available: false, reason: expect.stringContaining("headless host") },
+          });
+        }
         assert.notInclude(
           ["invalid_arguments", "tool_unavailable", "unknown_tool"],
           result.structuredContent?.error &&

@@ -8,6 +8,10 @@ import {
 } from "../../shared/codex-renderer-request";
 import { CodexTurnDeliveryError } from "../../shared/codex-conversation-state/codex-turn-delivery";
 import type { CodexEndpoint } from "./CodexEndpoint";
+import {
+  makeCodexDesktopToolAttachments,
+  type DesktopToolAttachment,
+} from "../../shared/desktop-tool-attachment";
 import type { CodexAppServerSessionService } from "./CodexAppServerSession";
 import * as Context from "effect/Context";
 import * as Option from "effect/Option";
@@ -96,6 +100,11 @@ export class CodexGateway extends Context.Service<
   {
     readonly localHostId: string;
     readonly events: Stream.Stream<CodexEndpointEvent>;
+    /** Present when the gateway can observe the local Thread's Desktop Tools. */
+    readonly desktopToolAttachment?: (
+      threadId: string,
+      generation: number,
+    ) => Effect.Effect<DesktopToolAttachment | null>;
     readonly promoteQueuedCatalogPage: Effect.Effect<boolean>;
     readonly requestLocal: <M extends ClientRequestMethod>(
       method: M,
@@ -482,6 +491,10 @@ export const live = (
           });
         });
 
+      const desktopAttachments = new WeakMap<
+        CodexAppServerSessionService,
+        ReturnType<typeof makeCodexDesktopToolAttachments>
+      >();
       const requestOnHostUsing = <A, E>(
         hostId: string,
         method: string,
@@ -533,6 +546,17 @@ export const live = (
                   ),
                 caller.requestId,
               ).pipe(
+                Effect.tap((response) =>
+                  Effect.sync(() => {
+                    if (normalizedHostId !== endpoints.localHostId) return;
+                    let attachments = desktopAttachments.get(session);
+                    if (!attachments) {
+                      attachments = makeCodexDesktopToolAttachments();
+                      desktopAttachments.set(session, attachments);
+                    }
+                    attachments.record(method, params, response);
+                  }),
+                ),
                 Effect.tap(() => {
                   if (method !== "turn/interrupt" || params === null || typeof params !== "object")
                     return Effect.void;
@@ -610,6 +634,16 @@ export const live = (
       return CodexGateway.of({
         promoteQueuedCatalogPage: scheduler.promoteQueuedCatalogPage(endpoints.localHostId),
         localHostId: endpoints.localHostId,
+        desktopToolAttachment: (threadId, generation) =>
+          endpoints.endpoint(endpoints.localHostId).pipe(
+            Effect.flatMap((endpoint) => endpoint.session),
+            Effect.map((session) =>
+              session.generation === generation
+                ? (desktopAttachments.get(session)?.read(threadId) ?? null)
+                : null,
+            ),
+            Effect.orElseSucceed(() => null),
+          ),
         events,
         requestLocal: (method, params, scheduling) =>
           requestOnHost(endpoints.localHostId, method, params, scheduling),

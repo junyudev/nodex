@@ -939,6 +939,7 @@ describe("BrowserPresentationRuntime", () => {
                   Layer.succeed(
                     BrowserUseRuntime,
                     BrowserUseRuntime.of({
+                      readConnectedBrowsers: Effect.succeed([]),
                       availableBackends: () => [],
                       captureRoute: (route) =>
                         Effect.sync(() => {

@@ -1,3 +1,4 @@
+import { desktopToolAttachmentFromRepl } from "../../../../src/shared/desktop-tool-attachment.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
@@ -757,6 +758,8 @@ export function makeDesktopTools(
     initialize,
     list,
     call,
+    attachment: (caller: DesktopCaller) =>
+      desktopToolAttachmentFromRepl(lookup(caller)?.launch.tools.server),
     has: (caller: DesktopCaller) => lookup(caller) !== undefined,
     enrich: captures.enrich,
     hasCaptures: captures.has,

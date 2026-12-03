@@ -9,6 +9,7 @@ export class HostDesktopTools extends Context.Service<HostDesktopTools, AgentRun
 ) {}
 
 export const headless = Layer.succeed(HostDesktopTools, {
+  codexCompatible: () => false,
   desktopTools: Effect.succeed(null),
   threadConfig: () => Effect.succeed({}),
   observeNativeTurn: () => Effect.void,

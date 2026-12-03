@@ -53,6 +53,7 @@ export class DesktopToolRuntime extends Context.Service<
   DesktopToolRuntime,
   {
     readonly browserRuntime: BrowserRuntimeAvailability;
+    readonly codexCompatible: () => boolean;
     readonly ensureComputerUse: Effect.Effect<ComputerUseRuntimeResult, DesktopToolRuntimeError>;
     readonly ensureReady: Effect.Effect<DesktopToolRuntimeSnapshot, DesktopToolRuntimeError>;
     readonly readConfigRequirements: Effect.Effect<
@@ -178,6 +179,7 @@ const make = (options: DesktopToolRuntimeLayerOptions) =>
       get browserRuntime() {
         return options.browserRuntime;
       },
+      codexCompatible: options.codexDesktopToolsCompatible ?? (() => true),
       ensureComputerUse,
       ensureReady,
       readConfigRequirements: ensureReady.pipe(

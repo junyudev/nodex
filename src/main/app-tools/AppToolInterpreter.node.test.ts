@@ -11,6 +11,9 @@ import { CodexMainConversationInterrupt } from "../codex-application/CodexMainCo
 import { CodexQueuedFollowUps } from "../codex-application/CodexQueuedFollowUps";
 import { CodexNativeThreadLookup } from "../codex-application/CodexNativeThreadLookup";
 import { TemporaryAssets } from "../local-store/TemporaryAssets";
+import { BrowserUseRuntime } from "../host-runtime/BrowserUseRuntime";
+import { ComputerUseRuntime } from "../host-runtime/ComputerUseRuntime";
+import { DesktopToolRuntime } from "../host-runtime/DesktopToolRuntime";
 import { CodexGateway } from "../codex-runtime/CodexGateway";
 import { CodexThreadDirectory } from "../codex-application/CodexThreadDirectory";
 import { CodexMainConversationResume } from "../codex-application/CodexMainConversationResume";
@@ -86,7 +89,7 @@ describe("AppToolInterpreter", () => {
     },
   };
 
-  const interpreter = (options: { hostId?: string; afterRead?: () => void } = {}) =>
+  const interpreter = (options: { hostId?: string; cwd?: string; afterRead?: () => void } = {}) =>
     make
       .pipe(
         Effect.provide(nativeQuestionTestLayers),
@@ -105,7 +108,22 @@ describe("AppToolInterpreter", () => {
         Effect.provideService(ExecutionHostRuntime, {} as never),
         Effect.provideService(CodexDelegatedMessages, {} as never),
         Effect.provideService(FileExportRuntime, {} as never),
-        Effect.provideService(CodexGateway, {} as never),
+      )
+      .pipe(
+        Effect.provideService(CodexGateway, {
+          localHostId: "local",
+          desktopToolAttachment: () =>
+            Effect.die("Unavailable chats must not use local attachment evidence"),
+        } as unknown as CodexGateway["Service"]),
+        Effect.provideService(DesktopToolRuntime, {
+          codexCompatible: () => false,
+        } as DesktopToolRuntime["Service"]),
+        Effect.provideService(BrowserUseRuntime, {
+          availableBackends: () => [],
+        } as unknown as BrowserUseRuntime["Service"]),
+        Effect.provideService(ComputerUseRuntime, {
+          current: () => null,
+        } as ComputerUseRuntime["Service"]),
         Effect.provideService(CodexNativeThreadLookup, {} as never),
         Effect.provideService(TemporaryAssets, {} as never),
         Effect.provideService(WorkApplication, {} as never),
@@ -131,7 +149,18 @@ describe("AppToolInterpreter", () => {
         Effect.provideService(ApplicationSettings, {} as never),
         Effect.provideService(CoreModules, {} as never),
         Effect.provideService(AutomationApplication, {} as never),
-        Effect.provideService(CodexTurnAuthority, {} as never),
+        Effect.provideService(CodexTurnAuthority, {
+          capture: (threadId: string, turnId: string) =>
+            Effect.succeed({
+              threadId,
+              turnId,
+              rootThreadId: threadId,
+              actorProjectId: "project",
+              libraryId: "library",
+              storeEpoch: "epoch",
+              admittedAtMs: 1,
+            }),
+        } as unknown as CodexTurnAuthority["Service"]),
         Effect.provideService(ProjectWorkspace, {
           getThread: () =>
             Effect.sync(() => {
@@ -140,7 +169,7 @@ describe("AppToolInterpreter", () => {
                 sessionId: "session",
                 projectId: "project",
                 executionHostId: options.hostId ?? "local",
-                cwd: "/project",
+                cwd: options.cwd ?? "/project",
               };
             }),
           listProjects: Effect.succeed([
@@ -234,6 +263,23 @@ describe("AppToolInterpreter", () => {
           ],
         });
       }),
+  );
+
+  it.effect("remote and WSL chats receive the reason desktop tools are unavailable", () =>
+    Effect.gen(function* () {
+      for (const [hostId, cwd, reason] of [
+        ["remote", "/project", "This chat runs on another computer."],
+        ["local", "//wsl.localhost/Ubuntu/project", "This chat runs in WSL."],
+      ] as const) {
+        const execute = yield* interpreter({ hostId, cwd });
+        const caller = { ...input.caller, hostId };
+        const result = yield* execute({ ...input, caller, name: "get_app_capabilities" });
+        expect(result.structuredContent?.desktopTools).toMatchObject({
+          browser: { available: false, reason: expect.stringContaining(reason) },
+          computerUse: { available: false, reason: expect.stringContaining(reason) },
+        });
+      }
+    }),
   );
 
   it.effect(

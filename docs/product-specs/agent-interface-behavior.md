@@ -132,7 +132,11 @@ distinguishes a repository, a non-repository directory, an unavailable inspectio
 without a workspace. Project discovery supplies execution and presentation coordinates.
 `get_app_capabilities` reports the tools actually registered on this connection and distinguishes
 execution identity, Profile SQL reads, live Workbench observations and resource lifecycle
-and cloud capabilities.
+and cloud capabilities. Its `desktopTools` result describes the calling chat:
+`browser` and `computerUse` each give the tool entry point when available, or
+a reason when unavailable. When the chat can use connected browsers, `browser`
+lists their current families and display names. The list carries no browser
+profile or account details. Headless chats have no desktop control.
 
 Content mutation tools, including `set_page_properties` and `update_page` with
 `values`, and other writes with retry support accept optional `idempotencyKey`,

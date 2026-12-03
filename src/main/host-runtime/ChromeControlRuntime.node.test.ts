@@ -497,6 +497,7 @@ describe("RemoteHostedPipIntegration", () => {
         }> = [];
 
         const browserUse = BrowserUseRuntime.of({
+          readConnectedBrowsers: Effect.succeed([]),
           availableBackends: () => ["iab"],
           captureRoute: () => Effect.void,
           focusPresentation: (input) =>

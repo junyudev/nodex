@@ -22,6 +22,7 @@ import { ProjectWorkspace } from "../project-application/ProjectWorkspace";
 import { GitWorkerRuntime } from "../host-runtime/GitWorkerRuntime";
 import { appToolGroups } from "../../shared/nodex-app-tools/catalog";
 import { captureHostedAppToolAuthority, type AppToolCaller } from "../app-tools/AppToolCaller";
+import { makeDesktopToolCapabilities } from "../app-tools/DesktopToolCapabilities";
 import { toolFailure, toolSuccess } from "../app-tools/app-tool-result";
 
 import {
@@ -33,6 +34,7 @@ export const make = Effect.gen(function* () {
   const content = yield* makeContentTools;
   const workspace = yield* ProjectWorkspace;
   const git = yield* GitWorkerRuntime;
+  const readDesktopTools = yield* makeDesktopToolCapabilities;
   const account = yield* makeAccount(captureHostedAppToolAuthority);
   const terminal = yield* makeTerminal(captureHostedAppToolAuthority);
   const plugin = yield* makePlugin(captureHostedAppToolAuthority);
@@ -51,13 +53,19 @@ export const make = Effect.gen(function* () {
   const basic = Effect.fn("AgentRuntimeHostTools.basic")(function* (invocation: AppToolInvocation) {
     const { caller, name, arguments: input } = invocation;
     if (Object.keys(input).length !== 0) return toolFailure("invalid_arguments");
-    if (name === "get_app_capabilities")
+    if (name === "get_app_capabilities") {
+      const desktopTools = yield* readDesktopTools(
+        caller.desktopTools ?? { kind: "local", attachment: null },
+      );
+      if (!caller.isActive()) return toolFailure("call_withdrawn");
       return toolSuccess({
+        desktopTools,
         backend: caller.backend,
         transport: "native_mcp",
         tools: [...hostToolGroupByName.keys()],
         contentAccess: "full_profile",
       });
+    }
     if (name === "list_projects") {
       const projects = yield* workspace.listProjects.pipe(
         Effect.flatMap((items) =>

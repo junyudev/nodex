@@ -91,7 +91,8 @@ export const appToolGroups = {
     },
     {
       name: "get_app_capabilities",
-      description: "Read the application tools available through this native MCP connection.",
+      description:
+        "Read the application tools available through this connection, and whether this chat can control the Browser, the user's own browsers, and desktop apps.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },

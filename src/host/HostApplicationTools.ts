@@ -1,3 +1,4 @@
+import { projectDesktopToolCapabilities } from "../shared/nodex-app-tools/desktop-tool-capabilities";
 import * as Effect from "effect/Effect";
 import { AgentRuntimeApplicationError } from "../main/agent-runtime/AgentRuntimeApplication";
 import { captureHostedAppToolAuthority, type AppToolCaller } from "../main/app-tools/AppToolCaller";
@@ -124,6 +125,7 @@ export const make = Effect.gen(function* () {
         tools: [...names],
         transport: "native_mcp",
         contentAccess: "scoped_core",
+        desktopTools: projectDesktopToolCapabilities({ kind: "headless" }),
       });
     if (name !== "list_projects") return toolFailure("tool_unavailable");
     const projects = yield* workspace.listProjects.pipe(

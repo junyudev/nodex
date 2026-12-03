@@ -1,3 +1,4 @@
+import type { DesktopToolAttachment } from "../../../../src/shared/desktop-tool-attachment.ts";
 import type { AgentProviderInstallationManagementOperations } from "./ProviderInstallationManagementContract.ts";
 import type { ItemPatch } from "./ItemPatch.ts";
 import type { GitDraft } from "../textGeneration/GitDraft.ts";
@@ -1285,6 +1286,7 @@ export type AgentHostRequest =
       readonly id: string;
       readonly operation: "tool.call";
       readonly identity: AgentHostToolIdentity;
+      readonly desktopToolAttachment?: DesktopToolAttachment;
       readonly tool: string;
       readonly input: unknown;
     };

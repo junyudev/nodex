@@ -1,3 +1,4 @@
+import { makeCodexDesktopToolAttachments } from "../../../../../src/shared/desktop-tool-attachment.ts";
 import { codexDesktopToolItemActivity } from "@nodex/provider-core/server/desktopToolActivity";
 import type { DesktopTurnObservation } from "@nodex/provider-core/server/ExecutionHost";
 import { makeProviderEventBuffer } from "../ProviderEventBuffer.ts";
@@ -2078,7 +2079,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     }),
                 ),
               );
-        const client = yield* clientFactory.open({
+        const physicalClient = yield* clientFactory.open({
           instanceId: adapterOptions.instanceId,
           threadId: input.threadId,
           providerSessionId: input.providerSessionId,
@@ -2086,6 +2087,23 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           settings: resolvedRuntime?.config ?? adapterOptions.settings,
           environment: resolvedRuntime?.environment ?? adapterOptions.environment,
         });
+        const desktopAttachments = makeCodexDesktopToolAttachments();
+        const recordDesktopAttachment = (method: string, params: unknown) => (response: unknown) =>
+          Effect.sync(() => desktopAttachments.record(method, params, response));
+        const client: CodexClient.CodexAppServerClient["Service"] = {
+          ...physicalClient,
+          request: (method, params) =>
+            physicalClient
+              .request(method, params)
+              .pipe(Effect.tap(recordDesktopAttachment(method, params))),
+          raw: {
+            ...physicalClient.raw,
+            request: (method, params) =>
+              physicalClient.raw
+                .request(method, params)
+                .pipe(Effect.tap(recordDesktopAttachment(method, params))),
+          },
+        };
         const additionalContextByThread = yield* Ref.make(
           new Map<string, NonNullable<CodexTurnStartParams["additionalContext"]>>(),
         );
@@ -9179,6 +9197,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   }),
               ),
             ),
+          desktopToolAttachment: desktopAttachments.read,
           mcpApps,
           reconcileTurn: (turnInput) =>
             Effect.gen(function* () {

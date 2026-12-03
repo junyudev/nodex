@@ -15,6 +15,8 @@ import { ScopedCallbackRuntime } from "../app/ScopedCallbackRuntime";
 import {
   preferredBrowserExtension,
   projectBrowserConnectionFacts,
+  type BrowserConnectionFacts,
+  type BrowserConnectionInventory,
   type DefaultBrowserIdentity,
 } from "../browser-use/chrome/browser-connection-facts";
 import { makeBrowserUseIabApi } from "../browser-use/browser-use-iab-api";
@@ -47,6 +49,7 @@ export class BrowserUseRuntimeError extends Schema.TaggedError<BrowserUseRuntime
 export class BrowserUseRuntime extends Context.Service<
   BrowserUseRuntime,
   {
+    readonly readConnectedBrowsers: Effect.Effect<BrowserConnectionFacts["connectedBrowsers"]>;
     readonly preferredExtensionInstanceId?: Effect.Effect<string | undefined>;
     readonly availableBackends: () => readonly BrowserRuntimeBackend[];
     readonly captureRoute: (
@@ -103,6 +106,7 @@ interface BrowserUseRegistryPort {
 }
 
 export interface BrowserUseRuntimePorts {
+  readonly readConnectedBrowsers?: BrowserUseRuntime["Service"]["readConnectedBrowsers"];
   readonly browserEvents: Stream.Stream<BrowserSidebarEvent>;
   readonly preferredExtensionInstanceId?: Effect.Effect<string | undefined>;
   readonly chromeProviderReady?: () => boolean;
@@ -224,6 +228,7 @@ const make = (
     return BrowserUseRuntime.of({
       availableBackends,
       preferredExtensionInstanceId: ports.preferredExtensionInstanceId,
+      readConnectedBrowsers: ports.readConnectedBrowsers ?? Effect.succeed([]),
       captureRoute,
       focusPresentation: registry.focusPresentation,
       promoteRoute,
@@ -258,20 +263,23 @@ export const live = (
     Effect.gen(function* () {
       const browser = yield* BrowserApplication;
       const chrome = yield* ChromeControlRuntime;
+      const readBrowserInventory = (refresh: boolean): Effect.Effect<BrowserConnectionInventory> =>
+        chrome.browserInventory?.(refresh) ??
+        Effect.sync(() => ({
+          instances: [],
+          families: [],
+          status: chrome.snapshot().status,
+        }));
       const readBrowserConnections = (refresh: boolean) =>
         Effect.gen(function* () {
           const identity = yield* Effect.tryPromise(options.readDefaultBrowserIdentity).pipe(
             Effect.orElseSucceed(() => null),
           );
-          const inventory = yield* (
-            chrome.browserInventory?.(refresh) ??
-            Effect.sync(() => ({
-              instances: [],
-              families: [],
-              status: chrome.snapshot().status,
-            }))
+          return projectBrowserConnectionFacts(
+            options.platform,
+            identity,
+            yield* readBrowserInventory(refresh),
           );
-          return projectBrowserConnectionFacts(options.platform, identity, inventory);
         });
       const profile = yield* BrowserProfileRuntime;
       const callbacks = yield* ScopedCallbackRuntime;
@@ -299,6 +307,12 @@ export const live = (
       return yield* make({
         browserEvents: browser.events.events,
         chromeProviderReady: chrome.available,
+        readConnectedBrowsers: readBrowserInventory(false).pipe(
+          Effect.map(
+            (inventory) =>
+              projectBrowserConnectionFacts(options.platform, null, inventory).connectedBrowsers,
+          ),
+        ),
         preferredExtensionInstanceId: Effect.suspend(() =>
           chrome.available()
             ? readBrowserConnections(false).pipe(Effect.map(preferredBrowserExtension))
