@@ -1,4 +1,4 @@
-import type { CodexComposerPredictionResult } from "../../../../../shared/codex-composer-prediction";
+import type { CodexComposerPredictionResult } from "../../../../../shared/composer-prediction";
 
 export function predictionResult(
   sourceTurnId = "source-turn",
@@ -7,7 +7,7 @@ export function predictionResult(
   return {
     requestedAt: "2026-10-12T00:00:00Z",
     text,
-    predictionThreadId: `prediction-${sourceTurnId}`,
+    id: `prediction-${sourceTurnId}`,
     predictionTurnId: "prediction-turn",
     sourceTurnId,
     generationTrigger: "catch-up",

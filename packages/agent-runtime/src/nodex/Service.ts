@@ -103,6 +103,7 @@ import { readDesktopToolSkills } from "../desktopTools/Skills.ts";
 import { HostBridge } from "./HostBridge.ts";
 import * as ExecutionHost from "@nodex/provider-core/server/ExecutionHost";
 import * as Authority from "./Authority.ts";
+import { ClaudePredictions } from "../orchestration-v2/ClaudePredictions.ts";
 import * as NativeInteraction from "./NativeInteraction.ts";
 import * as ExecutionLocation from "./ExecutionLocation.ts";
 import * as NativeImport from "./NativeImport.ts";
@@ -327,6 +328,8 @@ const AgentRequest = Schema.Union([
       }),
     }),
   ),
+  request("native.prediction.configure", Schema.Struct({ enabled: Schema.Boolean })),
+  request("native.prediction.read", Schema.Struct({ threadId: ThreadId, runId: RunId })),
   request("native.prediction.clear", Schema.Struct({ threadId: Schema.optional(ThreadId) })),
   request(
     "text.generate-structured",
@@ -445,6 +448,7 @@ const AgentRequest = Schema.Union([
     "providers.configure",
     Schema.Struct({
       providers: ProviderDeclarations.ProviderDeclarationsInput,
+
       automaticWorkAtOnce: Schema.optional(
         Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 16 })),
       ),
@@ -1089,6 +1093,7 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
   const nativeMessageReceipts = yield* NativeMessageReceipts.make;
   const runtimeMessageReceipts = yield* RuntimeMessageReceipts.make;
   const taskReads = yield* OrchestratorMcp.make;
+  const predictions = Option.getOrUndefined(yield* Effect.serviceOption(ClaudePredictions));
   const readAuthority = yield* Authority.make;
   const readNativeSessionAuthority = yield* Authority.makeNativeSession;
   const configuration = yield* Configuration.ServerConfig;
@@ -1584,6 +1589,7 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
         const declarations = yield* ProviderDeclarations.admit(input.input.providers);
         if (input.input.subagentsMayDelegate !== undefined)
           yield* delegation.replace(input.input.subagentsMayDelegate);
+
         if (input.input.automaticWorkAtOnce !== undefined) {
           yield* RunAdmission.configure(input.input.automaticWorkAtOnce).pipe(
             Effect.provideService(SqlClient.SqlClient, sql),
@@ -1805,9 +1811,35 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
       case "native.voice.release":
         yield* nativeInteraction.release(input.input.claimId);
         return null;
+      case "native.prediction.configure":
+        predictions?.configure(input.input.enabled);
+        return null;
+      case "native.prediction.read": {
+        const { threadId, runId } = input.input;
+        if (!predictions?.read(threadId, runId)) return null;
+        const shell = yield* projections.getThreadShell(threadId);
+        if (
+          !shell ||
+          shell.latestRunId !== runId ||
+          shell.activeRunId !== null ||
+          shell.status !== "completed" ||
+          shell.lineage.parentThreadId !== null
+        )
+          return null;
+        const authority = yield* readAuthority({ threadId, runId });
+        if (
+          !authority ||
+          authority.archived ||
+          authority.hasNativeBackgroundWork ||
+          authority.nativeThreadRef?.driver !== "claudeAgent"
+        )
+          return null;
+        return predictions.read(threadId, runId);
+      }
       case "native.prediction.request":
         return yield* nativeInteraction.predict(input.input);
       case "native.prediction.clear":
+        predictions?.clear(input.input.threadId);
         yield* nativeInteraction.clearPredictions(input.input.threadId);
         return null;
       case "text.generate-structured": {

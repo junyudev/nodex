@@ -56,7 +56,7 @@ export const codexAgent = {
     inbox: { suggestionEffort: "high" },
     nativeHistory: "codex",
     skills: "codex",
-    predictions: true,
+    predictions: "fork",
     desktopCatalogs: true,
   },
 } as const satisfies AgentDefinition;

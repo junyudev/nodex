@@ -129,8 +129,7 @@ and [Nodex Account Login](product-specs/nodex-account-login-behavior.md).
 
 Composer predictions default on. **Settings → Chats → Show predictions**
 stores the Profile preference as `server.composer_predictions_enabled` in its configuration.
-Main broadcasts successful changes to all windows. Turning it off cancels pending generation
-and clears cached suggestions across hosts, including when no Composer is open.
+Main broadcasts successful changes to all windows. Turning it off clears previews across hosts. Claude Code supplies its own suggestions and applies generation changes at the next safe Query launch. The assignments below apply only to Codex.
 
 The built-in prompt predicts a concise follow-up in the user's language, using the chat's
 model with low reasoning effort, and permits no suggestion when the next step is unclear.

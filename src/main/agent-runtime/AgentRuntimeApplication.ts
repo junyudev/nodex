@@ -224,6 +224,7 @@ export interface AgentRuntimeApplicationOptions {
   ) => import("../../shared/types").CodexConversationThreadSettings | null;
   /** Lets product-only draft deletion leave an unused Profile runtime cold. */
   readonly runtimeExists?: Effect.Effect<boolean, unknown>;
+  readonly predictionChanges?: Stream.Stream<string>;
   /** Serves the last live provider catalog while execution is stopped. */
   readonly providerCatalog?: {
     readonly project?: (
@@ -4437,9 +4438,10 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
   /** A live Thread and the Session bound to its root, read without touching execution. */
   const readBoundThread = Effect.fn("AgentRuntimeApplication.readBoundThread")(function* (
     threadId: string,
+    running?: AgentRuntimeApplicationConnection,
   ) {
     if (options.runtimeExists && !(yield* options.runtimeExists)) return null;
-    const connection = yield* options.connect;
+    const connection = running ?? (yield* options.connect);
     const thread = yield* connection.request("thread.read", { threadId });
     if (!thread || thread.deletedAt) return null;
     const binding = yield* host(
@@ -4853,6 +4855,15 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
 
   return {
     reconcileSessionActivity: sessionOrdering.reconcile,
+    readPrediction: (threadId: string, runId: string) =>
+      owned(
+        "prediction-read",
+        Effect.gen(function* () {
+          const connection = yield* options.currentConnection;
+          if (!connection || !(yield* readBoundThread(threadId, connection))) return null;
+          return yield* connection.request("native.prediction.read", { threadId, runId });
+        }),
+      ),
     clearPredictions: (threadId?: string) =>
       owned(
         "prediction-clear",
@@ -6033,6 +6044,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
               .pipe(Effect.map((rows) => rows ?? []))
           : Effect.succeed([]),
       ),
+    predictionChanges: options.predictionChanges ?? Stream.never,
     catalogInvalidations: options.providerCatalog?.invalidations ?? Stream.never,
     catalogChanges: (options.providerCatalog?.served ?? Stream.never).pipe(
       Stream.map((providers) =>

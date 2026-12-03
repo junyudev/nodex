@@ -21,9 +21,9 @@ import {
   COMPOSER_PROMPT_TEXT_CLASS_NAME,
 } from "@/components/composer/composer-surface";
 import { baseKeymap } from "@tiptap/pm/commands";
-import type { CodexComposerPredictionResult } from "../../../../../shared/codex-composer-prediction";
+import type { ComposerPredictionResult } from "../../../../../shared/composer-prediction";
 import {
-  acceptComposerPrediction,
+  handleComposerPredictionKey,
   composerPredictionPluginKey,
   createComposerPredictionPlugin,
   setComposerPrediction,
@@ -849,7 +849,7 @@ interface ComposerPromptEditorProps {
   onSuggestionStateChange?: (state: ComposerSuggestionState) => void;
   onSuggestionAction?: (action: ComposerSuggestionAction) => boolean;
   onIntrinsicContentWidthChange?: (widthPx: number) => void;
-  prediction?: CodexComposerPredictionResult | null;
+  prediction?: ComposerPredictionResult | null;
   onPredictionInteraction?: (interaction: ComposerPredictionInteraction) => void;
   "data-composer-prompt-frame"?: "true";
   className?: string;
@@ -1682,7 +1682,7 @@ export const ComposerPromptEditor = forwardRef<
       }),
       handleKeyDown: (currentView, event) =>
         handleSuggestionKeyDown(currentView, event) ||
-        acceptComposerPrediction(currentView, event) ||
+        handleComposerPredictionKey(currentView, event) ||
         onKeyDownRef.current(event),
       handlePaste: (currentView, event) =>
         handleComposerPaste(
@@ -1741,7 +1741,7 @@ export const ComposerPromptEditor = forwardRef<
       attributes: buildPromptEditorAttributes({ placeholder, singleLine, compact, disabled }),
       handleKeyDown: (currentView, event) =>
         handleSuggestionKeyDown(currentView, event) ||
-        acceptComposerPrediction(currentView, event) ||
+        handleComposerPredictionKey(currentView, event) ||
         onKeyDownRef.current(event),
       handlePaste: (currentView, event) =>
         handleComposerPaste(

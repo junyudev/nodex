@@ -458,6 +458,11 @@ export function createElectronRendererTransport(bridge: ElectronRendererBridge):
         if (payload) callback(payload);
       });
     },
+    subscribeComposerPredictionChanges(callback) {
+      return bridge.on("composer-prediction-changed", (threadId: unknown) => {
+        if (typeof threadId === "string") callback(threadId);
+      });
+    },
     subscribeComposerPredictionSettingsChanges(callback) {
       return bridge.on("composer-prediction-settings-changed", (...args: unknown[]) => {
         const payload = args[0] as

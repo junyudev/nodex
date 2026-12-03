@@ -1,22 +1,22 @@
 import { DOMSerializer, type Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, TextSelection, type EditorState } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
-import type { CodexComposerPredictionResult } from "../../../../../shared/codex-composer-prediction";
+import type { ComposerPredictionResult } from "../../../../../shared/composer-prediction";
 import { readComposerSuggestionState } from "./composer-suggestion-state";
 
 export interface ComposerPredictionInteraction {
-  readonly prediction: CodexComposerPredictionResult;
-  readonly action: "shown" | "accepted";
+  readonly prediction: ComposerPredictionResult;
+  readonly action: "shown" | "accepted" | "dismissed";
   readonly acceptedText?: string;
 }
 interface PredictionState {
-  readonly prediction: CodexComposerPredictionResult;
+  readonly prediction: ComposerPredictionResult;
   readonly doc: ProseMirrorNode;
   readonly widget: Decoration;
   readonly hiddenForComposition: boolean;
 }
 type PredictionMeta =
-  | { readonly type: "prediction"; readonly prediction: CodexComposerPredictionResult | null }
+  | { readonly type: "prediction"; readonly prediction: ComposerPredictionResult | null }
   | { readonly type: "composition"; readonly hidden: boolean }
   | { readonly type: "document"; readonly doc: ProseMirrorNode };
 
@@ -35,8 +35,8 @@ function canShowPrediction(state: EditorState, composing: boolean, disabled: boo
   );
 }
 
-/** Prediction acceptance fills the ordinary document; the Send shortcut runs on a later event. */
-export function acceptComposerPrediction(view: EditorView, event: KeyboardEvent): boolean {
+/** Only a visible prediction owns these keys. Acceptance never submits the draft. */
+export function handleComposerPredictionKey(view: EditorView, event: KeyboardEvent): boolean {
   if (
     event.isComposing ||
     event.keyCode === 229 ||
@@ -46,9 +46,27 @@ export function acceptComposerPrediction(view: EditorView, event: KeyboardEvent)
     event.metaKey
   )
     return false;
-  if (event.key !== "Tab" && event.key !== "ArrowRight" && event.key !== "Enter") return false;
+  if (
+    event.key !== "Tab" &&
+    event.key !== "ArrowRight" &&
+    event.key !== "Enter" &&
+    event.key !== "Escape"
+  )
+    return false;
   const prediction = composerPredictionPluginKey.getState(view.state);
   if (!prediction || !canShowPrediction(view.state, view.composing, !view.editable)) return false;
+  if (event.key === "Escape") {
+    event.stopPropagation();
+    view.dispatch(
+      view.state.tr
+        .setMeta(composerPredictionPluginKey, {
+          type: "prediction",
+          prediction: null,
+        } satisfies PredictionMeta)
+        .setMeta("composer-prediction-dismissed", prediction.prediction),
+    );
+    return true;
+  }
   const transaction = view.state.tr.replaceWith(
     0,
     view.state.doc.content.size,
@@ -64,7 +82,7 @@ export function acceptComposerPrediction(view: EditorView, event: KeyboardEvent)
 
 export function setComposerPrediction(
   view: EditorView,
-  prediction: CodexComposerPredictionResult | null,
+  prediction: ComposerPredictionResult | null,
 ): void {
   if ((composerPredictionPluginKey.getState(view.state)?.prediction ?? null) === prediction) return;
   view.dispatch(
@@ -93,7 +111,7 @@ export function createComposerPredictionPlugin({
   disabled,
   onInteraction,
 }: {
-  readonly initialPrediction: () => CodexComposerPredictionResult | null;
+  readonly initialPrediction: () => ComposerPredictionResult | null;
   readonly parsePromptText: (text: string) => ProseMirrorNode;
   readonly getText: (doc: ProseMirrorNode) => string;
   readonly disabled: () => boolean;
@@ -101,7 +119,7 @@ export function createComposerPredictionPlugin({
 }): Plugin<PredictionState | null> {
   let restoreCompositionFrame: number | null = null;
   const buildState = (
-    prediction: CodexComposerPredictionResult,
+    prediction: ComposerPredictionResult,
     doc: ProseMirrorNode,
     hiddenForComposition: boolean,
   ): PredictionState => ({
@@ -176,8 +194,8 @@ export function createComposerPredictionPlugin({
         const state = composerPredictionPluginKey.getState(currentView.state);
         if (!state || !canShowPrediction(currentView.state, currentView.composing, disabled()))
           return;
-        if (state.prediction.predictionThreadId === shownId) return;
-        shownId = state.prediction.predictionThreadId;
+        if (state.prediction.id === shownId) return;
+        shownId = state.prediction.id;
         onInteraction({ prediction: state.prediction, action: "shown" });
       };
       reportShown(view);
@@ -191,8 +209,12 @@ export function createComposerPredictionPlugin({
     },
     appendTransaction(transactions, _oldState, state) {
       for (const transaction of transactions) {
+        const dismissed = transaction.getMeta("composer-prediction-dismissed") as
+          | ComposerPredictionResult
+          | undefined;
+        if (dismissed) onInteraction({ prediction: dismissed, action: "dismissed" });
         const accepted = transaction.getMeta("composer-prediction-accepted") as
-          | CodexComposerPredictionResult
+          | ComposerPredictionResult
           | undefined;
         if (accepted)
           onInteraction({
@@ -210,7 +232,7 @@ export function createComposerPredictionPlugin({
           ? DecorationSet.create(state.doc, [prediction.widget])
           : null;
       },
-      handleKeyDown: acceptComposerPrediction,
+      handleKeyDown: handleComposerPredictionKey,
       handleDOMEvents: {
         keydown(view, event) {
           if (event.keyCode === 229 && composerPredictionPluginKey.getState(view.state)) {

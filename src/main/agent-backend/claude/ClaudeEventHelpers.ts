@@ -13,9 +13,12 @@ export const CLAUDE_EVENT_DISPOSITIONS = {
   tool_use_summary: "content",
   auth_status: "diagnostic",
   rate_limit_event: "diagnostic",
-  prompt_suggestion: "diagnostic",
+  prompt_suggestion: "ephemeral",
   conversation_reset: "lifecycle",
-} satisfies Record<SDKMessage["type"], "content" | "outcome" | "lifecycle" | "diagnostic">;
+} satisfies Record<
+  SDKMessage["type"],
+  "content" | "outcome" | "lifecycle" | "diagnostic" | "ephemeral"
+>;
 
 export const CLAUDE_SYSTEM_EVENT_DISPOSITIONS = {
   api_retry: "diagnostic",

@@ -19,7 +19,8 @@ import type {
   CodexComposerPredictionClearInput,
   CodexComposerPredictionInput,
   CodexComposerPredictionResult,
-} from "../../shared/codex-composer-prediction";
+  ComposerPredictionResult,
+} from "../../shared/composer-prediction";
 import {
   CodexAppServerCapabilities,
   type CodexAppServerCapabilitySnapshot,
@@ -36,7 +37,13 @@ export const CodexComposerPredictionRequest = Schema.Struct({
   hostId: CodexComposerPredictionHost,
   threadId: CodexComposerPredictionHost,
   latestTurnId: Schema.NullOr(CodexComposerPredictionHost),
+  nativeSuggestion: Schema.optionalKey(Schema.Boolean),
   generationTrigger: Schema.Literals(["live", "catch-up"]),
+});
+export const ComposerPredictionDismissal = Schema.Struct({
+  hostId: CodexComposerPredictionHost,
+  threadId: CodexComposerPredictionHost,
+  sourceTurnId: CodexComposerPredictionHost,
 });
 export const CodexComposerPredictionClear = Schema.Union([
   Schema.Undefined,
@@ -74,7 +81,8 @@ export class CodexComposerPrediction extends Context.Service<
   {
     readonly request: (
       input: CodexComposerPredictionInput,
-    ) => Effect.Effect<CodexComposerPredictionResult | null, CodexComposerPredictionError>;
+    ) => Effect.Effect<ComposerPredictionResult | null, CodexComposerPredictionError>;
+    readonly dismiss: (input: typeof ComposerPredictionDismissal.Type) => Effect.Effect<void>;
     readonly clear: (input?: CodexComposerPredictionClearInput) => Effect.Effect<void>;
     readonly availability: (hostId: string) => Effect.Effect<CodexComposerPredictionAvailability>;
   }
@@ -174,6 +182,11 @@ export const make = (
         discard: true,
       });
     });
+    const dismissed = new Map<string, string>();
+    const dismiss = ({ hostId, threadId, sourceTurnId }: typeof ComposerPredictionDismissal.Type) =>
+      Effect.sync(() => {
+        dismissed.set(JSON.stringify([hostId, threadId]), sourceTurnId);
+      });
     const clear = Effect.fn("CodexComposerPrediction.clear")(
       (input?: CodexComposerPredictionClearInput) =>
         clearEntries(input).pipe(
@@ -443,7 +456,7 @@ export const make = (
         const value: CodexComposerPredictionResult = {
           requestedAt: new Date(startedAt).toISOString(),
           text: parsed.success.suggestion?.trim() || null,
-          predictionThreadId: temporaryId,
+          id: temporaryId,
           predictionTurnId: turn.id,
           sourceTurnId: input.latestTurnId,
           generationTrigger: input.generationTrigger,
@@ -532,6 +545,9 @@ export const make = (
     const request = Effect.fn("CodexComposerPrediction.request")(function* (
       input: CodexComposerPredictionInput,
     ) {
+      const dismissedHere = () =>
+        dismissed.get(JSON.stringify([input.hostId, input.threadId])) === input.latestTurnId;
+      if (dismissedHere()) return null;
       const key = JSON.stringify([input.hostId, input.threadId, input.latestTurnId]);
       const admission = {
         key,
@@ -542,6 +558,17 @@ export const make = (
       };
       admissions.add(admission);
       const admitted = Effect.gen(function* () {
+        if (input.nativeSuggestion) {
+          if (
+            input.hostId !== gateway.localHostId ||
+            !input.latestTurnId ||
+            Option.isNone(application)
+          )
+            return null;
+          return yield* application.value
+            .readPrediction(input.threadId, input.latestTurnId)
+            .pipe(Effect.mapError((cause) => fail("request-failed", input.threadId, cause)));
+        }
         if (input.hostId === gateway.localHostId && Option.isSome(application)) {
           const configuration = yield* options.configurationForHost(input.hostId);
           if (!admission.current) return yield* Effect.interrupt;
@@ -651,6 +678,7 @@ export const make = (
             Deferred.await(cancelled).pipe(Effect.andThen(Effect.interrupt)),
           );
         }),
+        Effect.map((value) => (dismissedHere() ? null : value)),
         Effect.ensuring(Effect.sync(() => admissions.delete(admission))),
       );
     });
@@ -674,7 +702,7 @@ export const make = (
         Stream.runForEach(() => clear()),
         Effect.forkScoped({ startImmediately: true }),
       );
-    return CodexComposerPrediction.of({ request, clear, availability });
+    return CodexComposerPrediction.of({ request, clear, dismiss, availability });
   });
 
 export const NODEX_COMPOSER_PREDICTION_CONFIG_ENV = "NODEX_COMPOSER_PREDICTION_CONFIG";

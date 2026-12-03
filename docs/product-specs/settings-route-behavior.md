@@ -294,8 +294,7 @@ storage, and is neither Window Session layout nor main-process state.
 
 Chats > In a chat includes `Show predictions`, enabled by default. It controls
 next-message predictions across the current Profile and synchronizes immediately
-between windows. Turning it off cancels pending predictions and clears their
-cached previews; text already accepted into a draft stays editable. The preference
+between windows. Turning it off clears cached previews for Codex and Claude Code. Already accepted text stays editable. See [prediction behavior](composer-prediction-behavior.md) for when generation stops. The preference
 persists in Profile settings and applies without restarting the app.
 
 General also owns application update preferences. Automatic checks remain a

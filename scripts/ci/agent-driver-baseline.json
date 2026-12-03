@@ -646,7 +646,7 @@
   "src/renderer/features/local-conversation/view/composer/local-conversation-thread-composer.tsx": {
     "reason": "Retained composer, catalog, or conversation integration with provider-specific controls.",
     "literals": {
-      "codex": 5,
+      "codex": 3,
       "claudeAgent": 1
     }
   },

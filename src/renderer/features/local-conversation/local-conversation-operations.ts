@@ -30,6 +30,7 @@ const queryChannels = [
 
 const controlChannels = [
   "codex:composer-prediction:request",
+  "composer-prediction:dismiss",
   "codex:composer-prediction:clear",
   "codex:dynamic-tool-call:respond",
   "codex:mcp-elicitation:respond",

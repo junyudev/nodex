@@ -40,7 +40,7 @@ export const run = Effect.fn("AgentRuntimeSessionPredictions.run")(function* (
       authority.rootThreadId !== rootThreadId ||
       authority.threadId !== rootThreadId ||
       authority.runtimeGeneration !== connection.identity.runtimeGeneration ||
-      !agentDefinition(authority.nativeThreadRef?.driver).capabilities.predictions
+      agentDefinition(authority.nativeThreadRef?.driver).capabilities.predictions !== "fork"
     )
       return;
     // The Runtime owns deduplication, the source fence and the actual prediction fork.

@@ -41,6 +41,7 @@ import * as Deferred from "effect/Deferred";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
+import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 import * as Schedule from "effect/Schedule";
 import { make as makePageWorkspaces } from "../main/agent-backend/PageWorkspaceApplication";
@@ -322,6 +323,9 @@ const supervisor = Layer.effectContext(
       join(config.nodexHome, "agent-runtime", "agent-runtime.sqlite"),
     );
     const database = yield* DatabaseNotifierRuntime;
+    // Keep each Thread invalidation until the window broadcaster takes it.
+    const predictionChanges = yield* PubSub.bounded<string>(64);
+    yield* Effect.addFinalizer(() => PubSub.shutdown(predictionChanges));
     const ready = yield* Deferred.make<AgentRuntimeSupervisor["Service"]>();
     const toolsReady = yield* Deferred.make<AgentRuntimeHostToolExecutor>();
     const executionChanges = Deferred.await(ready).pipe(
@@ -496,6 +500,7 @@ const supervisor = Layer.effectContext(
             settings.collaborationMode,
         };
       },
+      predictionChanges: Stream.fromPubSub(predictionChanges),
       providerCatalog,
       whileRunning: (effect) =>
         Deferred.await(ready).pipe(
@@ -804,6 +809,7 @@ const supervisor = Layer.effectContext(
         home: join(config.nodexHome, "agent-runtime"),
         cwd: projectlessWorkspaceRoot,
         providers,
+        composerPredictions: snapshot.composerPredictions.enabled,
         automaticWorkAtOnce: snapshot.agentRuntime.automaticWorkAtOnce,
         pausedThreadIds: yield* heldThreadIds(modules),
         modelPolicy: snapshot.modelPolicy,
@@ -845,6 +851,7 @@ const supervisor = Layer.effectContext(
             agentRunner: hostPolicy?.agentRunner,
             host,
             productEvent: analytics.recordFromRuntime,
+            predictionChanged: (id) => PubSub.publish(predictionChanges, id).pipe(Effect.asVoid),
             providerCatalogChanged: keptProviderCatalog.invalidate,
           });
           prepared.set(connection.identity, configuration);
@@ -978,6 +985,26 @@ const supervisor = Layer.effectContext(
       Effect.map((result) => result ?? { applied: true, deferredInstanceIds: [] }),
     );
     const refreshProviders = requestProviderComponents.pipe(Effect.andThen(refresh));
+    const refreshPredictions = yield* makeProviderSettingsRefresh({
+      states: runtime.connectionChanges,
+      current: runtime.currentConnection,
+      apply: (connection) =>
+        settings.snapshot().pipe(
+          Effect.flatMap(({ composerPredictions }) =>
+            connection.request("native.prediction.configure", {
+              enabled: composerPredictions.enabled,
+            }),
+          ),
+        ),
+    });
+    yield* settings.composerPredictionSettingsChanges.pipe(
+      Stream.runForEach(() =>
+        refreshPredictions.pipe(
+          Effect.catch(() => Effect.logWarning("Could not refresh prediction preferences")),
+        ),
+      ),
+      Effect.forkScoped({ startImmediately: true }),
+    );
     yield* settings.modelPolicyChanges.pipe(
       Stream.drop(1),
       Stream.runForEach(() =>

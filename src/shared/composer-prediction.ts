@@ -4,17 +4,25 @@ export interface CodexComposerPredictionInput {
   readonly hostId: string;
   readonly threadId: string;
   readonly latestTurnId: string | null;
+  readonly nativeSuggestion?: boolean;
   readonly generationTrigger: "live" | "catch-up";
 }
 /** Ephemeral inference output; it never replaces accepted composer or conversation content. */
-export interface CodexComposerPredictionResult {
-  readonly requestedAt: string;
+export interface ComposerPredictionResult {
+  readonly id: string;
   readonly text: string | null;
-  readonly predictionThreadId: string;
-  readonly predictionTurnId: string;
   readonly sourceTurnId: string | null;
   readonly generationTrigger: CodexComposerPredictionInput["generationTrigger"];
   readonly model: string;
+}
+export interface NativeComposerPrediction extends ComposerPredictionResult {
+  readonly text: string;
+  readonly sourceTurnId: string;
+  readonly generationTrigger: "live";
+}
+export interface CodexComposerPredictionResult extends ComposerPredictionResult {
+  readonly requestedAt: string;
+  readonly predictionTurnId: string;
   readonly reasoningEffort: ReasoningEffort | null;
   readonly serviceTier: string | null;
   readonly parentReasoningEffort: ReasoningEffort | null;
@@ -25,6 +33,11 @@ export interface CodexComposerPredictionResult {
   readonly cachedInputTokens: number | null;
 }
 
+export interface ComposerPredictionDismissal {
+  readonly hostId: string;
+  readonly threadId: string;
+  readonly sourceTurnId: string;
+}
 export type CodexComposerPredictionClearInput =
   | { readonly hostId?: undefined; readonly threadId?: undefined }
   | { readonly hostId: string; readonly threadId?: string };

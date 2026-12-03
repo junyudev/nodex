@@ -140,6 +140,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
 import * as Layer from "effect/Layer";
+import { ClaudePredictions } from "../ClaudePredictions.ts";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
@@ -3430,6 +3431,7 @@ interface ActiveClaudeSubagent {
 
 type ClaudeQueryInput = Pick<
   ProviderAdapter.ProviderAdapterV2TurnInput,
+  | "appThread"
   | "threadId"
   | "providerThread"
   | "modelSelection"
@@ -3462,6 +3464,7 @@ interface ClaudeLiveQueryContext {
   readonly releasePlugins: Effect.Effect<void>;
   readonly cliShellKey: string | null;
   // Choices the process was launched with; a change needs a new process.
+  readonly predictions: ReturnType<ClaudePredictions["Service"]["open"]> | undefined;
   readonly launchKey: string;
   // Null after an unconfirmed native change; the next prompt must resynchronize every choice.
   confirmedLiveSelection: ClaudeLiveSelection | null;
@@ -4993,6 +4996,7 @@ export interface ClaudeAdapterV2Options {
 export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   adapterOptions: ClaudeAdapterV2Options,
 ) {
+  const predictions = Option.getOrUndefined(yield* Effect.serviceOption(ClaudePredictions));
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const platform = yield* HostProcess.Platform;
   const instanceConfigDirectory = HostProcess.readEnvironmentVariable(
@@ -7440,6 +7444,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           // their results arrive after this turn. One left by an earlier CLI
           // process is gone and never reports them.
           const liveQuery = yield* Ref.get(queryContext);
+          if (
+            liveQuery?.lastTurn === input.context &&
+            input.status === "completed" &&
+            input.result &&
+            !isClaudeTaskNotificationOriginResult(input.result)
+          )
+            liveQuery.predictions?.completed({
+              runId: input.context.input.runId,
+              model: input.context.requestedModel,
+              sessionId: input.result.session_id,
+            });
           const runningChildThreadIds = new Set(
             [...(yield* Ref.get(sessionSubagentsByTaskId)).values()].flatMap((subagent) =>
               subagent.task.status === "running" &&
@@ -10515,6 +10530,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           ) {
             return { context: existing, nativeStart: "warm" } as const;
           }
+          // Suggestion delivery is negotiated at launch. Defer changing it while
+          // the CLI owns background work that a restart would destroy.
+          const suggest =
+            predictions?.enabled === true &&
+            !turnInput.appThread.sideChat &&
+            turnInput.appThread.lineage.parentThreadId === null;
           const { pluginProjectId } = turnInput;
           const pluginDecision = claudePluginQueryDecision(
             existing && { key: existing.pluginKey },
@@ -10528,6 +10549,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             existing.cwd === turnInput.runtimePolicy.cwd &&
             (!existing.prewarmed || existing.launchInstructionKey === launchInstructionKey) &&
             existing.queryPolicyKey === queryPolicyKey &&
+            (Boolean(existing.predictions) === suggest ||
+              (yield* liveProcessRunsBackgroundWork(existing))) &&
             (pluginDecision === "reuse" ||
               (pluginDecision === "add-when-idle" &&
                 (yield* liveProcessRunsBackgroundWork(existing)))) &&
@@ -10636,7 +10659,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             turnInput.runtimePolicy.cwd,
             environment,
           ).pipe(Effect.onError(() => releasePlugins));
+
           const queryOptions = {
+            promptSuggestions: suggest,
             ...makeClaudeQueryOptions({
               modelCatalog: subagentModelCatalog,
               ...(turnInput.hostInstructions === undefined
@@ -10737,7 +10762,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               status: "active",
             });
           const closed = yield* Deferred.make<void>();
+          const slot = suggest ? predictions.open(turnInput.threadId) : undefined;
           const context: ClaudeLiveQueryContext = {
+            predictions: slot,
             prewarmed: turnInput.speculative === true,
             launchInstructionKey,
             nativeThreadId,
@@ -10786,6 +10813,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   ) {
                     context.permissionMode = message.permissionMode;
                   }
+                  if (message.type === "prompt_suggestion")
+                    return slot?.receive(message) ?? Effect.void;
                   return handleSdkMessage({ query: querySession, message });
                 }),
               ),
@@ -10820,7 +10849,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               }),
             ),
             Effect.ensuring(
-              releasePlugins.pipe(Effect.ensuring(Deferred.succeed(closed, undefined))),
+              Effect.suspend(() => slot?.close() ?? Effect.void).pipe(
+                Effect.ensuring(releasePlugins),
+                Effect.ensuring(Deferred.succeed(closed, undefined)),
+              ),
             ),
             Effect.forkIn(sessionScope),
           );
@@ -11046,6 +11078,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   status: "active",
                 });
               }
+              querySession.predictions?.start(turnInput.runId);
               querySession.lastTurn = context;
               yield* Ref.set(activeTurn, context);
               yield* emitProviderEvent({
