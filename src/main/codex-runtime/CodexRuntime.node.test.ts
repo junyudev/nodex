@@ -45,7 +45,11 @@ import {
 import { CodexGateway, CodexThreadHostResolver, live as gatewayLive } from "./CodexGateway";
 import { CodexRequestScheduler, live as requestSchedulerLive } from "./CodexRequestScheduler";
 import { codexRuntimeError, CodexRuntimeError } from "./CodexRuntimeError";
-import { CodexSessionTransport } from "../platform/node/CodexSessionTransport";
+import {
+  CodexSessionTransport,
+  type CodexSessionTransportHandle,
+} from "../platform/node/CodexSessionTransport";
+import { openCodexProcessSession } from "../platform/node/CodexProcessExecutionHost";
 import { codexJsonLineTransport } from "../platform/node/CodexJsonLineStream";
 import {
   getCodexHostSourceLineBytes,
@@ -99,6 +103,46 @@ const fakeTransport = Layer.succeed(
   CodexSessionTransport.of({
     open: () => Effect.die(new Error("The fake session layer does not open a child process")),
     canonicalPath: (path) => Effect.succeed(path),
+  }),
+);
+
+it.effect("keeps a keyed plugin session open through requests in its caller's scope", () =>
+  Effect.gen(function* () {
+    const keyedHome = "/profile/account/keys/connected/codex";
+    const inventory = { marketplaces: [], marketplaceLoadErrors: [], featuredPluginIds: [] };
+    let closed = false;
+    const transport = CodexSessionTransport.of({
+      canonicalPath: (path) => Effect.succeed(path),
+      open: () =>
+        Effect.gen(function* () {
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              closed = true;
+            }),
+          );
+          return {
+            pid: 1,
+            transportKind: "stdio",
+            termination: Effect.never,
+            client: {
+              request: (method: string) =>
+                Effect.sync(() => {
+                  if (closed) throw new Error("Codex transport scope closed");
+                  return method === "initialize" ? { codexHome: keyedHome } : inventory;
+                }),
+              notify: () => Effect.void,
+            },
+          } as unknown as CodexSessionTransportHandle;
+        }),
+    });
+    const plugins = yield* Effect.gen(function* () {
+      const { client } = yield* openCodexProcessSession("desktop-plugins", {
+        expectedCodexHome: keyedHome,
+      });
+      return yield* client.request("plugin/list", { cwds: [], marketplaceKinds: ["local"] });
+    }).pipe(Effect.scoped, Effect.provideService(CodexSessionTransport, transport));
+    assert.deepEqual(plugins, inventory);
+    assert.isTrue(closed);
   }),
 );
 

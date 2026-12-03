@@ -18,6 +18,8 @@ import { win32 } from "node:path";
 import { isWslWorkspacePath } from "../../shared/codex-workspace-paths";
 import { inboundTextHash } from "./ChatMessageDelivery";
 import { DISABLED_DESKTOP_TOOL_REPL_CONFIG } from "../codex/codex-thread-config";
+import { managedCodexHome } from "./managed-codex-provider";
+import { CODEX_BINDING, codexAgent } from "../../shared/agents/codex";
 import { HostWorkspace } from "../../host/HostWorkspace";
 import { createOperationId } from "../core-runtime/operation-identity";
 import { CoreModuleResponseError } from "../core-client/core-client";
@@ -624,7 +626,8 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
       hasExternalProviderServer(options.providers[providerInstanceId]?.config)
     )
       return "external_provider";
-    if (driver === "codex" && !options.desktop.codexCompatible()) return "unverified_runtime";
+    if (driver === codexAgent.driver && !options.desktop.codexCompatible())
+      return "unverified_runtime";
     return null;
   };
 
@@ -734,9 +737,13 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
           if (isWslExecution(identity.providerInstanceId, request.cwd))
             return { config: DISABLED_DESKTOP_TOOL_REPL_CONFIG };
           // Codex applies its worktree's Environment to its shells itself.
-          return options.desktop
-            ? { config: yield* options.desktop.threadConfig(request.cwd) }
-            : {};
+          if (!options.desktop) return {};
+          if (identity.providerInstanceId === CODEX_BINDING.instanceId)
+            return { config: yield* options.desktop.threadConfig(request.cwd) };
+          const home = managedCodexHome(options.providers[identity.providerInstanceId]);
+          return {
+            config: yield* options.desktop.threadConfig(request.cwd, home),
+          };
         }
         const environment =
           request.cwd && options.workspaceEnvironment

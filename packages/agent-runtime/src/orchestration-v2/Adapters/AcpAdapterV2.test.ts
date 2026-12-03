@@ -1738,17 +1738,17 @@ describe("AcpAdapterV2", () => {
         assert.include(firstDesktop.prompt, "acp-mcp-call --server node_repl");
         const unchanged = yield* runTurn(7, defaultPolicy, "Read another page.");
         assert.notInclude(unchanged.prompt, "node_repl");
-        yield* readyDesktopSkills("chrome");
-        const changed = yield* runTurn(8, defaultPolicy, "Open a tab.");
-        assert.include(changed.prompt, "/ready-plugin/skills/chrome/SKILL.md");
+        yield* readyDesktopSkills("computer-use");
+        const changed = yield* runTurn(8, defaultPolicy, "Open an app.");
+        assert.include(changed.prompt, "/ready-plugin/skills/computer-use/SKILL.md");
         const perPrompt = yield* runTurn(
           9,
           defaultPolicy,
-          "Open another tab.",
+          "Open another app.",
           "Host instructions",
         );
         assert.include(perPrompt.prompt, "Host instructions");
-        assert.include(perPrompt.prompt, "/ready-plugin/skills/chrome/SKILL.md");
+        assert.include(perPrompt.prompt, "/ready-plugin/skills/computer-use/SKILL.md");
         assert.notInclude(restoredBuild.methods, "session/set_config_option");
         yield* sessions.set(mcpSession);
         const removed = yield* runTurn(10, defaultPolicy, "Use text only.");

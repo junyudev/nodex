@@ -295,12 +295,6 @@ const reconciledPlugins = (): Extract<BrowserPluginReconcileResult, { status: "r
   enabled: true,
   installedVersion: "1.0.0-test",
   marketplaceRoot: "/reconciled/marketplace",
-  chrome: {
-    status: "ready",
-    enabled: true,
-    installedVersion: "1.0.0-test",
-    pluginRoot: "/reconciled/chrome",
-  },
   computerUse: {
     status: "ready",
     enabled: true,
@@ -343,7 +337,6 @@ describe("host Desktop Tools", () => {
     });
     expect(host.pluginRoots).toEqual([
       path.join("/reconciled/marketplace", "plugins", "browser"),
-      "/reconciled/chrome",
       "/reconciled/computer-use",
     ]);
   });
@@ -351,43 +344,33 @@ describe("host Desktop Tools", () => {
   test.each([
     {
       backends: ["iab", "chrome"] as const,
-      chromeReady: false,
       computerReady: false,
-      expectedBackends: "iab",
+      expectedBackends: "iab,chrome",
       roots: [path.join("/reconciled/marketplace", "plugins", "browser")],
     },
     {
       backends: ["iab"] as const,
-      chromeReady: true,
       computerReady: false,
       expectedBackends: "iab",
       roots: [path.join("/reconciled/marketplace", "plugins", "browser")],
     },
     {
       backends: ["chrome"] as const,
-      chromeReady: true,
       computerReady: false,
       expectedBackends: "chrome",
-      roots: ["/reconciled/chrome"],
+      roots: [path.join("/reconciled/marketplace", "plugins", "browser")],
     },
     {
       backends: [] as const,
-      chromeReady: false,
       computerReady: true,
       expectedBackends: "",
       roots: ["/reconciled/computer-use"],
     },
   ])(
     "independently gates backend and plugin readiness: $expectedBackends, $computerReady",
-    async ({ backends, chromeReady, computerReady, expectedBackends, roots }) => {
+    async ({ backends, computerReady, expectedBackends, roots }) => {
       const { browserRuntime } = await makeVerifiedRuntime();
       const plugins = reconciledPlugins();
-      if (!chromeReady)
-        plugins.chrome = {
-          status: "unavailable",
-          reason: "backend-unavailable",
-          message: "unavailable",
-        };
       const builder = new BrowserUseThreadConfigBuilder({
         browserRuntime,
         availableBackends: () => backends,

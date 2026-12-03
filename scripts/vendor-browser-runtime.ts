@@ -558,8 +558,7 @@ export function vendorBrowserRuntime(
     copyTree(skyAddonPath, path.join(preparedRoot, "native", "sky.node"));
     copyTree(remoteHostedPipAssetsPath, path.join(preparedRoot, "native", "remote-hosted-pip"));
     copyTree(pluginRoot, path.join(preparedRoot, "marketplace", "plugins", PLUGIN_NAME));
-    // The Chrome plugin's control-chrome skill imports browser-client.mjs from
-    // its own plugin root, so keep the entrypoints the upstream plugin ships.
+    // Keep the sealed native host and the registration assets at their relative paths.
     copyTree(chromePluginRoot, path.join(preparedRoot, "marketplace", "plugins", "chrome"));
     if (computerUseAvailable) {
       copyTree(

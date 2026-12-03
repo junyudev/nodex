@@ -9,6 +9,7 @@ import {
 import { resolveComposerInventoryIconUrl } from "../../shared/codex-composer-inventory-icon";
 import {
   isForeignDesktopToolPlugin,
+  isRetiredDesktopToolPlugin,
   nodexDesktopToolMarketplaceName,
 } from "../codex/bundled-desktop-tool-marketplace";
 
@@ -16,11 +17,12 @@ import {
 export function createPluginInventoryPolicy(runtimeStateHome: string) {
   const marketplaceName = nodexDesktopToolMarketplaceName(runtimeStateHome);
   const managedIds = new Set(
-    ["browser", "chrome", "computer-use"].map((name) => `${name}@${marketplaceName}`),
+    ["browser", "computer-use"].map((name) => `${name}@${marketplaceName}`),
   );
   const managed = (id: string, hostId: string) => hostId === "local" && managedIds.has(id);
   const visible = (id: string, hostId: string) =>
-    hostId !== "local" || !isForeignDesktopToolPlugin(id, runtimeStateHome);
+    hostId !== "local" ||
+    (!isRetiredDesktopToolPlugin(id) && !isForeignDesktopToolPlugin(id, runtimeStateHome));
   const project = <T extends PluginInstalledResponse>(response: T, hostId: string): T => ({
     ...response,
     marketplaces: response.marketplaces.map((marketplace) => ({

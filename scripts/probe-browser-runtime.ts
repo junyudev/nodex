@@ -582,13 +582,21 @@ async function probeBrowserRuntimePromise(
           const reconciler = await callbacks.runPromise(
             makeBrowserPluginReconciler({
               browserRuntime: runtime.browserRuntime,
-              client: browserPluginRequestPortFromPromise(client),
               codexHome: stateHome,
               computerUseAvailable: () => computerUseRuntimeResult.status === "available",
               runtimeStateHome: stateHome,
             }),
           );
-          const reconciliation = await callbacks.runPromise(reconciler.ensureInstalled);
+          const reconciliation = await callbacks.runPromise(
+            reconciler
+              .ensureInstalled(
+                Effect.succeed({
+                  client: browserPluginRequestPortFromPromise(client),
+                  readInventory: Effect.succeed(null),
+                }),
+              )
+              .pipe(Effect.map(({ plugins }) => plugins)),
+          );
           if (reconciliation.status !== "ready") throw new Error(reconciliation.message);
 
           const browserConfig = await new BrowserUseThreadConfigBuilder({

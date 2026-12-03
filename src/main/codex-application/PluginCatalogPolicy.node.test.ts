@@ -110,7 +110,7 @@ describe("PluginAppPolicy", () => {
 describe("PluginInventoryPolicy", () => {
   const policy = createPluginInventoryPolicy("/tmp/plugin-policy");
   describe("plugin inventory policy", () => {
-    it("hides only foreign local desktop copies, retains disabled/admin rows and protects managed tools", () => {
+    it("hides retired and foreign desktop copies from local inventory and protects managed tools", () => {
       const id = `browser@${policy.marketplaceName}`;
       const inventory = {
         marketplaces: [
@@ -121,6 +121,7 @@ describe("PluginInventoryPolicy", () => {
             plugins: [
               pluginSummary({ id, enabled: false }),
               pluginSummary({ id: "browser@openai-bundled" }),
+              pluginSummary({ id: `chrome@${policy.marketplaceName}` }),
               pluginSummary({ id: "browser@custom", enabled: false }),
               pluginSummary({ id: "admin@custom", availability: "DISABLED_BY_ADMIN" }),
             ],
@@ -137,7 +138,7 @@ describe("PluginInventoryPolicy", () => {
         summary: { enabled: true },
       });
       expect(rows[1]?.summary.enabled).toBe(false);
-      expect(policy.rows(inventory, "remote", () => null)).toHaveLength(4);
+      expect(policy.rows(inventory, "remote", () => null)).toHaveLength(5);
       expect(policy.managed(id, "remote")).toBe(false);
     });
     it("authorizes local icons, rejects unsafe remote URLs and keeps remote selectors opaque", () => {

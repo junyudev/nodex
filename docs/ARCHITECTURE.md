@@ -559,7 +559,8 @@ disappears. One integration routes native click, layout, cursor, placement, visi
 service-loss events to Browser Use, Chrome Control, Computer Use, and Mini. The raw addon is
 accessible only through the verified native Platform.
 
-Main prepares the verified Desktop Tool runtime and owns native presentation. Codex launches
+Main prepares the verified Desktop Tool runtime and owns native presentation. Main reconciles
+the Profile's desktop plugins in each Codex home Nodex manages. Codex launches
 its own REPL. For other local providers, Agent Runtime owns one REPL per Thread and exposes it
 through a credential-scoped MCP endpoint. Tool calls belong to the active Run attempt, while the
 REPL's lifetime is independent of the provider session. Agent Runtime resolves the host's ready

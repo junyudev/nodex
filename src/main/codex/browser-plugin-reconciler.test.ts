@@ -1,6 +1,9 @@
 import { describe, expect, vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
+import * as Logger from "effect/Logger";
+import * as Stream from "effect/Stream";
 import { it } from "@effect/vitest";
+import type { PluginSummary } from "@nodex/codex-app-server-protocol/v2/PluginSummary";
 import {
   makeTestedBrowserAppServerPair,
   writeBrowserRuntimeFixture,
@@ -10,18 +13,25 @@ import {
   type BrowserRuntimeAvailability,
 } from "./browser-runtime-bundle";
 import { nodexDesktopToolMarketplaceName } from "./bundled-desktop-tool-marketplace";
+import { BROWSER_SKILL_PATH } from "./desktop-tool-agent-guidance";
 import {
   browserPluginRequestPortFromPromise,
   makeBrowserPluginReconciler,
-  materializeHostDesktopToolPlugins,
+  materializeDesktopToolPlugins,
   type BrowserPluginReconcilerOptions,
 } from "./browser-plugin-reconciler";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import {
+  DesktopToolRuntime,
+  testLayer as desktopToolsLayer,
+} from "../host-runtime/DesktopToolRuntime";
+import { ComputerUseRuntime } from "../host-runtime/ComputerUseRuntime";
+import { providerKeyHome } from "../agent-runtime/provider-key-providers";
 
 function makeTestBrowserPluginReconciler(
-  options: Omit<BrowserPluginReconcilerOptions, "client" | "codexHome"> & {
+  options: Omit<BrowserPluginReconcilerOptions, "codexHome"> & {
     readonly staleCache?: RevisedPluginName;
     readonly shouldPublishInstalledSkill?: () => boolean;
     readonly client: {
@@ -31,15 +41,8 @@ function makeTestBrowserPluginReconciler(
 ) {
   const codexHome = path.join(options.runtimeStateHome, "fixture-codex");
   const marketplaceName = nodexDesktopToolMarketplaceName(options.runtimeStateHome);
-  const browserSkill =
-    options.browserRuntime.status === "available"
-      ? path.relative(
-          options.browserRuntime.bundle.browserPluginRoot,
-          options.browserRuntime.bundle.paths.browserPluginDocs,
-        )
-      : "docs/SKILL.md";
   const skills = {
-    browser: browserSkill,
+    browser: BROWSER_SKILL_PATH,
     "computer-use": "skills/computer-use/SKILL.md",
   };
   const cachedSkill = (pluginName: RevisedPluginName, version: string) =>
@@ -64,28 +67,40 @@ function makeTestBrowserPluginReconciler(
     fs.mkdirSync(path.dirname(cachePath), { recursive: true });
     fs.copyFileSync(source, cachePath);
   };
+  const client = browserPluginRequestPortFromPromise({
+    request: async (method, params) => {
+      if (method === "plugin/list") {
+        for (const pluginName of ["browser", "computer-use"] as const) {
+          if (pluginName !== options.staleCache) publishSkill(pluginName);
+        }
+      }
+      const result = await options.client.request(method, params);
+      if (method === "plugin/install" && (options.shouldPublishInstalledSkill?.() ?? true)) {
+        const { pluginName } = params as { pluginName: string };
+        if (pluginName === "browser" || pluginName === "computer-use") publishSkill(pluginName);
+      }
+      return result;
+    },
+  });
   return makeBrowserPluginReconciler({
     ...options,
     codexHome,
     get browserRuntime() {
       return options.browserRuntime;
     },
-    client: browserPluginRequestPortFromPromise({
-      request: async (method, params) => {
-        if (method === "plugin/list") {
-          for (const pluginName of ["browser", "computer-use"] as const) {
-            if (pluginName !== options.staleCache) publishSkill(pluginName);
-          }
-        }
-        const result = await options.client.request(method, params);
-        if (method === "plugin/install" && (options.shouldPublishInstalledSkill?.() ?? true)) {
-          const { pluginName } = params as { pluginName: string };
-          if (pluginName === "browser" || pluginName === "computer-use") publishSkill(pluginName);
-        }
-        return result;
-      },
-    }),
-  });
+  }).pipe(
+    Effect.map((reconciler) => ({
+      ...reconciler,
+      ensureInstalled: reconciler
+        .ensureInstalled(
+          Effect.succeed({
+            client,
+            readInventory: Effect.succeed(null),
+          }),
+        )
+        .pipe(Effect.map(({ plugins }) => plugins)),
+    })),
+  );
 }
 
 async function makeRuntime() {
@@ -120,8 +135,7 @@ async function makeRuntime() {
   };
 }
 
-const MATERIALIZED_BROWSER_VERSION = "1.0.0-test+nodex.6";
-const MATERIALIZED_CHROME_VERSION = "1.0.0-test+nodex.1";
+const MATERIALIZED_BROWSER_VERSION = "1.0.0-test+nodex.7";
 const MATERIALIZED_COMPUTER_USE_VERSION = "1.0.0-test+nodex.1";
 const MATERIALIZED_VERSIONS = {
   browser: MATERIALIZED_BROWSER_VERSION,
@@ -135,19 +149,23 @@ function plugin(input: {
   name?: "browser" | "chrome" | "computer-use";
   marketplaceName?: string;
   version: string;
-}) {
+}): PluginSummary {
   const name = input.name ?? "browser";
   return {
     authPolicy: "ON_INSTALL",
     availability: "AVAILABLE",
+    disabledReason: null,
+    eligiblePlanTypes: null,
     enabled: input.enabled,
     id: `${name}@${input.marketplaceName ?? "openai-bundled"}`,
     installPolicy: "AVAILABLE",
     installPolicySource: null,
     installed: input.installed,
+    installedAt: null,
     interface: null,
     keywords: [],
     localVersion: input.version,
+    mustShowInstallationInterstitial: null,
     name,
     remotePluginId: null,
     shareContext: null,
@@ -156,7 +174,258 @@ function plugin(input: {
   };
 }
 
+const computerUnavailable = {
+  status: "unavailable",
+  reason: "disabled",
+  message: "disabled",
+} as const;
+const disabledComputerUse = ComputerUseRuntime.of({
+  current: () => computerUnavailable,
+  ensureReady: Effect.succeed(computerUnavailable),
+  managedServiceChanges: Stream.empty,
+  managedServiceSnapshot: () => ({ generation: 0, status: "pending" }),
+  reconcileManagedService: () => Effect.succeed({ generation: 0, status: "pending" }),
+});
+
 describe("BrowserPluginReconciler", () => {
+  it.effect(
+    "installs the Browser skill in the key's Codex home before enabling it for a chat",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* Effect.promise(() => makeRuntime());
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => fs.rmSync(fixture.root, { recursive: true, force: true })),
+        );
+        const home = providerKeyHome(fixture.root, { id: "key-fixture", agent: "codex" });
+        const browserId = `browser@${fixture.marketplaceName}`;
+        const foreignBrowserId = "browser@nodex-desktop-012345abcdef";
+        const browserSource = path.join(fixture.marketplaceRoot, "plugins", "browser");
+        const browserCache = path.join(
+          home,
+          "plugins",
+          "cache",
+          fixture.marketplaceName,
+          "browser",
+          MATERIALIZED_BROWSER_VERSION,
+        );
+        let registered = false;
+        let globallyEnabled = false;
+        let opens = 0;
+        let requests = 0;
+        const client = browserPluginRequestPortFromPromise({
+          request: async (method, params) => {
+            requests++;
+            if (method === "marketplace/add") {
+              expect(params).toEqual({ source: fixture.marketplaceRoot });
+              registered = true;
+              return {};
+            }
+            if (method === "plugin/install") {
+              expect(params).toEqual({
+                marketplacePath: fixture.marketplacePath,
+                pluginName: "browser",
+              });
+              fs.rmSync(browserCache, { recursive: true, force: true });
+              fs.cpSync(browserSource, browserCache, { recursive: true });
+              globallyEnabled = true;
+              return {};
+            }
+            if (method === "config/batchWrite") {
+              expect(params).toMatchObject({
+                edits: [{ keyPath: `plugins.${browserId}.enabled`, value: false }],
+              });
+              globallyEnabled = false;
+              return {};
+            }
+            if (method === "skills/list") return { data: [] };
+            if (method !== "plugin/list") throw new Error(`Unexpected request: ${method}`);
+            return {
+              marketplaces: registered
+                ? [
+                    {
+                      name: fixture.marketplaceName,
+                      path: fixture.marketplacePath,
+                      plugins: [
+                        plugin({
+                          marketplaceName: fixture.marketplaceName,
+                          enabled: globallyEnabled,
+                          installed: fs.existsSync(browserCache),
+                          version: MATERIALIZED_BROWSER_VERSION,
+                        }),
+                      ],
+                    },
+                  ]
+                : [],
+            };
+          },
+        });
+        const serverPath = path.join(fixture.root, "artifact-template-picker.mjs");
+        fs.writeFileSync(serverPath, "");
+        const listSkills = () =>
+          Effect.sync(() => {
+            requests++;
+            return { data: [] };
+          });
+        const runtime = yield* DesktopToolRuntime.pipe(
+          Effect.provide(
+            desktopToolsLayer({
+              browserRuntime: fixture.browserRuntime,
+              runtimeStateHome: fixture.runtimeStateHome,
+              codexHome: path.join(fixture.root, "main"),
+              availableBackends: () => ["chrome"],
+              computerUse: disabledComputerUse,
+              artifactTemplatePickerEnabled: Effect.succeed(true),
+              artifactTemplatePickerRuntime: { serverPath, nodePath: "/node" },
+              localPlugins: {
+                client: { request: () => Effect.die("The main Codex home was selected") },
+                listSkills,
+              },
+              openPluginHome: (target) => {
+                opens++;
+                expect(target.path).toBe(home);
+                return Effect.succeed({
+                  client,
+                  listSkills,
+                  listPlugins: () =>
+                    Effect.sync(() => {
+                      requests++;
+                      return {
+                        marketplaces: [
+                          {
+                            name: "nodex-desktop-012345abcdef",
+                            path: null,
+                            interface: null,
+                            plugins: [
+                              {
+                                ...plugin({ enabled: true, installed: true, version: "other" }),
+                                id: foreignBrowserId,
+                              },
+                            ],
+                          },
+                        ],
+                        marketplaceLoadErrors: [],
+                      };
+                    }),
+                });
+              },
+              readConfigRequirements: Effect.die("Unexpected requirements read"),
+            }),
+          ),
+        );
+        const target = { path: home, binaryPath: path.join(fixture.root, "bin", "codex") };
+        const config = yield* runtime.threadConfig(fixture.root, target);
+        expect(config).toMatchObject({
+          [`plugins.${browserId}.enabled`]: true,
+          [`plugins.${foreignBrowserId}.enabled`]: false,
+          [`plugins.chrome@${fixture.marketplaceName}.enabled`]: false,
+          "mcp_servers.node_repl": { env: { BROWSER_USE_AVAILABLE_BACKENDS: "chrome" } },
+        });
+        expect(globallyEnabled).toBe(false);
+        expect(fs.readFileSync(path.join(browserCache, BROWSER_SKILL_PATH), "utf8")).toBe(
+          fs.readFileSync(path.join(browserSource, BROWSER_SKILL_PATH), "utf8"),
+        );
+        expect(opens).toBe(1);
+        const coldRequests = requests;
+        const marker = path.join(browserCache, "retained");
+        fs.writeFileSync(marker, "retained");
+        expect(yield* runtime.threadConfig(home, target)).toMatchObject({
+          [`plugins.${browserId}.enabled`]: true,
+          [`plugins.${foreignBrowserId}.enabled`]: false,
+          "mcp_servers.openai_artifact_template_picker":
+            config?.["mcp_servers.openai_artifact_template_picker"],
+          "mcp_servers.node_repl": { env: { BROWSER_USE_AVAILABLE_BACKENDS: "chrome" } },
+        });
+        expect(fs.existsSync(marker)).toBe(true);
+        expect(opens).toBe(1);
+        expect(requests).toBe(coldRequests);
+
+        expect(yield* runtime.threadConfig(fixture.root, null)).toMatchObject({
+          [`plugins.${browserId}.enabled`]: false,
+          "mcp_servers.node_repl": { env: { BROWSER_USE_AVAILABLE_BACKENDS: "chrome" } },
+        });
+        expect(opens).toBe(1);
+      }),
+  );
+
+  it.effect("keeps js available and logs the cause once when keyed plugin provisioning fails", () =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.promise(() => makeRuntime());
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => fs.rmSync(fixture.root, { recursive: true, force: true })),
+      );
+      const home = providerKeyHome(fixture.root, { id: "failing-key", agent: "codex" });
+      const cause = new Error("Codex plugin transport closed");
+      const client = browserPluginRequestPortFromPromise({
+        request: async () => {
+          throw cause;
+        },
+      });
+      const runtime = yield* DesktopToolRuntime.pipe(
+        Effect.provide(
+          desktopToolsLayer({
+            browserRuntime: fixture.browserRuntime,
+            runtimeStateHome: fixture.runtimeStateHome,
+            codexHome: path.join(fixture.root, "main"),
+            availableBackends: () => ["iab"],
+            computerUse: disabledComputerUse,
+            localPlugins: {
+              client: { request: () => Effect.die("Unexpected primary app-server request") },
+            },
+            openPluginHome: () =>
+              Effect.succeed({
+                client,
+                listPlugins: () =>
+                  Effect.die("The failed transport must not be used for inventory"),
+              }),
+            readConfigRequirements: Effect.die("Unexpected config requirements request"),
+          }),
+        ),
+      );
+      const warnings: unknown[] = [];
+      const start = runtime
+        .threadConfig(fixture.root, {
+          path: home,
+          binaryPath: path.join(fixture.root, "bin", "codex"),
+        })
+        .pipe(
+          Effect.provide(
+            Logger.layer([
+              Logger.make((entry) => {
+                warnings.push(entry.message);
+              }),
+            ]),
+          ),
+        );
+      const skillPath = path.join(
+        fixture.marketplaceRoot,
+        "plugins",
+        "browser",
+        BROWSER_SKILL_PATH,
+      );
+      for (const config of [yield* start, yield* start]) {
+        expect(config).toMatchObject({
+          [`plugins.browser@${fixture.marketplaceName}.enabled`]: false,
+          [`plugins.chrome@${fixture.marketplaceName}.enabled`]: false,
+          [`plugins.computer-use@${fixture.marketplaceName}.enabled`]: false,
+          "mcp_servers.node_repl": {
+            enabled: true,
+            env: {
+              BROWSER_USE_AVAILABLE_BACKENDS: "iab",
+              NODE_REPL_TOOL_OVERRIDES: expect.stringContaining(skillPath),
+            },
+          },
+        });
+      }
+      expect(fs.existsSync(skillPath)).toBe(true);
+      expect(warnings).toEqual([
+        [
+          "Could not provision Codex desktop plugins",
+          { cause: expect.objectContaining({ operation: "request.plugin/list", cause }) },
+        ],
+      ]);
+    }),
+  );
+
   it.effect(
     "leaves external and other Profile plugins intact while reconciling its own tools",
     () =>
@@ -335,11 +604,6 @@ describe("BrowserPluginReconciler", () => {
           runtimeStateHome: fixture.runtimeStateHome,
         });
         expect(yield* reconciler.ensureInstalled).toEqual({
-          chrome: {
-            message: "Chrome provider backend is unavailable",
-            reason: "backend-unavailable",
-            status: "unavailable",
-          },
           computerUse: {
             message: "Computer Use runtime capability is unavailable",
             reason: "capability-unavailable",
@@ -590,11 +854,11 @@ describe("BrowserPluginReconciler", () => {
     Effect.gen(function* () {
       const fixture = yield* Effect.promise(() => makeRuntime());
       try {
-        const result = yield* materializeHostDesktopToolPlugins({
+        const result = yield* materializeDesktopToolPlugins({
           availableBackends: () => [],
           browserRuntime: fixture.browserRuntime,
           computerUseAvailable: true,
-          runtimeStateHome: fixture.runtimeStateHome,
+          runtimeStateHome: path.join(fixture.runtimeStateHome, "host-desktop-tools"),
         });
 
         if (result.status !== "ready" || result.computerUse.status !== "ready") {
@@ -715,7 +979,11 @@ describe("BrowserPluginReconciler", () => {
           },
           runtimeStateHome: fixture.runtimeStateHome,
         });
-        expect(yield* reconciler.ensureInstalled).toEqual({
+        expect(yield* reconciler.ensureInstalled).toMatchObject({
+          cause: {
+            operation: "request.plugin/list",
+            cause: { message: "unsupported" },
+          },
           message: "Desktop tool plugin reconciliation failed: unsupported",
           reason: "reconciliation-failed",
           status: "unavailable",
@@ -799,11 +1067,6 @@ describe("BrowserPluginReconciler", () => {
 
         availableBackends = ["iab"];
         expect(yield* reconciler.ensureInstalled).toEqual({
-          chrome: {
-            message: "Chrome provider backend is unavailable",
-            reason: "backend-unavailable",
-            status: "unavailable",
-          },
           computerUse: {
             message: "Computer Use runtime capability is unavailable",
             reason: "capability-unavailable",
@@ -826,116 +1089,56 @@ describe("BrowserPluginReconciler", () => {
     }),
   );
 
-  it.effect(
-    "installs Chrome only while its live backend is available and leaves Browser installed",
-    () =>
-      Effect.gen(function* () {
-        const fixture = yield* Effect.promise(() => makeRuntime());
-        let availableBackends: Array<"chrome" | "iab"> = ["iab"];
-        const installed = new Set<string>();
-        const request = vi.fn(async (method: string, params?: unknown) => {
-          if (method === "plugin/list") {
-            return {
-              featuredPluginIds: [],
-              marketplaceLoadErrors: [],
-              marketplaces: [
-                {
-                  interface: null,
-                  name: fixture.marketplaceName,
-                  path: fixture.marketplacePath,
-                  plugins: [
-                    plugin({
-                      marketplaceName: fixture.marketplaceName,
-                      enabled: false,
-                      installed: installed.has("browser"),
-                      version: MATERIALIZED_BROWSER_VERSION,
-                    }),
-                    plugin({
-                      marketplaceName: fixture.marketplaceName,
-                      enabled: false,
-                      installed: installed.has("chrome"),
-                      name: "chrome",
-                      version: MATERIALIZED_CHROME_VERSION,
-                    }),
-                  ],
-                },
-              ],
-            };
-          }
-          if (method === "plugin/install") {
-            installed.add((params as { pluginName: string }).pluginName);
-            return { appsNeedingAuth: [], authPolicy: "ON_INSTALL" };
-          }
-          if (method === "plugin/uninstall") {
-            const pluginId = (params as { pluginId: string }).pluginId;
-            installed.delete(pluginId.split("@")[0]!);
-            return {};
-          }
-          if (method === "config/batchWrite")
-            return {
-              status: "ok",
-              version: "test",
-              filePath: "/fixture/config.toml",
-              overriddenMetadata: null,
-            };
-          if (method === "skills/list") return { data: [] };
-          throw new Error(`Unexpected request: ${method}`);
-        });
-
-        try {
-          const reconciler = yield* makeTestBrowserPluginReconciler({
-            availableBackends: () => availableBackends,
-            browserRuntime: fixture.browserRuntime,
-            client: { request },
-            runtimeStateHome: fixture.runtimeStateHome,
-          });
-
-          expect(yield* reconciler.ensureInstalled).toMatchObject({
-            chrome: {
-              reason: "backend-unavailable",
-              status: "unavailable",
-            },
-            enabled: true,
-            status: "ready",
-          });
-          expect(installed).toEqual(new Set(["browser"]));
-
-          availableBackends = ["iab", "chrome"];
-          expect(yield* reconciler.ensureInstalled).toMatchObject({
-            chrome: {
-              enabled: true,
-              installedVersion: MATERIALIZED_CHROME_VERSION,
-              pluginRoot: path.join(fixture.marketplaceRoot, "plugins", "chrome"),
-              status: "ready",
-            },
-            enabled: true,
-            status: "ready",
-          });
-          expect(installed).toEqual(new Set(["browser", "chrome"]));
-
-          availableBackends = ["iab"];
-          expect(yield* reconciler.ensureInstalled).toMatchObject({
-            chrome: {
-              reason: "backend-unavailable",
-              status: "unavailable",
-            },
-            enabled: true,
-            status: "ready",
-          });
-          expect(installed).toEqual(new Set(["browser"]));
-          expect(
-            request.mock.calls
-              .filter(([method]) => method === "plugin/install")
-              .map(([, params]) => (params as { pluginName: string }).pluginName),
-          ).toEqual(["browser", "chrome"]);
-          expect(
-            request.mock.calls
-              .filter(([method]) => method === "plugin/uninstall")
-              .map(([, params]) => (params as { pluginId: string }).pluginId),
-          ).toEqual([`chrome@${fixture.marketplaceName}`]);
-        } finally {
-          fs.rmSync(fixture.root, { force: true, recursive: true });
+  it.effect("retires an installed Chrome copy even after it leaves the marketplace", () =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.promise(() => makeRuntime());
+      const retiredCache = path.join(
+        fixture.runtimeStateHome,
+        "fixture-codex",
+        "plugins",
+        "cache",
+        fixture.marketplaceName,
+        "chrome",
+      );
+      fs.mkdirSync(retiredCache, { recursive: true });
+      const request = vi.fn(async (method: string, params?: unknown) => {
+        if (method === "plugin/uninstall") {
+          expect(params).toEqual({ pluginId: `chrome@${fixture.marketplaceName}` });
+          fs.rmSync(retiredCache, { recursive: true });
+          return {};
         }
-      }),
+        if (method === "plugin/list")
+          return {
+            marketplaces: [
+              {
+                name: fixture.marketplaceName,
+                path: fixture.marketplacePath,
+                plugins: [
+                  plugin({
+                    marketplaceName: fixture.marketplaceName,
+                    enabled: false,
+                    installed: true,
+                    version: MATERIALIZED_BROWSER_VERSION,
+                  }),
+                ],
+              },
+            ],
+          };
+        throw new Error(`Unexpected request: ${method}`);
+      });
+      try {
+        const reconciler = yield* makeTestBrowserPluginReconciler({
+          availableBackends: () => ["chrome"],
+          browserRuntime: fixture.browserRuntime,
+          client: { request },
+          runtimeStateHome: fixture.runtimeStateHome,
+        });
+        expect(yield* reconciler.ensureInstalled).toMatchObject({ status: "ready", enabled: true });
+        expect(fs.existsSync(retiredCache)).toBe(false);
+        expect(fs.existsSync(path.join(fixture.marketplaceRoot, "plugins", "chrome"))).toBe(false);
+      } finally {
+        fs.rmSync(fixture.root, { force: true, recursive: true });
+      }
+    }),
   );
 });

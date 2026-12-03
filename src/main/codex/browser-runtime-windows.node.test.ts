@@ -377,7 +377,6 @@ test.each(["arm64", "x64"] as const)(
       installedVersion: "1",
       enabled: true,
       marketplaceRoot: "C:/Nodex Profile/marketplace",
-      chrome: { status: "unavailable", reason: "backend-unavailable", message: "unused" },
       computerUse: {
         status: "ready",
         enabled: true,

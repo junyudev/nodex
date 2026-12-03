@@ -1,6 +1,7 @@
 /** Canonical execution contracts; renderer consumers must use type-only imports. */
 export {
   CodexPackageUnavailableReason,
+  CodexSettings,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
