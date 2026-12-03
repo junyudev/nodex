@@ -26,6 +26,8 @@ export interface SidebarLifecycleChat {
   /** When the chat last came back to a person, in Unix ms. */
   readonly attentionAt: number;
   readonly status: SidebarRowLiveStatus | null;
+  /** A failed thread or a Page decision returns to Active without the between-Run grace. */
+  readonly needsImmediateReturn?: boolean;
 }
 
 /**
@@ -45,40 +47,30 @@ export function resolveSidebarChatLane(
   });
 }
 
-/**
- * Where the chat on screen sat when the reader opened it. It keeps that place while they stay in
- * it: answering it or watching it work never sends it to another lane under their eyes.
- */
-export interface SidebarChatAnchor {
-  readonly id: string;
-  readonly lane: SidebarChatLane;
-  readonly stopped: boolean;
-  readonly attentionAt: number;
-}
+/** A working chat has no deadline until its Agent yields between Runs. */
+export type SidebarWorkingReturns = ReadonlyMap<string, number | null>;
 
-export function anchorSidebarChat(chat: SidebarLifecycleChat): SidebarChatAnchor {
-  return {
-    id: chat.id,
-    lane: resolveSidebarChatLane(chat),
-    stopped: chat.status === "attention",
-    attentionAt: chat.attentionAt,
-  };
-}
-
-interface Placement {
-  readonly lane: SidebarChatLane;
-  readonly stopped: boolean;
-  readonly attentionAt: number;
-}
-
-const ANCHORED_LANES: ReadonlySet<SidebarChatLane> = new Set(["active", "working"]);
-
-function placeSidebarChat(chat: SidebarLifecycleChat, anchor: SidebarChatAnchor | null): Placement {
-  const lane = resolveSidebarChatLane(chat);
-  // Only the Agent moves a chat between Active and Working; what the reader does moves it at once.
-  if (anchor?.id === chat.id && ANCHORED_LANES.has(lane) && ANCHORED_LANES.has(anchor.lane))
-    return { lane: anchor.lane, stopped: anchor.stopped, attentionAt: anchor.attentionAt };
-  return { lane, stopped: chat.status === "attention", attentionAt: chat.attentionAt };
+export function observeSidebarWorkingReturns(
+  chats: readonly SidebarLifecycleChat[],
+  previous: SidebarWorkingReturns,
+  now: number,
+): SidebarWorkingReturns {
+  const next = new Map<string, number | null>();
+  for (const chat of chats) {
+    const lane = resolveSidebarChatLane(chat);
+    if (lane === "working") {
+      next.set(chat.id, null);
+      continue;
+    }
+    if (lane !== "active" || chat.status === "attention" || chat.needsImmediateReturn) continue;
+    const observed = previous.get(chat.id);
+    if (observed === undefined) continue;
+    const deadline = observed ?? now + 2_000;
+    if (now < deadline) next.set(chat.id, deadline);
+  }
+  if (next.size === previous.size && [...next].every(([id, at]) => previous.get(id) === at))
+    return previous;
+  return next;
 }
 
 /**
@@ -88,15 +80,26 @@ function placeSidebarChat(chat: SidebarLifecycleChat, anchor: SidebarChatAnchor 
  */
 export function partitionSidebarChats<Chat extends SidebarLifecycleChat>(
   chats: readonly Chat[],
-  anchor: SidebarChatAnchor | null = null,
+  workingReturns?: SidebarWorkingReturns,
 ): Readonly<Record<SidebarChatLane, readonly Chat[]>> {
+  function place(chat: Chat): SidebarChatLane {
+    const lane = resolveSidebarChatLane(chat);
+    return lane === "active" &&
+      chat.status !== "attention" &&
+      !chat.needsImmediateReturn &&
+      workingReturns?.has(chat.id)
+      ? "working"
+      : lane;
+  }
   const placed = chats
     .map((chat) => ({
       chat,
       id: chat.id,
       snoozedUntil: chat.snoozedUntil,
       // Core supplies the sidebar's pins in the reader's order.
-      ...placeSidebarChat(chat, anchor),
+      lane: place(chat),
+      stopped: chat.status === "attention",
+      attentionAt: chat.attentionAt,
     }))
     .sort(compareChatAttention);
   const inLane = (lane: SidebarChatLane) =>

@@ -1917,9 +1917,11 @@ function SidebarThreadOrganizerSections({
         snoozedAt: session.snoozedAt,
         attentionAt: session.attentionAt ?? session.activityAt,
         status: live.status,
+        needsImmediateReturn: item.statusType === "systemError" || readerTurn(session) !== null,
       };
     },
     [
+      readerTurn,
       runtimeActivities,
       sidebarArchivePendingKeys,
       sidebarThreadItemsByKey,
@@ -1974,6 +1976,12 @@ function SidebarThreadOrganizerSections({
       }),
     [settledLaneSessions, sidebarArchivePendingKeys, sidebarThreadKeyBySessionId],
   );
+  const displayedLane = (lane: "active" | "working") =>
+    sidebarCollapsibleSections[lane]
+      ? chatLanes[lane].filter((chat) => chat.threadKey === activeThreadKey)
+      : chatLanes[lane];
+  const activeRows = displayedLane("active");
+  const workingRows = displayedLane("working");
   const visibleChats = useMemo<readonly SidebarVisibleChat[]>(() => {
     const visible = (chat: SidebarLifecycleChat): SidebarVisibleChat => ({
       sessionId: chat.id,
@@ -1997,10 +2005,8 @@ function SidebarThreadOrganizerSections({
         ...(pinnedThreadsSectionCollapsed || hiddenShelves.includes("pinned")
           ? []
           : chatLanes.pinned),
-        ...(sidebarCollapsibleSections.active ? [] : chatLanes.active),
-        ...(sidebarCollapsibleSections.working || hiddenShelves.includes("working")
-          ? []
-          : chatLanes.working),
+        ...activeRows,
+        ...(hiddenShelves.includes("working") ? [] : workingRows),
         ...(sidebarCollapsibleSections.snoozed || hiddenShelves.includes("snoozed")
           ? []
           : chatLanes.snoozed),
@@ -2048,6 +2054,8 @@ function SidebarThreadOrganizerSections({
   }, [
     arrangedByAttention,
     chatLanes,
+    activeRows,
+    workingRows,
     chatsSectionCollapsed,
     hiddenShelves,
     describeLifecycleChat,
@@ -2511,6 +2519,7 @@ function SidebarThreadOrganizerSections({
         <SidebarChatLaneSection
           {...laneProps}
           shelf="active"
+          collapsedThreadKey={activeRows[0]?.threadKey}
           renderThread={renderLaneThread}
           actions={
             settleableReadSessions.length > 0 ? (
@@ -2538,6 +2547,7 @@ function SidebarThreadOrganizerSections({
           <SidebarChatLaneSection
             {...laneProps}
             shelf="working"
+            collapsedThreadKey={workingRows[0]?.threadKey}
             renderThread={renderLaneThread}
             threadKeys={chatLanes.working.map((chat) => chat.threadKey)}
             collapsed={sidebarCollapsibleSections.working}

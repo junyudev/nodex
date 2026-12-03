@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { withElectronScenario } from "../../scripts/scenarios/harness/electron-e2e-harness";
+import { invokeIpc } from "./support/editor-scenario";
 import { selectNativeContextMenuItem } from "./support/native-context-menu";
 import {
   requireSidebarAttentionFacts,
@@ -75,7 +76,7 @@ test("lists chats in Attention view and applies sidebar actions to their live la
           });
       },
     },
-    async ({ application, facts, page }) => {
+    async ({ application, facts, manifest, page, seed }) => {
       const { coreProjectId } = requireSidebarAttentionFacts(facts);
       await application.evaluate(({ BrowserWindow }) => {
         BrowserWindow.getAllWindows()[0]?.setBounds({ x: 0, y: 0, width: 1440, height: 1200 });
@@ -280,6 +281,35 @@ test("lists chats in Attention view and applies sidebar actions to their live la
           chats.snoozedWeek,
           chats.snoozedMonth,
         ]);
+      });
+
+      await test.step("follow the open chat through a collapsed Working lane", async () => {
+        const sessionId = manifest?.entityIdsByKey?.approval;
+        const session = sessionId ? await seed.readSession(sessionId) : null;
+        if (!session?.thread) throw new Error("The approval chat needs its seeded Thread");
+        const link = session.thread;
+        const working = section(page, "Working");
+        const toggle = working.locator("[data-app-action-sidebar-section-toggle]");
+        const inActive = thread(active, chats.approval);
+        const inWorking = thread(working, chats.approval);
+        await inActive.click();
+        await expect(inActive).toHaveAttribute("aria-current", "page");
+        await toggle.click();
+        await expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+        // A native Thread reports a resumed Run, then another approval, while the pointer is still in the sidebar.
+        await invokeIpc(page, "project-session-threads:attach", {
+          ...link,
+          statusActiveFlags: [],
+          updatedAt: Date.now(),
+        });
+        await expect(inWorking).toHaveAttribute("aria-current", "page");
+        await expect(working.locator(THREAD_ROW + ":visible")).toHaveCount(1);
+        await expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+        await invokeIpc(page, "project-session-threads:attach", { ...link, updatedAt: Date.now() });
+        await expect(inActive).toHaveAttribute("aria-current", "page");
+        await expect(inWorking).toHaveCount(0);
       });
     },
   );

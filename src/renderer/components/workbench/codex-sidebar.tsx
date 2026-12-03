@@ -337,6 +337,7 @@ function normalizeProjectSources(project: Project): string[] {
 export function CodexSidebarSection({
   heading,
   collapsed,
+  collapsedContent,
   onToggle,
   onMove,
   status,
@@ -348,6 +349,7 @@ export function CodexSidebarSection({
 }: {
   heading: string;
   collapsed: boolean;
+  collapsedContent?: ReactNode;
   onToggle: () => void;
   onMove?: (direction: -1 | 1) => void;
   /** Shown only while collapsed. */
@@ -413,7 +415,7 @@ export function CodexSidebarSection({
           </div>
         </div>
         <AnimatePresence initial={false}>
-          {!collapsed ? (
+          {!collapsed || collapsedContent ? (
             <motion.div
               initial={{ height: 0, opacity: 0 }}
               animate={{
@@ -428,7 +430,9 @@ export function CodexSidebarSection({
               className="overflow-hidden"
               data-app-action-sidebar-section-body-motion=""
             >
-              <div className="flex flex-col gap-px pt-1">{children}</div>
+              <div className="flex flex-col gap-px pt-1">
+                {collapsed ? collapsedContent : children}
+              </div>
             </motion.div>
           ) : null}
         </AnimatePresence>
