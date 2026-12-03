@@ -115,7 +115,9 @@ Remote owns reaching a Space from elsewhere, as described in
 [Team Spaces](team-space-behavior.md). Archived chats lists archived conversations to
 restore or delete.
 
-Import owns source discovery, destination selection and independent conversation imports
+Import opens with Notes & documents, which imports notes from other apps into the Library and
+lists recent imports, as described in [Library Import Behavior](library-import-behavior.md). It
+then owns source discovery, destination selection and independent conversation imports
 for Codex and Claude, as described in
 [Native Conversation Import Behavior](native-conversation-connection-behavior.md), and imports of
 conversations saved by ACP Agents, as described in [ACP Agent behavior](acp-agent-behavior.md).

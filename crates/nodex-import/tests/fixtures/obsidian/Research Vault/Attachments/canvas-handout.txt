@@ -1,0 +1,1 @@
+A Canvas file node without an image preview.

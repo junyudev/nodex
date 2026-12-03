@@ -1,3 +1,6 @@
+import { toast } from "@/components/ui/toast";
+import { useLibraryImportLauncher } from "@/features/library-import/library-import-launcher";
+import { useLibraryImportSourceDrop } from "@/features/library-import/use-library-import-source-drop";
 import { isEventWithinCurrentTarget } from "@/lib/react-event-ownership";
 import { FormattedMessage, useIntl } from "@/lib/i18n";
 import { useEffect, useMemo, useState } from "react";
@@ -317,6 +320,11 @@ export function SidebarPagesSection({
     [loadedRoots, selectedRoot],
   );
   const { setNodeRef: setRootNode, isOver: rootIsOver } = useSidebarLibraryRootDropTarget();
+  const libraryImport = useLibraryImportLauncher();
+  const importDrop = useLibraryImportSourceDrop(
+    (sourcePath) => libraryImport?.open({ kind: "source", sourcePath }),
+    (reason) => toast.warning(reason, { id: "library-import-drop" }),
+  );
 
   return (
     <CodexSidebarSection
@@ -327,7 +335,11 @@ export function SidebarPagesSection({
       collapsed={collapsed}
       onToggle={onToggle}
     >
-      <div ref={setRootNode} className={cn(rootIsOver && "rounded-lg ring-1 ring-token-border")}>
+      <div
+        ref={setRootNode}
+        {...(libraryImport ? importDrop.handlers : {})}
+        className={cn((rootIsOver || importDrop.dragging) && "rounded-lg ring-1 ring-token-border")}
+      >
         {query.isPending ? (
           <div className="flex h-token-nav-row items-center rounded-lg px-1 text-base text-token-description-foreground">
             <span className="flex size-6 shrink-0 items-center justify-center" aria-hidden>

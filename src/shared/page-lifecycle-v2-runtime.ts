@@ -58,7 +58,7 @@ export type PageLifecycleCreateDisplayOperation = Readonly<{
   pageId: string;
   title: string;
   markdown: string;
-  status: WorkflowStatus;
+  status: WorkflowStatus | null;
   viewPlacement: CreatePageOperationV2["viewPlacement"];
   tagOptions?: NonNullable<PageCreateInput["tagOptions"]>;
 }> &
@@ -302,9 +302,9 @@ export interface PageLifecycleMembershipCoordinateV2 {
   readonly membershipRevision: number;
   readonly viewId: string;
   readonly viewRevision: number;
-  readonly statusPropertyId: string;
-  readonly statusValueRevision: number;
-  readonly status: WorkflowStatus;
+  readonly statusPropertyId: string | null;
+  readonly statusValueRevision: number | null;
+  readonly status: WorkflowStatus | null;
   readonly position: Readonly<{
     rankKey: string;
     revision: number;
@@ -318,7 +318,7 @@ export interface PageLifecycleRestoreEvidenceV2 {
     membershipId: string;
     databaseId: string;
     dataSourceId: string;
-    status: WorkflowStatus;
+    status: WorkflowStatus | null;
     position: null | Readonly<{ viewId: string }>;
   }>;
   readonly nestedParent: null | Readonly<{
@@ -484,7 +484,6 @@ const primaryView = (preflight: PageLifecyclePreflightSnapshotV2) => {
     dataSource.lifecycle !== "active" ||
     view.lifecycle !== "active" ||
     !view.isDefault ||
-    view.layout !== "board" ||
     view.databaseId !== database.databaseId ||
     view.dataSourceId !== dataSource.dataSourceId ||
     value.tagsProperty.propertyId !== "tags" ||
@@ -553,7 +552,10 @@ const createDisplayOperation = (
       `Page identity is already reserved: ${intent.pageId}`,
     );
   }
-  primaryView(preflight);
+  const query = primaryView(preflight);
+  const tracksWork = query.properties.some(
+    (property) => property.systemRole === "status" && property.lifecycle === "active",
+  );
   const viewPlacement: CreatePageOperationV2["viewPlacement"] =
     intent.placement === "top"
       ? { kind: "start" }
@@ -566,7 +568,7 @@ const createDisplayOperation = (
     pageId: intent.pageId,
     title: input.title,
     markdown: input.description ?? "",
-    status: intent.status,
+    status: tracksWork ? intent.status : null,
     viewPlacement,
     priority: input.priority ?? null,
     estimate: input.estimate ?? null,

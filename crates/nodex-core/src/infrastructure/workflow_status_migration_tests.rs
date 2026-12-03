@@ -324,7 +324,7 @@ fn v196_deleted_pages_keep_readable_restore_evidence_and_verified_receipts() {
         .unwrap();
     let deleted = deleted.committed.value.page_lifecycle.unwrap();
     let mut membership = deleted.delete_evidence.unwrap().membership.unwrap();
-    assert_eq!(membership.status, LibraryPageWorkflowStatus::Doing);
+    assert_eq!(membership.status, Some(LibraryPageWorkflowStatus::Doing));
     drop(module);
     drop(kernel);
     let mut connection = open_writer(&home.path().join("nodex.db")).unwrap();
@@ -380,7 +380,7 @@ fn v196_deleted_pages_keep_readable_restore_evidence_and_verified_receipts() {
     drop(connection);
     let kernel = SqliteStoreKernel::open(home.path()).unwrap();
     let module = crate::library::LibraryModule::new(&profile, &library, &kernel);
-    membership.status = LibraryPageWorkflowStatus::Doing;
+    membership.status = Some(LibraryPageWorkflowStatus::Doing);
     module
         .apply(
             &context,
@@ -459,7 +459,7 @@ fn assert_workflow_status_repair(predecessor_version: i64) {
                             title: format!("Scheduled {page_id}"),
                             rich_title: None,
                             markdown: String::new(),
-                            status: if repeats { LibraryPageWorkflowStatus::Done } else { LibraryPageWorkflowStatus::Plan },
+                            status: Some(if repeats { LibraryPageWorkflowStatus::Done } else { LibraryPageWorkflowStatus::Plan }),
                             priority: None,
                             estimate: None,
                             due_date: None,

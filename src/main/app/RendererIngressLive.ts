@@ -92,6 +92,7 @@ import * as NativeResourceIpc from "../ipc/handlers/NativeResourceIpc";
 import * as PageSearchIpc from "../ipc/handlers/PageSearchIpc";
 import * as PageFileHtmlIpc from "../ipc/handlers/PageFileHtmlIpc";
 import * as FilesIpc from "../ipc/handlers/FilesIpc";
+import * as LibraryImportIpc from "../ipc/handlers/LibraryImportIpc";
 import * as ProjectWorkspaceIpc from "../ipc/handlers/ProjectWorkspaceIpc";
 import * as InboxIpc from "../ipc/handlers/InboxIpc";
 import * as ProjectionDeliveryIpc from "../ipc/handlers/ProjectionDeliveryIpc";
@@ -201,6 +202,7 @@ export const live = Layer.mergeAll(
   NativeResourceIpc.live,
   PageSearchIpc.live({}),
   FilesIpc.live,
+  LibraryImportIpc.live,
   PageFileHtmlIpc.live,
   ProjectWorkspaceIpc.live,
   InboxIpc.live,

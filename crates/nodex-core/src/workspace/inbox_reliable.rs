@@ -1330,7 +1330,7 @@ pub(super) fn decision_basis(
              LEFT JOIN data_source_page_memberships membership ON membership.page_block_id=page.block_id
                AND membership.data_source_id=page.parent_id AND membership.removed_at IS NULL
              LEFT JOIN data_source_property_values value ON value.data_source_id=membership.data_source_id
-               AND value.membership_id=membership.id AND value.property_id='status'
+               AND value.membership_id=membership.id AND value.property_id='status' AND intake.stage IS NOT NULL
              LEFT JOIN inbox_proposals proposal ON proposal.proposal_id=entry.current_proposal_id
              WHERE page.block_id=?1", [page], |r| {
              Ok(DecisionPage {

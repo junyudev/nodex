@@ -22,6 +22,7 @@ mod file_queries;
 mod file_restore;
 mod file_retention;
 mod file_usages;
+mod import;
 pub(crate) use file_restore::capture_recovery_target as capture_recovery_file_target;
 pub(crate) use file_restore::{
     FileRestorePlan, RestoredFiles, apply as apply_file_restore, plan as plan_file_restore,
@@ -102,6 +103,7 @@ pub struct LibraryModule {
     document_runtime_cache: Option<Arc<Mutex<crate::document::DocumentRuntimeCache>>>,
     editor_history_reap_cursor: Arc<Mutex<u32>>,
     block_transfer_metrics: Arc<block_transfer::BlockTransferMetricSet>,
+    import_source: Mutex<import::SourceCache>,
 }
 
 impl LibraryModule {
@@ -124,6 +126,7 @@ impl LibraryModule {
             document_runtime_cache: None,
             editor_history_reap_cursor: Arc::default(),
             block_transfer_metrics: Arc::default(),
+            import_source: Mutex::default(),
         }
     }
 
@@ -158,6 +161,7 @@ impl LibraryModule {
             document_runtime_cache: Some(kernel.document_runtime_cache()),
             editor_history_reap_cursor: Arc::default(),
             block_transfer_metrics: Arc::default(),
+            import_source: Mutex::default(),
         }
     }
 
@@ -389,6 +393,12 @@ impl LibraryModule {
             .map_err(core_error);
         }
 
+        let import_preview = if let LibraryRead::ImportPreview { source_path } = &request.read {
+            self.authorize_import_read(context).map_err(core_error)?;
+            Some(import::prepare_preview(source_path))
+        } else {
+            None
+        };
         if let Some(readers) = &self.readers {
             let profile_id = self.profile_id.clone();
             let library_id = self.library_id.clone();
@@ -455,6 +465,9 @@ impl LibraryModule {
                                     &page_id,
                                 )?),
                             }
+                        }
+                        read if import::is_read(&read) => {
+                            import::read(&transaction, &context, read, import_preview)?
                         }
                         read => navigation::read(
                             &transaction,
@@ -644,6 +657,13 @@ impl LibraryModule {
                 } else {
                     None
                 };
+            let import_source =
+                if let LibraryIntent::StartImport { source_path, .. } = &request.intent {
+                    self.authorize_import_read(context).map_err(core_error)?;
+                    Some(import::canonical_source(source_path).map_err(import::source_error))
+                } else {
+                    None
+                };
             return mutation::apply(
                 writer,
                 &self.profile_id,
@@ -654,6 +674,7 @@ impl LibraryModule {
                     .as_ref()
                     .expect("persistent Library has an assets root"),
                 prepared_transfer,
+                import_source,
             )
             .map_err(core_error);
         }
@@ -1478,6 +1499,7 @@ mod tests {
                     operation_id: "create:default-database".to_owned(),
                     store_epoch: StoreEpoch("epoch-1".to_owned()),
                     intent: LibraryIntent::CreateDatabase {
+                        include_status: None,
                         database_id: DATABASE.to_owned(),
                         data_source_id: SOURCE.to_owned(),
                         view_id: VIEW.to_owned(),
@@ -1512,7 +1534,7 @@ mod tests {
                     title: "Native lifecycle".to_owned(),
                     rich_title: None,
                     markdown: "Native body".to_owned(),
-                    status: LibraryPageWorkflowStatus::Triage,
+                    status: Some(LibraryPageWorkflowStatus::Triage),
                     priority: None,
                     estimate: None,
                     due_date: None,
@@ -1806,7 +1828,7 @@ mod tests {
         assert_eq!(page.metadata_revision, 1);
         assert_eq!(
             page.membership.expect("created membership").status,
-            LibraryPageWorkflowStatus::Triage
+            Some(LibraryPageWorkflowStatus::Triage)
         );
     }
 
@@ -1818,6 +1840,7 @@ mod tests {
         fixture.apply(
             "accented-database",
             LibraryIntent::CreateDatabase {
+                include_status: None,
                 database_id: "01980000-0000-7000-8000-000000000001".into(),
                 data_source_id: "01980000-0000-7000-8000-000000000002".into(),
                 view_id: "01980000-0000-7000-8000-000000000003".into(),
@@ -2770,6 +2793,15 @@ mod tests {
             panic!("Page lifecycle preflight");
         };
         assert_eq!(value.tags_property["propertyId"], "tags");
+        assert!(
+            value.default_view["properties"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|property| {
+                    property["system_role"] == "status" && property["lifecycle"] == "active"
+                })
+        );
         let page = value.page.expect("Page lifecycle authority");
         assert_eq!(page.page_id, ROW_PAGE);
         assert_eq!(page.metadata_revision, 1);
@@ -2778,7 +2810,7 @@ mod tests {
         assert_eq!(page.document.head_seq, 1);
         let membership = page.membership.expect("Data Source membership");
         assert_eq!(membership.membership_id, "membership:row");
-        assert_eq!(membership.status, LibraryPageWorkflowStatus::Triage);
+        assert_eq!(membership.status, Some(LibraryPageWorkflowStatus::Triage));
         assert_eq!(membership.view_id, VIEW);
         assert!(membership.position.is_none());
         let deleted = module
@@ -4729,6 +4761,7 @@ mod tests {
                     operation_id: "create-transform-database".to_owned(),
                     store_epoch: StoreEpoch("epoch-1".to_owned()),
                     intent: LibraryIntent::CreateDatabase {
+                        include_status: None,
                         database_id: DATABASE.to_owned(),
                         data_source_id: DATA_SOURCE.to_owned(),
                         view_id: VIEW.to_owned(),
@@ -7278,6 +7311,7 @@ mod tests {
                     operation_id: "property:create-database".to_owned(),
                     store_epoch: StoreEpoch("epoch-1".to_owned()),
                     intent: LibraryIntent::CreateDatabase {
+                        include_status: None,
                         database_id: DATABASE.to_owned(),
                         data_source_id: SOURCE.to_owned(),
                         view_id: VIEW.to_owned(),
@@ -7310,7 +7344,7 @@ mod tests {
                             title: "Property Page".to_owned(),
                             rich_title: None,
                             markdown: String::new(),
-                            status: LibraryPageWorkflowStatus::Triage,
+                            status: Some(LibraryPageWorkflowStatus::Triage),
                             priority: None,
                             estimate: None,
                             due_date: None,

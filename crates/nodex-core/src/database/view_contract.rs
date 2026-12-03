@@ -301,6 +301,67 @@ impl StoredViewDefinition {
     }
 }
 
+/// Remove all references to Status when its Source becomes a collection.
+pub(super) fn remove_workflow_status(definition: &mut DatabaseViewDefinition) {
+    use super::property_semantics::STATUS_PROPERTY_ID as STATUS;
+    fn remove_filter(filter: &mut DatabaseViewFilter) -> bool {
+        match filter {
+            DatabaseViewFilter::Clause { property_id, .. } => property_id != STATUS,
+            DatabaseViewFilter::Group { children, .. } => {
+                let was_empty = children.is_empty();
+                children.retain_mut(remove_filter);
+                was_empty || !children.is_empty()
+            }
+        }
+    }
+    let rules = &mut definition.rules;
+    rules
+        .property_filters
+        .retain_mut(|filter| remove_filter(&mut filter.clause));
+    if rules
+        .advanced_filter
+        .as_mut()
+        .is_some_and(|filter| !remove_filter(filter))
+    {
+        rules.advanced_filter = None;
+    }
+    rules.sorts.retain(|sort| {
+        !matches!(&sort.field,
+        DatabaseViewSortField::Property { property_id } if property_id == STATUS)
+    });
+
+    let presentation = &mut definition.presentation;
+    if presentation
+        .subgroup
+        .as_ref()
+        .is_some_and(|group| group.property_id == STATUS)
+    {
+        presentation.subgroup = None;
+    }
+    if presentation
+        .group
+        .as_ref()
+        .is_some_and(|group| group.property_id == STATUS)
+    {
+        presentation.group = presentation.subgroup.take();
+    }
+    presentation.display.fields.retain(|field| {
+        !matches!(field,
+        DatabaseViewField::Property { property_id } if property_id == STATUS)
+    });
+    presentation
+        .display
+        .property_order
+        .retain(|id| id != STATUS);
+    presentation
+        .conditional_colors
+        .retain(|rule| rule.property_id != STATUS);
+    presentation.completion = DatabaseViewCompletion {
+        range: nodex_core_contracts::database::DatabaseViewCompletedRange::All,
+        order_by_recency: false,
+    };
+}
+
 pub(super) fn encode_definition_json(
     definition: &DatabaseViewDefinition,
 ) -> Result<String, String> {

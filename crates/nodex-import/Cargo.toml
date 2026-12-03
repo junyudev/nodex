@@ -1,0 +1,30 @@
+[package]
+name = "nodex-import"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+base64.workspace = true
+chrono.workspace = true
+comrak.workspace = true
+csv.workspace = true
+hex.workspace = true
+md-5.workspace = true
+ouroboros.workspace = true
+percent-encoding.workspace = true
+quick-xml.workspace = true
+regex.workspace = true
+scraper.workspace = true
+tempfile.workspace = true
+zip.workspace = true
+nodex-markdown.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+unicode-normalization.workspace = true
+yaml-rust2.workspace = true
+
+[lints]
+workspace = true

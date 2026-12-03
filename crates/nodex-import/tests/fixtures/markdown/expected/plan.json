@@ -1,0 +1,356 @@
+{
+  "kind": "markdown",
+  "name": "Project Notes",
+  "items": [
+    {
+      "kind": "page",
+      "id": "page-1",
+      "document_id": "doc-1",
+      "parent": {
+        "kind": "destination"
+      },
+      "title": "Project Notes",
+      "body": [
+        {
+          "type": "paragraph"
+        }
+      ],
+      "origin": {
+        "path": ""
+      }
+    },
+    {
+      "kind": "file",
+      "id": "file-1",
+      "path": "guides/manual.txt",
+      "name": "manual.txt",
+      "mime": "text/plain",
+      "size": 27,
+      "origin": {
+        "path": "guides/manual.txt"
+      }
+    },
+    {
+      "kind": "page",
+      "id": "page-4",
+      "document_id": "doc-2",
+      "parent": {
+        "kind": "page",
+        "page_id": "page-1"
+      },
+      "title": "guides",
+      "body": [
+        {
+          "type": "paragraph"
+        }
+      ],
+      "origin": {
+        "path": "guides"
+      }
+    },
+    {
+      "kind": "page",
+      "id": "page-5",
+      "document_id": "doc-3",
+      "parent": {
+        "kind": "page",
+        "page_id": "page-4"
+      },
+      "title": "Local Guide",
+      "body": [
+        {
+          "content": [
+            {
+              "text": "Setup",
+              "type": "text"
+            }
+          ],
+          "id": "block-3",
+          "props": {
+            "level": 2
+          },
+          "type": "heading"
+        },
+        {
+          "content": [
+            {
+              "text": "Create a folder. See ",
+              "type": "text"
+            },
+            {
+              "content": [
+                {
+                  "text": "Overview",
+                  "type": "text"
+                }
+              ],
+              "href": "nodex://pages/page-3#block-2",
+              "type": "link"
+            },
+            {
+              "text": ".",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        }
+      ],
+      "origin": {
+        "path": "guides/Local Guide.md"
+      }
+    },
+    {
+      "kind": "page",
+      "id": "page-2",
+      "document_id": "doc-4",
+      "parent": {
+        "kind": "page",
+        "page_id": "page-1"
+      },
+      "title": "Invalid YAML",
+      "body": [
+        {
+          "type": "divider"
+        },
+        {
+          "content": [
+            {
+              "text": "name: [a, b",
+              "type": "text"
+            }
+          ],
+          "props": {
+            "level": 2
+          },
+          "type": "heading"
+        },
+        {
+          "content": [
+            {
+              "text": "Retain the readable text.",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        }
+      ],
+      "origin": {
+        "path": "Invalid YAML.md"
+      }
+    },
+    {
+      "kind": "page",
+      "id": "page-3",
+      "document_id": "doc-5",
+      "parent": {
+        "kind": "page",
+        "page_id": "page-1"
+      },
+      "title": "Readme",
+      "body": [
+        {
+          "content": {
+            "headerCols": 1,
+            "rows": [
+              {
+                "cells": [
+                  {
+                    "content": [
+                      {
+                        "text": "owner",
+                        "type": "text"
+                      }
+                    ]
+                  },
+                  {
+                    "content": [
+                      {
+                        "text": "Rae",
+                        "type": "text"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "cells": [
+                  {
+                    "content": [
+                      {
+                        "text": "date",
+                        "type": "text"
+                      }
+                    ]
+                  },
+                  {
+                    "content": [
+                      {
+                        "props": {
+                          "start": "2025-04-20"
+                        },
+                        "type": "dateMention"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "cells": [
+                  {
+                    "content": [
+                      {
+                        "text": "malformed-non-ascii-date",
+                        "type": "text"
+                      }
+                    ]
+                  },
+                  {
+                    "content": [
+                      {
+                        "text": "文字日期并非时间",
+                        "type": "text"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "type": "tableContent"
+          },
+          "type": "table"
+        },
+        {
+          "content": [
+            {
+              "text": "Overview",
+              "type": "text"
+            }
+          ],
+          "id": "block-2",
+          "type": "heading"
+        },
+        {
+          "content": [
+            {
+              "text": "Read ",
+              "type": "text"
+            },
+            {
+              "content": [
+                {
+                  "text": "the guide",
+                  "type": "text"
+                }
+              ],
+              "href": "nodex://pages/page-5#block-3",
+              "type": "link"
+            },
+            {
+              "text": ", ",
+              "type": "text"
+            },
+            {
+              "props": {
+                "bytes": 27,
+                "kind": "file",
+                "mimeType": "text/plain",
+                "mode": "link",
+                "name": "archive",
+                "source": "nodex://files/file-1"
+              },
+              "type": "attachment"
+            },
+            {
+              "text": " or ",
+              "type": "text"
+            },
+            {
+              "content": [
+                {
+                  "text": "the website",
+                  "type": "text"
+                }
+              ],
+              "href": "https://example.org/about",
+              "type": "link"
+            },
+            {
+              "text": ". A missing ",
+              "type": "text"
+            },
+            {
+              "content": [
+                {
+                  "text": "local note",
+                  "type": "text"
+                }
+              ],
+              "href": "missing.md",
+              "type": "link"
+            },
+            {
+              "text": ".",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        },
+        {
+          "content": [
+            {
+              "text": "Escaped markers here: [[Readme]] and ==plain text==. Another route to ",
+              "type": "text"
+            },
+            {
+              "props": {
+                "targetPageId": "page-5"
+              },
+              "type": "pageMention"
+            },
+            {
+              "text": ".",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        }
+      ],
+      "origin": {
+        "path": "Readme.markdown"
+      }
+    }
+  ],
+  "totals": {
+    "pages": 5,
+    "databases": 0,
+    "files": 1,
+    "file_bytes": 27,
+    "canvases": 0,
+    "links": 4,
+    "unresolved_links": 1
+  },
+  "notices": [
+    {
+      "code": "unresolved_link",
+      "count": 1,
+      "samples": [
+        {
+          "path": "Readme.markdown",
+          "page_id": "page-3",
+          "detail": "missing.md"
+        }
+      ]
+    },
+    {
+      "code": "unsupported_block",
+      "count": 1,
+      "samples": [
+        {
+          "path": "Invalid YAML.md",
+          "page_id": "page-2",
+          "detail": "Frontmatter: while parsing a flow sequence, expected ',' or ']' at byte 12 line 2 column 1"
+        }
+      ]
+    }
+  ]
+}

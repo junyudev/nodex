@@ -25,6 +25,7 @@ fn fixture() -> (
                 operation_id: "configuration:database".into(),
                 store_epoch: StoreEpoch("epoch-1".into()),
                 intent: LibraryIntent::CreateDatabase {
+                    include_status: None,
                     database_id: DATABASE_ID.into(),
                     data_source_id: SOURCE_ID.into(),
                     view_id: VIEW_ID.into(),
@@ -396,5 +397,336 @@ fn configuration_filters_reject_ambiguous_names_and_prefer_exact_ids() {
                 {"kind":"clause","propertyId":"status","operator":"select_is","value":"review"}
             ]
         })
+    );
+}
+
+#[test]
+fn collections_drop_workflow_and_restore_stages_without_rewriting_manual_order() {
+    use nodex_core_contracts::database::DatabasePropertySetDelta;
+    use nodex_core_contracts::library::{
+        LibraryPageCopyValue, LibraryPageWorkflowStatus, LibraryPageWriteDestination,
+    };
+
+    const COLLECTION: &str = "018f1000-0000-7000-8000-000000000012";
+    const COLLECTION_VIEW: &str = "018f1000-0000-7000-8000-000000000013";
+    let (_directory, kernel, database) = fixture();
+    let context = library_context(AdapterKind::Test);
+    let library = LibraryModule::new("profile-1", "library-1", &kernel);
+    let write_library = |operation_id: &str, intent| {
+        library.apply(
+            &context,
+            ModuleApplyRequest {
+                contract_version: LIBRARY_CONTRACT_VERSION,
+                operation_id: operation_id.into(),
+                store_epoch: StoreEpoch("epoch-1".into()),
+                intent,
+            },
+        )
+    };
+    let write_database = |operation_id: &str, intent| {
+        database.apply(
+            &context,
+            ModuleApplyRequest {
+                contract_version: DATABASE_CONTRACT_VERSION,
+                operation_id: operation_id.into(),
+                store_epoch: StoreEpoch("epoch-1".into()),
+                intent: vec![intent],
+            },
+        )
+    };
+    write_library(
+        "collection:database",
+        LibraryIntent::CreateDatabase {
+            database_id: "018f1000-0000-7000-8000-000000000011".into(),
+            data_source_id: COLLECTION.into(),
+            view_id: COLLECTION_VIEW.into(),
+            name: "Recipes".into(),
+            parent: LibraryWriteParent::Library { before: None },
+            include_status: Some(false),
+        },
+    )
+    .unwrap();
+    let destination = |source: &str| LibraryPageWriteDestination::DataSource {
+        data_source_id: source.into(),
+        at: None,
+        group: None,
+        view_id: None,
+    };
+    let create = |id: &str, source: &str, stage: Option<&str>| {
+        write_library(
+            id,
+            LibraryIntent::CreatePageFromText {
+                title_markdown: id.into(),
+                markdown: String::new(),
+                destination: destination(source),
+                values: stage
+                    .into_iter()
+                    .map(|stage| LibraryPageCopyValue {
+                        property_id: "status".into(),
+                        value: json!(stage),
+                    })
+                    .collect(),
+            },
+        )
+    };
+    let note = create("collection:note", COLLECTION, None)
+        .unwrap()
+        .committed
+        .value
+        .page_create
+        .unwrap();
+    assert!(note.status.is_none());
+    let error = create("collection:bad-stage", COLLECTION, Some("done")).unwrap_err();
+    assert_eq!(error.code, CoreErrorCode::InvalidInput);
+    assert!(error.message.contains("does not track work"));
+    assert_eq!(view_state(&kernel, "List").0, COLLECTION_VIEW);
+    assert!(view_state(&kernel, "List").2.presentation.group.is_none());
+
+    let work = create("collection:work", SOURCE_ID, Some("done"))
+        .unwrap()
+        .committed
+        .value
+        .page_create
+        .unwrap();
+    let waiting = create("collection:waiting", SOURCE_ID, Some("plan"))
+        .unwrap()
+        .committed
+        .value
+        .page_create
+        .unwrap();
+    let wait_for = |target: &str| DatabaseIntent::EditPropertyValues {
+        edits: vec![DatabasePropertyValueMutation {
+            expected_membership_revision: None,
+            address: DatabasePagePropertyAddress {
+                page_id: waiting.page_id.clone(),
+                data_source_id: SOURCE_ID.into(),
+                property_id: "blocked_by".into(),
+            },
+            edit: DatabasePropertyValueEdit::PatchSet {
+                delta: DatabasePropertySetDelta::Relation {
+                    add_page_ids: vec![target.into()],
+                    remove_edge_ids: vec![],
+                },
+            },
+        }],
+    };
+    let error = write_database("collection:bad-edge", wait_for(&note.page_id)).unwrap_err();
+    assert_eq!(error.code, CoreErrorCode::InvalidInput);
+    assert!(error.message.contains("does not track work"));
+    write_database("collection:good-edge", wait_for(&work.page_id)).unwrap();
+    let blockers = || {
+        let page_id = waiting.page_id.clone();
+        kernel
+            .readers()
+            .read_default(move |connection| {
+                super::super::work_graph::prerequisites(connection, "library-1", &page_id)
+            })
+            .unwrap()
+    };
+    assert_eq!(blockers().unsatisfied_count, 0);
+
+    let mut board = view_state(&kernel, "Board").2;
+    board.rules.advanced_filter = Some(DatabaseViewFilter::Group {
+        operator: DatabaseViewFilterGroupOperator::And,
+        children: vec![DatabaseViewFilter::Clause {
+            property_id: "status".into(),
+            operator: DatabaseViewFilterOperator::SelectIs,
+            value: Some(Some(json!("done"))),
+        }],
+    });
+    write_database(
+        "collection:filter",
+        DatabaseIntent::PutView {
+            database_id: DATABASE_ID.into(),
+            data_source_id: SOURCE_ID.into(),
+            view_id: VIEW_ID.into(),
+            expected_revision: 1,
+            name: "Board".into(),
+            layout: DatabaseViewLayout::Board,
+            definition: board,
+            is_default: true,
+            before_view_id: None,
+        },
+    )
+    .unwrap();
+    let copy = |id: &str, page_id: &str, source: &str| {
+        write_library(
+            id,
+            LibraryIntent::DuplicatePage {
+                source_page_id: page_id.into(),
+                destination: destination(source),
+            },
+        )
+        .unwrap()
+        .committed
+        .value
+        .page_copy
+        .unwrap()
+    };
+    assert!(
+        copy("collection:copy-out", &work.page_id, COLLECTION)
+            .status
+            .is_none()
+    );
+    assert_eq!(
+        copy("collection:copy-in", &note.page_id, SOURCE_ID)
+            .status
+            .unwrap()
+            .option_id,
+        LibraryPageWorkflowStatus::Triage,
+    );
+    let move_page = |id: &str, page_id: &str, source: &str| {
+        write_library(
+            id,
+            LibraryIntent::MovePage {
+                page_id: page_id.into(),
+                destination: destination(source),
+                expected_etag: None,
+            },
+        )
+        .unwrap()
+        .committed
+        .value
+        .block_transfer
+        .unwrap()
+    };
+    assert!(
+        !move_page("collection:move-out", &waiting.page_id, COLLECTION)
+            .page_statuses
+            .contains_key(&waiting.page_id)
+    );
+    assert_eq!(
+        move_page("collection:move-in", &waiting.page_id, SOURCE_ID).page_statuses
+            [&waiting.page_id]
+            .option_id,
+        LibraryPageWorkflowStatus::Triage
+    );
+
+    // Keep a new Waits for edge after the Page returns to its tracking Source.
+    write_database("collection:wait-after-return", wait_for(&work.page_id)).unwrap();
+    let stored_row = || {
+        let page_id = work.page_id.clone();
+        kernel.readers().read_default(move |connection| {
+            Ok(connection.query_row(
+                "SELECT json_extract(model.database_values_json, '$.status'), membership.completed_at,
+                        model.view_rank_key, view.layout
+                 FROM page_read_model model
+                 JOIN data_source_page_memberships membership ON membership.id = model.membership_id
+                 JOIN database_views view ON view.id = model.view_id
+                 WHERE model.page_block_id = ?1",
+                [page_id], |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?, row.get::<_, String>(3)?)),
+            )?)
+        }).unwrap()
+    };
+    let before = stored_row();
+    assert_eq!(before.0.as_deref(), Some("done"));
+    assert!(before.1.is_some());
+    write_database(
+        "collection:delete-status",
+        DatabaseIntent::DeleteProperty {
+            data_source_id: SOURCE_ID.into(),
+            property_id: "status".into(),
+            expected_data_source_revision: source_revision(&kernel),
+            expected_property_revision: 1,
+        },
+    )
+    .unwrap();
+    let collection_row = stored_row();
+    assert_eq!(collection_row, (None, None, before.2, "list".into()));
+    let DatabaseReadValue::ViewWindow { value } = database
+        .read(
+            &context,
+            ModuleReadRequest {
+                contract_version: DATABASE_CONTRACT_VERSION,
+                read: DatabaseRead::ViewWindow {
+                    target: DatabaseViewReadTarget::View {
+                        view_id: VIEW_ID.into(),
+                    },
+                    search_query: None,
+                    window: Default::default(),
+                    group_scope: None,
+                },
+            },
+        )
+        .unwrap()
+        .value
+    else {
+        panic!("Collection View");
+    };
+    let row = value
+        .rows
+        .items
+        .iter()
+        .find(|row| row.page_id == work.page_id)
+        .unwrap();
+    assert!(!row.database_values.contains_key("status"));
+    assert!(!row.database_value_revisions.contains_key("status"));
+    assert_eq!(blockers().unsatisfied_count, 1);
+    assert_eq!(blockers().blockers[0].status, None);
+    let copied_prerequisite = write_library(
+        "collection:copy-stale-prerequisite",
+        LibraryIntent::DuplicatePage {
+            source_page_id: waiting.page_id.clone(),
+            destination: destination(SOURCE_ID),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(copied_prerequisite.code, CoreErrorCode::InvalidInput);
+    assert!(copied_prerequisite.message.contains("does not track work"));
+    let lowered = view_state(&kernel, "Board").2;
+    assert!(lowered.presentation.group.is_none());
+    assert!(lowered.rules.advanced_filter.is_none());
+
+    let new = create("collection:new-after-delete", SOURCE_ID, None)
+        .unwrap()
+        .committed
+        .value
+        .page_create
+        .unwrap();
+    assert!(new.status.is_none());
+    write_database(
+        "collection:restore-status",
+        DatabaseIntent::RestoreProperty {
+            data_source_id: SOURCE_ID.into(),
+            property_id: "status".into(),
+            expected_data_source_revision: source_revision(&kernel),
+            expected_property_revision: 2,
+        },
+    )
+    .unwrap();
+    assert_eq!(stored_row().0.as_deref(), Some("done"));
+    assert!(stored_row().1.is_some());
+    assert_eq!(blockers().unsatisfied_count, 0);
+    let projected = kernel.readers().read_default(move |connection| {
+        Ok(connection.query_row(
+            "SELECT json_extract(database_values_json, '$.status') FROM page_read_model WHERE page_block_id = ?1",
+            [&new.page_id], |row| row.get::<_, String>(0),
+        )?)
+    }).unwrap();
+    assert_eq!(projected, "triage");
+
+    write_database(
+        "collection:add-status",
+        DatabaseIntent::PutProperty {
+            data_source_id: COLLECTION.into(),
+            property_id: "status".into(),
+            expected_data_source_revision: 1,
+            expected_property_revision: 0,
+            name: "Status".into(),
+            schema: DatabasePropertySchema::Select,
+            before_property_id: None,
+        },
+    )
+    .unwrap();
+    let added = create("collection:new-after-add", COLLECTION, None)
+        .unwrap()
+        .committed
+        .value
+        .page_create
+        .unwrap();
+    assert_eq!(
+        added.status.unwrap().option_id,
+        LibraryPageWorkflowStatus::Triage
     );
 }

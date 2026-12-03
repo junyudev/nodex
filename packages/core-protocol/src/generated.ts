@@ -1136,6 +1136,7 @@ export interface components {
                 readonly block_transfer_undo?: components["schemas"]["LibraryBlockTransferUndoResult"] | null;
                 readonly canvas_mutation?: components["schemas"]["LibraryCanvasMutationResult"] | null;
                 readonly file_mutation?: components["schemas"]["LibraryFileMutationResult"] | null;
+                readonly import?: components["schemas"]["ImportSummary"] | null;
                 readonly page_copy?: components["schemas"]["LibraryPageCopyResult"] | null;
                 readonly page_create?: components["schemas"]["LibraryPageCreateResult"] | null;
                 readonly page_file_entries: readonly components["schemas"]["LibraryPageFileEntryReceipt"][];
@@ -1172,6 +1173,7 @@ export interface components {
                 readonly block_transfer_undo?: components["schemas"]["LibraryBlockTransferUndoResult"] | null;
                 readonly canvas_mutation?: components["schemas"]["LibraryCanvasMutationResult"] | null;
                 readonly file_mutation?: components["schemas"]["LibraryFileMutationResult"] | null;
+                readonly import?: components["schemas"]["ImportSummary"] | null;
                 readonly page_copy?: components["schemas"]["LibraryPageCopyResult"] | null;
                 readonly page_create?: components["schemas"]["LibraryPageCreateResult"] | null;
                 readonly page_file_entries: readonly components["schemas"]["LibraryPageFileEntryReceipt"][];
@@ -2954,8 +2956,8 @@ export interface components {
                 readonly run_in_target?: string | null;
                 readonly run_in_worktree_path?: string | null;
                 readonly schedule_timezone?: string | null;
-                readonly status: string;
-                readonly status_name: string;
+                readonly status?: string | null;
+                readonly status_name?: string | null;
                 readonly tags: readonly string[];
                 readonly this_and_future_equivalent_to_all: boolean;
                 readonly title: string;
@@ -5367,6 +5369,144 @@ export interface components {
             readonly status: "error";
         };
         /** @enum {string} */
+        readonly ImportContainerKind: "root" | "folder" | "database" | "notebook";
+        /** @enum {string} */
+        readonly ImportContainerMode: "pages" | "database";
+        readonly ImportDatabaseSuggestion: {
+            /** @description Whether choosing Database keeps a Page to hold it. */
+            readonly keeps_folder_page: boolean;
+            readonly properties: readonly components["schemas"]["ImportSuggestedProperty"][];
+            readonly tracks_work: boolean;
+        };
+        readonly ImportDestination: {
+            /** @enum {string} */
+            readonly kind: "library";
+        } | {
+            /** @enum {string} */
+            readonly kind: "page";
+            readonly page_id: string;
+        };
+        readonly ImportFailure: {
+            readonly message: string;
+            readonly page_id?: string | null;
+            readonly source_path: string;
+        };
+        readonly ImportNotice: {
+            readonly code: components["schemas"]["ImportNoticeCode"];
+            /** Format: int32 */
+            readonly count: number;
+            readonly samples: readonly components["schemas"]["ImportNoticeSample"][];
+        };
+        /** @enum {string} */
+        readonly ImportNoticeCode: "unresolved_link" | "unsupported_embed" | "live_query" | "footnotes" | "columns_flattened" | "computed_value_copied" | "property_became_text" | "relation_outside_import" | "encrypted_content" | "missing_attachment" | "file_too_large" | "note_too_large" | "unreadable_file" | "unsupported_block" | "unreadable_drawing" | "page_decoration_dropped";
+        readonly ImportNoticeSample: {
+            readonly detail?: string | null;
+            readonly page_id?: string | null;
+            readonly path: string;
+        };
+        readonly ImportOptions: {
+            readonly modes?: {
+                readonly [key: string]: components["schemas"]["ImportContainerMode"];
+            };
+            readonly skipped?: readonly string[];
+        };
+        readonly ImportOutline: {
+            readonly name: string;
+            readonly notices: readonly components["schemas"]["ImportNotice"][];
+            readonly root: components["schemas"]["ImportOutlineNode"];
+            readonly totals: components["schemas"]["ImportTotals"];
+        };
+        readonly ImportOutlineNode: {
+            readonly children: readonly components["schemas"]["ImportOutlineNode"][];
+            readonly database?: components["schemas"]["ImportDatabaseSuggestion"] | null;
+            /** Format: int32 */
+            readonly files: number;
+            readonly key: string;
+            readonly kind: components["schemas"]["ImportContainerKind"];
+            readonly mode: components["schemas"]["ImportContainerMode"];
+            /** Format: int32 */
+            readonly pages: number;
+            readonly skipped_by_default: boolean;
+            readonly title: string;
+        };
+        readonly ImportPreview: {
+            readonly kind: components["schemas"]["ImportSourceKind"];
+            readonly outline: components["schemas"]["ImportOutline"];
+            readonly previous: readonly components["schemas"]["ImportSummary"][];
+            readonly source_path: string;
+        };
+        /** @enum {string} */
+        readonly ImportPreviewFailureCode: "not_found" | "unsupported" | "unreadable" | "too_large";
+        readonly ImportPreviewResult: {
+            readonly preview: components["schemas"]["ImportPreview"];
+            /** @enum {string} */
+            readonly status: "ready";
+        } | {
+            readonly code: components["schemas"]["ImportPreviewFailureCode"];
+            readonly message: string;
+            /** @enum {string} */
+            readonly status: "failed";
+        };
+        readonly ImportProgress: {
+            /** Format: int32 */
+            readonly databases: number;
+            /** Format: int32 */
+            readonly done: number;
+            /** Format: int32 */
+            readonly failed: number;
+            /** Format: int32 */
+            readonly files: number;
+            /** Format: int32 */
+            readonly pages: number;
+            /** Format: int32 */
+            readonly total: number;
+        };
+        /** @enum {string} */
+        readonly ImportPropertyKind: "text" | "number" | "checkbox" | "select" | "multi_select" | "date" | "datetime" | "relation" | "tags" | "status";
+        readonly ImportReport: {
+            readonly failures: readonly components["schemas"]["ImportFailure"][];
+            readonly notices: readonly components["schemas"]["ImportNotice"][];
+            readonly summary: components["schemas"]["ImportSummary"];
+        };
+        /** @enum {string} */
+        readonly ImportSourceKind: "obsidian" | "markdown" | "notion" | "evernote";
+        /** @enum {string} */
+        readonly ImportState: "planning" | "running" | "completed" | "canceled" | "failed";
+        readonly ImportSuggestedProperty: {
+            readonly kind: components["schemas"]["ImportPropertyKind"];
+            readonly name: string;
+        };
+        readonly ImportSummary: {
+            readonly created_at: string;
+            readonly destination: components["schemas"]["ImportDestination"];
+            readonly error?: string | null;
+            readonly finished_at?: string | null;
+            readonly import_id: string;
+            readonly kind: components["schemas"]["ImportSourceKind"];
+            readonly progress: components["schemas"]["ImportProgress"];
+            readonly root_page_id?: string | null;
+            readonly source_name: string;
+            readonly source_path: string;
+            readonly state: components["schemas"]["ImportState"];
+            readonly updated_at: string;
+        };
+        readonly ImportTotals: {
+            /** Format: int32 */
+            readonly canvases: number;
+            /** Format: int32 */
+            readonly databases: number;
+            /** Format: int64 */
+            readonly file_bytes: number;
+            /** Format: int32 */
+            readonly files: number;
+            /** Format: int32 */
+            readonly links: number;
+            /** Format: int32 */
+            readonly pages: number;
+            /** Format: int32 */
+            readonly unresolved_links: number;
+        };
+        /** @enum {string} */
         readonly InboxConfirmedBy: "user" | "nodex";
         /** @description Returned-message context never changes the original author or message body. */
         readonly InboxHandback: {
@@ -6979,10 +7119,10 @@ export interface components {
             /** Format: int64 */
             readonly membership_revision: number;
             readonly position?: components["schemas"]["LibraryPageLifecyclePosition"] | null;
-            readonly status: components["schemas"]["LibraryPageWorkflowStatus"];
-            readonly status_property_id: string;
+            readonly status?: components["schemas"]["LibraryPageWorkflowStatus"] | null;
+            readonly status_property_id?: string | null;
             /** Format: int64 */
-            readonly status_value_revision: number;
+            readonly status_value_revision?: number | null;
             readonly view_id: string;
             /** Format: int64 */
             readonly view_revision: number;
@@ -7013,7 +7153,7 @@ export interface components {
             readonly schedule_timezone?: string | null;
             readonly scheduled_end?: string | null;
             readonly scheduled_start?: string | null;
-            readonly status: components["schemas"]["LibraryPageWorkflowStatus"];
+            readonly status?: components["schemas"]["LibraryPageWorkflowStatus"] | null;
             readonly tag_option_ids: readonly string[];
             readonly title: string;
             readonly view_placement: components["schemas"]["LibraryPageLifecycleViewPlacement"];
@@ -7063,7 +7203,7 @@ export interface components {
             readonly database_id: string;
             readonly membership_id: string;
             readonly position?: components["schemas"]["LibraryPageLifecycleRestorePosition"] | null;
-            readonly status: components["schemas"]["LibraryPageWorkflowStatus"];
+            readonly status?: components["schemas"]["LibraryPageWorkflowStatus"] | null;
         };
         readonly LibraryPageLifecycleMutationReceipt: {
             readonly created_block_ids: readonly string[];
@@ -7127,7 +7267,7 @@ export interface components {
             readonly data_source_id: string;
             readonly database_id: string;
             readonly membership_id: string;
-            readonly status: components["schemas"]["LibraryPageWorkflowStatus"];
+            readonly status?: components["schemas"]["LibraryPageWorkflowStatus"] | null;
             readonly view_id?: string | null;
         };
         readonly LibraryPageLifecycleRestorePosition: {
@@ -8217,6 +8357,21 @@ export interface components {
             /** Format: int32 */
             readonly contract_version: number;
             readonly intent: {
+                readonly destination: components["schemas"]["ImportDestination"];
+                /** @enum {string} */
+                readonly kind: "start_import";
+                readonly options: components["schemas"]["ImportOptions"];
+                readonly source_kind: components["schemas"]["ImportSourceKind"];
+                readonly source_path: string;
+            } | {
+                readonly import_id: string;
+                /** @enum {string} */
+                readonly kind: "cancel_import";
+            } | {
+                readonly import_id: string;
+                /** @enum {string} */
+                readonly kind: "retry_import";
+            } | {
                 /** Format: int64 */
                 readonly expected_manifest_revision: number;
                 readonly file_id: string;
@@ -8285,6 +8440,7 @@ export interface components {
             } | {
                 readonly data_source_id: string;
                 readonly database_id: string;
+                readonly include_status?: boolean | null;
                 /** @enum {string} */
                 readonly kind: "create_database";
                 readonly name: string;
@@ -9920,6 +10076,19 @@ export interface components {
             /** Format: int32 */
             readonly contract_version: number;
             readonly read: {
+                /** @enum {string} */
+                readonly kind: "import_preview";
+                readonly source_path: string;
+            } | {
+                /** @enum {string} */
+                readonly kind: "imports";
+                /** Format: int32 */
+                readonly limit?: number | null;
+            } | {
+                readonly import_id: string;
+                /** @enum {string} */
+                readonly kind: "import";
+            } | {
                 /** @enum {string} */
                 readonly kind: "metadata";
             } | {
@@ -14143,6 +14312,7 @@ export interface components {
                     readonly block_transfer_undo?: components["schemas"]["LibraryBlockTransferUndoResult"] | null;
                     readonly canvas_mutation?: components["schemas"]["LibraryCanvasMutationResult"] | null;
                     readonly file_mutation?: components["schemas"]["LibraryFileMutationResult"] | null;
+                    readonly import?: components["schemas"]["ImportSummary"] | null;
                     readonly page_copy?: components["schemas"]["LibraryPageCopyResult"] | null;
                     readonly page_create?: components["schemas"]["LibraryPageCreateResult"] | null;
                     readonly page_file_entries: readonly components["schemas"]["LibraryPageFileEntryReceipt"][];
@@ -14179,6 +14349,7 @@ export interface components {
                     readonly block_transfer_undo?: components["schemas"]["LibraryBlockTransferUndoResult"] | null;
                     readonly canvas_mutation?: components["schemas"]["LibraryCanvasMutationResult"] | null;
                     readonly file_mutation?: components["schemas"]["LibraryFileMutationResult"] | null;
+                    readonly import?: components["schemas"]["ImportSummary"] | null;
                     readonly page_copy?: components["schemas"]["LibraryPageCopyResult"] | null;
                     readonly page_create?: components["schemas"]["LibraryPageCreateResult"] | null;
                     readonly page_file_entries: readonly components["schemas"]["LibraryPageFileEntryReceipt"][];
@@ -14603,6 +14774,18 @@ export interface components {
                 readonly contract_version: number;
                 readonly store_epoch: components["schemas"]["StoreEpoch"];
                 readonly value: {
+                    /** @enum {string} */
+                    readonly kind: "import_preview";
+                    readonly value: components["schemas"]["ImportPreviewResult"];
+                } | {
+                    readonly items: readonly components["schemas"]["ImportSummary"][];
+                    /** @enum {string} */
+                    readonly kind: "imports";
+                } | {
+                    /** @enum {string} */
+                    readonly kind: "import";
+                    readonly value: components["schemas"]["ImportReport"];
+                } | {
                     readonly items: readonly components["schemas"]["Member"][];
                     /** @enum {string} */
                     readonly kind: "members";

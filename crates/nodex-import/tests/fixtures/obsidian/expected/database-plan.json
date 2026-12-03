@@ -1,0 +1,2626 @@
+{
+  "kind": "obsidian",
+  "name": "Research Vault",
+  "items": [
+    {
+      "kind": "file",
+      "id": "file-5",
+      "path": "Attachments/pixel.png",
+      "name": "pixel.png",
+      "mime": "image/png",
+      "size": 70,
+      "origin": {
+        "path": "Attachments/pixel.png"
+      }
+    },
+    {
+      "kind": "page",
+      "id": "page-1",
+      "document_id": "doc-1",
+      "parent": {
+        "kind": "destination"
+      },
+      "title": "Research Vault",
+      "body": [
+        {
+          "content": {
+            "headerCols": 1,
+            "rows": [
+              {
+                "cells": [
+                  {
+                    "content": [
+                      {
+                        "text": "created",
+                        "type": "text"
+                      }
+                    ]
+                  },
+                  {
+                    "content": [
+                      {
+                        "props": {
+                          "start": "2025-01-06"
+                        },
+                        "type": "dateMention"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "type": "tableContent"
+          },
+          "type": "table"
+        },
+        {
+          "content": [
+            {
+              "text": "Welcome",
+              "type": "text"
+            }
+          ],
+          "type": "heading"
+        },
+        {
+          "content": [
+            {
+              "text": "Start with ",
+              "type": "text"
+            },
+            {
+              "props": {
+                "targetPageId": "page-12"
+              },
+              "type": "pageMention"
+            },
+            {
+              "text": " or check ",
+              "type": "text"
+            },
+            {
+              "props": {
+                "alt": "pixel.png",
+                "url": "nodex://files/file-5"
+              },
+              "type": "inlineImage"
+            },
+            {
+              "text": ".",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        }
+      ],
+      "origin": {
+        "path": "Research Vault.md",
+        "created": "2025-01-06T00:00:00Z"
+      }
+    },
+    {
+      "kind": "file",
+      "id": "file-1",
+      "path": "Attachments/brief.pdf",
+      "name": "brief.pdf",
+      "mime": "application/pdf",
+      "size": 479,
+      "origin": {
+        "path": "Attachments/brief.pdf"
+      }
+    },
+    {
+      "kind": "file",
+      "id": "file-2",
+      "path": "Attachments/canvas-handout.txt",
+      "name": "canvas-handout.txt",
+      "mime": "text/plain",
+      "size": 45,
+      "origin": {
+        "path": "Attachments/canvas-handout.txt"
+      }
+    },
+    {
+      "kind": "file",
+      "id": "file-3",
+      "path": "Attachments/canvas-only.png",
+      "name": "canvas-only.png",
+      "mime": "image/png",
+      "size": 70,
+      "origin": {
+        "path": "Attachments/canvas-only.png"
+      }
+    },
+    {
+      "kind": "file",
+      "id": "file-4",
+      "path": "Attachments/duplicate.png",
+      "name": "duplicate.png",
+      "mime": "image/png",
+      "size": 70,
+      "origin": {
+        "path": "Attachments/duplicate.png"
+      }
+    },
+    {
+      "kind": "file",
+      "id": "file-6",
+      "path": "Attachments/reference.txt",
+      "name": "reference.txt",
+      "mime": "text/plain",
+      "size": 38,
+      "origin": {
+        "path": "Attachments/reference.txt"
+      }
+    },
+    {
+      "kind": "file",
+      "id": "file-7",
+      "path": "Fieldwork/Attachments/canvas-only.png",
+      "name": "canvas-only.png",
+      "mime": "image/png",
+      "size": 70,
+      "origin": {
+        "path": "Fieldwork/Attachments/canvas-only.png"
+      }
+    },
+    {
+      "kind": "file",
+      "id": "file-8",
+      "path": "Fieldwork/Exports/measurements.csv",
+      "name": "measurements.csv",
+      "size": 15,
+      "origin": {
+        "path": "Fieldwork/Exports/measurements.csv"
+      }
+    },
+    {
+      "kind": "file",
+      "id": "file-9",
+      "path": "Misc/pixel.png",
+      "name": "pixel.png",
+      "mime": "image/png",
+      "size": 70,
+      "origin": {
+        "path": "Misc/pixel.png"
+      }
+    },
+    {
+      "kind": "file",
+      "id": "file-10",
+      "path": ".nodex-import-excalidraw-images/Fieldwork/Portable sketch.excalidraw.md/696e6c696e652d696d616765",
+      "name": "Portable sketch-inline-image.png",
+      "mime": "image/png",
+      "size": 70,
+      "origin": {
+        "path": "Fieldwork/Portable sketch.excalidraw.md",
+        "source_id": "inline-image"
+      }
+    },
+    {
+      "kind": "page",
+      "id": "page-4",
+      "document_id": "doc-2",
+      "parent": {
+        "kind": "page",
+        "page_id": "page-1"
+      },
+      "title": "Books",
+      "body": [
+        {
+          "content": [
+            {
+              "text": "The bookshelf folder note.",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        }
+      ],
+      "origin": {
+        "path": "Books/Books.md"
+      }
+    },
+    {
+      "kind": "database",
+      "id": "db-1",
+      "data_source_id": "ds-1",
+      "parent": {
+        "kind": "page",
+        "page_id": "page-4"
+      },
+      "title": "Books",
+      "workflow": {
+        "names": {
+          "plan": "planned",
+          "doing": "reading",
+          "review": "waiting",
+          "done": "read",
+          "canceled": "archived"
+        }
+      },
+      "tags": [
+        {
+          "id": "o-3",
+          "name": "field"
+        },
+        {
+          "id": "o-4",
+          "name": "reading"
+        }
+      ],
+      "properties": [
+        {
+          "id": "p-1",
+          "name": "author",
+          "schema": {
+            "kind": "select"
+          },
+          "options": [
+            {
+              "id": "o-1",
+              "name": "Ada"
+            },
+            {
+              "id": "o-2",
+              "name": "Emmy"
+            }
+          ]
+        },
+        {
+          "id": "p-2",
+          "name": "rating",
+          "schema": {
+            "kind": "number"
+          }
+        },
+        {
+          "id": "p-3",
+          "name": "read date",
+          "schema": {
+            "kind": "date"
+          }
+        },
+        {
+          "id": "p-4",
+          "name": "topics",
+          "schema": {
+            "kind": "multi_select"
+          },
+          "options": [
+            {
+              "id": "o-5",
+              "name": "ecology"
+            },
+            {
+              "id": "o-6",
+              "name": "maps"
+            }
+          ]
+        },
+        {
+          "id": "p-5",
+          "name": "related",
+          "schema": {
+            "kind": "relation",
+            "target_data_source_id": "ds-1",
+            "many": true
+          }
+        },
+        {
+          "id": "p-6",
+          "name": "outside",
+          "schema": {
+            "kind": "text"
+          }
+        },
+        {
+          "id": "p-7",
+          "name": "verified",
+          "schema": {
+            "kind": "checkbox"
+          }
+        },
+        {
+          "id": "p-8",
+          "name": "entered",
+          "schema": {
+            "kind": "datetime"
+          }
+        },
+        {
+          "id": "p-9",
+          "name": "local check-in",
+          "schema": {
+            "kind": "text"
+          }
+        }
+      ],
+      "views": [
+        {
+          "id": "view-1",
+          "name": "List",
+          "layout": "list",
+          "shown": [
+            "p-1",
+            "p-2",
+            "status",
+            "p-3"
+          ]
+        },
+        {
+          "id": "view-2",
+          "name": "Board",
+          "layout": "board",
+          "group_by": "status",
+          "shown": [
+            "p-1",
+            "p-2",
+            "status",
+            "p-3"
+          ]
+        }
+      ],
+      "origin": {
+        "path": "Books"
+      }
+    },
+    {
+      "kind": "page",
+      "id": "page-5",
+      "document_id": "doc-5",
+      "parent": {
+        "kind": "data_source",
+        "data_source_id": "ds-1"
+      },
+      "title": "Atlas 2",
+      "body": [
+        {
+          "content": [
+            {
+              "text": "Notes on Atlas 2.",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        }
+      ],
+      "values": [
+        {
+          "kind": "property",
+          "property_id": "p-1",
+          "value": {
+            "kind": "select",
+            "option_id": "o-1"
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-2",
+          "value": {
+            "kind": "number",
+            "value": 4.5
+          }
+        },
+        {
+          "kind": "status",
+          "stage": "doing"
+        },
+        {
+          "kind": "property",
+          "property_id": "p-3",
+          "value": {
+            "kind": "date",
+            "value": "2025-03-01"
+          }
+        },
+        {
+          "kind": "tags",
+          "option_ids": [
+            "o-4",
+            "o-3"
+          ]
+        },
+        {
+          "kind": "property",
+          "property_id": "p-4",
+          "value": {
+            "kind": "multi_select",
+            "option_ids": [
+              "o-5",
+              "o-6"
+            ]
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-6",
+          "value": {
+            "kind": "text",
+            "value": "[[Site 2]]"
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-7",
+          "value": {
+            "kind": "checkbox",
+            "value": true
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-8",
+          "value": {
+            "kind": "datetime",
+            "value": "2025-02-28T16:00:00Z"
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-9",
+          "value": {
+            "kind": "text",
+            "value": "2025-04-17T10:30"
+          }
+        }
+      ],
+      "origin": {
+        "path": "Books/Atlas 2.md"
+      }
+    },
+    {
+      "kind": "page",
+      "id": "page-6",
+      "document_id": "doc-6",
+      "parent": {
+        "kind": "data_source",
+        "data_source_id": "ds-1"
+      },
+      "title": "Atlas 10",
+      "body": [
+        {
+          "content": [
+            {
+              "text": "Notes on Atlas 10.",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        }
+      ],
+      "values": [
+        {
+          "kind": "property",
+          "property_id": "p-1",
+          "value": {
+            "kind": "select",
+            "option_id": "o-1"
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-2",
+          "value": {
+            "kind": "number",
+            "value": 4.0
+          }
+        },
+        {
+          "kind": "status",
+          "stage": "done"
+        },
+        {
+          "kind": "property",
+          "property_id": "p-3",
+          "value": {
+            "kind": "date",
+            "value": "2025-03-02"
+          }
+        },
+        {
+          "kind": "tags",
+          "option_ids": [
+            "o-4",
+            "o-3"
+          ]
+        },
+        {
+          "kind": "property",
+          "property_id": "p-4",
+          "value": {
+            "kind": "multi_select",
+            "option_ids": [
+              "o-5",
+              "o-6"
+            ]
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-6",
+          "value": {
+            "kind": "text",
+            "value": "[[Site 2]]"
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-7",
+          "value": {
+            "kind": "checkbox",
+            "value": true
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-8",
+          "value": {
+            "kind": "datetime",
+            "value": "2025-02-28T16:00:00Z"
+          }
+        }
+      ],
+      "origin": {
+        "path": "Books/Atlas 10.md"
+      }
+    },
+    {
+      "kind": "page",
+      "id": "page-7",
+      "document_id": "doc-7",
+      "parent": {
+        "kind": "data_source",
+        "data_source_id": "ds-1"
+      },
+      "title": "Field Guide",
+      "body": [
+        {
+          "content": [
+            {
+              "text": "Notes on Field Guide.",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        }
+      ],
+      "values": [
+        {
+          "kind": "property",
+          "property_id": "p-1",
+          "value": {
+            "kind": "select",
+            "option_id": "o-2"
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-2",
+          "value": {
+            "kind": "number",
+            "value": 3.0
+          }
+        },
+        {
+          "kind": "status",
+          "stage": "plan"
+        },
+        {
+          "kind": "property",
+          "property_id": "p-3",
+          "value": {
+            "kind": "date",
+            "value": "2025-03-03"
+          }
+        },
+        {
+          "kind": "tags",
+          "option_ids": [
+            "o-4",
+            "o-3"
+          ]
+        },
+        {
+          "kind": "property",
+          "property_id": "p-4",
+          "value": {
+            "kind": "multi_select",
+            "option_ids": [
+              "o-5",
+              "o-6"
+            ]
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-6",
+          "value": {
+            "kind": "text",
+            "value": "[[Site 2]]"
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-7",
+          "value": {
+            "kind": "checkbox",
+            "value": true
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-8",
+          "value": {
+            "kind": "datetime",
+            "value": "2025-02-28T16:00:00Z"
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-9",
+          "value": {
+            "kind": "text",
+            "value": "2025-04-17T10:30"
+          }
+        }
+      ],
+      "origin": {
+        "path": "Books/Field Guide.md"
+      }
+    },
+    {
+      "kind": "page",
+      "id": "page-8",
+      "document_id": "doc-8",
+      "parent": {
+        "kind": "data_source",
+        "data_source_id": "ds-1"
+      },
+      "title": "Island",
+      "body": [
+        {
+          "content": [
+            {
+              "text": "Notes on Island.",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        }
+      ],
+      "values": [
+        {
+          "kind": "property",
+          "property_id": "p-1",
+          "value": {
+            "kind": "select",
+            "option_id": "o-1"
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-2",
+          "value": {
+            "kind": "number",
+            "value": 5.0
+          }
+        },
+        {
+          "kind": "status",
+          "stage": "review"
+        },
+        {
+          "kind": "property",
+          "property_id": "p-3",
+          "value": {
+            "kind": "date",
+            "value": "2025-03-04"
+          }
+        },
+        {
+          "kind": "tags",
+          "option_ids": [
+            "o-4",
+            "o-3"
+          ]
+        },
+        {
+          "kind": "property",
+          "property_id": "p-4",
+          "value": {
+            "kind": "multi_select",
+            "option_ids": [
+              "o-5",
+              "o-6"
+            ]
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-6",
+          "value": {
+            "kind": "text",
+            "value": "[[Site 2]]"
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-7",
+          "value": {
+            "kind": "checkbox",
+            "value": true
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-8",
+          "value": {
+            "kind": "datetime",
+            "value": "2025-02-28T16:00:00Z"
+          }
+        }
+      ],
+      "origin": {
+        "path": "Books/Island.md"
+      }
+    },
+    {
+      "kind": "page",
+      "id": "page-9",
+      "document_id": "doc-9",
+      "parent": {
+        "kind": "data_source",
+        "data_source_id": "ds-1"
+      },
+      "title": "Watershed",
+      "body": [
+        {
+          "content": [
+            {
+              "text": "Notes on Watershed.",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        }
+      ],
+      "values": [
+        {
+          "kind": "property",
+          "property_id": "p-1",
+          "value": {
+            "kind": "select",
+            "option_id": "o-2"
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-2",
+          "value": {
+            "kind": "number",
+            "value": 4.0
+          }
+        },
+        {
+          "kind": "status",
+          "stage": "canceled"
+        },
+        {
+          "kind": "property",
+          "property_id": "p-3",
+          "value": {
+            "kind": "date",
+            "value": "2025-03-05"
+          }
+        },
+        {
+          "kind": "tags",
+          "option_ids": [
+            "o-4",
+            "o-3"
+          ]
+        },
+        {
+          "kind": "property",
+          "property_id": "p-4",
+          "value": {
+            "kind": "multi_select",
+            "option_ids": [
+              "o-5",
+              "o-6"
+            ]
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-6",
+          "value": {
+            "kind": "text",
+            "value": "[[Site 2]]"
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-7",
+          "value": {
+            "kind": "checkbox",
+            "value": true
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-8",
+          "value": {
+            "kind": "datetime",
+            "value": "2025-02-28T16:00:00Z"
+          }
+        }
+      ],
+      "origin": {
+        "path": "Books/Watershed.md"
+      }
+    },
+    {
+      "kind": "page",
+      "id": "page-10",
+      "document_id": "doc-3",
+      "parent": {
+        "kind": "page",
+        "page_id": "page-4"
+      },
+      "title": "Archive",
+      "body": [
+        {
+          "type": "paragraph"
+        }
+      ],
+      "origin": {
+        "path": "Books/Archive"
+      }
+    },
+    {
+      "kind": "page",
+      "id": "page-11",
+      "document_id": "doc-4",
+      "parent": {
+        "kind": "page",
+        "page_id": "page-10"
+      },
+      "title": "Old Guide",
+      "body": [
+        {
+          "content": [
+            {
+              "text": "The old guide.",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        }
+      ],
+      "origin": {
+        "path": "Books/Archive/Old Guide.md"
+      }
+    },
+    {
+      "kind": "page",
+      "id": "page-12",
+      "document_id": "doc-10",
+      "parent": {
+        "kind": "page",
+        "page_id": "page-1"
+      },
+      "title": "Fieldwork",
+      "body": [
+        {
+          "content": {
+            "headerCols": 1,
+            "rows": [
+              {
+                "cells": [
+                  {
+                    "content": [
+                      {
+                        "text": "aliases",
+                        "type": "text"
+                      }
+                    ]
+                  },
+                  {
+                    "content": [
+                      {
+                        "text": "Field Notes, Site Work",
+                        "type": "text"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "cells": [
+                  {
+                    "content": [
+                      {
+                        "text": "tags",
+                        "type": "text"
+                      }
+                    ]
+                  },
+                  {
+                    "content": [
+                      {
+                        "text": "#field, #projects/collection",
+                        "type": "text"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "cells": [
+                  {
+                    "content": [
+                      {
+                        "text": "updated",
+                        "type": "text"
+                      }
+                    ]
+                  },
+                  {
+                    "content": [
+                      {
+                        "props": {
+                          "start": "2025-02-01T08:10:00+08:00"
+                        },
+                        "type": "dateMention"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "cells": [
+                  {
+                    "content": [
+                      {
+                        "text": "lead",
+                        "type": "text"
+                      }
+                    ]
+                  },
+                  {
+                    "content": [
+                      {
+                        "props": {
+                          "targetPageId": "page-13"
+                        },
+                        "type": "pageMention"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "cells": [
+                  {
+                    "content": [
+                      {
+                        "text": "follow-up",
+                        "type": "text"
+                      }
+                    ]
+                  },
+                  {
+                    "content": [
+                      {
+                        "props": {
+                          "start": "2025-02-03"
+                        },
+                        "type": "dateMention"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "cells": [
+                  {
+                    "content": [
+                      {
+                        "text": "supplies",
+                        "type": "text"
+                      }
+                    ]
+                  },
+                  {
+                    "content": [
+                      {
+                        "text": "Notebook, Camera",
+                        "type": "text"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "type": "tableContent"
+          },
+          "type": "table"
+        },
+        {
+          "content": [
+            {
+              "text": "Projects, sampling, and local #fieldwork.",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        }
+      ],
+      "origin": {
+        "path": "Fieldwork.md",
+        "updated": "2025-02-01T08:10:00+08:00"
+      }
+    },
+    {
+      "kind": "page",
+      "id": "page-15",
+      "document_id": "doc-11",
+      "parent": {
+        "kind": "page",
+        "page_id": "page-12"
+      },
+      "title": "Surveys",
+      "body": [
+        {
+          "content": [
+            {
+              "text": "Nested folder note with ",
+              "type": "text"
+            },
+            {
+              "props": {
+                "targetPageId": "page-13"
+              },
+              "type": "pageMention"
+            },
+            {
+              "text": ".",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        }
+      ],
+      "origin": {
+        "path": "Fieldwork/Surveys/Surveys.md"
+      }
+    },
+    {
+      "kind": "page",
+      "id": "page-16",
+      "document_id": "doc-12",
+      "parent": {
+        "kind": "page",
+        "page_id": "page-15"
+      },
+      "title": "Transect",
+      "body": [
+        {
+          "content": [
+            {
+              "text": "Nested note with ",
+              "type": "text"
+            },
+            {
+              "props": {
+                "targetPageId": "page-13"
+              },
+              "type": "pageMention"
+            },
+            {
+              "text": " and ",
+              "type": "text"
+            },
+            {
+              "content": [
+                {
+                  "text": "#Local Heading",
+                  "type": "text"
+                }
+              ],
+              "href": "nodex://pages/page-16#block-6",
+              "type": "link"
+            },
+            {
+              "text": ".",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        },
+        {
+          "content": [
+            {
+              "text": "Local Heading",
+              "type": "text"
+            }
+          ],
+          "id": "block-6",
+          "type": "heading"
+        }
+      ],
+      "origin": {
+        "path": "Fieldwork/Surveys/Transect.md"
+      }
+    },
+    {
+      "kind": "canvas",
+      "id": "canvas-1",
+      "parent": {
+        "kind": "page",
+        "page_id": "page-12"
+      },
+      "title": "Network",
+      "elements": [
+        {
+          "angle": 0,
+          "autoResize": false,
+          "backgroundColor": "transparent",
+          "boundElements": null,
+          "containerId": null,
+          "fillStyle": "solid",
+          "fontFamily": 1,
+          "fontSize": 16,
+          "frameId": null,
+          "groupIds": [],
+          "height": 80.0,
+          "id": "title",
+          "isDeleted": false,
+          "lineHeight": 1.25,
+          "link": null,
+          "locked": false,
+          "opacity": 100,
+          "originalText": "Sample network",
+          "roughness": 0,
+          "roundness": null,
+          "seed": 1,
+          "strokeColor": "#1e1e1e",
+          "strokeStyle": "solid",
+          "strokeWidth": 1,
+          "text": "Sample network",
+          "textAlign": "left",
+          "type": "text",
+          "updated": 0,
+          "version": 1,
+          "versionNonce": 1,
+          "verticalAlign": "top",
+          "width": 180.0,
+          "x": 0.0,
+          "y": 0.0
+        },
+        {
+          "angle": 0,
+          "autoResize": false,
+          "backgroundColor": "transparent",
+          "boundElements": null,
+          "containerId": null,
+          "crop": null,
+          "fileId": "map",
+          "fillStyle": "solid",
+          "fontFamily": 1,
+          "fontSize": 16,
+          "frameId": null,
+          "groupIds": [],
+          "height": 80.0,
+          "id": "map",
+          "isDeleted": false,
+          "lineHeight": 1.25,
+          "link": null,
+          "locked": false,
+          "opacity": 100,
+          "originalText": "Attachments/canvas-only.png",
+          "roughness": 0,
+          "roundness": null,
+          "scale": [
+            1,
+            1
+          ],
+          "seed": 1,
+          "status": "saved",
+          "strokeColor": "#1e1e1e",
+          "strokeStyle": "solid",
+          "strokeWidth": 1,
+          "text": "Attachments/canvas-only.png",
+          "textAlign": "left",
+          "type": "image",
+          "updated": 0,
+          "version": 1,
+          "versionNonce": 1,
+          "verticalAlign": "top",
+          "width": 80.0,
+          "x": 260.0,
+          "y": 90.0
+        },
+        {
+          "angle": 0,
+          "autoResize": false,
+          "backgroundColor": "transparent",
+          "boundElements": null,
+          "containerId": null,
+          "fillStyle": "solid",
+          "fontFamily": 1,
+          "fontSize": 16,
+          "frameId": null,
+          "groupIds": [],
+          "height": 80.0,
+          "id": "note",
+          "isDeleted": false,
+          "lineHeight": 1.25,
+          "link": "nodex://pages/page-13#block-5",
+          "locked": false,
+          "opacity": 100,
+          "originalText": "Fieldwork/Site 2.md#^canvas-only",
+          "roughness": 0,
+          "roundness": null,
+          "seed": 1,
+          "strokeColor": "#1e1e1e",
+          "strokeStyle": "solid",
+          "strokeWidth": 1,
+          "text": "Fieldwork/Site 2.md#^canvas-only",
+          "textAlign": "left",
+          "type": "text",
+          "updated": 0,
+          "version": 1,
+          "versionNonce": 1,
+          "verticalAlign": "top",
+          "width": 180.0,
+          "x": 0.0,
+          "y": 200.0
+        },
+        {
+          "angle": 0,
+          "autoResize": false,
+          "backgroundColor": "transparent",
+          "boundElements": null,
+          "containerId": null,
+          "fillStyle": "solid",
+          "fontFamily": 1,
+          "fontSize": 16,
+          "frameId": null,
+          "groupIds": [],
+          "height": 80.0,
+          "id": "handout",
+          "isDeleted": false,
+          "lineHeight": 1.25,
+          "link": null,
+          "locked": false,
+          "opacity": 100,
+          "originalText": "Attachments/canvas-handout.txt",
+          "roughness": 0,
+          "roundness": null,
+          "seed": 1,
+          "strokeColor": "#1e1e1e",
+          "strokeStyle": "solid",
+          "strokeWidth": 1,
+          "text": "Attachments/canvas-handout.txt",
+          "textAlign": "left",
+          "type": "text",
+          "updated": 0,
+          "version": 1,
+          "versionNonce": 1,
+          "verticalAlign": "top",
+          "width": 150.0,
+          "x": 265.0,
+          "y": 215.0
+        },
+        {
+          "angle": 0,
+          "backgroundColor": "transparent",
+          "boundElements": null,
+          "elbowed": false,
+          "endArrowhead": null,
+          "endBinding": null,
+          "fillStyle": "solid",
+          "frameId": null,
+          "groupIds": [],
+          "height": 90.0,
+          "id": "arrow",
+          "isDeleted": false,
+          "link": null,
+          "locked": false,
+          "opacity": 100,
+          "points": [
+            [
+              0,
+              0
+            ],
+            [
+              80.0,
+              90.0
+            ]
+          ],
+          "roughness": 0,
+          "roundness": null,
+          "seed": 1,
+          "startArrowhead": null,
+          "startBinding": null,
+          "strokeColor": "#1e1e1e",
+          "strokeStyle": "solid",
+          "strokeWidth": 1,
+          "type": "arrow",
+          "updated": 0,
+          "version": 1,
+          "versionNonce": 1,
+          "width": 80.0,
+          "x": 180.0,
+          "y": 40.0
+        },
+        {
+          "angle": 0,
+          "autoResize": false,
+          "backgroundColor": "transparent",
+          "boundElements": null,
+          "containerId": null,
+          "fillStyle": "solid",
+          "fontFamily": 1,
+          "fontSize": 16,
+          "frameId": null,
+          "groupIds": [],
+          "height": 24.0,
+          "id": "arrow-label",
+          "isDeleted": false,
+          "lineHeight": 1.25,
+          "link": null,
+          "locked": false,
+          "opacity": 100,
+          "originalText": "Samples",
+          "roughness": 0,
+          "roundness": null,
+          "seed": 1,
+          "strokeColor": "#1e1e1e",
+          "strokeStyle": "solid",
+          "strokeWidth": 1,
+          "text": "Samples",
+          "textAlign": "left",
+          "type": "text",
+          "updated": 0,
+          "version": 1,
+          "versionNonce": 1,
+          "verticalAlign": "top",
+          "width": 160.0,
+          "x": 220.0,
+          "y": 85.0
+        }
+      ],
+      "files": {
+        "map": "file-3"
+      },
+      "origin": {
+        "path": "Fieldwork/Network.canvas"
+      }
+    },
+    {
+      "kind": "canvas",
+      "id": "canvas-2",
+      "parent": {
+        "kind": "page",
+        "page_id": "page-12"
+      },
+      "title": "Portable sketch",
+      "elements": [
+        {
+          "angle": 0,
+          "backgroundColor": "transparent",
+          "boundElements": null,
+          "crop": null,
+          "fileId": "inline-image",
+          "fillStyle": "solid",
+          "frameId": null,
+          "groupIds": [],
+          "height": 20,
+          "id": "diagram-image",
+          "isDeleted": false,
+          "link": null,
+          "locked": false,
+          "opacity": 100,
+          "roughness": 0,
+          "roundness": null,
+          "scale": [
+            1,
+            1
+          ],
+          "seed": 1,
+          "status": "saved",
+          "strokeColor": "#1e1e1e",
+          "strokeStyle": "solid",
+          "strokeWidth": 1,
+          "type": "image",
+          "updated": 0,
+          "version": 1,
+          "versionNonce": 1,
+          "width": 20,
+          "x": 10,
+          "y": 12
+        }
+      ],
+      "files": {
+        "inline-image": "file-10"
+      },
+      "origin": {
+        "path": "Fieldwork/Portable sketch.excalidraw.md"
+      }
+    },
+    {
+      "kind": "canvas",
+      "id": "canvas-3",
+      "parent": {
+        "kind": "page",
+        "page_id": "page-12"
+      },
+      "title": "Sampling plan",
+      "elements": [
+        {
+          "angle": 0,
+          "backgroundColor": "transparent",
+          "boundElements": null,
+          "fillStyle": "solid",
+          "frameId": null,
+          "groupIds": [],
+          "height": 96,
+          "id": "sampling",
+          "isDeleted": false,
+          "link": null,
+          "locked": false,
+          "opacity": 100,
+          "roughness": 0,
+          "roundness": null,
+          "seed": 43,
+          "strokeColor": "#1e1e1e",
+          "strokeStyle": "solid",
+          "strokeWidth": 1,
+          "type": "rectangle",
+          "updated": 0,
+          "version": 1,
+          "versionNonce": 10,
+          "width": 96,
+          "x": 0,
+          "y": 0
+        },
+        {
+          "angle": 0,
+          "autoResize": false,
+          "backgroundColor": "transparent",
+          "boundElements": null,
+          "containerId": null,
+          "fillStyle": "solid",
+          "fontFamily": 1,
+          "fontSize": 16,
+          "frameId": null,
+          "groupIds": [],
+          "height": 96,
+          "id": "caption",
+          "isDeleted": false,
+          "lineHeight": 1.25,
+          "link": null,
+          "locked": false,
+          "opacity": 100,
+          "originalText": "Sampling area — 研究 🗺",
+          "roughness": 0,
+          "roundness": null,
+          "seed": 43,
+          "strokeColor": "#1e1e1e",
+          "strokeStyle": "solid",
+          "strokeWidth": 1,
+          "text": "Sampling area — 研究 🗺",
+          "textAlign": "left",
+          "type": "text",
+          "updated": 0,
+          "version": 1,
+          "versionNonce": 10,
+          "verticalAlign": "top",
+          "width": 96,
+          "x": 10,
+          "y": 120
+        },
+        {
+          "angle": 0,
+          "backgroundColor": "transparent",
+          "boundElements": null,
+          "crop": null,
+          "fileId": "d3d9446802a44259755d38e6d163e820",
+          "fillStyle": "solid",
+          "frameId": null,
+          "groupIds": [],
+          "height": 96,
+          "id": "reference",
+          "isDeleted": false,
+          "link": null,
+          "locked": false,
+          "opacity": 100,
+          "roughness": 0,
+          "roundness": null,
+          "scale": [
+            1,
+            1
+          ],
+          "seed": 43,
+          "status": "saved",
+          "strokeColor": "#1e1e1e",
+          "strokeStyle": "solid",
+          "strokeWidth": 1,
+          "type": "image",
+          "updated": 0,
+          "version": 1,
+          "versionNonce": 10,
+          "width": 96,
+          "x": 130,
+          "y": 0
+        }
+      ],
+      "files": {
+        "d3d9446802a44259755d38e6d163e820": "file-5"
+      },
+      "origin": {
+        "path": "Fieldwork/Sampling plan.excalidraw.md"
+      }
+    },
+    {
+      "kind": "page",
+      "id": "page-13",
+      "document_id": "doc-13",
+      "parent": {
+        "kind": "page",
+        "page_id": "page-12"
+      },
+      "title": "Site 2",
+      "body": [
+        {
+          "content": {
+            "headerCols": 1,
+            "rows": [
+              {
+                "cells": [
+                  {
+                    "content": [
+                      {
+                        "text": "aliases",
+                        "type": "text"
+                      }
+                    ]
+                  },
+                  {
+                    "content": [
+                      {
+                        "text": "Survey Site",
+                        "type": "text"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "type": "tableContent"
+          },
+          "type": "table"
+        },
+        {
+          "content": [
+            {
+              "text": "First Visit!",
+              "type": "text"
+            }
+          ],
+          "id": "block-2",
+          "type": "heading"
+        },
+        {
+          "content": [
+            {
+              "text": "Rain and samples.",
+              "type": "text"
+            }
+          ],
+          "id": "block-3",
+          "type": "paragraph"
+        },
+        {
+          "content": [
+            {
+              "text": "Observations",
+              "type": "text"
+            }
+          ],
+          "id": "block-4",
+          "props": {
+            "level": 2
+          },
+          "type": "heading"
+        },
+        {
+          "content": [
+            {
+              "text": "Abundant lichen.",
+              "type": "text"
+            }
+          ],
+          "type": "bulletListItem"
+        },
+        {
+          "content": [
+            {
+              "text": "A marker beside the river.",
+              "type": "text"
+            }
+          ],
+          "type": "bulletListItem"
+        },
+        {
+          "content": [
+            {
+              "text": "An anchor only the Canvas uses.",
+              "type": "text"
+            }
+          ],
+          "id": "block-5",
+          "type": "paragraph"
+        },
+        {
+          "content": [
+            {
+              "text": "A wrapped paragraph before the image.",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        },
+        {
+          "props": {
+            "previewWidth": 300,
+            "url": "nodex://files/file-5"
+          },
+          "type": "image"
+        },
+        {
+          "content": [
+            {
+              "text": "And more prose after the image.",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        }
+      ],
+      "origin": {
+        "path": "Fieldwork/Site 2.md"
+      }
+    },
+    {
+      "kind": "page",
+      "id": "page-14",
+      "document_id": "doc-14",
+      "parent": {
+        "kind": "page",
+        "page_id": "page-12"
+      },
+      "title": "Site 10",
+      "body": [
+        {
+          "content": [
+            {
+              "text": "Second Visit",
+              "type": "text"
+            }
+          ],
+          "type": "heading"
+        },
+        {
+          "content": [
+            {
+              "text": "Back at ",
+              "type": "text"
+            },
+            {
+              "content": [
+                {
+                  "text": "the first visit",
+                  "type": "text"
+                }
+              ],
+              "href": "nodex://pages/page-13#block-2",
+              "type": "link"
+            },
+            {
+              "text": ".",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        }
+      ],
+      "origin": {
+        "path": "Fieldwork/Site 10.md"
+      }
+    },
+    {
+      "kind": "page",
+      "id": "page-17",
+      "document_id": "doc-15",
+      "parent": {
+        "kind": "page",
+        "page_id": "page-1"
+      },
+      "title": "Templates",
+      "body": [
+        {
+          "type": "paragraph"
+        }
+      ],
+      "origin": {
+        "path": "Templates"
+      }
+    },
+    {
+      "kind": "page",
+      "id": "page-18",
+      "document_id": "doc-16",
+      "parent": {
+        "kind": "page",
+        "page_id": "page-17"
+      },
+      "title": "Experiment template",
+      "body": [
+        {
+          "content": [
+            {
+              "text": "Experiment",
+              "type": "text"
+            }
+          ],
+          "type": "heading"
+        },
+        {
+          "content": [
+            {
+              "text": "Describe the hypothesis.",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        }
+      ],
+      "origin": {
+        "path": "Templates/Experiment template.md"
+      }
+    },
+    {
+      "kind": "page",
+      "id": "page-2",
+      "document_id": "doc-17",
+      "parent": {
+        "kind": "page",
+        "page_id": "page-1"
+      },
+      "title": "Café",
+      "body": [
+        {
+          "content": [
+            {
+              "text": "A decomposed source filename.",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        }
+      ],
+      "origin": {
+        "path": "Café.md"
+      }
+    },
+    {
+      "kind": "page",
+      "id": "page-3",
+      "document_id": "doc-18",
+      "parent": {
+        "kind": "page",
+        "page_id": "page-1"
+      },
+      "title": "Index",
+      "body": [
+        {
+          "content": {
+            "headerCols": 1,
+            "rows": [
+              {
+                "cells": [
+                  {
+                    "content": [
+                      {
+                        "text": "date created",
+                        "type": "text"
+                      }
+                    ]
+                  },
+                  {
+                    "content": [
+                      {
+                        "props": {
+                          "start": "2025-01-12T15:30:00Z"
+                        },
+                        "type": "dateMention"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "cells": [
+                  {
+                    "content": [
+                      {
+                        "text": "date modified",
+                        "type": "text"
+                      }
+                    ]
+                  },
+                  {
+                    "content": [
+                      {
+                        "props": {
+                          "start": "2025-02-02"
+                        },
+                        "type": "dateMention"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "cells": [
+                  {
+                    "content": [
+                      {
+                        "text": "references",
+                        "type": "text"
+                      }
+                    ]
+                  },
+                  {
+                    "content": [
+                      {
+                        "props": {
+                          "targetPageId": "page-13"
+                        },
+                        "type": "pageMention"
+                      },
+                      {
+                        "text": ", ",
+                        "type": "text"
+                      },
+                      {
+                        "props": {
+                          "targetPageId": "page-13"
+                        },
+                        "type": "pageMention"
+                      },
+                      {
+                        "text": ", ",
+                        "type": "text"
+                      },
+                      {
+                        "props": {
+                          "start": "2025-02-04"
+                        },
+                        "type": "dateMention"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "type": "tableContent"
+          },
+          "type": "table"
+        },
+        {
+          "content": [
+            {
+              "text": "Reading List",
+              "type": "text"
+            }
+          ],
+          "id": "block-7",
+          "type": "heading"
+        },
+        {
+          "content": [
+            {
+              "props": {
+                "targetPageId": "page-12"
+              },
+              "type": "pageMention"
+            },
+            {
+              "text": ", ",
+              "type": "text"
+            },
+            {
+              "props": {
+                "targetPageId": "page-13"
+              },
+              "type": "pageMention"
+            },
+            {
+              "text": ", ",
+              "type": "text"
+            },
+            {
+              "props": {
+                "targetPageId": "page-13"
+              },
+              "type": "pageMention"
+            },
+            {
+              "text": ", ",
+              "type": "text"
+            },
+            {
+              "props": {
+                "targetPageId": "page-2"
+              },
+              "type": "pageMention"
+            },
+            {
+              "text": ", ",
+              "type": "text"
+            },
+            {
+              "props": {
+                "targetPageId": "page-2"
+              },
+              "type": "pageMention"
+            },
+            {
+              "text": ", ",
+              "type": "text"
+            },
+            {
+              "content": [
+                {
+                  "text": "survey",
+                  "type": "text"
+                }
+              ],
+              "href": "nodex://pages/page-13",
+              "type": "link"
+            },
+            {
+              "text": ", ",
+              "type": "text"
+            },
+            {
+              "content": [
+                {
+                  "text": "#Reading List",
+                  "type": "text"
+                }
+              ],
+              "href": "nodex://pages/page-3#block-7",
+              "type": "link"
+            },
+            {
+              "text": ".\n",
+              "type": "text"
+            },
+            {
+              "content": [
+                {
+                  "text": "Site 2#First Visit!",
+                  "type": "text"
+                }
+              ],
+              "href": "nodex://pages/page-13#block-2",
+              "type": "link"
+            },
+            {
+              "text": ", ",
+              "type": "text"
+            },
+            {
+              "content": [
+                {
+                  "text": "Site 2#^sample-one",
+                  "type": "text"
+                }
+              ],
+              "href": "nodex://pages/page-13#block-3",
+              "type": "link"
+            },
+            {
+              "text": ", [[Site 2#Missing heading]], [[Lost note]].\n",
+              "type": "text"
+            },
+            {
+              "content": [
+                {
+                  "text": "Relative note",
+                  "type": "text"
+                }
+              ],
+              "href": "nodex://pages/page-13#block-2",
+              "type": "link"
+            },
+            {
+              "text": " and ",
+              "type": "text"
+            },
+            {
+              "content": [
+                {
+                  "text": "public notes",
+                  "type": "text"
+                }
+              ],
+              "href": "https://example.org/notes",
+              "type": "link"
+            },
+            {
+              "text": ".",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        },
+        {
+          "props": {
+            "targetBlockId": "page-13"
+          },
+          "type": "pageRef"
+        },
+        {
+          "content": [
+            {
+              "text": "An inline embed ",
+              "type": "text"
+            },
+            {
+              "props": {
+                "targetPageId": "page-13"
+              },
+              "type": "pageMention"
+            },
+            {
+              "text": " and ",
+              "type": "text"
+            },
+            {
+              "content": [
+                {
+                  "text": "Site 2#Observations",
+                  "type": "text"
+                }
+              ],
+              "href": "nodex://pages/page-13#block-4",
+              "type": "link"
+            },
+            {
+              "text": ".\nMaps ",
+              "type": "text"
+            },
+            {
+              "props": {
+                "url": "nodex://files/file-5",
+                "width": 20
+              },
+              "type": "inlineImage"
+            },
+            {
+              "text": " and ",
+              "type": "text"
+            },
+            {
+              "props": {
+                "bytes": 479,
+                "kind": "file",
+                "mimeType": "application/pdf",
+                "name": "brief.pdf",
+                "source": "nodex://files/file-1"
+              },
+              "type": "attachment"
+            },
+            {
+              "text": ", ",
+              "type": "text"
+            },
+            {
+              "props": {
+                "bytes": 479,
+                "kind": "file",
+                "mimeType": "application/pdf",
+                "mode": "link",
+                "name": "linked PDF",
+                "source": "nodex://files/file-1"
+              },
+              "type": "attachment"
+            },
+            {
+              "text": ", ",
+              "type": "text"
+            },
+            {
+              "props": {
+                "bytes": 70,
+                "kind": "file",
+                "mimeType": "image/png",
+                "mode": "link",
+                "name": "a sample",
+                "source": "nodex://files/file-4"
+              },
+              "type": "attachment"
+            },
+            {
+              "text": ".",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        },
+        {
+          "children": [
+            {
+              "content": [
+                {
+                  "text": "Bring ",
+                  "type": "text"
+                },
+                {
+                  "styles": {
+                    "backgroundColor": "yellow"
+                  },
+                  "text": "gloves",
+                  "type": "text"
+                },
+                {
+                  "text": " and ",
+                  "type": "text"
+                },
+                {
+                  "styles": {
+                    "bold": true
+                  },
+                  "text": "two",
+                  "type": "text"
+                },
+                {
+                  "text": " jars.",
+                  "type": "text"
+                }
+              ],
+              "type": "paragraph"
+            },
+            {
+              "content": [
+                {
+                  "text": "Keep the labels dry.",
+                  "type": "text"
+                }
+              ],
+              "type": "bulletListItem"
+            }
+          ],
+          "content": [
+            {
+              "text": "Remember sampling",
+              "type": "text"
+            }
+          ],
+          "type": "callout"
+        },
+        {
+          "children": [
+            {
+              "content": [
+                {
+                  "text": "Default title from a custom callout.",
+                  "type": "text"
+                }
+              ],
+              "type": "paragraph"
+            }
+          ],
+          "content": [
+            {
+              "text": "Lab-note",
+              "type": "text"
+            }
+          ],
+          "props": {
+            "icon": "📌"
+          },
+          "type": "callout"
+        },
+        {
+          "content": [
+            {
+              "text": "A ",
+              "type": "text"
+            },
+            {
+              "styles": {
+                "backgroundColor": "yellow",
+                "bold": true
+              },
+              "text": "highlight",
+              "type": "text"
+            },
+            {
+              "text": ", inline  comment and an inline code span ",
+              "type": "text"
+            },
+            {
+              "styles": {
+                "code": true
+              },
+              "text": "[[not a link]] ==not highlight== %%keep%%",
+              "type": "text"
+            },
+            {
+              "text": ".",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        },
+        {
+          "content": [
+            {
+              "text": "==",
+              "type": "text"
+            },
+            {
+              "content": [
+                {
+                  "text": "==",
+                  "type": "text"
+                }
+              ],
+              "href": "nodex://pages/page-13",
+              "type": "link"
+            },
+            {
+              "text": " stays plain.",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        },
+        {
+          "content": [
+            {
+              "styles": {
+                "backgroundColor": "yellow"
+              },
+              "text": "Highlighted around ",
+              "type": "text"
+            },
+            {
+              "styles": {
+                "code": true
+              },
+              "text": "[[code link]] ==code marker==",
+              "type": "text"
+            },
+            {
+              "styles": {
+                "backgroundColor": "yellow"
+              },
+              "text": " inside the highlight",
+              "type": "text"
+            },
+            {
+              "text": ", then plain.",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        },
+        {
+          "content": [
+            {
+              "text": "A result[1] and another[2].",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        },
+        {
+          "content": [
+            {
+              "text": "TABLE rating FROM \"Books\"",
+              "type": "text"
+            }
+          ],
+          "type": "codeBlock"
+        },
+        {
+          "content": [
+            {
+              "text": "[[not a link]]\n==not highlight==\n%%keep code%%\n^code-id\n[^study]: literal code",
+              "type": "text"
+            }
+          ],
+          "props": {
+            "language": "markdown"
+          },
+          "type": "codeBlock"
+        },
+        {
+          "content": [
+            {
+              "text": "[[also code]] ==also code==",
+              "type": "text"
+            }
+          ],
+          "type": "codeBlock"
+        },
+        {
+          "children": [
+            {
+              "content": [
+                {
+                  "text": "![[not a page reference]]\n==not styled== %%keep nested code%%",
+                  "type": "text"
+                }
+              ],
+              "props": {
+                "language": "markdown"
+              },
+              "type": "codeBlock"
+            }
+          ],
+          "content": [
+            {
+              "text": "A quoted code sample",
+              "type": "text"
+            }
+          ],
+          "type": "quote"
+        },
+        {
+          "content": [
+            {
+              "text": "Footnotes",
+              "type": "text"
+            }
+          ],
+          "props": {
+            "level": 2
+          },
+          "type": "heading"
+        },
+        {
+          "children": [
+            {
+              "content": [
+                {
+                  "text": "With a continuation and ",
+                  "type": "text"
+                },
+                {
+                  "styles": {
+                    "code": true
+                  },
+                  "text": "[[literal]]",
+                  "type": "text"
+                },
+                {
+                  "text": ".",
+                  "type": "text"
+                }
+              ],
+              "type": "paragraph"
+            }
+          ],
+          "content": [
+            {
+              "text": "Collected at ",
+              "type": "text"
+            },
+            {
+              "props": {
+                "targetPageId": "page-13"
+              },
+              "type": "pageMention"
+            },
+            {
+              "text": ".",
+              "type": "text"
+            }
+          ],
+          "type": "numberedListItem"
+        },
+        {
+          "content": [
+            {
+              "text": "The second footnote.",
+              "type": "text"
+            }
+          ],
+          "type": "numberedListItem"
+        }
+      ],
+      "origin": {
+        "path": "Index.md",
+        "created": "2025-01-12T15:30:00Z",
+        "updated": "2025-02-02T00:00:00Z"
+      }
+    },
+    {
+      "kind": "file_entry",
+      "page_id": "page-1",
+      "file_id": "file-2",
+      "path": "Attachments/canvas-handout.txt"
+    },
+    {
+      "kind": "file_entry",
+      "page_id": "page-1",
+      "file_id": "file-6",
+      "path": "Attachments/reference.txt"
+    },
+    {
+      "kind": "file_entry",
+      "page_id": "page-12",
+      "file_id": "file-7",
+      "path": "Attachments/canvas-only.png"
+    },
+    {
+      "kind": "file_entry",
+      "page_id": "page-12",
+      "file_id": "file-8",
+      "path": "Exports/measurements.csv"
+    },
+    {
+      "kind": "file_entry",
+      "page_id": "page-1",
+      "file_id": "file-9",
+      "path": "Misc/pixel.png"
+    },
+    {
+      "kind": "relations",
+      "page_id": "page-5",
+      "property_id": "p-5",
+      "target_page_ids": [
+        "page-7"
+      ]
+    },
+    {
+      "kind": "relations",
+      "page_id": "page-6",
+      "property_id": "p-5",
+      "target_page_ids": [
+        "page-7"
+      ]
+    },
+    {
+      "kind": "relations",
+      "page_id": "page-7",
+      "property_id": "p-5",
+      "target_page_ids": [
+        "page-5"
+      ]
+    },
+    {
+      "kind": "relations",
+      "page_id": "page-8",
+      "property_id": "p-5",
+      "target_page_ids": [
+        "page-7"
+      ]
+    },
+    {
+      "kind": "relations",
+      "page_id": "page-9",
+      "property_id": "p-5",
+      "target_page_ids": [
+        "page-7"
+      ]
+    }
+  ],
+  "totals": {
+    "pages": 18,
+    "databases": 1,
+    "files": 10,
+    "file_bytes": 997,
+    "canvases": 3,
+    "links": 35,
+    "unresolved_links": 2
+  },
+  "notices": [
+    {
+      "code": "unresolved_link",
+      "count": 2,
+      "samples": [
+        {
+          "path": "Index.md",
+          "page_id": "page-3",
+          "detail": "Site 2#Missing heading"
+        },
+        {
+          "path": "Index.md",
+          "page_id": "page-3",
+          "detail": "Lost note"
+        }
+      ]
+    },
+    {
+      "code": "unsupported_embed",
+      "count": 3,
+      "samples": [
+        {
+          "path": "Fieldwork/Network.canvas",
+          "page_id": "page-12",
+          "detail": "Fieldwork/Site 2.md"
+        },
+        {
+          "path": "Fieldwork/Network.canvas",
+          "page_id": "page-12",
+          "detail": "Attachments/canvas-handout.txt"
+        },
+        {
+          "path": "Index.md",
+          "page_id": "page-3",
+          "detail": "Site 2#Observations"
+        }
+      ]
+    },
+    {
+      "code": "live_query",
+      "count": 1,
+      "samples": [
+        {
+          "path": "Index.md",
+          "page_id": "page-3",
+          "detail": "dataview"
+        }
+      ]
+    },
+    {
+      "code": "footnotes",
+      "count": 1,
+      "samples": [
+        {
+          "path": "Index.md",
+          "page_id": "page-3"
+        }
+      ]
+    },
+    {
+      "code": "property_became_text",
+      "count": 2,
+      "samples": [
+        {
+          "path": "Books/Atlas 2.md",
+          "page_id": "page-5",
+          "detail": "local check-in"
+        },
+        {
+          "path": "Books/Field Guide.md",
+          "page_id": "page-7",
+          "detail": "local check-in"
+        }
+      ]
+    },
+    {
+      "code": "unreadable_drawing",
+      "count": 1,
+      "samples": [
+        {
+          "path": "Broken.excalidraw.md",
+          "page_id": "page-1",
+          "detail": "Compressed drawing is invalid or exceeds the note size limit"
+        }
+      ]
+    }
+  ]
+}

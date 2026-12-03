@@ -278,6 +278,7 @@ fn semantic_view_defaults_resolve_current_canonical_identity_with_independent_ac
     fixture.apply(
         "foreign-database",
         LibraryIntent::CreateDatabase {
+            include_status: None,
             database_id: "01980000-0000-7000-8000-000000000005".into(),
             data_source_id: "01980000-0000-7000-8000-000000000006".into(),
             view_id: "01980000-0000-7000-8000-000000000007".into(),

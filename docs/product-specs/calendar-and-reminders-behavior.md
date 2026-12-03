@@ -9,6 +9,10 @@ its interaction design is being rebuilt. When disabled, existing Calendar Views
 retain their identity and query but present through List; the gate never rewrites
 their durable kind or configuration.
 
+Collection Pages support schedules, recurrence, and reminders. Their occurrences
+have no workflow Status. Mark done is available for Pages in Data Sources that
+track work.
+
 ## Calendar presentation
 
 When enabled, Calendar presents scheduled authorized Pages through occurrence

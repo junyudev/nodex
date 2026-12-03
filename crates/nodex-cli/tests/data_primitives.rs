@@ -1286,6 +1286,7 @@ fn verify_database_override(client: &CoreClient, home: &Path) {
                 operation_id: "cli-data:alternate-database".to_owned(),
                 store_epoch: StoreEpoch(client.handshake.store_epoch.clone()),
                 intent: LibraryIntent::CreateDatabase {
+                    include_status: None,
                     database_id: database_id.to_owned(),
                     data_source_id: source_id.to_owned(),
                     view_id: view_id.to_owned(),
@@ -2443,6 +2444,7 @@ fn profile_sql_and_schema_work_without_project_routing_from_an_unrelated_directo
                 operation_id: "profile-sql:create-database".into(),
                 store_epoch: StoreEpoch(client.handshake.store_epoch.clone()),
                 intent: LibraryIntent::CreateDatabase {
+                    include_status: None,
                     database_id: database_id.into(),
                     data_source_id: source_id.into(),
                     view_id: "019b1000-1000-7000-8000-000000000082".into(),

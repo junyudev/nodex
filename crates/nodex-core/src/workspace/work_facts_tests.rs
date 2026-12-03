@@ -1204,3 +1204,75 @@ fn progress_keeps_the_durable_observation_without_waking_catalogs() {
     );
     assert_eq!(finished.session_detail_ids, ["working-catalog"]);
 }
+
+#[test]
+fn work_reports_and_acceptance_record_facts_without_moving_collection_status() {
+    use nodex_core_contracts::{
+        DATABASE_CONTRACT_VERSION, ModuleApplyRequest, StoreEpoch, database::DatabaseIntent,
+    };
+
+    let w = stage_fixture();
+    apply(
+        &w.module,
+        "ready-before-delete",
+        outcome_report(WorkReportOutcome::Ready),
+    );
+    assert!(report_moved(&w));
+    let (data_source_id, source_revision, status_revision) = w
+        .kernel
+        .readers()
+        .read_default(|connection| {
+            Ok(connection.query_row(
+                "SELECT source.id, source.schema_revision, property.schema_revision
+                 FROM pages page JOIN data_sources source ON source.id = page.parent_id
+                 JOIN data_source_properties property ON property.data_source_id = source.id
+                   AND property.id = 'status' WHERE page.block_id = ?1",
+                [STAGE_PAGE],
+                |row| Ok((row.get::<_, String>(0)?, row.get(1)?, row.get(2)?)),
+            )?)
+        })
+        .unwrap();
+    crate::database::DatabaseModule::new("profile-1", "library-1", &w.kernel)
+        .apply(
+            &context(),
+            ModuleApplyRequest {
+                contract_version: DATABASE_CONTRACT_VERSION,
+                operation_id: "remove-workflow".into(),
+                store_epoch: StoreEpoch("epoch-1".into()),
+                intent: vec![DatabaseIntent::DeleteProperty {
+                    data_source_id,
+                    property_id: "status".into(),
+                    expected_data_source_revision: source_revision,
+                    expected_property_revision: status_revision,
+                }],
+            },
+        )
+        .unwrap();
+    for (id, outcome) in [
+        ("ready", WorkReportOutcome::Ready),
+        ("dropped", WorkReportOutcome::Dropped),
+    ] {
+        apply(&w.module, id, outcome_report(outcome));
+        assert!(!report_moved(&w));
+        let ProjectWorkspaceReadValue::PageChatActivitySummaries { summaries, .. } = read(
+            &w.module,
+            ProjectWorkspaceRead::PageChatActivitySummaries {
+                page_ids: vec![STAGE_PAGE.into()],
+            },
+        ) else {
+            panic!("Page activity summary")
+        };
+        let report = summaries[0].work.latest_report.as_ref().unwrap();
+        assert_eq!(report.outcome, outcome);
+        assert_eq!(report.status_moved, Some(false));
+    }
+    apply(
+        &w.module,
+        "accept-collection-work",
+        ProjectWorkspaceIntent::AcceptPageWork {
+            page_id: STAGE_PAGE.into(),
+            expected_turn_episode: None,
+        },
+    );
+    assert_eq!(stage(&w), "review", "retained stage stays untouched");
+}

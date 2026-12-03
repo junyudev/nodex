@@ -17,6 +17,7 @@ import {
   createCustomPropertyId,
   parseDatabaseViewId,
   parseDataSourceOptionId,
+  parseDataSourcePropertyId,
   type DatabaseViewId,
   type DataSourceId,
 } from "../../shared/database-identities";
@@ -211,6 +212,19 @@ export const createDataSourcePropertyOperation = (input: {
   schema: input.schema,
 });
 
+export const addStatusPropertyOperation = (
+  source: DataSourceDescriptorV2,
+  name: string,
+): DatabaseApplyOperationV2 => ({
+  kind: "put_property",
+  dataSourceId: source.dataSource.dataSourceId,
+  propertyId: parseDataSourcePropertyId("status"),
+  expectedDataSourceRevision: source.dataSource.schemaRevision,
+  expectedPropertyRevision: 0,
+  name,
+  schema: { kind: "select" },
+});
+
 export const putDataSourcePropertyOperation = (
   source: DataSourceDescriptorV2,
   property: DataSourcePropertyRecordV2,
@@ -321,14 +335,23 @@ export const deleteDataSourcePropertyOperations = (input: {
   readonly views: readonly DatabaseViewRecordV2[];
   readonly property: DataSourcePropertyRecordV2;
 }): readonly DatabaseApplyOperationV2[] => {
-  const viewRepairs = input.views.flatMap((view) => {
-    if (view.lifecycle !== "active" || view.dataSourceId !== input.source.dataSource.dataSourceId) {
-      return [];
-    }
-    const nextConfig = databaseViewConfigWithoutProperty(view.config, input.property.propertyId);
-    if (JSON.stringify(nextConfig) === JSON.stringify(view.config)) return [];
-    return [putDatabaseViewOperation(view, { config: nextConfig })];
-  });
+  const viewRepairs =
+    input.property.systemRole === "status"
+      ? []
+      : input.views.flatMap((view) => {
+          if (
+            view.lifecycle !== "active" ||
+            view.dataSourceId !== input.source.dataSource.dataSourceId
+          ) {
+            return [];
+          }
+          const nextConfig = databaseViewConfigWithoutProperty(
+            view.config,
+            input.property.propertyId,
+          );
+          if (JSON.stringify(nextConfig) === JSON.stringify(view.config)) return [];
+          return [putDatabaseViewOperation(view, { config: nextConfig })];
+        });
   return [
     ...viewRepairs,
     {

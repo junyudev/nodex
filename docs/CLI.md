@@ -359,13 +359,15 @@ A single move accepts an optional `--if-match MOVE_ETAG` from
 preparation and the move. Verify
 the resulting membership and Properties in the destination Source after moving.
 
-For a Data Source destination, `page create`, `page create-batch`,
-`page move`, and `page duplicate` return a compact `status` object with
-`option_id` and the destination's current `label`. A batch move reports it on
-each row in `pages`. Omit the group to keep a
-valid carried value or use the destination default. `--unassigned` explicitly
-selects the empty group. Clearing Status that way or with an explicit null
-value returns `INVALID_INPUT` with the valid IDs and current names.
+When the destination Data Source tracks work, `page create`, `page create-batch`,
+`page move`, and `page duplicate` return a `status` object with `option_id` and the
+destination's current `label`. A batch move reports it on each row in `pages`.
+Collection rows omit `status`. Setting Status on a collection returns
+`INVALID_INPUT` explaining that the Data Source does not track work.
+
+Omit the group to keep a valid carried value or use the destination default.
+`--unassigned` explicitly selects the empty group. Clearing Status that way or
+with an explicit null returns `INVALID_INPUT` with the valid IDs and current names.
 
 Drafts manage their own retries. ETags guard the observed resource state. Core
 resolves an exact retry before checking the current state, so a patch can replay
@@ -409,6 +411,31 @@ durable hold owned by the person, or by the Member an Agent acts for. `nodex wor
 with the same scope clears only that hold; parent holds continue to apply. `nodex work holds`
 lists scope, person, revision and pause time. Use `--idempotency-key <key>` to retry the
 same pause or resume. Agents resume work the person paused only when asked.
+
+## Import notes
+
+Inspect an Obsidian vault, Markdown folder, Notion export, or Evernote notebook before importing it.
+The preview shows the available container keys, default choices, counts, and notices.
+If the source cannot be read or imported, the command explains why before starting a job.
+
+```sh
+nodex import preview "./Research Vault"
+nodex import start "./Research Vault" --database Books --include Templates --wait
+nodex import list
+nodex import show IMPORT_ID
+nodex import cancel IMPORT_ID
+nodex import retry IMPORT_ID
+```
+
+The result is a new root Page in the Library. Use `--to PAGE_SELECTOR` to append it under an existing
+Page. Repeat `--database KEY`, `--pages KEY`, `--skip KEY`, or `--include KEY` to change choices
+from the preview. The source stays in place. Core continues a started job in the background and
+resumes it after a restart. Use `--wait` to return its terminal summary. Cancellation keeps the
+content already created. Retry resumes a canceled import and tries failed items again. Keep the
+source available while an import is running or still needs a retry.
+
+Use `--json` for structured results and `--idempotency-key KEY` to repeat an uncertain start,
+cancel, or retry. Imports are available from an authenticated local Profile.
 
 ## Library Files and Page relations
 

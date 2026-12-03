@@ -1,3 +1,4 @@
+import { useLibraryImportLauncher } from "@/features/library-import/library-import-launcher";
 import { getIntl, useIntl } from "@/lib/i18n";
 import { displaySkillDirectory, inventorySkills } from "@/features/skills/skill-presentation";
 import { useAgentInstructions } from "@/features/instructions/use-agent-instructions";
@@ -224,6 +225,7 @@ export function WorkbenchCommandPaletteHost({
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
   }, []);
+  const libraryImport = useLibraryImportLauncher();
   const panelCapabilities = panelCommands.resolveActivePanelCapabilities("right");
   const activeLineBlame = useWorkspaceFileActiveLineBlame();
   const commandContext: Omit<CommandPaletteShellCommandContext, "isMac"> = {
@@ -235,6 +237,7 @@ export function WorkbenchCommandPaletteHost({
     canStartNewChat: true,
     canStartNewChatInProject: Boolean(activeProjectId),
     canCreatePage: newPage !== null,
+    canImportNotes: libraryImport !== null,
     hasActiveSession: Boolean(activeSession),
     activeSessionPinned: activeSession?.pinned ?? false,
     activeSessionCanManage: activeSession?.canManage ?? true,
@@ -386,6 +389,7 @@ export function WorkbenchCommandPaletteHost({
     manageTasks: openAutomations,
     openInbox,
     openLibraryFiles,
+    importNotes: () => libraryImport?.open({ kind: "choose" }),
     openProcessManager,
     settings: openSettings,
     showKeyboardShortcuts: openKeyboardShortcuts,

@@ -206,6 +206,7 @@ fn create_database(kernel: &SqliteStoreKernel) {
                 operation_id: "operation:read-budget-create-database".to_owned(),
                 store_epoch: StoreEpoch("epoch:read-budget-gate".to_owned()),
                 intent: LibraryIntent::CreateDatabase {
+                    include_status: None,
                     database_id: DATABASE_ID.to_owned(),
                     data_source_id: DATA_SOURCE_ID.to_owned(),
                     view_id: VIEW_ID.to_owned(),

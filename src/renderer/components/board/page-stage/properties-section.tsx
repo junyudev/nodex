@@ -521,6 +521,7 @@ function PropertyListRow({
       <SchedulePopover
         schedule={controller.schedule}
         page={controller.schedulePage}
+        canCompleteOccurrence={controller.canCompleteOccurrence}
         openOnMount={openOnMount}
       />
     </PageStagePropertyRow>

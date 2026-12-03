@@ -1,0 +1,103 @@
+{
+  "kind": "evernote",
+  "name": "evernote",
+  "root": {
+    "key": "",
+    "title": "evernote",
+    "kind": "root",
+    "pages": 0,
+    "files": 0,
+    "mode": "pages",
+    "skipped_by_default": false,
+    "children": [
+      {
+        "key": "Personal.enex",
+        "title": "Personal",
+        "kind": "notebook",
+        "pages": 1,
+        "files": 0,
+        "mode": "pages",
+        "database": {
+          "keeps_folder_page": false,
+          "tracks_work": false,
+          "properties": [
+            {
+              "name": "Tags",
+              "kind": "tags"
+            },
+            {
+              "name": "Source URL",
+              "kind": "text"
+            },
+            {
+              "name": "Created",
+              "kind": "datetime"
+            },
+            {
+              "name": "Updated",
+              "kind": "datetime"
+            }
+          ]
+        },
+        "skipped_by_default": false,
+        "children": []
+      },
+      {
+        "key": "Research.enex",
+        "title": "Research",
+        "kind": "notebook",
+        "pages": 2,
+        "files": 3,
+        "mode": "pages",
+        "database": {
+          "keeps_folder_page": false,
+          "tracks_work": false,
+          "properties": [
+            {
+              "name": "Tags",
+              "kind": "tags"
+            },
+            {
+              "name": "Source URL",
+              "kind": "text"
+            },
+            {
+              "name": "Created",
+              "kind": "datetime"
+            },
+            {
+              "name": "Updated",
+              "kind": "datetime"
+            },
+            {
+              "name": "Author",
+              "kind": "text"
+            }
+          ]
+        },
+        "skipped_by_default": false,
+        "children": []
+      }
+    ]
+  },
+  "totals": {
+    "pages": 6,
+    "databases": 0,
+    "files": 3,
+    "file_bytes": 96,
+    "canvases": 0,
+    "links": 0,
+    "unresolved_links": 0
+  },
+  "notices": [
+    {
+      "code": "encrypted_content",
+      "count": 1,
+      "samples": [
+        {
+          "path": "Research.enex"
+        }
+      ]
+    }
+  ]
+}

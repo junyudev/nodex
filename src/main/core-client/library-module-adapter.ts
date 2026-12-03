@@ -1,5 +1,6 @@
 import { rethrowCoreTransportFailure } from "./local-http";
 import { parsePageAssignee } from "../../shared/work-graph";
+import type { LibraryImportSummary } from "../../shared/library-import";
 import { toCoreLibraryFileRead } from "../../shared/library-files-transport";
 import type { components } from "@nodex/core-protocol";
 import {
@@ -86,9 +87,16 @@ import { isPriority } from "../../shared/priority";
 import { CoreModuleResponseError } from "./core-client";
 import { applyResultCursor, applyResultStoreEpoch, rendererLocalCommitApply } from "./types";
 import { mapCorePropertyDescriptor, toCoreDatabaseIntent } from "./database-module-adapter";
+import {
+  mapImportSummary,
+  mapLibraryImportRead,
+  type LibraryImportReadResult,
+} from "./library-import-mapping";
 import type {
   CoreClientPort,
   CoreModuleError,
+  LibraryImportIntent,
+  LibraryImportRead,
   LibraryIntent,
   LibraryRead,
   LibraryReadSnapshot,
@@ -105,6 +113,12 @@ export interface CoreLibraryModuleAdapterInput {
 }
 
 export interface CoreLibraryModuleAdapter {
+  readImport(read: LibraryImportRead, signal?: AbortSignal): Promise<LibraryImportReadResult>;
+  applyImport(
+    operationId: string,
+    intent: LibraryImportIntent,
+    signal?: AbortSignal,
+  ): Promise<LibraryImportSummary>;
   read(request: LibraryModuleReadRequest): Promise<LibraryModuleReadResult>;
   apply(request: LibraryModuleApplyRequest): Promise<LibraryModuleApplyResult>;
   readProjectPageDetail(projectId: string, pageId: string): Promise<PageDetailResult>;
@@ -588,6 +602,9 @@ const toCoreIntent = (operation: LibraryApplyOperation): LibraryIntent => {
     case "create_database":
       return {
         kind: operation.kind,
+        ...(operation.includeStatus === undefined
+          ? {}
+          : { include_status: operation.includeStatus }),
         database_id: operation.databaseId,
         data_source_id: operation.dataSourceId,
         view_id: operation.viewId,
@@ -914,6 +931,10 @@ const fromCoreNode = (node: CoreNavigationNode): LibraryNavigationNode => {
 const mapReadValue = (snapshot: LibraryReadSnapshot): LibraryReadValue => {
   const value = snapshot.value;
   switch (value.kind) {
+    case "import_preview":
+    case "imports":
+    case "import":
+      throw new Error("Core returned import data for a Library navigation read");
     case "files":
     case "file":
     case "file_presentation":
@@ -1555,7 +1576,7 @@ const mapLifecyclePage = (page: NonNullable<CorePageLifecyclePreflight["page"]>)
   if (
     page.document.readiness !== "ready" ||
     page.document.authority !== "ydoc_primary" ||
-    !isWorkflowStatus(page.membership?.status ?? "triage")
+    (page.membership?.status != null && !isWorkflowStatus(page.membership.status))
   ) {
     throw new Error("Core Page lifecycle preflight returned invalid authority");
   }
@@ -1567,9 +1588,9 @@ const mapLifecyclePage = (page: NonNullable<CorePageLifecyclePreflight["page"]>)
         membershipRevision: page.membership.membership_revision,
         viewId: parseDatabaseViewId(page.membership.view_id),
         viewRevision: page.membership.view_revision,
-        statusPropertyId: page.membership.status_property_id,
-        statusValueRevision: page.membership.status_value_revision,
-        status: page.membership.status,
+        statusPropertyId: page.membership.status_property_id ?? null,
+        statusValueRevision: page.membership.status_value_revision ?? null,
+        status: page.membership.status ?? null,
         position: page.membership.position
           ? {
               rankKey: page.membership.position.rank_key,
@@ -1587,7 +1608,7 @@ const mapLifecyclePage = (page: NonNullable<CorePageLifecyclePreflight["page"]>)
               membershipId: page.restore_evidence.membership.membership_id,
               databaseId: parseDatabaseId(page.restore_evidence.membership.database_id),
               dataSourceId: parseDataSourceId(page.restore_evidence.membership.data_source_id),
-              status: page.restore_evidence.membership.status,
+              status: page.restore_evidence.membership.status ?? null,
               position: page.restore_evidence.membership.view_id
                 ? {
                     viewId: parseDatabaseViewId(page.restore_evidence.membership.view_id),
@@ -2026,6 +2047,21 @@ export const createCoreLibraryModuleAdapter = (
   };
 
   return {
+    readImport: async (read, signal) => {
+      const snapshot = await input.client.libraryRead(read, { signal });
+      if (snapshot.value.kind !== read.kind || snapshot.store_epoch !== input.storeEpoch) {
+        throw new Error("Core returned an unexpected import snapshot");
+      }
+      return mapLibraryImportRead(snapshot.value);
+    },
+    applyImport: async (operationId, intent, signal) => {
+      const committed = await input.client.libraryApply({ operationId, intent }, { signal });
+      const summary = committed.outcome.import;
+      if (!summary || applyResultStoreEpoch(committed) !== input.storeEpoch) {
+        throw new Error("Core returned an unexpected import receipt");
+      }
+      return mapImportSummary(summary);
+    },
     read: async (request) => {
       try {
         const snapshot = await input.client.libraryRead(toCoreRead(request));

@@ -176,6 +176,16 @@ fn complete(
             ));
         }
     };
+    if target.page.status.is_none() {
+        return Ok(rejected(
+            "complete_page_occurrence",
+            operation_id,
+            page_id,
+            PageOccurrenceMutationCode::InvalidOccurrenceRequest,
+            "This Data Source does not track work because it has no Status Property",
+            now,
+        ));
+    }
     if identity_exists(connection, created_page_id)? {
         return Ok(rejected(
             "complete_page_occurrence",
@@ -205,7 +215,7 @@ fn complete(
             source_page_id: page_id,
             new_page_id: created_page_id,
             lifecycle: "archived",
-            status: "done",
+            status: Some("done"),
             scheduled_start: &occurrence_start,
             scheduled_end: &occurrence_end,
             is_all_day: target.page.is_all_day,
@@ -411,7 +421,7 @@ fn update(
                 source_page_id: page_id,
                 new_page_id: created_page_id,
                 lifecycle: "active",
-                status: &target.page.status,
+                status: target.page.status.as_deref(),
                 scheduled_start: &start,
                 scheduled_end: &end,
                 is_all_day: updates.is_all_day.unwrap_or(target.page.is_all_day),
@@ -538,7 +548,7 @@ fn update(
             source_page_id: page_id,
             new_page_id: created_page_id,
             lifecycle: "active",
-            status: &target.page.status,
+            status: target.page.status.as_deref(),
             scheduled_start: &start,
             scheduled_end: &end,
             is_all_day: updates.is_all_day.unwrap_or(target.page.is_all_day),

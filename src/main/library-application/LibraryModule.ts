@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import type { ContentRoutingContext } from "../../shared/content-routing-context";
+import type { LibraryImportSummary } from "../../shared/library-import";
 import type {
   LibraryModuleApplyRequest,
   LibraryModuleApplyResult,
@@ -36,8 +37,15 @@ import {
   createCoreLibraryModuleAdapter,
   type CoreLibraryModuleAdapter,
 } from "../core-client/library-module-adapter";
-import type { CoreClientPort, ManagedBlobBytes, PreparedBlobReceipt } from "../core-client/types";
+import type {
+  CoreClientPort,
+  LibraryImportIntent,
+  LibraryImportRead,
+  ManagedBlobBytes,
+  PreparedBlobReceipt,
+} from "../core-client/types";
 import { CoreModuleResponseError } from "../core-client/core-client";
+import type { LibraryImportReadResult } from "../core-client/library-import-mapping";
 import { CoreAuthority, CoreSessionAccess } from "../core-runtime/CoreAuthority";
 import {
   type CoreMinimumCommitTimeout,
@@ -62,6 +70,11 @@ type LibraryEffect<A> = Effect.Effect<
 export class LibraryModule extends Context.Service<
   LibraryModule,
   {
+    readonly readImport: (read: LibraryImportRead) => LibraryEffect<LibraryImportReadResult>;
+    readonly applyImport: (
+      operationId: string,
+      intent: LibraryImportIntent,
+    ) => LibraryEffect<LibraryImportSummary>;
     readonly read: (
       routingContext: ContentRoutingContext,
       request: LibraryModuleReadRequest,
@@ -192,6 +205,12 @@ export const live: Layer.Layer<LibraryModule, never, CoreAuthority | CoreSession
         );
 
       return LibraryModule.of({
+        readImport: (read) =>
+          use("library.readImport", undefined, (core, signal) => core.readImport(read, signal)),
+        applyImport: (operationId, intent) =>
+          use("library.applyImport", undefined, (core, signal) =>
+            core.applyImport(operationId, intent, signal),
+          ),
         read: (routingContext, request) =>
           use("library.read", projectIdForAccess(routingContext), (core) => core.read(request)),
         apply: (routingContext, request, editorHistoryOwnerId) =>

@@ -6,6 +6,8 @@ import { formatAcceleratorLabel } from "../../../shared/command-keybindings";
 import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import type { DatabasePropertyOption } from "../../../shared/database-kernel";
 import { createCustomOptionId } from "../../../shared/database-identities";
+import { readDatabasePropertyOptions } from "../../../shared/database-property-options";
+import { isWorkflowStatus } from "../../../shared/workflow-status";
 import { MAX_PAGE_TITLE_LENGTH } from "../../../shared/page-limits";
 import {
   ChevronRightIcon,
@@ -119,7 +121,11 @@ function PageCreateDialogContent({
   const descriptionNavigationRef = useRef<NfmEditorBoundaryHandle>(null);
   const pendingRef = useRef(false);
   const [restoredTagOptions] = useState(() => createRestoredTagOptions(restoredSnapshot));
-  const initialStatus = target.columns.some((column) => column.id === restoredSnapshot?.status)
+  const statusProperty = target.properties.find(
+    (property) => property.lifecycle === "active" && property.systemRole === "status",
+  );
+  const statusOptions = statusProperty ? readDatabasePropertyOptions(statusProperty) : [];
+  const initialStatus = statusOptions.some((option) => option.id === restoredSnapshot?.status)
     ? (restoredSnapshot?.status ?? origin.columnId)
     : origin.columnId;
   const [title, setTitle] = useState(restoredSnapshot?.title ?? "");
@@ -158,10 +164,6 @@ function PageCreateDialogContent({
     ? (optionRegistries.options[tagsProperty.propertyId] ?? [])
     : [];
   const tagOptions = [...persistedTagOptions, ...draftTagOptions];
-  const statusOptions: readonly DatabasePropertyOption[] = target.columns.map((column) => ({
-    id: column.id,
-    name: column.name,
-  }));
   const baselineRef = useRef<PageCreateDraftSnapshot>(
     restoredSnapshot
       ? { ...restoredSnapshot, status: initialStatus }
@@ -462,42 +464,42 @@ function PageCreateDialogContent({
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-4 pb-2 pt-1">
-            <PropertyOptionPicker
-              label={intl.formatMessage({
-                id: "board.pageCreateDialog.status",
-                defaultMessage: "Status",
-              })}
-              triggerAriaLabel={intl.formatMessage({
-                id: "board.pageCreateDialog.status",
-                defaultMessage: "Status",
-              })}
-              mode="single"
-              presentation="chip"
-              triggerPrefix={<StatusIcon statusId={status} className="icon-xs" />}
-              options={statusOptions}
-              selectedIds={[status]}
-              disabled={saving}
-              allowClear={false}
-              searchPlaceholder={intl.formatMessage({
-                id: "board.pageCreateDialog.changeStatus",
-                defaultMessage: "Change status…",
-              })}
-              searchLeading={null}
-              contentClassName="w-[min(220px,calc(100vw-16px))]"
-              onOpenChange={(open) => setNestedSurfaceOpen("status", open)}
-              onSelectedIdsChange={(selectedIds) => {
-                const nextStatus = selectedIds[0];
-                if (!nextStatus) return;
-                if (!target.columns.some((column) => column.id === nextStatus)) return;
-                setStatus(nextStatus as WorkflowStatus);
-              }}
-              renderOption={(option) => (
-                <span className="flex min-w-0 items-center gap-2">
-                  <StatusIcon statusId={option.id} className="icon-xs" />
-                  <span className="truncate">{option.name}</span>
-                </span>
-              )}
-            />
+            {statusProperty ? (
+              <PropertyOptionPicker
+                label={intl.formatMessage({
+                  id: "board.pageCreateDialog.status",
+                  defaultMessage: "Status",
+                })}
+                triggerAriaLabel={intl.formatMessage({
+                  id: "board.pageCreateDialog.status",
+                  defaultMessage: "Status",
+                })}
+                mode="single"
+                presentation="chip"
+                triggerPrefix={<StatusIcon statusId={status} className="icon-xs" />}
+                options={statusOptions}
+                selectedIds={[status]}
+                disabled={saving}
+                allowClear={false}
+                searchPlaceholder={intl.formatMessage({
+                  id: "board.pageCreateDialog.changeStatus",
+                  defaultMessage: "Change status…",
+                })}
+                searchLeading={null}
+                contentClassName="w-[min(220px,calc(100vw-16px))]"
+                onOpenChange={(open) => setNestedSurfaceOpen("status", open)}
+                onSelectedIdsChange={(selectedIds) => {
+                  const nextStatus = selectedIds[0];
+                  if (isWorkflowStatus(nextStatus)) setStatus(nextStatus);
+                }}
+                renderOption={(option) => (
+                  <span className="flex min-w-0 items-center gap-2">
+                    <StatusIcon statusId={option.id} className="icon-xs" />
+                    <span className="truncate">{option.name}</span>
+                  </span>
+                )}
+              />
+            ) : null}
             {capabilities.priorityProperty ? (
               <SemanticSelectPropertyEditor
                 kind="priority"

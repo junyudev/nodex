@@ -598,6 +598,15 @@ UI behavior belongs in a dedicated Playwright spec such as
 `tests/e2e/board-dense.spec.ts`; `vp run dev --seed ...` never starts
 Playwright, focuses a Page, or performs assertions.
 
+`library-import` seeds a personal Library with field notes and a completed Evernote import.
+`<home>/scenario-manifest.json` records the absolute paths of the Obsidian vault, Notion `.zip` export and
+Evernote `.enex` notebook under `<home>/workspace/library-import/import-sources/`.
+The seed uses `zip` on macOS and Linux and `tar.exe` on Windows to create the Notion archive.
+
+```bash
+vp run dev --home "$HOME/repo/nodex/runs.local/library-import" --seed library-import
+```
+
 `library/locations` seeds where content lives: Projects Atlas and Beacon each hold a card titled
 Launch plan, Atlas's card holds a nested Page, and a Space Page hosts Research DB with one row. An
 Atlas chat without a Thread lets those Pages open beside a Project chat.

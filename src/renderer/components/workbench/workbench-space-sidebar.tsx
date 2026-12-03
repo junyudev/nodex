@@ -1,3 +1,4 @@
+import { useLibraryImportLauncher } from "@/features/library-import/library-import-launcher";
 import { useIntl } from "@/lib/i18n";
 import { PageIcon, PlusIcon } from "@/components/shared/icons";
 import { LibraryNewMenu, useLibraryCreateCommands } from "@/components/library/library-new-menu";
@@ -96,6 +97,7 @@ function SpaceNewPageRow({
     onCreated(target);
   };
   const commands = useLibraryCreateCommands({ onCreated: openRoot });
+  const libraryImport = useLibraryImportLauncher();
 
   return (
     <div className="group/new-page relative shrink-0">
@@ -118,6 +120,7 @@ function SpaceNewPageRow({
       <div className="absolute end-2 top-1/2 flex -translate-y-1/2 items-center opacity-0 group-focus-within/new-page:opacity-100 group-hover/new-page:opacity-100 has-[[data-state=open]]:opacity-100">
         <LibraryNewMenu
           onCreated={openRoot}
+          onImport={libraryImport ? () => libraryImport.open({ kind: "choose" }) : undefined}
           triggerButton={
             <button
               type="button"

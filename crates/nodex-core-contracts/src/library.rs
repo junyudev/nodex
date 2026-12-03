@@ -3,6 +3,8 @@ use utoipa::ToSchema;
 
 use serde_json::Value;
 
+pub use crate::library_import::*;
+
 use crate::agent::{
     AgentExecutionAuthorization, AgentOperationPreparation, AgentPreparedExecution,
 };
@@ -952,6 +954,15 @@ pub struct LibraryStructuralEditResult {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LibraryRead {
+    ImportPreview {
+        source_path: String,
+    },
+    Imports {
+        limit: Option<u32>,
+    },
+    Import {
+        import_id: String,
+    },
     Metadata,
     Members,
     LocalMember,
@@ -1440,9 +1451,9 @@ pub struct LibraryPageLifecycleMembership {
     pub membership_revision: i64,
     pub view_id: String,
     pub view_revision: i64,
-    pub status_property_id: String,
-    pub status_value_revision: i64,
-    pub status: LibraryPageWorkflowStatus,
+    pub status_property_id: Option<String>,
+    pub status_value_revision: Option<i64>,
+    pub status: Option<LibraryPageWorkflowStatus>,
     pub position: Option<LibraryPageLifecyclePosition>,
 }
 
@@ -1451,7 +1462,7 @@ pub struct LibraryPageLifecycleRestoreMembership {
     pub membership_id: String,
     pub database_id: String,
     pub data_source_id: String,
-    pub status: LibraryPageWorkflowStatus,
+    pub status: Option<LibraryPageWorkflowStatus>,
     pub view_id: Option<String>,
 }
 
@@ -1501,7 +1512,7 @@ pub struct LibraryPageLifecycleMutationMembership {
     pub membership_id: String,
     pub database_id: String,
     pub data_source_id: String,
-    pub status: LibraryPageWorkflowStatus,
+    pub status: Option<LibraryPageWorkflowStatus>,
     pub position: Option<LibraryPageLifecycleRestorePosition>,
 }
 
@@ -1526,7 +1537,7 @@ pub enum LibraryPageLifecycleMutation {
         title: String,
         rich_title: Option<Value>,
         markdown: String,
-        status: LibraryPageWorkflowStatus,
+        status: Option<LibraryPageWorkflowStatus>,
         priority: Option<String>,
         estimate: Option<String>,
         due_date: Option<String>,
@@ -2935,6 +2946,15 @@ impl LibrarySearchCoverage {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LibraryReadValue {
+    ImportPreview {
+        value: ImportPreviewResult,
+    },
+    Imports {
+        items: Vec<ImportSummary>,
+    },
+    Import {
+        value: ImportReport,
+    },
     Members {
         items: Vec<Member>,
     },
@@ -3120,6 +3140,18 @@ pub enum LibraryReadValue {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LibraryIntent {
+    StartImport {
+        source_path: String,
+        source_kind: ImportSourceKind,
+        destination: ImportDestination,
+        options: ImportOptions,
+    },
+    CancelImport {
+        import_id: String,
+    },
+    RetryImport {
+        import_id: String,
+    },
     /// Resolve and replace a Page path inside the same idempotent transaction.
     PutPageFileEntry {
         page_id: String,
@@ -3181,6 +3213,8 @@ pub enum LibraryIntent {
         view_id: String,
         name: String,
         parent: LibraryWriteParent,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        include_status: Option<bool>,
     },
     CreateCanvas {
         canvas_id: String,
@@ -3310,6 +3344,8 @@ pub struct LibraryReceipt {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 pub struct LibraryCommitValue {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub import: Option<ImportSummary>,
     pub page_file_entries: Vec<LibraryPageFileEntryReceipt>,
     pub file_mutation: Option<LibraryFileMutationResult>,
     pub affected_resource_ids: Vec<String>,

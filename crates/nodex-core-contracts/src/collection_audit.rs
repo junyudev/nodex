@@ -246,6 +246,8 @@ fn library_policy(read: &LibraryRead) -> ReadBudgetPolicy {
         | LibraryRead::PageFileInventory { .. }
         | LibraryRead::PageHistory { .. }
         | LibraryRead::PageBacklinks { .. } => ReadBudgetPolicy::CollectionWindow,
+        LibraryRead::Imports { .. } | LibraryRead::Import { .. } => ReadBudgetPolicy::BoundedBatch,
+        LibraryRead::ImportPreview { .. } => ReadBudgetPolicy::LargeObject,
         LibraryRead::Path { .. } | LibraryRead::ResourceLocation { .. } => {
             ReadBudgetPolicy::FixedDomain
         }

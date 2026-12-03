@@ -435,7 +435,7 @@ pub(super) fn origin_on_dispatch(
     Ok(())
 }
 fn status(c: &Connection, page: &str) -> Result<Option<String>, StoreError> {
-    Ok(c.query_row("SELECT json_extract(v.value_json,'$') FROM pages p JOIN data_source_page_memberships m ON m.page_block_id=p.block_id AND m.data_source_id=p.parent_id AND m.removed_at IS NULL JOIN data_source_property_values v ON v.data_source_id=p.parent_id AND v.membership_id=m.id AND v.property_id='status' WHERE p.block_id=?1 AND p.parent_kind='data_source'",[page],|r|r.get(0)).optional()?.flatten())
+    Ok(c.query_row("SELECT json_extract(v.value_json,'$') FROM pages p JOIN data_source_page_memberships m ON m.page_block_id=p.block_id AND m.data_source_id=p.parent_id AND m.removed_at IS NULL JOIN data_source_properties property ON property.data_source_id=m.data_source_id AND property.id='status' AND property.lifecycle='active' JOIN data_source_property_values v ON v.data_source_id=p.parent_id AND v.membership_id=m.id AND v.property_id=property.id WHERE p.block_id=?1 AND p.parent_kind='data_source'",[page],|r|r.get(0)).optional()?.flatten())
 }
 #[allow(clippy::too_many_arguments)]
 pub(super) fn ingest(
@@ -557,7 +557,7 @@ pub(super) fn ingest(
         }
         c.execute(
             "INSERT OR IGNORE INTO thread_milestones(page_id,trigger_id,fact_identity,destination,status_moved,reason,stage) VALUES(?1,?2,?3,?4,?5,?6,?7)",
-            params![page, id, identity, to, moved, if let Some(reason)=skip {reason} else if moved {"Own PR milestone"} else if event.occurred_at_ms<*last {"A newer milestone already applies"} else if status_person_revision(c,page)? != *fence {"A person moved it"} else {"The card was already in another stage"}, status(c,page)?],
+            params![page, id, identity, to, moved, if let Some(reason)=skip {reason} else if moved {"Own PR milestone"} else if event.occurred_at_ms<*last {"A newer milestone already applies"} else if status_person_revision(c,page)? != *fence {"A person moved it"} else if status(c,page)?.is_none() {"This Page has no Status"} else {"The Page was already in another stage"}, status(c,page)?],
         )?;
         c.execute("UPDATE page_thread_follows SET last_fact_at_ms=max(last_fact_at_ms,?3) WHERE page_id=?1 AND external_thread_id=?2",params![page,t.id,event.occurred_at_ms])?;
     }

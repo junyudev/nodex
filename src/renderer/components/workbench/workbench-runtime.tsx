@@ -1,3 +1,4 @@
+import { LibraryImportLauncherProvider } from "@/features/library-import/library-import-launcher";
 import { createRightPanelOverlayHost } from "@/features/floating-composer/right-panel-overlay-host";
 import { CustomizeItemOpenerContext } from "./customize-item-opener-context";
 import { GitHubSettingsNavigationProvider } from "@/lib/github-settings-navigation";
@@ -3836,6 +3837,16 @@ export function WorkbenchRuntime({
         navigateAutomations(buildAutomationsPath(), { replace: true });
     },
   };
+  const openImportedPage = useCallback(
+    (pageId: string) => {
+      void presentLibraryTarget({ kind: "page", pageId }).then((opened) => {
+        if (opened) setSettingsPath(null);
+      });
+    },
+    [presentLibraryTarget, setSettingsPath],
+  );
+  const startImportTidyChat = (prompt: string) =>
+    void startNewChatWithPrompt({ projectId: activeProjectId, prompt });
   const openSettingsThreadSessionById = useCallback<SettingsOpenThread>(
     async (threadId, context) => {
       const opened = await openAttachedThreadSessionById(threadId, context);
@@ -7020,384 +7031,397 @@ export function WorkbenchRuntime({
       >
         <NodexTooltipProvider>
           <NodexReferenceRouterProvider router={nodexReferenceRouter}>
-            <FileReferenceRouterProvider
-              openWorkspaceFileTab={openWorkspaceFileTab}
-              workspaceRoot={
-                projectWorkspaceRootOrNull(activeSessionProject) ??
-                activeSession?.thread?.cwd ??
-                null
-              }
+            <LibraryImportLauncherProvider
+              enabled={!isRemoteSpace()}
+              onOpenPage={openImportedPage}
+              onStartChat={startImportTidyChat}
             >
-              <>
-                <ContentSearchWorkbenchRequests
-                  openRequest={contentSearchOpenRequest ?? commandContentSearchOpenRequest}
-                  chatReveal={chatSearchReveal}
-                  chatSessionId={activeSessionId}
-                />
-                {commandPalette}
-                {inboxQuickCapture ? (
-                  <Suspense fallback={null}>
-                    <InboxQuickCapture
-                      request={inboxQuickCapture}
-                      windowSessionId={windowSessionId}
-                      onClose={() => setInboxQuickCapture(null)}
-                      onOpenInbox={openInboxScope}
-                    />
-                  </Suspense>
-                ) : null}
-                <KeyboardShortcutHelpDialog
-                  open={keyboardShortcutHelpOpen}
-                  onOpenChange={setKeyboardShortcutHelpOpen}
-                  commandKeymapState={commandKeymapState}
-                  onCustomize={openKeyboardShortcutsSettings}
-                />
-                <WorkbenchProcessManagerDialog
-                  open={processManagerOpen}
-                  activeThreadId={sessionExecutionThreadId(activeSession)}
-                  threads={processManagerThreads}
-                  control={workbenchCodexControl}
-                  onOpenChange={setProcessManagerOpen}
-                  onOpenThread={openAttachedThreadSession}
-                  onOpenOutput={openProcessManagerOutput}
-                />
-                <motion.div
-                  ref={workbenchRootRef}
-                  inert={firstRun.workbenchInert}
-                  data-page-create-project-focus-root={
-                    activeProject?.id ?? activeProjectId ?? undefined
-                  }
-                  tabIndex={-1}
-                  data-workbench-shell
-                  data-app-shell-application-menu-bar={
-                    applicationMenuBarEnabled ? "true" : undefined
-                  }
-                  data-app-shell-frame
-                  data-app-shell-page-surface="true"
-                  data-app-shell-content-dock-rule={contentDockRuleVisible ? "true" : undefined}
-                  className="relative flex flex-col text-token-text-primary browser:bg-token-side-bar-background"
-                  style={
-                    {
-                      "--app-shell-application-menu-height": `${applicationMenuBarEnabled ? WORKBENCH_APPLICATION_MENU_HEIGHT_PX : 0}px`,
-                      ...resolveWorkbenchSurfaceStyle(workspaceInsets),
-                      "--height-toolbar": `${WORKBENCH_TITLEBAR_HEIGHT_PX}px`,
-                      "--height-titlebar": `${WORKBENCH_TITLEBAR_HEIGHT_PX}px`,
-                      "--sidebar-navigation-header-height": `${WORKBENCH_TITLEBAR_HEIGHT_PX}px`,
-                      "--app-shell-navigation-rail-width": `${WORKBENCH_NAVIGATION_RAIL_WIDTH_PX}px`,
-                      // Settings takes the docked sidebar's place at the same width.
-                      "--app-shell-sidebar-width": `${sidebarWidth}px`,
-                      "--spacing-token-safe-header-left": `${applicationMenuBarEnabled ? 8 : safeHeaderLeftWidth}px`,
-                      "--spacing-token-safe-header-right": `${safeHeaderRightWidth}px`,
-                      "--app-shell-bottom-panel-height": bottomPanelAnimatedHeightCss,
-                      width: "calc(100vw / var(--codex-window-zoom, 1))",
-                      height: "calc(100vh / var(--codex-window-zoom, 1))",
-                      zoom: "var(--codex-window-zoom, 1)",
-                    } as MotionStyle
-                  }
-                >
-                  {activeRenderSession ? (
-                    <BrowserSidebarHiddenWebviewHosts
-                      durableBrowserConversationId={activeRenderSession.id}
-                      browserViewScopeId={windowSessionId}
-                      tabs={browserRetentionTabs}
-                      mountedTabIds={mountedBrowserTabIds}
-                      visibleTabIds={visibleBrowserTabIds}
-                    />
-                  ) : activeProjectScene && projectSceneKey ? (
-                    <BrowserSidebarHiddenWebviewHosts
-                      durableBrowserConversationId={projectSceneKey}
-                      browserViewScopeId={windowSessionId}
-                      tabs={projectBrowserRetentionTabs}
-                      mountedTabIds={visibleProjectBrowserTabIds}
-                      visibleTabIds={visibleProjectBrowserTabIds}
-                    />
-                  ) : null}
-                  {applicationMenuBarEnabled ? (
-                    <div
-                      data-testid="workbench-application-menu-row"
-                      className={cn(
-                        "relative flex h-(--app-shell-application-menu-height) shrink-0 items-center gap-1 bg-(--app-shell-sidebar-background) select-none",
-                        APP_SHELL_APPLICATION_MENU_LAYER_CLASS,
-                      )}
-                      style={
-                        {
-                          WebkitAppRegion: "drag",
-                          paddingLeft: safeHeaderLeftWidth,
-                          paddingRight: safeHeaderRightWidth,
-                        } as CSSProperties
-                      }
-                    >
-                      {windowNavigationChrome}
-                      <NodexApplicationMenubar />
-                      <div className="h-full min-w-0 flex-1" />
-                    </div>
-                  ) : null}
-                  <WorkbenchTitlebarProvider host={titlebarHost} active={!settingsPath}>
-                    <motion.header
-                      ref={setTitlebarHost}
-                      style={{ left: workspaceHeaderLeft }}
-                      data-testid="workbench-global-header"
-                      data-workbench-titlebar
-                      data-app-shell-header-edge-scroll={
-                        appShellHeaderEdgeScroll ? "true" : "false"
-                      }
-                      hidden={applicationMenuBarEnabled && !workspaceHeaderVisible}
-                      className={cn(
-                        applicationMenuBarEnabled && !workspaceHeaderVisible && "hidden",
-                        "app-header-tint draggable pointer-events-none fixed inset-x-0 top-(--app-shell-application-menu-height) flex h-toolbar min-w-0 items-center",
-                        APP_SHELL_GLOBAL_HEADER_LAYER_CLASS,
-                      )}
-                    >
-                      <HeaderShellSlot
-                        side="left"
-                        slotWidth={headerLeftShellSlotWidth}
-                        minWidth={headerLeftShellSlotMinWidth}
-                        fallbackWidth={headerLeftFallbackWidth}
-                        fallbackRailWidth={headerLeftFallbackRailWidth}
-                        dense={
-                          sidebarLogicalCollapsed && !applicationMenuBarEnabled && !settingsPath
-                        }
-                        onMeasuredWidthChange={setHeaderLeftWidth}
-                        onMeasuredRailWidthChange={setHeaderLeftRailWidth}
+              <FileReferenceRouterProvider
+                openWorkspaceFileTab={openWorkspaceFileTab}
+                workspaceRoot={
+                  projectWorkspaceRootOrNull(activeSessionProject) ??
+                  activeSession?.thread?.cwd ??
+                  null
+                }
+              >
+                <>
+                  <ContentSearchWorkbenchRequests
+                    openRequest={contentSearchOpenRequest ?? commandContentSearchOpenRequest}
+                    chatReveal={chatSearchReveal}
+                    chatSessionId={activeSessionId}
+                  />
+                  {commandPalette}
+                  {inboxQuickCapture ? (
+                    <Suspense fallback={null}>
+                      <InboxQuickCapture
+                        request={inboxQuickCapture}
+                        windowSessionId={windowSessionId}
+                        onClose={() => setInboxQuickCapture(null)}
+                        onOpenInbox={openInboxScope}
                       />
-                      {appShellHeaderCenterVisible ? (
-                        <motion.div
-                          aria-hidden={appShellHeaderCoveredByScene ? "true" : undefined}
-                          data-testid="app-shell-header-context-menu-surface"
-                          className={cn(
-                            "group/titlebar-main pointer-events-none relative flex h-full min-w-0 flex-1 isolate items-center gap-1.5 overflow-hidden [contain:layout_paint] pe-2",
-                            // The row reaches back over the left content pane's column border so
-                            // its seam lands on the same pixel column.
-                            leftContentPaneExtendsTitlebar
-                              ? "-ms-px ps-[calc(0.5rem+1px)]"
-                              : "ps-2",
-                            appShellHeaderCoveredByScene && "invisible",
-                          )}
-                        >
-                          {/* A left content pane's seam runs through the row. Otherwise the
+                    </Suspense>
+                  ) : null}
+                  <KeyboardShortcutHelpDialog
+                    open={keyboardShortcutHelpOpen}
+                    onOpenChange={setKeyboardShortcutHelpOpen}
+                    commandKeymapState={commandKeymapState}
+                    onCustomize={openKeyboardShortcutsSettings}
+                  />
+                  <WorkbenchProcessManagerDialog
+                    open={processManagerOpen}
+                    activeThreadId={sessionExecutionThreadId(activeSession)}
+                    threads={processManagerThreads}
+                    control={workbenchCodexControl}
+                    onOpenChange={setProcessManagerOpen}
+                    onOpenThread={openAttachedThreadSession}
+                    onOpenOutput={openProcessManagerOutput}
+                  />
+                  <motion.div
+                    ref={workbenchRootRef}
+                    inert={firstRun.workbenchInert}
+                    data-page-create-project-focus-root={
+                      activeProject?.id ?? activeProjectId ?? undefined
+                    }
+                    tabIndex={-1}
+                    data-workbench-shell
+                    data-app-shell-application-menu-bar={
+                      applicationMenuBarEnabled ? "true" : undefined
+                    }
+                    data-app-shell-frame
+                    data-app-shell-page-surface="true"
+                    data-app-shell-content-dock-rule={contentDockRuleVisible ? "true" : undefined}
+                    className="relative flex flex-col text-token-text-primary browser:bg-token-side-bar-background"
+                    style={
+                      {
+                        "--app-shell-application-menu-height": `${applicationMenuBarEnabled ? WORKBENCH_APPLICATION_MENU_HEIGHT_PX : 0}px`,
+                        ...resolveWorkbenchSurfaceStyle(workspaceInsets),
+                        "--height-toolbar": `${WORKBENCH_TITLEBAR_HEIGHT_PX}px`,
+                        "--height-titlebar": `${WORKBENCH_TITLEBAR_HEIGHT_PX}px`,
+                        "--sidebar-navigation-header-height": `${WORKBENCH_TITLEBAR_HEIGHT_PX}px`,
+                        "--app-shell-navigation-rail-width": `${WORKBENCH_NAVIGATION_RAIL_WIDTH_PX}px`,
+                        // Settings takes the docked sidebar's place at the same width.
+                        "--app-shell-sidebar-width": `${sidebarWidth}px`,
+                        "--spacing-token-safe-header-left": `${applicationMenuBarEnabled ? 8 : safeHeaderLeftWidth}px`,
+                        "--spacing-token-safe-header-right": `${safeHeaderRightWidth}px`,
+                        "--app-shell-bottom-panel-height": bottomPanelAnimatedHeightCss,
+                        width: "calc(100vw / var(--codex-window-zoom, 1))",
+                        height: "calc(100vh / var(--codex-window-zoom, 1))",
+                        zoom: "var(--codex-window-zoom, 1)",
+                      } as MotionStyle
+                    }
+                  >
+                    {activeRenderSession ? (
+                      <BrowserSidebarHiddenWebviewHosts
+                        durableBrowserConversationId={activeRenderSession.id}
+                        browserViewScopeId={windowSessionId}
+                        tabs={browserRetentionTabs}
+                        mountedTabIds={mountedBrowserTabIds}
+                        visibleTabIds={visibleBrowserTabIds}
+                      />
+                    ) : activeProjectScene && projectSceneKey ? (
+                      <BrowserSidebarHiddenWebviewHosts
+                        durableBrowserConversationId={projectSceneKey}
+                        browserViewScopeId={windowSessionId}
+                        tabs={projectBrowserRetentionTabs}
+                        mountedTabIds={visibleProjectBrowserTabIds}
+                        visibleTabIds={visibleProjectBrowserTabIds}
+                      />
+                    ) : null}
+                    {applicationMenuBarEnabled ? (
+                      <div
+                        data-testid="workbench-application-menu-row"
+                        className={cn(
+                          "relative flex h-(--app-shell-application-menu-height) shrink-0 items-center gap-1 bg-(--app-shell-sidebar-background) select-none",
+                          APP_SHELL_APPLICATION_MENU_LAYER_CLASS,
+                        )}
+                        style={
+                          {
+                            WebkitAppRegion: "drag",
+                            paddingLeft: safeHeaderLeftWidth,
+                            paddingRight: safeHeaderRightWidth,
+                          } as CSSProperties
+                        }
+                      >
+                        {windowNavigationChrome}
+                        <NodexApplicationMenubar />
+                        <div className="h-full min-w-0 flex-1" />
+                      </div>
+                    ) : null}
+                    <WorkbenchTitlebarProvider host={titlebarHost} active={!settingsPath}>
+                      <motion.header
+                        ref={setTitlebarHost}
+                        style={{ left: workspaceHeaderLeft }}
+                        data-testid="workbench-global-header"
+                        data-workbench-titlebar
+                        data-app-shell-header-edge-scroll={
+                          appShellHeaderEdgeScroll ? "true" : "false"
+                        }
+                        hidden={applicationMenuBarEnabled && !workspaceHeaderVisible}
+                        className={cn(
+                          applicationMenuBarEnabled && !workspaceHeaderVisible && "hidden",
+                          "app-header-tint draggable pointer-events-none fixed inset-x-0 top-(--app-shell-application-menu-height) flex h-toolbar min-w-0 items-center",
+                          APP_SHELL_GLOBAL_HEADER_LAYER_CLASS,
+                        )}
+                      >
+                        <HeaderShellSlot
+                          side="left"
+                          slotWidth={headerLeftShellSlotWidth}
+                          minWidth={headerLeftShellSlotMinWidth}
+                          fallbackWidth={headerLeftFallbackWidth}
+                          fallbackRailWidth={headerLeftFallbackRailWidth}
+                          dense={
+                            sidebarLogicalCollapsed && !applicationMenuBarEnabled && !settingsPath
+                          }
+                          onMeasuredWidthChange={setHeaderLeftWidth}
+                          onMeasuredRailWidthChange={setHeaderLeftRailWidth}
+                        />
+                        {appShellHeaderCenterVisible ? (
+                          <motion.div
+                            aria-hidden={appShellHeaderCoveredByScene ? "true" : undefined}
+                            data-testid="app-shell-header-context-menu-surface"
+                            className={cn(
+                              "group/titlebar-main pointer-events-none relative flex h-full min-w-0 flex-1 isolate items-center gap-1.5 overflow-hidden [contain:layout_paint] pe-2",
+                              // The row reaches back over the left content pane's column border so
+                              // its seam lands on the same pixel column.
+                              leftContentPaneExtendsTitlebar
+                                ? "-ms-px ps-[calc(0.5rem+1px)]"
+                                : "ps-2",
+                              appShellHeaderCoveredByScene && "invisible",
+                            )}
+                          >
+                            {/* A left content pane's seam runs through the row. Otherwise the
                               surface's own edge, or the space after the collapsed sidebar's
                               controls, starts the title. */}
-                          {leftContentPaneExtendsTitlebar ? (
-                            <span
-                              aria-hidden="true"
-                              data-workbench-titlebar-divider=""
-                              className="pointer-events-none absolute inset-y-0 start-0 w-px bg-token-border"
-                            />
-                          ) : null}
-                          <div
-                            data-testid="thread-stage-header-content"
-                            className="pointer-events-none w-full min-w-0 flex-1 [&_a]:pointer-events-auto [&_button]:pointer-events-auto [&_input]:pointer-events-auto [&_select]:pointer-events-auto [&_textarea]:pointer-events-auto"
-                          >
-                            {/* A showing Project Scene owns this row; a route opened over it keeps its header. */}
-                            {workbenchWindow.location.kind === "project" ? null : (
-                              <ThreadStageHeaderSlotContext.Provider
-                                value={titlebarThreadHeaderSlot}
-                              >
-                                <SelectedAppShellHeaderContent />
-                              </ThreadStageHeaderSlotContext.Provider>
-                            )}
-                          </div>
-                          {!destinationRouteShell ? (
-                            <HeaderInlineActionRail
-                              slotPosition="center"
-                              data-testid="thread-stage-header-summary-actions"
-                              className="ms-auto"
-                            />
-                          ) : null}
-                        </motion.div>
-                      ) : null}
-                      <HeaderShellSlot
-                        side="right"
-                        slotWidth={rightHeaderShellSlotWidth}
-                        minWidth={destinationRouteShell ? 0 : headerRightWidth}
-                        fallbackWidth={
-                          destinationRouteShell ? 0 : RIGHT_PANEL_HEADER_FALLBACK_SPACER_WIDTH_PX
-                        }
-                        fallbackRailWidth={
-                          destinationRouteShell ? 0 : RIGHT_PANEL_HEADER_FALLBACK_RAIL_WIDTH_PX
-                        }
-                        onMeasuredWidthChange={setHeaderRightWidth}
-                        onMeasuredRailWidthChange={setHeaderRightRailWidth}
-                      />
-                    </motion.header>
-
-                    <WorkbenchWorkspaceFrame
-                      bodyRef={shellBodySize.ref}
-                      railOnSurface={!settingsPath && !showInlineSidebar}
-                      summaryLayout={threadSummaryPanelLayoutMode}
-                      widthClass={shellWidthClass}
-                      rail={
-                        <WorkbenchAppRail
-                          contentOnly={isRemoteSpace()}
-                          destination={getWorkbenchPrimaryDestination(workbenchWindow.location)}
-                          pluginProjectId={activePlugin ? activePlugin.projectId : activeProjectId}
-                          activePlugin={activePlugin}
-                          onOpenPluginApp={(binding, title) =>
-                            workbenchWindow.openRoute({ kind: "plugin_app", binding, title })
-                          }
-                          onHome={workbenchWindow.selectHome}
-                          onSpace={workbenchWindow.selectLibrary}
-                          onAutomations={() => openAutomations()}
-                          onInsights={openInsights}
-                          onCustomize={() =>
-                            showCustomizeHome(buildInstructionsPath(), { activate: true })
-                          }
-                          onCustomizeIntent={() => prefetchCustomize(queryClient, activeProjectId)}
-                          footer={
-                            <WorkbenchRailFoot
-                              onOpenSettings={openSettings}
-                              onOpenAccountSettings={() => openSettingsAt("account")}
-                              settingsShortcutLabel={formatCommandShortcutLabel(
-                                commandKeymapState ??
-                                  createCommandKeymapState({}, isMacPlatform ? "macOS" : "windows"),
-                                "settings",
-                                "CmdOrCtrl+,",
+                            {leftContentPaneExtendsTitlebar ? (
+                              <span
+                                aria-hidden="true"
+                                data-workbench-titlebar-divider=""
+                                className="pointer-events-none absolute inset-y-0 start-0 w-px bg-token-border"
+                              />
+                            ) : null}
+                            <div
+                              data-testid="thread-stage-header-content"
+                              className="pointer-events-none w-full min-w-0 flex-1 [&_a]:pointer-events-auto [&_button]:pointer-events-auto [&_input]:pointer-events-auto [&_select]:pointer-events-auto [&_textarea]:pointer-events-auto"
+                            >
+                              {/* A showing Project Scene owns this row; a route opened over it keeps its header. */}
+                              {workbenchWindow.location.kind === "project" ? null : (
+                                <ThreadStageHeaderSlotContext.Provider
+                                  value={titlebarThreadHeaderSlot}
+                                >
+                                  <SelectedAppShellHeaderContent />
+                                </ThreadStageHeaderSlotContext.Provider>
                               )}
-                              account={codexAccount}
-                              connection={codexConnection}
-                              onRefreshAccount={codexAccountActions.refreshAccount}
-                              onConsumeRateLimitReset={codexAccountActions.consumeRateLimitReset}
-                              onStartChatGptLogin={codexAccountActions.startChatGptLogin}
-                              onStartApiKeyLogin={codexAccountActions.startApiKeyLogin}
-                              onCancelLogin={codexAccountActions.cancelLogin}
-                              onLogout={handleCodexAccountLogout}
-                              onErrorMessage={handleCodexAccountErrorMessage}
-                            />
+                            </div>
+                            {!destinationRouteShell ? (
+                              <HeaderInlineActionRail
+                                slotPosition="center"
+                                data-testid="thread-stage-header-summary-actions"
+                                className="ms-auto"
+                              />
+                            ) : null}
+                          </motion.div>
+                        ) : null}
+                        <HeaderShellSlot
+                          side="right"
+                          slotWidth={rightHeaderShellSlotWidth}
+                          minWidth={destinationRouteShell ? 0 : headerRightWidth}
+                          fallbackWidth={
+                            destinationRouteShell ? 0 : RIGHT_PANEL_HEADER_FALLBACK_SPACER_WIDTH_PX
                           }
+                          fallbackRailWidth={
+                            destinationRouteShell ? 0 : RIGHT_PANEL_HEADER_FALLBACK_RAIL_WIDTH_PX
+                          }
+                          onMeasuredWidthChange={setHeaderRightWidth}
+                          onMeasuredRailWidthChange={setHeaderRightRailWidth}
                         />
-                      }
-                    >
-                      <WorkbenchRouteHost
-                        location={workbenchWindow.location}
-                        sidebarMounted={realSidebarMounted}
-                        settings={settingsRouteShell}
-                        pluginApp={pluginAppRouteShell}
-                        sidebar={
-                          <WorkbenchSidebar
+                      </motion.header>
+
+                      <WorkbenchWorkspaceFrame
+                        bodyRef={shellBodySize.ref}
+                        railOnSurface={!settingsPath && !showInlineSidebar}
+                        summaryLayout={threadSummaryPanelLayoutMode}
+                        widthClass={shellWidthClass}
+                        rail={
+                          <WorkbenchAppRail
+                            contentOnly={isRemoteSpace()}
                             destination={getWorkbenchPrimaryDestination(workbenchWindow.location)}
-                            body={sidebarBody}
-                            automations={automationsSidebarNavigation}
-                            customize={customizeNavigation}
-                            inline={{
-                              visible: showInlineSidebar,
-                              animatedWidth: realSidebarMotion.animatedWidth,
-                              contentOpacity: realSidebarMotion.opacity,
-                              resizeDisabled: sidebarAnimating,
-                            }}
-                            floating={{
-                              visible: showFloatingSidebar,
-                              destination:
-                                peekDestination ??
-                                getWorkbenchPrimaryDestination(workbenchWindow.location),
-                              outerClassName: floatingSidebarOuterClassName,
-                              resizing: floatingSidebarResizing,
-                              reducedMotion: Boolean(reducedMotion),
-                              onResizeActiveChange: setFloatingSidebarResizing,
-                              onHoverSurfaceOpenChange: setPeekMenuOpen,
-                            }}
+                            pluginProjectId={
+                              activePlugin ? activePlugin.projectId : activeProjectId
+                            }
+                            activePlugin={activePlugin}
+                            onOpenPluginApp={(binding, title) =>
+                              workbenchWindow.openRoute({ kind: "plugin_app", binding, title })
+                            }
+                            onHome={workbenchWindow.selectHome}
+                            onSpace={workbenchWindow.selectLibrary}
+                            onAutomations={() => openAutomations()}
+                            onInsights={openInsights}
+                            onCustomize={() =>
+                              showCustomizeHome(buildInstructionsPath(), { activate: true })
+                            }
+                            onCustomizeIntent={() =>
+                              prefetchCustomize(queryClient, activeProjectId)
+                            }
+                            footer={
+                              <WorkbenchRailFoot
+                                onOpenSettings={openSettings}
+                                onOpenAccountSettings={() => openSettingsAt("account")}
+                                settingsShortcutLabel={formatCommandShortcutLabel(
+                                  commandKeymapState ??
+                                    createCommandKeymapState(
+                                      {},
+                                      isMacPlatform ? "macOS" : "windows",
+                                    ),
+                                  "settings",
+                                  "CmdOrCtrl+,",
+                                )}
+                                account={codexAccount}
+                                connection={codexConnection}
+                                onRefreshAccount={codexAccountActions.refreshAccount}
+                                onConsumeRateLimitReset={codexAccountActions.consumeRateLimitReset}
+                                onStartChatGptLogin={codexAccountActions.startChatGptLogin}
+                                onStartApiKeyLogin={codexAccountActions.startApiKeyLogin}
+                                onCancelLogin={codexAccountActions.cancelLogin}
+                                onLogout={handleCodexAccountLogout}
+                                onErrorMessage={handleCodexAccountErrorMessage}
+                              />
+                            }
                           />
                         }
-                        pendingWorktree={{
-                          content: () => (
-                            <WorkbenchSessionScopePath
-                              thread={resolvePendingThreadScopeDescriptor(
-                                threadScopeIdentityRegistry,
-                                pendingWorktreeClientThreadId!,
-                                resolvePendingProjectSessionId(
-                                  pendingWorktrees,
-                                  pendingWorktreeClientThreadId,
-                                ),
-                              )}
-                              route={{
-                                routeKey: `/pending-worktree?clientThreadId=${encodeURIComponent(pendingWorktreeClientThreadId!)}`,
-                                kind: "pending-worktree",
+                      >
+                        <WorkbenchRouteHost
+                          location={workbenchWindow.location}
+                          sidebarMounted={realSidebarMounted}
+                          settings={settingsRouteShell}
+                          pluginApp={pluginAppRouteShell}
+                          sidebar={
+                            <WorkbenchSidebar
+                              destination={getWorkbenchPrimaryDestination(workbenchWindow.location)}
+                              body={sidebarBody}
+                              automations={automationsSidebarNavigation}
+                              customize={customizeNavigation}
+                              inline={{
+                                visible: showInlineSidebar,
+                                animatedWidth: realSidebarMotion.animatedWidth,
+                                contentOpacity: realSidebarMotion.opacity,
+                                resizeDisabled: sidebarAnimating,
                               }}
-                              selected
-                            >
-                              {pendingWorktreeRouteShell}
-                            </WorkbenchSessionScopePath>
-                          ),
-                        }}
-                        automations={{
-                          content: () =>
-                            automationRunPresented ? (
-                              activeSessionRoute
-                            ) : (
+                              floating={{
+                                visible: showFloatingSidebar,
+                                destination:
+                                  peekDestination ??
+                                  getWorkbenchPrimaryDestination(workbenchWindow.location),
+                                outerClassName: floatingSidebarOuterClassName,
+                                resizing: floatingSidebarResizing,
+                                reducedMotion: Boolean(reducedMotion),
+                                onResizeActiveChange: setFloatingSidebarResizing,
+                                onHoverSurfaceOpenChange: setPeekMenuOpen,
+                              }}
+                            />
+                          }
+                          pendingWorktree={{
+                            content: () => (
                               <WorkbenchSessionScopePath
-                                thread={APP_SHELL_ROUTE_THREAD_SCOPE_DESCRIPTOR}
-                                route={{ routeKey: automationsPath!, kind: "automations" }}
+                                thread={resolvePendingThreadScopeDescriptor(
+                                  threadScopeIdentityRegistry,
+                                  pendingWorktreeClientThreadId!,
+                                  resolvePendingProjectSessionId(
+                                    pendingWorktrees,
+                                    pendingWorktreeClientThreadId,
+                                  ),
+                                )}
+                                route={{
+                                  routeKey: `/pending-worktree?clientThreadId=${encodeURIComponent(pendingWorktreeClientThreadId!)}`,
+                                  kind: "pending-worktree",
+                                }}
                                 selected
                               >
-                                {automationsRouteShell}
+                                {pendingWorktreeRouteShell}
                               </WorkbenchSessionScopePath>
                             ),
-                        }}
-                        insights={{
-                          content: () => (
-                            <WorkbenchSessionScopePath
-                              thread={APP_SHELL_ROUTE_THREAD_SCOPE_DESCRIPTOR}
-                              route={{ routeKey: insightsPath!, kind: "insights" }}
-                              selected
-                            >
-                              {insightsRouteShell}
-                            </WorkbenchSessionScopePath>
-                          ),
-                        }}
-                        settled={{
-                          content: () => (
-                            <WorkbenchSessionScopePath
-                              thread={APP_SHELL_ROUTE_THREAD_SCOPE_DESCRIPTOR}
-                              route={{ routeKey: settledPath!, kind: "settled" }}
-                              selected
-                            >
-                              {settledRouteShell}
-                            </WorkbenchSessionScopePath>
-                          ),
-                        }}
-                        session={{
-                          content: () =>
-                            projectSceneRoute ??
-                            singletonSceneRoute ??
-                            activeSessionRoute ?? (
-                              <WorkbenchEmptyRoute
-                                activeProjectId={activeProjectId}
-                                projectCatalogError={projectCatalogError}
-                                onRetryProjects={onRetryProjects}
-                                onStartProjectlessChat={() => {
-                                  void startNewChatInProject(null);
-                                }}
-                              />
+                          }}
+                          automations={{
+                            content: () =>
+                              automationRunPresented ? (
+                                activeSessionRoute
+                              ) : (
+                                <WorkbenchSessionScopePath
+                                  thread={APP_SHELL_ROUTE_THREAD_SCOPE_DESCRIPTOR}
+                                  route={{ routeKey: automationsPath!, kind: "automations" }}
+                                  selected
+                                >
+                                  {automationsRouteShell}
+                                </WorkbenchSessionScopePath>
+                              ),
+                          }}
+                          insights={{
+                            content: () => (
+                              <WorkbenchSessionScopePath
+                                thread={APP_SHELL_ROUTE_THREAD_SCOPE_DESCRIPTOR}
+                                route={{ routeKey: insightsPath!, kind: "insights" }}
+                                selected
+                              >
+                                {insightsRouteShell}
+                              </WorkbenchSessionScopePath>
                             ),
-                          afterMain: pageStageHistoryModal ? (
-                            <HistoryPanel
-                              key={workbenchPageEditorKey(
-                                pageStageHistoryModal.sceneOwner,
-                                pageStageHistoryModal.surfaceId,
-                              )}
-                              descriptor={pageStageHistoryModal.descriptor}
-                              pageTitle={pageStageHistoryModal.pageTitle}
-                              pageMarkdown={pageStageHistoryModal.pageMarkdown}
-                              projectWorkspacePath={pageStageHistoryModal.workspaceRoot}
-                              open
-                              onClose={closePageStageHistoryModal}
-                            />
-                          ) : null,
-                        }}
-                      />
-                    </WorkbenchWorkspaceFrame>
-                  </WorkbenchTitlebarProvider>
-                  <ReadbackHost onOpen={openReadback} />
-                </motion.div>
-                <FirstRunOverlay
-                  presentation={firstRun}
-                  projects={projects}
-                  insets={{ left: safeHeaderLeftWidth, right: safeHeaderRightWidth }}
-                  onCreateProject={createProjectInHome}
-                  onStartNewChatWithPrompt={startNewChatWithPrompt}
-                  onStartNewChat={startNewChatInProject}
-                  onOpenSettings={openSettingsPath}
-                />
-              </>
-            </FileReferenceRouterProvider>
+                          }}
+                          settled={{
+                            content: () => (
+                              <WorkbenchSessionScopePath
+                                thread={APP_SHELL_ROUTE_THREAD_SCOPE_DESCRIPTOR}
+                                route={{ routeKey: settledPath!, kind: "settled" }}
+                                selected
+                              >
+                                {settledRouteShell}
+                              </WorkbenchSessionScopePath>
+                            ),
+                          }}
+                          session={{
+                            content: () =>
+                              projectSceneRoute ??
+                              singletonSceneRoute ??
+                              activeSessionRoute ?? (
+                                <WorkbenchEmptyRoute
+                                  activeProjectId={activeProjectId}
+                                  projectCatalogError={projectCatalogError}
+                                  onRetryProjects={onRetryProjects}
+                                  onStartProjectlessChat={() => {
+                                    void startNewChatInProject(null);
+                                  }}
+                                />
+                              ),
+                            afterMain: pageStageHistoryModal ? (
+                              <HistoryPanel
+                                key={workbenchPageEditorKey(
+                                  pageStageHistoryModal.sceneOwner,
+                                  pageStageHistoryModal.surfaceId,
+                                )}
+                                descriptor={pageStageHistoryModal.descriptor}
+                                pageTitle={pageStageHistoryModal.pageTitle}
+                                pageMarkdown={pageStageHistoryModal.pageMarkdown}
+                                projectWorkspacePath={pageStageHistoryModal.workspaceRoot}
+                                open
+                                onClose={closePageStageHistoryModal}
+                              />
+                            ) : null,
+                          }}
+                        />
+                      </WorkbenchWorkspaceFrame>
+                    </WorkbenchTitlebarProvider>
+                    <ReadbackHost onOpen={openReadback} />
+                  </motion.div>
+                  <FirstRunOverlay
+                    presentation={firstRun}
+                    projects={projects}
+                    insets={{ left: safeHeaderLeftWidth, right: safeHeaderRightWidth }}
+                    onCreateProject={createProjectInHome}
+                    onStartNewChatWithPrompt={startNewChatWithPrompt}
+                    onStartNewChat={startNewChatInProject}
+                    onOpenSettings={openSettingsPath}
+                  />
+                </>
+              </FileReferenceRouterProvider>
+            </LibraryImportLauncherProvider>
           </NodexReferenceRouterProvider>
         </NodexTooltipProvider>
       </HeaderActionProvider>

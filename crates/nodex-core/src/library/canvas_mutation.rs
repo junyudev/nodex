@@ -1279,6 +1279,77 @@ fn canvas_mutation_effects(
     }
 }
 
+pub(super) struct ImportedCanvas<'a> {
+    pub(super) id: &'a str,
+    pub(super) document_id: &'a str,
+    pub(super) title: &'a str,
+    pub(super) destination: &'a LibraryCanvasDestination,
+    pub(super) scene: crate::document::CanvasScene,
+    pub(super) assets_root: &'a Path,
+}
+
+pub(super) fn create_import_canvas(
+    scope: &DurableMutationScope<'_>,
+    context: &BoundModuleContext,
+    canvas: ImportedCanvas<'_>,
+) -> Result<MutationEffects, StoreError> {
+    validate_uuid_v7("canvas_id", canvas.id)?;
+    validate_uuid_v7("document_id", canvas.document_id)?;
+    let connection = scope.connection();
+    let library = &context.library_id.0;
+    let display_name = validate_display_name(canvas.title)?;
+    let resolved = resolve_destination(connection, context, library, canvas.destination)?;
+    let head = create_canvas_records(
+        connection,
+        library,
+        canvas.id,
+        canvas.document_id,
+        display_name,
+        &resolved,
+        None,
+        Some(canvas.scene),
+        canvas.assets_root,
+        scope.committed_at(),
+    )?;
+    let parent_commit = resolved
+        .parent
+        .document
+        .as_ref()
+        .map(|parent| {
+            let operations = insertion_operations(
+                &resolved.parent,
+                resolved.insertion.as_ref(),
+                PlacementAction::Insert(embedded_resource_block(canvas.id, CANVAS_OWNER_TYPE)),
+            )?;
+            persist_parent_operations_detailed_with_local_commit(
+                connection,
+                ParentDocumentWriteContext {
+                    actor_project_id: resolved.parent.actor_project_id.as_deref(),
+                    store_epoch: scope.store_epoch(),
+                    operation_id: scope.evidence().operation_id(),
+                    commit: scope.evidence(),
+                },
+                "canvas-insert",
+                parent,
+                &operations,
+                super::mutation::ParentDocumentPlacement::Genesis(&[canvas.id.to_owned()]),
+            )
+        })
+        .transpose()?;
+    Ok(canvas_mutation_effects(
+        "create_canvas",
+        canvas.id,
+        canvas.document_id,
+        None,
+        1,
+        1,
+        &resolved,
+        head,
+        parent_commit.into_iter().collect(),
+        scope.committed_at().to_owned(),
+    ))
+}
+
 pub(super) fn create_recovery_canvas(
     scope: &DurableMutationScope<'_>,
     context: &BoundModuleContext,

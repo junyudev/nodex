@@ -2,7 +2,6 @@ import type { ContentRoutingContext } from "../../shared/content-routing-context
 import type { DataSourcePropertyRecordV2 } from "../../shared/database-module-v2";
 import type { ProjectAppearance } from "../../shared/project-appearance";
 import { appScope, scopedAtom, type ScopeHandle } from "./maitai";
-import type { BoardSummaryColumn } from "./types";
 
 export interface PageCreateTarget {
   readonly surfaceId: string;
@@ -16,7 +15,6 @@ export interface PageCreateTarget {
   readonly clientSessionId: string;
   readonly routingContext: ContentRoutingContext;
   readonly properties: readonly DataSourcePropertyRecordV2[];
-  readonly columns: readonly Pick<BoardSummaryColumn, "id" | "name">[];
 }
 
 interface PageCreateTargetRegistration {

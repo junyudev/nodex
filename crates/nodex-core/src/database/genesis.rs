@@ -12,6 +12,7 @@ pub(crate) fn create_database_authority_records(
     data_source_id: &str,
     view_id: &str,
     name: &str,
+    include_status: bool,
     now: &str,
 ) -> Result<(), StoreError> {
     connection.execute(
@@ -35,7 +36,7 @@ pub(crate) fn create_database_authority_records(
             now
         ],
     )?;
-    let initial_properties = initial_property_definitions(true);
+    let initial_properties = initial_property_definitions(include_status);
     let initial_property_count = initial_properties.len();
     for (index, (id, property_name, value_type, config)) in
         initial_properties.into_iter().enumerate()
@@ -81,7 +82,12 @@ pub(crate) fn create_database_authority_records(
         "INSERT INTO data_source_relation_properties(data_source_id, property_id, target_data_source_id, cardinality) VALUES (?1, 'blocked_by', ?1, 'many')",
         [data_source_id],
     )?;
-    let current_view_config = json!({
+    let (view_name, layout) = if include_status {
+        ("Board", "board")
+    } else {
+        ("List", "list")
+    };
+    let mut current_view_config = json!({
         "schemaKey": "nodex.database-view",
         "schemaVersion": 6,
         "rules": {
@@ -111,15 +117,24 @@ pub(crate) fn create_database_authority_records(
             }
         }
     });
+    if !include_status {
+        current_view_config["presentation"]["group"] = Value::Null;
+        current_view_config["presentation"]["display"]["fields"]
+            .as_array_mut()
+            .expect("initial display fields are an array")
+            .remove(0);
+    }
     connection.execute(
         "INSERT INTO database_views(\
            id, database_block_id, data_source_id, name, layout, config_json, revision, \
            rank_key, lifecycle, created_at, updated_at\
-         ) VALUES (?1, ?2, ?3, 'Board', 'board', ?4, 1, ?5, 'active', ?6, ?6)",
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, 'active', ?8, ?8)",
         params![
             view_id,
             database_id,
             data_source_id,
+            view_name,
+            layout,
             serde_json::to_string(&current_view_config)
                 .map_err(|_| internal("Initial View config"))?,
             fractional_rank(1, 1),
@@ -136,25 +151,23 @@ pub(crate) fn create_database_authority_records(
     Err(corrupt("Created Database Container disappeared"))
 }
 
+pub(super) fn initial_status_option_config() -> Value {
+    json!({
+        "options": [
+            { "id": "triage", "name": "Triage" },
+            { "id": "plan", "name": "Todo" },
+            { "id": "doing", "name": "In Progress" },
+            { "id": "review", "name": "In Review" },
+            { "id": "done", "name": "Done" },
+            { "id": "canceled", "name": "Canceled" }
+        ]
+    })
+}
+
 fn initial_property_definitions(
-    includes_task_parent: bool,
+    include_status: bool,
 ) -> Vec<(&'static str, &'static str, &'static str, Value)> {
     let mut definitions = vec![
-        (
-            "status",
-            "Status",
-            "select",
-            json!({
-                "options": [
-                    { "id": "triage", "name": "Triage" },
-                    { "id": "plan", "name": "Todo" },
-                    { "id": "doing", "name": "In Progress" },
-                    { "id": "review", "name": "In Review" },
-                    { "id": "done", "name": "Done" },
-                    { "id": "canceled", "name": "Canceled" }
-                ]
-            }),
-        ),
         (
             "priority",
             "Priority",
@@ -185,20 +198,26 @@ fn initial_property_definitions(
         ("scheduled_start", "Scheduled start", "datetime", json!({})),
         ("scheduled_end", "Scheduled end", "datetime", json!({})),
     ];
-    if includes_task_parent {
-        definitions.push((
+    if include_status {
+        definitions.insert(
+            0,
+            ("status", "Status", "select", initial_status_option_config()),
+        );
+    }
+    definitions.extend([
+        (
             super::property_semantics::TASK_PARENT_PROPERTY_ID,
             "Part of",
             "relation",
             json!({}),
-        ));
-        definitions.push((
+        ),
+        (
             super::property_semantics::BLOCKED_BY_PROPERTY_ID,
             "Waits for",
             "relation",
             json!({}),
-        ));
-    }
+        ),
+    ]);
     definitions
 }
 

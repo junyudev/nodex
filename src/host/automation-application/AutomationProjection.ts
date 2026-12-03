@@ -180,7 +180,7 @@ const projectOccurrenceRecurrence = (
 };
 
 export const projectPageOccurrence = (occurrence: CoreScheduledPageOccurrence): PageOccurrence => {
-  if (!isWorkflowStatus(occurrence.status)) {
+  if (occurrence.status != null && !isWorkflowStatus(occurrence.status)) {
     throw new Error("Core Scheduled Page workflow status is invalid");
   }
   const occurrenceStart = new Date(occurrence.occurrence_start_ms);
@@ -204,8 +204,8 @@ export const projectPageOccurrence = (occurrence: CoreScheduledPageOccurrence): 
     id: occurrence.occurrence_id,
     pageId: occurrence.page_id,
     pageKey: occurrence.page_key ?? null,
-    status: occurrence.status,
-    statusName: occurrence.status_name,
+    status: occurrence.status ?? null,
+    statusName: occurrence.status_name ?? null,
     archived: occurrence.archived,
     title: occurrence.title,
     richTitle: canonicalizePortableRichText(occurrence.rich_title),

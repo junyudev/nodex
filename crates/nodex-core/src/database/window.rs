@@ -3387,14 +3387,6 @@ fn resolve_agent_projection_property_ids(
     Ok(requested)
 }
 
-fn normalize_completion_capability(completion: &mut ViewCompletion, supported: bool) {
-    if supported {
-        return;
-    }
-    completion.range = ViewCompletedRange::All;
-    completion.order_by_recency = false;
-}
-
 fn completion_cutoff(completion: &ViewCompletion) -> Result<Option<String>, StoreError> {
     let days = match completion.range {
         ViewCompletedRange::All | ViewCompletedRange::None => return Ok(None),
@@ -3426,15 +3418,25 @@ fn refresh_effective_presentation(
         ("owner".to_owned(), "assignment".to_owned()),
         ("assignee".to_owned(), "assignment".to_owned()),
     ]);
+    if !view.task_status_capable {
+        super::view_contract::remove_workflow_status(&mut view.config);
+    }
     let property_ids = properties
         .iter()
         .map(|(id, _)| id.clone())
         .collect::<Vec<_>>();
     let properties = BTreeMap::from_iter(properties);
+    let collection_board = !view.task_status_capable && matches!(view.layout, ViewLayout::Board);
+    let groupable = |value_type: &str| {
+        if collection_board {
+            return matches!(value_type, "select" | "multi_select");
+        }
+        value_type != "relation"
+    };
     let valid_group = |group: &ViewGroup| {
         properties
             .get(&group.property_id)
-            .is_some_and(|value_type| value_type != "relation")
+            .is_some_and(|value_type| groupable(value_type))
     };
     if !view
         .config
@@ -3443,7 +3445,21 @@ fn refresh_effective_presentation(
         .as_ref()
         .is_some_and(valid_group)
     {
-        view.config.presentation.group = None;
+        view.config.presentation.group = if collection_board {
+            property_ids
+                .iter()
+                .filter(|id| {
+                    properties
+                        .get(*id)
+                        .is_some_and(|value_type| groupable(value_type))
+                })
+                .min_by_key(|id| id.as_str() != "tags")
+                .map(|id| ViewGroup {
+                    property_id: id.clone(),
+                })
+        } else {
+            None
+        };
     }
     if view.config.presentation.group.is_none()
         || !view
@@ -3524,10 +3540,6 @@ fn refresh_effective_presentation(
     if !empty_groups_supported {
         view.config.presentation.display.show_empty_groups = false;
     }
-    normalize_completion_capability(
-        &mut view.config.presentation.completion,
-        view.task_status_capable,
-    );
     view.completion_cutoff = completion_cutoff(&view.config.presentation.completion)?;
     Ok(())
 }
@@ -3902,7 +3914,12 @@ fn compact_value_projections_for_ids(
         .map(|property_id| bind(parameters, SqlValue::Text(property_id)))
         .collect::<Vec<_>>()
         .join(", ");
-    let predicate = format!("value.property_id IN ({placeholders})");
+    let predicate = format!(
+        "value.property_id IN ({placeholders}) AND (value.property_id <> 'status' OR EXISTS (
+            SELECT 1 FROM data_source_properties property WHERE property.data_source_id = value.data_source_id
+              AND property.id = value.property_id AND property.lifecycle = 'active'
+        ))"
+    );
     let canonical_values = format!(
         "COALESCE((SELECT json_group_object(value.property_id, json(value.value_json)) \
          FROM data_source_property_values value \
@@ -4571,12 +4588,19 @@ fn canonical_property_value_json_expression(
     }
     validate_property_id(property_id)?;
     let property = bind(parameters, SqlValue::Text(property_id.to_owned()));
+    let active_status = if property_id == super::property_semantics::STATUS_PROPERTY_ID {
+        "AND EXISTS (SELECT 1 FROM data_source_properties property
+          WHERE property.data_source_id = property_value.data_source_id
+            AND property.id = property_value.property_id AND property.lifecycle = 'active')"
+    } else {
+        ""
+    };
     Ok(format!(
         "(SELECT property_value.value_json \
          FROM data_source_property_values property_value \
          WHERE property_value.data_source_id = membership.data_source_id \
            AND property_value.membership_id = membership.id \
-           AND property_value.property_id = {property})"
+           AND property_value.property_id = {property} {active_status})"
     ))
 }
 

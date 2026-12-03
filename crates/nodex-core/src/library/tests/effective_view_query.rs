@@ -52,6 +52,7 @@ impl ViewFixture {
         base.apply(
             "view-database",
             LibraryIntent::CreateDatabase {
+                include_status: None,
                 database_id: DATABASE.into(),
                 data_source_id: SOURCE.into(),
                 view_id: VIEW.into(),
@@ -922,6 +923,7 @@ fn effective_queries_include_cross_project_relation_targets_and_filters() {
     fixture.base.apply(
         "foreign",
         LibraryIntent::CreateDatabase {
+            include_status: None,
             database_id: FOREIGN_DATABASE.into(),
             data_source_id: FOREIGN_SOURCE.into(),
             view_id: FOREIGN_VIEW.into(),
@@ -1388,6 +1390,7 @@ fn database_view_search_composes_scope_filter_groups_and_keyset_windows() {
     fixture.base.apply(
         "foreign-search-source",
         LibraryIntent::CreateDatabase {
+            include_status: None,
             database_id: FOREIGN_DATABASE.into(),
             data_source_id: FOREIGN_SOURCE.into(),
             view_id: FOREIGN_VIEW.into(),

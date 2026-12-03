@@ -1,3 +1,8 @@
+import * as Clock from "effect/Clock";
+import {
+  isLibraryImportActive,
+  type LibraryImportSourceKind,
+} from "../../../src/shared/library-import";
 import type { ProjectWorkspace } from "../../../src/main/project-application/ProjectWorkspace";
 import { seedDecisionRun } from "../seed/decision-run";
 import { agentAttributionLabel } from "../../../src/shared/agents/registry";
@@ -652,6 +657,43 @@ export class CoreClientSeedAdapter implements ScenarioSeedPort {
         },
       },
     });
+  }
+
+  async completeLibraryImport(
+    sourcePath: string,
+    kind: LibraryImportSourceKind,
+  ): Promise<{ readonly importId: string; readonly rootPageId: string }> {
+    return await runScenarioLibrary(this.#runtime, (library) =>
+      Effect.gen(function* () {
+        let summary = yield* library.applyImport(createUuidV7(), {
+          kind: "start_import",
+          source_kind: kind,
+          source_path: sourcePath,
+          destination: { kind: "library" },
+          options: { modes: {}, skipped: [] },
+        });
+        const deadline = (yield* Clock.currentTimeMillis) + 20_000;
+        while (
+          isLibraryImportActive(summary.state) &&
+          (yield* Clock.currentTimeMillis) < deadline
+        ) {
+          yield* Effect.sleep("100 millis");
+          const report = yield* library.readImport({ kind: "import", import_id: summary.importId });
+          if (report.kind !== "import") {
+            return yield* Effect.fail(new Error("Core returned an unexpected import report"));
+          }
+          summary = report.value.summary;
+        }
+        if (summary.state !== "completed" || !summary.rootPageId || summary.progress.failed > 0) {
+          return yield* Effect.fail(
+            new Error(
+              `Import seed ended in ${summary.state} with ${summary.progress.failed} failed items${summary.error ? `: ${summary.error}` : ""}`,
+            ),
+          );
+        }
+        return { importId: summary.importId, rootPageId: summary.rootPageId };
+      }),
+    );
   }
 
   async createProject(input: ProjectCreateInput): Promise<Project> {

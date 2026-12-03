@@ -155,7 +155,11 @@ pub(super) fn read(
                 limit,
             )?,
         }),
-        LibraryRead::Metadata | LibraryRead::StructuralHistoryStates { .. } => {
+        LibraryRead::Metadata
+        | LibraryRead::ImportPreview { .. }
+        | LibraryRead::Imports { .. }
+        | LibraryRead::Import { .. }
+        | LibraryRead::StructuralHistoryStates { .. } => {
             Err(invalid("Read is assembled by the Library Module"))
         }
         LibraryRead::Children {

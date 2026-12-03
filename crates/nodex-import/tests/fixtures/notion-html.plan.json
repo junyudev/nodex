@@ -1,0 +1,876 @@
+{
+  "kind": "notion",
+  "name": "Home",
+  "items": [
+    {
+      "kind": "file",
+      "id": "file-1",
+      "path": "Home 11111111111111111111111111111111/diagram.png",
+      "name": "diagram.png",
+      "size": 68,
+      "origin": {
+        "path": "Home 11111111111111111111111111111111/diagram.png"
+      }
+    },
+    {
+      "kind": "page",
+      "id": "page-1",
+      "document_id": "doc-1",
+      "parent": {
+        "kind": "destination"
+      },
+      "title": "Home",
+      "body": [
+        {
+          "content": {
+            "headerCols": 1,
+            "rows": [
+              {
+                "cells": [
+                  {
+                    "content": [
+                      {
+                        "text": "Created",
+                        "type": "text"
+                      }
+                    ]
+                  },
+                  {
+                    "content": [
+                      {
+                        "props": {
+                          "start": "2024-02-01T08:00:00Z"
+                        },
+                        "type": "dateMention"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "type": "tableContent"
+          },
+          "type": "table"
+        },
+        {
+          "content": [
+            {
+              "text": "Hello ",
+              "type": "text"
+            },
+            {
+              "styles": {
+                "bold": true
+              },
+              "text": "world",
+              "type": "text"
+            },
+            {
+              "text": " ",
+              "type": "text"
+            },
+            {
+              "styles": {
+                "textColor": "green"
+              },
+              "text": "green",
+              "type": "text"
+            },
+            {
+              "text": " and ",
+              "type": "text"
+            },
+            {
+              "styles": {
+                "backgroundColor": "pink"
+              },
+              "text": "pink",
+              "type": "text"
+            },
+            {
+              "text": ".",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        },
+        {
+          "children": [
+            {
+              "content": [
+                {
+                  "text": "More detail.",
+                  "type": "text"
+                }
+              ],
+              "type": "paragraph"
+            }
+          ],
+          "content": [
+            {
+              "text": "Tip",
+              "type": "text"
+            }
+          ],
+          "type": "callout"
+        },
+        {
+          "children": [
+            {
+              "content": [
+                {
+                  "text": "Hidden body",
+                  "type": "text"
+                }
+              ],
+              "type": "paragraph"
+            }
+          ],
+          "content": [
+            {
+              "text": "Fold",
+              "type": "text"
+            }
+          ],
+          "type": "toggleListItem"
+        },
+        {
+          "children": [
+            {
+              "children": [
+                {
+                  "content": [
+                    {
+                      "text": "Child",
+                      "type": "text"
+                    }
+                  ],
+                  "type": "bulletListItem"
+                }
+              ],
+              "content": [
+                {
+                  "text": "Third",
+                  "type": "text"
+                }
+              ],
+              "props": {
+                "start": 3
+              },
+              "type": "numberedListItem"
+            },
+            {
+              "content": [
+                {
+                  "text": "Fourth",
+                  "type": "text"
+                }
+              ],
+              "type": "numberedListItem"
+            }
+          ],
+          "content": [
+            {
+              "text": "Folded heading",
+              "type": "text"
+            }
+          ],
+          "props": {
+            "isToggleable": true,
+            "level": 2
+          },
+          "type": "heading"
+        },
+        {
+          "content": [
+            {
+              "text": "Done",
+              "type": "text"
+            }
+          ],
+          "props": {
+            "checked": true
+          },
+          "type": "checkListItem"
+        },
+        {
+          "content": [
+            {
+              "text": "Pending",
+              "type": "text"
+            }
+          ],
+          "type": "checkListItem"
+        },
+        {
+          "content": [
+            {
+              "text": "First column",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        },
+        {
+          "content": [
+            {
+              "text": "Second column",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        },
+        {
+          "content": [
+            {
+              "text": "Synced text",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        },
+        {
+          "content": [
+            {
+              "text": "let a = 3;",
+              "type": "text"
+            }
+          ],
+          "props": {
+            "language": "typescript"
+          },
+          "type": "codeBlock"
+        },
+        {
+          "content": [
+            {
+              "text": "a^2 + b^2",
+              "type": "text"
+            }
+          ],
+          "type": "mathBlock"
+        },
+        {
+          "type": "divider"
+        },
+        {
+          "content": {
+            "headerCols": 1,
+            "headerRows": 1,
+            "rows": [
+              {
+                "cells": [
+                  {
+                    "content": [
+                      {
+                        "text": "Size",
+                        "type": "text"
+                      }
+                    ]
+                  },
+                  {
+                    "content": [
+                      {
+                        "text": "Value",
+                        "type": "text"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "cells": [
+                  {
+                    "content": [
+                      {
+                        "text": "Small",
+                        "type": "text"
+                      }
+                    ]
+                  },
+                  {
+                    "content": [
+                      {
+                        "text": "1",
+                        "type": "text"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "type": "tableContent"
+          },
+          "type": "table"
+        },
+        {
+          "props": {
+            "caption": "The diagram",
+            "url": "nodex://files/file-1"
+          },
+          "type": "image"
+        },
+        {
+          "content": [
+            {
+              "content": [
+                {
+                  "text": "Documentation",
+                  "type": "text"
+                }
+              ],
+              "href": "https://example.com/guide",
+              "type": "link"
+            }
+          ],
+          "type": "paragraph"
+        },
+        {
+          "content": [
+            {
+              "content": [
+                {
+                  "text": "Media",
+                  "type": "text"
+                }
+              ],
+              "href": "https://example.com/media",
+              "type": "link"
+            }
+          ],
+          "type": "paragraph"
+        },
+        {
+          "content": [
+            {
+              "text": "Read ",
+              "type": "text"
+            },
+            {
+              "content": [
+                {
+                  "text": "the guide",
+                  "type": "text"
+                }
+              ],
+              "href": "nodex://pages/page-2",
+              "type": "link"
+            },
+            {
+              "text": " or the missing note.",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        }
+      ],
+      "origin": {
+        "path": "Home 11111111111111111111111111111111.html",
+        "source_id": "11111111111111111111111111111111",
+        "created": "2024-02-01T08:00:00Z"
+      }
+    },
+    {
+      "kind": "page",
+      "id": "page-2",
+      "document_id": "doc-2",
+      "parent": {
+        "kind": "page",
+        "page_id": "page-1"
+      },
+      "title": "Guide",
+      "body": [
+        {
+          "content": [
+            {
+              "text": "Back to ",
+              "type": "text"
+            },
+            {
+              "props": {
+                "targetPageId": "page-1"
+              },
+              "type": "pageMention"
+            },
+            {
+              "text": ".",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        },
+        {
+          "props": {
+            "targetBlockId": "page-3"
+          },
+          "type": "pageRef"
+        }
+      ],
+      "origin": {
+        "path": "Home 11111111111111111111111111111111/Guide 55555555555555555555555555555555.html",
+        "source_id": "55555555555555555555555555555555"
+      }
+    },
+    {
+      "kind": "database",
+      "id": "db-1",
+      "data_source_id": "ds-1",
+      "parent": {
+        "kind": "page",
+        "page_id": "page-1"
+      },
+      "title": "Projects",
+      "workflow": {
+        "names": {
+          "doing": "Investigating",
+          "done": "Done"
+        }
+      },
+      "properties": [
+        {
+          "id": "p-1",
+          "name": "Effort",
+          "schema": {
+            "kind": "select"
+          },
+          "options": [
+            {
+              "id": "o-1",
+              "name": "Small",
+              "color": "green"
+            }
+          ]
+        },
+        {
+          "id": "p-2",
+          "name": "Topics",
+          "schema": {
+            "kind": "multi_select"
+          },
+          "options": [
+            {
+              "id": "o-2",
+              "name": "Research",
+              "color": "blue"
+            },
+            {
+              "id": "o-3",
+              "name": "Design",
+              "color": "pink"
+            }
+          ]
+        },
+        {
+          "id": "p-3",
+          "name": "Due",
+          "schema": {
+            "kind": "date"
+          }
+        },
+        {
+          "id": "p-4",
+          "name": "Ready",
+          "schema": {
+            "kind": "checkbox"
+          }
+        },
+        {
+          "id": "p-5",
+          "name": "Estimate",
+          "schema": {
+            "kind": "number"
+          }
+        },
+        {
+          "id": "p-6",
+          "name": "Related",
+          "schema": {
+            "kind": "relation",
+            "target_data_source_id": "ds-1",
+            "many": true
+          }
+        },
+        {
+          "id": "p-7",
+          "name": "Site",
+          "schema": {
+            "kind": "text"
+          }
+        },
+        {
+          "id": "p-8",
+          "name": "Contact",
+          "schema": {
+            "kind": "text"
+          }
+        },
+        {
+          "id": "p-9",
+          "name": "People",
+          "schema": {
+            "kind": "text"
+          }
+        },
+        {
+          "id": "p-10",
+          "name": "Formula",
+          "schema": {
+            "kind": "number"
+          }
+        },
+        {
+          "id": "p-11",
+          "name": "Rollup",
+          "schema": {
+            "kind": "text"
+          }
+        },
+        {
+          "id": "p-12",
+          "name": "Created",
+          "schema": {
+            "kind": "datetime"
+          }
+        },
+        {
+          "id": "p-13",
+          "name": "Last edited",
+          "schema": {
+            "kind": "datetime"
+          }
+        }
+      ],
+      "views": [
+        {
+          "id": "view-1",
+          "name": "Projects list",
+          "layout": "list",
+          "shown": [
+            "status",
+            "p-1",
+            "p-2",
+            "p-3"
+          ]
+        },
+        {
+          "id": "view-2",
+          "name": "Workflow",
+          "layout": "board",
+          "group_by": "status",
+          "shown": [
+            "status",
+            "p-1",
+            "p-2",
+            "p-3"
+          ]
+        }
+      ],
+      "origin": {
+        "path": "Home 11111111111111111111111111111111/Projects 22222222222222222222222222222222.html",
+        "source_id": "22222222222222222222222222222222"
+      }
+    },
+    {
+      "kind": "page",
+      "id": "page-4",
+      "document_id": "doc-3",
+      "parent": {
+        "kind": "data_source",
+        "data_source_id": "ds-1"
+      },
+      "title": "Project B",
+      "body": [
+        {
+          "content": [
+            {
+              "text": "Completed.",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        }
+      ],
+      "values": [
+        {
+          "kind": "status",
+          "stage": "done"
+        }
+      ],
+      "origin": {
+        "path": "Home 11111111111111111111111111111111/Projects 22222222222222222222222222222222/Project B 44444444444444444444444444444444.html",
+        "source_id": "44444444444444444444444444444444"
+      }
+    },
+    {
+      "kind": "file",
+      "id": "file-2",
+      "path": "Home 11111111111111111111111111111111/Projects 22222222222222222222222222222222/specs/brief.pdf",
+      "name": "brief.pdf",
+      "size": 25,
+      "origin": {
+        "path": "Home 11111111111111111111111111111111/Projects 22222222222222222222222222222222/specs/brief.pdf"
+      }
+    },
+    {
+      "kind": "page",
+      "id": "page-3",
+      "document_id": "doc-4",
+      "parent": {
+        "kind": "data_source",
+        "data_source_id": "ds-1"
+      },
+      "title": "Project A",
+      "body": [
+        {
+          "content": [
+            {
+              "text": "Project work.",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        }
+      ],
+      "values": [
+        {
+          "kind": "status",
+          "stage": "doing"
+        },
+        {
+          "kind": "property",
+          "property_id": "p-1",
+          "value": {
+            "kind": "select",
+            "option_id": "o-1"
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-2",
+          "value": {
+            "kind": "multi_select",
+            "option_ids": [
+              "o-2",
+              "o-3"
+            ]
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-3",
+          "value": {
+            "kind": "date",
+            "value": "2024-02-03"
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-4",
+          "value": {
+            "kind": "checkbox",
+            "value": true
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-5",
+          "value": {
+            "kind": "number",
+            "value": 1200.0
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-7",
+          "value": {
+            "kind": "text",
+            "value": "https://example.com/"
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-8",
+          "value": {
+            "kind": "text",
+            "value": "test@example.com"
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-9",
+          "value": {
+            "kind": "text",
+            "value": "Lin"
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-10",
+          "value": {
+            "kind": "number",
+            "value": 16.0
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-11",
+          "value": {
+            "kind": "text",
+            "value": "Summary"
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-12",
+          "value": {
+            "kind": "datetime",
+            "value": "2024-02-01T08:00:00Z"
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-13",
+          "value": {
+            "kind": "datetime",
+            "value": "2024-02-02T09:10:00Z"
+          }
+        }
+      ],
+      "origin": {
+        "path": "Home 11111111111111111111111111111111/Projects 22222222222222222222222222222222/Project A 33333333333333333333333333333333.html",
+        "source_id": "33333333333333333333333333333333",
+        "created": "2024-02-01T08:00:00Z",
+        "updated": "2024-02-02T09:10:00Z"
+      }
+    },
+    {
+      "kind": "file_entry",
+      "page_id": "page-3",
+      "file_id": "file-2",
+      "path": "specs/brief.pdf"
+    },
+    {
+      "kind": "relations",
+      "page_id": "page-3",
+      "property_id": "p-6",
+      "target_page_ids": [
+        "page-4"
+      ]
+    }
+  ],
+  "totals": {
+    "pages": 4,
+    "databases": 1,
+    "files": 2,
+    "file_bytes": 93,
+    "canvases": 0,
+    "links": 3,
+    "unresolved_links": 1
+  },
+  "notices": [
+    {
+      "code": "unresolved_link",
+      "count": 1,
+      "samples": [
+        {
+          "path": "Home 11111111111111111111111111111111.html",
+          "page_id": "page-1",
+          "detail": "missing.html"
+        }
+      ]
+    },
+    {
+      "code": "unsupported_embed",
+      "count": 1,
+      "samples": [
+        {
+          "path": "Home 11111111111111111111111111111111.html",
+          "page_id": "page-1"
+        }
+      ]
+    },
+    {
+      "code": "columns_flattened",
+      "count": 1,
+      "samples": [
+        {
+          "path": "Home 11111111111111111111111111111111.html",
+          "page_id": "page-1"
+        }
+      ]
+    },
+    {
+      "code": "computed_value_copied",
+      "count": 2,
+      "samples": [
+        {
+          "path": "Home 11111111111111111111111111111111/Projects 22222222222222222222222222222222/Project A 33333333333333333333333333333333.html",
+          "page_id": "page-3",
+          "detail": "Formula"
+        },
+        {
+          "path": "Home 11111111111111111111111111111111/Projects 22222222222222222222222222222222/Project A 33333333333333333333333333333333.html",
+          "page_id": "page-3",
+          "detail": "Rollup"
+        }
+      ]
+    },
+    {
+      "code": "property_became_text",
+      "count": 3,
+      "samples": [
+        {
+          "path": "Home 11111111111111111111111111111111/Projects 22222222222222222222222222222222/Project A 33333333333333333333333333333333.html",
+          "page_id": "page-3",
+          "detail": "Site"
+        },
+        {
+          "path": "Home 11111111111111111111111111111111/Projects 22222222222222222222222222222222/Project A 33333333333333333333333333333333.html",
+          "page_id": "page-3",
+          "detail": "Contact"
+        },
+        {
+          "path": "Home 11111111111111111111111111111111/Projects 22222222222222222222222222222222/Project A 33333333333333333333333333333333.html",
+          "page_id": "page-3",
+          "detail": "People"
+        }
+      ]
+    },
+    {
+      "code": "relation_outside_import",
+      "count": 1,
+      "samples": [
+        {
+          "path": "Home 11111111111111111111111111111111/Projects 22222222222222222222222222222222/Project A 33333333333333333333333333333333.html",
+          "page_id": "page-3",
+          "detail": "Related"
+        }
+      ]
+    },
+    {
+      "code": "unsupported_block",
+      "count": 1,
+      "samples": [
+        {
+          "path": "Home 11111111111111111111111111111111.html",
+          "page_id": "page-1",
+          "detail": "Table of contents"
+        }
+      ]
+    },
+    {
+      "code": "page_decoration_dropped",
+      "count": 2,
+      "samples": [
+        {
+          "path": "Home 11111111111111111111111111111111.html",
+          "page_id": "page-1"
+        },
+        {
+          "path": "Home 11111111111111111111111111111111.html",
+          "page_id": "page-1"
+        }
+      ]
+    }
+  ]
+}

@@ -87,11 +87,24 @@ pub(crate) fn is_custom_property_id(value: &str) -> bool {
 }
 
 pub(crate) fn is_required_property_id(value: &str) -> bool {
-    matches!(value, STATUS_PROPERTY_ID | TASK_PARENT_PROPERTY_ID)
+    value == TASK_PARENT_PROPERTY_ID
 }
 
-/// A required scalar has a non-empty default. Parent is schema-required,
-/// but its empty Relation is how a root Page is represented.
+pub(crate) fn source_tracks_work(
+    connection: &Connection,
+    data_source_id: &str,
+) -> Result<bool, StoreError> {
+    connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM data_source_properties
+         WHERE data_source_id = ?1 AND id = ?2 AND lifecycle = 'active')",
+            params![data_source_id, STATUS_PROPERTY_ID],
+            |row| row.get(0),
+        )
+        .map_err(StoreError::from)
+}
+
+/// Status needs a non-empty value when its Property is active.
 pub(crate) fn required_scalar_default(property_id: &str) -> Option<&'static str> {
     (property_id == STATUS_PROPERTY_ID).then_some(STATUS_OPTION_IDS[0])
 }

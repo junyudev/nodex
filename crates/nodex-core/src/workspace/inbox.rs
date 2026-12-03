@@ -244,6 +244,7 @@ fn ensure_registry(
         &registry.data_source_id,
         &registry.view_id,
         INBOX_DATABASE_NAME,
+        true,
         now,
     )?;
     // `IN-12` reads well in chat; fall back to a derived prefix when `IN` is taken.
@@ -1073,8 +1074,10 @@ pub(super) fn move_message_status(
                 "SELECT membership.data_source_id,json_extract(status.value_json,'$'),COALESCE(status.revision,0)
                  FROM pages page JOIN data_source_page_memberships membership ON membership.page_block_id=page.block_id
                    AND page.parent_kind='data_source' AND membership.data_source_id=page.parent_id AND membership.removed_at IS NULL
+                 LEFT JOIN data_source_properties property ON property.data_source_id=membership.data_source_id
+                   AND property.id='status' AND property.lifecycle='active'
                  LEFT JOIN data_source_property_values status ON status.data_source_id=membership.data_source_id
-                   AND status.membership_id=membership.id AND status.property_id='status'
+                   AND status.membership_id=membership.id AND status.property_id=property.id
                  WHERE page.block_id=?1", [page], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
             ).optional()?;
             let Some((data_source_id, stage, revision)) = row else {

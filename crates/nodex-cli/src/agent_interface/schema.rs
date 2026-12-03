@@ -141,6 +141,10 @@ pub(super) fn result(path: &[&str]) -> Value {
             document::<nodex_core_contracts::library::LibraryPageFileInventory>()
         }
         ["page", "file", "read"] => document::<crate::page_files::PageFileDownloadResult>(),
+        ["import", "preview"] => document::<nodex_core_contracts::library::ImportPreview>(),
+        ["import", "list"] => document::<Vec<nodex_core_contracts::library::ImportSummary>>(),
+        ["import", "show"] => document::<nodex_core_contracts::library::ImportReport>(),
+        ["import", _] => document::<nodex_core_contracts::library::ImportSummary>(),
         ["file", "read"] => document::<crate::files::FileDownloadResult>(),
         ["file", _] | ["page", "file", _] => document::<crate::files::FileMutationResult>(),
         ["history"] => document::<LibraryPageHistoryPage>(),

@@ -1,0 +1,68 @@
+{
+  "kind": "notion",
+  "name": "notion-markdown",
+  "root": {
+    "key": "",
+    "title": "notion-markdown",
+    "kind": "root",
+    "pages": 1,
+    "files": 0,
+    "mode": "pages",
+    "skipped_by_default": false,
+    "children": [
+      {
+        "key": "Reading 66666666666666666666666666666666",
+        "title": "Reading",
+        "kind": "database",
+        "pages": 2,
+        "files": 0,
+        "mode": "database",
+        "database": {
+          "keeps_folder_page": false,
+          "tracks_work": false,
+          "properties": [
+            {
+              "name": "Count",
+              "kind": "number"
+            },
+            {
+              "name": "Finished",
+              "kind": "checkbox"
+            },
+            {
+              "name": "Date",
+              "kind": "date"
+            },
+            {
+              "name": "URL",
+              "kind": "text"
+            }
+          ]
+        },
+        "skipped_by_default": false,
+        "children": []
+      }
+    ]
+  },
+  "totals": {
+    "pages": 4,
+    "databases": 1,
+    "files": 0,
+    "file_bytes": 0,
+    "canvases": 0,
+    "links": 3,
+    "unresolved_links": 0
+  },
+  "notices": [
+    {
+      "code": "property_became_text",
+      "count": 1,
+      "samples": [
+        {
+          "path": "Reading 66666666666666666666666666666666/Novel 77777777777777777777777777777777.md",
+          "detail": "URL"
+        }
+      ]
+    }
+  ]
+}

@@ -213,9 +213,10 @@ export interface OccurrenceTimingUpdates {
 export type OccurrenceActionSource = "calendar" | "page-detail" | "notification" | "api";
 
 /** Calendar projection of one scheduled Page occurrence. */
-export interface PageOccurrence extends DatabasePage {
+export interface PageOccurrence extends Omit<DatabasePage, "status"> {
   pageId: string;
-  statusName: string;
+  status: WorkflowStatus | null;
+  statusName: string | null;
   occurrenceStart: Date;
   occurrenceEnd: Date;
   isRecurring: boolean;

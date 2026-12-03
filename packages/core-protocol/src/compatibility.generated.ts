@@ -39,8 +39,8 @@ export const CORE_CLIENT_REQUIREMENTS = {
   "accepted_store_formats": [
     {
       "lineage": "nodex-rust-core",
-      "version": 226,
-      "schema_fingerprint": "ae7e314ac8cc0d53654c31e1e35241e5a220b5b67ef9dafbde217857fdf6f304"
+      "version": 228,
+      "schema_fingerprint": "4a2efbca5b2a8134a133024d49c88fa563b5931256bf5a79da57526f8a9ad817"
     }
   ]
 } as const satisfies components["schemas"]["CoreClientRequirements"];

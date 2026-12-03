@@ -24,10 +24,16 @@ import {
 interface SchedulePopoverProps {
   schedule: ScheduleState;
   page: Pick<PageScheduleSource, "scheduledStart" | "recurrence">;
+  canCompleteOccurrence: boolean;
   openOnMount?: boolean;
 }
 
-export function SchedulePopover({ schedule, page, openOnMount = false }: SchedulePopoverProps) {
+export function SchedulePopover({
+  schedule,
+  page,
+  canCompleteOccurrence,
+  openOnMount = false,
+}: SchedulePopoverProps) {
   const intl = useIntl();
 
   const [open, setOpen] = useState(false);
@@ -518,9 +524,9 @@ export function SchedulePopover({ schedule, page, openOnMount = false }: Schedul
         </div>
 
         {/* Section 5: Occurrence actions */}
-        {page.scheduledStart && (
+        {page.scheduledStart && (canCompleteOccurrence || page.recurrence) && (
           <div className="flex items-center gap-2 p-3">
-            {schedule.handleCompleteThisOccurrence && (
+            {canCompleteOccurrence && (
               <button
                 type="button"
                 disabled={schedule.occurrenceBusy}

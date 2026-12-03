@@ -17,6 +17,7 @@ iana-time-zone = "=0.1.65"
 chrono.workspace = true
 chrono-tz.workspace = true
 nodex-markdown.workspace = true
+nodex-import.workspace = true
 fs2.workspace = true
 getrandom.workspace = true
 hex.workspace = true

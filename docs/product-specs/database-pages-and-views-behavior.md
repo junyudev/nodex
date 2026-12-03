@@ -757,11 +757,23 @@ several Data Sources uses the default names. An empty stage stays out of a Board
 or List unless the View shows empty groups, so a Database that never uses In Review
 never shows it.
 
-Every active Data Source member has one of the six stage IDs. A Page with no
-prior valid Status starts in Triage. Moving or duplicating a Page between Data
-Sources carries its valid stage ID, including when the destination already has
-a historical membership. Returning from the Library or undoing a move
-preserves a valid historical stage. The destination supplies the display name in every case.
+New Databases include the built-in Status Property by default. A Data Source
+without Status is a collection and its Pages have no stage or completion time.
+Add Status in Database settings to give existing Pages Triage. Delete Status to
+turn a Source into a collection. Restoring Status from Deleted properties brings
+back retained stages and gives Triage to Pages without one.
+
+A Page moving or duplicating between work-tracking Data Sources carries its valid
+stage ID, including when the destination already has a historical membership.
+Returning from the Library or undoing a move preserves a valid historical stage.
+Moving or copying into a collection drops the stage. Moving or copying from a
+collection into a Source that tracks work gives the Page Triage. The destination
+supplies the display name.
+
+Removing Status also clears View rules and presentation that reference it. A
+View grouped by Status can promote a Select or multi-select subgroup. A Board
+without a remaining option-backed group becomes a List and keeps its identity
+and manual order.
 
 With no group selected, a placement keeps a valid carried Property value or
 uses the destination default. Custom Properties are local to their Data Source.
@@ -777,7 +789,10 @@ Done and Canceled both count as completed for View filters and completion sortin
 membership's `completed_at` marks entering either terminal stage, is retained between
 terminal stages, and clears when reopened. Only Done is accepted work; it alone satisfies
 Waits for. See [guarded Status moves](../adr/0079-status-moves-on-facts-a-persons-move-wins.md)
-for automatic transitions and person precedence.
+for automatic transitions and person precedence. Collection Pages still record
+starts, handoffs, Work reports, and acceptance. These facts leave the stage
+absent. A Page without Status cannot become a new Prerequisite. An existing edge
+to a Page whose Source loses Status stays visible and unsatisfied.
 
 Each writable List status group ends with a compact
 create action that opens the standard Page composer already seeded to that

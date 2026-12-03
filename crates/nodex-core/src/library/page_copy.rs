@@ -130,7 +130,7 @@ pub(crate) struct OccurrencePageCloneInput<'a> {
     pub(crate) source_page_id: &'a str,
     pub(crate) new_page_id: &'a str,
     pub(crate) lifecycle: &'a str,
-    pub(crate) status: &'a str,
+    pub(crate) status: Option<&'a str>,
     pub(crate) scheduled_start: &'a str,
     pub(crate) scheduled_end: &'a str,
     pub(crate) is_all_day: bool,
@@ -837,8 +837,12 @@ pub(crate) fn clone_page_for_occurrence(
     let mut required_schedule = BTreeSet::new();
     for (property_id, value_type, value_json) in database_values {
         let next_value = match property_id.as_str() {
-            "status" => serde_json::to_string(input.status)
-                .map_err(|_| internal("Occurrence status JSON"))?,
+            "status" => serde_json::to_string(
+                input
+                    .status
+                    .ok_or_else(|| corrupt("Occurrence clone is missing its workflow Status"))?,
+            )
+            .map_err(|_| internal("Occurrence status JSON"))?,
             "scheduled_start" => {
                 required_schedule.insert("scheduled_start");
                 serde_json::to_string(input.scheduled_start)
@@ -1924,6 +1928,7 @@ mod tests {
                     operation_id: "operation:create-database".to_owned(),
                     store_epoch: StoreEpoch("epoch-1".to_owned()),
                     intent: LibraryIntent::CreateDatabase {
+                        include_status: None,
                         database_id: "018f0000-0000-7000-8000-000000000101".to_owned(),
                         data_source_id: "018f0000-0000-7000-8000-000000000102".to_owned(),
                         view_id: "018f0000-0000-7000-8000-000000000103".to_owned(),
@@ -3057,6 +3062,7 @@ mod tests {
                     operation_id: "operation:create-agent-storage-database".to_owned(),
                     store_epoch: StoreEpoch("epoch-1".to_owned()),
                     intent: LibraryIntent::CreateDatabase {
+                        include_status: None,
                         database_id: "018f0000-0000-7000-8000-000000000501".to_owned(),
                         data_source_id: "018f0000-0000-7000-8000-000000000502".to_owned(),
                         view_id: "018f0000-0000-7000-8000-000000000503".to_owned(),
@@ -4006,6 +4012,7 @@ mod tests {
                     operation_id: "operation:create-project-2-database".to_owned(),
                     store_epoch: StoreEpoch("epoch-1".to_owned()),
                     intent: LibraryIntent::CreateDatabase {
+                        include_status: None,
                         database_id: "018f0000-0000-7000-8000-000000000301".to_owned(),
                         data_source_id: "018f0000-0000-7000-8000-000000000302".to_owned(),
                         view_id: "018f0000-0000-7000-8000-000000000303".to_owned(),

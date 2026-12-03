@@ -466,13 +466,30 @@ pub(super) fn property_id(
     source_id: &str,
     selector: &str,
 ) -> Result<String, StoreError> {
-    resolve_id(
+    let resolved = resolve_id(
         connection,
         "data_source_properties",
         "data_source_id",
         source_id,
         selector,
-    )
+    );
+    if resolved
+        .as_ref()
+        .is_err_and(|error| error.code == StoreErrorCode::InvalidInput)
+        && (selector.eq_ignore_ascii_case("status")
+            || connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM data_source_properties WHERE data_source_id = ?1
+             AND id = 'status' AND lifecycle = 'deleted' AND name = ?2)",
+                params![source_id, selector],
+                |row| row.get(0),
+            )?)
+        && !super::super::property_semantics::source_tracks_work(connection, source_id)?
+    {
+        return Err(invalid(
+            "This Data Source does not track work because it has no Status Property",
+        ));
+    }
+    resolved
 }
 // Table and scope arguments are private fixed literals, never script input.
 fn resolve_id(

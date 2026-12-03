@@ -612,10 +612,18 @@ fn validate_and_project(
     let database = read_database_properties(connection, membership_id, data_source_id)?;
     let intrinsic = read_intrinsic_properties(connection, &row.page_id, &row.library_id)?;
 
-    let status = optional_string(&database, "status")?.unwrap_or_else(|| "triage".to_owned());
-    let status_name = status_label(&status)
-        .ok_or_else(|| corrupt("Scheduled Page status is invalid"))?
-        .to_owned();
+    let status = database
+        .contains_key("status")
+        .then(|| required_string(&database, "status"))
+        .transpose()?;
+    let status_name = status
+        .as_deref()
+        .map(|status| {
+            status_label(status)
+                .map(str::to_owned)
+                .ok_or_else(|| corrupt("Scheduled Page status is invalid"))
+        })
+        .transpose()?;
     let priority = optional_string(&database, "priority")?;
     let estimate = optional_string(&database, "estimate")?;
     let assignee = intrinsic

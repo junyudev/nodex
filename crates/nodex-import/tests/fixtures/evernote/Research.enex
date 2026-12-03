@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE en-export SYSTEM "http://xml.evernote.com/pub/evernote-export4.dtd">
+<en-export export-date="20240407T101500Z" application="Evernote" version="10.0">
+<note><title>Field &amp; lab</title><content><![CDATA[<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE en-note SYSTEM "http://xml.evernote.com/pub/enml2.dtd">
+<en-note><div>Observations<br/><b>Bold</b> <i>italic</i> <u>underline</u> <strike>strike</strike> <font color="blue">blue</font></div>
+<div><en-todo checked="true"/> Collect sample<br/><en-todo/> Record result</div>
+<div>See <en-media type="image/png" hash="eff2d1dfffbde84f9e46f040d381e410"/> and the sample.</div><div><en-media type="application/pdf" hash="1a5c882f07b365d738315bec62f7f1f1"/></div>
+<table><tr><th>Sample</th><th>Value</th></tr><tr><td>A</td><td>3</td></tr></table>
+<div><en-crypt cipher="AES">private payload</en-crypt></div><div>After encryption.</div></en-note>]]></content>
+<created>20240105T101500Z</created><updated>20240206T120000Z</updated><tag>work</tag><tag>lab</tag>
+<note-attributes><author>Ada</author><source-url>https://example.com/research</source-url></note-attributes>
+<resource><data encoding="base64">
+iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aIm0AAAAASUVORK5CYII=
+</data><mime>image/png</mime><resource-attributes><file-name>sample.png</file-name></resource-attributes></resource><resource><data encoding="base64">
+JVBERi0xLjQKJSBGaXh0dXJlCiUlRU9GCg==
+</data><mime>application/pdf</mime><resource-attributes><file-name>brief.pdf</file-name></resource-attributes></resource>
+</note>
+<note><title>Appendix</title><content><![CDATA[<en-note><div>Extra data</div></en-note>]]></content>
+<resource><data encoding="base64">
+YWJj
+</data><mime>text/plain</mime><resource-attributes><file-name>data.txt</file-name></resource-attributes></resource>
+</note></en-export>

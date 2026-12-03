@@ -1,0 +1,556 @@
+{
+  "kind": "evernote",
+  "name": "evernote",
+  "items": [
+    {
+      "kind": "page",
+      "id": "page-1",
+      "document_id": "doc-1",
+      "parent": {
+        "kind": "destination"
+      },
+      "title": "evernote",
+      "body": [
+        {
+          "type": "paragraph"
+        }
+      ],
+      "origin": {
+        "path": ""
+      }
+    },
+    {
+      "kind": "page",
+      "id": "page-2",
+      "document_id": "doc-2",
+      "parent": {
+        "kind": "page",
+        "page_id": "page-1"
+      },
+      "title": "Personal",
+      "body": [
+        {
+          "type": "paragraph"
+        }
+      ],
+      "origin": {
+        "path": "Personal.enex"
+      }
+    },
+    {
+      "kind": "page",
+      "id": "page-3",
+      "document_id": "doc-3",
+      "parent": {
+        "kind": "page",
+        "page_id": "page-2"
+      },
+      "title": "Weekly plan",
+      "body": [
+        {
+          "content": {
+            "headerCols": 1,
+            "rows": [
+              {
+                "cells": [
+                  {
+                    "content": [
+                      {
+                        "text": "Tags",
+                        "type": "text"
+                      }
+                    ]
+                  },
+                  {
+                    "content": [
+                      {
+                        "text": "#todo",
+                        "type": "text"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "cells": [
+                  {
+                    "content": [
+                      {
+                        "text": "Created",
+                        "type": "text"
+                      }
+                    ]
+                  },
+                  {
+                    "content": [
+                      {
+                        "props": {
+                          "start": "2024-01-07T12:10:00Z"
+                        },
+                        "type": "dateMention"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "type": "tableContent"
+          },
+          "type": "table"
+        },
+        {
+          "content": [
+            {
+              "text": "Monday",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        },
+        {
+          "children": [
+            {
+              "content": [
+                {
+                  "text": "One step",
+                  "type": "text"
+                }
+              ],
+              "type": "bulletListItem"
+            }
+          ],
+          "content": [
+            {
+              "text": "Do something",
+              "type": "text"
+            }
+          ],
+          "type": "checkListItem"
+        },
+        {
+          "content": [
+            {
+              "text": "let variable = 1;",
+              "type": "text"
+            }
+          ],
+          "type": "codeBlock"
+        },
+        {
+          "content": [
+            {
+              "content": [
+                {
+                  "text": "Read more",
+                  "type": "text"
+                }
+              ],
+              "href": "https://example.org/",
+              "type": "link"
+            }
+          ],
+          "type": "paragraph"
+        }
+      ],
+      "origin": {
+        "path": "Personal.enex",
+        "created": "2024-01-07T12:10:00Z"
+      }
+    },
+    {
+      "kind": "database",
+      "id": "db-1",
+      "data_source_id": "ds-1",
+      "parent": {
+        "kind": "page",
+        "page_id": "page-1"
+      },
+      "title": "Research",
+      "tags": [
+        {
+          "id": "o-1",
+          "name": "lab"
+        },
+        {
+          "id": "o-2",
+          "name": "work"
+        }
+      ],
+      "properties": [
+        {
+          "id": "p-1",
+          "name": "Source URL",
+          "schema": {
+            "kind": "text"
+          }
+        },
+        {
+          "id": "p-2",
+          "name": "Created",
+          "schema": {
+            "kind": "datetime"
+          }
+        },
+        {
+          "id": "p-3",
+          "name": "Updated",
+          "schema": {
+            "kind": "datetime"
+          }
+        },
+        {
+          "id": "p-4",
+          "name": "Author",
+          "schema": {
+            "kind": "text"
+          }
+        }
+      ],
+      "views": [
+        {
+          "id": "view-1",
+          "name": "List",
+          "layout": "list",
+          "shown": [
+            "tags",
+            "p-1",
+            "p-2",
+            "p-3"
+          ]
+        }
+      ],
+      "origin": {
+        "path": "Research.enex"
+      }
+    },
+    {
+      "kind": "file",
+      "id": "file-1",
+      "path": "Research.enex.resources/eff2d1dfffbde84f9e46f040d381e410/sample.png",
+      "name": "sample.png",
+      "mime": "image/png",
+      "size": 68,
+      "origin": {
+        "path": "Research.enex.resources/eff2d1dfffbde84f9e46f040d381e410/sample.png"
+      }
+    },
+    {
+      "kind": "file",
+      "id": "file-2",
+      "path": "Research.enex.resources/1a5c882f07b365d738315bec62f7f1f1/brief.pdf",
+      "name": "brief.pdf",
+      "mime": "application/pdf",
+      "size": 25,
+      "origin": {
+        "path": "Research.enex.resources/1a5c882f07b365d738315bec62f7f1f1/brief.pdf"
+      }
+    },
+    {
+      "kind": "file",
+      "id": "file-3",
+      "path": "Research.enex.resources/900150983cd24fb0d6963f7d28e17f72/data.txt",
+      "name": "data.txt",
+      "mime": "text/plain",
+      "size": 3,
+      "origin": {
+        "path": "Research.enex.resources/900150983cd24fb0d6963f7d28e17f72/data.txt"
+      }
+    },
+    {
+      "kind": "page",
+      "id": "page-5",
+      "document_id": "doc-5",
+      "parent": {
+        "kind": "data_source",
+        "data_source_id": "ds-1"
+      },
+      "title": "Appendix",
+      "body": [
+        {
+          "content": [
+            {
+              "text": "Extra data",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        }
+      ],
+      "origin": {
+        "path": "Research.enex"
+      }
+    },
+    {
+      "kind": "page",
+      "id": "page-4",
+      "document_id": "doc-4",
+      "parent": {
+        "kind": "data_source",
+        "data_source_id": "ds-1"
+      },
+      "title": "Field & lab",
+      "body": [
+        {
+          "content": [
+            {
+              "text": "Observations\n",
+              "type": "text"
+            },
+            {
+              "styles": {
+                "bold": true
+              },
+              "text": "Bold",
+              "type": "text"
+            },
+            {
+              "text": " ",
+              "type": "text"
+            },
+            {
+              "styles": {
+                "italic": true
+              },
+              "text": "italic",
+              "type": "text"
+            },
+            {
+              "text": " ",
+              "type": "text"
+            },
+            {
+              "styles": {
+                "underline": true
+              },
+              "text": "underline",
+              "type": "text"
+            },
+            {
+              "text": " ",
+              "type": "text"
+            },
+            {
+              "styles": {
+                "strike": true
+              },
+              "text": "strike",
+              "type": "text"
+            },
+            {
+              "text": " ",
+              "type": "text"
+            },
+            {
+              "styles": {
+                "textColor": "blue"
+              },
+              "text": "blue",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        },
+        {
+          "content": [
+            {
+              "text": "Collect sample",
+              "type": "text"
+            }
+          ],
+          "props": {
+            "checked": true
+          },
+          "type": "checkListItem"
+        },
+        {
+          "content": [
+            {
+              "text": "Record result",
+              "type": "text"
+            }
+          ],
+          "type": "checkListItem"
+        },
+        {
+          "content": [
+            {
+              "text": "See",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        },
+        {
+          "props": {
+            "url": "nodex://files/file-1"
+          },
+          "type": "image"
+        },
+        {
+          "content": [
+            {
+              "text": "and the sample.",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        },
+        {
+          "content": [
+            {
+              "props": {
+                "bytes": 25,
+                "kind": "file",
+                "mimeType": "application/pdf",
+                "name": "brief.pdf",
+                "source": "nodex://files/file-2"
+              },
+              "type": "attachment"
+            }
+          ],
+          "type": "paragraph"
+        },
+        {
+          "content": {
+            "headerRows": 1,
+            "rows": [
+              {
+                "cells": [
+                  {
+                    "content": [
+                      {
+                        "text": "Sample",
+                        "type": "text"
+                      }
+                    ]
+                  },
+                  {
+                    "content": [
+                      {
+                        "text": "Value",
+                        "type": "text"
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "cells": [
+                  {
+                    "content": [
+                      {
+                        "text": "A",
+                        "type": "text"
+                      }
+                    ]
+                  },
+                  {
+                    "content": [
+                      {
+                        "text": "3",
+                        "type": "text"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "type": "tableContent"
+          },
+          "type": "table"
+        },
+        {
+          "content": [
+            {
+              "text": "Encrypted content",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        },
+        {
+          "content": [
+            {
+              "text": "After encryption.",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        }
+      ],
+      "values": [
+        {
+          "kind": "tags",
+          "option_ids": [
+            "o-1",
+            "o-2"
+          ]
+        },
+        {
+          "kind": "property",
+          "property_id": "p-1",
+          "value": {
+            "kind": "text",
+            "value": "https://example.com/research"
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-2",
+          "value": {
+            "kind": "datetime",
+            "value": "2024-01-05T10:15:00Z"
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-3",
+          "value": {
+            "kind": "datetime",
+            "value": "2024-02-06T12:00:00Z"
+          }
+        },
+        {
+          "kind": "property",
+          "property_id": "p-4",
+          "value": {
+            "kind": "text",
+            "value": "Ada"
+          }
+        }
+      ],
+      "origin": {
+        "path": "Research.enex",
+        "created": "2024-01-05T10:15:00Z",
+        "updated": "2024-02-06T12:00:00Z"
+      }
+    },
+    {
+      "kind": "file_entry",
+      "page_id": "page-5",
+      "file_id": "file-3",
+      "path": "data.txt"
+    }
+  ],
+  "totals": {
+    "pages": 5,
+    "databases": 1,
+    "files": 3,
+    "file_bytes": 96,
+    "canvases": 0,
+    "links": 0,
+    "unresolved_links": 0
+  },
+  "notices": [
+    {
+      "code": "encrypted_content",
+      "count": 1,
+      "samples": [
+        {
+          "path": "Research.enex",
+          "page_id": "page-4"
+        }
+      ]
+    }
+  ]
+}

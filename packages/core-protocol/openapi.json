@@ -4556,6 +4556,16 @@
                       }
                     ]
                   },
+                  "import": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/components/schemas/ImportSummary"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "page_copy": {
                     "oneOf": [
                       {
@@ -4801,6 +4811,16 @@
                     "oneOf": [
                       {
                         "$ref": "#/components/schemas/LibraryFileMutationResult"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "import": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/components/schemas/ImportSummary"
                       },
                       {
                         "type": "null"
@@ -11999,8 +12019,6 @@
               "required": [
                 "occurrence_id",
                 "page_id",
-                "status",
-                "status_name",
                 "archived",
                 "title",
                 "rich_title",
@@ -12143,10 +12161,16 @@
                   ]
                 },
                 "status": {
-                  "type": "string"
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "status_name": {
-                  "type": "string"
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "tags": {
                   "type": "array",
@@ -21723,6 +21747,579 @@
         ],
         "description": "HTTP failures carry the same error payload and wire shape as Module failures."
       },
+      "ImportContainerKind": {
+        "type": "string",
+        "enum": [
+          "root",
+          "folder",
+          "database",
+          "notebook"
+        ]
+      },
+      "ImportContainerMode": {
+        "type": "string",
+        "enum": [
+          "pages",
+          "database"
+        ]
+      },
+      "ImportDatabaseSuggestion": {
+        "type": "object",
+        "required": [
+          "keeps_folder_page",
+          "tracks_work",
+          "properties"
+        ],
+        "properties": {
+          "keeps_folder_page": {
+            "type": "boolean",
+            "description": "Whether choosing Database keeps a Page to hold it."
+          },
+          "properties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportSuggestedProperty"
+            }
+          },
+          "tracks_work": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ImportDestination": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "library"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "page_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "page"
+                ]
+              },
+              "page_id": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "ImportFailure": {
+        "type": "object",
+        "required": [
+          "source_path",
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "page_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_path": {
+            "type": "string"
+          }
+        }
+      },
+      "ImportNotice": {
+        "type": "object",
+        "required": [
+          "code",
+          "count",
+          "samples"
+        ],
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ImportNoticeCode"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "samples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportNoticeSample"
+            }
+          }
+        }
+      },
+      "ImportNoticeCode": {
+        "type": "string",
+        "enum": [
+          "unresolved_link",
+          "unsupported_embed",
+          "live_query",
+          "footnotes",
+          "columns_flattened",
+          "computed_value_copied",
+          "property_became_text",
+          "relation_outside_import",
+          "encrypted_content",
+          "missing_attachment",
+          "file_too_large",
+          "note_too_large",
+          "unreadable_file",
+          "unsupported_block",
+          "unreadable_drawing",
+          "page_decoration_dropped"
+        ]
+      },
+      "ImportNoticeSample": {
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "page_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": "string"
+          }
+        }
+      },
+      "ImportOptions": {
+        "type": "object",
+        "properties": {
+          "modes": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ImportContainerMode"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "uniqueItems": true
+          }
+        }
+      },
+      "ImportOutline": {
+        "type": "object",
+        "required": [
+          "name",
+          "root",
+          "totals",
+          "notices"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "notices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportNotice"
+            }
+          },
+          "root": {
+            "$ref": "#/components/schemas/ImportOutlineNode"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/ImportTotals"
+          }
+        }
+      },
+      "ImportOutlineNode": {
+        "type": "object",
+        "required": [
+          "key",
+          "title",
+          "kind",
+          "pages",
+          "files",
+          "mode",
+          "skipped_by_default",
+          "children"
+        ],
+        "properties": {
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportOutlineNode"
+            }
+          },
+          "database": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ImportDatabaseSuggestion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "files": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "key": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ImportContainerKind"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/ImportContainerMode"
+          },
+          "pages": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "skipped_by_default": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "ImportPreview": {
+        "type": "object",
+        "required": [
+          "source_path",
+          "kind",
+          "outline",
+          "previous"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ImportSourceKind"
+          },
+          "outline": {
+            "$ref": "#/components/schemas/ImportOutline"
+          },
+          "previous": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportSummary"
+            }
+          },
+          "source_path": {
+            "type": "string"
+          }
+        }
+      },
+      "ImportPreviewFailureCode": {
+        "type": "string",
+        "enum": [
+          "not_found",
+          "unsupported",
+          "unreadable",
+          "too_large"
+        ]
+      },
+      "ImportPreviewResult": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "preview",
+              "status"
+            ],
+            "properties": {
+              "preview": {
+                "$ref": "#/components/schemas/ImportPreview"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "ready"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "code",
+              "message",
+              "status"
+            ],
+            "properties": {
+              "code": {
+                "$ref": "#/components/schemas/ImportPreviewFailureCode"
+              },
+              "message": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "failed"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "ImportProgress": {
+        "type": "object",
+        "required": [
+          "total",
+          "done",
+          "failed",
+          "pages",
+          "databases",
+          "files"
+        ],
+        "properties": {
+          "databases": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "done": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "files": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "pages": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "ImportPropertyKind": {
+        "type": "string",
+        "enum": [
+          "text",
+          "number",
+          "checkbox",
+          "select",
+          "multi_select",
+          "date",
+          "datetime",
+          "relation",
+          "tags",
+          "status"
+        ]
+      },
+      "ImportReport": {
+        "type": "object",
+        "required": [
+          "summary",
+          "notices",
+          "failures"
+        ],
+        "properties": {
+          "failures": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportFailure"
+            }
+          },
+          "notices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportNotice"
+            }
+          },
+          "summary": {
+            "$ref": "#/components/schemas/ImportSummary"
+          }
+        }
+      },
+      "ImportSourceKind": {
+        "type": "string",
+        "enum": [
+          "obsidian",
+          "markdown",
+          "notion",
+          "evernote"
+        ]
+      },
+      "ImportState": {
+        "type": "string",
+        "enum": [
+          "planning",
+          "running",
+          "completed",
+          "canceled",
+          "failed"
+        ]
+      },
+      "ImportSuggestedProperty": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ImportPropertyKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "ImportSummary": {
+        "type": "object",
+        "required": [
+          "import_id",
+          "kind",
+          "source_name",
+          "source_path",
+          "destination",
+          "state",
+          "progress",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "destination": {
+            "$ref": "#/components/schemas/ImportDestination"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "import_id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ImportSourceKind"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/ImportProgress"
+          },
+          "root_page_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_name": {
+            "type": "string"
+          },
+          "source_path": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ImportState"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        }
+      },
+      "ImportTotals": {
+        "type": "object",
+        "required": [
+          "pages",
+          "databases",
+          "files",
+          "file_bytes",
+          "canvases",
+          "links",
+          "unresolved_links"
+        ],
+        "properties": {
+          "canvases": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "databases": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "file_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "files": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "links": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "pages": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "unresolved_links": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "InboxConfirmedBy": {
         "type": "string",
         "enum": [
@@ -28504,10 +29101,7 @@
           "data_source_id",
           "membership_revision",
           "view_id",
-          "view_revision",
-          "status_property_id",
-          "status_value_revision",
-          "status"
+          "view_revision"
         ],
         "properties": {
           "data_source_id": {
@@ -28534,13 +29128,26 @@
             ]
           },
           "status": {
-            "$ref": "#/components/schemas/LibraryPageWorkflowStatus"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LibraryPageWorkflowStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "status_property_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "status_value_revision": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int64"
           },
           "view_id": {
@@ -28560,7 +29167,6 @@
               "page_id",
               "title",
               "markdown",
-              "status",
               "is_all_day",
               "reminders",
               "run_in_target",
@@ -28686,7 +29292,14 @@
                 ]
               },
               "status": {
-                "$ref": "#/components/schemas/LibraryPageWorkflowStatus"
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/LibraryPageWorkflowStatus"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "tag_option_ids": {
                 "type": "array",
@@ -28880,8 +29493,7 @@
         "required": [
           "membership_id",
           "database_id",
-          "data_source_id",
-          "status"
+          "data_source_id"
         ],
         "properties": {
           "data_source_id": {
@@ -28904,7 +29516,14 @@
             ]
           },
           "status": {
-            "$ref": "#/components/schemas/LibraryPageWorkflowStatus"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LibraryPageWorkflowStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -29175,8 +29794,7 @@
         "required": [
           "membership_id",
           "database_id",
-          "data_source_id",
-          "status"
+          "data_source_id"
         ],
         "properties": {
           "data_source_id": {
@@ -29189,7 +29807,14 @@
             "type": "string"
           },
           "status": {
-            "$ref": "#/components/schemas/LibraryPageWorkflowStatus"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LibraryPageWorkflowStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "view_id": {
             "type": [
@@ -33792,6 +34417,72 @@
             "oneOf": [
               {
                 "type": "object",
+                "required": [
+                  "source_path",
+                  "source_kind",
+                  "destination",
+                  "options",
+                  "kind"
+                ],
+                "properties": {
+                  "destination": {
+                    "$ref": "#/components/schemas/ImportDestination"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "start_import"
+                    ]
+                  },
+                  "options": {
+                    "$ref": "#/components/schemas/ImportOptions"
+                  },
+                  "source_kind": {
+                    "$ref": "#/components/schemas/ImportSourceKind"
+                  },
+                  "source_path": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "import_id",
+                  "kind"
+                ],
+                "properties": {
+                  "import_id": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "cancel_import"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "import_id",
+                  "kind"
+                ],
+                "properties": {
+                  "import_id": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "retry_import"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "object",
                 "description": "Resolve and replace a Page path inside the same idempotent transaction.",
                 "required": [
                   "page_id",
@@ -34089,6 +34780,12 @@
                   },
                   "database_id": {
                     "type": "string"
+                  },
+                  "include_status": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
                   },
                   "kind": {
                     "type": "string",
@@ -41273,6 +41970,64 @@
           },
           "read": {
             "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "source_path",
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "import_preview"
+                    ]
+                  },
+                  "source_path": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "imports"
+                    ]
+                  },
+                  "limit": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "int32",
+                    "minimum": 0
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "import_id",
+                  "kind"
+                ],
+                "properties": {
+                  "import_id": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "import"
+                    ]
+                  }
+                }
+              },
               {
                 "type": "object",
                 "required": [
@@ -59608,6 +60363,16 @@
                               }
                             ]
                           },
+                          "import": {
+                            "oneOf": [
+                              {
+                                "$ref": "#/components/schemas/ImportSummary"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "page_copy": {
                             "oneOf": [
                               {
@@ -59853,6 +60618,16 @@
                             "oneOf": [
                               {
                                 "$ref": "#/components/schemas/LibraryFileMutationResult"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "import": {
+                            "oneOf": [
+                              {
+                                "$ref": "#/components/schemas/ImportSummary"
                               },
                               {
                                 "type": "null"
@@ -61933,6 +62708,63 @@
                   },
                   "value": {
                     "oneOf": [
+                      {
+                        "type": "object",
+                        "required": [
+                          "value",
+                          "kind"
+                        ],
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "import_preview"
+                            ]
+                          },
+                          "value": {
+                            "$ref": "#/components/schemas/ImportPreviewResult"
+                          }
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "items",
+                          "kind"
+                        ],
+                        "properties": {
+                          "items": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/ImportSummary"
+                            }
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "imports"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "value",
+                          "kind"
+                        ],
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "import"
+                            ]
+                          },
+                          "value": {
+                            "$ref": "#/components/schemas/ImportReport"
+                          }
+                        }
+                      },
                       {
                         "type": "object",
                         "required": [

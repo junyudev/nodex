@@ -680,6 +680,23 @@ describe("page lifecycle v2 runtime", () => {
             createdAt: "2026-07-18T00:00:00.000Z",
             updatedAt: "2026-07-18T00:00:00.000Z",
           },
+          {
+            propertyId: parseDataSourcePropertyId("status"),
+            dataSourceId,
+            name: "Status",
+            schema: { kind: "select" },
+            capabilities: { filterOperators: ["select_is"], sortable: true, groupable: true },
+            ...testPropertyManagement(),
+            systemRole: "status",
+            valueType: "select",
+            config: { options: [] },
+            optionCount: 6,
+            rankKey: "n",
+            lifecycle: "active",
+            revision: 1,
+            createdAt: "2026-07-18T00:00:00.000Z",
+            updatedAt: "2026-07-18T00:00:00.000Z",
+          },
         ],
         rows: [
           {
@@ -741,7 +758,7 @@ describe("page lifecycle v2 runtime", () => {
           projectId: "project-1",
           operationId: "operation-1",
           pageId: "page-1",
-          status: "triage",
+          status: "plan",
           input: {
             title: "Page",
             tagOptions: [
@@ -756,6 +773,7 @@ describe("page lifecycle v2 runtime", () => {
       expect(request.operation.kind).toBe("create_page");
       if (request.operation.kind !== "create_page") return;
       expect(request.operation.dataSourceId).toBe(dataSourceId);
+      expect(request.operation.status).toBe("plan");
       expect(request.operation.viewPlacement).toEqual({ kind: "start" });
       expect(request.operation.tagOptionIds).toContain("o_AAAAAAAA");
       expect(request.operation.newTagOptions).toHaveLength(1);
@@ -794,6 +812,36 @@ describe("page lifecycle v2 runtime", () => {
         kind: "create_page",
         viewPlacement: { kind: "before", pageId: "page-anchor" },
       });
+    });
+
+    test("creates a Page in a collection without passing a workflow stage", () => {
+      const snapshot = preflight(null);
+      const { defaultView } = snapshot.value;
+      if (!defaultView) throw new Error("Default View is required for the fixture");
+      const request = compilePageLifecycleRequestV2({
+        intent: {
+          kind: "create",
+          projectId: "project-1",
+          operationId: "operation-collection",
+          pageId: "page-collection",
+          status: "plan",
+          input: { title: "Recipe" },
+        },
+        preflight: {
+          ...snapshot,
+          value: {
+            ...snapshot.value,
+            defaultView: {
+              ...defaultView,
+              view: { ...defaultView.view, layout: "list" },
+              properties: defaultView.properties.filter(
+                (property) => property.systemRole !== "status",
+              ),
+            },
+          },
+        },
+      });
+      expect(request.operation).toMatchObject({ kind: "create_page", status: null, dataSourceId });
     });
 
     test("compiles delete evidence and revision fences for restore", () => {

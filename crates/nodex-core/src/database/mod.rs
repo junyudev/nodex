@@ -38,6 +38,7 @@ pub(crate) use mutation::apply_as_collaborator as apply_intents_as_collaborator;
 pub(crate) use mutation::page_property_set::{
     resolve_values as resolve_page_property_values, validate_agent_receipt_size,
 };
+pub(crate) use mutation::view_page_group_key;
 pub(crate) use mutation::{
     ExistingPageTransferTarget, PageCopyDataSourceDestination, PageCopyPositionAnchor,
     PageCopyValueDraft, PageCopyViewPlacement, PageTaskShorthandBatchPlan,
@@ -457,6 +458,7 @@ mod tests {
                     operation_id: "operation:atomic-option-database".to_owned(),
                     store_epoch: StoreEpoch("epoch-1".to_owned()),
                     intent: LibraryIntent::CreateDatabase {
+                        include_status: None,
                         database_id: DATABASE_ID.to_owned(),
                         data_source_id: SOURCE_ID.to_owned(),
                         view_id: VIEW_ID.to_owned(),
@@ -844,6 +846,7 @@ mod tests {
                     operation_id: "operation:database-read-fixture".to_owned(),
                     store_epoch: StoreEpoch("epoch-1".to_owned()),
                     intent: LibraryIntent::CreateDatabase {
+                        include_status: None,
                         database_id: DATABASE_ID.to_owned(),
                         data_source_id: SOURCE_ID.to_owned(),
                         view_id: VIEW_ID.to_owned(),
@@ -2892,6 +2895,7 @@ mod tests {
                     operation_id: "operation:grouped-fixture-database".to_owned(),
                     store_epoch: StoreEpoch("epoch-1".to_owned()),
                     intent: LibraryIntent::CreateDatabase {
+                        include_status: None,
                         database_id: DATABASE_ID.to_owned(),
                         data_source_id: SOURCE_ID.to_owned(),
                         view_id: VIEW_ID.to_owned(),

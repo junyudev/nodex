@@ -65,6 +65,7 @@ import {
   reconcileDatabaseConditionalColorDraft,
 } from "@/lib/database-conditional-color-sync";
 import {
+  addStatusPropertyOperation,
   changeDatabaseViewLayoutOperation,
   createDataSourcePropertyOperation,
   createDatabaseViewOperation,
@@ -107,6 +108,7 @@ import { databaseViewFilterClauseIsEmpty } from "../../../../shared/database-vie
 import {
   createCustomOptionId,
   parseDataSourceOptionId,
+  parseDataSourcePropertyId,
   parseDatabaseViewId,
   type DataSourceId,
 } from "../../../../shared/database-identities";
@@ -1336,8 +1338,18 @@ function ViewGroupingRoute({
 }) {
   const intl = useIntl();
   const presentation = effective.presentation;
+  const collectionBoard =
+    effective.layout === "board" &&
+    !properties.some(
+      (property) => property.lifecycle === "active" && property.systemRole === "status",
+    );
   const groupable = properties.filter(
-    (property) => property.lifecycle === "active" && property.capabilities.groupable,
+    (property) =>
+      property.lifecycle === "active" &&
+      property.capabilities.groupable &&
+      (!collectionBoard ||
+        property.valueType === "select" ||
+        property.valueType === "multi_select"),
   );
   const selected = kind === "group" ? presentation.group : presentation.subgroup;
   const candidates =
@@ -1410,19 +1422,23 @@ function ViewGroupingRoute({
               });
             }}
             options={[
-              {
-                value: "",
-                label:
-                  kind === "group"
-                    ? intl.formatMessage({
-                        id: "settings.database.noGrouping",
-                        defaultMessage: "No grouping",
-                      })
-                    : intl.formatMessage({
-                        id: "settings.database.noSubGroup",
-                        defaultMessage: "No sub-group",
-                      }),
-              },
+              ...(kind === "group" && collectionBoard
+                ? []
+                : [
+                    {
+                      value: "",
+                      label:
+                        kind === "group"
+                          ? intl.formatMessage({
+                              id: "settings.database.noGrouping",
+                              defaultMessage: "No grouping",
+                            })
+                          : intl.formatMessage({
+                              id: "settings.database.noSubGroup",
+                              defaultMessage: "No sub-group",
+                            }),
+                    },
+                  ]),
               ...candidates.map((property) => ({
                 value: property.propertyId,
                 label: property.name,
@@ -2574,11 +2590,42 @@ function CreatePropertyRoute({
     event.preventDefault();
     await createProperty(type);
   };
+  const canAddStatus = !source.properties.some((property) => property.propertyId === "status");
+  const statusName = intl.formatMessage({
+    id: "settings.database.addStatus",
+    defaultMessage: "Status",
+  });
   const activeSources = runtime.authority?.database.dataSources.filter(
     (candidate) => candidate.lifecycle === "active",
   );
   return (
     <form onSubmit={(event) => void submit(event)} className="py-2">
+      {canAddStatus ? (
+        <RailRow
+          icon={dataSourcePropertyIcon({
+            propertyId: parseDataSourcePropertyId("status"),
+            valueType: "select",
+          })}
+          label={statusName}
+          disabled={runtime.pendingKey !== null}
+          onClick={async () => {
+            const next = await runtime.mutate({
+              pendingKey: "add-status-property",
+              buildOperations: ({ source }) => [addStatusPropertyOperation(source, statusName)],
+            });
+            const property = next?.source.properties.find(
+              (candidate) => candidate.propertyId === "status",
+            );
+            if (property) {
+              replace({
+                kind: "property",
+                dataSourceId: property.dataSourceId,
+                propertyId: property.propertyId,
+              });
+            }
+          }}
+        />
+      ) : null}
       <div className="mx-2 flex h-11 items-center gap-2 px-2">
         <div className="-ml-1 mr-1 flex size-6 shrink-0 items-center justify-center rounded-md text-token-text-primary ring-[0.5px] ring-inset ring-token-border">
           <Rows3 className="icon-xs" />

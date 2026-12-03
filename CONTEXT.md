@@ -559,6 +559,17 @@ A Logical folder is a presentation derived from Page File entry path prefixes. I
 no durable identity, Properties, history, lifecycle, or access policy.
 _Avoid_: Folder Page, Subpage as folder.
 
+### Library import
+
+A Library import is a Core-owned job that reads another app's notes once from a
+folder, archive or notebook on the local Host and materializes them as one root
+Page with its descendants, Databases, Files and Page File entries. Each created
+identity keeps its source path as import provenance. An import never writes to
+or watches its source; it resumes after restart and applies each item at most
+once. Only the local Desktop Host and an authenticated local CLI may name a
+source path.
+_Avoid_: sync, linked vault, mirror.
+
 ### Document
 
 A Document is an independently loaded, persisted, synchronized, and
@@ -730,8 +741,9 @@ A Data Source-parented Page is the active row identity. It has exactly one
 matching active historical-membership record. Leaving the Source tombstones
 that membership while retaining values; dormant data is excluded from queries,
 scheduling, summaries, and mutations. Returning to the same Source reactivates
-the record. Moves across Sources carry compatible built-in values, including
-the workflow stage ID. Custom Property identities remain Source-local.
+the record. Moves across Sources carry compatible built-in values. A workflow stage is
+carried only when both Sources track work. Custom Property identities remain
+Source-local.
 
 Status, priority, due date, and similar collection fields are Source-defined
 properties. Scalar edits use revision preconditions; set-like values preserve
@@ -743,7 +755,14 @@ Priority has four assigned option identities in severity order:
 `p0-critical`, `p1-high`, `p2-medium`, and `p3-low`.
 An unset value is `No priority`; planning horizons such as “later” belong to workflow or scheduling rather than the priority scale.
 
-Every active member Page has one workflow Status. Its stable identities are `triage`, not yet
+A Data Source tracks work when it has the built-in Status Property. A Data Source
+without Status is a collection. New Databases include Status by default. Adding
+Status gives each member Page Triage. Deleting it removes stages and completion
+times from active use. Restoring it brings back retained stages and gives
+Triage to Pages without one.
+
+Every active member of a Data Source that tracks work has one workflow Status.
+Its stable identities are `triage`, not yet
 decided; `plan`, decided but not started; `doing`, in progress; `review`, waiting
 for acceptance; `done`, accepted; and `canceled`, no longer needed. Default names
 are Triage, Todo, In Progress, In Review, Done, and Canceled. A Data Source may
@@ -755,7 +774,8 @@ Triage/Todo/In Progress to Canceled. A person's acceptance moves In Review to
 Done. Automatic moves require the expected predecessor and the person-edit
 revision captured when the work attempt began. A newer person's Status edit
 wins, including moving away and back to the same stage. A skipped move still
-records its work fact. Blocked and failed reports do not move Status.
+records its work fact. Collection Pages record work facts without moving Status.
+Blocked and failed reports do not move Status.
 
 Done and Canceled are terminal for presentation, completion filters, sorting,
 and membership `completed_at`: the timestamp starts on entering either terminal
@@ -768,8 +788,9 @@ one shared manual order independent of any View's personal sorting or
 presentation.
 
 The standard **Waits for** is a non-owning many-valued Page Relation naming a
-Page's Prerequisites, including Pages in other Projects. Each edge retains its
-target Data Source, so a moved prerequisite remains unsatisfied until restored.
+Page's Prerequisites, including Pages in other Projects. New Prerequisites must
+belong to a Data Source that tracks work. Each edge retains its target Data Source.
+If its Page moves away or that Source loses Status, the edge remains unsatisfied.
 It is never a hierarchy: it has no order, and Core rejects an edge to the Page itself or one that closes a cycle. Its reverse, the Pages
 waiting for a Page, is read from the same edges. Blocked describes only an Agent reporting that its
 work is blocked.
