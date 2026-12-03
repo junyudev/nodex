@@ -1,1 +1,0 @@
-Starting a new chat from the Library Inbox now works for a message that belongs to a Project: the chat starts in that Project instead of failing with "A chat started from a Project's Inbox runs in that Project".

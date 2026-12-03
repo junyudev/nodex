@@ -1,1 +1,0 @@
-Claude Code chats can now suggest your next message. In Claude Code and Codex chats, press **Tab**, **→** or **Enter** to edit a suggestion before sending, or **Esc** to dismiss it for that turn. Turn suggestions off in **Settings → Chats → Show predictions**.

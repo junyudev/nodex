@@ -1,1 +1,0 @@
-After you switch a chat to another Agent, the new Agent can use Nodex's tools again. Before, if the chat's previous Agent was still running in the background, the new one's calls to tools such as delegating tasks or reading Pages failed with "This MCP client has no captured execution identity".

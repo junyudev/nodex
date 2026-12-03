@@ -1,1 +1,0 @@
-Databases can hold collections such as reading lists and recipes without giving every Page a workflow stage. Remove Status in Database settings to turn a Data Source into a collection, or restore it to track work again.

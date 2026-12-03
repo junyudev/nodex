@@ -1,1 +1,0 @@
-On macOS, models connected through a Nodex Account or API key now use your fixed system web proxy when you haven’t configured one in the environment. This fixes repeated connection failures on networks that require a proxy.
