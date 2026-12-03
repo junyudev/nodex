@@ -1,4 +1,4 @@
-import { defineMessages, getIntl, type MessageDescriptor } from "@/lib/i18n";
+import { defineMessages, getIntl, type IntlShape, type MessageDescriptor } from "@/lib/i18n";
 import type { CodexMcpToolCallView, ProtocolAppInfo } from "../../../../lib/types";
 import { resolveCodexMcpAppInfo } from "../../../../../shared/codex-mcp-tool-call";
 import { asRecord, humanizeIdentifier, resolveScriptToolTitle } from "./tool-call-utils";
@@ -212,11 +212,12 @@ function resolveReadableMcpArgument(argumentsValue: unknown): string | null {
  * final generic label removes redundant app/server prefixes.
  */
 export function resolveMcpToolActivityLabel(input: {
+  intl?: IntlShape;
   payload: CodexMcpToolCallView;
   resolvedApps?: readonly ProtocolAppInfo[];
   completed?: boolean;
 }): string {
-  const { payload } = input;
+  const { payload, intl = getIntl() } = input;
   const resolvedApps = input.resolvedApps ?? [];
   const completed = input.completed ?? payload.completed;
   const app = resolveCodexMcpAppInfo({
@@ -231,28 +232,51 @@ export function resolveMcpToolActivityLabel(input: {
     return (
       resolveScriptToolTitle(toolKey, payload.invocation.arguments) ??
       (completed
-        ? getIntl().formatMessage({
+        ? intl.formatMessage({
             id: "conversation.mcpToolCallLabels.ranJavaScript",
             defaultMessage: "Ran JavaScript",
           })
-        : getIntl().formatMessage({
+        : intl.formatMessage({
             id: "conversation.mcpToolCallLabels.runningJavaScript",
             defaultMessage: "Running JavaScript",
           }))
     );
   }
 
+  const state = !completed ? "active" : payload.result?.type === "error" ? "failed" : "completed";
+  if (payload.invocation.server === "nodex_plugin_skills") {
+    if (toolKey === "list_plugin_skills")
+      return intl.formatMessage(
+        {
+          id: "conversation.pluginSkills.list",
+          defaultMessage:
+            "{state, select, active {Listing plugin skills} failed {Couldn't list plugin skills} other {Listed plugin skills}}",
+        },
+        { state },
+      );
+    if (toolKey === "read_plugin_skill") {
+      const skill = asRecord(payload.invocation.arguments)?.skill;
+      return intl.formatMessage(
+        {
+          id: "conversation.pluginSkills.read",
+          defaultMessage:
+            "{state, select, active {Reading plugin skill} failed {Couldn't read plugin skill} other {Read plugin skill}}{name}",
+        },
+        { state, name: typeof skill === "string" ? " " + skill : "" },
+      );
+    }
+  }
   const [operation, ...subjectParts] = toolParts;
   const verb = operation ? MCP_ACTIVITY_VERBS[operation] : undefined;
-  if (app && verb) {
+  if (app && verb && intl.locale === "en-US") {
     const subject =
       subjectParts.length > 0 ? sentenceCaseMcpToolParts(subjectParts).toLowerCase() : app.name;
     const context = resolveReadableMcpArgument(payload.invocation.arguments);
-    return getIntl().formatMessage(verb, {
+    return intl.formatMessage(verb, {
       state: completed ? "completed" : "active",
       subject,
       context: context
-        ? getIntl().formatMessage(
+        ? intl.formatMessage(
             {
               id: "conversation.mcpToolCallLabels.argumentContext",
               defaultMessage: ' "{context}"',
@@ -265,15 +289,30 @@ export function resolveMcpToolActivityLabel(input: {
 
   if (payload.source?.kind === "browserUse") {
     return payload.source.backend === "chrome"
-      ? getIntl().formatMessage({
+      ? intl.formatMessage({
           id: "conversation.mcpToolCallLabels.usedChrome",
           defaultMessage: "Used Chrome",
         })
-      : getIntl().formatMessage({
+      : intl.formatMessage({
           id: "conversation.mcpToolCallLabels.usedBrowser",
           defaultMessage: "Used the browser",
         });
   }
 
+  const context = resolveReadableMcpArgument(payload.invocation.arguments);
+  if (intl.locale !== "en-US")
+    return intl.formatMessage(
+      {
+        id: "conversation.mcpToolCallLabels.invocation",
+        defaultMessage:
+          "{state, select, active {Calling} failed {Couldn't call} other {Called}} {server} · {tool}{context}",
+      },
+      {
+        state,
+        server: app?.name ?? payload.invocation.server,
+        tool: payload.invocation.tool,
+        context: context ? " · " + context : "",
+      },
+    );
   return sentenceCaseMcpToolParts(toolParts);
 }

@@ -10,7 +10,8 @@ import type { CodexCommandAction, CodexTranscriptEntry } from "../../../../../li
 import { resolveCodexThreadDetailLevel } from "../../../../../lib/codex-thread-settings";
 import { useCodexThreadSettings } from "../../../../../lib/use-codex-thread-settings";
 import { cn } from "../../../../../lib/utils";
-import { FileLinkAnchor } from "../../../../../components/shared/file-link-anchor";
+import { ExplorationReadLink } from "./exploration-read-link";
+import { formatExploration } from "../../../projection/tool-metadata/tool-exploration";
 import { CodexShimmerText } from "../codex-shimmer-text";
 import {
   AutomaticApprovalReviewRows,
@@ -588,73 +589,26 @@ function formatReadActionLabel(
   );
 }
 
-function formatSearchActionLabel(
-  intl: IntlShape,
-  action: Extract<CodexCommandAction, { type: "search" }>,
-  effectiveStatus: string | undefined,
-): string {
-  const status = effectiveStatus === "inProgress" ? "running" : "completed";
-  if (action.query && action.path) {
-    return intl.formatMessage(
-      {
-        id: "conversation.commandToolCall.searchInPath",
-        defaultMessage:
-          "{status, select, running {Searching} other {Searched}} for {query} in {path}",
-      },
-      { status, query: action.query, path: action.path },
-    );
-  }
-  if (action.query)
-    return intl.formatMessage(
-      {
-        id: "conversation.commandToolCall.searchQuery",
-        defaultMessage: "{status, select, running {Searching} other {Searched}} for {query}",
-      },
-      { status, query: action.query },
-    );
-  return intl.formatMessage(
-    {
-      id: "conversation.commandToolCall.searchFiles",
-      defaultMessage: "{status, select, running {Searching} other {Searched}} for files",
-    },
-    { status },
-  );
-}
-
-function formatListFilesActionLabel(
-  intl: IntlShape,
-  action: Extract<CodexCommandAction, { type: "listFiles" }>,
-  effectiveStatus: string | undefined,
-): string {
-  const status = effectiveStatus === "inProgress" ? "running" : "completed";
-  return action.path
-    ? intl.formatMessage(
-        {
-          id: "conversation.commandToolCall.listInPath",
-          defaultMessage: "{status, select, running {Listing} other {Listed}} files in {path}",
-        },
-        { status, path: action.path },
-      )
-    : intl.formatMessage(
-        {
-          id: "conversation.commandToolCall.listFiles",
-          defaultMessage: "{status, select, running {Listing} other {Listed}} files",
-        },
-        { status },
-      );
-}
-
 function formatSingleExplorationActionLabel(
   intl: IntlShape,
   action: CodexCommandAction,
   effectiveStatus: string | undefined,
   threadDetailLevel: string,
 ): string | null {
+  if (action.type === "read" && effectiveStatus === "failed")
+    return formatExploration({ ...action, name: action.name || action.path }, "failed", intl);
   if (action.type === "read")
     return formatReadActionLabel(intl, action, effectiveStatus, threadDetailLevel);
-  if (action.type === "search") return formatSearchActionLabel(intl, action, effectiveStatus);
-  if (action.type === "listFiles") return formatListFilesActionLabel(intl, action, effectiveStatus);
-  return null;
+  if (action.type === "unknown") return null;
+  return formatExploration(
+    action,
+    effectiveStatus === "inProgress"
+      ? "active"
+      : effectiveStatus === "failed"
+        ? "failed"
+        : "completed",
+    intl,
+  );
 }
 
 function isSkillDefinitionReadAction(action: CodexCommandAction | null): boolean {
@@ -713,33 +667,16 @@ function SingleExplorationActionRow({
     threadDetailLevel,
   );
   const readPath =
-    action.type === "read" && effectiveStatus !== "inProgress"
+    action.type === "read" && effectiveStatus === "completed"
       ? resolveExplorationPath(action.path || action.name, cwd)
       : null;
   const label =
     readPath && action.type === "read" && !isSkillDefinitionReadAction(action) ? (
-      <>
-        {intl.formatMessage(
-          {
-            id: "conversation.commandToolCall.readLink",
-            defaultMessage: "<lead>Read </lead><file>{name}</file>",
-          },
-          {
-            name: (action.name || action.path).replace(/^\.\//, ""),
-            lead: (chunks) => <span>{chunks}</span>,
-            file: (chunks) => (
-              <FileLinkAnchor
-                href={readPath}
-                projectWorkspacePath={cwd}
-                showLocalFileTooltip
-                className="pointer-events-auto max-w-full truncate align-bottom text-inherit underline decoration-dotted decoration-[0.5px] underline-offset-2 group-hover/activity-header:!text-token-foreground hover:!text-token-foreground"
-              >
-                {chunks}
-              </FileLinkAnchor>
-            ),
-          },
-        )}
-      </>
+      <ExplorationReadLink
+        path={readPath}
+        name={(action.name || action.path).replace(/^\.\//, "")}
+        cwd={cwd}
+      />
     ) : (
       plainLabel
     );

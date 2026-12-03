@@ -32,7 +32,7 @@ translated, and the Simplified Chinese terminology.
 - Untitled chats, built-in tab names, and Library root labels follow the display
   language. Names supplied by the user, a shell, or a website remain as written.
 
-## Database names
+## Database names and tool activity
 
 - A reserved Property uses its translated label while its stored name exactly matches
   the English default. Status and Priority options also match the owning Property
@@ -45,6 +45,12 @@ translated, and the Simplified Chinese terminology.
   stored name alone. Property and option pickers accept translated and stored names.
 - Present Database names through `src/renderer/lib/database-labels.ts`. Keep the
   original records for edits, links, exports and Agent tools.
+- File activity uses structured arguments, execution state and the Thread working
+  directory. A read inside that directory can show a short path and open the full
+  target. Reads, searches and directory listings contribute to exploration summaries.
+  Foreign MCP identifiers, authored summaries, command output and failure causes
+  retain their spelling. Nodex workspace preparation and account notices carry a
+  code so a replay can use the current language.
 
 ## Writing translatable copy
 

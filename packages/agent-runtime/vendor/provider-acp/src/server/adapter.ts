@@ -87,7 +87,11 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpProtocol from "effect-acp/protocol";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import { formatReadToolLabel, formatSearchToolLabel } from "@nodex/runtime-shared/toolActivity";
+import {
+  formatReadToolLabel,
+  formatSearchToolLabel,
+  searchToolFields,
+} from "@nodex/runtime-shared/toolActivity";
 import { toolReadImagePath } from "@nodex/runtime-shared/filePreview";
 import * as ProviderHost from "@nodex/provider-core/server/ProviderHost";
 import { normalizeMcpToolCall } from "@nodex/provider-core/server/mcpToolCall";
@@ -5326,16 +5330,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   break;
                 }
                 const pathIsQuery = resolvedPathInfo(toolCall)?.fromQuery === true;
+                const { query, glob, directory } = searchToolFields(rawInputRecord);
+                const pattern = query ?? glob ?? (path === directory ? undefined : path);
                 turnItem = {
                   ...base,
-                  title:
-                    formatSearchToolLabel({
-                      rawInput: rawInputRecord,
-                      input: rawInputRecord,
-                      ...(path === undefined ? {} : { pattern: path }),
-                    }) ?? title,
+                  title: formatSearchToolLabel(rawInputRecord) ?? title,
                   type: "file_search",
-                  ...(path === undefined ? {} : { pattern: path }),
+                  ...(directory === undefined ? {} : { directory }),
+                  ...(pattern === undefined ? {} : { pattern }),
                   ...(path === undefined ||
                   (pathIsQuery && textFromUnknown(rawOutput) === undefined)
                     ? {}

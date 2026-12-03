@@ -630,6 +630,7 @@ export type CodexCanonicalDynamicToolCallItem = Omit<
     readonly contentItems: CodexDynamicToolOutputContent[] | null;
     /** An execution owner may supply a semantic label independently of the tool identity. */
     readonly displayTitle?: string | null;
+    readonly cwd?: string;
     readonly outputOmitted?: boolean;
   };
 

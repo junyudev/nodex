@@ -1,3 +1,4 @@
+import { explorationLabel } from "./tool-exploration";
 import { defineMessages, getIntl, type IntlShape, type MessageDescriptor } from "@/lib/i18n";
 import type { CodexAppHandoffOperation } from "../../../../../shared/codex-thread-handoff";
 import { formatAutomationTriggerSummary } from "../../../../lib/automation-display";
@@ -1220,7 +1221,15 @@ export function resolveDynamicToolFallbackLabel(
 ): string {
   const scriptTitle = resolveScriptToolTitle(call.tool, call.arguments);
   if (scriptTitle) return scriptTitle;
-  if (call.displayTitle?.trim()) return call.displayTitle.trim();
+  if (
+    call.namespace &&
+    call.namespace !== "nodex_app" &&
+    call.namespace !== "codex_app" &&
+    call.displayTitle?.trim()
+  )
+    return call.displayTitle.trim();
+  const exploration = explorationLabel(call, intl);
+  if (exploration) return exploration;
   if (call.tool === "js")
     return call.completed
       ? intl.formatMessage({
@@ -1236,6 +1245,7 @@ export function resolveDynamicToolFallbackLabel(
     : DYNAMIC_TOOL_ACTIVE_FALLBACK_LABELS;
   const specialLabel = fallbackLabels[call.tool];
   if (specialLabel) return intl.formatMessage(specialLabel);
+  if (call.displayTitle?.trim()) return call.displayTitle.trim();
   return (
     humanizeIdentifier(call.tool) ||
     intl.formatMessage({

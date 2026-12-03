@@ -1587,6 +1587,7 @@ export type OrchestrationV2NotificationSource = typeof OrchestrationV2Notificati
 // A notification records an observed event, not whether its payload has reached the agent.
 // Provider delivery, wake policy, and agent-facing instructions belong to the backend.
 export const OrchestrationV2Notification = Schema.Struct({
+  noticeCode: Schema.optional(Schema.Literal("question")),
   source: OrchestrationV2NotificationSource,
   // Item status describes this timeline record; outcome describes the reported work.
   outcome: Schema.Literals(["completed", "failed", "cancelled", "updated", "unknown"]),
@@ -2060,6 +2061,10 @@ const CodexMcpToolCall = V2ItemCompletedNotification__ThreadItem.pipe(
   ),
 );
 
+const commandNoticeCode = Schema.optional(
+  Schema.Literals(["workspace", "worktree", "setup", "ready", "failed", "interrupted", "signedOut"]),
+);
+
 export const OrchestrationV2TurnItem = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -2137,6 +2142,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
     type: Schema.Literal("command_execution"),
+    noticeCode: commandNoticeCode,
     input: Schema.String,
     commandActions: Schema.optional(Schema.Array(OrchestrationV2CommandAction)),
     output: Schema.optional(Schema.String),
@@ -2148,6 +2154,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
     type: Schema.Literal("file_search"),
+    directory: Schema.optional(Schema.String),
     pattern: Schema.optional(Schema.String),
     results: Schema.optional(Schema.Array(OrchestrationV2FileSearchResult)),
   }),
@@ -3020,6 +3027,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
     type: Schema.Literal("command_execution"),
+    noticeCode: commandNoticeCode,
     input: Schema.String,
     commandActions: Schema.optional(Schema.Array(OrchestrationV2CommandAction)),
     output: Schema.optional(Schema.String),
@@ -3031,6 +3039,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
     type: Schema.Literal("file_search"),
+    directory: Schema.optional(Schema.String),
     pattern: Schema.optional(Schema.String),
     results: Schema.optional(Schema.Array(OrchestrationV2FileSearchResult)),
   }),

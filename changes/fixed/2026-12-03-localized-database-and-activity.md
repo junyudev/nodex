@@ -1,0 +1,1 @@
+Built-in Database Properties, workflow stages and priorities now follow your display language. In Simplified Chinese you can search for them by either label. File activity also follows your language and groups related reads and searches across Agents.

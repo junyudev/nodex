@@ -9,7 +9,11 @@ import {
   fileChangeItemFields,
   fileChangesFromPatch,
 } from "@nodex/runtime-shared/fileChanges";
-import { formatReadToolLabel, formatSearchToolLabel } from "@nodex/runtime-shared/toolActivity";
+import {
+  formatReadToolLabel,
+  formatSearchToolLabel,
+  searchToolFields,
+} from "@nodex/runtime-shared/toolActivity";
 
 // Search results stay on the timeline wire, so keep their text a preview.
 const SEARCH_PREVIEW_MAX_CHARS = 8_000;
@@ -132,16 +136,18 @@ export function openCodeToolTurnItem(
       };
     }
     case "file_search": {
-      const pattern = recordString(input, "pattern", "query", "path", "filePath");
+      const { query, glob, directory } = searchToolFields(input);
+      const pattern = query ?? glob ?? recordString(input, "filePath");
       // OpenCode reports matches as plain text, so keep it as one result row
       // under the searched path, like the ACP search projection.
-      const searchRoot = (recordString(input, "path", "filePath") ?? pattern)?.trim();
+      const searchRoot = directory ?? recordString(input, "filePath") ?? pattern;
       return {
         ...base,
         title:
           formatSearchToolLabel({ input, ...(pattern === undefined ? {} : { pattern }) }) ??
           base.title,
         type: "file_search",
+        ...(directory === undefined ? {} : { directory }),
         ...(pattern === undefined ? {} : { pattern }),
         ...(!output?.trim() || searchRoot === undefined
           ? {}

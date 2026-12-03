@@ -374,7 +374,13 @@ function projectRuntimeMcpToolCall(
 }
 
 type RuntimeNoticePresentation =
-  | { readonly kind: "fileSearch"; readonly pattern: string | null }
+  | {
+      readonly kind: "runtime";
+      readonly code: NonNullable<
+        Extract<AgentTurnItem, { type: "command_execution" | "notification" }>["noticeCode"]
+      >;
+      readonly detail?: string;
+    }
   | {
       readonly kind: "declined";
       readonly action: string;
@@ -878,6 +884,15 @@ export function projectAgentRuntimeItem(
     case "proposed_plan":
       return { type: "plan", id, text: item.markdown };
     case "command_execution":
+      if (item.noticeCode)
+        return notice(item, item.title ?? item.input, {
+          kind: "info",
+          presentation: {
+            kind: "runtime",
+            code: item.noticeCode,
+            ...(item.noticeCode === "failed" && item.output ? { detail: item.output } : {}),
+          },
+        });
       return {
         type: "commandExecution",
         outputVersion: agentRuntimeItemVersion(item),
@@ -915,10 +930,23 @@ export function projectAgentRuntimeItem(
         results: item.results ? item.results.map(jsonValue) : null,
       };
     case "file_search":
-      return notice(item, item.pattern ? `Search files: ${item.pattern}` : "Search files", {
-        kind: "info",
-        presentation: { kind: "fileSearch", pattern: item.pattern || null },
-      });
+      return {
+        type: "dynamicToolCall",
+        id,
+        namespace: null,
+        tool: "search",
+        cwd,
+        outputVersion: agentRuntimeItemVersion(item),
+        arguments: jsonValue({ pattern: item.pattern, path: item.directory }),
+        status: status === "completed" || status === "inProgress" ? status : "failed",
+        success: status === "inProgress" ? null : status === "completed",
+        durationMs,
+        contentItems:
+          item.results?.map((result) => ({
+            type: "inputText" as const,
+            text: JSON.stringify(result),
+          })) ?? null,
+      };
     case "dynamic_tool": {
       const picture = projectInspectedPicture(item) ?? projectGeneratedPicture(item, status);
       if (picture) return picture;
@@ -934,6 +962,7 @@ export function projectAgentRuntimeItem(
         namespace,
         tool,
         displayTitle: item.title,
+        ...(cwd ? { cwd } : {}),
         ...(item.outputOmitted ? { outputOmitted: true } : {}),
         arguments: jsonValue(item.input),
         status: toolStatus,
@@ -1030,7 +1059,12 @@ export function projectAgentRuntimeItem(
         additionalDetails: runtimeFailureDetails(item.failure),
       };
     case "notification":
-      return notice(item, item.summary, notificationNotice(item.source, item.outcome));
+      return notice(item, item.summary, {
+        ...notificationNotice(item.source, item.outcome),
+        ...(item.noticeCode
+          ? { presentation: { kind: "runtime" as const, code: item.noticeCode } }
+          : {}),
+      });
     case "run_interrupt_result":
       return notice(item, "Stopped", { kind: "stopped" });
     case "system_notice":
