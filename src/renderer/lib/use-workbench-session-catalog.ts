@@ -9,6 +9,7 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   Project,
   ProjectSession,
+  ProjectSessionStart,
   ProjectSessionForkInput,
   ProjectSessionForkResult,
   ProjectSessionSummary,
@@ -44,6 +45,7 @@ import {
 import {
   librarySessionSummariesQueryOptions,
   projectSessionDetailQueryOptions,
+  projectSessionStartQueryOptions,
   projectSessionSummariesQueryOptions,
 } from "./query-options";
 import { queryKeys } from "./query-keys";
@@ -116,6 +118,17 @@ export interface WorkbenchSessionCollection {
   readonly totalCount: number | null;
   readonly state: WorkbenchSessionCollectionState;
   readonly hasMore: boolean;
+}
+
+/** Once attached, stop observing the start entirely. A disabled query still exposes cached notices. */
+export function useSessionStart(
+  session: ProjectSession,
+  hasSummary: boolean,
+): ProjectSessionStart | null {
+  const attached = hasSummary || session.executionRef != null || session.thread != null;
+  const queries = attached ? [] : [projectSessionStartQueryOptions(session.id)];
+  const [start] = useQueries({ queries });
+  return start?.data ?? null;
 }
 
 export function projectSessionProjectionsByProject(

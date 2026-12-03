@@ -1,5 +1,5 @@
 import { getIntl, useIntl } from "@/lib/i18n";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { NodexButton } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -7,7 +7,6 @@ import { toast } from "@/components/ui/toast";
 import { retryInboxDispatch } from "@/lib/inbox-runtime";
 import { readableIpcError } from "@/lib/ipc-error-message";
 import { queryKeys } from "@/lib/query-keys";
-import { projectSessionStartQueryOptions } from "@/lib/query-options";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import type { ProjectSessionStart } from "../../../shared/types";
 
@@ -64,13 +63,6 @@ export function sessionStartPresentation(
           { detail: failure ? `${failure} ` : "" },
         ),
   };
-}
-
-/** A chat an Inbox decision has not started yet; null for every other unstarted chat. */
-export function useSessionStart(sessionId: string, unstarted: boolean): ProjectSessionStart | null {
-  return (
-    useQuery({ ...projectSessionStartQueryOptions(sessionId), enabled: unstarted }).data ?? null
-  );
 }
 
 export function SessionStartNotice({

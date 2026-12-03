@@ -1,7 +1,8 @@
 import { getIntl, useIntl } from "@/lib/i18n";
 import { isHostedChat } from "@/lib/hosted-chat";
 import { useShownAutomationRunsRead } from "@/features/automations/use-shown-automation-runs-read";
-import { SessionStartNotice, useSessionStart } from "./session-start-notice";
+import { useSessionStart } from "@/lib/use-workbench-session-catalog";
+import { SessionStartNotice } from "./session-start-notice";
 import { localProjectSourceRoots } from "../../../shared/project-sources";
 import { NodexReferenceSourceProvider } from "@/lib/nodex-reference-router";
 import { ConversationRuntimeContext } from "@/features/local-conversation/conversation-runtime";
@@ -245,11 +246,7 @@ function SharedConnectedSessionThread({
         project ??
         null);
   const summary = attachedSummary;
-  // A chat an Inbox decision started shows its start, or why it could not, until it runs.
-  const sessionStart = useSessionStart(
-    session.id,
-    !summary && !session.executionRef && !session.thread,
-  );
+  const sessionStart = useSessionStart(session, summary != null);
   const threadStartProgress = null;
   const startInSelectorProject = summary ? project : selectedNewThreadProject;
   const newThreadEnvironmentWorkspaceRoot = projectWorkspaceRootOrNull(startInSelectorProject);

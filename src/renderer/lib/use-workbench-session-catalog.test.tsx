@@ -36,6 +36,7 @@ vi.mock("./api", () => ({
 }));
 
 import {
+  useSessionStart,
   useWorkbenchLibrarySessionLane,
   useWorkbenchSessionCatalog,
   useWorkbenchSessionCollections,
@@ -220,6 +221,52 @@ function legacyWorkspaceSessionArgs(channel: string, payload: Record<string, unk
   }
   throw new Error(`Unexpected Workspace Session command: ${channel}`);
 }
+
+test.each(["attachment first", "start refresh first"])(
+  "an open Inbox chat leaves its start notice behind (%s)",
+  async (order) => {
+    const client = new QueryClient();
+    const wrapper = ({ children }: PropsWithChildren) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const attached = makeAttachedSession();
+    const pending = { ...attached, thread: null, executionRef: null };
+    invokeMock.mockResolvedValue({
+      proposalId: "proposal",
+      pageId: "message",
+      state: "starting",
+      failureMessage: null,
+      retryable: false,
+    });
+    const open = (initialProps: ProjectSession) =>
+      renderHook((session: ProjectSession) => useSessionStart(session, false), {
+        wrapper,
+        initialProps,
+      });
+    const chat = open(pending);
+    await waitFor(() => expect(chat.result.current?.state).toBe("starting"));
+
+    const refresh = async () => {
+      invokeMock.mockResolvedValue(null);
+      await act(async () => {
+        await client.invalidateQueries({ queryKey: queryKeys.projectSessions.start(attached.id) });
+      });
+    };
+    if (order === "start refresh first") {
+      await refresh();
+      await waitFor(() => expect(chat.result.current).toBeNull());
+    }
+    chat.rerender(attached);
+    expect(chat.result.current).toBeNull();
+    if (order === "attachment first") await refresh();
+    chat.unmount();
+
+    const reopened = open(attached);
+    expect(reopened.result.current).toBeNull();
+    reopened.unmount();
+    client.clear();
+  },
+);
 
 describe("useWorkbenchSessionCatalog", () => {
   test("scopes Settled continuations and their retry state to the normalized search", async () => {

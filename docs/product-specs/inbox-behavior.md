@@ -981,7 +981,9 @@ message content and cannot override that selection through inline Agent config
 instructions.
 
 - **New chat:** Core creates the Session atomically with the confirmation, titled
-  after the first message. Main then starts its first Turn. The prompt is the
+  after the first message. Main then starts its first Turn. If someone opens the
+  chat while it starts, the conversation replaces the start notice in place as
+  soon as the Session has a thread. The prompt is the
   confirmed prompt, then each confirmed addition as its own paragraph, then the
   original messages quoted as context with their Page keys. A send to a chat
   composes its message the same way.
