@@ -925,7 +925,7 @@ describe("browser-webview-attachment-policy", () => {
       webviewTag: false,
     });
     expect(preferences).not.toHaveProperty("preloadURL");
-    expect(params).toEqual({ partition: "persist:browser", src: "https://example.com/" });
+    expect(params).toEqual({ partition: "persist:browser", src: "" });
   });
 });
 

@@ -273,7 +273,6 @@ export const live = (
             ownership,
             ownership.browserStorageId,
           );
-          options.browser.prepareHistoryRestore(ownership, guest.id);
         });
 
         let rendererRegistration: RendererClientRegistration | null =

@@ -592,14 +592,12 @@ causality but exposes no `dispose()` or independent lifecycle. Its Scope fences 
 commands, wakes cursor waiters, detaches CDP listeners, and releases every controlled tab;
 the state machine contains no EventEmitter, timer, or detached Promise waiter.
 
-Browser history restoration is a Sidebar-scoped keyed resource, not a Promise registry on
-the presentation state machine. Electron requires `navigationHistory.restore()` to begin
-synchronously during `did-attach-webview`, so the restore runtime starts each keyed fiber in
-that callback turn and retains its result until the exact guest consumes or releases it.
-Guest destruction and Sidebar shutdown synchronously revoke the generation before interrupting
-the fiber. Because Electron's underlying Promise cannot be canceled, every post-await state
-commit revalidates that generation; a late native completion can therefore neither republish
-the guest nor overwrite its released tab snapshot.
+Main owns the first navigation of each Browser guest. The renderer creates a host, and
+Main suppresses Electron’s automatic source navigation at attachment. This keeps the guest
+fresh until its authorized host registers, when the Sidebar can restore Chromium history
+or open the destination. Native main-frame commits own page state. Asynchronous failures
+must still belong to the attached guest and its current navigation before they can trigger
+a fallback or surface an error. Only committed history replaces the durable page.
 
 Browser page emulation is a Sidebar-scoped keyed resource family. One `LayerMap` entry owns the
 debugger session for each exact guest generation, and one semaphore serializes device metrics,

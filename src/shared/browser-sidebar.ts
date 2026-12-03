@@ -253,13 +253,8 @@ export type BrowserPageLifecycleState =
   | "closed"
   | "crashed";
 
-export type BrowserPageRestoreResult =
-  | "already-live"
-  | "snapshot-ready"
-  | "missing"
-  | "owned-by-another-window";
-
 export type BrowserPageFailure =
+  | { kind: "file-missing"; failedUrl: string; code: number }
   | { kind: "dns"; failedUrl: string; code: number }
   | { kind: "offline"; failedUrl: string; code: number }
   | { kind: "refused"; failedUrl: string; code: number }
@@ -320,7 +315,6 @@ export interface BrowserSidebarTabSnapshot extends BrowserSidebarTabIdentity {
   mediaActive?: boolean;
   activeDownload?: boolean;
   lifecycleState?: BrowserPageLifecycleState;
-  restoreResult?: BrowserPageRestoreResult;
   failure?: BrowserPageFailure;
   errorMessage?: string;
   updatedAt: number;
