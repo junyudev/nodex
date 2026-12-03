@@ -87,6 +87,7 @@ export const STEADY_REASONING_BYTES = manifest.streamReasoningBytes;
 const reasoningItem = stream.items.find((item) => item.kind === "reasoning")!;
 const assistantItem = stream.items.find((item) => item.kind === "assistant")!;
 const REASONING_ID = "rs_stream_steady";
+const STREAM_READY = "stream-steady/reasoning-started";
 
 type Frame = { readonly method?: string; readonly params?: Record<string, unknown> };
 const frameOf = (entry: ProviderReplayEntry): Frame =>
@@ -118,7 +119,7 @@ function streamSteadyTranscript(
       ...(afterMs === undefined ? {} : { afterMs }),
     }) as ProviderReplayEntry;
   const reasoningFrames = [
-    inbound("item/started", "item/started", {
+    inbound(STREAM_READY, "item/started", {
       ...identity,
       item: { type: "reasoning", id: REASONING_ID, summary: [], content: [] },
     }),
@@ -293,23 +294,26 @@ const streamSteadyEvents = (reasoningBytes: number) =>
         materialized.commands,
       ),
     );
-    // The provider paces its frames in test-clock time, so the clock moves one frame at a time.
     const threadId = materialized.projectionThreadIds[0]!;
-    const steps: OrchestratorV2ScenarioStep[] = materialized.steps.map((step) =>
+    const steps = materialized.steps.flatMap((step): OrchestratorV2ScenarioStep[] =>
       step.type === "await_thread_idle"
-        ? {
-            type: "drive_clock_until_thread_idle",
-            threadId,
-            tick: Duration.millis(replayStream.intervalMs),
-            limit: Duration.millis(
-              Math.ceil(
-                (reasoningBytes + manifest.streamAssistantBytes) / replayStream.chunkBytes,
-              ) *
-                replayStream.intervalMs *
-                2,
-            ),
-          }
-        : step,
+        ? [
+            // Wait for real workspace preparation before advancing any virtual deadlines.
+            { type: "release_replay_gate", label: STREAM_READY },
+            {
+              type: "drive_clock_until_thread_idle",
+              threadId,
+              tick: Duration.millis(replayStream.intervalMs),
+              limit: Duration.millis(
+                Math.ceil(
+                  (reasoningBytes + manifest.streamAssistantBytes) / replayStream.chunkBytes,
+                ) *
+                  replayStream.intervalMs *
+                  2,
+              ),
+            },
+          ]
+        : [step],
     );
     const result = yield* runOrchestratorV2ProviderReplayScenario(
       {
