@@ -3108,6 +3108,8 @@ export function claudeApiRetryFailureMessage(message: SDKAPIRetryMessage): strin
     const seconds = Math.max(1, Math.round(message.no_response.waited_ms / 1_000));
     return `Claude API didn't respond within ${seconds}s.`;
   }
+  if (message.error === "unknown" && message.error_status === null)
+    return "Claude reported no HTTP status. Check your connection and proxy settings.";
   return `${
     CLAUDE_API_RETRY_ERRORS[message.error] ??
     `Claude API error: ${message.error.replaceAll("_", " ")}`

@@ -1,3 +1,6 @@
+import type { AgentRuntimeConfiguration } from "@nodex/agent-runtime/contracts";
+import { managedModelProxy } from "../platform/node/ManagedModelProxy";
+import { declaredProviderEnvironment } from "./provider-environment";
 import { resolve } from "node:path";
 import * as Effect from "effect/Effect";
 import { withoutDesktopToolHostBindings } from "../codex/desktop-tool-environment";
@@ -35,3 +38,24 @@ export const agentRuntimeHostEnvironment = Effect.fn("agentRuntimeHostEnvironmen
     );
   },
 );
+
+/** Scope system routes to managed connections. Keep them out of the shared host and other Agents. */
+export const managedProviderEntries = Effect.fn("managedProviderEntries")(function* (
+  providers: AgentRuntimeConfiguration["providers"],
+  desktop: { readonly platform: string; readonly environment: NodeJS.ProcessEnv } | undefined,
+) {
+  const entries = Object.entries(providers);
+  if (!desktop || !entries.some(([, provider]) => provider.enabled)) return entries;
+  const proxy = yield* managedModelProxy(desktop.platform, desktop.environment);
+  const defaults = declaredProviderEnvironment(proxy, Object.keys(proxy));
+  if (!defaults.length) return entries;
+  return entries.map(
+    ([id, provider]) =>
+      [
+        id,
+        provider.enabled
+          ? { ...provider, environment: [...defaults, ...(provider.environment ?? [])] }
+          : provider,
+      ] as const,
+  );
+});

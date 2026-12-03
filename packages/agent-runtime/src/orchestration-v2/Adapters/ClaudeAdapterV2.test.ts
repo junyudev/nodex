@@ -347,6 +347,10 @@ describe("ClaudeAdapterV2 API retry notices", () => {
   it("describes the failed attempt as a sentence", () => {
     assert.equal(
       ClaudeAdapterV2.claudeApiRetryFailureMessage(retry()),
+      "Claude reported no HTTP status. Check your connection and proxy settings.",
+    );
+    assert.equal(
+      ClaudeAdapterV2.claudeApiRetryFailureMessage(retry({ error_status: 502 })),
       "Claude API request failed.",
     );
     assert.equal(
