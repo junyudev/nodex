@@ -651,7 +651,6 @@ function CompactMcpRequestCard({ request, onRespond }: CodexMcpElicitationReques
                 preview={buildTextPreview(detailsText, INLINE_TEXT_PREVIEW_MAX_CHARS)}
                 getCopyText={() => detailsText}
                 getFullText={() => detailsText}
-                preClassName="codex-tool-code font-mono text-size-code text-token-description-foreground"
               />
             ) : null}
           </div>

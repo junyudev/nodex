@@ -186,7 +186,6 @@ function McpEmbeddedResourceBlock({
         preview={textPreview}
         getCopyText={() => textValue}
         getFullText={() => textValue}
-        preClassName="text-token-description-foreground/80"
       />
     );
   }
@@ -230,7 +229,6 @@ function McpEmbeddedResourceBlock({
           preview={buildTextPreview(content, INLINE_TEXT_PREVIEW_MAX_CHARS)}
           getCopyText={() => content}
           getFullText={() => content}
-          preClassName="text-token-description-foreground/80"
         />
       ) : null}
     </div>
@@ -250,7 +248,6 @@ function McpUnknownBlock({
       preview={preview}
       getCopyText={() => text}
       getFullText={() => text}
-      preClassName="[&_*]:text-token-non-assistant-body-descendant text-token-description-foreground/80 text-size-chat"
     />
   );
 }
@@ -271,7 +268,7 @@ function McpContentBlock({
         preview={textPreview ?? buildTextPreview(value, INLINE_TEXT_PREVIEW_MAX_CHARS)}
         getCopyText={() => value}
         getFullText={() => value}
-        preClassName="[&_*]:text-token-non-assistant-body-descendant text-token-description-foreground/80 m-0 whitespace-pre-wrap break-words font-sans text-size-chat leading-relaxed extension:leading-normal"
+        format="text"
       />
     );
   }
@@ -290,7 +287,6 @@ function McpContentBlock({
           preview={textPreview}
           getCopyText={() => textValue}
           getFullText={() => textValue}
-          preClassName="text-token-description-foreground/80"
         />
       );
     }
@@ -534,7 +530,7 @@ function McpResultBody({
     <>
       {hasMcpAppBranch ? appBody : null}
       {!hasMcpAppBranch && displayContent.length > 0 ? (
-        <div className="[&_*]:text-token-foreground/50 flex flex-col gap-0.5">
+        <div className="flex flex-col gap-0.5">
           {budgetedDisplayContent.blocks.map((entry, index) => (
             <McpContentBlock
               key={index}
@@ -573,7 +569,6 @@ function McpResultBody({
           preview={buildTextPreview(displayStructuredContentJson, INLINE_TEXT_PREVIEW_MAX_CHARS)}
           getCopyText={() => displayStructuredContentJson}
           getFullText={() => displayStructuredContentJson}
-          preClassName="font-code text-size-chat text-token-description-foreground/80"
         />
       ) : null}
       {inspectionActions && !actionsInPanel ? (
