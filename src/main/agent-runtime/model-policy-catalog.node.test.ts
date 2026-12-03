@@ -35,7 +35,7 @@ it("keeps Nodex inventory when managed processes are absent and preserves model 
   const policy = setModelOn(
     DEFAULT_MODEL_POLICY,
     { instanceId: "unused", driver: "codex", source: "nodex" },
-    "gpt-6.1-sol",
+    "gpt-6.2-sol",
     false,
   );
   const first = modelPolicyCatalog([], policy, alice);
@@ -48,7 +48,7 @@ it("keeps Nodex inventory when managed processes are absent and preserves model 
     expect(
       providers
         .find((provider) => provider.driver === "codex")
-        ?.models.find((model) => model.slug === "gpt-6.1-sol")?.policy,
+        ?.models.find((model) => model.slug === "gpt-6.2-sol")?.policy,
     ).toEqual({ on: false, switchOn: false, spendsCredit: true });
 });
 it("planner, Mobile and Refine automatic paths skip credit and disabled model defaults", () => {

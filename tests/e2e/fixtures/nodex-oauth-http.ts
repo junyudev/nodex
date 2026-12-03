@@ -149,10 +149,7 @@ export async function startNodexOAuthHttpFixture(
       return sendJson(response, 200, {
         apiKey: "scenario-gateway-key", openaiBaseUrl: "https://api.jyu.app/v1", anthropicBaseUrl: "https://api.jyu.app",
         models: [
-          { id: "gpt-6.1-sol", label: "GPT-6.1 Sol", protocol: "openai" },
-          { id: "gpt-6-luna", label: "GPT-6 Luna", protocol: "openai" },
-          { id: "claude-opus-5-5", label: "Claude Opus 5.5", protocol: "anthropic" },
-          { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", protocol: "anthropic" },
+          ...NODEX_MODELS,
           { id: "unapproved-model", label: "Unapproved", protocol: "openai" },
         ],
       });

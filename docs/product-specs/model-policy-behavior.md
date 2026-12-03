@@ -104,7 +104,7 @@ a manual follow-up; its Thread's current model cannot establish the original cal
 
 Policy refusals are non-retryable:
 
-- `model_off`: `GPT-6.1 Sol on Nodex is off in Settings → Agents. Choose another model.`
+- `model_off`: `GPT-6.2 Sol on Nodex is off in Settings → Agents. Choose another model.`
 - `credit_requires_person`: `Only the person can start Nodex models. Choose another provider.`
 
 Errors retain these codes and actionable messages through Runtime transport, Session

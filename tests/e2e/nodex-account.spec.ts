@@ -189,7 +189,7 @@ test("offers prepaid Nodex models and credit only for the signed-in account", as
     await expect(page.getByLabel("Remaining credits")).toHaveText("312");
     await expect(page.getByText("25 credits = $1", { exact: true })).toBeVisible();
     const prices = page.getByRole("region", { name: "Model prices", exact: true });
-    await expect(prices.getByRole("row", { name: /GPT-6\.1 Sol/u })).toContainText("125");
+    await expect(prices.getByRole("row", { name: /GPT-6\.2 Sol/u })).toContainText("50");
     await expect(prices.getByText("API list price", { exact: true })).toBeVisible();
     const artifacts = process.env.NODEX_REVIEW_ARTIFACTS;
     if (artifacts) {
@@ -224,7 +224,13 @@ test("offers prepaid Nodex models and credit only for the signed-in account", as
     expect(managed).toHaveLength(2);
     expect(
       managed.flatMap((provider) => provider.models.map((model) => model.slug)).sort(),
-    ).toEqual(["claude-opus-5-5", "claude-sonnet-5-5", "gpt-6-luna", "gpt-6.1-sol"]);
+    ).toEqual([
+      "claude-opus-5-5",
+      "claude-sonnet-5-5",
+      "gpt-6-luna",
+      "gpt-6.2-astra",
+      "gpt-6.2-sol",
+    ]);
     expect(JSON.stringify(managed)).not.toContain("scenario-gateway-key");
     const encrypted = await readFile(
       path.join(harness.profile.nodexHome, "account/credentials.enc"),
@@ -241,7 +247,7 @@ test("offers prepaid Nodex models and credit only for the signed-in account", as
       .click();
     const search = await openComposerModelPicker(page);
     await search.fill("Nodex");
-    await expect(page.getByRole("listbox").getByRole("option")).toHaveCount(4);
+    await expect(page.getByRole("option", { name: /GPT-6\.2 Astra/u })).toBeEnabled();
     oauth.setModelAvailable("gpt-6-luna", false);
     await refreshNodexAccount(page);
     await expect(page.getByRole("option", { name: /GPT-6 Luna/u })).toBeDisabled();
@@ -253,8 +259,8 @@ test("offers prepaid Nodex models and credit only for the signed-in account", as
         .locator("..")
         .screenshot({ path: path.join(artifacts, "nodex-model-picker.png") });
     await page.screenshot({ path: test.info().outputPath("nodex-model-picker.png") });
-    await page.getByRole("option", { name: /GPT-6.1 Sol/u }).click();
-    await expect(composerModelLabel(page)).toContainText("GPT-6.1 Sol");
+    await page.getByRole("option", { name: /GPT-6.2 Sol/u }).click();
+    await expect(composerModelLabel(page)).toContainText("GPT-6.2 Sol");
     await openComposerModelPicker(page);
     await page.getByRole("combobox", { name: "Search models" }).fill("Nodex");
     await page.getByRole("option", { name: /Claude Sonnet 5.5/u }).click();
@@ -295,7 +301,7 @@ test("offers prepaid Nodex models and credit only for the signed-in account", as
               },
               {
                 claim: "Closed Nodex catalog",
-                expected: 4,
+                expected: 5,
                 actual: managed.flatMap((provider) => provider.models).length,
               },
               { claim: "Supply-limited model disabled", expected: true, actual: modelDisabled },

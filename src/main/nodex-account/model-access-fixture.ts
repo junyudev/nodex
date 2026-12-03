@@ -21,8 +21,9 @@ const prices = (input: number, cacheRead: number, cacheWrite: number | null, out
 });
 const PROVIDERS = { openai: "openai", anthropic: "anthropic" } as const;
 const REFERENCE_PRICES = {
-  "gpt-6.1-sol": prices(5, 0.5, null, 30),
-  "gpt-6-luna": prices(0.75, 0.075, null, 4.5),
+  "gpt-6.2-sol": prices(2, 0.1, null, 10),
+  "gpt-6.2-astra": prices(8, 0.4, null, 40),
+  "gpt-6-luna": prices(0.1, 0.01, null, 0.5),
   "claude-opus-5-5": prices(4, 0.2, 5, 20),
   "claude-sonnet-5-5": prices(2, 0.2, 2.5, 10),
 } as const;

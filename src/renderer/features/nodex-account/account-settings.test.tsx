@@ -211,8 +211,8 @@ describe("account settings page", () => {
   });
 
   const priced = (multiplier: number) => ({
-    id: "gpt-6.1-sol",
-    label: "GPT-6.1 Sol",
+    id: "gpt-6.2-sol",
+    label: "GPT-6.2 Sol",
     provider: "openai",
     reference: { input: 5, cacheRead: 0.5, cacheWrite: null, output: 30 },
     effective: {
@@ -240,7 +240,7 @@ describe("account settings page", () => {
       modelStatus: {
         creditsPerUsd: 25,
         pricing,
-        models: [{ id: "gpt-6.1-sol", available: true }],
+        models: [{ id: "gpt-6.2-sol", available: true }],
         topUp: {
           available: true,
           currency: "USD",
@@ -270,7 +270,7 @@ describe("account settings page", () => {
     expect(within(prices).getByText("Credits per 1M tokens")).toBeDefined();
     expect(within(prices).getByText("API list price")).toBeDefined();
     expect(within(prices).getByText("Note written on the server.", { exact: false })).toBeDefined();
-    const row = within(prices).getByRole("row", { name: /GPT-6.1 Sol/u });
+    const row = within(prices).getByRole("row", { name: /GPT-6.2 Sol/u });
     expect(
       within(row)
         .getAllByRole("cell")
@@ -282,7 +282,7 @@ describe("account settings page", () => {
   test("marks a discounted rate and crosses out the list price it replaces", async () => {
     renderAccount(signedInWith(pricingWith(0.5)));
     const prices = await screen.findByRole("region", { name: "Model prices" });
-    const row = within(prices).getByRole("row", { name: /GPT-6.1 Sol/u });
+    const row = within(prices).getByRole("row", { name: /GPT-6.2 Sol/u });
     expect(within(row).getByText("×0.5")).toBeDefined();
     expect(
       within(row)

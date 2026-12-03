@@ -1,13 +1,13 @@
 # Nodex Account and Model Access
 
 - Status: Active
-- Last updated: 2026-10-31
+- Last updated: 2026-12-03
 - Decision: [ADR 0070](../adr/0070-optional-cloud-account-and-subscription-authority.md)
 
 ## Experience
 
-A person signed in with their Nodex Account can explicitly choose GPT-6.1 Sol,
-GPT-6 Luna, Claude Opus 5.5 or Claude Sonnet 5.5 from the existing model picker. All four have the
+A person signed in with their Nodex Account can explicitly choose GPT-6.2 Sol, GPT-6.2 Astra,
+GPT-6 Luna, Claude Opus 5.5 or Claude Sonnet 5.5 from the existing model picker. All five have the
 Nodex source label and mark. The GPT models use the existing Codex app-server
 driver; Claude uses the existing Claude Agent SDK driver and its bundled runtime.
 They run with the same conversation, tool and workspace behavior as those drivers.
@@ -99,7 +99,7 @@ grant/reservation system or recurring-plan projection.
 `openaiBaseUrl`, `anthropicBaseUrl` and `models`.
 The protocol URLs are `https://api.jyu.app/v1` for OpenAI Responses and
 `https://api.jyu.app` for Anthropic. One key serves both protocols. Desktop
-accepts only the four declared model IDs with their expected protocols;
+accepts only the five declared model IDs with their expected protocols;
 additional server models do not expand this catalog automatically.
 
 Errors have the shape `{error: {code, message}}`: `unauthenticated` (401),

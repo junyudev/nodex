@@ -1,6 +1,7 @@
 /** The prepaid catalog is deliberately closed; gateway additions need an explicit product change. */
 export const NODEX_MODELS = [
-  { id: "gpt-6.1-sol", label: "GPT-6.1 Sol", protocol: "openai" },
+  { id: "gpt-6.2-sol", label: "GPT-6.2 Sol", protocol: "openai" },
+  { id: "gpt-6.2-astra", label: "GPT-6.2 Astra", protocol: "openai" },
   { id: "gpt-6-luna", label: "GPT-6 Luna", protocol: "openai" },
   { id: "claude-opus-5-5", label: "Claude Opus 5.5", protocol: "anthropic" },
   { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", protocol: "anthropic" },
