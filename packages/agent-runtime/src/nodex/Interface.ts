@@ -148,6 +148,7 @@ export interface AgentSubagentOverview {
 export interface AgentRuntimeConfiguration {
   /** Absolute, dedicated writable directory owned by this Profile's execution runtime. */
   readonly home: string;
+  readonly composerPredictions?: boolean;
   readonly automaticWorkAtOnce?: number;
   readonly pausedThreadIds?: ReadonlyArray<string>;
   readonly cwd: string;
@@ -472,6 +473,16 @@ export interface AgentRuntimeOperations
     readonly input: { readonly claimId: string };
     readonly output: null;
   };
+  readonly "native.prediction.configure": {
+    readonly input: { readonly enabled: boolean };
+    readonly output: null;
+  };
+  readonly "native.prediction.read": {
+    readonly input: { readonly threadId: string; readonly runId: string };
+    readonly output:
+      | import("../../../../src/shared/composer-prediction.ts").NativeComposerPrediction
+      | null;
+  };
   readonly "native.prediction.request": {
     readonly input: AgentPredictionInput;
     readonly output: unknown;
@@ -744,6 +755,7 @@ export interface AgentRuntimeOperations
   readonly "providers.configure": {
     readonly input: {
       readonly providers: AgentRuntimeConfiguration["providers"];
+
       readonly automaticWorkAtOnce?: number;
       readonly modelPolicy?: ModelPolicy;
       readonly subagentsMayDelegate?: boolean;
@@ -1320,6 +1332,7 @@ export type AgentRuntimeNotification =
       readonly name: string;
       readonly properties: Readonly<Record<string, unknown>>;
     }
+  | { readonly type: "prediction.changed"; readonly threadId: string }
   | { readonly type: "providers.changed" }
   | { readonly type: "ready"; readonly identity: AgentRuntimeIdentity }
   | {

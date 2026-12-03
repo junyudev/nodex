@@ -574,7 +574,7 @@ export const make = Effect.fn("NativeInteraction.make")(function* (
                   requestedAt: new Date().toISOString(),
                   text:
                     typeof parsed.suggestion === "string" ? parsed.suggestion.trim() || null : null,
-                  predictionThreadId: fork.thread.id,
+                  id: fork.thread.id,
                   predictionTurnId: p.turn.id,
                   sourceTurnId: input.latestRunId,
                   generationTrigger: input.generationTrigger,

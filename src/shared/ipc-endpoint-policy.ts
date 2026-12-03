@@ -419,6 +419,7 @@ type ControlEndpointPolicy =
   | "codex:thread:history-hydration:prepare"
   | "codex:app-server:host-context"
   | "codex:composer-prediction:request"
+  | "composer-prediction:dismiss"
   | "codex:composer-prediction:clear"
   | "codex:queued-messages:prepare-native"
   | "codex:queued-messages:read"

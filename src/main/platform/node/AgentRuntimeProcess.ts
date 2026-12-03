@@ -297,6 +297,7 @@ const typedFrameSchema = z.discriminatedUnion("type", [
     properties: z.record(z.string(), z.unknown()),
   }),
   z.object({ type: z.literal("ready"), identity: identitySchema }),
+  z.object({ type: z.literal("prediction.changed"), threadId: z.string() }),
   z.object({ type: z.literal("providers.changed") }),
   z.object({
     type: z.literal("event"),
@@ -402,6 +403,7 @@ export interface AgentRuntimeProcessOptions {
   /** Internal scheduler interval; production uses the default. */
   readonly livenessTickMs?: number;
   readonly host: (request: AgentHostRequest) => Effect.Effect<unknown, Error>;
+  readonly predictionChanged?: (threadId: string) => Effect.Effect<void>;
   readonly providerCatalogChanged?: Effect.Effect<void>;
   readonly productEvent?: (
     name: string,
@@ -574,6 +576,7 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
   // The first frame configures providers before readiness; it is queued ahead of every request.
   yield* send({
     type: "bootstrap",
+    composerPredictions: options.configuration.composerPredictions,
     automaticWorkAtOnce: options.configuration.automaticWorkAtOnce,
     pausedThreadIds: options.configuration.pausedThreadIds,
     providers: options.configuration.providers,
@@ -756,6 +759,10 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
     if (notification.type === "ready") {
       receivedReady = true;
       yield* Deferred.succeed(ready, notification.identity);
+      return;
+    }
+    if (notification.type === "prediction.changed") {
+      if (options.predictionChanged) yield* options.predictionChanged(notification.threadId);
       return;
     }
     if (notification.type === "providers.changed") {

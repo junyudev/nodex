@@ -68,6 +68,16 @@ describe("composer prediction document consumption", () => {
     },
   );
 
+  it("dismisses only a visible prediction without editing or submitting", async () => {
+    const { input, ref, interaction, submit } = editor();
+    await key(input, "Escape");
+    expect(input.querySelector("[data-composer-prediction]")).toBeNull();
+    expect(ref.current?.getPersistedText()).toBe("");
+    expect(interaction).toHaveBeenCalledWith(expect.objectContaining({ action: "dismissed" }));
+    expect(submit).not.toHaveBeenCalled();
+    await key(input, "Escape");
+    expect(submit).toHaveBeenCalledTimes(1);
+  });
   it("keeps nonempty drafts, modified keys and active mention suggestions outside acceptance", async () => {
     const full = editor({ value: "My draft" });
     expect(full.input.querySelector("[data-composer-prediction]")).toBeNull();
@@ -146,7 +156,7 @@ describe("composer prediction document consumption", () => {
       <ComposerPromptEditor
         ref={ref}
         {...props}
-        prediction={{ ...props.prediction, requestedAt: "2026-10-12T00:01:00Z" }}
+        prediction={{ ...props.prediction, model: "another-model" }}
       />,
     );
     expect(input.querySelector("[data-composer-prediction]")).toBe(ghost);

@@ -1976,12 +1976,13 @@ function HydratedThreadComposer({
   );
   const latestTurnStatus = model.conversation?.turns.at(-1)?.status ?? null;
   const composerPrediction = useComposerPrediction({
+    driver: model.provider?.kind,
     hostId: model.hostId,
     threadId: composerThreadId,
     latestTurnId: model.body.latestTurnId ?? model.conversation?.turns.at(-1)?.turnId ?? null,
     connected: model.connectionStatus === "connected",
     eligible:
-      (model.provider?.kind ?? "codex") === "codex" &&
+      model.composerShell.queuedFollowUpRows.length === 0 &&
       model.composerShell.showComposer &&
       model.conversation !== null &&
       model.conversation.source?.sideConversation !== true &&

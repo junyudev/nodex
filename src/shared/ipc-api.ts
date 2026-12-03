@@ -2876,14 +2876,18 @@ export interface IpcApi
   };
   "codex:composer-prediction:availability": {
     args: [hostId: string];
-    result: import("./codex-composer-prediction").CodexComposerPredictionAvailability;
+    result: import("./composer-prediction").CodexComposerPredictionAvailability;
   };
   "codex:composer-prediction:request": {
-    args: [input: import("./codex-composer-prediction").CodexComposerPredictionInput];
-    result: import("./codex-composer-prediction").CodexComposerPredictionResult | null;
+    args: [input: import("./composer-prediction").CodexComposerPredictionInput];
+    result: import("./composer-prediction").ComposerPredictionResult | null;
+  };
+  "composer-prediction:dismiss": {
+    args: [input: import("./composer-prediction").ComposerPredictionDismissal];
+    result: void;
   };
   "codex:composer-prediction:clear": {
-    args: [input?: import("./codex-composer-prediction").CodexComposerPredictionClearInput];
+    args: [input?: import("./composer-prediction").CodexComposerPredictionClearInput];
     result: void;
   };
   "codex:app-server:host-context": {
@@ -3481,6 +3485,7 @@ export interface IpcEvents extends DeepLinkOpenEvents {
   "link:open-requested": import("./link-opening").LinkOpenRequest;
   "model-policy-changed": import("./model-policy").ModelPolicy;
   "usage-meter-settings-changed": import("./usage-meter-settings").UsageMeterSettings;
+  "composer-prediction-changed": string;
   "composer-prediction-settings-changed": import("./composer-prediction-settings").ComposerPredictionSettings;
   "desktop-notification:action": DesktopNotificationActionInvocation;
   "readback:event": import("./readback").ReadbackEvent & { readonly spaceId: string };

@@ -159,6 +159,14 @@ export const live = Layer.effectDiscard(
       ),
       Effect.forkScoped,
     );
+    yield* application.predictionChanges.pipe(
+      Stream.runForEach((threadId) =>
+        Effect.sync(() =>
+          safeBroadcastToWindows(windows.all(), "composer-prediction-changed", [threadId]),
+        ),
+      ),
+      Effect.forkScoped,
+    );
     yield* application.catalogInvalidations.pipe(
       Stream.runForEach(() =>
         Effect.sync(() =>

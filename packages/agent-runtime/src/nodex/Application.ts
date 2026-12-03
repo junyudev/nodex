@@ -2,6 +2,7 @@ import * as MessageDeliveryTiming from "../orchestration-v2/MessageDeliveryTimin
 import * as ExecutionPause from "../orchestration-v2/ExecutionPauseState.ts";
 import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
+import { ClaudePredictions, makeClaudePredictions } from "../orchestration-v2/ClaudePredictions.ts";
 import * as Host from "./Host.ts";
 import * as Runtime from "./Runtime.ts";
 import * as RunAdmission from "../orchestration-v2/RunAdmission.ts";
@@ -48,6 +49,13 @@ export const layer = (
   ).pipe(Layer.provideMerge(host));
   return Service.layer(notify).pipe(
     Layer.provide(startup),
+    Layer.provide(
+      Layer.sync(ClaudePredictions, () =>
+        makeClaudePredictions(configuration.composerPredictions === true, (threadId) =>
+          notify({ type: "prediction.changed", threadId }),
+        ),
+      ),
+    ),
     Layer.provideMerge(bridge),
     Layer.provide(
       Layer.effectDiscard(

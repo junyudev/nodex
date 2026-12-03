@@ -58,6 +58,7 @@ export interface RendererTransport {
   subscribeUsageMeterSettingsChanges: (
     callback: (settings: import("../../shared/usage-meter-settings").UsageMeterSettings) => void,
   ) => () => void;
+  subscribeComposerPredictionChanges: (callback: (threadId: string) => void) => () => void;
   subscribeComposerPredictionSettingsChanges: (
     callback: (
       settings: import("../../shared/composer-prediction-settings").ComposerPredictionSettings,

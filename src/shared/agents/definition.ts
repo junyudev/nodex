@@ -16,7 +16,7 @@ export interface AgentCapabilities {
   readonly nativeSkillPrompts?: true;
   readonly skills?: "codex" | "claude";
   readonly nativeApplicationTools?: true;
-  readonly predictions?: true;
+  readonly predictions?: "native" | "fork";
   readonly desktopCatalogs?: true;
   readonly subscriptionUsage?: true;
   readonly modelsOptIn?: true;

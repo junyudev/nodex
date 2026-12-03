@@ -198,6 +198,7 @@ export const claudeAgent = {
     ],
   },
   capabilities: {
+    predictions: "native",
     automation: { modelSource: "native" },
     insightsLedger: "claude",
     cliBootstrap: true,

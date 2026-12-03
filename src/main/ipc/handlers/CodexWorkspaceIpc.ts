@@ -3,6 +3,7 @@ import {
   CodexComposerPrediction,
   CodexComposerPredictionRequest,
   CodexComposerPredictionClear,
+  ComposerPredictionDismissal,
   CodexComposerPredictionHost,
 } from "../../codex-application/CodexComposerPrediction";
 import { CodexConversationFork } from "../../codex-application/CodexConversationFork";
@@ -103,6 +104,7 @@ import { codexRequestTraceCoordinator } from "../../codex-runtime/CodexRequestTr
 import { codexAppServerResponseErrorTraceAttributes } from "../../codex-runtime/CodexAppServerTraceAttributes";
 import { codexRequestConversationId } from "../../../shared/codex-request-lifecycle";
 import { ElectronIpc, mapElectronIpcHandlers } from "../../platform/electron/ElectronIpc";
+import { safeBroadcastToWindows } from "../../ipc-safe-send";
 import { WindowRuntime } from "../../window-runtime/WindowRuntime";
 import type { IpcApi } from "../../../shared/ipc-api";
 import type {
@@ -1076,6 +1078,18 @@ export const live = Layer.effectDiscard(
         Effect.flatMap(composerPrediction.request),
         Effect.mapError(
           (cause) => new CodexIpcError({ operation: "composer-prediction-request", cause }),
+        ),
+      ),
+    );
+    registerEffectControl("composer-prediction:dismiss", (_event, input) =>
+      Schema.decodeUnknownEffect(ComposerPredictionDismissal)(input).pipe(
+        Effect.tap(composerPrediction.dismiss),
+        Effect.map(({ threadId }) =>
+          safeBroadcastToWindows(windows.all(), "composer-prediction-changed", [threadId]),
+        ),
+        Effect.asVoid,
+        Effect.mapError(
+          (cause) => new CodexIpcError({ operation: "composer-prediction-dismiss", cause }),
         ),
       ),
     );

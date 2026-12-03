@@ -10,6 +10,7 @@ import type { AgentRuntimeConfiguration } from "./Interface.ts";
  */
 export interface AgentRuntimeBootstrap {
   readonly type: "bootstrap";
+  readonly composerPredictions?: boolean;
   readonly automaticWorkAtOnce?: number;
   readonly pausedThreadIds?: ReadonlyArray<string>;
   readonly modelPolicy?: ModelPolicy;
@@ -29,6 +30,7 @@ export async function readAgentRuntimeBootstrap(
     AgentRuntimeConfiguration,
     | "providers"
     | "host"
+    | "composerPredictions"
     | "automaticWorkAtOnce"
     | "pausedThreadIds"
     | "modelPolicy"
@@ -56,6 +58,7 @@ export async function readAgentRuntimeBootstrap(
   const bootstrap = frame as unknown as AgentRuntimeBootstrap;
   return {
     providers: bootstrap.providers,
+    composerPredictions: bootstrap.composerPredictions === true,
     ...(bootstrap.pausedThreadIds ? { pausedThreadIds: bootstrap.pausedThreadIds } : {}),
     ...(bootstrap.automaticWorkAtOnce === undefined
       ? {}

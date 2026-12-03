@@ -1,13 +1,31 @@
 # Composer prediction behavior
 
-Composer predictions suggest a next user message for a ready root Codex Thread. They default
-enabled through a Main-owned Profile preference, with a built-in prompt and optional host
-overrides. The configuration boundary and sampling fields are documented in
-[Configuration](../CONFIGURATION.md#composer-prediction-assignments).
+The Composer can suggest the next user message in a ready root Codex or Claude Code chat.
+**Settings → Chats → Show predictions** is on by default. Each Agent supplies its own
+suggestion. An absent prediction leaves the ordinary placeholder in place. A queued
+follow-up takes priority.
 
-## Generation and lifetime
+## Claude Code
 
-A successful root Run completion requests a live prediction through Main's existing Session
+Claude may send one suggestion after a successful result. Completion never waits for it.
+The Runtime accepts it only on the live Query that completed the root Run, before another
+input takes ownership. The suggestion stays in memory. A mounted Composer refreshes
+when it arrives, and reopening the chat can read it while the Query is still live.
+Reading never starts execution. A replacement Query, a new Run or disabling predictions
+retires the old suggestion. Suggestions do not enter Nodex history, search or drafts.
+
+Claude decides when to predict, subject to its settings, mode and usage limits. Generation
+can consume Claude usage. Nodex never asks another Agent to fill a gap. The switch hides
+suggestions immediately. Claude negotiates generation when starting a Query, so a running
+turn or a process with background work may still generate a discarded suggestion. The
+next prompt that can safely resume with the new setting does so without interrupting work.
+
+## Codex
+
+The built-in prediction prompt and optional [host overrides](../CONFIGURATION.md#composer-prediction-assignments)
+apply to Codex.
+
+A successful root RunA successful root Run completion requests a live prediction through Main's existing Session
 activity projection, even when its Composer is not mounted. This uses the completion's exact
 Runtime connection and never starts a cold Runtime. Failed, interrupted, archived, delegated,
 or still-busy conversations do not generate a follow-up. A ready, connected, idle Composer
@@ -58,6 +76,10 @@ A prediction appears as an inert ghost document only when the Composer has one e
 paragraph, no active mention suggestion, no input-method composition, and no conflicting
 pending request, attachments or voice input. Existing text is never overwritten.
 
+Escape dismisses a visible prediction for that source Turn across windows, including when
+reopening the chat during the same Desktop session. Focus stays in the Composer. With no
+visible prediction, Escape keeps its usual behavior.
+
 Unmodified Tab, ArrowRight or Enter accepts the ghost into the ordinary Composer document
 and moves selection to its end. Acceptance does not send a Turn; ordinary submission still
 owns sending. Clicking the ghost focuses the editor. Input-method composition hides the
@@ -73,6 +95,6 @@ successful submission outcome.
 persists across restart. Main publishes successful changes to every window and clears every
 host's prediction cache even when no Composer is mounted. Disabling it also hides its ghost
 without changing Composer text. Clearing uses only a running execution process and never wakes
-a stopped Runtime, even when it has saved history. Re-enabling allows catch-up on the current
+a stopped Runtime, even when it has saved history. Re-enabling allows Codex catch-up on the current
 completed work. Host- and Thread-scoped clear operations remain available. Same-text result metadata updates preserve
 the existing decoration, and mention metadata uses the ordinary Composer mention pipeline.

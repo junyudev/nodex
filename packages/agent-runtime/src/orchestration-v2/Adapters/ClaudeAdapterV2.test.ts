@@ -1,3 +1,4 @@
+import { ClaudePredictions, makeClaudePredictions } from "../ClaudePredictions.ts";
 import * as RunExecutionService from "../RunExecutionService.ts";
 import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.ts";
 import {
@@ -3898,6 +3899,39 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           directories: chatGrants.directories,
         });
         yield* harness.finish(3);
+      }).pipe(Effect.scoped, withChatGrantServices),
+  );
+
+  it.effect(
+    "delivers a late suggestion only to its completed root and negotiates opt-out on the next prompt",
+    () =>
+      Effect.gen(function* () {
+        const received = yield* Deferred.make<void>();
+        const predictions = makeClaudePredictions(true, () =>
+          Deferred.succeed(received, undefined).pipe(Effect.asVoid),
+        );
+        const harness = yield* makeChatGrantHarness().pipe(
+          Effect.provideService(ClaudePredictions, predictions),
+        );
+        const first = harness.input(1);
+        yield* harness.runtime.startTurn(first);
+        assert.isTrue(harness.getOpenedOptions()?.promptSuggestions);
+        const persisted = yield* harness.finish(1);
+        const suggestion = (session_id: string, suggestion: string) =>
+          claudeSdkFrame({ type: "prompt_suggestion", session_id, suggestion, uuid: "suggestion" });
+        yield* Queue.offer(harness.processQueues[0]!, suggestion("other", "wrong session"));
+        yield* Queue.offer(
+          harness.processQueues[0]!,
+          suggestion(WAKE_NATIVE_SESSION, "  Add a test  "),
+        );
+        yield* Deferred.await(received);
+        assert.equal(predictions.read(first.threadId, first.runId)?.text, "Add a test");
+        assert.isNull(predictions.read(first.threadId, "other"));
+        predictions.configure(false);
+        assert.isNull(predictions.read(first.threadId, first.runId));
+        yield* harness.runtime.startTurn(harness.input(2, persisted));
+        assert.isFalse(harness.getOpenedOptions()?.promptSuggestions);
+        yield* harness.finish(2);
       }).pipe(Effect.scoped, withChatGrantServices),
   );
 

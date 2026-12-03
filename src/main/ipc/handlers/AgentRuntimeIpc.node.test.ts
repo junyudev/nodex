@@ -81,6 +81,7 @@ describe("AgentRuntimeIpc", () => {
         }),
     };
     const application = {
+      predictionChanges: Stream.never,
       catalogInvalidations: Stream.never,
       deleteSideChat: (input: unknown) =>
         Effect.sync(() => {

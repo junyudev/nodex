@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { CodexComposerPredictionResult } from "../../../../../shared/codex-composer-prediction";
+import type { CodexComposerPredictionResult } from "../../../../../shared/composer-prediction";
 import { resetComposerPredictionSettingsOwnersForTests } from "../../composer-prediction-settings";
 import { installWindowApi } from "../../../../test/browser-globals";
 import { predictionResult } from "./composer-prediction.test-fixtures";
@@ -26,7 +26,9 @@ const writeComposerPredictionsEnabled = (enabled: boolean) => {
   preference = enabled;
   for (const listener of preferenceListeners) listener({ enabled });
 };
+const changes = new Set<(threadId: string) => void>();
 beforeEach(() => {
+  changes.clear();
   preference = true;
   preferenceListeners.clear();
   resetComposerPredictionSettingsOwnersForTests();
@@ -36,6 +38,11 @@ beforeEach(() => {
       throw new Error(`Unexpected setting: ${channel}`);
     },
     on: (channel: string, callback: (settings: { enabled: boolean }) => void) => {
+      if (channel === "composer-prediction-changed") {
+        const listener = callback as unknown as (threadId: string) => void;
+        changes.add(listener);
+        return () => changes.delete(listener);
+      }
       if (channel !== "composer-prediction-settings-changed") return () => {};
       preferenceListeners.add(callback);
       return () => preferenceListeners.delete(callback);
@@ -88,7 +95,7 @@ it.each(["codex", "claudeAgent", "futureAgent"] as const)(
   async (kind) => {
     mocks.available = true;
     const hook = mount(undefined, { kind } as ConversationRuntime);
-    if (kind === "codex") {
+    if (kind !== "futureAgent") {
       await waitFor(() => expect(requests()).toHaveLength(1));
       expect(hook.result.current.prediction?.sourceTurnId).toBe("source-turn");
       return;
@@ -100,6 +107,27 @@ it.each(["codex", "claudeAgent", "futureAgent"] as const)(
   },
 );
 
+it("receives a late Claude suggestion even when the initial read is still pending and Codex is unavailable", async () => {
+  let finish!: (value: null) => void;
+  mocks.operation.mockImplementationOnce(
+    () =>
+      new Promise<null>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const hook = mount(undefined, { kind: "claudeAgent" } as ConversationRuntime);
+  await waitFor(() => expect(requests()).toHaveLength(1));
+  await act(async () => {
+    for (const notify of changes) notify("root");
+  });
+  await waitFor(() => expect(hook.result.current.prediction?.text).toBe("Inspect the tests next"));
+  await act(async () => {
+    finish(null);
+    await Promise.resolve();
+  });
+  expect(hook.result.current.prediction?.sourceTurnId).toBe("source-turn");
+  expect(requests()[0]?.[1]).toMatchObject({ nativeSuggestion: true });
+});
 it("requires explicit enabled availability before any catch-up inference", async () => {
   const hook = mount();
   await waitFor(() =>
@@ -233,7 +261,7 @@ it("clears Renderer caches when the Profile preference is disabled", async () =>
   });
   expect(hook.result.current.prediction).toBeNull();
   expect(
-    clients[0]?.getQueryData(["composer_prediction", "local", ["root", "source-turn"]]),
+    clients[0]?.getQueryData(["composer_prediction", "local", ["root", "source-turn", false]]),
   ).toBeUndefined();
   await act(async () => {
     writeComposerPredictionsEnabled(true);
@@ -260,7 +288,7 @@ it("clears cached previews when preference is disabled during an ineligible Turn
     await Promise.resolve();
   });
   expect(
-    clients[0]?.getQueryData(["composer_prediction", "local", ["root", "source-turn"]]),
+    clients[0]?.getQueryData(["composer_prediction", "local", ["root", "source-turn", false]]),
   ).toBeUndefined();
   expect(requests()).toHaveLength(1);
 });

@@ -1,3 +1,4 @@
+import { resolveRendererTransport } from "../../../../lib/renderer-transport";
 import { agentDefinition } from "../../../../../shared/agents/registry";
 import {
   skipToken,
@@ -5,8 +6,8 @@ import {
   useQueryClient,
   type QueryFunctionContext,
 } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { CodexComposerPredictionResult } from "../../../../../shared/codex-composer-prediction";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { ComposerPredictionResult } from "../../../../../shared/composer-prediction";
 import { recordProductEvent } from "../../../../lib/product-analytics";
 import { isHostedChat } from "../../../../lib/hosted-chat";
 import { analyticsCode, analyticsModelName } from "../../../../../shared/product-analytics/names";
@@ -19,13 +20,13 @@ import {
 import type { ComposerPredictionInteraction } from "./composer-prediction-plugin";
 
 export interface ComposerPredictionSubmission {
-  readonly prediction: CodexComposerPredictionResult;
+  readonly prediction: ComposerPredictionResult;
   readonly accepted: boolean;
   readonly acceptedText?: string;
 }
 
 const reportInteraction = (
-  prediction: CodexComposerPredictionResult,
+  prediction: ComposerPredictionResult,
   action: string,
   edited?: boolean,
 ) =>
@@ -41,14 +42,14 @@ const reportInteraction = (
 
 const composerPredictionKey = (
   hostId: string,
-  binding: readonly [threadId: string | null, latestTurnId: string | null] | null,
+  binding: readonly [threadId: string | null, latestTurnId: string | null, native: boolean] | null,
 ) => ["composer_prediction", hostId, binding] as const;
 
 async function requestComposerPrediction({
   queryKey: [, hostId, binding],
   signal,
 }: QueryFunctionContext<ReturnType<typeof composerPredictionKey>>) {
-  const [threadId, latestTurnId] = binding ?? [];
+  const [threadId, latestTurnId, native] = binding ?? [];
   if (!threadId || !latestTurnId) return null;
   signal.throwIfAborted();
   const result = await runConversationOperation("codex:composer-prediction:request", {
@@ -56,6 +57,7 @@ async function requestComposerPrediction({
     threadId,
     latestTurnId,
     generationTrigger: "catch-up",
+    ...(native ? { nativeSuggestion: true } : {}),
   });
   signal.throwIfAborted();
   return result;
@@ -63,12 +65,14 @@ async function requestComposerPrediction({
 
 /** Catch-up shares the execution owner's cache with background completion. */
 export function useComposerPrediction({
+  driver,
   hostId,
   threadId,
   latestTurnId,
   eligible,
   connected,
 }: {
+  readonly driver?: string;
   readonly hostId: string;
   readonly threadId: string | null;
   readonly latestTurnId: string | null;
@@ -80,17 +84,18 @@ export function useComposerPrediction({
   const preference = useComposerPredictionSettings();
   const enabledPreference =
     !preference.isLoading && !preference.error && preference.settings.enabled;
-  const allowed =
-    eligible &&
-    !isHostedChat() &&
-    (!override || agentDefinition(override.kind).capabilities.predictions === true) &&
-    threadId !== null;
+  // Direct Gateway conversations have no Runtime override and use prediction forks.
+  const provider = driver ?? override?.kind;
+  const strategy = provider ? agentDefinition(provider).capabilities.predictions : "fork";
+  const native = strategy === "native";
+  const allowed = eligible && !isHostedChat() && strategy !== undefined && threadId !== null;
   const availability = useQuery({
     ...composerPredictionAvailabilityOptions(hostId),
-    enabled: allowed && enabledPreference,
+    enabled: allowed && enabledPreference && !native,
     staleTime: Infinity,
     refetchOnWindowFocus: true,
   });
+  const available = native || availability.data?.enabled === true;
   const target = JSON.stringify([hostId, threadId, latestTurnId]);
   const [suppressedTarget, setSuppressedTarget] = useState<string | null>(null);
   const interactionRef = useRef<{
@@ -102,12 +107,12 @@ export function useComposerPrediction({
   const activeTarget =
     allowed &&
     enabledPreference &&
-    availability.data?.enabled === true &&
+    available &&
     connected &&
     latestTurnId !== null &&
     suppressedTarget !== target;
   const request = useQuery({
-    queryKey: composerPredictionKey(hostId, activeTarget ? [threadId, latestTurnId] : null),
+    queryKey: composerPredictionKey(hostId, activeTarget ? [threadId, latestTurnId, native] : null),
     queryFn: activeTarget ? requestComposerPrediction : skipToken,
     staleTime: Infinity,
     gcTime: 0,
@@ -115,6 +120,17 @@ export function useComposerPrediction({
     networkMode: "always",
     refetchOnWindowFocus: true,
   });
+  useLayoutEffect(() => {
+    if (!activeTarget) return;
+    return resolveRendererTransport().subscribeComposerPredictionChanges((changed) => {
+      if (changed !== threadId) return;
+      // Cancel even an initial empty read racing the post-result notification.
+      void queryClient.resetQueries({
+        queryKey: composerPredictionKey(hostId, [threadId, latestTurnId, native]),
+        exact: true,
+      });
+    });
+  }, [activeTarget, hostId, threadId, latestTurnId, native, queryClient]);
   useEffect(() => {
     if (enabledPreference) return;
     queryClient.removeQueries({ queryKey: ["composer_prediction_availability", hostId] });
@@ -125,34 +141,38 @@ export function useComposerPrediction({
   const onInteraction = useCallback(
     (interaction: ComposerPredictionInteraction) => {
       if (interaction.prediction.sourceTurnId !== latestTurnId) return;
+      if (interaction.action === "dismissed" && threadId && latestTurnId) {
+        setSuppressedTarget(target);
+        interactionRef.current = null;
+        reportInteraction(interaction.prediction, "dismissed");
+        void runConversationOperation("composer-prediction:dismiss", {
+          hostId,
+          threadId,
+          sourceTurnId: latestTurnId,
+        }).catch((error) => console.debug("Could not dismiss prediction", error));
+        return;
+      }
       const previous = interactionRef.current;
       if (
         previous?.target !== target ||
-        previous.interaction.prediction.predictionThreadId !==
-          interaction.prediction.predictionThreadId ||
+        previous.interaction.prediction.id !== interaction.prediction.id ||
         interaction.action === "accepted"
       )
         interactionRef.current = { target, interaction };
       if (interaction.action === "shown") {
-        if (shownId.current === interaction.prediction.predictionThreadId) return;
-        shownId.current = interaction.prediction.predictionThreadId;
+        if (shownId.current === interaction.prediction.id) return;
+        shownId.current = interaction.prediction.id;
       } else {
-        if (acceptedId.current === interaction.prediction.predictionThreadId) return;
-        acceptedId.current = interaction.prediction.predictionThreadId;
+        if (acceptedId.current === interaction.prediction.id) return;
+        acceptedId.current = interaction.prediction.id;
       }
       reportInteraction(interaction.prediction, interaction.action);
     },
-    [latestTurnId, target],
+    [latestTurnId, target, hostId, threadId],
   );
 
   const beforeSubmit = useCallback((): ComposerPredictionSubmission | null => {
-    if (
-      !allowed ||
-      !enabledPreference ||
-      availability.data?.enabled !== true ||
-      latestTurnId === null
-    )
-      return null;
+    if (!allowed || !enabledPreference || !available || latestTurnId === null) return null;
     setSuppressedTarget(target);
     const record = interactionRef.current;
     const interaction = record?.target === target ? record.interaction : null;
@@ -164,7 +184,7 @@ export function useComposerPrediction({
       accepted: interaction.action === "accepted",
       acceptedText: interaction.acceptedText,
     };
-  }, [allowed, availability.data?.enabled, enabledPreference, latestTurnId, target]);
+  }, [allowed, available, enabledPreference, latestTurnId, target]);
 
   const recordSubmitted = useCallback(
     (submission: ComposerPredictionSubmission | null, submittedText: string) => {

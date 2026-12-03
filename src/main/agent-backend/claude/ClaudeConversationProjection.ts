@@ -1026,8 +1026,7 @@ export const createClaudeMessageProjection = () => {
         message.error ?? message.output.join("\n"),
         message.error ? "error" : "info",
       );
-    if (message.type === "prompt_suggestion")
-      return diagnostic(snapshot, sequence, "prompt-suggestion", message.suggestion);
+    if (message.type === "prompt_suggestion") return snapshot;
     if (message.type === "conversation_reset") {
       contextTokens = 0;
       contextOutputTokens = 0;

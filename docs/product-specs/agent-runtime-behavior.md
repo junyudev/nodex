@@ -1227,7 +1227,9 @@ untracked state, compensation and progress contracts belong to
 
 ## Native voice and prediction
 
-Local voice and composer prediction use the bound Session's managed Codex connection.
+Local voice and Codex prediction use the bound Session's managed Codex connection.
+Claude predictions arrive on the Session’s live Claude Query. Runtime holds the latest
+eligible suggestion and signals the Thread change so open Composers can read it.
 Runtime owns native calls, source-bound observations and helper lifetimes; Main owns
 account service eligibility, microphone/media admission and exact renderer routing.
 Explicit remote native conversations retain their own Gateway source.
@@ -1240,7 +1242,7 @@ source even when the terminal frame itself crosses the budget. Runtime and nativ
 generations fence persisted input across process replacement. Known settled Runs
 continue receiving their own late background events.
 
-Prediction sampling can return a cold cached empty result without acquiring a native
+Codex prediction sampling can return a cold cached empty result without acquiring a native
 connection. Actual inference uses the latest Run's exact native boundary and a hidden
 ephemeral helper on that source. Bounded output failure settles the request without
 waiting for a delayed Turn acknowledgement, while an independent source-owned wait

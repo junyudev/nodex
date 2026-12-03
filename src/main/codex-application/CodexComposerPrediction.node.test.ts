@@ -382,6 +382,24 @@ it.effect(
     ),
 );
 
+it.effect("dismissal survives a fresh read but leaves the next turn eligible", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const events = yield* PubSub.unbounded<CodexEndpointEvent>();
+      const { gateway } = fixture(events);
+      const registry = yield* makeRegistry;
+      const owner = yield* provide(
+        make({ configurationForHost: () => Effect.succeed(configuration) }),
+        gateway,
+        registry,
+      );
+      assert.isNotNull(yield* owner.request(input));
+      yield* owner.dismiss({ ...input, sourceTurnId: input.latestTurnId });
+      assert.isNull(yield* owner.request(input));
+      assert.isNotNull(yield* owner.request({ ...input, latestTurnId: "another-turn" }));
+    }),
+  ),
+);
 it.effect.each([null, { threadId: "parent" }, { hostId: " " }, { hostId: "local", threadId: " " }])(
   "invalid clear scope is rejected before cached predictions are removed (%j)",
   (clearInput) =>

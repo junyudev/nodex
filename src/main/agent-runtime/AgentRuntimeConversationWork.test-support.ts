@@ -207,6 +207,7 @@ export const conversationWorkHarness = Effect.fn("test.conversationWorkHarness")
         Layer.mergeAll(
           Layer.succeed(AgentRuntimeApplication, {
             ...application,
+            predictionChanges: Stream.never,
             catalogInvalidations: Stream.never,
           } as AgentRuntimeApplication["Service"]),
           Layer.succeed(AgentRuntimeSupervisor, { get: () => Effect.succeed(runtime) } as never),
