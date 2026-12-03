@@ -12,6 +12,8 @@ catalog:
   "@vitest/browser-playwright": 5.1.1
 
 patchedDependencies:
+  node-gyp@12.4.0: patches/node-gyp-tar-input.patch
+  node-gyp@13.1.0: patches/node-gyp-tar-input.patch
   "@pierre/diffs@1.6.1": patches/@pierre__diffs@1.6.1.patch
   "@y/prosemirror@2.0.0-6": patches/@y__prosemirror@2.0.0-6.patch
   "@effect/vitest@4.0.6": patches/@effect__vitest@4.0.6.patch
@@ -82,8 +84,11 @@ overrides:
   "@tiptap/extension-floating-menu": 3.33.1
   rollup: 4.62.0
   sass: 1.101.0
-  # Native builds, Electron packaging, and the Skills CLI use tar's 7.x API.
-  "tar@^7": 7.5.24
+  # node-gyp streams checksummed headers through tar's input option.
+  "node-gyp@12.4.0>tar": 8.0.5
+  "node-gyp@13.1.0>tar": 8.0.5
+  "app-builder-lib@26.18.0>tar": 8.0.5
+  "skills@1.8.1>tar": 8.0.5
   # Vite+ and Metro both use the Terser 5.x minifier API.
   "@voidzero-dev/vite-plus-core>terser": 5.51.3
   "metro-minify-terser>terser": 5.51.3
@@ -119,24 +124,6 @@ audit:
     - GHSA-hp3w-g68c-fv3c
     # The lockfile copy runs in repository tooling. See docs/SECURITY.md.
     - GHSA-fc5q-39xc-vjpf
-    # tar 7.x reads trusted build inputs. See docs/SECURITY.md.
-    - GHSA-mhqm-9wj8-w7r4
-    - GHSA-jmj2-9c5q-vw73
-    - GHSA-hqgx-p3r3-2cfg
-    - GHSA-gvrf-jx37-rjv5
-    - GHSA-4pf9-5fpx-xmr6
-    - GHSA-3wwj-8j6r-q339
-    - GHSA-6wwr-g865-f46r
-    - GHSA-wpwg-r92p-fjjh
-    - GHSA-rgjp-p5j7-w36x
-    - GHSA-qv2w-fc3h-pm27
-    - GHSA-p96f-8xj2-g85p
-    - GHSA-mpg7-vg3p-wc3m
-    - GHSA-ffhw-4r4q-5cwv
-    - GHSA-7c32-79xj-j3jp
-    - GHSA-98v3-7xjr-fg83
-    - GHSA-25mm-r35j-6hgm
-    - GHSA-72fp-85cc-g945
 
 allowBuilds:
   "@parcel/watcher": true
