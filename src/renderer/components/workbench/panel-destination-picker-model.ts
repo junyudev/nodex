@@ -1,3 +1,4 @@
+import { viewLabel } from "@/lib/database-labels";
 import { getIntl, type IntlShape } from "@/lib/i18n";
 import type { BoardSummary, Project } from "@/lib/types";
 import type { DatabaseContainerDescriptorV2 } from "../../../shared/database-module-v2";
@@ -88,7 +89,7 @@ function createDbRow(
       }),
     projectAppearance: project.appearance,
     databaseName: descriptor.database.name,
-    viewName: view.name,
+    viewName: viewLabel(view, intl),
     destination: {
       kind: "db",
       projectId: project.id,
@@ -276,7 +277,7 @@ export function buildPanelDestinationSections({
       for (const view of descriptor.views) {
         if (view.lifecycle !== "active") continue;
         const searchable = normalizeSearchText(
-          `${project.name} ${descriptor.database.name} ${view.name}`,
+          `${project.name} ${descriptor.database.name} ${view.name} ${viewLabel(view, intl)}`,
         );
         if (normalizedQuery && !searchable.includes(normalizedQuery)) continue;
         dbRows.push(createDbRow(intl, project, descriptor, view));

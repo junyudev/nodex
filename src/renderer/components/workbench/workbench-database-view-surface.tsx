@@ -1,3 +1,4 @@
+import { viewLabel } from "@/lib/database-labels";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { FormattedMessage, useIntl } from "@/lib/i18n";
 import { useMembers } from "@/lib/members-runtime";
@@ -621,7 +622,7 @@ export function WorkbenchDatabaseViewSurface({
               items: [
                 {
                   id: model.databaseViewId,
-                  label: model.viewName,
+                  label: viewLabel(model.query.view, intl),
                   icon: databaseViewLayoutIcon(model.query.view.layout),
                   active: true,
                   onSelect: () => undefined,

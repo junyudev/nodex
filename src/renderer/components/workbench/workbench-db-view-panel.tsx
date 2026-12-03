@@ -1,3 +1,4 @@
+import { viewLabel } from "@/lib/database-labels";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { getIntl, useIntl } from "@/lib/i18n";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
@@ -368,10 +369,7 @@ export function DbViewSessionTab({
     null,
   );
   const [viewNameFocusRequest, setViewNameFocusRequest] = useState(0);
-  const [deleteViewRequest, setDeleteViewRequest] = useState<{
-    readonly viewId: string;
-    readonly viewName: string;
-  } | null>(null);
+  const [deleteViewId, setDeleteViewId] = useState<string | null>(null);
   const settingsTriggerRef = useRef<HTMLDivElement | null>(null);
   const previousSettingsOwnerRef = useRef<{
     viewId: ReturnType<typeof parseDatabaseViewId>;
@@ -871,6 +869,7 @@ export function DbViewSessionTab({
   );
   useApplicationPending(isActivePanelTab && !contentReady && !runtime.error);
   const activeViews = settings.database?.views.filter((view) => view.lifecycle === "active") ?? [];
+  const deleteTarget = activeViews.find((view) => view.viewId === deleteViewId);
   const activeView = activeViews.find((view) => view.viewId === databaseViewId);
   const tabDisplayMode = activeView
     ? (databaseViewTabs.displayModeByDatabaseId[activeView.databaseId] ?? "icon_and_text")
@@ -886,13 +885,13 @@ export function DbViewSessionTab({
   };
   const toolbarItems = activeViews.map((view): DbViewToolbarItem => ({
     id: view.viewId,
-    label: view.name,
+    label: viewLabel(view, intl),
     icon: databaseViewLayoutIcon(view.layout),
     active: view.viewId === databaseViewId,
     onSelect: () => selectTargetView(view),
     actionMenu: {
       viewId: view.viewId,
-      viewName: view.name,
+      viewName: viewLabel(view, intl),
       viewIcon: databaseViewLayoutIcon(view.layout),
       dataSourceName:
         settings.database?.dataSources.find((source) => source.dataSourceId === view.dataSourceId)
@@ -964,7 +963,7 @@ export function DbViewSessionTab({
         setViewNameFocusRequest((request) => request + 1);
         void runtime.refresh();
       },
-      onRequestDelete: () => setDeleteViewRequest({ viewId: view.viewId, viewName: view.name }),
+      onRequestDelete: () => setDeleteViewId(view.viewId),
       onDisplayModeChange: (mode) => setDatabaseViewTabDisplayMode(view.databaseId, mode),
     },
   }));
@@ -1221,15 +1220,15 @@ export function DbViewSessionTab({
           </div>
         )}
       </DatabaseViewTabSurface>
-      {deleteViewRequest ? (
+      {deleteTarget ? (
         <DatabaseViewDeleteConfirmationDialog
-          viewName={deleteViewRequest.viewName}
+          viewName={viewLabel(deleteTarget, intl)}
           busy={settings.pendingKey !== null}
-          onClose={() => setDeleteViewRequest(null)}
+          onClose={() => setDeleteViewId(null)}
           onConfirm={async () => {
-            const target = activeViews.find((view) => view.viewId === deleteViewRequest.viewId);
-            if (!target || activeViews.length <= 1) {
-              setDeleteViewRequest(null);
+            const target = deleteTarget;
+            if (activeViews.length <= 1) {
+              setDeleteViewId(null);
               return;
             }
             const next = await settings.mutate({
@@ -1252,7 +1251,7 @@ export function DbViewSessionTab({
               },
             });
             if (!next) return;
-            setDeleteViewRequest(null);
+            setDeleteViewId(null);
             onSelectDatabaseView?.(next.view.viewId, next.view.name);
             void runtime.refresh();
           }}

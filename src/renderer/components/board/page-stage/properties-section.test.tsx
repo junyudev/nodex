@@ -1,3 +1,4 @@
+import { activateAppLocale, resetAppLocaleForTests } from "@/lib/i18n";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { act, fireEvent, within } from "@testing-library/react";
 import type { ReactElement } from "react";
@@ -253,6 +254,30 @@ describe("PageStagePropertiesSection", () => {
     });
     expect(view.container.querySelector('[data-page-stage-property-id="status"]')).toBeTruthy();
     expect(view.getByRole("button", { name: "2 more properties" })).toBeTruthy();
+  });
+
+  test("switching language updates a mounted disclosure without losing the chosen Property", async () => {
+    const view = renderProperties(
+      <PageStagePropertiesSection
+        controller={buildController({ propertyControls: statusControls })}
+      />,
+    );
+    const disclosure = await view.findByRole("button", { name: "3 more properties" });
+    await act(async () => {
+      fireEvent.click(disclosure);
+    });
+    try {
+      await act(() => activateAppLocale("zh-CN"));
+      expect(view.getByRole("button", { name: "隐藏 3 个属性" })).toBeTruthy();
+      await act(async () => {
+        fireEvent.click(view.getByRole("button", { name: "状态" }));
+      });
+      await act(() => activateAppLocale("en-US"));
+      expect(view.getByText("Status")).toBeTruthy();
+      expect(view.getByRole("button", { name: "Hide 2 properties" })).toBeTruthy();
+    } finally {
+      await act(async () => resetAppLocaleForTests());
+    }
   });
 
   test("shows Chat relation chips and links an existing Chat from the trailing action", async () => {

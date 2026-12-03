@@ -1,3 +1,6 @@
+import { activateAppLocale, getIntl, resetAppLocaleForTests } from "@/lib/i18n";
+import { propertyLabel, viewLabel, propertySearchText, optionLabel } from "@/lib/database-labels";
+import { filterDataSourcePropertyOptions } from "@/lib/data-source-property-options";
 import { describe, expect, test } from "vite-plus/test";
 import {
   EstimateIcon,
@@ -143,4 +146,34 @@ describe("semantic Property option authority", () => {
       ),
     ).toEqual([{ id: "p3-low", name: "Low" }]);
   });
+});
+
+test("switching language preserves authored names and both search spellings", async () => {
+  const status = { propertyId: "status", name: "Status" };
+  const options = [
+    { id: "triage", name: "Triage" },
+    { id: "done", name: "Released" },
+  ];
+  try {
+    await activateAppLocale("zh-CN");
+    const intl = getIntl();
+    expect(propertyLabel(status, intl)).toBe("状态");
+    expect(propertySearchText(status, intl)).toContain("Status");
+    expect(propertyLabel({ ...status, propertyId: "p_custom" }, intl)).toBe("Status");
+    expect(propertyLabel({ ...status, name: "Phase" }, intl)).toBe("Phase");
+    expect(optionLabel("tags", options[0]!, intl)).toBe("Triage");
+    const presented = presentSemanticPropertyOptions("status", options, null, "ready", intl);
+    expect(presented.map((o) => o.name)).toEqual(["待分流", "Released"]);
+    for (const q of ["triage", "待分流"])
+      expect(filterDataSourcePropertyOptions(presented, q).map((o) => o.id)).toEqual(["triage"]);
+    expect(viewLabel({ name: "Board", layout: "board", isDefault: false }, intl)).toBe("Board");
+    expect(viewLabel({ name: "Board", layout: "board", isDefault: true }, intl)).toBe("看板");
+    await activateAppLocale("en-US");
+    expect(propertyLabel(status, getIntl())).toBe("Status");
+    expect(
+      presentSemanticPropertyOptions("status", options, null, "ready", getIntl())[0]?.name,
+    ).toBe("Triage");
+  } finally {
+    resetAppLocaleForTests();
+  }
 });

@@ -1,3 +1,4 @@
+import { getIntl } from "@/lib/i18n";
 import { parsePageAssignee } from "../../shared/work-graph";
 import type { DatabaseJsonValue, DatabasePropertyValueType } from "../../shared/database-kernel";
 import type {
@@ -101,34 +102,64 @@ const invalidValueReason = (
         parsePageAssignee(value);
         return null;
       } catch {
-        return "Expected a Member or Agent";
+        return getIntl().formatMessage({
+          id: "board.propertyValidation.member",
+          defaultMessage: "Expected a Member or Agent",
+        });
       }
     }
     case "text":
     case "select":
-      return typeof value === "string" ? null : "Expected a text value";
+      return typeof value === "string"
+        ? null
+        : getIntl().formatMessage({
+            id: "board.propertyValidation.text",
+            defaultMessage: "Expected a text value",
+          });
     case "number":
       return typeof value === "number" && Number.isFinite(value)
         ? null
-        : "Expected a finite number";
+        : getIntl().formatMessage({
+            id: "board.propertyValidation.number",
+            defaultMessage: "Expected a finite number",
+          });
     case "checkbox":
-      return typeof value === "boolean" ? null : "Expected a checkbox value";
+      return typeof value === "boolean"
+        ? null
+        : getIntl().formatMessage({
+            id: "board.propertyValidation.checkbox",
+            defaultMessage: "Expected a checkbox value",
+          });
     case "multi_select":
       return Array.isArray(value) && value.every((entry) => typeof entry === "string")
         ? null
-        : "Expected a list of option IDs";
+        : getIntl().formatMessage({
+            id: "board.propertyValidation.options",
+            defaultMessage: "Expected a list of option IDs",
+          });
     case "date": {
       return typeof value === "string" && parseIsoDateToLocalDate(value)
         ? null
-        : "Expected an ISO date";
+        : getIntl().formatMessage({
+            id: "board.propertyValidation.date",
+            defaultMessage: "Expected an ISO date",
+          });
     }
     case "datetime": {
       return typeof value === "string" && isCanonicalDataSourceDateTime(value)
         ? null
-        : "Expected an ISO date and time";
+        : getIntl().formatMessage({
+            id: "board.propertyValidation.time",
+            defaultMessage: "Expected an ISO date and time",
+          });
     }
     case "relation":
-      return readRelationValuePreview(value) ? null : "Expected a Relation preview";
+      return readRelationValuePreview(value)
+        ? null
+        : getIntl().formatMessage({
+            id: "board.propertyValidation.relation",
+            defaultMessage: "Expected a Relation preview",
+          });
   }
 };
 

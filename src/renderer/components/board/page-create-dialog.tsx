@@ -1,3 +1,4 @@
+import { displayOptions, propertyLabel } from "@/lib/database-labels";
 import { isEventWithinCurrentTarget } from "@/lib/react-event-ownership";
 import { getIntl, useIntl } from "@/lib/i18n";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
@@ -46,7 +47,6 @@ import { usePageCreateDescriptionDraft } from "@/lib/use-page-create-description
 import { restorePageCreateFocus, type PageCreateOrigin } from "@/lib/page-create-focus";
 import { createBoardPage } from "@/lib/board-page-create-command";
 import { BOARD_PRIORITY_OPTIONS } from "@/lib/board-options";
-import { BOARD_PRIORITY_LABEL_MESSAGES } from "./presentation-messages";
 import { StatusIcon } from "@/lib/status-presentation";
 import { defaultDataSourcePropertyOptionColor } from "@/lib/data-source-property-options";
 import { estimateOptions, type Estimate, type Priority, type WorkflowStatus } from "@/lib/types";
@@ -109,13 +109,6 @@ function PageCreateDialogContent({
   onClose,
 }: PageCreateDialogProps) {
   const intl = useIntl();
-  const priorityOptions: readonly DatabasePropertyOption[] = BOARD_PRIORITY_OPTIONS.map(
-    ({ value }) => ({
-      id: value,
-      name: intl.formatMessage(BOARD_PRIORITY_LABEL_MESSAGES[value]),
-    }),
-  );
-
   const appHandle = useScopeHandle(appScope);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const descriptionNavigationRef = useRef<NfmEditorBoundaryHandle>(null);
@@ -466,18 +459,12 @@ function PageCreateDialogContent({
           <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-4 pb-2 pt-1">
             {statusProperty ? (
               <PropertyOptionPicker
-                label={intl.formatMessage({
-                  id: "board.pageCreateDialog.status",
-                  defaultMessage: "Status",
-                })}
-                triggerAriaLabel={intl.formatMessage({
-                  id: "board.pageCreateDialog.status",
-                  defaultMessage: "Status",
-                })}
+                label={propertyLabel(statusProperty, intl)}
+                triggerAriaLabel={propertyLabel(statusProperty, intl)}
                 mode="single"
                 presentation="chip"
                 triggerPrefix={<StatusIcon statusId={status} className="icon-xs" />}
-                options={statusOptions}
+                options={displayOptions("status", statusOptions, intl)}
                 selectedIds={[status]}
                 disabled={saving}
                 allowClear={false}
@@ -503,15 +490,9 @@ function PageCreateDialogContent({
             {capabilities.priorityProperty ? (
               <SemanticSelectPropertyEditor
                 kind="priority"
-                label={intl.formatMessage({
-                  id: "board.pageCreateDialog.priority",
-                  defaultMessage: "Priority",
-                })}
-                triggerAriaLabel={intl.formatMessage({
-                  id: "board.pageCreateDialog.priority",
-                  defaultMessage: "Priority",
-                })}
-                options={priorityOptions}
+                label={propertyLabel(capabilities.priorityProperty, intl)}
+                triggerAriaLabel={propertyLabel(capabilities.priorityProperty, intl)}
+                options={readDatabasePropertyOptions(capabilities.priorityProperty)}
                 selectedId={priority}
                 disabled={saving}
                 presentation="chip"
@@ -542,15 +523,9 @@ function PageCreateDialogContent({
             {capabilities.estimateProperty ? (
               <SemanticSelectPropertyEditor
                 kind="estimate"
-                label={intl.formatMessage({
-                  id: "board.pageCreateDialog.estimate",
-                  defaultMessage: "Estimate",
-                })}
-                triggerAriaLabel={intl.formatMessage({
-                  id: "board.pageCreateDialog.estimate",
-                  defaultMessage: "Estimate",
-                })}
-                options={PAGE_CREATE_ESTIMATE_OPTIONS}
+                label={propertyLabel(capabilities.estimateProperty, intl)}
+                triggerAriaLabel={propertyLabel(capabilities.estimateProperty, intl)}
+                options={readDatabasePropertyOptions(capabilities.estimateProperty)}
                 selectedId={estimate}
                 disabled={saving}
                 presentation="chip"
@@ -580,10 +555,7 @@ function PageCreateDialogContent({
             ) : null}
             {tagsProperty ? (
               <PropertyOptionPicker
-                label={intl.formatMessage({
-                  id: "board.pageCreateDialog.tags",
-                  defaultMessage: "Tags",
-                })}
+                label={propertyLabel(tagsProperty, intl)}
                 mode="multiple"
                 presentation="chip"
                 triggerPrefix={

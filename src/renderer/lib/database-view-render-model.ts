@@ -1,3 +1,4 @@
+import { viewLabel, propertyLabel, optionLabel, displayOptions } from "@/lib/database-labels";
 import { getIntl, type IntlShape } from "@/lib/i18n";
 import { presentPageTitle } from "./page-title-projection-store";
 import { pageAssigneeFromGroupKey, pageAssigneeName, type Member } from "../../shared/work-graph";
@@ -322,7 +323,7 @@ export const buildDatabaseViewColumns = (
         {
           id: DEFAULT_WORKFLOW_STATUS,
           groupKey: null,
-          name: query.view.name,
+          name: viewLabel(query.view, intl),
           scopeKey: UNGROUPED_SCOPE_KEY,
           rows: rows.map(({ renderRow }) => renderRow),
         },
@@ -336,14 +337,16 @@ export const buildDatabaseViewColumns = (
         {
           id: DEFAULT_WORKFLOW_STATUS,
           groupKey: null,
-          name: query.view.name,
+          name: viewLabel(query.view, intl),
           scopeKey: UNGROUPED_SCOPE_KEY,
           rows: rows.map(({ renderRow }) => renderRow),
         },
       ];
     }
     const options = readDatabasePropertyOptions(groupProperty);
-    const optionNames = new Map(options.map((option) => [option.id, option.name]));
+    const optionNames = new Map(
+      options.map((option) => [option.id, optionLabel(groupProperty.propertyId, option, intl)]),
+    );
     // Option order places groups; row order only places keys outside the registry.
     const rowGroupKeys = new Set(rows.map(({ row }) => row.effectiveGroupKey));
     const configuredGroupKeys = [
@@ -355,7 +358,7 @@ export const buildDatabaseViewColumns = (
       if (key === null)
         return intl.formatMessage(
           { id: "lib.databaseViewRenderModel.emptyGroup", defaultMessage: "No {property}" },
-          { property: groupProperty.name },
+          { property: propertyLabel(groupProperty, intl) },
         );
       if (groupProperty.valueType === "assignment")
         return pageAssigneeName(pageAssigneeFromGroupKey(key), members, intl.formatMessage);
@@ -395,7 +398,9 @@ export const buildDatabaseViewColumns = (
   }
 
   const statusProperty = propertyById(query.properties, "status");
-  const options = statusProperty ? readDatabasePropertyOptions(statusProperty) : [];
+  const options = statusProperty
+    ? displayOptions("status", readDatabasePropertyOptions(statusProperty), intl)
+    : [];
   const allWorkflowColumns = workflowStatusOrderForLayout(query.view.layout).map((id) => ({
     id,
     name:

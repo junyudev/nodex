@@ -581,8 +581,8 @@ export function DatabaseList({
     [columns, groupPagination],
   );
   const taskFilterCapabilities = useMemo(
-    () => resolveDatabaseTaskFilterCapabilities(model.query.properties),
-    [model.query.properties],
+    () => resolveDatabaseTaskFilterCapabilities(model.query.properties, {}, intl),
+    [model.query.properties, intl],
   );
   const statusOptions = taskFilterCapabilities.status?.options ?? [];
   const priorityOptions = taskFilterCapabilities.priority?.options ?? [];

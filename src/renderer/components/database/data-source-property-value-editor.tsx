@@ -1,3 +1,4 @@
+import { propertyLabel } from "@/lib/database-labels";
 import { useIntl } from "@/lib/i18n";
 import { PageAssigneeLabel } from "./page-assignee-label";
 import { parsePageAssignee } from "../../../shared/work-graph";
@@ -267,9 +268,10 @@ export function DataSourcePropertyValueEditor({
       }
     : undefined;
   const textClass = presentation === "page" ? "text-sm" : "text-[11px]";
+  const displayName = propertyLabel(property, intl);
   const label = showLabel ? (
     <span className={cn("shrink-0 text-token-description-foreground", textClass)}>
-      {property.name}
+      {displayName}
     </span>
   ) : null;
   if (property.valueType === "assignment")
@@ -277,7 +279,7 @@ export function DataSourcePropertyValueEditor({
   if (property.valueType === "relation") {
     return (
       <RelationPropertyEditor
-        label={property.name}
+        label={displayName}
         value={value}
         candidates={relationCandidates}
         excludedPageId={
@@ -332,7 +334,7 @@ export function DataSourcePropertyValueEditor({
               id: "components.dataSourcePropertyValueEditor.checkboxTooltip",
               defaultMessage: "{name}: {value}",
             },
-            { name: property.name, value: checkedLabel },
+            { name: displayName, value: checkedLabel },
           )}
         >
           <button
@@ -345,7 +347,7 @@ export function DataSourcePropertyValueEditor({
                 id: "components.dataSourcePropertyValueEditor.checkboxLabel",
                 defaultMessage: "{name} value: {value}",
               },
-              { name: property.name, value: checkedLabel },
+              { name: displayName, value: checkedLabel },
             )}
             disabled={disabled || pending}
             onClick={() => onChange(!checked)}
@@ -367,7 +369,7 @@ export function DataSourcePropertyValueEditor({
               id: "components.dataSourcePropertyValueEditor.valueLabel",
               defaultMessage: "{label} value",
             },
-            { label: property.name },
+            { label: displayName },
           )}
           checked={value === true}
           disabled={disabled || pending}
@@ -388,7 +390,7 @@ export function DataSourcePropertyValueEditor({
         host={optionPickerHost}
         openOnMount={openOnMount}
         kind={semanticKind}
-        label={property.name}
+        label={displayName}
         options={options}
         registryState={optionRegistryState}
         selectedId={selectedId}
@@ -410,7 +412,7 @@ export function DataSourcePropertyValueEditor({
       <PropertyOptionPicker
         host={optionPickerHost}
         openOnMount={openOnMount}
-        label={property.name}
+        label={displayName}
         mode="single"
         options={options}
         selectedIds={selectedId ? [selectedId] : []}
@@ -463,7 +465,7 @@ export function DataSourcePropertyValueEditor({
       <PropertyOptionPicker
         host={optionPickerHost}
         openOnMount={openOnMount}
-        label={property.name}
+        label={displayName}
         mode="multiple"
         options={options}
         loading={optionRegistryState === "idle" || optionRegistryState === "loading"}
@@ -499,7 +501,7 @@ export function DataSourcePropertyValueEditor({
   if (property.valueType === "date" || property.valueType === "datetime") {
     const editor = (
       <DatePropertyEditor
-        label={property.name}
+        label={displayName}
         mode={property.valueType}
         value={scalarString(value) || null}
         revision={revision}
@@ -537,7 +539,7 @@ export function DataSourcePropertyValueEditor({
         {label}
         <ScalarPropertyEditor
           openOnMount={focusInlineOnMount}
-          label={property.name}
+          label={displayName}
           value={
             property.valueType === "number"
               ? typeof value === "number"

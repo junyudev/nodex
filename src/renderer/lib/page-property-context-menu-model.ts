@@ -1,3 +1,5 @@
+import { getIntl, type IntlShape } from "@/lib/i18n";
+import { propertySearchText } from "@/lib/database-labels";
 import type { DataSourcePagePropertyMenuDescriptor } from "@/components/database/data-source-page-property-menu-source";
 import { resolveDataSourcePropertyPresentationRole } from "@/lib/data-source-property-presentation-role";
 
@@ -42,10 +44,12 @@ export const buildPagePropertyContextMenuModel = (
     groupingPropertyId = null,
     query = "",
     featuredLimit = DEFAULT_FEATURED_LIMIT,
+    intl = getIntl(),
   }: {
     readonly groupingPropertyId?: string | null;
     readonly query?: string;
     readonly featuredLimit?: number;
+    readonly intl?: IntlShape;
   } = {},
 ): PagePropertyContextMenuModel => {
   const active = bindings.filter(
@@ -55,7 +59,7 @@ export const buildPagePropertyContextMenuModel = (
   const normalizedQuery = normalizedSearchText(query);
   if (normalizedQuery) {
     const matches = active.filter((binding) =>
-      normalizedSearchText(binding.property.name).includes(normalizedQuery),
+      normalizedSearchText(propertySearchText(binding.property, intl)).includes(normalizedQuery),
     );
     return {
       visible: matches,

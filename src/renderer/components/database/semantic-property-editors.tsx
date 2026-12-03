@@ -1,3 +1,4 @@
+import { displayOptions } from "@/lib/database-labels";
 import { getIntl, useIntl, type IntlShape } from "@/lib/i18n";
 import type { ReactElement, ReactNode } from "react";
 import { EstimateIcon, PriorityValueIcon } from "@/components/shared/icons";
@@ -71,8 +72,11 @@ export const presentSemanticPropertyOptions = (
   registryState: DataSourcePropertyOptionRegistryState,
   intl: IntlShape = getIntl(),
 ): readonly DatabasePropertyOption[] => {
-  const canonicalOptions =
-    kind === "priority" ? options.filter((option) => isPriority(option.id)) : options;
+  const canonicalOptions = displayOptions(
+    kind,
+    kind === "priority" ? options.filter((option) => isPriority(option.id)) : options,
+    intl,
+  );
   const canonicalSelectedId = kind === "priority" && !isPriority(selectedId) ? null : selectedId;
   if (registryState === "ready" || !canonicalSelectedId) {
     return orderSemanticPropertyOptions(kind, canonicalOptions);

@@ -1,3 +1,4 @@
+import { optionLabel } from "@/lib/database-labels";
 import { useIntl, type IntlShape } from "@/lib/i18n";
 import type { SVGProps } from "react";
 import type { WorkflowStatus } from "../../shared/workflow-status";
@@ -222,7 +223,7 @@ function resolveStatusLabel(
   label: string | null | undefined,
   intl: IntlShape,
 ): string {
-  if (label?.trim()) return label;
+  if (label?.trim()) return optionLabel("status", { id: statusId, name: label }, intl);
   if (statusId === "archived")
     return intl.formatMessage({
       id: "lib.statusPresentation.archived",

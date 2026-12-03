@@ -1,3 +1,4 @@
+import { propertyLabel } from "@/lib/database-labels";
 import { useIntl } from "@/lib/i18n";
 import {
   forwardRef,
@@ -46,6 +47,7 @@ const PropertyMenuTrigger = forwardRef<
     readonly itemDataAttribute?: string;
   } & ComponentPropsWithoutRef<"div">
 >(function PropertyMenuTrigger({ descriptor, itemDataAttribute, className, ...props }, ref) {
+  const intl = useIntl();
   return (
     <div
       ref={ref}
@@ -70,7 +72,7 @@ const PropertyMenuTrigger = forwardRef<
           <ChevronRightIcon className="size-3.5 shrink-0 text-token-description-foreground" />
         }
       >
-        {descriptor.property.name}
+        {propertyLabel(descriptor.property, intl)}
       </NodexMenuRowContent>
     </div>
   );
@@ -141,7 +143,7 @@ function ScalarPropertyEditorContent({
             id: "components.dataSourcePagePropertyContextMenu.valueLabel",
             defaultMessage: "{property} value",
           },
-          { property: binding.property.name },
+          { property: propertyLabel(binding.property, intl) },
         )}
         inputMode={number ? "decimal" : "text"}
         value={draft}
@@ -202,6 +204,7 @@ function SharedPropertyEditorContent({
   readonly binding: DataSourcePropertyEditorBinding;
   readonly onContextMenuCommit: () => void;
 }) {
+  const intl = useIntl();
   const embeddedOverlay =
     binding.property.valueType === "date" ||
     binding.property.valueType === "datetime" ||
@@ -218,7 +221,9 @@ function SharedPropertyEditorContent({
         />
       ) : (
         <>
-          <NodexDropdown.SectionLabel>{binding.property.name}</NodexDropdown.SectionLabel>
+          <NodexDropdown.SectionLabel>
+            {propertyLabel(binding.property, intl)}
+          </NodexDropdown.SectionLabel>
           <div className="px-2 pb-2">
             <DataSourcePropertyValueEditor {...binding} showLabel={false} presentation="page" />
           </div>
@@ -325,6 +330,7 @@ export function DataSourcePagePropertyContextMenuItems({
 }) {
   const intl = useIntl();
   const model = buildPagePropertyContextMenuModel(source.descriptors, {
+    intl,
     groupingPropertyId,
     query,
   });

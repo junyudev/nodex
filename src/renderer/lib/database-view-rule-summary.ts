@@ -1,3 +1,4 @@
+import { propertyLabel, optionLabel } from "@/lib/database-labels";
 import { getIntl, type IntlShape } from "@/lib/i18n";
 import type {
   DatabaseJsonValue,
@@ -152,7 +153,7 @@ const formatValue = (
     ? (optionRegistries[property.propertyId] ?? readDatabasePropertyOptions(property))
     : [];
   const option = property ? options.find((candidate) => candidate.id === value) : null;
-  if (option) return option.name;
+  if (option && property) return optionLabel(property.propertyId, option, intl);
   if (property?.valueType === "select" || property?.valueType === "multi_select") {
     return intl.formatMessage({
       id: "lib.databaseViewRuleSummary.unknownOption",
@@ -185,12 +186,12 @@ export const summarizeDatabaseViewFilter = (
     if (clauses.length > 1) {
       return {
         key: propertyId,
-        label:
-          property?.name ??
-          intl.formatMessage({
-            id: "lib.databaseViewRuleSummary.missingProperty",
-            defaultMessage: "Missing property",
-          }),
+        label: property
+          ? propertyLabel(property, intl)
+          : intl.formatMessage({
+              id: "lib.databaseViewRuleSummary.missingProperty",
+              defaultMessage: "Missing property",
+            }),
         value: intl.formatMessage(
           { id: "lib.databaseViewRuleSummary.rules", defaultMessage: "{count} rules" },
           { count: clauses.length },
@@ -211,12 +212,12 @@ export const summarizeDatabaseViewFilter = (
           );
     return {
       key: propertyId,
-      label:
-        property?.name ??
-        intl.formatMessage({
-          id: "lib.databaseViewRuleSummary.missingProperty",
-          defaultMessage: "Missing property",
-        }),
+      label: property
+        ? propertyLabel(property, intl)
+        : intl.formatMessage({
+            id: "lib.databaseViewRuleSummary.missingProperty",
+            defaultMessage: "Missing property",
+          }),
       value,
     };
   });
@@ -243,13 +244,13 @@ export const databaseViewSortFieldLabel = (
       defaultMessage: "Created time",
     });
   const propertyId = sort.field.propertyId;
-  return (
-    properties.find((property) => property.propertyId === propertyId)?.name ??
-    intl.formatMessage({
-      id: "lib.databaseViewRuleSummary.missingProperty",
-      defaultMessage: "Missing property",
-    })
-  );
+  const found = properties.find((property) => property.propertyId === propertyId);
+  return found
+    ? propertyLabel(found, intl)
+    : intl.formatMessage({
+        id: "lib.databaseViewRuleSummary.missingProperty",
+        defaultMessage: "Missing property",
+      });
 };
 
 export const databaseViewSortDirectionLabels = (

@@ -20,13 +20,6 @@ export const BOARD_SORT_FIELD_MESSAGES = defineMessages({
   assignee: { id: "board.sortField.assignee", defaultMessage: "Assignee" },
 });
 
-export const BOARD_PRIORITY_LABEL_MESSAGES = defineMessages({
-  "p0-critical": { id: "lib.priorityPresentation.critical", defaultMessage: "P0 - Critical" },
-  "p1-high": { id: "lib.priorityPresentation.high", defaultMessage: "P1 - High" },
-  "p2-medium": { id: "lib.priorityPresentation.medium", defaultMessage: "P2 - Medium" },
-  "p3-low": { id: "lib.priorityPresentation.low", defaultMessage: "P3 - Low" },
-});
-
 export const TEXT_STYLE_MESSAGES = defineMessages({
   paragraph: { id: "lib.nfmTurnIntoTargets.text", defaultMessage: "Text" },
   "heading-1": { id: "lib.nfmTurnIntoTargets.headingOne", defaultMessage: "Heading 1" },
