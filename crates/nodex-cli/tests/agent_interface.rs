@@ -73,6 +73,19 @@ fn capabilities_report_the_markdown_revision_that_docs_describe() {
 }
 
 #[test]
+fn top_level_help_points_to_desktop_tools_in_chat() {
+    let output = cli_command()
+        .arg("--help")
+        .output()
+        .expect("run nodex --help");
+    assert!(output.status.success());
+    let help = String::from_utf8(output.stdout).expect("text help");
+    let signpost = help.trim_end().lines().last().expect("help footer");
+    assert!(signpost.contains("`node_repl` MCP server"));
+    assert!(signpost.contains("Browser skill"));
+}
+
+#[test]
 fn every_leaf_exposes_machine_readable_help_without_core() {
     let output = cli_command()
         .args(["--json", "page", "move", "--help"])
