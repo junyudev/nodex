@@ -24,7 +24,11 @@ export const MCP_APP_OPTIONAL_GUEST_PORT_NAMES = ["notifyMcpAppsMcpNotification"
 
 export type McpAppRequiredGuestPortName = (typeof MCP_APP_REQUIRED_GUEST_PORT_NAMES)[number];
 export type McpAppOptionalGuestPortName = (typeof MCP_APP_OPTIONAL_GUEST_PORT_NAMES)[number];
-export type McpAppGuestPortName = McpAppRequiredGuestPortName | McpAppOptionalGuestPortName;
+export const RESPONSE_PORTS = ["mountResponse", "updateResponse", "closeResponse"] as const;
+export type McpAppGuestPortName =
+  | McpAppRequiredGuestPortName
+  | McpAppOptionalGuestPortName
+  | (typeof RESPONSE_PORTS)[number];
 
 export interface McpAppSandboxGuestInitMessage {
   type: "init";
@@ -295,12 +299,16 @@ export function parseMcpAppSandboxGuestInitMessage(
   if (portNames.some((name) => typeof name !== "string")) return null;
   const uniqueNames = new Set(portNames as string[]);
   if (uniqueNames.size !== portNames.length) return null;
-  if (!MCP_APP_REQUIRED_GUEST_PORT_NAMES.every((name) => uniqueNames.has(name))) return null;
+  const response =
+    RESPONSE_PORTS.every((name) => uniqueNames.has(name)) &&
+    uniqueNames.size === RESPONSE_PORTS.length;
+  if (!response && !MCP_APP_REQUIRED_GUEST_PORT_NAMES.every((name) => uniqueNames.has(name)))
+    return null;
   const allowedNames = new Set<string>([
     ...MCP_APP_REQUIRED_GUEST_PORT_NAMES,
     ...MCP_APP_OPTIONAL_GUEST_PORT_NAMES,
   ]);
-  if ([...uniqueNames].some((name) => !allowedNames.has(name))) return null;
+  if (!response && [...uniqueNames].some((name) => !allowedNames.has(name))) return null;
 
   return {
     type: "init",

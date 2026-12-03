@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { NodeVisualizationFiles, live } from "./NodeVisualizationFiles";
+import { NodeVisualizationFiles, live, removeResponseArchive } from "./NodeVisualizationFiles";
 
 const directory = Effect.acquireRelease(
   Effect.promise(() =>
@@ -133,4 +133,27 @@ it.effect("rejects a parent chain that exceeds the bounded directory walk", () =
         "Failure",
     );
   }).pipe(Effect.provide(live), Effect.scoped),
+);
+
+it.effect(
+  "concurrent readers keep one immutable reply and deleting its thread leaves other threads intact",
+  () =>
+    Effect.gen(function* () {
+      const home = yield* directory;
+      const files = yield* NodeVisualizationFiles;
+      const archive = (sourceThreadId: string, turnId = "first") =>
+        files.archive(home, { hostId: "local", sourceThreadId, turnId, file: "chart.html" });
+      const first = { path: "/chart.html", contents: "first" };
+      const later = { ...first, contents: "later" };
+      const winners = yield* Effect.all([archive("a").save(first), archive("a").save(later)], {
+        concurrency: 2,
+      });
+      assert.deepEqual(winners[0], winners[1]);
+      assert.deepEqual(yield* archive("a").read, winners[0]);
+      assert.strictEqual((yield* archive("a", "next").save(later)).contents, "later");
+      yield* archive("b").save(first);
+      yield* removeResponseArchive(home, "local", "a");
+      assert.isNull(yield* archive("a").read);
+      assert.strictEqual((yield* archive("b").read)?.contents, "first");
+    }).pipe(Effect.provide(live), Effect.scoped),
 );

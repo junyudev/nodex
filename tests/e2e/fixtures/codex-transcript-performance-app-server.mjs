@@ -79,8 +79,8 @@ const handle = (command, state, turnId) => {
   }
   if (command.type === "start") {
     // A commentary sibling settles first; the final answer then streams like Codex streams it.
-    const sibling = { ...message("stream-sibling", "commentary"), text: "Unchanged sibling" };
-    const target = message("stream-target", "final_answer");
+    const sibling = { ...message(`stream-sibling-${turn.id}`, "commentary"), text: "Unchanged sibling" };
+    const target = message(`stream-target-${turn.id}`, "final_answer");
     notify("item/started", { threadId, turnId: turn.id, item: { ...sibling, text: "" }, startedAtMs: Date.now() });
     notify("item/completed", { threadId, turnId: turn.id, item: sibling, completedAtMs: Date.now() });
     notify("item/started", { threadId, turnId: turn.id, item: target, startedAtMs: Date.now() });
@@ -92,7 +92,7 @@ const handle = (command, state, turnId) => {
     return true;
   }
   if (command.type === "delta") {
-    const item = turn.items.find((entry) => entry.id === "stream-target");
+    const item = turn.items.findLast((entry) => entry.type === "agentMessage" && entry.phase === "final_answer");
     item.text += command.delta;
     writeState(state);
     notify("item/agentMessage/delta", { threadId, turnId: turn.id, itemId: item.id, delta: command.delta });
@@ -104,7 +104,7 @@ const handle = (command, state, turnId) => {
   turn.completedAt = Math.floor(Date.now() / 1000);
   turn.durationMs = 1000;
   writeState(state);
-  const target = turn.items.find((entry) => entry.id === "stream-target");
+  const target = turn.items.findLast((entry) => entry.type === "agentMessage" && entry.phase === "final_answer");
   notify("item/completed", { threadId, turnId: turn.id, item: target, completedAtMs: Date.now() });
   notify("turn/completed", { threadId, turn });
   notify("thread/status/changed", { threadId, status: { type: "idle" } });

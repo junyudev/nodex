@@ -8,6 +8,7 @@ export const CODEX_VISUALIZATION_INTERACTION_MAX_CHARACTERS = 32_768;
 export const CodexVisualizationStateIdentitySchema = z.strictObject({
   hostId: z.string().min(1),
   threadId: z.string().min(1),
+  turnId: z.string().min(1).optional(),
   path: z
     .string()
     .min(1)
@@ -142,4 +143,7 @@ export function parseCodexVisualizationInteractionState(
 }
 export const codexVisualizationStateEntryKey = (
   identity: CodexVisualizationStateIdentity,
-): string => normalizeCodexPathIdentity(identity.path);
+): string =>
+  identity.turnId
+    ? JSON.stringify([identity.turnId, normalizeCodexPathIdentity(identity.path)])
+    : normalizeCodexPathIdentity(identity.path);

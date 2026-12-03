@@ -2892,6 +2892,7 @@
   "conversation.inlineVisualizationFrame.loading": "正在加载交互式回复",
   "conversation.inlineVisualizationFrame.openFullscreen": "全屏打开",
   "conversation.inlineVisualizationFrame.response": "交互式回复",
+  "conversation.inlineVisualizationFrame.restoring": "正在恢复交互…",
   "conversation.inlineVisualizationFrame.retry": "重试",
   "conversation.lazyToolOutput.displayLimit": "输出超出显示上限（{count, plural, other {# 字节}}）",
   "conversation.lazyToolOutput.hideFullOutput": "隐藏完整输出",

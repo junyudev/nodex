@@ -8,29 +8,6 @@ import {
 } from "./inline-visualization-annotations-document";
 import documentStyles from "./inline-visualization-document.css?inline";
 
-export const INLINE_VISUALIZATION_MAX_HEIGHT = 10_000;
-export const INLINE_VISUALIZATION_INITIAL_HEIGHT = 240;
-
-export const INLINE_VISUALIZATION_CSP = {
-  baseUriDomains: [],
-  connectDomains: ["blob:", "data:"],
-  frameDomains: [],
-  includeDefaultDomains: false,
-  isTrusted: true,
-  resourceDomains: [
-    "blob:",
-    "data:",
-    "https://persistent.oaistatic.com/plugins/visualize/charts/",
-    "https://cdnjs.cloudflare.com",
-    "https://cdn.jsdelivr.net",
-    "https://esm.sh",
-    "https://fonts.bunny.net",
-    "https://fonts.googleapis.com",
-    "https://fonts.gstatic.com",
-    "https://unpkg.com",
-  ],
-};
-
 export interface InlineVisualizationDocumentOptions {
   readonly statePersistence?: "host" | "none";
   readonly downloadCapability?: string;
@@ -219,6 +196,7 @@ function installDocumentRuntime() {
       "treeitem",
     ].map((role) => `[role~="${role}"]`),
   ].join(",");
+  window.addEventListener("change", () => notify("click", { isInteractive: true }));
   window.addEventListener("click", (event) => bubbledClicks.add(event));
   window.addEventListener(
     "click",
@@ -306,6 +284,10 @@ function installDocumentRuntime() {
       attributeFilter: ["style", "class", "height", "width"],
     });
     window.addEventListener("resize", schedule);
+    window.addEventListener("openai:set_globals", () => {
+      previous = null;
+      schedule();
+    });
     window.addEventListener(
       "pagehide",
       () => {
@@ -316,7 +298,7 @@ function installDocumentRuntime() {
       },
       { once: true },
     );
-    notify("ready", {});
+
     measure();
   };
   ready();
@@ -333,21 +315,8 @@ ${buildInlineVisualizationAnnotationScript(options.allowAnnotations ?? false)}
 ${buildInlineVisualizationVariantsScript()}
 ${buildInlineVisualizationCalendar(fragment, intl)}${fragment}
 <script>(${installDocumentRuntime.toString()})();</script>
-${buildInlineVisualizationHelpers(intl)}
+${buildInlineVisualizationHelpers(intl, /data-lucide|viz-carousel/i.test(fragment))}
 ${buildInlineVisualizationDownloadScript(options.downloadCapability)}
 <style>html,body{scrollbar-width:none!important}html::-webkit-scrollbar,body::-webkit-scrollbar{display:none!important}</style>
 ${options.lockDocumentOverflow ? "<style>html,body{overflow-y:hidden!important}</style>" : ""}`;
-}
-
-export function parseInlineVisualizationHeight(value: unknown): number | null {
-  const record =
-    typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
-  const height = record?.height ?? value;
-  if (typeof height !== "number" || !Number.isFinite(height) || height < 0) return null;
-  if (
-    record?.width !== undefined &&
-    (typeof record.width !== "number" || !Number.isFinite(record.width) || record.width < 0)
-  )
-    return null;
-  return Math.min(Math.ceil(height), INLINE_VISUALIZATION_MAX_HEIGHT);
 }

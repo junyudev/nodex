@@ -175,6 +175,7 @@ describe("inline visualization preview presentation", () => {
       hostId: "local",
       threadId: "visible-thread",
       path: "/var/widget.html",
+      turnId: "turn",
     });
     view.rerender(
       <Harness

@@ -1,3 +1,5 @@
+import { isVisualizationSandbox } from "../../shared/mcp-app/visualization-sandbox";
+import { parseMcpAppSandboxSourceUrl } from "../../shared/mcp-app/mcp-app-sandbox-contract";
 import * as Cache from "effect/Cache";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -314,8 +316,20 @@ export const makeMcpAppSandboxProtocolCache = (
       return entry !== undefined && entry.expiresAt > Date.now() ? entry.state : "cold";
     };
     return {
-      createHandler: () => (request) =>
-        runPromise(
+      createHandler: () => (request) => {
+        const source = parseMcpAppSandboxSourceUrl(request.url);
+        if (request.method === "GET" && source && isVisualizationSandbox(source.subdomain)) {
+          return Promise.resolve(
+            new Response("<!doctype html><html><body></body></html>", {
+              headers: {
+                "Content-Type": "text/html; charset=utf-8",
+                "Cache-Control": "no-store",
+                "Content-Security-Policy": "base-uri 'none'; object-src 'none'; form-action 'none'",
+              },
+            }),
+          );
+        }
+        return runPromise(
           load(request).pipe(
             Effect.flatMap((upstream) => {
               if (upstream === null) return Effect.succeed(new Response(null, { status: 404 }));
@@ -344,7 +358,8 @@ export const makeMcpAppSandboxProtocolCache = (
         ).catch((error: unknown) => {
           if (Ref.getUnsafe(closed)) return new Response(null, { status: 404 });
           throw error;
-        }),
+        });
+      },
       getState,
       prewarm: (locale) => runPromise(prewarm(locale)),
     };

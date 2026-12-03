@@ -1,3 +1,4 @@
+import { useResponsePreview } from "./use-response-preview";
 import { FormattedMessage, getIntl, useIntl } from "@/lib/i18n";
 import { openLink } from "@/lib/link-opening";
 import { useLinkOpening } from "@/lib/web-link-navigation";
@@ -17,7 +18,7 @@ import {
   createInlineVisualizationRuntime,
   type InlineVisualizationRuntime,
 } from "../../../lib/inline-visualization/inline-visualization-runtime";
-import { INLINE_VISUALIZATION_INITIAL_HEIGHT } from "../../../lib/inline-visualization/inline-visualization-document";
+import { INLINE_VISUALIZATION_INITIAL_HEIGHT } from "../../../lib/inline-visualization/inline-visualization-size";
 import { INLINE_VISUALIZATION_PAINT_GUTTER } from "../../../lib/inline-visualization/inline-visualization-presentation";
 import type { InlineVisualizationFollowUpMessage } from "../../../lib/inline-visualization/inline-visualization-follow-up-context";
 import type {
@@ -75,6 +76,7 @@ function VisualizationFrame({
   const settleReview = followUpReview.settle;
   const [surface, setSurface] = useState<HTMLDivElement | null>(null);
   const [runtime, setRuntime] = useState<InlineVisualizationRuntime | null>(null);
+  const refreshPreview = useRef<() => void>(() => undefined);
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
   const [boundary, setBoundary] = useState<HTMLDivElement | null>(null);
   const [expandButton, setExpandButton] = useState<HTMLButtonElement | null>(null);
@@ -85,6 +87,7 @@ function VisualizationFrame({
   });
   const stateHostId = stateIdentity?.hostId;
   const stateThreadId = stateIdentity?.threadId;
+  const stateTurnId = stateIdentity?.turnId;
   const statePath = stateIdentity?.path;
   useLayoutEffect(() => {
     if (!surface) return;
@@ -99,12 +102,14 @@ function VisualizationFrame({
       initialHeight: owner.readFrame(id)?.initialHeight,
       active: owner.isActive(id),
       onInlineHeight: (height) => owner.acceptHeight(id, documentRevision, height),
+      onInteraction: () => refreshPreview.current(),
       ...(stateHostId && stateThreadId && statePath
         ? {
             widgetState: createInlineVisualizationWidgetStateOwner({
               hostId: stateHostId,
               threadId: stateThreadId,
               path: statePath,
+              ...(stateTurnId ? { turnId: stateTurnId } : {}),
             }),
           }
         : {}),
@@ -126,6 +131,7 @@ function VisualizationFrame({
     stateHostId,
     stateThreadId,
     statePath,
+    stateTurnId,
   ]);
   const snapshot = useSyncExternalStore(
     runtime?.subscribe ?? subscribeNothing,
@@ -133,8 +139,25 @@ function VisualizationFrame({
     readInitial,
   );
   const expanded = snapshot.displayMode === "fullscreen";
+  const previewKey =
+    fragment.revisionKey && JSON.stringify([record.identity.threadId, fragment.revisionKey]);
+  const preview = useResponsePreview(
+    previewKey,
+    runtime,
+    active && !expanded && snapshot.status === "ready",
+    snapshot.height,
+    refreshPreview,
+  );
+  const still = snapshot.status !== "ready" ? preview : null;
+  const showRetryBelow = still && snapshot.status === "error";
+  const bodyHeight = still ? still.height + (showRetryBelow ? 40 : 0) : snapshot.height;
+  useLayoutEffect(() => {
+    if (!active || expanded || !still || !runtime) return;
+    owner.acceptHeight(id, documentRevision, bodyHeight);
+    return () => owner.acceptHeight(id, documentRevision, runtime.getSnapshot().height);
+  }, [active, expanded, owner, id, documentRevision, still, bodyHeight, runtime]);
   const nativeHeight =
-    (expanded ? (snapshot.fullscreenHeight ?? snapshot.height) : snapshot.height) +
+    (expanded ? (snapshot.fullscreenHeight ?? snapshot.height) : bodyHeight) +
     INLINE_VISUALIZATION_PAINT_GUTTER;
   useLayoutEffect(() => {
     runtime?.setDisplayMode("inline");
@@ -196,7 +219,7 @@ function VisualizationFrame({
       data-visualization-active={active ? "true" : "false"}
       data-content-search-skip="true"
       data-visualization-status={snapshot.status}
-      style={{ ...PAINT_STYLE, height: snapshot.height }}
+      style={{ ...PAINT_STYLE, height: bodyHeight }}
     >
       <NodexRetainedModalFocusBoundary
         open={expanded}
@@ -285,6 +308,14 @@ function VisualizationFrame({
                   <Maximize2 className="size-4" />
                 </button>
               ) : null}
+              {still ? (
+                <img
+                  alt=""
+                  aria-hidden="true"
+                  src={still.url}
+                  className={`absolute inset-0 z-10 size-full bg-token-main-surface-primary object-contain object-top ${showRetryBelow ? "pb-10" : ""}`}
+                />
+              ) : null}
               {snapshot.status === "loading" ? (
                 <div
                   role="status"
@@ -292,13 +323,28 @@ function VisualizationFrame({
                     id: "conversation.inlineVisualizationFrame.loading",
                     defaultMessage: "Loading interactive response",
                   })}
-                  className="absolute inset-0 animate-pulse bg-token-foreground/5"
-                />
+                  className={
+                    still
+                      ? "absolute right-2 top-2 z-20 rounded-md bg-token-main-surface-primary/95 px-2 py-1 text-xs text-token-text-secondary"
+                      : "absolute inset-0 animate-pulse bg-token-foreground/5"
+                  }
+                >
+                  {still ? (
+                    <FormattedMessage
+                      id="conversation.inlineVisualizationFrame.restoring"
+                      defaultMessage="Restoring interaction…"
+                    />
+                  ) : null}
+                </div>
               ) : null}
               {snapshot.status === "error" ? (
                 <div
                   role="alert"
-                  className="absolute inset-0 z-10 flex items-center justify-center gap-3 bg-token-main-surface-primary text-sm text-token-text-secondary"
+                  className={
+                    still
+                      ? "absolute inset-x-0 bottom-0 z-20 flex h-10 items-center justify-end gap-3 px-2 text-sm text-token-text-secondary"
+                      : "absolute inset-0 z-10 flex items-center justify-center gap-3 bg-token-main-surface-primary text-sm text-token-text-secondary"
+                  }
                 >
                   <span>
                     <FormattedMessage
@@ -306,7 +352,11 @@ function VisualizationFrame({
                       defaultMessage="This response couldn’t load"
                     />
                   </span>
-                  <button type="button" onClick={retry}>
+                  <button
+                    type="button"
+                    className="rounded-md px-2 py-1 font-medium text-token-foreground underline underline-offset-4 hover:bg-token-foreground/5"
+                    onClick={retry}
+                  >
                     <FormattedMessage
                       id="conversation.inlineVisualizationFrame.retry"
                       defaultMessage="Retry"
@@ -314,7 +364,7 @@ function VisualizationFrame({
                   </button>
                 </div>
               ) : null}
-              <div ref={setSurface} className="h-full w-full" />
+              <div ref={setSurface} inert={snapshot.status !== "ready"} className="h-full w-full" />
               {runtime ? (
                 <InlineVisualizationAnnotationControls owner={runtime.annotations} />
               ) : null}

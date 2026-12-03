@@ -1,3 +1,4 @@
+import { live as preserveResponses } from "../codex-application/PreserveResponseVisualizations";
 import { live as realtimeVoiceLive } from "../codex-application/CodexRealtimeVoice";
 import { live as realtimeVoicePolicyLive } from "../codex-application/CodexRealtimeVoicePolicy";
 import { randomUUID } from "node:crypto";
@@ -586,7 +587,7 @@ export const live = managedWorktreeHandoff;
 export const interactions = Layer.mergeAll(
   composerPrediction,
   realtimeVoiceLive.pipe(Layer.provideMerge(realtimeVoicePolicyLive)),
-  visualizations,
+  preserveResponses.pipe(Layer.provideMerge(visualizations)),
 );
 
 /** Protocol observation depends on the single interaction owner, never the other way around. */

@@ -1,4 +1,5 @@
 import { describe, expect, test, it } from "vite-plus/test";
+import { responseVisualizationFiles } from "./response-visualizations";
 import { appendTextTail } from "./bounded-text";
 import { CHAT_REPLY_PREVIEW_LIMIT } from "./chat-reply-preview";
 import { presentChatReplyPreview } from "./chat-reply-preview-text";
@@ -267,6 +268,18 @@ describe("conversation markdown display", () => {
       );
       for (const source of ["Name\n---", "---\nplain\n---\nbody", "---\ntitle: demo\nbody"])
         expect(prepare(source, options).source).toBe(source);
+    });
+
+    test("preserves only the ordinary documents belonging to this reply", () => {
+      const text = [
+        "\uE200visualize\uE202chart.html\uE201",
+        '::codex-inline-vis{file="chart.html"}',
+        '::codex-inline-vis{path="/other.html"}',
+        '::codex-live-vis{path="/live.html"}',
+        '::codex-inline-vis{file="foreign.html" threadId="another"}',
+        '~~~text\n::codex-inline-vis{file="example.html"}\n~~~',
+      ].join("\n\n");
+      expect(responseVisualizationFiles(text, "here")).toEqual(["chart.html", "/other.html"]);
     });
 
     test("converts validated legacy declarations without touching a root code block", () => {

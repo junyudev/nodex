@@ -1,5 +1,16 @@
 import { constants } from "node:fs";
-import { lstat, open, realpath } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  rm,
+  lstat,
+  open,
+  realpath,
+  mkdir,
+  readFile,
+  writeFile,
+  link,
+  unlink,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import * as Context from "effect/Context";
@@ -15,6 +26,7 @@ export class NodeVisualizationFileError extends Schema.TaggedError<NodeVisualiza
 export class NodeVisualizationFiles extends Context.Service<
   NodeVisualizationFiles,
   {
+    readonly archive: typeof responseArchive;
     readonly canonicalRoot: (
       root: string,
     ) => Effect.Effect<string | null, NodeVisualizationFileError>;
@@ -41,8 +53,66 @@ const attempt = <A>(operation: string, evaluate: () => Promise<A>) =>
     catch: (cause) => new NodeVisualizationFileError({ operation, cause }),
   });
 
+type SavedResponse = { readonly path: string; readonly contents: string };
+const digest = (parts: readonly string[]) =>
+  createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+
+export const removeResponseArchive = (home: string, hostId: string, threadId: string) =>
+  attempt("remove-responses", () =>
+    rm(path.join(home, "response-content", digest([hostId, threadId])), {
+      recursive: true,
+      force: true,
+    }),
+  );
+
+// Publish complete files without replacing an earlier reply when two windows race.
+export function responseArchive(
+  home: string,
+  identity: { hostId: string; sourceThreadId: string; turnId: string; file: string },
+) {
+  const thread = digest([identity.hostId, identity.sourceThreadId]);
+  const revisionKey = digest([thread, identity.turnId, identity.file]);
+  const directory = path.join(home, "response-content", thread);
+  const target = path.join(directory, revisionKey + ".json");
+  const read = async () => {
+    const text = await readFile(target, "utf8").catch((error: unknown) => {
+      if (missing(error)) return null;
+      throw error;
+    });
+    if (text === null) return null;
+    const value = JSON.parse(text) as Partial<SavedResponse>;
+    if (typeof value.path !== "string" || typeof value.contents !== "string")
+      throw new Error("Invalid saved response");
+    return { revisionKey, path: value.path, contents: value.contents };
+  };
+  return {
+    read: attempt("read-response", read),
+    save: (value: SavedResponse) =>
+      attempt("save-response", async () => {
+        await mkdir(directory, { recursive: true, mode: 0o700 });
+        const temporary = path.join(directory, randomUUID() + ".tmp");
+        try {
+          await writeFile(temporary, JSON.stringify(value), { flag: "wx", mode: 0o600 });
+          try {
+            await link(temporary, target);
+          } catch (error) {
+            if (!(error instanceof Error && "code" in error && error.code === "EEXIST"))
+              throw error;
+            const existing = await read();
+            if (!existing) throw error;
+            return existing;
+          }
+          return { ...value, revisionKey };
+        } finally {
+          await unlink(temporary).catch(() => undefined);
+        }
+      }),
+  };
+}
+
 /** Trusted roots may resolve aliases; every descendant is inspected without following links. */
 export const live: Layer.Layer<NodeVisualizationFiles> = Layer.succeed(NodeVisualizationFiles, {
+  archive: responseArchive,
   canonicalRoot: (root) =>
     attempt("canonical-root", () => realpath(root)).pipe(
       Effect.catch((error) => (missing(error.cause) ? Effect.succeed(null) : Effect.fail(error))),

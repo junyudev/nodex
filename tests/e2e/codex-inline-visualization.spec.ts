@@ -94,22 +94,19 @@ async function findReadyGuest(
   await expect
     .poll(
       async () => {
-        for (const id of await guestIds(page)) {
-          const ready = await page
-            .locator('webview[title="Interactive response"]')
-            .evaluateAll(
-              (elements, guestId) =>
-                elements.some(
-                  (element) =>
-                    (element as unknown as { getWebContentsId(): number }).getWebContentsId() ===
-                      guestId &&
-                    element
-                      .closest('[data-inline-visualization="true"]')
-                      ?.getAttribute("data-visualization-status") === "ready",
-                ),
-              id,
-            );
-          if (!ready) continue;
+        const ids = await page
+          .locator('[data-visualization-status="ready"] webview[title="Interactive response"]')
+          .evaluateAll((elements) =>
+            elements.flatMap((element) => {
+              // A crashed webview can detach before React commits its replacement.
+              try {
+                return [(element as unknown as { getWebContentsId(): number }).getWebContentsId()];
+              } catch {
+                return [];
+              }
+            }),
+          );
+        for (const id of ids) {
           const hasDocument = await readGuest<boolean>(
             application,
             id,
@@ -132,12 +129,13 @@ async function findReadyGuest(
 /** Native input reaches the owned guest document, including its normal user-gesture boundary. */
 async function clickGuestButton(
   application: ElectronApplication,
+  page: Page,
   guestId: number,
   fixtureId: string,
   button: string,
   options: { click?: boolean; selector?: string; shadowSelector?: string } = {},
 ) {
-  await application.evaluate(
+  const position = await application.evaluate(
     async ({ webContents }, input) => {
       const guest = webContents.fromId(input.guestId);
       if (!guest || guest.isDestroyed()) throw new Error("Interactive response guest was released");
@@ -166,28 +164,19 @@ async function clickGuestButton(
         }
         point.x = Math.round(point.x);
         point.y = Math.round(point.y);
-        guest.sendInputEvent({ type: "mouseMove", x: point.x, y: point.y });
-        if (input.options.click === false) return;
-        guest.sendInputEvent({
-          type: "mouseDown",
-          x: point.x,
-          y: point.y,
-          button: "left",
-          clickCount: 1,
-        });
-        guest.sendInputEvent({
-          type: "mouseUp",
-          x: point.x,
-          y: point.y,
-          button: "left",
-          clickCount: 1,
-        });
-        return;
+        return point;
       }
       throw new Error("Owned widget document has no requested button");
     },
     { guestId, fixtureId, button, options },
   );
+  const ids = await guestIds(page);
+  const guest = page
+    .locator('[data-inline-visualization="true"] webview[title="Interactive response"]')
+    .nth(ids.indexOf(guestId));
+  await guest.scrollIntoViewIfNeeded();
+  await guest.hover({ position });
+  if (options.click !== false) await guest.click({ position });
 }
 
 test("restores interactive HTML responses, retains guests during navigation and releases them on window close", async ({}, testInfo) => {
@@ -246,7 +235,7 @@ test("restores interactive HTML responses, retains guests during navigation and 
     const threadId = await sendAgentPrompt(
       initial,
       draft.projectSessionId,
-      "Prepare the interactive response history",
+      "Prepare a chart workspace",
     );
     expect(threadId).not.toBe(nativeThreadId);
     await expect(
@@ -260,7 +249,10 @@ test("restores interactive HTML responses, retains guests during navigation and 
     await mkdir(directory, { recursive: true });
     await writeFile(path.join(directory, "directory-widget.html"), widgetDocument("directory"));
     const workspaceFile = path.join(harness.profile.projectsDirectory, "workspace-widget.html");
-    await writeFile(workspaceFile, widgetDocument("workspace"));
+    await writeFile(
+      workspaceFile,
+      await readFile("tests/fixtures/visualizations/lattice.html", "utf8"),
+    );
     // The Agent's reply names a file in its Codex thread's folder and one in the workspace.
     const page = initial;
     const commandPath = path.join(stateDirectory, "commands.jsonl");
@@ -273,6 +265,8 @@ test("restores interactive HTML responses, retains guests during navigation and 
     });
     await command({ type: "complete" });
     await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
+    await expect(page.locator('[data-visualization-status="ready"]')).toHaveCount(2);
+    await writeFile(workspaceFile, "<p>Later revision</p>");
     // Reopening restores the responses from the chat's history, scrolled to its end.
     await page.reload();
     await page.evaluate(() => window.api?.awaitInitialization?.());
@@ -284,6 +278,73 @@ test("restores interactive HTML responses, retains guests during navigation and 
     const directoryGuest = await findReadyGuest(harness.application, page, "directory");
     const workspaceGuest = await findReadyGuest(harness.application, page, "workspace");
     expect(directoryGuest).not.toBe(workspaceGuest);
+    expect(
+      await readGuest(
+        harness.application,
+        workspaceGuest,
+        "workspace",
+        "document.querySelector('output').textContent",
+      ),
+    ).toContain("→ (3, 2)");
+    const chart = page.locator('[data-inline-visualization="true"]').nth(1);
+    await chart.scrollIntoViewIfNeeded();
+    const captureChart = () =>
+      harness.application.evaluate(async ({ webContents }, id) => {
+        const guest = webContents.fromId(id);
+        if (!guest) throw new Error("Chart guest unavailable");
+        const image = await guest.capturePage();
+        const pixels = image.toBitmap();
+        // Electron stores BGRA. Look for the orange ring around the nearest point.
+        for (let i = 0; i < pixels.length; i += 4) {
+          if (pixels[i]! < 45 && Math.abs(pixels[i + 1]! - 119) < 22 && pixels[i + 2]! > 185)
+            return image.toPNG().toString("base64");
+        }
+        return null;
+      }, workspaceGuest);
+    // Verify the guest actually painted. A DOM measurement alone also succeeds for hidden frames.
+    await expect.poll(captureChart).not.toBeNull();
+    await writeFile(
+      path.join(artifactDirectory, "lattice.png"),
+      Buffer.from((await captureChart())!, "base64"),
+    );
+    const crash = (id: number) =>
+      harness.application.evaluate(({ webContents }, guestId) => {
+        webContents.fromId(guestId)?.forcefullyCrashRenderer();
+      }, id);
+    // A crash before the first still is saved legitimately has no fallback.
+    await expect
+      .poll(() =>
+        page.evaluate(async () => {
+          const db = await new Promise<IDBDatabase>((resolve, reject) => {
+            const request = indexedDB.open("nodex-response-previews");
+            request.onsuccess = () => resolve(request.result);
+            request.addEventListener("error", () => reject(request.error));
+            request.onupgradeneeded = () => request.transaction?.abort();
+          }).catch(() => null);
+          if (!db) return 0;
+          try {
+            return await new Promise<number>((resolve, reject) => {
+              const request = db.transaction("previews").objectStore("previews").count();
+              request.onsuccess = () => resolve(request.result);
+              request.addEventListener("error", () => reject(request.error));
+            });
+          } finally {
+            db.close();
+          }
+        }),
+      )
+      .toBeGreaterThanOrEqual(2);
+    await crash(workspaceGuest);
+    const replacement = await findReadyGuest(harness.application, page, "workspace");
+    expect(replacement).not.toBe(workspaceGuest);
+    await crash(replacement);
+    await expect(chart.getByRole("alert")).toBeVisible();
+    await expect
+      .poll(() => chart.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth))
+      .toBeGreaterThan(0);
+    await chart.screenshot({ path: path.join(artifactDirectory, "recovery.png") });
+    await chart.getByRole("button", { name: "Retry" }).click();
+    await findReadyGuest(harness.application, page, "workspace");
     const idsBeforeFullscreen = await guestIds(page);
     const visualization = page
       .locator('[data-inline-visualization="true"]')
@@ -332,8 +393,7 @@ test("restores interactive HTML responses, retains guests during navigation and 
         scrollTop: element.scrollTop,
         scrollHeight: element.scrollHeight,
         clientHeight: element.clientHeight,
-        bottomOffset: Math.max(0, -element.scrollTop),
-        flexDirection: getComputedStyle(element).flexDirection,
+        bottomOffset: Math.max(0, element.scrollHeight - element.clientHeight - element.scrollTop),
       }));
       const wrapper = await visualization.boundingBox();
       if (!wrapper) throw new Error("Interactive response wrapper is not visible");
@@ -345,12 +405,11 @@ test("restores interactive HTML responses, retains guests during navigation and 
       );
       return { phase, viewport, wrapperTop: wrapper.y, wrapperHeight: wrapper.height, currentMode };
     };
-    await clickGuestButton(harness.application, directoryGuest, "directory", "increment");
+    await clickGuestButton(harness.application, page, directoryGuest, "directory", "increment");
     const beforeExpansion = await sampleWidgetViewport("ordinary-before-expansion");
-    expect(beforeExpansion.viewport.flexDirection).toBe("column-reverse");
     expect(beforeExpansion.viewport.bottomOffset).toBeLessThanOrEqual(1);
     expect(beforeExpansion.currentMode).toBe("inline");
-    await clickGuestButton(harness.application, directoryGuest, "directory", "toggle");
+    await clickGuestButton(harness.application, page, directoryGuest, "directory", "toggle");
     await expect
       .poll(async () => (await visualization.boundingBox())?.height ?? 0)
       .toBeGreaterThan(initialHeight + 400);
@@ -361,7 +420,7 @@ test("restores interactive HTML responses, retains guests during navigation and 
     );
     expect(afterExpansion.wrapperTop).toBeLessThan(beforeExpansion.wrapperTop);
     expect(afterExpansion.currentMode).toBe("inline");
-    await clickGuestButton(harness.application, directoryGuest, "directory", "toggle");
+    await clickGuestButton(harness.application, page, directoryGuest, "directory", "toggle");
     await expect
       .poll(async () => (await visualization.boundingBox())?.height ?? 0)
       .toBeCloseTo(initialHeight, 0);
@@ -373,7 +432,7 @@ test("restores interactive HTML responses, retains guests during navigation and 
       body: JSON.stringify([beforeExpansion, afterExpansion, afterCollapse], null, 2),
       contentType: "application/json",
     });
-    await clickGuestButton(harness.application, directoryGuest, "directory", "toggle");
+    await clickGuestButton(harness.application, page, directoryGuest, "directory", "toggle");
     await expect
       .poll(async () => (await visualization.boundingBox())?.height ?? 0)
       .toBeGreaterThan(initialHeight + 400);
@@ -387,7 +446,7 @@ test("restores interactive HTML responses, retains guests during navigation and 
         ),
       )
       .toBe("1");
-    await clickGuestButton(harness.application, directoryGuest, "directory", "tool");
+    await clickGuestButton(harness.application, page, directoryGuest, "directory", "tool");
     await expect
       .poll(() =>
         readGuest<string>(
@@ -469,7 +528,7 @@ test("restores interactive HTML responses, retains guests during navigation and 
       expect(previewBounds.width).toBeLessThan(previewBounds.viewportWidth * 0.8);
       expect(previewBounds.height).toBeGreaterThan(initialHeight + 400);
       expect(await guestIds(page)).toEqual(idsBeforeFullscreen);
-      await clickGuestButton(harness.application, directoryGuest, "directory", "increment");
+      await clickGuestButton(harness.application, page, directoryGuest, "directory", "increment");
       await expect
         .poll(() =>
           readGuest<string>(
@@ -550,7 +609,7 @@ test("restores interactive HTML responses, retains guests during navigation and 
       }),
       contentType: "application/json",
     });
-    await clickGuestButton(harness.application, liveGuest, "live", "increment");
+    await clickGuestButton(harness.application, page, liveGuest, "live", "increment");
     await expect
       .poll(() =>
         readGuest<string>(
@@ -574,7 +633,7 @@ test("restores interactive HTML responses, retains guests during navigation and 
         ),
       )
       .toBe("1");
-    await clickGuestButton(harness.application, liveGuest, "live", "helpers");
+    await clickGuestButton(harness.application, page, liveGuest, "live", "helpers");
     const readLive = <T>(expression: string) =>
       readGuest<T>(harness.application, liveGuest, "live", expression);
     await expect
@@ -587,7 +646,7 @@ test("restores interactive HTML responses, retains guests during navigation and 
     await expect
       .poll(() => readLive<boolean>("document.getElementById('panel-second-live').hidden"))
       .toBe(true);
-    await clickGuestButton(harness.application, liveGuest, "live", "tab-second");
+    await clickGuestButton(harness.application, page, liveGuest, "live", "tab-second");
     await expect
       .poll(() =>
         readLive<boolean>(
@@ -595,7 +654,7 @@ test("restores interactive HTML responses, retains guests during navigation and 
         ),
       )
       .toBe(true);
-    await clickGuestButton(harness.application, liveGuest, "live", "carousel", {
+    await clickGuestButton(harness.application, page, liveGuest, "live", "carousel", {
       selector: '#carousel-live button[aria-label="Next variant"]',
     });
     await testInfo.attach("carousel-native-input", {
@@ -613,7 +672,7 @@ test("restores interactive HTML responses, retains guests during navigation and 
         ),
       )
       .toBe(true);
-    await clickGuestButton(harness.application, liveGuest, "live", "calendar", {
+    await clickGuestButton(harness.application, page, liveGuest, "live", "calendar", {
       shadowSelector: 'button[data-event-index="0"]',
     });
     await expect
@@ -628,11 +687,13 @@ test("restores interactive HTML responses, retains guests during navigation and 
         { timeout: 20_000 },
       )
       .toBe(true);
-    await clickGuestButton(harness.application, liveGuest, "live", "tooltip", { click: false });
+    await clickGuestButton(harness.application, page, liveGuest, "live", "tooltip", {
+      click: false,
+    });
     await expect
       .poll(() => readLive<string>("document.querySelector('[role=tooltip]')?.textContent ?? ''"))
       .toBe("Helpful detail");
-    await clickGuestButton(harness.application, liveGuest, "live", "state");
+    await clickGuestButton(harness.application, page, liveGuest, "live", "state");
     await expect
       .poll(() =>
         readLive<boolean>(
@@ -648,7 +709,7 @@ test("restores interactive HTML responses, retains guests during navigation and 
         if (item.getFilename() === "widget-data.txt") item.setSavePath(filename);
       });
     }, downloadPath);
-    await clickGuestButton(harness.application, liveGuest, "live", "download");
+    await clickGuestButton(harness.application, page, liveGuest, "live", "download");
     await expect
       .poll(async () => await readFile(downloadPath, "utf8").catch(() => ""), { timeout: 20_000 })
       .toBe("widget download bytes");
@@ -747,7 +808,7 @@ test("restores interactive HTML responses, retains guests during navigation and 
     await sendAgentFollowUp(page, "Keep the saved selection");
     await expect.poll(async () => (await turnInputs()).length).toBe(turnsBefore + 1);
     const carried = (await turnInputs()).at(-1)!;
-    const envelope = /<context kind="nodex-app-context" id="[^"]+">\n([\s\S]*?)\n<\/context>/u.exec(
+    const envelope = /<context kind="nodex-app-context"[^>]*>\n([\s\S]*?)\n<\/context>/u.exec(
       carried,
     );
     expect(envelope).not.toBeNull();

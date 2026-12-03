@@ -3,7 +3,7 @@ import type { CodexVisualizationStateIdentity } from "../../../shared/codex-visu
 import {
   INLINE_VISUALIZATION_INITIAL_HEIGHT,
   parseInlineVisualizationHeight,
-} from "./inline-visualization-document";
+} from "./inline-visualization-size";
 import type { InlineVisualizationRuntime } from "./inline-visualization-runtime";
 import type {
   InlineVisualizationAnnotationSubmitHandler,
@@ -166,7 +166,10 @@ export function createInlineVisualizationFrameOwner(
     const unchangedFragment =
       previous.fragment.contents === input.fragment.contents &&
       previous.fragment.path === input.fragment.path;
-    const fragment = unchangedFragment ? previous.fragment : input.fragment;
+    const fragment =
+      unchangedFragment && previous.fragment.revisionKey === input.fragment.revisionKey
+        ? previous.fragment
+        : input.fragment;
     const changedDocument = !unchangedFragment || previous.attempt !== input.attempt;
     const initialHeight =
       frame.height?.fragment.deref()?.contents === fragment.contents
@@ -179,9 +182,11 @@ export function createInlineVisualizationFrameOwner(
     }
     if (
       !changedDocument &&
+      previous.fragment === fragment &&
       previous.canExpand === input.canExpand &&
       previous.stateIdentity?.hostId === input.stateIdentity?.hostId &&
       previous.stateIdentity?.threadId === input.stateIdentity?.threadId &&
+      previous.stateIdentity?.turnId === input.stateIdentity?.turnId &&
       previous.stateIdentity?.path === input.stateIdentity?.path
     )
       return;

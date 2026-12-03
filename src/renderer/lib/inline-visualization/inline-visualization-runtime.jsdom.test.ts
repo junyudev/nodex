@@ -2,9 +2,9 @@ import { activateAppLocale, resetAppLocaleForTests } from "@/lib/i18n";
 import { act, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type {
-  ConnectedMcpAppSandbox,
-  connectMcpAppSandbox,
-  McpAppSkybridgeApi,
+  ConnectedResponseGuest,
+  connectResponseGuest,
+  ResponseGuestApi,
 } from "../mcp-app/mcp-app-port-rpc";
 import {
   createInlineVisualizationRuntime,
@@ -16,11 +16,11 @@ import {
 } from "./inline-visualization-prepared";
 import { appendMcpAppSandboxInitId } from "../../../shared/mcp-app/mcp-app-sandbox-contract";
 
-type ConnectInput = Parameters<typeof connectMcpAppSandbox>[0];
+type ConnectInput = Parameters<typeof connectResponseGuest>[0];
 import type { InlineVisualizationWidgetStateOwner } from "./inline-visualization-widget-state";
 import type { CodexVisualizationWidgetState } from "../../../shared/codex-visualization-state";
 const boundary = vi.hoisted(() => ({
-  connect: vi.fn<(input: ConnectInput) => Promise<ConnectedMcpAppSandbox>>(),
+  connect: vi.fn<(input: ConnectInput) => Promise<ConnectedResponseGuest>>(),
   gesture: vi.fn<(key: string, input: unknown) => Promise<boolean>>(),
   external: vi.fn<(command: unknown, input: unknown) => Promise<boolean>>(async () => true),
   image: vi.fn<(key: string, input: unknown) => Promise<Uint8Array>>(
@@ -29,7 +29,7 @@ const boundary = vi.hoisted(() => ({
   release: vi.fn(async (_key: string, _input: unknown) => true),
   presentation: vi.fn(async (_key: string, _input: unknown) => true),
 }));
-vi.mock("../mcp-app/mcp-app-port-rpc", () => ({ connectMcpAppSandbox: boundary.connect }));
+vi.mock("../mcp-app/mcp-app-port-rpc", () => ({ connectResponseGuest: boundary.connect }));
 vi.mock("../renderer-command", () => ({
   defineRendererCommand: (definition: unknown) => definition,
   invokeRendererControl: (key: string, input: unknown) =>
@@ -52,69 +52,20 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-type Step =
-  | { readonly type: "value"; readonly value: unknown }
-  | { readonly type: "error"; readonly error: Error }
-  | { readonly type: "end" };
-function statusStream() {
-  const pending: Step[] = [];
-  let reader: ReturnType<typeof deferred<Step>> | null = null;
-  const push = (step: Step) => {
-    if (!reader) {
-      pending.push(step);
-      return;
-    }
-    const current = reader;
-    reader = null;
-    current.resolve(step);
-  };
-  const generator = (async function* () {
-    while (true) {
-      const step =
-        pending.shift() ??
-        (await (() => {
-          reader = deferred<Step>();
-          return reader.promise;
-        })());
-      if (step.type === "end") return;
-      if (step.type === "error") throw step.error;
-      yield step.value;
-    }
-  })();
-  return {
-    generator,
-    status: (status: number) =>
-      push({ type: "value", value: { type: "environment_status", status } }),
-    fail: (error: Error) => push({ type: "error", error }),
-    end: () => push({ type: "end" }),
-  };
-}
-
 function sandboxAttempt(input: ConnectInput) {
-  const stream = statusStream();
-  const control = vi.fn(async () => undefined);
-  const teardown = vi.fn<(value: unknown) => Promise<unknown>>(async () => undefined);
-  const run = vi.fn<McpAppSkybridgeApi["runWidgetCode"]>(() => stream.generator);
-  const api: McpAppSkybridgeApi = {
-    navigate: control,
-    notifyMcpAppsHostContext: control,
-    notifyMcpAppsMcpNotification: null,
-    notifyMcpAppsToolCancelled: control,
-    notifyMcpAppsToolInput: control,
-    notifyMcpAppsToolResult: control,
-    requestMcpAppsResourceTeardown: teardown,
-    runWidgetCode: run,
-    setAdditionalGlobals: control,
-    setSafeArea: control,
-    setTheme: control,
-    setWidgetData: control,
-    setWidgetView: control,
+  const mounted = deferred<void>();
+  const teardown = vi.fn(async (): Promise<unknown> => undefined);
+  const run = vi.fn<ResponseGuestApi["mount"]>(() => mounted.promise);
+  const api: ResponseGuestApi = {
+    mount: run,
+    update: vi.fn(async () => undefined),
+    close: teardown,
   };
-  const dispose = vi.fn(stream.end);
-  const connected: ConnectedMcpAppSandbox = { api, dispose, initId: "synthetic-init" };
+  const dispose = vi.fn();
+  const connected: ConnectedResponseGuest = { api, dispose, initId: "synthetic-init" };
   input.webview.setAttribute("src", input.sourceUrl);
-  input.signal?.addEventListener("abort", stream.end, { once: true });
-  return { input, stream, run, teardown, dispose, connected };
+
+  return { input, mounted, run, teardown, dispose, connected };
 }
 
 const attempts: ReturnType<typeof sandboxAttempt>[] = [];
@@ -202,14 +153,14 @@ describe("blank sandbox preparation and claiming", () => {
     const preparing = lease.prepare(preparedContainer());
     await waitFor(() => expect(attempts).toHaveLength(1));
     const attempt = attempts[0]!;
-    attempt.input.onSkybridgeCacheState?.("warm");
+
     expect(lease.isReady).toBe(false);
     expect(attempt.run).not.toHaveBeenCalled();
     expect(() => attempt.input.handlers.callTool("arbitrary tool")).toThrow("inactive");
     expect(() => attempt.input.handlers.sendFollowUpMessage({ prompt: "Untrusted" })).toThrow(
       "inactive",
     );
-    expect(attempt.input.handlers.notifyIntrinsicHeight(350)).toBeUndefined();
+
     expect(attempt.input.handlers.updateWidgetState({ value: 1 })).toBeUndefined();
     paused.resolve(true);
     await preparing;
@@ -248,11 +199,14 @@ describe("blank sandbox preparation and claiming", () => {
     });
     expect(runtime.getSnapshot()).toMatchObject({ status: "loading", height: 480 });
     await act(async () => {
-      attempt.stream.status(2);
+      attempt.mounted.resolve();
     });
     expect(runtime.getSnapshot().status).toBe("loading");
     await act(async () => {
-      attempt.input.handlers.notifyIntrinsicHeight(300);
+      attempt.input.handlers.callTool("__codex_inline_visualization_height__", {
+        height: 300,
+        width: 400,
+      });
     });
     expect(runtime.getSnapshot()).toMatchObject({ status: "ready", height: 300 });
     await expect(
@@ -261,7 +215,7 @@ describe("blank sandbox preparation and claiming", () => {
     await runtime.dispose();
     expect(attempt.dispose).toHaveBeenCalledOnce();
     expect(attempt.teardown).toHaveBeenCalledOnce();
-    expect(() => attempt.input.handlers.callTool("__codex_inline_visualization_ready__")).toThrow(
+    expect(() => attempt.input.handlers.callTool("__codex_inline_visualization_height__")).toThrow(
       "inactive",
     );
     expect(attempt.input.handlers.updateWidgetState({ value: 2 })).toBeUndefined();
@@ -314,15 +268,15 @@ describe("blank sandbox preparation and claiming", () => {
     const claim = vi.fn(() => lease);
     mountRuntime({ mountTarget: preparedContainer(), claimStandby: claim });
     const first = await readAttempt(0);
-    first.stream.fail(timeout());
+    first.mounted.reject(timeout());
     const second = await readAttempt(1);
     expect(claim).toHaveBeenCalledOnce();
     expect(first.dispose).toHaveBeenCalledOnce();
     try {
       await act(async () => activateAppLocale("zh-CN"));
-      expect(second.connected.api.notifyMcpAppsHostContext).toHaveBeenCalledWith({
-        hostContext: expect.objectContaining({ locale: "zh-CN" }),
-      });
+      expect(second.connected.api.update).toHaveBeenCalledWith(
+        expect.objectContaining({ locale: "zh-CN" }),
+      );
       expect(second.run).toHaveBeenCalledOnce();
       expect(boundary.connect).toHaveBeenCalledTimes(2);
     } finally {
@@ -330,7 +284,7 @@ describe("blank sandbox preparation and claiming", () => {
     }
   });
   test("late connection after cancellation closes only its matching nonce and never runs HTML", async () => {
-    const result = deferred<ConnectedMcpAppSandbox>();
+    const result = deferred<ConnectedResponseGuest>();
     const initId = crypto.randomUUID();
     boundary.connect.mockImplementation(async (input) => {
       const attempt = sandboxAttempt(input);
@@ -368,7 +322,7 @@ describe("inline visualization runtime lifecycle", () => {
     const attempt = await readAttempt(0);
     expect(runtime.getSnapshot()).toMatchObject({ status: "loading", height: 361 });
     await act(async () => {
-      attempt.stream.status(2);
+      attempt.mounted.resolve();
       await Promise.resolve();
     });
     expect(runtime.getSnapshot().status).toBe("loading");
@@ -402,7 +356,7 @@ describe("inline visualization runtime lifecycle", () => {
     );
     expect(runtime.element.inert).toBe(true);
     await act(async () => {
-      attempt.stream.status(2);
+      attempt.mounted.resolve();
       attempt.input.handlers.callTool("__codex_inline_visualization_height__", {
         width: 0,
         height: 0,
@@ -436,7 +390,7 @@ describe("inline visualization runtime lifecycle", () => {
     const runtime = mountRuntime({ followUp, reviewFollowUp: review, canExpand: () => true });
     const attempt = await readAttempt(0);
     await act(async () => {
-      attempt.stream.status(2);
+      attempt.mounted.resolve();
       attempt.input.handlers.callTool("__codex_inline_visualization_height__", {
         width: 500,
         height: 170,
@@ -491,8 +445,7 @@ describe("inline visualization runtime lifecycle", () => {
     try {
       mountRuntime();
       const attempt = await readAttempt(0);
-      expect(attempt.run.mock.calls[0]?.[0]).toMatchObject({
-        mcpApps: { hostContext: { deviceCapabilities: { hover: true, touch: true } } },
+      expect(vi.mocked(attempt.connected.api.update).mock.calls[0]?.[0]).toMatchObject({
         userAgent: {
           capabilities: { hover: true, touch: true },
           device: { os: "macos", platform: "native", type: "desktop" },
@@ -507,23 +460,33 @@ describe("inline visualization runtime lifecycle", () => {
     const runtime = mountRuntime({ canExpand: () => true });
     Object.defineProperty(runtime.element, "clientWidth", { value: 510 });
     const attempt = await readAttempt(0);
-    expect(attempt.run.mock.calls[0]?.[0]).toMatchObject({
+    expect(vi.mocked(attempt.connected.api.update).mock.calls[0]?.[0]).toMatchObject({
       maxWidth: 500,
-      mcpApps: { hostContext: { containerDimensions: { maxWidth: 500 } } },
     });
     await act(async () => {
-      attempt.stream.status(2);
-      attempt.input.handlers.notifyIntrinsicHeight(140.2);
+      attempt.mounted.resolve();
+      attempt.input.handlers.callTool("__codex_inline_visualization_height__", {
+        height: 140.2,
+        width: 400,
+      });
     });
     await waitFor(() => expect(runtime.getSnapshot().height).toBe(141));
     await act(async () => {
       runtime.setDisplayMode("fullscreen");
-      attempt.input.handlers.notifyIntrinsicHeight(350.2);
+      attempt.input.handlers.callTool("__codex_inline_visualization_height__", {
+        height: 350.2,
+        width: 400,
+      });
     });
     expect(runtime.getSnapshot()).toMatchObject({ height: 141, fullscreenHeight: 351 });
     await act(async () => runtime.setDisplayMode("inline"));
     expect(runtime.getSnapshot()).toMatchObject({ height: 141, displayMode: "inline" });
-    await act(async () => attempt.input.handlers.notifyIntrinsicHeight(200));
+    await act(async () =>
+      attempt.input.handlers.callTool("__codex_inline_visualization_height__", {
+        height: 200,
+        width: 400,
+      }),
+    );
     expect(runtime.getSnapshot()).toMatchObject({ height: 200, fullscreenHeight: 351 });
     expect(boundary.connect).toHaveBeenCalledOnce();
   });
@@ -534,7 +497,7 @@ describe("inline visualization runtime lifecycle", () => {
     vi.spyOn(guest, "getBoundingClientRect").mockReturnValue(new DOMRect(50, 60, 500, 200));
     await expect(runtime.captureImage()).rejects.toThrow("unavailable");
     await act(async () => {
-      attempt.stream.status(2);
+      attempt.mounted.resolve();
       attempt.input.handlers.callTool("__codex_inline_visualization_height__", {
         height: 200,
         width: 500,
@@ -586,7 +549,7 @@ describe("inline visualization runtime lifecycle", () => {
       ).toBeUndefined();
     });
     expect(first.run).toHaveBeenCalledOnce();
-    await act(async () => first.stream.fail(timeout()));
+    await act(async () => first.mounted.reject(timeout()));
     const retry = await readAttempt(1);
     expect(widgetState.read).toHaveBeenCalledTimes(2);
     expect(retry.run.mock.calls[0]?.[0]).toMatchObject({
@@ -654,40 +617,36 @@ describe("inline visualization runtime lifecycle", () => {
     ["height-first", 275],
     ["environment-first", 0],
     ["height-first", 0],
-  ] as const)(
-    "requires environment status 2 and a valid measurement (%s, %i)",
-    async (order, height) => {
-      const runtime = mountRuntime();
-      const attempt = await readAttempt(0);
+  ] as const)("requires document mount and a valid measurement (%s, %i)", async (order, height) => {
+    const runtime = mountRuntime();
+    const attempt = await readAttempt(0);
+    await act(async () => {});
+    expect(runtime.getSnapshot().status).toBe("loading");
+    if (order === "height-first") {
       await act(async () => {
-        attempt.input.handlers.callTool("__codex_inline_visualization_ready__", {});
-        attempt.input.handlers.notifyIntrinsicHeight(-1);
-        attempt.stream.status(1);
+        attempt.input.handlers.callTool("__codex_inline_visualization_height__", {
+          height: height,
+          width: 400,
+        });
       });
       expect(runtime.getSnapshot().status).toBe("loading");
-      if (order === "height-first") {
-        await act(async () => {
-          attempt.input.handlers.notifyIntrinsicHeight(height);
-        });
-        expect(runtime.getSnapshot().status).toBe("loading");
-      }
+    }
+    await act(async () => {
+      attempt.mounted.resolve();
+    });
+    if (order === "environment-first") {
+      expect(runtime.getSnapshot().status).toBe("loading");
       await act(async () => {
-        attempt.stream.status(2);
-      });
-      if (order === "environment-first") {
-        expect(runtime.getSnapshot().status).toBe("loading");
-        await act(async () => {
-          attempt.input.handlers.callTool("__codex_inline_visualization_height__", {
-            height,
-            width: 400,
-          });
+        attempt.input.handlers.callTool("__codex_inline_visualization_height__", {
+          height,
+          width: 400,
         });
-      }
-      await waitFor(() =>
-        expect(runtime.getSnapshot()).toMatchObject({ status: "ready", height, error: null }),
-      );
-    },
-  );
+      });
+    }
+    await waitFor(() =>
+      expect(runtime.getSnapshot()).toMatchObject({ status: "ready", height, error: null }),
+    );
+  });
 
   test("retries only the first initialization timeout with a fresh guest and retires old callbacks", async () => {
     const followUp = vi.fn(async () => undefined);
@@ -699,8 +658,11 @@ describe("inline visualization runtime lifecycle", () => {
       return true;
     });
     await act(async () => {
-      first.input.handlers.notifyIntrinsicHeight(111);
-      first.stream.fail(timeout());
+      first.input.handlers.callTool("__codex_inline_visualization_height__", {
+        height: 111,
+        width: 400,
+      });
+      first.mounted.reject(timeout());
     });
     const second = await readAttempt(1);
     expect(first.dispose).toHaveBeenCalledOnce();
@@ -711,10 +673,15 @@ describe("inline visualization runtime lifecycle", () => {
     expect(second.input.expectedOrigin).not.toBe(first.input.expectedOrigin);
     expect(second.input.signal?.aborted).toBe(false);
     await act(async () => {
-      second.stream.status(2);
-      expect(() => first.input.handlers.notifyIntrinsicHeight(999)).toThrow();
+      second.mounted.resolve();
       expect(() =>
-        first.input.handlers.notifyEnvironmentError(new Error("Retired attempt")),
+        first.input.handlers.callTool("__codex_inline_visualization_height__", {
+          height: 999,
+          width: 400,
+        }),
+      ).toThrow();
+      expect(() =>
+        first.input.handlers.callTool("__codex_inline_visualization_error__", {}),
       ).toThrow();
       expect(() =>
         first.input.handlers.sendFollowUpMessage({ prompt: "Retired proposal" }),
@@ -725,7 +692,10 @@ describe("inline visualization runtime lifecycle", () => {
     expect(boundary.gesture).not.toHaveBeenCalled();
     expect(followUp).not.toHaveBeenCalled();
     await act(async () => {
-      second.input.handlers.notifyIntrinsicHeight(310);
+      second.input.handlers.callTool("__codex_inline_visualization_height__", {
+        height: 310,
+        width: 400,
+      });
     });
     await waitFor(() =>
       expect(runtime.getSnapshot()).toMatchObject({ status: "ready", height: 310 }),
@@ -733,16 +703,33 @@ describe("inline visualization runtime lifecycle", () => {
     expect(boundary.connect).toHaveBeenCalledTimes(2);
   });
 
+  test("a silent document gets one fresh guest, then an actionable failure; parking suspends the deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      const runtime = mountRuntime();
+      await vi.advanceTimersByTimeAsync(1);
+      runtime.setActive(false);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(attempts).toHaveLength(1);
+      runtime.setActive(true);
+      await vi.advanceTimersByTimeAsync(15_001);
+      expect(attempts).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(15_001);
+      expect(runtime.getSnapshot().status).toBe("error");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   test("a second initialization timeout becomes an error without a third guest", async () => {
     const runtime = mountRuntime();
     const first = await readAttempt(0);
     await act(async () => {
-      first.stream.fail(timeout());
+      first.mounted.reject(timeout());
     });
     const second = await readAttempt(1);
     const error = timeout();
     await act(async () => {
-      second.stream.fail(error);
+      second.mounted.reject(error);
     });
     await waitFor(() => expect(runtime.getSnapshot()).toMatchObject({ status: "error", error }));
     expect(boundary.connect).toHaveBeenCalledTimes(2);
@@ -753,22 +740,25 @@ describe("inline visualization runtime lifecycle", () => {
     const attempt = await readAttempt(0);
     const error = new Error("Invalid guest document");
     await act(async () => {
-      attempt.stream.fail(error);
+      attempt.mounted.reject(error);
     });
     await waitFor(() => expect(runtime.getSnapshot()).toMatchObject({ status: "error", error }));
     expect(boundary.connect).toHaveBeenCalledOnce();
   });
 
-  test("the first timeout also restarts a guest that reported environment readiness", async () => {
+  test("a crashed visible document recovers in a fresh guest", async () => {
     const runtime = mountRuntime();
     const first = await readAttempt(0);
     await act(async () => {
-      first.input.handlers.notifyIntrinsicHeight(245);
-      first.stream.status(2);
+      first.input.handlers.callTool("__codex_inline_visualization_height__", {
+        height: 245,
+        width: 400,
+      });
+      first.mounted.resolve();
     });
     await waitFor(() => expect(runtime.getSnapshot().status).toBe("ready"));
     await act(async () => {
-      first.stream.fail(timeout());
+      first.input.webview.dispatchEvent(new Event("crashed"));
     });
     const second = await readAttempt(1);
     expect(first.dispose).toHaveBeenCalledOnce();
@@ -825,14 +815,14 @@ describe("inline visualization runtime lifecycle", () => {
     });
     teardown.resolve(undefined);
     await disposing;
-    expect(attempt.teardown).toHaveBeenCalledWith({ timeoutMs: 500 });
+
     expect(attempt.dispose).toHaveBeenCalledOnce();
     expect(runtime.element.isConnected).toBe(false);
     expect(attempt.input.webview.hasAttribute("src")).toBe(false);
   });
 
   test("a connection completing after disposal releases its ports without executing the guest", async () => {
-    const connection = deferred<ConnectedMcpAppSandbox>();
+    const connection = deferred<ConnectedResponseGuest>();
     boundary.connect.mockImplementation(async (input) => {
       const attempt = sandboxAttempt(input);
       attempts.push(attempt);
