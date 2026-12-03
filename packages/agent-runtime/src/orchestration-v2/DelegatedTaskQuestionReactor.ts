@@ -145,6 +145,7 @@ export const make = Effect.gen(function* () {
         source: { kind: "delegated_task", taskIds: [task.id], childThreadId: task.childThreadId },
         outcome: "updated",
         summary: "Delegated task has a question",
+        noticeCode: "question",
       },
       attachments: [],
       dispatchMode: { type: "queue_after_active" },

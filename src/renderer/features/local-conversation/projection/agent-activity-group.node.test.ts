@@ -1,3 +1,6 @@
+import { activateAppLocale, getIntl, resetAppLocaleForTests } from "@/lib/i18n";
+import { isLocalExploration, toolExploration } from "./tool-metadata/tool-exploration";
+import { resolveDynamicToolFallbackLabel } from "./tool-metadata/dynamic-tool-call-utils";
 import { describe, expect, test } from "vite-plus/test";
 import type { ThreadItem } from "@nodex/codex-app-server-protocol/v2";
 import type {
@@ -501,4 +504,61 @@ describe("generic v2 agent activity group projection", () => {
       attached[0]?.type === "exec" ? (attached[0].automaticApprovalReviews?.length ?? 0) : 0,
     ).toBe(0);
   });
+});
+
+test("provider reads share exploration identity with commands while foreign tools keep their title", async () => {
+  const call = {
+    callId: "read",
+    namespace: null,
+    tool: "Read",
+    arguments: { file_path: "/repo/src/main.ts" },
+    cwd: "/repo",
+    displayTitle: "Read /repo/src/main.ts",
+    completed: true,
+    success: true,
+  };
+  expect(
+    toolExploration({
+      ...call,
+      arguments: { file_path: String.raw`\\server\share\main.ts` },
+      cwd: "C:/repo",
+    }),
+  ).toMatchObject({ path: "//server/share/main.ts" });
+  expect(isLocalExploration({ ...call, status: "failed", success: null })).toBe(false);
+  const read = buildBlock("read", "dynamicToolCall", { dynamicToolCall: call });
+  const command = buildBlock("cat", "exec", {
+    cwd: "/repo",
+    commandActions: [readAction("src/main.ts")],
+  });
+  expect(collectAgentActivityGroupCanonicalFacts([read, command]).exploredFileCount).toBe(1);
+  expect(
+    buildV2AgentActivityGroupBlock([read, command], "group").completedHeader.parts.map(
+      (p) => p.kind,
+    ),
+  ).toEqual(["exploration"]);
+  try {
+    await activateAppLocale("zh-CN");
+    const intl = getIntl();
+    expect(resolveDynamicToolFallbackLabel(call, intl)).toBe("已读取 src/main.ts");
+    expect(resolveDynamicToolFallbackLabel({ ...call, completed: false }, intl)).toBe(
+      "正在读取 src/main.ts",
+    );
+    expect(resolveDynamicToolFallbackLabel({ ...call, success: false }, intl)).toBe(
+      "无法读取 src/main.ts",
+    );
+    expect(resolveDynamicToolFallbackLabel({ ...call, namespace: "external" }, intl)).toBe(
+      call.displayTitle,
+    );
+    expect(resolveDynamicToolFallbackLabel({ ...call, cwd: "/rep" }, intl)).toContain(
+      "/repo/src/main.ts",
+    );
+    expect(
+      resolveDynamicToolFallbackLabel(
+        { ...call, cwd: "C:/repo", arguments: { filePath: "C:\\repo\\src\\main.ts" } },
+        intl,
+      ),
+    ).toBe("已读取 src/main.ts");
+  } finally {
+    resetAppLocaleForTests();
+  }
 });

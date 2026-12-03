@@ -1,3 +1,4 @@
+import { isLocalExploration, toolExploration } from "./tool-metadata/tool-exploration";
 import { getIntl } from "@/lib/i18n";
 import type {
   CodexCommandAction,
@@ -621,7 +622,8 @@ function buildExplorationSummaryFact(
 
   for (const entry of entries) {
     const isRunning = entry.status === "inProgress";
-    for (const action of extractCommandActions(entry)) {
+    const activity = toolExploration(entry.dynamicToolCall);
+    for (const action of activity ? [activity] : extractCommandActions(entry)) {
       if (action.type === "read") {
         const path = resolveExplorationPath(action.path || action.name, entry.cwd ?? null);
         if (!path) continue;
@@ -781,6 +783,8 @@ export function buildAgentActivityGroupSummaryFact(
   entry: ThreadAgentActivityGroupEntryModel,
   resolvedApps: readonly ProtocolAppInfo[] = [],
 ): AgentActivityGroupSummaryFact {
+  if (entry.type === "dynamicToolCall" && isLocalExploration(entry.entry.dynamicToolCall))
+    return buildExplorationSummaryFact([entry.entry]);
   if (entry.type === "fileChange") return buildPatchSummaryFact(entry);
   if (entry.type === "exec") {
     if (isExplorationCommandBlock(entry)) {
@@ -847,6 +851,13 @@ export function collectAgentActivityGroupCanonicalFacts(
 }
 
 function isLoadedToolEntry(entry: ThreadAgentActivityGroupEntryModel): boolean {
+  if (entry.type === "dynamicToolCall") {
+    const action = toolExploration(entry.entry.dynamicToolCall);
+    return (
+      action?.type === "read" &&
+      resolveExplorationSkillPathInfo(action.path)?.isSkillDefinitionFile === true
+    );
+  }
   if (!isExplorationCommandBlock(entry)) return false;
   return extractCommandActions(entry.entry).some((action) => {
     if (action.type !== "read") return false;
@@ -885,7 +896,14 @@ function selectCompletedHeaderIconItem(
   if (firstPart.kind === "fileChanges" || firstPart.kind === "stoppedFileCreation") {
     return entries.find((entry) => entry.type === "fileChange") ?? null;
   }
-  if (firstPart.kind === "exploration") return entries.find(isExplorationCommandBlock) ?? null;
+  if (firstPart.kind === "exploration")
+    return (
+      entries.find((entry) =>
+        entry.type === "dynamicToolCall"
+          ? isLocalExploration(entry.entry.dynamicToolCall)
+          : isExplorationCommandBlock(entry),
+      ) ?? null
+    );
   if (firstPart.kind === "viewedImages")
     return entries.find((entry) => entry.type === "imageView") ?? null;
   if (firstPart.kind === "visualization") return entries.find(isVisualizationEntry) ?? null;
@@ -969,7 +987,7 @@ export function buildV2AgentActivityGroupBlock(
   );
   const dynamicParts = buildThreadAgentActivityDynamicCompletedParts(
     entries.flatMap((entry) =>
-      entry.type === "dynamicToolCall"
+      entry.type === "dynamicToolCall" && !isLocalExploration(entry.entry.dynamicToolCall)
         ? [
             {
               item: entry,

@@ -431,7 +431,7 @@ export const layer: Layer.Layer<
               >
             | Pick<
                 Extract<OrchestrationV2TurnItem, { type: "command_execution" }>,
-                "type" | "title" | "input" | "output" | "exitCode"
+                "type" | "title" | "input" | "output" | "exitCode" | "noticeCode"
               >;
           /** Emitted after the run events when the provider thread should go idle. */
           readonly providerThreadUpdate?: OrchestrationV2ProviderThread;
@@ -600,6 +600,7 @@ export const layer: Layer.Layer<
                 : {
                     type: "command_execution",
                     title: "Provider signed out",
+                    noticeCode: "signedOut",
                     input: message.text.trim(),
                     output: "Provider signed out",
                     exitCode: 0,

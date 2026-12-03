@@ -1,3 +1,6 @@
+import { useFileReferenceRouter } from "@/lib/file-reference-router";
+import { ExplorationReadLink } from "./exploration-read-link";
+import { toolExploration } from "../../../projection/tool-metadata/tool-exploration";
 import { useIntl, type IntlShape, type MessageDescriptor } from "@/lib/i18n";
 import {
   createCodexThreadHandoffOperationId,
@@ -635,16 +638,28 @@ function renderRegisteredDynamicToolCall({
   }
 }
 
+function useWorkspaceToolCall(call: CodexDynamicToolCallView) {
+  const { workspaceRoot } = useFileReferenceRouter();
+  return call.cwd || !workspaceRoot ? call : { ...call, cwd: workspaceRoot };
+}
+
 function DynamicToolFallbackLabel({
-  call,
+  call: source,
   variant = "row",
 }: {
   call: CodexDynamicToolCallView;
   variant?: DynamicToolCallRenderVariant;
 }) {
   const intl = useIntl();
+  const call = useWorkspaceToolCall(source);
   const showIcon = variant !== "summary-text";
-  const label = resolveDynamicToolFallbackLabel(call, intl);
+  const action = toolExploration(call);
+  const label =
+    action?.type === "read" && call.completed && call.success !== false ? (
+      <ExplorationReadLink path={action.path} name={action.name} cwd={call.cwd} />
+    ) : (
+      resolveDynamicToolFallbackLabel(call, intl)
+    );
   const content = (
     <span
       className={cn(
@@ -674,7 +689,7 @@ function DynamicToolFallbackLabel({
 
 function DynamicToolFallbackRow({ item }: ToolComponentProps) {
   const intl = useIntl();
-  const call = item.dynamicToolCall!;
+  const call = useWorkspaceToolCall(item.dynamicToolCall!);
   return (
     <ThreadActivityDisclosure
       // Pictures show on the row itself; it opens for what else the call wrote or returned.

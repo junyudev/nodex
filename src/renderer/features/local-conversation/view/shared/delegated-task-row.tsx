@@ -1,6 +1,7 @@
 import {
   FormattedMessage,
   defineMessage,
+  defineMessages,
   getIntl,
   useIntl,
   type MessageDescriptor,
@@ -395,6 +396,25 @@ function SubagentReportRow({
  */
 const EMPTY_CHILD_MEMBERSHIPS: readonly CodexConversationChildMembership[] = [];
 
+const runtimeMessages = defineMessages({
+  workspace: { id: "conversation.runtimeNotice.workspace", defaultMessage: "Preparing workspace" },
+  worktree: { id: "conversation.runtimeNotice.worktree", defaultMessage: "Preparing worktree" },
+  setup: { id: "conversation.runtimeNotice.setup", defaultMessage: "Starting setup script" },
+  ready: { id: "conversation.runtimeNotice.ready", defaultMessage: "Workspace ready" },
+  failed: {
+    id: "conversation.runtimeNotice.failed",
+    defaultMessage: "Workspace preparation failed",
+  },
+  interrupted: {
+    id: "conversation.runtimeNotice.interrupted",
+    defaultMessage: "Workspace preparation interrupted",
+  },
+  signedOut: { id: "conversation.runtimeNotice.signedOut", defaultMessage: "Provider signed out" },
+  question: {
+    id: "conversation.runtimeNotice.question",
+    defaultMessage: "Delegated task has a question",
+  },
+});
 function runtimeNoticeMessage(
   message: string,
   notice: RuntimeNoticeWithPresentation | undefined,
@@ -408,19 +428,14 @@ function runtimeNoticeMessage(
   }
   const presentation = notice?.presentation;
   if (!presentation) return message;
-  if (presentation.kind === "fileSearch") {
-    return presentation.pattern
+  if (presentation.kind === "runtime") {
+    const label = intl.formatMessage(runtimeMessages[presentation.code]);
+    return presentation.detail
       ? intl.formatMessage(
-          {
-            id: "conversation.runtimeNotice.fileSearchPattern",
-            defaultMessage: "Search files: {pattern}",
-          },
-          { pattern: presentation.pattern },
+          { id: "conversation.runtimeNotice.detail", defaultMessage: "{label}: {detail}" },
+          { label, detail: presentation.detail },
         )
-      : intl.formatMessage({
-          id: "conversation.runtimeNotice.fileSearch",
-          defaultMessage: "Search files",
-        });
+      : label;
   }
   const action =
     presentation.action ||
@@ -490,6 +505,7 @@ export function RuntimeNoticeRow({
       </div>
     );
   }
+  const displayedMessage = runtimeNoticeMessage(message, notice, intl);
   const childThreadId = notice?.kind === "report" ? notice.childThreadId : null;
   return (
     <div
@@ -502,14 +518,14 @@ export function RuntimeNoticeRow({
       data-runtime-notice={notice?.kind ?? "info"}
     >
       <RuntimeNoticeIcon notice={notice} />
-      <span className="min-w-0 truncate">{runtimeNoticeMessage(message, notice, intl)}</span>
+      <span className="min-w-0 truncate">{displayedMessage}</span>
       {childThreadId && onOpenThread ? (
         <button
           type="button"
           className={actionClassName}
           aria-label={intl.formatMessage(
             { id: "conversation.delegatedTaskRow.openMessage", defaultMessage: "Open {message}" },
-            { message },
+            { message: displayedMessage },
           )}
           onClick={() => void onOpenThread(childThreadId)}
         >

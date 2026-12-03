@@ -902,6 +902,7 @@ function projectDynamicToolCall(
     contentItems: item.contentItems,
     success: item.success,
     durationMs: item.durationMs,
+    ...(item.cwd ? { cwd: item.cwd } : {}),
     ...(item.displayTitle ? { displayTitle: item.displayTitle } : {}),
     ...(item.outputOmitted ? { outputOmitted: true } : {}),
     completed: item.status === "completed" || item.status === "failed",

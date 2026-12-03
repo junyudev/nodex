@@ -1,3 +1,4 @@
+import { isLocalExploration } from "./tool-metadata/tool-exploration";
 import { getIntl } from "@/lib/i18n";
 import type {
   ThreadAgentActivityCompletedSummaryPart,
@@ -136,6 +137,8 @@ export type ThreadAgentActivityGroupState<TItem = ThreadClassifiableActivityItem
   | { kind: "active"; item: ThreadAgentActivityItem<TItem> };
 
 export function isThreadExplorationActivityItem(item: ThreadClassifiableActivityItem): boolean {
+  if (item.type === "dynamicToolCall" && "entry" in item)
+    return isLocalExploration(item.entry.dynamicToolCall);
   if (item.type !== "exec" || !("entry" in item)) return false;
   const parsedType = item.entry.parsedCmd?.type;
   if (parsedType === "read" || parsedType === "search" || parsedType === "list_files") return true;

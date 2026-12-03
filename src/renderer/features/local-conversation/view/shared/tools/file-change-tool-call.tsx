@@ -486,38 +486,33 @@ function VisualizationActivityStatus({
   isInProgress: boolean;
 }) {
   const intl = useIntl();
-  const verb =
-    kind === "create"
-      ? isInProgress
-        ? intl.formatMessage({
-            id: "conversation.fileChangeToolCall.creating",
-            defaultMessage: "Creating",
-          })
-        : intl.formatMessage({
-            id: "conversation.fileChangeToolCall.created",
-            defaultMessage: "Created",
-          })
-      : isInProgress
-        ? intl.formatMessage({
-            id: "conversation.fileChangeToolCall.updating",
-            defaultMessage: "Updating",
-          })
-        : intl.formatMessage({
-            id: "conversation.fileChangeToolCall.updated",
-            defaultMessage: "Updated",
-          });
-
+  const label = intl.formatMessage(
+    {
+      id: "conversation.fileChangeToolCall.visualizationActivity",
+      defaultMessage:
+        "{action, select, creating {Creating visualization} created {Created visualization} updating {Updating visualization} other {Updated visualization}}",
+    },
+    {
+      action:
+        kind === "create"
+          ? isInProgress
+            ? "creating"
+            : "created"
+          : isInProgress
+            ? "updating"
+            : "updated",
+    },
+  );
   return (
     <div
       data-file-change-visualization-status=""
       className="text-size-chat text-token-description-foreground/80"
     >
       {isInProgress ? (
-        <CodexShimmerText>{verb}</CodexShimmerText>
+        <CodexShimmerText>{label}</CodexShimmerText>
       ) : (
-        <span className="text-token-conversation-summary-leading">{verb}</span>
+        <span className="text-token-conversation-summary-leading">{label}</span>
       )}
-      {" visualization"}
     </div>
   );
 }

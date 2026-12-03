@@ -2771,8 +2771,10 @@ describe("AcpAdapterV2", () => {
       );
       const search = items.find((item) => item.type === "file_search");
       assert.deepEqual(
-        search?.type === "file_search" ? { title: search.title, pattern: search.pattern } : null,
-        { title: "Searched TODO in web", pattern: "apps/web" },
+        search?.type === "file_search"
+          ? { title: search.title, pattern: search.pattern, directory: search.directory }
+          : null,
+        { title: "Searched TODO in web", pattern: "TODO", directory: "apps/web" },
       );
       const webItem = (nativeId: string, status: string) => {
         const item = items.findLast(

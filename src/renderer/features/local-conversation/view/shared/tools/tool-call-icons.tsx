@@ -1,3 +1,7 @@
+import {
+  toolExploration,
+  type Exploration,
+} from "../../../projection/tool-metadata/tool-exploration";
 import { getIntl } from "@/lib/i18n";
 import { AppActivityIcon, SettingsGeneralIcon, StopIcon } from "@/components/shared/icons";
 import { Sparkles } from "@/components/shared/icons/generic-icons";
@@ -303,7 +307,9 @@ export function semanticToolIcon(icon: ToolActivityIconId): ToolActivityIconDesc
   return { kind: "semantic", icon };
 }
 
-export function resolveExplorationActionIcon(action: CodexCommandAction): ToolActivityIconId {
+export function resolveExplorationActionIcon(
+  action: CodexCommandAction | Exclude<Exploration, { type: "fetch" }>,
+): ToolActivityIconId {
   if (action.type === "search") return "search";
   if (action.type === "listFiles") return "list-files";
   if (
@@ -391,7 +397,10 @@ export function resolveMcpSourceIcon(
   if (source.logoUrl || source.logoUrlDark) {
     return {
       kind: "logo",
-      alt: `${source.name} logo`,
+      alt: getIntl().formatMessage(
+        { id: "conversation.toolCallIcons.logo", defaultMessage: "{name} logo" },
+        { name: source.name },
+      ),
       logoUrl: source.logoUrl,
       logoDarkUrl: source.logoUrlDark,
       fallbackIcon,
@@ -424,6 +433,11 @@ export function resolveNodexToolActivityIcon(
 export function resolveDynamicToolFallbackIcon(
   call: CodexDynamicToolCallView,
 ): ToolActivityIconDescriptor {
+  const activity = toolExploration(call);
+  if (activity)
+    return semanticToolIcon(
+      activity.type === "fetch" ? "search" : resolveExplorationActionIcon(activity),
+    );
   if (call.tool === "js") return semanticToolIcon("node-repl");
   return semanticToolIcon(call.namespace === "codex_app" ? "app" : "plugin");
 }

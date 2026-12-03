@@ -20,14 +20,17 @@ export function normalizeExplorationPath(path: string | null | undefined): strin
   const trimmed = path?.trim();
   if (!trimmed) return null;
 
-  const isAbsolute = trimmed.startsWith("/") || /^[A-Za-z]:[\\/]/.test(trimmed);
+  const drive = /^[A-Za-z]:[\\/]/.test(trimmed);
+  const unc = /^[\\/]{2}[^\\/]/.test(trimmed);
+  const isAbsolute = unc || trimmed.startsWith("/") || drive;
+  const rootDepth = unc ? 2 : drive ? 1 : 0;
   const normalizedSegments: string[] = [];
 
   for (const segment of trimmed.replaceAll("\\", "/").split("/")) {
     if (segment.length === 0 || segment === ".") continue;
     if (segment === "..") {
       if (
-        normalizedSegments.length > 0 &&
+        normalizedSegments.length > rootDepth &&
         normalizedSegments[normalizedSegments.length - 1] !== ".."
       ) {
         normalizedSegments.pop();
@@ -40,6 +43,8 @@ export function normalizeExplorationPath(path: string | null | undefined): strin
   }
 
   const normalizedPath = normalizedSegments.join("/");
+  if (unc) return "//" + normalizedPath;
+  if (drive) return normalizedSegments.length === 1 ? normalizedPath + "/" : normalizedPath;
   if (isAbsolute) return normalizedPath.length > 0 ? `/${normalizedPath}` : "/";
   return normalizedPath.length > 0 ? normalizedPath : null;
 }
@@ -50,7 +55,7 @@ export function resolveExplorationPath(
 ): string | null {
   const normalizedPath = normalizeExplorationPath(path);
   if (!normalizedPath) return null;
-  if (normalizedPath.startsWith("/")) return normalizedPath;
+  if (normalizedPath.startsWith("/") || /^[A-Za-z]:\//.test(normalizedPath)) return normalizedPath;
   const normalizedCwd = normalizeExplorationPath(cwd);
   if (!normalizedCwd) return normalizedPath;
   return normalizeExplorationPath(`${normalizedCwd}/${normalizedPath}`);

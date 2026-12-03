@@ -285,7 +285,7 @@ export function classifyToolActivity(input: {
   return "other";
 }
 
-const SEARCH_QUERY_KEYS = ["pattern", "query", "searchTerm", "regex", "grep", "needle"] as const;
+const SEARCH_QUERY_KEYS = ["pattern", "query", "searchTerm", "regex", "grep", "needle", "Query", "SearchTerm"] as const;
 const SEARCH_GLOB_KEYS = [
   "glob",
   "globPattern",
@@ -295,6 +295,8 @@ const SEARCH_GLOB_KEYS = [
   "file_pattern",
 ] as const;
 const SEARCH_TARGET_KEYS = [
+  "SearchPath",
+  "DirectoryPath",
   "path",
   "target_directory",
   "targetDirectory",
@@ -311,8 +313,8 @@ function firstInputString(
     return undefined;
   }
   for (const key of keys) {
-    const value = asTrimmedString(record[key]);
-    if (value) {
+    const value = record[key];
+    if (typeof value === "string" && value.length > 0) {
       return value;
     }
   }
@@ -336,14 +338,22 @@ function searchTargetName(value: string | undefined): string | undefined {
   return value.split(/[\\/]/u).findLast((part) => part.length > 0 && part !== ".");
 }
 
+/** Keep the full target for navigation and localization. Only the text fallback abbreviates it. */
+export function searchToolFields(data: Record<string, unknown> | undefined) {
+  const input = searchInputRecord(data);
+  return {
+    query: firstInputString(input, SEARCH_QUERY_KEYS),
+    glob: firstInputString(input, SEARCH_GLOB_KEYS),
+    directory: asTrimmedString(firstInputString(input, SEARCH_TARGET_KEYS)) ?? undefined,
+  };
+}
+
 /** Cursor-style row: "Searched files *.{ts,tsx} in t3chat-new". */
 export function formatSearchToolLabel(
   data: Record<string, unknown> | undefined,
 ): string | undefined {
-  const input = searchInputRecord(data);
-  const query = firstInputString(input, SEARCH_QUERY_KEYS);
-  const glob = firstInputString(input, SEARCH_GLOB_KEYS);
-  const target = searchTargetName(firstInputString(input, SEARCH_TARGET_KEYS));
+  const { query, glob, directory } = searchToolFields(data);
+  const target = searchTargetName(directory);
   if (query && target) {
     return `Searched ${query} in ${target}`;
   }

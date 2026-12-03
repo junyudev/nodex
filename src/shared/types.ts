@@ -3459,6 +3459,7 @@ export interface CodexDynamicToolCallView {
   success?: ProtocolDynamicToolCallItem["success"];
   durationMs?: ProtocolDynamicToolCallItem["durationMs"];
   displayTitle?: string | null;
+  cwd?: string;
   outputOmitted?: boolean;
   completed: boolean;
 }

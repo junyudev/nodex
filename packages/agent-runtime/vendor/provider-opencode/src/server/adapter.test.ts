@@ -1231,7 +1231,7 @@ describe("OpenCodeAdapterV2", () => {
       );
       for (const [tool, input, output] of [
         ["read", { filePath: "src/env.ts" }, "---\nfile body"],
-        ["grep", { pattern: "TODO", path: "apps/web" }, "---\nfile body"],
+        ["grep", { pattern: " TODO ", DirectoryPath: "apps/web" }, "---\nfile body"],
         ["websearch", { query: "OpenCode documentation" }, "---\nfile body"],
         ["glob", { pattern: "missing", path: "apps/web" }, ""],
         ["codesearch", {}, " \n\t"],
@@ -1273,8 +1273,8 @@ describe("OpenCodeAdapterV2", () => {
       const read = items.find((item) => item.type === "dynamic_tool");
       assert.equal(read?.title, "Read src/env.ts");
       const grep = items.find((item) => item.type === "file_search");
-      assert.equal(grep?.title, "Searched TODO in web");
-      assert.equal(grep?.type === "file_search" ? grep.pattern : null, "TODO");
+      assert.equal(grep?.title, "Searched  TODO  in web");
+      assert.equal(grep?.type === "file_search" ? grep.pattern : null, " TODO ");
       assert.deepEqual(grep?.type === "file_search" ? grep.results : null, [
         { fileName: "apps/web", preview: "---\nfile body" },
       ]);

@@ -665,6 +665,7 @@ export function McpToolCall({
   );
   const summary = payload
     ? resolveMcpToolActivityLabel({
+        intl,
         payload,
         resolvedApps: mcpApps,
         completed: payload.completed,
