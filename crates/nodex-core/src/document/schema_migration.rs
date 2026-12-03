@@ -9,7 +9,7 @@ use super::schema_compatibility::{
     decode_stored_materialized_forest, normalize_nodex_markdown_forest,
 };
 use crate::domain::block_materialization::{
-    MaterializedBlockNode, dematerialize_block_tree, materialize_block_tree,
+    InlineStyleProjection, MaterializedBlockNode, dematerialize_block_tree, materialize_block_tree,
 };
 use crate::domain::rich_text::{RichTextItem, rich_text_to_delta};
 use crate::infrastructure::document_repository::{
@@ -19,6 +19,7 @@ use crate::infrastructure::sqlite::{StoreError, StoreErrorCode};
 
 use super::block_document::decode_block_document_allowing_illegal_children;
 use super::history::canonical_json_bytes;
+use super::materialization::materialize_decoded_document_with_styles;
 use super::persistence::{
     persist_materialization_for_schema_migration,
     replace_document_block_index_for_schema_migration,
@@ -414,10 +415,28 @@ fn prepare_document(
         markdown.transform_blocks(&mut stored_normalized);
     }
     if stored_normalized != current_materialization.block_tree {
-        return Err(corrupt(format!(
-            "Document {} materialized Block tree diverges",
-            head.id
-        )));
+        // The older projection could split a run at a hard break if its two
+        // sides had the same color recorded in different Yjs mark formats.
+        let predecessor = materialize_decoded_document_with_styles(
+            &normalized_document,
+            InlineStyleProjection::Predecessor,
+        )
+        .map_err(|error| {
+            corrupt(format!(
+                "Document {} predecessor materialization: {error}",
+                head.id
+            ))
+        })?;
+        let predecessor_normalized = super::schema_compatibility::normalize_stored_forest(
+            &predecessor.block_tree,
+            &head.id,
+        )?;
+        if stored_normalized != predecessor_normalized {
+            return Err(corrupt(format!(
+                "Document {} materialized Block tree diverges",
+                head.id
+            )));
+        }
     }
     let (full_state, state_vector) = if normalized.changed {
         encode_current_document(&normalized_document)?

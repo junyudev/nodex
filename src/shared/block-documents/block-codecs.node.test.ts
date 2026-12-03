@@ -146,6 +146,34 @@ describe("block document codec", () => {
       expect(materialized.markdown).toBe(genesis.materialization.markdown);
     });
 
+    test("recovers inline colors from older Core updates without rewriting them", () => {
+      const markdown = ':span[**highlight**]{background="yellow" color="red"}';
+      const { document, materialization } = createPageDocumentGenesis({
+        documentId: "older-colors",
+        markdown,
+      });
+      const body = document.getXmlFragment("body");
+      const text = [...body.createTreeWalker((child) => child instanceof Y.XmlText)][0];
+      if (!(text instanceof Y.XmlText)) throw new Error("Expected the colored text");
+      text.format(0, text.length, { backgroundColor: "yellow", textColor: "red" });
+
+      const update = Y.encodeStateAsUpdate(document);
+      const reloaded = new Y.Doc({ guid: "older-colors" });
+      Y.applyUpdate(reloaded, update);
+      const container = [
+        ...reloaded
+          .getXmlFragment("body")
+          .createTreeWalker(
+            (child) => child instanceof Y.XmlElement && child.nodeName === "blockContainer",
+          ),
+      ][0];
+      if (!(container instanceof Y.XmlElement)) throw new Error("Expected the colored block");
+
+      expect(materializePageDocument(reloaded)).toEqual(materialization);
+      expect(materializeBlockFields(container)).toEqual(materialization.blockTree[0]);
+      expect(Y.encodeStateAsUpdate(reloaded)).toEqual(update);
+    });
+
     test("materializes without mutating the authoritative Y.Doc", () => {
       const genesis = createPageDocumentGenesis({
         documentId: "document-codec-pure-read",

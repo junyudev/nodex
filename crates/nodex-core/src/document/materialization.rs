@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::domain::block_materialization::{
-    BlockMaterializationError, MaterializedBlockNode, materialize_block_tree,
+    BlockMaterializationError, InlineStyleProjection, MaterializedBlockNode,
+    materialize_block_tree_with_styles,
 };
 use crate::domain::block_tree::scan_block_tree;
 use crate::domain::derived_records::{
@@ -30,7 +31,7 @@ const REUSABLE_TEMPLATE_OWNER_TYPE: &str = "reusable_template_source";
 /// This is deliberately independent from `DocumentMaterialization::schema_version`:
 /// the latter describes the Yrs document shape, while this value describes the
 /// interpretation of its derived records.
-pub(crate) const CURRENT_DOCUMENT_MATERIALIZATION_DERIVATION_VERSION: i64 = 6;
+pub(crate) const CURRENT_DOCUMENT_MATERIALIZATION_DERIVATION_VERSION: i64 = 7;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -329,8 +330,15 @@ pub enum DocumentMaterializationError {
 pub fn materialize_decoded_document(
     document: &DecodedBlockDocument,
 ) -> Result<DocumentMaterialization, DocumentMaterializationError> {
+    materialize_decoded_document_with_styles(document, InlineStyleProjection::Canonical)
+}
+
+pub(super) fn materialize_decoded_document_with_styles(
+    document: &DecodedBlockDocument,
+    style_projection: InlineStyleProjection,
+) -> Result<DocumentMaterialization, DocumentMaterializationError> {
     validate_schema_specific_body(document)?;
-    let block_tree = materialize_block_tree(&document.block_tree)?;
+    let block_tree = materialize_block_tree_with_styles(&document.block_tree, style_projection)?;
     let markdown = materialize_markdown(&block_tree)?;
     let records = derive_block_document_records(&block_tree)?;
     let title = match &document.title {

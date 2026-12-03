@@ -382,6 +382,10 @@ pub const PUBLISHED_STORE_FORMATS: &[PublishedStoreFormat] = &[
         228,
         "4a2efbca5b2a8134a133024d49c88fa563b5931256bf5a79da57526f8a9ad817",
     ),
+    format(
+        229,
+        "4a2efbca5b2a8134a133024d49c88fa563b5931256bf5a79da57526f8a9ad817",
+    ),
 ];
 
 pub const CURRENT_STORE_FORMAT: PublishedStoreFormat =

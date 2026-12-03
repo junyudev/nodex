@@ -18,7 +18,8 @@ use sha2::{Digest, Sha256};
 
 use crate::database::repair_scheduled_page_indexes;
 use crate::document::integrity::{
-    materialization_derivation_for_store_revision, upgrade_document_markdown_derivation,
+    INLINE_COLOR_PROJECTION_STORE_REVISION, materialization_derivation_for_store_revision,
+    rebuild_inline_color_projections, upgrade_document_markdown_derivation,
     validate_documents_for_store_revision, validate_restore_documents,
 };
 use crate::document::{
@@ -557,6 +558,11 @@ const MIGRATION_STEPS: &[MigrationStep] = &[
         from_revision: 227,
         to_revision: 228,
         apply: migrate_v227_to_v228,
+    },
+    MigrationStep {
+        from_revision: 228,
+        to_revision: INLINE_COLOR_PROJECTION_STORE_REVISION,
+        apply: migrate_inline_color_projections,
     },
 ];
 
@@ -2952,6 +2958,23 @@ fn migrate_v219_to_v220(
     Ok(())
 }
 
+fn migrate_inline_color_projections(
+    connection: &Connection,
+    context: &MigrationContext,
+) -> Result<(), StoreError> {
+    let derivation_version =
+        materialization_derivation_for_store_revision(context.target_revision)?;
+    let rebuilt = rebuild_inline_color_projections(connection, derivation_version)?;
+    connection.execute(
+        "INSERT INTO core_store_migration_history(source_revision,target_revision,source_schema_fingerprint,target_schema_fingerprint,backup_name,completed_at_unix_ms,evidence_json) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![context.source_revision, context.target_revision, context.source_schema_fingerprint,
+            context.target_schema_fingerprint, context.backup_name, context.completed_at_unix_ms,
+            json!({"document_materialization_derivation": derivation_version, "rebuilt_documents": rebuilt}).to_string()],
+    )?;
+    connection.pragma_update(None, "user_version", context.target_revision)?;
+    Ok(())
+}
+
 fn migrate_v227_to_v228(
     connection: &Connection,
     context: &MigrationContext,
@@ -4649,6 +4672,11 @@ fn finish_current_inbox_capture_columns(connection: &Connection) -> Result<(), S
 
 #[cfg(test)]
 fn rewind_optional_status_to_v227(connection: &Connection) -> Result<(), StoreError> {
+    // These fixtures use unchanged document content but must carry the predecessor derivation.
+    connection.execute(
+        "UPDATE document_materializations SET materialization_derivation_version=?1",
+        [materialization_derivation_for_store_revision(228)?],
+    )?;
     connection.execute_batch(include_str!("../../tests/fixtures/rewind-v228-to-v227.sql"))?;
     Ok(())
 }
@@ -9710,7 +9738,14 @@ mod tests {
             .unwrap();
         assert_eq!(
             history,
-            [(223, 224), (224, 225), (225, 226), (226, 227), (227, 228)]
+            [
+                (223, 224),
+                (224, 225),
+                (225, 226),
+                (226, 227),
+                (227, 228),
+                (228, 229)
+            ]
         );
     }
 

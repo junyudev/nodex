@@ -42,6 +42,8 @@ const INLINE_STYLE_NAMES: &[&str] = &[
     "textColor",
     "backgroundColor",
 ];
+const INLINE_COLOR_STYLE_NAMES: &[&str] = &["textColor", "backgroundColor"];
+const STRING_STYLE_VALUE_ATTRIBUTE: &str = "stringValue";
 const PLAIN_INLINE_CONTENT_TYPES: &[&str] = &["math"];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -76,10 +78,26 @@ pub enum BlockMaterializationError {
     InvalidTree(String),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InlineStyleProjection {
+    Canonical,
+    Predecessor,
+}
+
 pub fn materialize_block_tree(
     tree: &BlockTree,
 ) -> Result<Vec<MaterializedBlockNode>, BlockMaterializationError> {
-    tree.blocks.iter().map(materialize_block).collect()
+    materialize_block_tree_with_styles(tree, InlineStyleProjection::Canonical)
+}
+
+pub(crate) fn materialize_block_tree_with_styles(
+    tree: &BlockTree,
+    styles: InlineStyleProjection,
+) -> Result<Vec<MaterializedBlockNode>, BlockMaterializationError> {
+    tree.blocks
+        .iter()
+        .map(|block| materialize_block(block, styles))
+        .collect()
 }
 
 /// Convert the transport-safe BlockNote projection back into the canonical,
@@ -348,10 +366,16 @@ fn dematerialize_text_item(
         }
         attributes.insert(
             key.clone(),
-            if value == &Value::Bool(true) {
-                PortableValue::Object(BTreeMap::new())
-            } else {
-                json_to_portable_value(value)?
+            match value {
+                // ProseMirror's string-valued marks carry an attribute object.
+                Value::String(value) if INLINE_COLOR_STYLE_NAMES.contains(&key.as_str()) => {
+                    PortableValue::Object(BTreeMap::from([(
+                        STRING_STYLE_VALUE_ATTRIBUTE.to_owned(),
+                        PortableValue::String(value.clone()),
+                    )]))
+                }
+                Value::Bool(true) => PortableValue::Object(BTreeMap::new()),
+                value => json_to_portable_value(value)?,
             },
         );
     }
@@ -604,6 +628,7 @@ fn invalid_materialized_field(
 
 fn materialize_block(
     block: &BlockNode,
+    style_projection: InlineStyleProjection,
 ) -> Result<MaterializedBlockNode, BlockMaterializationError> {
     let block_type = block.content.name.clone();
     let props = materialize_attributes(&block.content.attributes)?;
@@ -611,9 +636,14 @@ fn materialize_block(
         Some(Value::Array(materialize_inline_content(
             &block.content.children,
             &block.id,
+            style_projection,
         )?))
     } else if block_type == "table" {
-        Some(materialize_table(&block.content, &block.id)?)
+        Some(materialize_table(
+            &block.content,
+            &block.id,
+            style_projection,
+        )?)
     } else if NONE_BLOCK_TYPES.contains(&block_type.as_str()) {
         if !block.content.children.is_empty() {
             return Err(invalid_content(
@@ -632,7 +662,7 @@ fn materialize_block(
     let children = block
         .children
         .iter()
-        .map(materialize_block)
+        .map(|child| materialize_block(child, style_projection))
         .collect::<Result<_, _>>()?;
 
     Ok(MaterializedBlockNode {
@@ -647,6 +677,7 @@ fn materialize_block(
 fn materialize_inline_content(
     nodes: &[XmlNode],
     block_id: &str,
+    style_projection: InlineStyleProjection,
 ) -> Result<Vec<Value>, BlockMaterializationError> {
     let mut content = Vec::new();
     let mut after_break = false;
@@ -654,7 +685,7 @@ fn materialize_inline_content(
         match node {
             XmlNode::Text { delta } => {
                 for chunk in delta {
-                    let item = materialize_text_chunk(chunk, block_id)?;
+                    let item = materialize_text_chunk(chunk, block_id, style_projection)?;
                     if std::mem::take(&mut after_break) {
                         join_after_break(&mut content, item);
                     } else {
@@ -855,6 +886,7 @@ fn append_text(item: &mut Value, text: &str) {
 fn materialize_text_chunk(
     chunk: &TextDelta,
     block_id: &str,
+    style_projection: InlineStyleProjection,
 ) -> Result<Value, BlockMaterializationError> {
     let mut styles = Map::new();
     let mut link = None;
@@ -884,7 +916,16 @@ fn materialize_text_chunk(
                 message: "unsupported inline mark".to_owned(),
             });
         }
+        // Older Core updates already have the scalar projection value.
         let style = match value {
+            PortableValue::Object(attributes)
+                if style_projection == InlineStyleProjection::Canonical
+                    && INLINE_COLOR_STYLE_NAMES.contains(&key.as_str())
+                    && let Some(PortableValue::String(color)) =
+                        attributes.get(STRING_STYLE_VALUE_ATTRIBUTE) =>
+            {
+                Value::String(color.clone())
+            }
             PortableValue::Object(value) if value.is_empty() => Value::Bool(true),
             value => portable_value_to_json(value, false)?.unwrap_or(Value::Null),
         };
@@ -909,6 +950,7 @@ fn materialize_text_chunk(
 fn materialize_table(
     table: &XmlElementNode,
     block_id: &str,
+    style_projection: InlineStyleProjection,
 ) -> Result<Value, BlockMaterializationError> {
     let mut rows = Vec::new();
     let mut column_widths = Vec::new();
@@ -961,7 +1003,7 @@ fn materialize_table(
                             format!("expected tableParagraph, found {}", paragraph.name),
                         ));
                     }
-                    materialize_inline_content(&paragraph.children, block_id)
+                    materialize_inline_content(&paragraph.children, block_id, style_projection)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             let content = paragraphs.into_iter().flatten().collect();
@@ -1346,7 +1388,9 @@ mod tests {
             ],
         };
 
-        let materialized = materialize_table(&table, "table:block").expect("materialize table");
+        let materialized =
+            materialize_table(&table, "table:block", InlineStyleProjection::Canonical)
+                .expect("materialize table");
         assert_eq!(materialized["headerRows"], 1);
         assert_eq!(materialized["headerCols"], 1);
 

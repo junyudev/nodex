@@ -527,3 +527,57 @@ fn skill_mention_migration_preserves_the_predecessors_literal_directives() {
         assert_eq!(markdown, escaped);
     }
 }
+
+#[test]
+fn inline_color_projection_upgrade_preserves_collaborative_state() {
+    let (home, mut connection) = predecessor();
+    prepare_profile_store(&mut connection, home.path()).unwrap();
+    connection.pragma_update(None, "user_version", 228).unwrap();
+    connection
+        .execute(
+            "DELETE FROM core_store_migration_history WHERE target_revision>228",
+            [],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE document_materializations SET materialization_derivation_version=6",
+            [],
+        )
+        .unwrap();
+
+    let colored = r#":span[**Highlight**]{color="red" background="yellow"}"#;
+    let uncolored = "**Highlight**";
+    plant_retained_heads(&connection, colored, uncolored, 6);
+    connection
+        .execute(
+            "UPDATE document_materializations SET block_tree_json = json_set(block_tree_json,
+             '$[0].content[0].styles.textColor', json('{\"stringValue\":\"red\"}'),
+             '$[0].content[0].styles.backgroundColor', json('{\"stringValue\":\"yellow\"}'))
+             WHERE document_id LIKE 'document:serializer:%'",
+            [],
+        )
+        .unwrap();
+
+    assert_eq!(validate_profile_clone_source(&connection).unwrap(), 228);
+    let snapshot_query =
+        "SELECT * FROM document_snapshots ORDER BY document_id, generation, snapshot_seq";
+    let snapshots = rows(&connection, snapshot_query);
+    let prepared = prepare_profile_store(&mut connection, home.path()).unwrap();
+    assert_eq!(prepared.migrated_from_version, Some(228));
+    validate_restore_documents(&connection).unwrap();
+    assert_eq!(rows(&connection, snapshot_query), snapshots);
+
+    let repository = DocumentReadRepository::new(&connection);
+    for owner in ["page", "synced_block_source", "reusable_template_source"] {
+        let row = repository
+            .materialization(&format!("document:serializer:{owner}"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.markdown, colored);
+        assert_eq!(
+            row.block_tree[0]["content"][0]["styles"],
+            json!({"backgroundColor":"yellow", "textColor":"red", "bold":true})
+        );
+    }
+}
