@@ -35,8 +35,9 @@ const reportIntlError: NonNullable<IntlConfig["onError"]> = (error) => {
   console.error(error);
 };
 
-const currentIntl = deriveFromAppLocale(({ locale, messages }) =>
-  createIntl(
+/** Use for names written to the database so development markers stay in the UI. */
+export const getContentIntl = deriveFromAppLocale(({ locale, messages }) => {
+  return createIntl(
     {
       locale,
       defaultLocale: SOURCE_LOCALE,
@@ -45,8 +46,28 @@ const currentIntl = deriveFromAppLocale(({ locale, messages }) =>
       textComponent: Fragment,
     },
     cache,
-  ),
-);
+  );
+});
+
+const currentIntl = deriveFromAppLocale(() => {
+  const intl = getContentIntl();
+  // Mark the final result so ICU plurals, arguments and rich links still behave normally.
+  if (
+    process.env.NODE_ENV === "development" &&
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).has("pseudoLocale")
+  ) {
+    const formatMessage = new Proxy(intl.formatMessage, {
+      apply(format, receiver, args) {
+        const result: unknown = Reflect.apply(format, receiver, args);
+        if (Array.isArray(result)) return ["⟦", ...result, "⟧"];
+        return typeof result === "string" && result.trim() ? "⟦" + result + "⟧" : result;
+      },
+    });
+    return { ...intl, formatMessage };
+  }
+  return intl;
+});
 
 /** The current formatter, for code outside React render. Read it at call time, never at import. */
 export function getIntl(): IntlShape {
