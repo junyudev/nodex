@@ -586,55 +586,6 @@ provides attribution, and removing it drops Agent authorship.
   listed chain enters an application bundle, or when a tool starts compiling
   globs from untrusted input. Reassess the Grep guard when upgrading the
   bundled Claude Code executable.
-- The following advisories are accepted for `tar@7.5.24` in native builds,
-  Electron packaging, and the official Agent Skill smoke check.
-  The symbolic-link containment advisories are
-  [GHSA-mhqm-9wj8-w7r4](https://github.com/advisories/GHSA-mhqm-9wj8-w7r4),
-  [GHSA-jmj2-9c5q-vw73](https://github.com/advisories/GHSA-jmj2-9c5q-vw73),
-  [GHSA-hqgx-p3r3-2cfg](https://github.com/advisories/GHSA-hqgx-p3r3-2cfg),
-  [GHSA-gvrf-jx37-rjv5](https://github.com/advisories/GHSA-gvrf-jx37-rjv5),
-  [GHSA-4pf9-5fpx-xmr6](https://github.com/advisories/GHSA-4pf9-5fpx-xmr6),
-  [GHSA-3wwj-8j6r-q339](https://github.com/advisories/GHSA-3wwj-8j6r-q339), and
-  [GHSA-6wwr-g865-f46r](https://github.com/advisories/GHSA-6wwr-g865-f46r).
-  The header and PAX parsing advisories are
-  [GHSA-wpwg-r92p-fjjh](https://github.com/advisories/GHSA-wpwg-r92p-fjjh),
-  [GHSA-rgjp-p5j7-w36x](https://github.com/advisories/GHSA-rgjp-p5j7-w36x),
-  [GHSA-qv2w-fc3h-pm27](https://github.com/advisories/GHSA-qv2w-fc3h-pm27),
-  [GHSA-p96f-8xj2-g85p](https://github.com/advisories/GHSA-p96f-8xj2-g85p),
-  [GHSA-mpg7-vg3p-wc3m](https://github.com/advisories/GHSA-mpg7-vg3p-wc3m), and
-  [GHSA-ffhw-4r4q-5cwv](https://github.com/advisories/GHSA-ffhw-4r4q-5cwv).
-  The extraction resource exhaustion and hang advisories are
-  [GHSA-7c32-79xj-j3jp](https://github.com/advisories/GHSA-7c32-79xj-j3jp),
-  [GHSA-98v3-7xjr-fg83](https://github.com/advisories/GHSA-98v3-7xjr-fg83), and
-  [GHSA-25mm-r35j-6hgm](https://github.com/advisories/GHSA-25mm-r35j-6hgm).
-  The zstd detection advisory is
-  [GHSA-72fp-85cc-g945](https://github.com/advisories/GHSA-72fp-85cc-g945).
-
-  Nodex's direct `node-gyp@13.1.0` and Electron Builder's
-  `app-builder-lib → @electron/rebuild → node-gyp@12.4.0` extract headers for
-  pinned Node.js or Electron versions from the publishers' HTTPS release
-  endpoints. Both node-gyp versions parse and extract to temporary storage
-  while hashing the download, then compare the publisher's SHA-256 before
-  copying the headers into the build cache. For parser and extraction
-  safety, this path relies on the trusted release endpoints.
-
-  Electron Builder, DMG Builder, and the Squirrel Windows target reach
-  `app-builder-lib@26.18.0 → tar`. Its archive writer reads local build
-  output. With Nodex's DMG and NSIS targets, its tar reader extracts pinned
-  build tool bundles such as dmgbuild, 7-Zip, and NSIS. The downloader
-  validates their pinned SHA-256 before extraction, including archive
-  cache hits. The Electron distribution uses a ZIP.
-
-  The `skills@1.8.1 → tar` path is used by a CLI that can extract remote
-  archives. Nodex's release smoke check only lists the verified local
-  Skill directory, which takes the CLI's filesystem discovery path.
-  The build tooling uses asynchronous extraction and runs on Node.js 24
-  with native zstd support. These tar consumers run outside the shipped
-  applications. Remove each exception when a compatible 7.x fix ships or
-  the affected consumers adopt a fixed tar 8 release. Reassess before
-  configuring another header source, introducing a tool archive without a
-  pinned checksum, using this Skills CLI on remote archives, or changing
-  the extraction mode or build runtime.
 
 ### Release supply chain
 
