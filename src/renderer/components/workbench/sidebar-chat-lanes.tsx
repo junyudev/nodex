@@ -106,6 +106,7 @@ export function SidebarChatLaneSection({
   extraPages,
   onExtraPagesChange,
   forcedVisibleKey,
+  collapsedThreadKey,
   fold = null,
   actions,
   tool,
@@ -136,6 +137,7 @@ export function SidebarChatLaneSection({
   extraPages: number;
   onExtraPagesChange: (extraPages: number) => void;
   forcedVisibleKey: string | null;
+  collapsedThreadKey?: string;
   /**
    * Folds the rows from `from` on behind one row that counts the chats it hides and says when they
    * return, as the Snoozed lane does with chats returning later.
@@ -173,6 +175,7 @@ export function SidebarChatLaneSection({
       heading={heading}
       collapsed={collapsed}
       onToggle={onToggle}
+      collapsedContent={collapsed && collapsedThreadKey ? renderThread(collapsedThreadKey) : null}
       tool={tool}
       actions={
         onOpenPage ? (

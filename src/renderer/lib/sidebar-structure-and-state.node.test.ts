@@ -1,6 +1,6 @@
 import { describe, expect, it, test } from "vite-plus/test";
 import {
-  anchorSidebarChat,
+  observeSidebarWorkingReturns,
   countChatsAskingReader,
   holdSidebarLanes,
   normalizeSidebarAutoSettleDays,
@@ -16,6 +16,7 @@ import {
   sidebarLaneOrder,
   stepSidebarChat,
   type SidebarLifecycleChat,
+  type SidebarWorkingReturns,
 } from "./sidebar-chat-lifecycle";
 import {
   listExpandedVisibleProjectGroupIds,
@@ -158,32 +159,26 @@ describe("sidebar chat lifecycle", () => {
     });
   });
 
-  describe("the chat on screen keeps its place", () => {
-    const before = [
-      chat("top", { attentionAt: 30 }),
-      chat("open", { attentionAt: 20, status: "attention" }),
-      chat("below", { attentionAt: 10 }),
-    ];
-
-    it("stays where it was while its Agent works on the reader's answer", () => {
-      const anchor = anchorSidebarChat(before[1]!);
-      // The reader answered: the chat came back to them later and its Agent started working.
-      const after = [before[0]!, chat("open", { attentionAt: 40, status: "running" }), before[2]!];
-      const lanes = partitionSidebarChats(after, anchor);
-      expect(lanes.active.map((entry) => entry.id)).toEqual(["open", "top", "below"]);
-      expect(lanes.working).toEqual([]);
-      // Without the anchor it would have left for Working.
-      expect(partitionSidebarChats(after).working.map((entry) => entry.id)).toEqual(["open"]);
-    });
-
-    it("moves at once when the reader sets it aside", () => {
-      const anchor = anchorSidebarChat(before[1]!);
-      const lanes = partitionSidebarChats(
-        [before[0]!, chat("open", { snoozedUntil: SOON, snoozedAt: 50, attentionAt: 20 })],
-        anchor,
-      );
-      expect(lanes.snoozed.map((entry) => entry.id)).toEqual(["open"]);
-    });
+  it("bridges consecutive Runs and expires each quiet return independently", () => {
+    const observe = (
+      time: number,
+      chats: SidebarLifecycleChat[],
+      previous: SidebarWorkingReturns = new Map(),
+    ) => observeSidebarWorkingReturns(chats, previous, time);
+    const running = (id: string) => chat(id, { status: "running" });
+    const initial = observe(0, [running("one"), running("two"), chat("idle")]);
+    const paused = observe(100, [chat("one"), running("two")], initial);
+    const resumed = observe(500, [running("one"), chat("two")], paused);
+    const bothQuiet = observe(800, [chat("one"), chat("two")], resumed);
+    expect([...observe(2500, [chat("one"), chat("two")], bothQuiet).keys()]).toEqual(["one"]);
+    expect(observe(2800, [chat("one")], bothQuiet).size).toBe(0);
+    for (const immediate of [
+      { status: "attention" as const },
+      { pinned: true },
+      { snoozedUntil: SOON },
+      { needsImmediateReturn: true },
+    ])
+      expect(observe(900, [chat("one", immediate)], bothQuiet).size).toBe(0);
   });
 
   describe("holdSidebarLanes", () => {

@@ -1,15 +1,15 @@
-import { useState, type FocusEvent } from "react";
+import { useCallback, useState, useSyncExternalStore, type FocusEvent } from "react";
 import { presentSnoozedLane, type SnoozedLanePresentation } from "@/lib/chat-snooze";
 import { useIntl } from "@/lib/i18n";
 import { useClockAt } from "@/lib/use-clock-at";
 import {
-  anchorSidebarChat,
+  observeSidebarWorkingReturns,
   holdSidebarLanes,
   partitionSidebarChats,
   sidebarChatReaderMark,
   sidebarLaneOrder,
-  type SidebarChatAnchor,
   type SidebarChatLane,
+  type SidebarWorkingReturns,
   type SidebarLaneOrder,
   type SidebarLifecycleChat,
 } from "@/lib/sidebar-chat-lifecycle";
@@ -22,10 +22,36 @@ interface LaneHold {
   readonly marks: ReadonlyMap<string, string>;
 }
 
+/** The return clock runs only while this scope is displayed and a quiet return is pending. */
+function createWorkingReturnClock() {
+  let scope: string | null = null;
+  let working: SidebarWorkingReturns = new Map();
+  return {
+    read: () => working,
+    observe(chats: readonly SidebarLifecycleChat[], scopeKey: string, notify: () => void) {
+      let timer: number | undefined;
+      const update = () => {
+        const now = Date.now();
+        working = observeSidebarWorkingReturns(
+          chats,
+          scope === scopeKey ? working : new Map(),
+          now,
+        );
+        scope = scopeKey;
+        let next = Infinity;
+        for (const at of working.values()) if (at !== null) next = Math.min(next, at);
+        if (Number.isFinite(next)) timer = window.setTimeout(update, next - now);
+        notify();
+      };
+      update();
+      return () => window.clearTimeout(timer);
+    },
+  };
+}
+
 /**
- * The reader's open chats in lanes, steady under their eyes. The chat on screen keeps the place it
- * had when they opened it, and while `holding` (they point at or work in the sidebar) every row
- * they saw keeps its place until they leave. A chat they pin, unpin, reorder among their pins or
+ * The open chat follows its Agent between lanes. While the reader browses the sidebar, other
+ * rows keep their places until the reader leaves. A chat they pin, unpin, reorder among their pins or
  * snooze moves at once. Choosing other places to show is a new list, shown at once: the hold
  * starts again from it once its lane has been read.
  */
@@ -44,24 +70,16 @@ export function useSidebarChatLanes<Chat extends SidebarLifecycleChat>({
   /** Whether the chats of those places have been read. */
   ready: boolean;
 }): Readonly<Record<SidebarChatLane, readonly Chat[]>> {
-  const activeChat = chats.find((chat) => chat.id === activeSessionId) ?? null;
-  const [anchored, setAnchored] = useState<{
-    readonly sessionId: string | null;
-    readonly anchor: SidebarChatAnchor | null;
-  }>({ sessionId: null, anchor: null });
-  if (anchored.sessionId !== activeSessionId || (anchored.anchor === null && activeChat !== null)) {
-    setAnchored({
-      sessionId: activeSessionId,
-      anchor: activeChat ? anchorSidebarChat(activeChat) : null,
-    });
-  }
-  const fresh = partitionSidebarChats(
-    chats,
-    anchored.sessionId === activeSessionId ? anchored.anchor : null,
+  const [clock] = useState(createWorkingReturnClock);
+  const subscribe = useCallback(
+    (notify: () => void) => clock.observe(chats, scopeKey, notify),
+    [clock, chats, scopeKey],
   );
+  const working = useSyncExternalStore(subscribe, clock.read);
+  const fresh = partitionSidebarChats(chats, working);
 
   const [hold, setHold] = useState<LaneHold | null>(null);
-  const currentHold = hold?.scopeKey === scopeKey ? hold : null;
+  const currentHold = holding && ready && hold?.scopeKey === scopeKey ? hold : null;
   if (holding && ready && currentHold === null)
     setHold({
       scopeKey,
@@ -81,7 +99,22 @@ export function useSidebarChatLanes<Chat extends SidebarLifecycleChat>({
       })
       .map((chat) => chat.id),
   );
-  return holdSidebarLanes(fresh, currentHold?.order ?? null, released);
+  // Remember the open chat's new lane in the hold too, so selecting its neighbor cannot undo the move.
+  const openLane =
+    activeSessionId === null
+      ? undefined
+      : (["active", "working"] as const).find((lane) =>
+          fresh[lane].some((chat) => chat.id === activeSessionId),
+        );
+  const moved =
+    activeSessionId !== null &&
+    currentHold &&
+    openLane &&
+    !currentHold.order[openLane].includes(activeSessionId);
+  if (moved) released.add(activeSessionId);
+  const lanes = holdSidebarLanes(fresh, currentHold?.order ?? null, released);
+  if (moved) setHold({ ...currentHold, order: sidebarLaneOrder(lanes) });
+  return lanes;
 }
 
 function focusedByKeyboard(target: Element): boolean {
