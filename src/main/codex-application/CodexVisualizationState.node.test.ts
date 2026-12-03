@@ -26,6 +26,7 @@ import { CodexGateway, CodexThreadHostResolver } from "../codex-runtime/CodexGat
 import { codexRuntimeError, type CodexRuntimeError } from "../codex-runtime/CodexRuntimeError";
 import type { SandboxPolicy } from "@nodex/codex-app-server-protocol/v2";
 import {
+  responseArchive,
   NodeVisualizationFiles,
   type NodeVisualizationRead,
 } from "../platform/node/NodeVisualizationFiles";
@@ -67,7 +68,12 @@ describe("CodexVisualizationState", () => {
         const file = join(directory, "atoms.json");
         const store = new PersistedAtomStore(file);
         return run(store, file).pipe(
-          Effect.provide(live.pipe(Layer.provide(Layer.succeed(ProfilePersistedAtoms, store)))),
+          Effect.provide(
+            live.pipe(
+              Layer.provide(mainConfigTestLayer({ nodexHome: directory })),
+              Layer.provide(Layer.succeed(ProfilePersistedAtoms, store)),
+            ),
+          ),
         );
       },
       (directory) => Effect.sync(() => rmSync(directory, { recursive: true, force: true })),
@@ -186,6 +192,7 @@ describe("CodexVisualizationState", () => {
               count: index,
             });
           const replacement = live.pipe(
+            Layer.provide(mainConfigTestLayer()),
             Layer.provide(Layer.succeed(ProfilePersistedAtoms, new PersistedAtomStore(file))),
           );
           assert.deepEqual(
@@ -540,6 +547,7 @@ describe("CodexVisualizations", () => {
     let codexHome = "/codex";
     const owner = { readCanonicalState: () => state };
     const files = NodeVisualizationFiles.of({
+      archive: responseArchive,
       canonicalRoot: (root) => Effect.succeed(root),
       temporaryRoots: Effect.succeed(["/task-tmp"]),
       read: ({ path }) =>

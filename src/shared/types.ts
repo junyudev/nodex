@@ -2235,6 +2235,7 @@ export interface CodexConversationImageAssetResolveInput {
 }
 
 export interface CodexVisualizationReadInput {
+  readonly preserve?: boolean;
   readonly hostId: string;
   readonly sourceThreadId: string;
   readonly file: string;
@@ -2242,6 +2243,7 @@ export interface CodexVisualizationReadInput {
 }
 
 export interface CodexVisualizationReadResult {
+  readonly revisionKey?: string;
   readonly contents: string | null;
   readonly path: string | null;
 }

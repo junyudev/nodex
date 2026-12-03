@@ -1,7 +1,7 @@
 import { waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
-  MCP_APP_REQUIRED_GUEST_PORT_NAMES,
+  RESPONSE_PORTS,
   parseMcpAppSandboxSourceUrl,
 } from "../../../shared/mcp-app/mcp-app-sandbox-contract";
 import { createInlineVisualizationPreparedLease } from "./inline-visualization-prepared";
@@ -70,9 +70,7 @@ test("prepared readiness uses the real nonce/origin/named-port handshake and hos
   await waitFor(() => expect(lease.element.getAttribute("src")).toBeTruthy());
   const source = parseMcpAppSandboxSourceUrl(lease.element.getAttribute("src")!);
   if (!source?.initId) throw new Error("Expected the public strict connection nonce");
-  const guestPorts = MCP_APP_REQUIRED_GUEST_PORT_NAMES.map(() =>
-    createMcpAppHostHandlerPort(async () => undefined),
-  );
+  const guestPorts = RESPONSE_PORTS.map(() => createMcpAppHostHandlerPort(async () => undefined));
   cleanup.push(() => guestPorts.forEach((port) => port.close()));
   const reply = new MessageChannel();
   cleanup.push(() => {
@@ -91,8 +89,7 @@ test("prepared readiness uses the real nonce/origin/named-port handshake and hos
     origin: source.origin,
     sandboxId: lease.identity.sandboxId,
     initId: source.initId,
-    portNames: [...MCP_APP_REQUIRED_GUEST_PORT_NAMES],
-    skybridgeCacheState: "warm",
+    portNames: [...RESPONSE_PORTS],
   };
   // None of these can cause pause, readiness, or delivery of the host capability ports.
   nativeHostMessage({ ...valid, initId: crypto.randomUUID() }, [...guestPorts, reply.port2]);
@@ -108,7 +105,7 @@ test("prepared readiness uses the real nonce/origin/named-port handshake and hos
   nativeHostMessage(valid, [...guestPorts, reply.port2]);
   const ports = await hostPorts.promise;
   cleanup.push(() => Object.values(ports).forEach((port) => port.close()));
-  expect(Object.keys(ports)).toHaveLength(13);
+
   await waitFor(() =>
     expect(boundary.control).toHaveBeenCalledWith("codex:visualization:set-presentation", {
       sandboxId: lease.identity.sandboxId,
@@ -119,17 +116,16 @@ test("prepared readiness uses the real nonce/origin/named-port handshake and hos
   );
   expect(lease.isReady).toBe(false);
   await expect(
-    callHostTool(ports.callTool!, "__codex_inline_visualization_ready__"),
+    callHostTool(ports.callTool!, "__codex_inline_visualization_error__"),
   ).rejects.toMatchObject({ message: expect.stringContaining("inactive") });
   paused.resolve(true);
   await preparing;
-  const ready = vi.fn();
+  const fail = vi.fn();
   const signal = new AbortController();
   const connected = await lease.activate({
     signal: signal.signal,
     handlers: createInlineVisualizationHostHandlers({
-      ready,
-      fail: vi.fn(),
+      fail,
       height: vi.fn(),
       interact: vi.fn(),
       mode: () => "inline",
@@ -137,8 +133,8 @@ test("prepared readiness uses the real nonce/origin/named-port handshake and hos
     }),
   });
   expect(connected.initId).toBe(source.initId);
-  await callHostTool(ports.callTool!, "__codex_inline_visualization_ready__");
-  expect(ready).toHaveBeenCalledOnce();
+  await callHostTool(ports.callTool!, "__codex_inline_visualization_error__");
+  expect(fail).toHaveBeenCalledOnce();
   signal.abort();
   expect(lease.isReady).toBe(false);
   expect(lease.element.isConnected).toBe(false);

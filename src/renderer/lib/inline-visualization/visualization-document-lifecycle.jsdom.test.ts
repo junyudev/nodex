@@ -212,7 +212,6 @@ describe("inline visualization document", () => {
     options: {
       statePersistence?: "host" | "none";
       displayMode?: "inline" | "fullscreen";
-      lucide?: ReturnType<typeof vi.fn>;
     } = {},
   ) {
     const callTool = vi.fn<(name: string, value: unknown) => Promise<unknown>>(
@@ -244,7 +243,6 @@ describe("inline visualization document", () => {
         visualizationTheme: "light",
         visualizationStyleVariables: { "--background": "#112233", "--icon-size": "18px" },
       },
-      lucide: options.lucide ? { createIcons: options.lucide } : undefined,
       FloatingUIDOM: {
         computePosition: position,
         autoUpdate,
@@ -447,24 +445,10 @@ describe("inline visualization document", () => {
       expect(picker.open).toBe(true);
     });
 
-    test("Lucide initializes authored and generated controls immediately or on load, never after pagehide", () => {
-      const createIcons = vi.fn();
-      mountDocument(carousel + '<i data-lucide="plus"></i>', { lucide: createIcons });
-      expect(createIcons).toHaveBeenCalledOnce();
-      expect(createIcons).toHaveBeenCalledWith({ attrs: { width: 16, height: 16 } });
-      const delayed = mountDocument('<i data-lucide="plus"></i>');
-      Object.assign(delayed.window, { lucide: { createIcons } });
-      delayed.document
-        .getElementById("nodex-visualization-lucide")!
-        .dispatchEvent(new delayed.window.Event("load"));
-      expect(createIcons).toHaveBeenCalledTimes(2);
-      const disposed = mountDocument('<i data-lucide="plus"></i>');
-      Object.assign(disposed.window, { lucide: { createIcons } });
-      disposed.window.dispatchEvent(new disposed.window.Event("pagehide"));
-      disposed.document
-        .getElementById("nodex-visualization-lucide")!
-        .dispatchEvent(new disposed.window.Event("load"));
-      expect(createIcons).toHaveBeenCalledTimes(2);
+    test("authored and generated icons render without network access", () => {
+      const guest = mountDocument(carousel + '<i data-lucide="plus"></i>');
+      expect(guest.document.querySelector('svg[data-lucide="plus"]')).not.toBeNull();
+      expect(guest.document.querySelector(".viz-carousel-next svg")).not.toBeNull();
     });
   });
 

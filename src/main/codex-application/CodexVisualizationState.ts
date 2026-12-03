@@ -1,3 +1,5 @@
+import { MainConfig } from "../app/MainConfig";
+import { removeResponseArchive } from "../platform/node/NodeVisualizationFiles";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -83,11 +85,12 @@ export class CodexVisualizationState extends Context.Service<
 >()("nodex/main/codex-application/CodexVisualizationState") {}
 
 /** Widget state and passive context share the Profile repository's durable owner. */
-export const live: Layer.Layer<CodexVisualizationState, never, ProfilePersistedAtoms> =
+export const live: Layer.Layer<CodexVisualizationState, never, ProfilePersistedAtoms | MainConfig> =
   Layer.effect(
     CodexVisualizationState,
     Effect.gen(function* () {
       const store = yield* ProfilePersistedAtoms;
+      const { nodexHome } = yield* MainConfig;
       // A widget's state is reported saved only once it is on disk.
       const saved = <Commit extends { readonly event: PersistedAtomEvent | null }>(
         commit: Commit,
@@ -277,7 +280,16 @@ export const live: Layer.Layer<CodexVisualizationState, never, ProfilePersistedA
             },
             catch: (cause) =>
               new CodexVisualizationStateError({ operation: "clear-thread", cause }),
-          }),
+          }).pipe(
+            Effect.tap(() =>
+              removeResponseArchive(nodexHome, raw.hostId, raw.threadId).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new CodexVisualizationStateError({ operation: "clear-responses", cause }),
+                ),
+              ),
+            ),
+          ),
       );
       return CodexVisualizationState.of({
         read,

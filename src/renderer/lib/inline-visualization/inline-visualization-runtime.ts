@@ -47,17 +47,15 @@ import {
   type InlineVisualizationWidgetStateOwner,
 } from "./inline-visualization-widget-state";
 import {
-  connectMcpAppSandbox,
-  type ConnectedMcpAppSandbox,
-  type McpAppHostApiHandlers,
+  connectResponseGuest,
+  type ConnectedResponseGuest,
+  type ResponseHostHandlers,
 } from "../mcp-app/mcp-app-port-rpc";
 import {
-  buildInlineVisualizationDocument,
-  INLINE_VISUALIZATION_CSP,
   INLINE_VISUALIZATION_INITIAL_HEIGHT,
   INLINE_VISUALIZATION_MAX_HEIGHT,
   parseInlineVisualizationHeight,
-} from "./inline-visualization-document";
+} from "./inline-visualization-size";
 
 const openExternalCommand = defineRendererCommand({
   key: "inline_visualization.open_external",
@@ -95,7 +93,6 @@ export interface InlineVisualizationRuntime {
 }
 
 interface HostCallbacks {
-  readonly ready: () => void;
   readonly fail: (value: unknown) => void;
   readonly height: (value: unknown) => void;
   readonly interact: () => void;
@@ -103,7 +100,7 @@ interface HostCallbacks {
   readonly openExternal: (href: string, openMode?: "tab" | "popup") => Promise<void>;
   readonly followUp?: McpAppFollowUpHandler;
   readonly download?: (value: unknown) => Promise<void>;
-  readonly updateWidgetState?: McpAppHostApiHandlers["updateWidgetState"];
+  readonly updateWidgetState?: ResponseHostHandlers["updateWidgetState"];
   readonly annotations?: (value: unknown) => unknown;
 }
 
@@ -115,13 +112,11 @@ const asRecord = (value: unknown): Record<string, unknown> | null =>
 /** HTML widgets may report presentation state; they never acquire tool capabilities. */
 export function createInlineVisualizationHostHandlers(
   callbacks: HostCallbacks,
-): McpAppHostApiHandlers {
-  let explicitHeight = false;
+): ResponseHostHandlers {
   const deny = () => {
     throw new Error("Inline visualizations cannot call tools");
   };
   return {
-    callMcp: deny,
     callTool: (name, args) => {
       if (name === VISUALIZATION_ANNOTATION_TOOL) {
         if (!callbacks.annotations) return deny();
@@ -131,7 +126,7 @@ export function createInlineVisualizationHostHandlers(
         if (!callbacks.download) return deny();
         return callbacks.download(args);
       }
-      if (name === "__codex_inline_visualization_ready__") return callbacks.ready();
+
       if (name === "__codex_inline_visualization_error__") return callbacks.fail(args);
       if (name === "__codex_inline_visualization_height__") {
         if (
@@ -139,7 +134,7 @@ export function createInlineVisualizationHostHandlers(
           parseInlineVisualizationHeight(args) === null
         )
           return deny();
-        explicitHeight = true;
+
         return callbacks.height(args);
       }
       if (name === "__codex_inline_visualization_click__") {
@@ -153,14 +148,6 @@ export function createInlineVisualizationHostHandlers(
       }
       return deny();
     },
-    notifyBackgroundColor: () => undefined,
-    notifyEnvironmentError: callbacks.fail,
-    notifyIntrinsicHeight: (value) => {
-      if (!explicitHeight && typeof value === "number") callbacks.height(value);
-    },
-    notifyIntrinsicWidth: () => undefined,
-    notifyNavigation: () => undefined,
-    notifySecurityPolicyViolation: () => undefined,
     openExternal: (value) => {
       const request = parseMcpAppLinkRequest(value);
       callbacks.interact();
@@ -180,19 +167,19 @@ export function createInlineVisualizationHostHandlers(
       callbacks.interact();
       return callbacks.followUp(message);
     },
-    sendInstrument: () => undefined,
+
     updateWidgetState: callbacks.updateWidgetState ?? (() => ({ ok: false, retryable: false })),
   };
 }
 
 function fenceHostHandlers(
-  handlers: McpAppHostApiHandlers,
+  handlers: ResponseHostHandlers,
   signal: AbortSignal,
-): McpAppHostApiHandlers {
+): ResponseHostHandlers {
   return {
     ...handlers,
     ...Object.fromEntries(
-      (Object.keys(handlers) as (keyof McpAppHostApiHandlers)[]).map((name) => [
+      (Object.keys(handlers) as (keyof ResponseHostHandlers)[]).map((name) => [
         name,
         (...args: unknown[]) => {
           if (signal.aborted) throw new Error("The interactive response has ended");
@@ -286,7 +273,7 @@ export function createInlineVisualizationRuntime(input: {
   let acknowledgedPresentation: { readonly revision: number; readonly active: boolean } | null =
     null;
   let presentationRequest: {
-    readonly connection: ConnectedMcpAppSandbox;
+    readonly connection: ConnectedResponseGuest;
     readonly revision: number;
     readonly active: boolean;
     readonly result: Promise<boolean>;
@@ -294,7 +281,7 @@ export function createInlineVisualizationRuntime(input: {
   let annotationCommand: VisualizationAnnotationCommand | null = null;
   let environmentReady = false;
   let hasMeasurement = false;
-  let connected: ConnectedMcpAppSandbox | null = null;
+  let connected: ConnectedResponseGuest | null = null;
   let activeSandboxId: string | null = null;
   let snapshot: InlineVisualizationSnapshot = {
     status: "loading",
@@ -320,9 +307,20 @@ export function createInlineVisualizationRuntime(input: {
     );
   let bodyStyleSnapshot = bodyStyleVariables();
   let contextWidth = inlineVisualizationContentWidth(element.clientWidth);
+  let recover: (error: Error) => void = () => undefined;
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  const watchStartup = () => {
+    clearTimeout(deadline);
+    if (!active || snapshot.status !== "loading" || controller.signal.aborted) return;
+    deadline = setTimeout(
+      () => recover(new Error("The interactive response did not start")),
+      15_000,
+    );
+  };
   const publish = (next: InlineVisualizationSnapshot) => {
     if (controller.signal.aborted) return;
     snapshot = next;
+    if (next.status !== "loading") clearTimeout(deadline);
     annotations.setPresentation({
       active,
       preview: snapshot.displayMode === "fullscreen",
@@ -341,38 +339,24 @@ export function createInlineVisualizationRuntime(input: {
     if (snapshot.status === "error" || !environmentReady || !hasMeasurement) return;
     if (snapshot.status !== "ready") publish({ ...snapshot, status: "ready", error: null });
   };
-  const context = () => ({
-    availableDisplayModes: input.canExpand?.() ? ["inline", "fullscreen"] : ["inline"],
-    containerDimensions: {
-      maxHeight: INLINE_VISUALIZATION_MAX_HEIGHT,
-      maxWidth: inlineVisualizationContentWidth(element.clientWidth),
-    },
-    deviceCapabilities: visualizationUserAgent().capabilities,
-    displayMode: snapshot.displayMode,
-    locale: readInlineVisualizationLocale(),
-    platform: "desktop",
-    safeAreaInsets: { bottom: 0, left: 0, right: 0, top: 0 },
-    theme: theme(),
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    userAgent: "nodex",
-  });
   const updateContext = async () => {
     if (!connected || controller.signal.aborted) return;
     contextWidth = inlineVisualizationContentWidth(element.clientWidth);
-    await Promise.allSettled([
-      connected.api.setTheme({ theme: theme() }),
-      connected.api.setAdditionalGlobals({
-        additionalGlobals: {
-          displayMode: snapshot.displayMode,
-          maxHeight: INLINE_VISUALIZATION_MAX_HEIGHT,
-          maxWidth: inlineVisualizationContentWidth(element.clientWidth),
-          visualizationTheme: theme(),
-          visualizationStyleVariables: styleSnapshot,
-          visualizationAnnotation: annotationCommand,
-        },
-      }),
-      connected.api.notifyMcpAppsHostContext({ hostContext: context() }),
-    ]);
+    await connected.api
+      .update({
+        availableDisplayModes: input.canExpand?.() ? ["inline", "fullscreen"] : ["inline"],
+        displayMode: snapshot.displayMode,
+        locale: readInlineVisualizationLocale(),
+        theme: theme(),
+        maxHeight: INLINE_VISUALIZATION_MAX_HEIGHT,
+        maxWidth: contextWidth,
+        safeArea: { insets: { bottom: 0, left: 0, right: 0, top: 0 } },
+        userAgent: visualizationUserAgent(),
+        visualizationTheme: theme(),
+        visualizationStyleVariables: styleSnapshot,
+        visualizationAnnotation: annotationCommand,
+      })
+      .catch(() => undefined);
   };
   const syncPresentation = async () => {
     const current = connected;
@@ -429,9 +413,7 @@ export function createInlineVisualizationRuntime(input: {
     globals: (command) => {
       annotationCommand = command;
       if (!connected || controller.signal.aborted) return;
-      void connected.api
-        .setAdditionalGlobals({ additionalGlobals: { visualizationAnnotation: command } })
-        .catch(() => undefined);
+      void connected.api.update({ visualizationAnnotation: command }).catch(() => undefined);
     },
     ...(input.widgetState
       ? {
@@ -516,7 +498,7 @@ export function createInlineVisualizationRuntime(input: {
     },
     { observeBody: true },
   );
-  const onFailure = () => fail(new Error("This response couldn’t load"));
+  const onFailure = () => recover(new Error("This response couldn’t load"));
   const failureEvents = ["crashed", "did-fail-load", "render-process-gone"];
   const configureGuest = () => {
     webview.inert = false;
@@ -541,6 +523,38 @@ export function createInlineVisualizationRuntime(input: {
     const downloadCapability = crypto.randomUUID();
     let preparedActivationPending = false;
     if (attempt > 0) annotations.resetDocument();
+    recover = (error) => {
+      if (signal.aborted || snapshot.status === "error") return;
+      if (attempt > 0) {
+        attemptController.abort();
+        fail(error);
+        return;
+      }
+      attemptController.abort();
+      if (!preparedLease) connected?.dispose();
+      failureEvents.forEach((name) => webview.removeEventListener(name, onFailure));
+      webview.remove();
+      const release = releaseConnectedGuest();
+      connected = null;
+      preparedLease = null;
+      presentationRevision = 0;
+      acknowledgedPresentation = null;
+      presentationRequest = null;
+      webview = document.createElement("webview");
+      environmentReady = false;
+      hasMeasurement = false;
+      publish({
+        ...snapshot,
+        height: snapshot.height,
+        fullscreenHeight: null,
+        status: "loading",
+        error: null,
+      });
+      configureGuest();
+      void release;
+      void start(1);
+    };
+    watchStartup();
     try {
       const locale = readInlineVisualizationLocale();
       const claimed = attempt === 0 && element.isConnected ? input.claimStandby?.(locale) : null;
@@ -579,10 +593,10 @@ export function createInlineVisualizationRuntime(input: {
                   initId: connected?.initId,
                 }),
             })(value),
-          ready: () => {
-            settleReady();
+
+          fail: (error) => {
+            if (snapshot.status !== "ready") fail(error);
           },
-          fail,
           height: (value) => {
             const height = parseInlineVisualizationHeight(value);
             if (height === null || !active) return;
@@ -650,9 +664,10 @@ export function createInlineVisualizationRuntime(input: {
         signal,
       );
       preparedActivationPending = preparedLease !== null;
-      connected = preparedLease
-        ? await preparedLease.activate({ handlers, signal })
-        : await connectMcpAppSandbox({
+      const lease = preparedLease;
+      const connection = lease
+        ? await lease.activate({ handlers, signal })
+        : await connectResponseGuest({
             expectedOrigin: identity.origin,
             expectedSandboxId: identity.sandboxId,
             signal,
@@ -661,10 +676,11 @@ export function createInlineVisualizationRuntime(input: {
             handlers,
           });
       if (signal.aborted) {
-        if (preparedLease) await preparedLease.dispose();
-        else connected.dispose();
+        if (lease) await lease.dispose();
+        else connection.dispose();
         return;
       }
+      connected = connection;
       if (preparedLease)
         presentationRevision = Math.max(
           presentationRevision,
@@ -674,83 +690,37 @@ export function createInlineVisualizationRuntime(input: {
       if (signal.aborted) return;
       preparedActivationPending = false;
       await updateContext();
-      const widgetState = (await input.widgetState?.read()) ?? null;
+      if (signal.aborted) return;
+      const [{ buildInlineVisualizationDocument }, savedState] = await Promise.all([
+        import("./inline-visualization-document"),
+        input.widgetState?.read(),
+      ]);
+      const widgetState = savedState ?? null;
       if (signal.aborted) return;
       await syncPresentation();
       if (signal.aborted) return;
-      const generator = connected.api.runWidgetCode({
-        csp: INLINE_VISUALIZATION_CSP,
-        displayMode: "inline",
-        features: [],
-        hostHandlesFollowUpMessageAuthorization: true,
+      await connected.api.mount({
         html: buildInlineVisualizationDocument(input.html, {
           statePersistence: input.widgetState ? "host" : "none",
           downloadCapability,
           allowAnnotations,
           lockDocumentOverflow: input.variant === "live",
         }),
-        isFirstParty: false,
-        isSidebarOpen: false,
-        isTombstone: false,
-        maxHeight: INLINE_VISUALIZATION_MAX_HEIGHT,
-        maxWidth: inlineVisualizationContentWidth(element.clientWidth),
-        measureWidth: false,
-        mcpApps: {
-          hostCapabilities: {
-            openLinks: {},
-            ...(input.followUp ? { message: {} } : {}),
-            sandbox: { csp: INLINE_VISUALIZATION_CSP },
-          },
-          hostContext: context(),
-          hostInfo: { name: "nodex" },
-        },
-        safeArea: { insets: { bottom: 0, left: 0, right: 0, top: 0 } },
-        theme: theme(),
-        toolInput: null,
-        toolOutput: null,
-        toolResponseMetadata: null,
-        userAgent: visualizationUserAgent(),
-        viewParams: null,
         widgetId,
         widgetState,
       });
-      for await (const status of generator) {
-        if (signal.aborted) break;
-        const record = asRecord(status);
-        if (record?.type !== "environment_status" || record.status !== 2) continue;
-        environmentReady = true;
-        await updateContext();
-        settleReady();
-      }
+      if (signal.aborted) return;
+      environmentReady = true;
+      settleReady();
     } catch (error) {
       if (signal.aborted) return;
       if (
         (asRecord(error)?.name === "TimeoutError" || preparedActivationPending) &&
         attempt === 0
       ) {
-        attemptController.abort();
-        if (!preparedLease) connected?.dispose();
-        failureEvents.forEach((name) => webview.removeEventListener(name, onFailure));
-        webview.remove();
-        const release = releaseConnectedGuest();
-        connected = null;
-        preparedLease = null;
-        presentationRevision = 0;
-        acknowledgedPresentation = null;
-        presentationRequest = null;
-        webview = document.createElement("webview");
-        environmentReady = false;
-        hasMeasurement = false;
-        publish({
-          ...snapshot,
-          height: INLINE_VISUALIZATION_INITIAL_HEIGHT,
-          fullscreenHeight: null,
-          status: "loading",
-          error: null,
-        });
-        configureGuest();
-        await release;
-        await start(1);
+        recover(
+          error instanceof Error ? error : new Error("The interactive response did not start"),
+        );
         return;
       }
       fail(error);
@@ -769,6 +739,8 @@ export function createInlineVisualizationRuntime(input: {
     setActive: (value) => {
       if (controller.signal.aborted || active === value) return;
       active = value;
+      watchStartup();
+      if (active) void updateContext();
       presentationRevision += 1;
       actionController.abort();
       if (active) actionController = new AbortController();
@@ -797,9 +769,8 @@ export function createInlineVisualizationRuntime(input: {
     },
     dispose: () => {
       disposePromise ??= (async () => {
-        const teardown = !preparedLease
-          ? connected?.api.requestMcpAppsResourceTeardown({ timeoutMs: 500 }).catch(() => undefined)
-          : undefined;
+        const teardown = !preparedLease ? connected?.api.close().catch(() => undefined) : undefined;
+        clearTimeout(deadline);
         controller.abort();
         actionController.abort();
         annotations.dispose();

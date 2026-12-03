@@ -806,6 +806,7 @@ provides attribution, and removing it drops Agent authorship.
   MessagePort set, and forwards it through a process-wide guest registry. After
   initialization, business RPC travels directly over MessagePorts; guest
   preload exposes neither Electron IPC nor Node to widget JavaScript.
+- Inline visualizations use the same isolated Electron guest with a local shell. The preload owns the ports and places authored HTML in an opaque, scripts-only frame with a fixed resource policy. Only response actions from that frame reach the owning renderer. Native gesture and presentation checks still apply. Saved HTML has the same authority as a fresh document.
 - MCP App proxy authority is fixed to the owning thread and server. Tool calls
   resolve the latest server status for every call/list operation; Codex Apps
   remain within the origin tool's trusted connector or target while ordinary

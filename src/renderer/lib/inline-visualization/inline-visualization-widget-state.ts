@@ -44,14 +44,17 @@ export function resolveInlineVisualizationStateIdentity(input: {
   readonly threadId: string;
   readonly file: string;
   readonly resolvedPath: string | null;
+  readonly turnId?: string | null;
 }): CodexVisualizationStateIdentity | null {
   const declared = CodexVisualizationStateIdentitySchema.safeParse({
+    ...(input.turnId ? { turnId: input.turnId } : {}),
     hostId: input.hostId,
     threadId: input.threadId,
     path: input.file,
   });
   if (declared.success) return declared.data;
   const resolved = CodexVisualizationStateIdentitySchema.safeParse({
+    ...(input.turnId ? { turnId: input.turnId } : {}),
     hostId: input.hostId,
     threadId: input.threadId,
     path: input.resolvedPath,

@@ -1,3 +1,6 @@
+import floatingCore from "../../../../node_modules/@floating-ui/core/dist/floating-ui.core.umd.min.js?raw";
+import floatingDom from "../../../../node_modules/@floating-ui/dom/dist/floating-ui.dom.umd.min.js?raw";
+import lucide from "../../../../node_modules/lucide/dist/umd/lucide.min.js?raw";
 import { getIntl, type IntlShape } from "@/lib/i18n";
 import { guestDocumentChevronDownIcon } from "@/components/shared/icons/guest-document-icons";
 
@@ -576,23 +579,10 @@ function installCarousel(chevronDownIcon: string, copy: { previous: string; next
   }
 }
 
-function installLucide() {
-  const widgetWindow = window as Window & {
-    lucide?: { createIcons(options: { attrs: { width: number; height: number } }): void };
-  };
-  const initialize = () => widgetWindow.lucide?.createIcons({ attrs: { width: 16, height: 16 } });
-  if (widgetWindow.lucide != null) {
-    initialize();
-    return;
-  }
-  const script = document.getElementById("nodex-visualization-lucide");
-  script?.addEventListener("load", initialize, { once: true });
-  window.addEventListener("pagehide", () => script?.removeEventListener("load", initialize), {
-    once: true,
-  });
-}
-
-export function buildInlineVisualizationHelpers(intl: IntlShape = getIntl()): string {
+export function buildInlineVisualizationHelpers(
+  intl: IntlShape = getIntl(),
+  includeIcons = true,
+): string {
   const copy = {
     previous: intl.formatMessage({
       id: "lib.inlineVisualizationCarousel.previous",
@@ -603,9 +593,10 @@ export function buildInlineVisualizationHelpers(intl: IntlShape = getIntl()): st
       defaultMessage: "Next variant",
     }),
   };
-  return `<script src="https://unpkg.com/@floating-ui/core@1.7.3/dist/floating-ui.core.umd.min.js"></script>
-<script src="https://unpkg.com/@floating-ui/dom@1.7.4/dist/floating-ui.dom.umd.min.js"></script>
+  return `<script>if (!window.FloatingUIDOM) {
+${floatingCore}
+${floatingDom}
+}</script>
 <script>(${installTooltip.toString()})();(${installTabs.toString()})();(${installCarousel.toString()})(${JSON.stringify(guestDocumentChevronDownIcon).replaceAll("<", "\\u003c")},${JSON.stringify(copy).replaceAll("<", "\\u003c")});</script>
-<script id="nodex-visualization-lucide" async src="https://unpkg.com/lucide@1.17.0/dist/umd/lucide.js"></script>
-<script>(${installLucide.toString()})();</script>`;
+${includeIcons ? `<script>${lucide}</script><script>window.lucide.createIcons({icons:window.lucide.icons,attrs:{width:16,height:16}})</script>` : ""}`;
 }

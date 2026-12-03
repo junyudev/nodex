@@ -1,3 +1,4 @@
+import { isVisualizationSandbox } from "../../shared/mcp-app/visualization-sandbox";
 import { WebContentsDestructionSubscriptions } from "../platform/electron/WebContentsDestructionSubscriptions";
 import * as Effect from "effect/Effect";
 import * as Scope from "effect/Scope";
@@ -694,12 +695,13 @@ class McpAppSandboxHostState implements McpAppSandboxHost {
       this.#options.logger.warn("MCP App guest Session could not be configured", { error });
       return;
     }
-    void this.#coordinator.prewarmProtocol(decision.source.locale).catch((error: unknown) => {
-      this.#options.logger.warn("MCP App sandbox prewarm failed", {
-        error,
-        sandboxId: decision.sandboxId,
+    if (!isVisualizationSandbox(decision.source.subdomain))
+      void this.#coordinator.prewarmProtocol(decision.source.locale).catch((error: unknown) => {
+        this.#options.logger.warn("MCP App sandbox prewarm failed", {
+          error,
+          sandboxId: decision.sandboxId,
+        });
       });
-    });
 
     forceIsolatedGuestPreferences(
       webPreferences,
@@ -707,7 +709,7 @@ class McpAppSandboxHostState implements McpAppSandboxHost {
       lease.session,
       this.#options.guestPreloadPath,
     );
-    if (/^codex-inline-visualization-[0-9a-f]{16}$/u.test(decision.source.subdomain)) {
+    if (isVisualizationSandbox(decision.source.subdomain)) {
       webPreferences.focusOnNavigation = false;
     }
     webPreferences.partition = lease.partition;

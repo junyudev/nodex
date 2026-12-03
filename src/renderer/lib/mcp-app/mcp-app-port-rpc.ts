@@ -1,4 +1,6 @@
+import type { RESPONSE_ACTIONS } from "../../../shared/mcp-app/visualization-sandbox";
 import {
+  RESPONSE_PORTS,
   MCP_APP_REQUIRED_GUEST_PORT_NAMES,
   appendMcpAppSandboxInitId,
   parseMcpAppSandboxHostInitMessage,
@@ -156,20 +158,18 @@ export function createMcpAppHostHandlerPort(
   return channel.port2;
 }
 
-function createHostHandlerPorts(handlers: McpAppHostApiHandlers): {
-  ports: Record<keyof McpAppHostApiHandlers, MessagePort>;
-  values: MessagePort[];
-} {
+function createHostHandlerPorts(handlers: ResponseHostHandlers | McpAppHostApiHandlers) {
   const entries = Object.entries(handlers).map(
     ([name, handler]) => [name, createMcpAppHostHandlerPort(handler)] as const,
   );
   return {
-    ports: Object.fromEntries(entries) as Record<keyof McpAppHostApiHandlers, MessagePort>,
+    ports: Object.fromEntries(entries),
     values: entries.map(([, port]) => port),
   };
 }
 
 function mapNamedPorts(
+  required: readonly McpAppGuestPortName[],
   names: McpAppGuestPortName[],
   ports: readonly MessagePort[],
 ): Partial<Record<McpAppGuestPortName, MessagePort>> | null {
@@ -179,13 +179,13 @@ function mapNamedPorts(
     if (!port || typeof port.postMessage !== "function") return null;
     named[name] = port;
   }
-  if (!MCP_APP_REQUIRED_GUEST_PORT_NAMES.every((name) => named[name])) return null;
+  if (!required.every((name) => named[name])) return null;
   return named;
 }
 
 function requiredPort(
   ports: Partial<Record<McpAppGuestPortName, MessagePort>>,
-  name: (typeof MCP_APP_REQUIRED_GUEST_PORT_NAMES)[number],
+  name: McpAppGuestPortName,
 ): MessagePort {
   const port = ports[name];
   if (!port) throw new Error(`Missing MCP App port: ${name}`);
@@ -247,16 +247,21 @@ function createRunWidgetCode(
   };
 }
 
-export async function connectMcpAppSandbox(input: {
+export type ResponseHostHandlers = Pick<McpAppHostApiHandlers, (typeof RESPONSE_ACTIONS)[number]>;
+interface GuestConnectionInput<Handlers = McpAppHostApiHandlers> {
   expectedOrigin: string;
   expectedSandboxId: string;
-  handlers: McpAppHostApiHandlers;
+  handlers: Handlers;
   onSkybridgeCacheState?(state: "cold" | "warming" | "warm"): void;
   signal: AbortSignal;
   sourceUrl: string;
   timeoutMs?: number;
   webview: HTMLElement;
-}): Promise<ConnectedMcpAppSandbox> {
+}
+async function connectGuest(
+  input: GuestConnectionInput<ResponseHostHandlers>,
+  required: readonly McpAppGuestPortName[],
+) {
   const timeoutMs = input.timeoutMs ?? 20_000;
   const expectedInitId = crypto.randomUUID();
   const handshake = await new Promise<{
@@ -287,7 +292,7 @@ export async function connectMcpAppSandbox(input: {
       ) {
         return;
       }
-      const namedPorts = mapNamedPorts(init.portNames, event.ports);
+      const namedPorts = mapNamedPorts(required, init.portNames, event.ports);
       const replyPort = event.ports[init.portNames.length];
       if (!namedPorts || !replyPort) return;
       if (init.skybridgeCacheState) {
@@ -312,9 +317,51 @@ export async function connectMcpAppSandbox(input: {
   handshake.replyPort.postMessage(hostPorts.ports, hostPorts.values);
   handshake.replyPort.start();
 
+  return {
+    namedPorts: handshake.namedPorts,
+    initId: expectedInitId,
+    dispose: () => {
+      handshake.replyPort.close();
+      for (const port of Object.values(handshake.namedPorts)) port?.close();
+      for (const port of hostPorts.values) port.close();
+    },
+  };
+}
+
+export interface ResponseGuestApi {
+  mount: (input: { html: string; widgetId: string; widgetState: unknown }) => Promise<unknown>;
+  update: (globals: Record<string, unknown>) => Promise<unknown>;
+  close: () => Promise<unknown>;
+}
+export interface ConnectedResponseGuest {
+  api: ResponseGuestApi;
+  readonly initId?: string;
+  dispose(): void;
+}
+export async function connectResponseGuest(
+  input: GuestConnectionInput<ResponseHostHandlers>,
+): Promise<ConnectedResponseGuest> {
+  const { namedPorts, ...connection } = await connectGuest(input, RESPONSE_PORTS);
+  const mount = createMcpAppPortCall(requiredPort(namedPorts, "mountResponse"), input.signal);
+  const close = createMcpAppPortCall(requiredPort(namedPorts, "closeResponse"));
+  return {
+    ...connection,
+    api: {
+      mount: (value) => mount(value, { timeoutMs: null }),
+      update: createMcpAppPortCall(requiredPort(namedPorts, "updateResponse"), input.signal),
+      close: () => close(null, { timeoutMs: 500 }),
+    },
+  };
+}
+export async function connectMcpAppSandbox(
+  input: GuestConnectionInput,
+): Promise<ConnectedMcpAppSandbox> {
+  const { namedPorts, ...connection } = await connectGuest(
+    input,
+    MCP_APP_REQUIRED_GUEST_PORT_NAMES,
+  );
   const call = (name: (typeof MCP_APP_REQUIRED_GUEST_PORT_NAMES)[number]) =>
-    createMcpAppPortCall(requiredPort(handshake.namedPorts, name), input.signal);
-  const namedPorts = handshake.namedPorts;
+    createMcpAppPortCall(requiredPort(namedPorts, name), input.signal);
   const api: McpAppSkybridgeApi = {
     navigate: call("navigate"),
     notifyMcpAppsHostContext: call("notifyMcpAppsHostContext"),
@@ -335,13 +382,5 @@ export async function connectMcpAppSandbox(input: {
     setWidgetView: call("setWidgetView"),
   };
 
-  return {
-    api,
-    initId: expectedInitId,
-    dispose: () => {
-      handshake.replyPort.close();
-      for (const port of Object.values(handshake.namedPorts)) port?.close();
-      for (const port of hostPorts.values) port.close();
-    },
-  };
+  return { ...connection, api };
 }

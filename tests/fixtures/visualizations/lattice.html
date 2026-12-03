@@ -1,0 +1,38 @@
+<div id="fixture-workspace" style="font:14px system-ui;color:var(--foreground,#202124)">
+  <svg viewBox="0 0 680 210" style="width:100%;display:block;touch-action:none;cursor:crosshair" role="img" aria-label="Lattice and nearest point"></svg>
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:12px 0">
+    <label>X <input type="range" min="-6" max="6" step=".1" value="3.2"></label>
+    <label>Y <input type="range" min="-2" max="2" step=".1" value="1.2"></label>
+    <output aria-live="polite"></output>
+  </div>
+  <script>
+    (() => {
+      const root = document.getElementById("fixture-workspace");
+      const graph = root.querySelector("svg");
+      const [x, y] = root.querySelectorAll("input");
+      const points = [];
+      for (let j = -1; j <= 1; j++)
+        for (let i = -5; i <= 5; i++) points.push([2 * i + j, 2 * j]);
+      const u = a => 340 + 38 * a, v = b => 105 - 38 * b;
+      function draw() {
+        const a = Number(x.value), b = Number(y.value);
+        const distance = ([i, j]) => (i - a) ** 2 + (j - b) ** 2;
+        const [i, j] = points.reduce((p, q) => distance(p) <= distance(q) ? p : q);
+        graph.innerHTML = '<path d="M0 105H680M340 0V210" stroke="currentColor" opacity=".14"/>' +
+          points.map(([m,n]) => `<circle cx="${u(m)}" cy="${v(n)}" r="3" fill="currentColor" opacity=".55"/>`).join("") +
+          `<path d="M${u(a)} ${v(b)}L${u(i)} ${v(j)}" stroke="#d97706" stroke-dasharray="4 3"/>
+          <circle cx="${u(i)}" cy="${v(j)}" r="9" fill="none" stroke="#d97706" stroke-width="2"/>
+          <circle cx="${u(a)}" cy="${v(b)}" r="6" fill="#2875df" stroke="white" stroke-width="2"/>`;
+        root.querySelector("output").textContent = `(${a.toFixed(1)}, ${b.toFixed(1)}) → (${i}, ${j})`;
+      }
+      root.addEventListener("input", draw);
+      graph.addEventListener("pointerdown", event => {
+        const p = new DOMPoint(event.clientX,event.clientY).matrixTransform(graph.getScreenCTM().inverse());
+        x.value = (p.x - 340) / 38;
+        y.value = (105 - p.y) / 38;
+        draw();
+      });
+      draw();
+    })();
+  </script>
+</div>

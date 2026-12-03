@@ -11,17 +11,17 @@ import {
   createInlineVisualizationRuntime,
   type InlineVisualizationRuntime,
 } from "./inline-visualization-runtime";
-import type { connectMcpAppSandbox, McpAppSkybridgeApi } from "../mcp-app/mcp-app-port-rpc";
+import type { connectResponseGuest, ResponseGuestApi } from "../mcp-app/mcp-app-port-rpc";
 import "@/globals.css";
 
-type ConnectInput = Parameters<typeof connectMcpAppSandbox>[0];
+type ConnectInput = Parameters<typeof connectResponseGuest>[0];
 const boundary = vi.hoisted(() => ({
   connect:
     vi.fn<
-      (input: ConnectInput) => Promise<import("../mcp-app/mcp-app-port-rpc").ConnectedMcpAppSandbox>
+      (input: ConnectInput) => Promise<import("../mcp-app/mcp-app-port-rpc").ConnectedResponseGuest>
     >(),
 }));
-vi.mock("../mcp-app/mcp-app-port-rpc", () => ({ connectMcpAppSandbox: boundary.connect }));
+vi.mock("../mcp-app/mcp-app-port-rpc", () => ({ connectResponseGuest: boundary.connect }));
 vi.mock("../renderer-command", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../renderer-command")>()),
   invokeRendererControl: async () => true,
@@ -37,8 +37,6 @@ const guestErrors: string[] = [];
 const runtimes: InlineVisualizationRuntime[] = [];
 const runs = vi.fn();
 const globalsSent = vi.fn();
-const hostContextsSent = vi.fn();
-const themesSent = vi.fn();
 let rootStyle = "";
 let rootClass = "";
 let bodyStyle = "";
@@ -57,8 +55,6 @@ beforeEach(() => {
   bodyClass = document.body.className;
   runs.mockClear();
   globalsSent.mockClear();
-  hostContextsSent.mockClear();
-  themesSent.mockClear();
   boundary.connect.mockImplementation(async (input) => {
     const frame = document.createElement("iframe");
     document.body.append(frame);
@@ -70,58 +66,32 @@ beforeEach(() => {
       event.preventDefault();
     });
     const globals: Record<string, unknown> = {};
-    const update = async (value: Parameters<McpAppSkybridgeApi["setAdditionalGlobals"]>[0]) => {
-      Object.assign(globals, record(record(value).additionalGlobals));
+    const update = async (value: Parameters<ResponseGuestApi["update"]>[0]) => {
+      Object.assign(globals, value);
       globalsSent(value);
       if (!guest.openai) return;
       Object.assign(guest.openai, globals);
       guest.dispatchEvent(new guest.CustomEvent("openai:set_globals", { detail: { globals } }));
     };
     const control = vi.fn(async () => undefined);
-    const api: McpAppSkybridgeApi = {
-      navigate: control,
-      notifyMcpAppsHostContext: async (value) => {
-        hostContextsSent(value);
+    const api: ResponseGuestApi = {
+      update,
+      close: control,
+      mount: async (value) => {
+        runs(value);
+        guest.openai = {
+          ...globals,
+          callTool: async (name: string, args: unknown) => input.handlers.callTool(name, args),
+        };
+        guest.ResizeObserver = class {
+          observe() {}
+          disconnect() {}
+        } as unknown as typeof ResizeObserver;
+        guest.HTMLElement.prototype.getBoundingClientRect = () => new guest.DOMRect(0, 0, 300, 40);
+        guest.document.open();
+        guest.document.write(value.html);
+        guest.document.close();
       },
-      notifyMcpAppsMcpNotification: null,
-      notifyMcpAppsToolCancelled: control,
-      notifyMcpAppsToolInput: control,
-      notifyMcpAppsToolResult: control,
-      requestMcpAppsResourceTeardown: control,
-      setAdditionalGlobals: update,
-      setSafeArea: control,
-      setTheme: async (value) => {
-        themesSent(value);
-      },
-      setWidgetData: control,
-      setWidgetView: control,
-      runWidgetCode: (value) =>
-        (async function* () {
-          runs(value);
-          guest.openai = {
-            ...globals,
-            callTool: async (name: string, args: unknown) => input.handlers.callTool(name, args),
-          };
-          guest.ResizeObserver = class {
-            observe() {}
-            disconnect() {}
-          } as unknown as typeof ResizeObserver;
-          guest.HTMLElement.prototype.getBoundingClientRect = () =>
-            new guest.DOMRect(0, 0, 300, 40);
-          guest.document.open();
-          const html = record(value).html;
-          if (typeof html !== "string") throw new Error("Expected an authored document");
-          // This sandbox stand-in exercises the authored inline bootstrap and styles.
-          // Its fixture widgets do not use the third-party script libraries.
-          guest.document.write(
-            html.replace(
-              /<script\b[^>]*\s+src="https:\/\/unpkg\.com\/[^"]+"[^>]*><\/script>/gu,
-              "",
-            ),
-          );
-          guest.document.close();
-          yield { type: "environment_status", status: 2 };
-        })(),
     };
     return { api, dispose: () => {}, initId: "style-attempt" };
   });
@@ -336,8 +306,6 @@ test("drag and layout presentation changes send no widget context while fraction
   const frame = guests[0]!;
   const guest = frame.contentWindow as GuestWindow;
   globalsSent.mockClear();
-  hostContextsSent.mockClear();
-  themesSent.mockClear();
   const computedStyles = vi.spyOn(window, "getComputedStyle");
   try {
     await act(async () => {
@@ -347,8 +315,6 @@ test("drag and layout presentation changes send no widget context while fraction
       await Promise.resolve();
     });
     expect(globalsSent).not.toHaveBeenCalled();
-    expect(hostContextsSent).not.toHaveBeenCalled();
-    expect(themesSent).not.toHaveBeenCalled();
     expect(computedStyles).not.toHaveBeenCalled();
     await act(async () => {
       document.body.style.removeProperty("cursor");
@@ -360,8 +326,6 @@ test("drag and layout presentation changes send no widget context while fraction
       await Promise.resolve();
     });
     expect(globalsSent).not.toHaveBeenCalled();
-    expect(hostContextsSent).not.toHaveBeenCalled();
-    expect(themesSent).not.toHaveBeenCalled();
     await act(async () => {
       applyTypographyPreferences(
         document.documentElement,
@@ -377,8 +341,6 @@ test("drag and layout presentation changes send no widget context while fraction
       ),
     );
     expect(globalsSent).toHaveBeenCalledOnce();
-    expect(hostContextsSent).toHaveBeenCalledOnce();
-    expect(themesSent).toHaveBeenCalledOnce();
     await act(async () => {
       document.body.style.setProperty("--cursor-interaction", "default");
       await Promise.resolve();
@@ -389,8 +351,6 @@ test("drag and layout presentation changes send no widget context while fraction
       ),
     );
     expect(globalsSent).toHaveBeenCalledTimes(2);
-    expect(hostContextsSent).toHaveBeenCalledTimes(2);
-    expect(themesSent).toHaveBeenCalledTimes(2);
     expect(guests[0]).toBe(frame);
     expect(runs).toHaveBeenCalledOnce();
   } finally {
@@ -422,12 +382,8 @@ test("native resize callbacks publish only changed content width and are fenced 
     });
     await waitFor(() => expect(runtime.getSnapshot().status).toBe("ready"));
     expect((guests[0]!.contentWindow as GuestWindow).openai.maxWidth).toBe(500);
-    expect(hostContextsSent.mock.calls.at(-1)?.[0].hostContext.containerDimensions.maxWidth).toBe(
-      500,
-    );
+
     globalsSent.mockClear();
-    hostContextsSent.mockClear();
-    themesSent.mockClear();
     const observer = observers[0]!;
     await act(async () => {
       resizeCallback([], observer);
@@ -436,8 +392,6 @@ test("native resize callbacks publish only changed content width and are fenced 
       await Promise.resolve();
     });
     expect(globalsSent).not.toHaveBeenCalled();
-    expect(hostContextsSent).not.toHaveBeenCalled();
-    expect(themesSent).not.toHaveBeenCalled();
     await act(async () => {
       width = 610;
       resizeCallback([], observer);
@@ -445,17 +399,12 @@ test("native resize callbacks publish only changed content width and are fenced 
       await Promise.resolve();
     });
     expect(globalsSent).toHaveBeenCalledOnce();
-    expect(hostContextsSent).toHaveBeenCalledOnce();
-    expect(themesSent).toHaveBeenCalledOnce();
-    expect(globalsSent.mock.calls[0]?.[0].additionalGlobals.maxWidth).toBe(600);
-    expect(hostContextsSent.mock.calls[0]?.[0].hostContext.containerDimensions.maxWidth).toBe(600);
+    expect(globalsSent.mock.calls[0]?.[0].maxWidth).toBe(600);
     await act(async () => {
       runtime.setDisplayMode("inline");
       await Promise.resolve();
     });
     expect(globalsSent).toHaveBeenCalledTimes(2);
-    expect(hostContextsSent).toHaveBeenCalledTimes(2);
-    expect(themesSent).toHaveBeenCalledTimes(2);
     await act(async () => {
       resizeCallback([], observer);
       await runtime.dispose();
@@ -465,8 +414,6 @@ test("native resize callbacks publish only changed content width and are fenced 
     });
     expect(disconnect).toHaveBeenCalledOnce();
     expect(globalsSent).toHaveBeenCalledTimes(2);
-    expect(hostContextsSent).toHaveBeenCalledTimes(2);
-    expect(themesSent).toHaveBeenCalledTimes(2);
     expect(runs).toHaveBeenCalledOnce();
   } finally {
     vi.unstubAllGlobals();

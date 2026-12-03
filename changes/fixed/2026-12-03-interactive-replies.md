@@ -1,0 +1,1 @@
+Self-contained interactive replies now open offline and keep their original content when the source file changes. Nodex retries stalled replies and can show a recent preview while interaction returns.

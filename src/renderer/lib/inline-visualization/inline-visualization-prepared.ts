@@ -5,9 +5,9 @@ import {
 } from "../../../shared/mcp-app/mcp-app-sandbox-contract";
 import { invokeRendererControl } from "../renderer-command";
 import {
-  connectMcpAppSandbox,
-  type ConnectedMcpAppSandbox,
-  type McpAppHostApiHandlers,
+  connectResponseGuest,
+  type ConnectedResponseGuest,
+  type ResponseHostHandlers,
 } from "../mcp-app/mcp-app-port-rpc";
 
 export interface InlineVisualizationPreparedLease {
@@ -18,10 +18,9 @@ export interface InlineVisualizationPreparedLease {
   readonly presentationRevision: number;
   readonly prepare: (container: HTMLElement) => Promise<void>;
   readonly activate: (input: {
-    readonly handlers: McpAppHostApiHandlers;
+    readonly handlers: ResponseHostHandlers;
     readonly signal: AbortSignal;
-    readonly onSkybridgeCacheState?: (state: "cold" | "warming" | "warm") => void;
-  }) => Promise<ConnectedMcpAppSandbox>;
+  }) => Promise<ConnectedResponseGuest>;
   /** Revokes delegates and detaches the guest synchronously before awaiting native cleanup. */
   readonly dispose: () => Promise<void>;
 }
@@ -35,11 +34,9 @@ export function createInlineVisualizationPreparedLease(
   const controller = new AbortController();
   const scopeId = `standby:${crypto.randomUUID()}`;
   let identity: McpAppSandboxIdentity | null = null;
-  let connected: ConnectedMcpAppSandbox | null = null;
-  let handlers: McpAppHostApiHandlers | null = null;
+  let connected: ConnectedResponseGuest | null = null;
+  let handlers: ResponseHostHandlers | null = null;
   let consumerSignal: AbortSignal | null = null;
-  let consumerCacheState: ((state: "cold" | "warming" | "warm") => void) | undefined;
-  let cacheState: "cold" | "warming" | "warm" | undefined;
   let activated = false;
   let disposed = false;
   let prepared = false;
@@ -51,29 +48,17 @@ export function createInlineVisualizationPreparedLease(
   element.setAttribute("title", "Interactive response");
   element.setAttribute("data-inline-visualization-standby", "warming");
 
-  const forward = (name: keyof McpAppHostApiHandlers, required: boolean, args: unknown[]) => {
+  const forward = (name: keyof ResponseHostHandlers, required: boolean, args: unknown[]) => {
     if (handlers) return handlers[name](...args);
     if (required) throw new Error("The prepared interactive response is inactive");
     return undefined;
   };
-  const delegates: McpAppHostApiHandlers = {
-    callMcp: (...args) => forward("callMcp", true, args),
+  const delegates: ResponseHostHandlers = {
     callTool: (...args) => forward("callTool", true, args),
-    notifyBackgroundColor: (...args) => forward("notifyBackgroundColor", false, args),
-    notifyEnvironmentError: (...args) => {
-      if (handlers) return handlers.notifyEnvironmentError(...args);
-      void dispose();
-      return undefined;
-    },
-    notifyIntrinsicHeight: (...args) => forward("notifyIntrinsicHeight", false, args),
-    notifyIntrinsicWidth: (...args) => forward("notifyIntrinsicWidth", false, args),
-    notifyNavigation: (...args) => forward("notifyNavigation", false, args),
-    notifySecurityPolicyViolation: (...args) =>
-      forward("notifySecurityPolicyViolation", false, args),
     openExternal: (...args) => forward("openExternal", true, args),
     requestDisplayMode: (...args) => forward("requestDisplayMode", true, args),
     sendFollowUpMessage: (...args) => forward("sendFollowUpMessage", true, args),
-    sendInstrument: (...args) => forward("sendInstrument", false, args),
+
     updateWidgetState: (...args) => forward("updateWidgetState", false, args),
   };
   const guestExited = () => {
@@ -90,15 +75,11 @@ export function createInlineVisualizationPreparedLease(
     handlers = null;
     consumerSignal?.removeEventListener("abort", abortConsumer);
     consumerSignal = null;
-    consumerCacheState = undefined;
     const api = connected;
     const initId =
       api?.initId ?? parseMcpAppSandboxSourceUrl(element.getAttribute("src") ?? "")?.initId;
     const releaseInput = identity && initId ? { sandboxId: identity.sandboxId, initId } : null;
-    const teardown =
-      activated && api
-        ? api.api.requestMcpAppsResourceTeardown({ timeoutMs: 500 }).catch(() => undefined)
-        : Promise.resolve();
+    const teardown = activated && api ? api.api.close().catch(() => undefined) : Promise.resolve();
     controller.abort();
     exitEvents.forEach((name) => element.removeEventListener(name, guestExited));
     api?.dispose();
@@ -149,14 +130,10 @@ export function createInlineVisualizationPreparedLease(
       });
       if (disposed) return;
       element.setAttribute("partition", identity.partition);
-      const connection = connectMcpAppSandbox({
+      const connection = connectResponseGuest({
         expectedOrigin: identity.origin,
         expectedSandboxId: identity.sandboxId,
         handlers: delegates,
-        onSkybridgeCacheState: (state) => {
-          cacheState = state;
-          consumerCacheState?.(state);
-        },
         signal: controller.signal,
         sourceUrl: identity.sourceUrl,
         webview: element,
@@ -192,9 +169,7 @@ export function createInlineVisualizationPreparedLease(
       activated = true;
       handlers = input.handlers;
       consumerSignal = input.signal;
-      consumerCacheState = input.onSkybridgeCacheState;
       consumerSignal.addEventListener("abort", abortConsumer, { once: true });
-      if (cacheState) input.onSkybridgeCacheState?.(cacheState);
       element.removeAttribute("data-inline-visualization-standby");
       return connected;
     },

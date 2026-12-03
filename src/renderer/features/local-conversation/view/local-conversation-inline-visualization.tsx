@@ -5,7 +5,7 @@ import { SPACE_ACTION_REASON_MESSAGES } from "../../../../shared/space-connectio
 import { useContext, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { codexVisualizationQueryOptions } from "../../../lib/codex-visualizations";
-import { INLINE_VISUALIZATION_INITIAL_HEIGHT } from "../../../lib/inline-visualization/inline-visualization-document";
+import { INLINE_VISUALIZATION_INITIAL_HEIGHT } from "../../../lib/inline-visualization/inline-visualization-size";
 import { resolveInlineVisualizationSourceThreadId } from "../../../lib/inline-visualization/inline-visualization-directives";
 import {
   canExpandInlineVisualization,
@@ -88,6 +88,7 @@ export function LocalConversationInlineVisualization({
         file,
         occurrence,
       }}
+      preserve={!context.markdownStreaming}
       turnId={context.turnId}
       attempt={attempt}
       mode={mode}
@@ -97,6 +98,7 @@ export function LocalConversationInlineVisualization({
 }
 
 function LoadedVisualization({
+  preserve,
   owner,
   identity,
   turnId,
@@ -104,6 +106,7 @@ function LoadedVisualization({
   retry,
   mode,
 }: {
+  readonly preserve: boolean;
   readonly owner: InlineVisualizationFrameOwner;
   readonly identity: InlineVisualizationFrameIdentity;
   readonly turnId: string | null;
@@ -119,7 +122,7 @@ function LoadedVisualization({
         hostId: identity.readHostId,
         sourceThreadId: identity.sourceThreadId,
         file: identity.file,
-        ...(turnId ? { turnId } : {}),
+        ...(turnId ? { turnId, preserve } : {}),
       },
       identity.occurrence,
       "inline",
@@ -137,12 +140,13 @@ function LoadedVisualization({
     loaded && fragment?.contents != null
       ? {
           identity,
-          fragment: { contents: fragment.contents, path: fragment.path },
+          fragment: { ...fragment, contents: fragment.contents },
           stateIdentity: resolveInlineVisualizationStateIdentity({
             hostId: identity.hostId,
             threadId: identity.threadId,
             file: identity.file,
             resolvedPath: fragment.path,
+            turnId,
           }),
           attempt,
           canExpand: canExpandInlineVisualization({ mode, variant: "inline" }),

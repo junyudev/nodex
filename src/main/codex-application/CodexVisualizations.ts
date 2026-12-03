@@ -21,6 +21,7 @@ import { ConversationEntityMap } from "./internal/ConversationEntityMap";
 
 export const CODEX_VISUALIZATION_MAX_BYTES = 5_000_000;
 const readSchema = Schema.Struct({
+  preserve: Schema.optionalKey(Schema.Boolean),
   hostId: Schema.Trimmed.check(Schema.isMinLength(1)),
   sourceThreadId: Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_.%:-]+$/)),
   file: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(8_192)),
@@ -143,6 +144,12 @@ export const live: Layer.Layer<
             : input.file !== name
         )
           return yield* invalid("file-path");
+        const archive =
+          input.preserve && input.turnId
+            ? files.archive(config.nodexHome, { ...input, turnId: input.turnId })
+            : null;
+        const saved = archive ? yield* archive.read : null;
+        if (saved) return saved;
         const local = host.descriptor.kind === "local";
         const connection = local ? null : yield* gateway.connection(input.hostId);
         if (connection && connection.kind !== "ready") return yield* invalid("host-lifetime");
@@ -273,7 +280,9 @@ export const live: Layer.Layer<
             !areStructurallyEqual(workspace, yield* context.read(input.sourceThreadId))
           )
             return yield* invalid("workspace-lifetime");
-          return { contents: result.contents, path: candidate.path };
+          const document = { contents: result.contents, path: candidate.path };
+          if (!archive) return document;
+          return yield* archive.save(document).pipe(Effect.catch(() => Effect.succeed(document)));
         }
         return { contents: null, path: null };
       },

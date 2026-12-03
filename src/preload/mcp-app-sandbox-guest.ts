@@ -1,14 +1,37 @@
+import { isVisualizationSandbox } from "../shared/mcp-app/visualization-sandbox";
+import { startVisualizationGuest } from "./visualization-guest";
 import { ipcRenderer } from "electron";
 import {
+  RESPONSE_PORTS,
   MCP_APP_OPTIONAL_GUEST_PORT_NAMES,
   MCP_APP_REQUIRED_GUEST_PORT_NAMES,
   MCP_APP_SANDBOX_GUEST_MESSAGE_CHANNEL,
   parseMcpAppSandboxSourceUrl,
-  type McpAppGuestPortName,
 } from "../shared/mcp-app/mcp-app-sandbox-contract";
 
 const source = parseMcpAppSandboxSourceUrl(window.location.href);
-let initializationConsumed = false;
+const local = source && isVisualizationSandbox(source.subdomain);
+if (local && source.initId && window.top === window) {
+  const { initId, origin } = source;
+  window.addEventListener(
+    "DOMContentLoaded",
+    () => {
+      const ports = startVisualizationGuest();
+      ipcRenderer.postMessage(
+        MCP_APP_SANDBOX_GUEST_MESSAGE_CHANNEL,
+        {
+          initId,
+          origin,
+          portNames: [...RESPONSE_PORTS],
+          type: "init",
+        },
+        ports,
+      );
+    },
+    { once: true },
+  );
+}
+let initializationConsumed = Boolean(local);
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
@@ -40,9 +63,7 @@ window.addEventListener("message", (event) => {
   if (data?.type !== "init" || !ports || !isMessagePort(replyPort)) return;
 
   const allPortNames = [...MCP_APP_REQUIRED_GUEST_PORT_NAMES, ...MCP_APP_OPTIONAL_GUEST_PORT_NAMES];
-  const portNames = allPortNames.filter((name): name is McpAppGuestPortName =>
-    isMessagePort(ports[name]),
-  );
+  const portNames = allPortNames.filter((name) => isMessagePort(ports[name]));
   if (MCP_APP_REQUIRED_GUEST_PORT_NAMES.some((name) => !isMessagePort(ports[name]))) {
     return;
   }

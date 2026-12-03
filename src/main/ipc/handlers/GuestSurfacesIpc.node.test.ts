@@ -70,7 +70,10 @@ describe("CodexVisualizationStateIpc", () => {
               identity: { libraryId: "personal" },
             } as CoreAuthority["Service"]),
             Layer.succeed(ProfilePersistedAtoms, store),
-            stateLive.pipe(Layer.provide(Layer.succeed(ProfilePersistedAtoms, store))),
+            stateLive.pipe(
+              Layer.provide(testLayer()),
+              Layer.provide(Layer.succeed(ProfilePersistedAtoms, store)),
+            ),
             testLayer({ nodexHome: home, rendererUrl: "http://localhost:5173" }),
             Layer.succeed(
               ElectronIpc,
