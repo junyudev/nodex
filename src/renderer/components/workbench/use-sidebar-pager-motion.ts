@@ -205,6 +205,8 @@ function createSidebarPagerMotion() {
     }
     ease(list, height, () => {
       list.folding = false;
+      // The animation can finish before ResizeObserver delivers the final height.
+      keepPager?.();
       unpin(list);
       onFolded();
       // The covered rows leave in the next commit; the clip already has their height.

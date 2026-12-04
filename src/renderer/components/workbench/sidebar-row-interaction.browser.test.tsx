@@ -415,7 +415,11 @@ describe("sidebar paginated items", () => {
   }
 
   /** Presses a pager button, then samples each frame until the rows let go of their height. */
-  async function press(name: "Show more" | "Show less", view: ReturnType<typeof render>) {
+  async function press(
+    name: "Show more" | "Show less",
+    view: ReturnType<typeof render>,
+    advanceFrame?: (height: number) => void,
+  ) {
     const clip = view.container.querySelector<HTMLElement>("[data-sidebar-paginated-rows]");
     if (!clip) throw new Error("Expected paginated rows");
     const button = view.getByRole("button", { name });
@@ -435,6 +439,7 @@ describe("sidebar paginated items", () => {
         pagerTop: pager.getBoundingClientRect().top,
       });
       await act(async () => {
+        advanceFrame?.(edge.height);
         await nextFrame();
       });
     }
@@ -485,7 +490,9 @@ describe("sidebar paginated items", () => {
     expect(less.clip.style.overflow).toBe("");
   });
 
-  test("Show less keeps the pager where it was pressed when the rows' top has scrolled away", async () => {
+  test("Show less keeps the pager where it was pressed when the rows' top has scrolled away", async ({
+    onTestFinished,
+  }) => {
     const view = render(
       <div data-testid="sidebar" style={{ height: 300, overflowY: "auto" }}>
         <div style={{ height: 200 }} />
@@ -503,7 +510,14 @@ describe("sidebar paginated items", () => {
       await nextFrame();
     });
 
-    const less = await press("Show less", view);
+    // Once the fold starts, let the next frame land past the end of the animation.
+    vi.useFakeTimers({ toFake: ["performance"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const less = await press("Show less", view, (height) => {
+      vi.advanceTimersByTime(height < 25 * ROW_HEIGHT ? 1000 : 16);
+    });
     // The sidebar scrolls back with the fold, so the pager never leaves the pressed spot.
     expect(less.samples.some((sample) => sample.rows === 25)).toBe(true);
     expect(less.samples.every((sample) => Math.abs(sample.pagerTop - less.pressedAt) < 1)).toBe(
