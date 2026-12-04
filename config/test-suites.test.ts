@@ -4,6 +4,7 @@ import {
   AGENT_EVAL_DESKTOP_ENVIRONMENT_TEST,
   nativeRequirements,
   NATIVE_PIP_PROBE_TEST,
+  MAC_DICTATION_HELPER_TEST,
   NODEX_CLI_BOOTSTRAP_TEST,
   SCOPED_AGENT_CORE_TEST,
   HOST_SERVE_PLATFORM_TEST,
@@ -134,13 +135,20 @@ describe("application test ownership", () => {
   });
 
   test.each(["darwin", "linux", "win32"] as const)(
-    "prepares the production PiP addon only for its macOS test on %s",
+    "prepares only the native helpers selected for this platform on %s",
     (platform) => {
       const expected = platform === "darwin" ? ["agent-runtime"] : [];
       expect(nativeRequirements("unit", undefined, platform)).toEqual(
-        platform === "win32" ? ["windows-maintenance"] : expected,
+        platform === "win32"
+          ? ["windows-maintenance"]
+          : platform === "darwin"
+            ? ["agent-runtime", "dictation-helper"]
+            : [],
       );
       expect(nativeRequirements("unit", [NATIVE_PIP_PROBE_TEST], platform)).toEqual(expected);
+      expect(nativeRequirements("unit", [MAC_DICTATION_HELPER_TEST], platform)).toEqual(
+        platform === "darwin" ? ["dictation-helper"] : [],
+      );
       expect(nativeRequirements("unit", [], platform)).toEqual([]);
       expect(nativeRequirements("unit", ["scripts/testing/run-tests.test.ts"], platform)).toEqual(
         [],

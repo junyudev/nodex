@@ -1,20 +1,11 @@
-import { spawn, execFileSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import path from "node:path";
-import { beforeAll, expect, test } from "vitest";
+import { expect, test } from "vitest";
 import { MAC_DICTATION_HELPER_PROTOCOL_VERSION } from "../src/main/dictation/mac-dictation-native-helper-client";
 
 const helper = path.resolve(".generated/dev-runtime/bin/nodex-dictation-helper");
 const macOS = process.platform === "darwin";
-
-beforeAll(() => {
-  if (!macOS) return;
-  // A cold Swift build needs its own preparation budget, separate from RPC deadlines.
-  execFileSync("vp", ["run", "dictation-helper:build:dev"], {
-    stdio: "pipe",
-    timeout: 55_000,
-  });
-});
 
 test.skipIf(!macOS)("replies to newline commands while its stdin pipe remains open", async () => {
   const child = spawn(helper, [], { stdio: ["pipe", "pipe", "pipe"] });

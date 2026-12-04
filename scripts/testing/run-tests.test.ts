@@ -116,7 +116,7 @@ describe("test execution", () => {
       signal: new AbortController().signal,
       prepare: async (artifacts) => {
         expect(artifacts).toEqual([
-          ...(process.platform === "darwin" ? ["agent-runtime"] : []),
+          ...(process.platform === "darwin" ? ["agent-runtime", "dictation-helper"] : []),
           ...(process.platform === "win32" ? ["windows-maintenance"] : []),
           "core-server",
           "yjs-yrs-bridge",

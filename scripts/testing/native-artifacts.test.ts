@@ -75,7 +75,7 @@ describe("native test preparation", () => {
           return { exitCode: 7, signal: null, durationMs: 1 };
         },
       }),
-    ).rejects.toThrow("Agent runtime test preparation failed (exit 7)");
+    ).rejects.toThrow("agent-runtime test preparation failed (exit 7)");
     expect(calls).toBe(1);
   });
   test("requests only required targets with no duplicate package selections", () => {

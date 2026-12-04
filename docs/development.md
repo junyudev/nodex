@@ -1225,7 +1225,7 @@ inspect production artifacts must declare them in `config/test-suites.ts`;
 fixture-only tests create their own temporary outputs instead of reading a
 pre-existing application build. Run artifact-dependent files through their
 suite command; direct `vp test` invocations bypass preparation.
-On macOS, the unit suite's static PiP addon check
+On macOS, the unit runner builds the Swift dictation helper before starting its pipe-protocol test. The static PiP addon check
 stages the locked production Agent runtime, including Browser, through the
 verified `cache.local` materializers. It never loads the addon or opens native
 windows, and requires no Electron application build. Unrelated focused unit

@@ -18,9 +18,10 @@ export const APP_TEST_SUITES = [
 export type SuiteId = (typeof APP_TEST_SUITES)[number];
 export type TestRuntime = "host-node" | "electron-node" | "jsdom" | "chromium";
 export type NativeExecutableId = "core-server" | "yjs-yrs-bridge" | "cli" | "windows-maintenance";
-export type NativeArtifactId = NativeExecutableId | "agent-runtime";
+export type NativeArtifactId = NativeExecutableId | "agent-runtime" | "dictation-helper";
 export const isNativeExecutable = (artifact: NativeArtifactId): artifact is NativeExecutableId =>
-  artifact !== "agent-runtime";
+  artifact !== "agent-runtime" && artifact !== "dictation-helper";
+export const MAC_DICTATION_HELPER_TEST = "scripts/macos-dictation-helper.test.ts";
 export const NATIVE_PIP_PROBE_TEST = "scripts/desktop-tools/probe-remote-hosted-pip-native.test.ts";
 export const NODEX_CLI_BOOTSTRAP_TEST = "src/main/platform/node/NodexCliBootstrap.node.test.ts";
 export const SCOPED_AGENT_CORE_TEST = "src/main/platform/node/ScopedAgentCoreServer.node.test.ts";
@@ -124,7 +125,7 @@ const suites: Readonly<Record<SuiteId, TestSuite>> = {
       "src/renderer/**/*.stress.node.test.{ts,tsx}",
       "packages/landing/src/**/*.stress.test.ts",
     ],
-    native: ["agent-runtime"],
+    native: ["agent-runtime", "dictation-helper"],
   },
   "effect-codex": {
     config: "config/vitest.effect-codex.config.ts",
@@ -302,9 +303,12 @@ export function nativeRequirements(
       ? ["windows-maintenance" as const]
       : [];
   if (suite === "unit") {
-    return platform === "darwin" && (!files || files.includes(NATIVE_PIP_PROBE_TEST))
-      ? suites[suite].native
-      : maintenance;
+    if (platform !== "darwin") return maintenance;
+    if (!files) return suites.unit.native;
+    return [
+      ...(files.includes(NATIVE_PIP_PROBE_TEST) ? ["agent-runtime" as const] : []),
+      ...(files.includes(MAC_DICTATION_HELPER_TEST) ? ["dictation-helper" as const] : []),
+    ];
   }
   if (!files) return [...suites[suite].native, ...maintenance];
   if (files.length === 0) return [];

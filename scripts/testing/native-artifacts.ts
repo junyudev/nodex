@@ -116,16 +116,21 @@ export async function prepareNativeArtifacts(
     readonly execute?: typeof runCommand;
   },
 ): Promise<PreparedNativeArtifacts> {
-  if (artifacts.includes("agent-runtime")) {
+  const preparationScripts = {
+    "agent-runtime": "stage:codex-runtime:mac:cached",
+    "dictation-helper": "dictation-helper:build:dev",
+  } as const;
+  for (const artifact of new Set(artifacts)) {
+    if (isNativeExecutable(artifact)) continue;
     const staged = await (context.execute ?? runCommand)({
       command: "vp",
-      args: ["run", "stage:codex-runtime:mac:cached"],
+      args: ["run", preparationScripts[artifact]],
       cwd: context.repositoryRoot,
       env: context.env,
       signal: context.signal,
     });
     if (staged.exitCode !== 0)
-      throw new Error("Agent runtime test preparation failed (exit " + staged.exitCode + ").");
+      throw new Error(artifact + " test preparation failed (exit " + staged.exitCode + ").");
   }
   const executables = artifacts.filter(isNativeExecutable);
   const args = cargoBuildArguments(executables, context.profile);
