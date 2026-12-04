@@ -28,6 +28,7 @@ void app.whenReady().then(async () => {
       shows,
       focusEvents,
       dockVisible: app.dock?.isVisible(),
+      appActive: process.platform === "darwin" ? app.isActive() : undefined,
     }),
   };
   const html = `<!doctype html><style>body{background:rgb(12,34,56)}</style>
