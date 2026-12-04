@@ -256,6 +256,7 @@ patchedDependencies:
   node-gyp@13.1.0: 77d8f63e43c52a1e4ebd34ea804f71a66b5478b60f05a95686e7a80d471da352
   prosemirror-tables@1.8.5: b196573b1184d8b7885c7331cd28cb1b690d50da0ef3f565186577e996790618
   prosemirror-view@1.42.8: f08e86eb91a8df96ec7145ae256ed08aaeb04c50647aac525a11e05e03e75c42
+  sonner@2.0.8: 0ff3d517874624a10376daeabeeece2c71aa7d47ba64e1211b00e518f1daa965
   vitest@5.1.1: 12167d9845fb6b632f47b2bec6ae7a2ec095024d19fc9942372aa4630e32b4fe
   y-prosemirror@1.3.7: 1455252e42a8d5765c73ee98bfda5934fb8398a5a8f15cc58a44c1d8439ef375
   yjs@13.6.33: 09c0c6e7128bc2a5d3528e5a802447c68730eb5ca0eccf7aaf04b95a71d5ca87
@@ -726,7 +727,7 @@ importers:
         version: 10.1.0(supports-color@10.2.2)
       sonner:
         specifier: 2.0.8
-        version: 2.0.8(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: 2.0.8(patch_hash=0ff3d517874624a10376daeabeeece2c71aa7d47ba64e1211b00e518f1daa965)(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       stream-json:
         specifier: 3.9.0
         version: 3.9.0
@@ -22807,7 +22808,7 @@ snapshots:
       '@solid-primitives/transition-group': 1.1.2(solid-js@1.9.17)
       solid-js: 1.9.17
 
-  sonner@2.0.8(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+  sonner@2.0.8(patch_hash=0ff3d517874624a10376daeabeeece2c71aa7d47ba64e1211b00e518f1daa965)(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { act, fireEvent, waitFor } from "@testing-library/react";
 import { installAsyncRequestAnimationFrame } from "@/test/browser-globals";
 import { render, settleAsyncRender } from "@/test/dom";
@@ -67,31 +67,6 @@ describe("Nodex toast system", () => {
 
     expect(__getNodexToastSnapshotForTests()).toEqual([]);
     await waitFor(() => expect(view.queryByText("Closable toast")).toBeNull());
-  });
-
-  test("keeps sticky toasts open until they are explicitly closed", async () => {
-    const view = render(<ToastHarness />);
-
-    await show(() => {
-      toast.info("Sticky toast", { duration: 0 });
-    });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    });
-
-    expect(view.getByText("Sticky toast")).toBeTruthy();
-  });
-
-  test("closes a toast by itself after its duration", async () => {
-    const view = render(<ToastHarness />);
-
-    await show(() => {
-      toast.info("Short toast", { duration: 20 });
-    });
-    expect(view.getByText("Short toast")).toBeTruthy();
-
-    await waitFor(() => expect(__getNodexToastSnapshotForTests()).toEqual([]));
-    await waitFor(() => expect(view.queryByText("Short toast")).toBeNull());
   });
 
   test("replaces older toasts with the same logical id", async () => {
@@ -245,30 +220,64 @@ describe("Nodex toast system", () => {
     expect(view.getByRole("button", { name: "Older" })).toBeTruthy();
   });
 
-  test("hovering the stack holds a toast with actions but not a bare confirmation", async () => {
-    const view = render(<ToastHarness />);
+  describe("notification lifetimes", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
 
-    await show(() => {
-      toast.success("Saved", { duration: 30 });
+    const advanceClock = async (milliseconds: number) => {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(milliseconds);
+      });
+    };
+
+    // Let React commit each expiry, removal and subsequent countdown before moving the clock.
+    const finishTimers = async () => {
+      while (vi.getTimerCount() > 0) {
+        await act(async () => {
+          await vi.advanceTimersToNextTimerAsync();
+        });
+      }
+    };
+
+    test("expires a timed notification while a sticky one stays open", async () => {
+      const view = render(<ToastHarness />);
+      toast.info("Sticky toast", { duration: 0 });
+      toast.info("Short toast", { duration: 1000 });
+      await advanceClock(0);
+      expect(view.getByText("Short toast")).toBeTruthy();
+      await advanceClock(999);
+      expect(__getNodexToastSnapshotForTests()).toHaveLength(2);
+      await advanceClock(1);
+      expect(__getNodexToastSnapshotForTests().map((record) => record.title)).toEqual([
+        "Sticky toast",
+      ]);
+      await finishTimers();
+      expect(view.queryByText("Short toast")).toBeNull();
+      expect(view.getByText("Sticky toast")).toBeTruthy();
+    });
+
+    test("keeps Undo available under the pointer after a confirmation leaves the stack", async () => {
+      const view = render(<ToastHarness />);
+      toast.success("Saved", { duration: 1000 });
       toast.info("Archived chat", {
-        duration: 30,
+        duration: 1000,
         action: { label: "Undo", onClick: () => undefined },
       });
-    });
-
-    const stack = view.baseElement.querySelector("[data-sonner-toaster]");
-    if (!stack) throw new Error("Expected the toast stack.");
-    await act(async () => {
+      await advanceClock(0);
+      const stack = view.baseElement.querySelector("[data-sonner-toaster]");
+      if (!stack) throw new Error("Expected the toast stack.");
       fireEvent.mouseEnter(stack);
-      fireEvent.mouseMove(stack);
-      await Promise.resolve();
+      await finishTimers();
+      expect(view.queryByText("Saved")).toBeNull();
+      expect(view.getByRole("button", { name: "Undo" })).toBeTruthy();
+      fireEvent.mouseLeave(stack);
+      await finishTimers();
+      expect(view.queryByRole("button", { name: "Undo" })).toBeNull();
     });
-
-    await waitFor(() =>
-      expect(__getNodexToastSnapshotForTests().map((record) => record.title)).toEqual([
-        "Archived chat",
-      ]),
-    );
   });
 
   test("exposes the shared controller through useToaster", async () => {

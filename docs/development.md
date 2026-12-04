@@ -37,6 +37,9 @@ Do not add release-age exclusions to resolve peer conflicts. Run `vp install`,
 - Base UI `1.9.0` queued popup focus must respect an already focused open descendant
   in the same floating tree. Its runtime patch covers both module formats; retain
   the controlled-frame menu regression when updating the package.
+- Sonner keeps a hovered notification's countdown paused when another notification
+  leaves. Its patch resets the stack when it empties. Verify hover and expiry in
+  `toast.test.tsx` when updating Sonner.
 - `@vitest/browser` retains WebSocket close codes and reasons in its
   existing debug log. The patch changes diagnostics only; remove it when upstream
   provides equivalent disconnect attribution.

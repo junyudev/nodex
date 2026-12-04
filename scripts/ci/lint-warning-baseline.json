@@ -294,9 +294,6 @@
   "src/renderer/components/ui/context-menu.browser.test.tsx": {
     "nodex(no-real-time-wait-in-tests)": 1
   },
-  "src/renderer/components/ui/toast.test.tsx": {
-    "nodex(no-real-time-wait-in-tests)": 1
-  },
   "src/renderer/components/workbench/database-list/use-database-list-window.node.test.ts": {
     "nodex(no-real-time-wait-in-tests)": 1
   },

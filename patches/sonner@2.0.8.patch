@@ -1,0 +1,30 @@
+diff --git a/dist/index.js b/dist/index.js
+index 394dbc2272f43b84642b0f9d5cc7eb1eacb0ffb3..ea4d4ab961288c3aed42b4e683fbca73ac48c4cc 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -1104,8 +1104,8 @@ const Toaster = /*#__PURE__*/ React__default.default.forwardRef(function Toaster
+         theme
+     ]);
+     React__default.default.useEffect(()=>{
+-        // Ensure expanded is always false when no toasts are present / only one left
+-        if (toasts.length <= 1) {
++        // The last toast can still be hovered. Reset the stack when it empties.
++        if (toasts.length === 0) {
+             setExpanded(false);
+         }
+     }, [
+diff --git a/dist/index.mjs b/dist/index.mjs
+index c124f821a68f7070647a5a04441d0caa53689662..191855b44e13e1118a5c291d0a81249eb6b33d58 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -1097,8 +1097,8 @@ const Toaster = /*#__PURE__*/ React.forwardRef(function Toaster(props, ref) {
+         theme
+     ]);
+     React.useEffect(()=>{
+-        // Ensure expanded is always false when no toasts are present / only one left
+-        if (toasts.length <= 1) {
++        // The last toast can still be hovered. Reset the stack when it empties.
++        if (toasts.length === 0) {
+             setExpanded(false);
+         }
+     }, [
