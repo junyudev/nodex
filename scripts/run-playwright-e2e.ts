@@ -22,7 +22,12 @@ const modes = {
   nightly: {
     scriptName: "test:e2e:nightly",
     config: "config/playwright.e2e.config.ts",
-    fixedArguments: ["--grep", String.raw`(?:^|\s)@automatic(?:\s|$)`, "--workers=1"],
+    fixedArguments: [
+      "--grep",
+      String.raw`(?:^|\s)@automatic(?:\s|$)`,
+      "--workers=1",
+      "--fail-on-flaky-tests",
+    ],
     environment: { NODEX_E2E_INCLUDE_PERFORMANCE: "0" },
     exclusive: false,
   },

@@ -1355,7 +1355,9 @@ The test commands follow production boundaries:
   `vp run test:e2e:nightly` runs the curated deterministic set used by Nightly CI
   on a standard `macos-26` runner. The build stages the locked Agent runtime for
   scripted loopback-model tests; Nightly fixes one worker to isolate native
-  clipboard and window interactions. Tag individual cases with `@automatic` when
+  clipboard and window interactions. A case that passes only on retry fails
+  the Nightly gate and retains its first-attempt diagnostics.
+  Tag individual cases with `@automatic` when
   they protect a distinct cross-process behavior that cheaper tests cannot cover.
   Each case must set up its own disposable Profile and pass independently. Aim
   for 3–5 minutes of Playwright execution for the set. Consult the

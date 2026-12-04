@@ -35,7 +35,7 @@ describe("Playwright E2E runner arguments", () => {
     expect(invocation).toEqual({
       scriptName: "test:e2e:nightly",
       config: "config/playwright.e2e.config.ts",
-      fixedArguments: ["--grep", expect.any(String), "--workers=1"],
+      fixedArguments: ["--grep", expect.any(String), "--workers=1", "--fail-on-flaky-tests"],
       additionalArguments: [],
       environment: { NODEX_E2E_INCLUDE_PERFORMANCE: "0" },
       exclusive: false,
