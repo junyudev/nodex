@@ -52,7 +52,9 @@ export function captureComposerFocus(
 }
 
 export function hasOpenComposerBlockingDialog(document: Document): boolean {
-  return [...document.querySelectorAll(DIALOG_SELECTOR)].some(
+  // Nonmodal previews may stay open over the sidebar while the chat receives the keyboard.
+  if (document.activeElement?.closest(`${DIALOG_SELECTOR}, dialog[open]`)) return true;
+  return [...document.querySelectorAll('dialog:modal, [aria-modal="true"]')].some(
     (dialog) =>
       !dialog.closest('[hidden], [aria-hidden="true"], [inert], [data-base-ui-inert]') &&
       dialog.checkVisibility?.({ visibilityProperty: true }) !== false,

@@ -56,16 +56,34 @@ export function useComposerIntentFocus({
     };
 
     if (attempt()) return;
-    // An offscreen route or a closing modal can become focusable without a composer render.
-    const observer = new MutationObserver(() => {
-      if (attempt()) observer.disconnect();
-    });
+    // An offscreen route or a dialog releasing the keyboard can change without a composer render.
+    let waiting = true;
+    const retry = () => {
+      if (waiting && attempt()) stop();
+    };
+    const afterFocusOut = () => queueMicrotask(retry);
+    const observer = new MutationObserver(retry);
+    const stop = () => {
+      waiting = false;
+      observer.disconnect();
+      document.removeEventListener("focusout", afterFocusOut, true);
+    };
+    document.addEventListener("focusout", afterFocusOut, true);
     observer.observe(document.body, {
       subtree: true,
       childList: true,
       attributes: true,
-      attributeFilter: ["aria-hidden", "hidden", "inert", "data-base-ui-inert", "class", "style"],
+      attributeFilter: [
+        "aria-hidden",
+        "aria-modal",
+        "open",
+        "hidden",
+        "inert",
+        "data-base-ui-inert",
+        "class",
+        "style",
+      ],
     });
-    return () => observer.disconnect();
+    return stop;
   }, [chat, conversationReady, disabled, editorRef, intent, onSettled, visible]);
 }

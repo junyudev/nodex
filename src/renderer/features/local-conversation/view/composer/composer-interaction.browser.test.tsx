@@ -328,7 +328,7 @@ describe("local conversation thread composer", () => {
     const chat = { kind: "session", sessionId: "delayed-focus-browser" } as const;
     const model = composerModel(false);
     const actions = buildComposerActions();
-    function Surface({ shown, dialog }: { shown: boolean; dialog?: boolean }) {
+    function Surface({ shown, modal }: { shown: boolean; modal: boolean }) {
       const intent = useComposerDraftIntent(chat);
       return (
         <>
@@ -340,14 +340,16 @@ describe("local conversation thread composer", () => {
               />
             </div>
           </RightPanelComposerPresentationProvider>
-          {dialog ? <div role="dialog" aria-label="Confirmation" /> : null}
+          <div role="dialog" aria-modal={modal} aria-label="Details">
+            <button type="button">Read details</button>
+          </div>
         </>
       );
     }
-    const tree = (shown: boolean, dialog = false) => (
+    const tree = (shown: boolean, modal = false) => (
       <AppProviders>
         <TestComposerScopePath>
-          <Surface shown={shown} dialog={dialog} />
+          <Surface shown={shown} modal={modal} />
         </TestComposerScopePath>
       </AppProviders>
     );
@@ -366,9 +368,14 @@ describe("local conversation thread composer", () => {
     });
     expect(editor.textContent).toBe("Latest");
     expect(composerDraftIntents.read(chat)).toBe(latest);
+    const details = view.getByRole("button", { name: "Read details" });
     await act(async () => {
+      details.focus();
       view.rerender(tree(true));
     });
+    expect(document.activeElement).toBe(details);
+    expect(composerDraftIntents.read(chat)).toBe(latest);
+    await act(async () => details.blur());
     await waitFor(() => expect(document.activeElement).toBe(editor));
     expect(composerDraftIntents.read(chat)).toBeNull();
   });

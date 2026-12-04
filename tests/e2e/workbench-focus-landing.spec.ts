@@ -42,6 +42,10 @@ test("Workbench lands the keyboard after chat, history, and Project navigation @
 
       await test.step("the sidebar lands in the chat and history restores the Inbox", async () => {
         await inbox.focus();
+        await chat.hover();
+        await expect(
+          page.getByRole("dialog", { name: "Chat details for Update implementation notes" }),
+        ).toBeVisible();
         await chat.click();
         await documentFocus(session.locator(composer)).toBe(true);
         await page.getByRole("button", { name: "Back", exact: true }).click();
