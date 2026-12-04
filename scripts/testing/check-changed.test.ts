@@ -426,14 +426,17 @@ describe("fast check selection", () => {
 
   it("uses the comparison base for fast dependency checks and complete scope for full checks", () => {
     const files = ["package.json"];
-    const dependencyAudit = ({ name }: { name: string }) => name === "static dependency-security";
-    const fast = planFastCheckSteps(files, files, {}, [], base).steps.find(dependencyAudit);
-    const full = planCheckSteps(files, files, {}).steps.find(dependencyAudit);
+    const dependencyChecks = ({ name }: { name: string }) => name === "static dependency-security";
+    const fast = planFastCheckSteps(files, files, {}, [], base).steps.find(dependencyChecks);
+    const full = planCheckSteps(files, files, {}).steps.find(dependencyChecks);
     expect(fast).toMatchObject({
       commands: [{ args: expect.arrayContaining(["--base", base]) }],
     });
     expect(full).toMatchObject({
-      commands: [{ args: ["exec", "tsx", "scripts/ci/audit-dependencies.ts"] }],
+      commands: expect.arrayContaining([
+        expect.objectContaining({ args: ["exec", "pnpm", "peers", "check"] }),
+        expect.objectContaining({ args: ["exec", "tsx", "scripts/ci/audit-dependencies.ts"] }),
+      ]),
     });
   });
 
