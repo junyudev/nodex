@@ -186,7 +186,7 @@ overrides:
   expo@58.0.20>expo-modules-core: 58.0.27
   plist>@xmldom/xmldom: 0.8.15
   cross-spawn@^7: 7.1.2
-  dompurify: 3.4.17
+  dompurify: 3.5.1
   flatted: 3.4.2
   form-data: 4.0.6
   glob@>=9: 14.0.7
@@ -545,8 +545,8 @@ importers:
         specifier: 9.0.0
         version: 9.0.0
       dompurify:
-        specifier: 3.4.17
-        version: 3.4.17
+        specifier: 3.5.1
+        version: 3.5.1
       effect:
         specifier: 4.0.6
         version: 4.0.6
@@ -7975,8 +7975,8 @@ packages:
     resolution: {integrity: sha512-cgwlv/1iFQiFnU96XXgROh8xTeetsnJiDsTc7TYCLFd9+/WNkIqPTxiM/8pSd8VIrhXGTf1Ny1q1hquVqDJB5w==}
     engines: {node: '>= 4'}
 
-  dompurify@3.4.17:
-    resolution: {integrity: sha512-B/pSlYVHQ58kqISD/yDjuJ1yfzI34m1gF4lAod2bwSRhiN4K5Cl3H8Af7hqB2PmTL911tdEudnnXn5FnhRoz0w==}
+  dompurify@3.5.1:
+    resolution: {integrity: sha512-9fRTM0QJhaSDzR2y4Ym59AW3J3wvNIsQrFQmDilCsExEA/Daks2t5UXh75tE38PB7v8S2/3+JP1UT89Zo9YvEg==}
 
   domutils@3.2.2:
     resolution: {integrity: sha512-6kZKyUajlDuqlHKVX1w7gyslj9MPIXzIFiz/rGu35uC1wMi+kMhQwGhl4lt9unC9Vb9INnY9Z3/ZA3+FhASLaw==}
@@ -18457,7 +18457,7 @@ snapshots:
     dependencies:
       domelementtype: 2.3.0
 
-  dompurify@3.4.17:
+  dompurify@3.5.1:
     optionalDependencies:
       '@types/trusted-types': 2.0.7
 
@@ -20536,7 +20536,7 @@ snapshots:
       d3-sankey: 0.12.3
       dagre-d3-es: 7.0.14
       dayjs: 1.11.21
-      dompurify: 3.4.17
+      dompurify: 3.5.1
       elkjs: 0.12.1
       es-toolkit: 1.49.0
       katex: 0.19.1

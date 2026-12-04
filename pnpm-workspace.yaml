@@ -4,8 +4,10 @@ packages:
   - "packages/agent-runtime/vendor/*"
   - "third_party/blocknote/packages/*"
 
-# CI's bootstrap and every workspace importer resolve the same toolchain.
 catalog:
+  # Nodex and Mermaid share the sanitizer for diagram previews and exports.
+  dompurify: 3.5.1
+  # CI's bootstrap and every workspace importer resolve the same toolchain.
   vite-plus: 1.8.0
   vite: npm:@voidzero-dev/vite-plus-core@8.3.8001
   vitest: 5.1.1
@@ -59,7 +61,7 @@ overrides:
   # plist omits the MIME type required by xmldom 0.9; keep its patched 0.8 API.
   "plist>@xmldom/xmldom": 0.8.15
   "cross-spawn@^7": 7.1.2
-  dompurify: 3.4.17
+  dompurify: "catalog:"
   flatted: 3.4.2
   form-data: 4.0.6
   # Keep modern walkers on the release that stops traversal after cancellation.
