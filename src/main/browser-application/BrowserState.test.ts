@@ -10,7 +10,6 @@ import {
   BROWSER_SIDEBAR_PARTITION,
   type BrowserSidebarDestroyWebviewRequest,
   type BrowserSidebarTabIdentity,
-  type BrowserSidebarTabSnapshot,
   type BrowserUsePresentationRequest,
 } from "../../shared/browser-sidebar";
 import {
@@ -23,7 +22,6 @@ import type { BrowserPageRuntime, BrowserSerializedPage } from "../browser/brows
 import type { BrowserSidebarEvent } from "../browser/BrowserSidebarEventHub";
 import { makeBrowserRuntimeRegistry } from "../browser/browser-runtime-registry";
 import { makeBrowserPageEmulationRuntimeUnsafe } from "../browser/browser-page-emulation";
-import { makeBrowserEarlyPageRestoreRuntime } from "../browser/BrowserEarlyPageRestoreRuntime";
 import { makeBrowserWebContentsListenerRuntime } from "../browser/BrowserWebContentsListenerRuntime";
 import type { BrowserWebContentsLike } from "../platform/electron/BrowserElectronPlatform";
 import { BrowserForkTransferError, makeBrowserForkTransfer } from "./BrowserForkTransfer";
@@ -177,7 +175,6 @@ const makeFixture = (
     const state = new BrowserState({
       rendererDestruction: yield* makeWebContentsDestructionSubscriptions,
       permissionStore: options.permissionStore,
-      earlyPageRestores: yield* makeBrowserEarlyPageRestoreRuntime<BrowserSidebarTabSnapshot>(),
       electron: {
         confirmLeavePage: (ownerId) => {
           leavePage.requests.push(ownerId);
@@ -332,50 +329,113 @@ describe("BrowserState semantic capability", () => {
     }),
   );
 
-  it.effect("fences a late durable history restore when its guest generation is released", () =>
-    Effect.gen(function* () {
-      let finishRestore!: () => void;
-      const contents = new FakeWebContents();
-      contents.restorePromise = new Promise<void>((resolve) => {
-        finishRestore = resolve;
-      });
-      const page: BrowserSerializedPage = {
-        schemaVersion: 1,
-        runtime: "electron-webview",
-        browserStorageId: "browser:durable",
-        identity,
-        title: "Restored",
-        url: "https://example.com/restored",
-        updatedAt: 1,
-        navigation: {
-          currentIndex: 0,
-          entries: [{ title: "Restored", url: "https://example.com/restored" }],
-        },
-      };
-      const { state } = yield* makeFixture({ contents, page });
-      yield* registerTab(state);
-      state.prepareAttachedWebviewHistoryRestore(
-        {
-          ...identity,
-          browserStorageId: "browser:durable",
-          rendererInstanceId: "renderer-1",
-          hostGeneration: 1,
-          mountGeneration: 2,
-        },
-        contents.id,
-      );
-      const attached = yield* Effect.forkChild(hostCreated(state), { startImmediately: true });
-      contents.destroyed = true;
-      contents.emit("destroyed");
-      const released = readTab(state);
-      finishRestore();
+  const savedPage: BrowserSerializedPage = {
+    schemaVersion: 1,
+    runtime: "electron-webview",
+    browserStorageId: "browser:durable",
+    identity,
+    title: "Saved",
+    url: "file:///saved.html",
+    updatedAt: 1,
+    navigation: {
+      currentIndex: 1,
+      entries: [
+        { title: "First", url: "file:///first.html" },
+        { title: "Saved", url: "file:///saved.html" },
+      ],
+    },
+  };
 
-      expect(yield* Fiber.join(attached)).toEqual({
-        ok: false,
-        message: "Browser webview was released during history restoration",
-      });
-      expect(readTab(state)).toEqual(released);
-      assert.isNull(readTab(state).webContentsId);
+  it.effect("honors an address entered before attachment even when history exists", () =>
+    Effect.gen(function* () {
+      const { state, contents } = yield* makeFixture({ page: savedPage });
+      yield* registerTab(state);
+      const url = "https://new.example/";
+      yield* state.handleCommand({ ...identity, type: "navigate", url });
+      yield* hostCreated(state);
+      expect(contents.loadUrls).toEqual([url]);
+      expect(contents.restoredHistory).toBeNull();
+    }),
+  );
+
+  it.effect("falls back once and keeps the last history until a replacement commits", () =>
+    Effect.gen(function* () {
+      const { state, contents, pages } = yield* makeFixture({ page: savedPage });
+      contents.navigationHistory.restore = async () => {
+        throw new Error("Invalid history");
+      };
+      yield* registerTab(state);
+      yield* hostCreated(state);
+      yield* hostCreated(state);
+      expect(contents.loadUrls).toEqual([savedPage.url]);
+      contents.emit("did-start-navigation", { url: savedPage.url, isMainFrame: true });
+      contents.emit("did-fail-load", {}, -6, "ERR_FILE_NOT_FOUND", savedPage.url, true);
+      contents.emit("did-stop-loading");
+      expect(readTab(state).failure?.kind).toBe("file-missing");
+      expect(pages.get(savedPage.browserStorageId)).toEqual(savedPage);
+      contents.historyEntries = [{ url: savedPage.url, title: "Recovered" }];
+      contents.emit("did-start-navigation", { url: savedPage.url, isMainFrame: true });
+      contents.emit("did-navigate", {}, savedPage.url);
+      expect(readTab(state).failure).toBeUndefined();
+      expect(pages.get(savedPage.browserStorageId)?.navigation.entries).toEqual(
+        contents.historyEntries,
+      );
+    }),
+  );
+
+  for (const action of ["release", "stop", "navigate"] as const) {
+    it.effect("ignores a late history failure after " + action, () =>
+      Effect.gen(function* () {
+        const { state, contents, pages } = yield* makeFixture({ page: savedPage });
+        let rejectRestore!: (error: Error) => void;
+        contents.restorePromise = new Promise<void>((_, reject) => {
+          rejectRestore = reject;
+        });
+        yield* registerTab(state);
+        const attached = yield* Effect.forkChild(hostCreated(state), { startImmediately: true });
+        if (action === "release") {
+          contents.destroyed = true;
+          contents.emit("destroyed");
+        }
+        if (action === "stop") yield* state.handleCommand({ ...identity, type: "stop" });
+        if (action === "navigate")
+          yield* state.handleCommand({
+            ...identity,
+            type: "navigate",
+            url: "https://new.example/",
+          });
+        rejectRestore(new Error("Late history error"));
+        expect((yield* Fiber.join(attached)).ok).toBe(action !== "release");
+        expect(contents.loadUrls).toEqual(action === "navigate" ? ["https://new.example/"] : []);
+        expect(readTab(state).failure).toBeUndefined();
+        expect(pages.get(savedPage.browserStorageId)).toEqual(savedPage);
+      }),
+    );
+  }
+
+  it.effect("keeps the current main frame through cancellation, redirects and late failures", () =>
+    Effect.gen(function* () {
+      const { state, contents } = yield* makeFixture();
+      yield* registerTab(state);
+      yield* hostCreated(state);
+      const a = "https://first.example/";
+      const b = "https://second.example/";
+      const c = "https://redirect.example/";
+      contents.emit("did-start-navigation", { url: a, isMainFrame: true });
+      contents.emit("did-start-navigation", { url: b, isMainFrame: true });
+      contents.emit("did-navigate", {}, a);
+      contents.emit("did-fail-provisional-load", {}, -3, "ERR_ABORTED", a, true);
+      contents.emit("did-fail-load", {}, -105, "ERR_NAME_NOT_RESOLVED", a, true);
+      contents.emit("did-fail-load", {}, -105, "ERR_NAME_NOT_RESOLVED", b, false);
+      expect(readTab(state)).toMatchObject({ pendingUrl: b, isWaitingForResponse: true });
+      expect(readTab(state).failure).toBeUndefined();
+      contents.emit("did-redirect-navigation", { url: c, isMainFrame: true });
+      contents.emit("did-fail-load", {}, -105, "ERR_NAME_NOT_RESOLVED", c, true);
+      expect(readTab(state).failure).toMatchObject({ kind: "dns", failedUrl: c });
+      contents.emit("did-start-navigation", { url: c, isMainFrame: true });
+      contents.emit("did-navigate", {}, c);
+      contents.emit("did-fail-load", {}, -105, "ERR_NAME_NOT_RESOLVED", c, true);
+      expect(readTab(state).failure).toBeUndefined();
     }),
   );
 
@@ -610,7 +670,7 @@ describe("BrowserState semantic capability", () => {
         webContentsId: contents.id,
       });
       assert.isNull(readTab(state).webContentsId);
-      assert.strictEqual(contents.listenerCount("did-start-loading"), 0);
+      assert.strictEqual(contents.listenerCount("did-start-navigation"), 0);
       assert.strictEqual(contents.listenerCount("destroyed"), 0);
     }),
   );
@@ -629,7 +689,7 @@ describe("BrowserState semantic capability", () => {
       yield* state.handleCommand({ type: "navigate", ...identity, url: "https://example.com" });
       expect(readTab(state)).toMatchObject({ isLoading: true, isWaitingForResponse: true });
       contents.loading = true;
-      contents.emit("did-start-loading");
+      contents.emit("did-start-navigation", { url: "https://example.com/", isMainFrame: true });
       expect(readTab(state)).toMatchObject({ isLoading: true, isWaitingForResponse: true });
       contents.url = "https://example.com/";
       contents.emit("did-navigate", {}, contents.url);
@@ -795,7 +855,7 @@ describe("BrowserState semantic capability", () => {
       yield* Scope.close(scope, Exit.void);
 
       assert.strictEqual(fixture.contents.listenerCount("destroyed"), 0);
-      assert.strictEqual(fixture.contents.listenerCount("did-start-loading"), 0);
+      assert.strictEqual(fixture.contents.listenerCount("did-start-navigation"), 0);
     }),
   );
 
@@ -1362,6 +1422,7 @@ describe("Browser entry-point navigation policies", () => {
           ["http://example.com/failure", false],
           ["file:///tmp/failure", false],
         ] as const) {
+          contents.emit("did-start-navigation", { url, isMainFrame: true });
           contents.emit("did-fail-load", {}, -105, "ERR_NAME_NOT_RESOLVED", url, true);
           const result = yield* state.handleCommand({
             type: "open-external",

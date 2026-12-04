@@ -83,10 +83,6 @@ import {
   type BrowserAttachmentRoute,
 } from "../browser/browser-runtime-registry";
 import type { BrowserWebContentsListenerRuntime } from "../browser/BrowserWebContentsListenerRuntime";
-import type {
-  BrowserEarlyPageRestoreLease,
-  BrowserEarlyPageRestoreRuntime,
-} from "../browser/BrowserEarlyPageRestoreRuntime";
 import { selectBrowserTabsToSuspend } from "../browser/browser-tab-budget";
 import { type BrowserPageEmulationRuntime } from "../browser/browser-page-emulation";
 import type { BrowserHistoryRuntime } from "../browser/browser-history-store";
@@ -125,7 +121,6 @@ interface BrowserStateDeps {
     import("../platform/electron/ElectronClipboard").ElectronClipboardPort,
     "writeImage" | "writeText"
   >;
-  earlyPageRestores: BrowserEarlyPageRestoreRuntime<BrowserSidebarTabSnapshot>;
   events: BrowserSidebarEventPublisher;
   runtimeRegistry: BrowserRuntimeRegistry;
   webContentsListeners: BrowserWebContentsListenerRuntime;
@@ -186,6 +181,14 @@ export interface BrowserNavigationBlockedEvent extends BrowserSidebarTabIdentity
   readonly resourceType: string;
   readonly url: string;
 }
+
+interface BrowserNavigation {
+  url: string;
+  phase: "requested" | "started" | "committed" | "failed" | "stopped";
+}
+
+const sameDestination = (a: string, b: string) =>
+  a === b || (URL.canParse(a) && URL.canParse(b) && new URL(a).href === new URL(b).href);
 
 const directBrowserUrl = (value: string | null | undefined): string => value || "about:blank";
 const browserUseNavigationError = (url: string): string =>
@@ -365,14 +368,14 @@ export class BrowserState {
   private readonly permissionInputTimes = new Map<number, number>();
   private readonly tabs = new Map<string, BrowserSidebarTabSnapshot>();
   private readonly webContentsTabIds = new Map<number, string>();
+  // Identity fences asynchronous completions, even when the next request has the same URL.
+  private readonly navigations = new WeakMap<BrowserWebContentsLike, BrowserNavigation>();
   private readonly initialLoads = new Map<
     number,
     { bornWithDestination: boolean | null; started: boolean; downloadCompleted: boolean }
   >();
   private readonly attachedWebviewOwnership = new Map<number, AttachedBrowserWebviewOwnership>();
   private readonly activeImageDragsByOwnerWebContentsId = new Map<number, ActiveBrowserImageDrag>();
-  private readonly preparedPagesByStorageId = new Map<string, BrowserSerializedPage>();
-  private readonly earlyPageRestores: BrowserEarlyPageRestoreRuntime<BrowserSidebarTabSnapshot>;
   private readonly pendingTeardowns = new Map<string, PendingWebviewTeardown>();
   private readonly browserUseTabs = new Map<string, BrowserUseTabState>();
   private readonly browserUseNavigationRestrictions = new Set<string>();
@@ -415,7 +418,6 @@ export class BrowserState {
   constructor(deps: BrowserStateDeps) {
     this.rendererDestruction = deps.rendererDestruction;
     this.clipboard = deps.clipboard;
-    this.earlyPageRestores = deps.earlyPageRestores;
     this.events = deps.events;
     this.electron = deps.electron;
     this.contextMenuPresenter = deps.electron.presentContextMenu;
@@ -1123,7 +1125,6 @@ export class BrowserState {
         let deletePage = Effect.void;
         if (browserStorageId) {
           this.invalidatedPageStorageIds.add(browserStorageId);
-          this.preparedPagesByStorageId.delete(browserStorageId);
           deletePage =
             this.pageStore?.delete(browserStorageId).pipe(
               Effect.catch((error) =>
@@ -1320,7 +1321,6 @@ export class BrowserState {
         mediaActive: false,
         activeDownload: false,
         lifecycleState: "cold" as const,
-        restoreResult: "missing" as const,
         updatedAt: Date.now(),
       }),
       projectId: input.projectId,
@@ -1455,32 +1455,6 @@ export class BrowserState {
     this.ensureWebContentsListeners(key, guestWebContentsId, contents);
   }
 
-  prepareAttachedWebviewHistoryRestore(
-    route: BrowserAttachmentRoute,
-    guestWebContentsId: number,
-  ): void {
-    const contents = this.electron.webContentsFromId(guestWebContentsId);
-    const preparedPage = this.preparedPagesByStorageId.get(route.browserStorageId);
-    const key = browserTabKey(route);
-    if (
-      !contents ||
-      contents.isDestroyed() ||
-      !preparedPage ||
-      this.tabs.get(key)?.browserStorageId !== route.browserStorageId ||
-      this.earlyPageRestores.result(guestWebContentsId) !== null
-    ) {
-      return;
-    }
-
-    // Electron accepts navigationHistory.restore only before the guest has
-    // completed its first page load. did-attach-webview is the one public
-    // lifecycle boundary where the WebContents exists and restoration can
-    // still begin synchronously.
-    this.earlyPageRestores.start(guestWebContentsId, (lease) =>
-      this.restoreSavedPage(key, contents, preparedPage, lease),
-    );
-  }
-
   isRegisteredBrowserStorage(
     identity: BrowserSidebarTabIdentity,
     browserStorageId: string | undefined,
@@ -1580,44 +1554,14 @@ export class BrowserState {
             contents,
             this.themeVariantsByViewScope.get(event.browserViewScopeId) ?? "light",
           );
-          const earlyRestore = this.earlyPageRestores.result(event.webContentsId);
-          const restored = yield* Effect.exit(
-            alreadyLive
-              ? Effect.sync(() =>
-                  this.updateTab(key, {
-                    lifecycleState: attachedSnapshot.presented ? "live-attached" : "live-detached",
-                    restoreResult: "already-live",
-                  }),
-                )
-              : earlyRestore
-                ? earlyRestore.await.pipe(
-                    Effect.map((restored) => {
-                      const attached = this.tabs.get(key) ?? restored;
-                      return this.updateTab(key, {
-                        lifecycleState: attached.presented ? "live-attached" : "live-detached",
-                      });
-                    }),
-                  )
-                : this.restoreSavedPage(key, contents),
-          );
-          if (restored._tag === "Failure") {
-            if (earlyRestore && !earlyRestore.isActive()) {
-              return {
-                ok: false,
-                message: "Browser webview was released during history restoration",
-              };
-            }
-            return yield* Effect.failCause(restored.cause);
-          }
-          snapshot = restored.value;
-          this.earlyPageRestores.release(event.webContentsId);
-          if (snapshot.browserStorageId) {
-            this.preparedPagesByStorageId.delete(snapshot.browserStorageId);
-          }
+          if (!alreadyLive) yield* this.startPage(key, contents, attachedSnapshot);
           yield* initialColorSchemeSync;
           if (!contents.isDestroyed()) {
-            yield* this.syncDeviceEmulation(snapshot, contents);
+            yield* this.syncDeviceEmulation(this.tabs.get(key) ?? attachedSnapshot, contents);
           }
+          if (!this.isCurrentBrowserGuest(event.webContentsId, contents))
+            return { ok: false, message: "Browser webview was released during attachment" };
+          snapshot = this.tabs.get(key)!;
         }
         this.events.publish({
           kind: "webviewAttached",
@@ -1686,7 +1630,6 @@ export class BrowserState {
       this.runtimeRegistry.markPendingTeardown(event, false);
       if (event.webContentsId !== undefined) {
         this.runtimeRegistry.releaseGuest(event.webContentsId);
-        this.earlyPageRestores.release(event.webContentsId);
       }
       if (event.reason === "closed" || event.reason === "reset" || event.reason === "suspend") {
         this.runtimeRegistry.releaseHost(event);
@@ -1788,11 +1731,12 @@ export class BrowserState {
             // presentation it already has changes nothing and broadcasts nothing.
             lastSelectedAt:
               command.presented === current.presented ? current.lastSelectedAt : Date.now(),
-            lifecycleState: hasLiveGuest
-              ? command.presented
-                ? "live-attached"
-                : "live-detached"
-              : current.lifecycleState,
+            lifecycleState:
+              hasLiveGuest && current.lifecycleState !== "restoring"
+                ? command.presented
+                  ? "live-attached"
+                  : "live-detached"
+                : current.lifecycleState,
           });
           this.setThemeVariantForViewScope(command.browserViewScopeId, command.themeVariant);
           if (command.presented && command.visible) {
@@ -1856,11 +1800,6 @@ export class BrowserState {
             command.browserStorageId ?? `browser:legacy:${command.browserTabId}`;
           this.invalidatedPageStorageIds.delete(browserStorageId);
           const savedPage = yield* this.readSavedPage(browserStorageId, browserIdentity(command));
-          if (savedPage) {
-            this.preparedPagesByStorageId.set(browserStorageId, savedPage);
-          } else {
-            this.preparedPagesByStorageId.delete(browserStorageId);
-          }
           const fallbackInitialUrl = directBrowserUrl(command.initialUrl);
           const initialUrl = savedPage?.url ?? fallbackInitialUrl;
           const snapshot = this.upsertTab({
@@ -1891,7 +1830,6 @@ export class BrowserState {
             mediaActive: false,
             activeDownload: false,
             lifecycleState: "cold",
-            restoreResult: savedPage ? "snapshot-ready" : "missing",
             errorMessage: undefined,
             updatedAt: Date.now(),
           });
@@ -2320,12 +2258,17 @@ export class BrowserState {
         }
 
         if (command.type === "reload") {
+          // A rejected load can leave Chromium on the previous document.
+          if (tab.failure && !sameDestination(contents.getURL(), tab.failure.failedUrl))
+            return yield* this.navigate(tab, tab.failure.failedUrl);
           if (command.ignoreCache) contents.reloadIgnoringCache();
           else contents.reload();
           return { ok: true };
         }
 
         if (command.type === "stop") {
+          const current = this.navigations.get(contents);
+          if (current && this.isPending(key, contents, current)) current.phase = "stopped";
           contents.stop();
           this.refreshSnapshotFromWebContents(key, contents, {
             isLoading: false,
@@ -2612,41 +2555,7 @@ export class BrowserState {
       return Effect.succeed({ ok: true, snapshot });
     }
 
-    this.logger.info("Browser navigate start", { ...browserIdentity(tab), hasUrl: url.length > 0 });
-    this.fork(
-      Effect.promise(() => Promise.resolve(contents.loadURL(url))).pipe(
-        Effect.tap(() =>
-          Effect.sync(() =>
-            this.refreshSnapshotFromWebContents(key, contents, {
-              isWaitingForResponse: false,
-              pendingUrl: undefined,
-            }),
-          ),
-        ),
-        Effect.catchCause((cause) =>
-          Effect.sync(() => {
-            const message = Cause.pretty(cause);
-            if (message.includes("ERR_ABORTED")) {
-              this.logger.debug("Browser navigate aborted", {
-                ...browserIdentity(tab),
-                hasUrl: url.length > 0,
-              });
-              return;
-            }
-            this.logger.warn("Browser navigate failed", {
-              ...browserIdentity(tab),
-              cause,
-            });
-            this.updateTab(key, {
-              isLoading: false,
-              isWaitingForResponse: false,
-              pendingUrl: undefined,
-              errorMessage: message || "Failed to load page",
-            });
-          }),
-        ),
-      ),
-    );
+    this.loadPage(key, contents, url);
     return Effect.succeed({ ok: true, snapshot });
   }
 
@@ -2821,8 +2730,7 @@ export class BrowserState {
       lastSelectedAt: event.hostKind === "panel" ? Date.now() : current.lastSelectedAt,
       lifecycleState: event.hostKind === "panel" ? "live-attached" : "live-detached",
     });
-    // A tab born with a destination can load before its listeners exist, so the page's
-    // address, title and loading state are read here rather than awaited as events.
+    // A live guest can move between panel and background hosts without navigating.
     const snapshot =
       contents && !contents.isDestroyed() && !isBlankBrowserUrl(contents.getURL())
         ? this.refreshSnapshotFromWebContents(key, contents, {
@@ -2854,7 +2762,10 @@ export class BrowserState {
       this.permissionNavigationVersions.delete(detachedWebContentsId);
       this.permissionInputTimes.delete(detachedWebContentsId);
       const contents = this.electron.webContentsFromId(detachedWebContentsId);
-      if (contents) this.fork(this.pageEmulation.release(contents));
+      if (contents) {
+        this.navigations.delete(contents);
+        this.fork(this.pageEmulation.release(contents));
+      }
       this.webContentsTabIds.delete(detachedWebContentsId);
       this.webContentsListeners.release(detachedWebContentsId);
     }
@@ -2948,7 +2859,6 @@ export class BrowserState {
         this.attachedWebviewOwnership.delete(webContentsId);
         this.fork(this.pageEmulation.release(contents));
         this.runtimeRegistry.releaseGuest(webContentsId);
-        this.earlyPageRestores.release(webContentsId);
         this.detachWebview(activeTabId, webContentsId);
       });
       add("context-menu", (...args) => {
@@ -2971,27 +2881,36 @@ export class BrowserState {
       }
       add("did-start-navigation", (...args) => {
         const event = args[0] as { isMainFrame?: boolean; isSameDocument?: boolean } | undefined;
-        const mainFrame = event?.isMainFrame ?? (typeof args[3] === "boolean" ? args[3] : true);
-        const sameDocument = event?.isSameDocument ?? args[2];
+        if ((event?.isMainFrame ?? args[3]) === false) return;
+        const url = readUrlFromEventArgs(args, contents.getURL());
+        this.invalidatePermissionNavigation(webContentsId, url);
+        if (event?.isSameDocument ?? args[2]) return;
+
         const initialLoad = this.initialLoads.get(webContentsId);
-        if (mainFrame && sameDocument !== true && initialLoad) {
-          if (initialLoad.started) this.initialLoads.delete(webContentsId);
-          else initialLoad.started = true;
-        }
-        if (mainFrame)
-          this.invalidatePermissionNavigation(
-            webContentsId,
-            readUrlFromEventArgs(args, contents.getURL()),
-          );
-      });
-      add("did-start-loading", () => {
+        if (initialLoad?.started) this.initialLoads.delete(webContentsId);
+        else if (initialLoad) initialLoad.started = true;
+
+        const current = this.navigations.get(contents);
+        if (current?.phase === "requested" && sameDestination(current.url, url))
+          current.phase = "started";
+        else this.navigations.set(contents, { url, phase: "started" });
         this.updateTabForWebContents(webContentsId, contents, {
+          pendingUrl: url,
           isLoading: true,
           isWaitingForResponse: true,
           errorMessage: undefined,
           failure: undefined,
         });
       });
+      add("did-redirect-navigation", (...args) => {
+        const event = args[0] as { isMainFrame?: boolean };
+        if ((event.isMainFrame ?? args[3]) === false) return;
+        const current = this.navigations.get(contents);
+        if (current?.phase !== "started") return;
+        current.url = readUrlFromEventArgs(args, current.url);
+        this.updateTabForWebContents(webContentsId, contents, { pendingUrl: current.url });
+      });
+
       const preventRestrictedNavigation = (args: unknown[]) => {
         const event = args[0] as { preventDefault?: () => void; isMainFrame?: boolean } | undefined;
         const isMainFrame = event?.isMainFrame ?? (typeof args[3] === "boolean" ? args[3] : true);
@@ -3014,21 +2933,13 @@ export class BrowserState {
         add(eventName, (...args) => preventRestrictedNavigation(args));
       }
       add("did-stop-loading", () => {
+        if (contents.isLoading()) return;
         const snapshot = this.updateTabForWebContents(webContentsId, contents, {
           isLoading: false,
           isWaitingForResponse: false,
           pendingUrl: undefined,
         });
-        if (snapshot) {
-          if (this.historyStore) {
-            this.fork(
-              this.historyStore
-                .record({ url: snapshot.url, title: snapshot.title })
-                .pipe(Effect.catch(() => Effect.void)),
-            );
-          }
-        }
-        this.fork(this.persistPageSnapshotForWebContents(webContentsId, contents));
+        this.recordVisit(contents, snapshot);
       });
       add("dom-ready", () => {
         this.sendGuestShortcuts(contents);
@@ -3037,32 +2948,40 @@ export class BrowserState {
         if (tab) this.syncAnnotationPresentation(tab);
       });
       add("did-navigate", (...args) => {
+        const url = readUrlFromEventArgs(args, contents.getURL());
+        const current = this.navigations.get(contents);
+        // Chromium can commit a different final address. Its current document
+        // confirms that commit even if no matching redirect was observed.
+        if (
+          current &&
+          this.isPending(tabId, contents, current) &&
+          !sameDestination(current.url, url) &&
+          !sameDestination(contents.getURL(), url)
+        )
+          return;
         this.clearBrowserImageDragForGuest(webContentsId);
         dialogs.committed();
+        this.navigations.set(contents, { url, phase: "committed" });
         this.initialLoads.delete(webContentsId);
         this.updateTabForWebContents(webContentsId, contents, {
-          url: readUrlFromEventArgs(args, contents.getURL()),
+          url,
+          failure: undefined,
+          errorMessage: undefined,
           isWaitingForResponse: false,
           pendingUrl: undefined,
         });
         this.fork(this.persistPageSnapshotForWebContents(webContentsId, contents));
       });
       add("did-navigate-in-page", (...args) => {
+        if (args[2] === false) return;
+        const url = readUrlFromEventArgs(args, contents.getURL());
+        this.navigations.set(contents, { url, phase: "committed" });
         const snapshot = this.updateTabForWebContents(webContentsId, contents, {
-          url: readUrlFromEventArgs(args, contents.getURL()),
+          url,
           isWaitingForResponse: false,
           pendingUrl: undefined,
         });
-        if (snapshot) {
-          if (this.historyStore) {
-            this.fork(
-              this.historyStore
-                .record({ url: snapshot.url, title: snapshot.title })
-                .pipe(Effect.catch(() => Effect.void)),
-            );
-          }
-        }
-        this.fork(this.persistPageSnapshotForWebContents(webContentsId, contents));
+        this.recordVisit(contents, snapshot);
       });
       add("page-title-updated", (...args) => {
         this.updateTabForWebContents(webContentsId, contents, {
@@ -3099,6 +3018,7 @@ export class BrowserState {
         const tabKey = this.webContentsTabIds.get(webContentsId);
         const tab = tabKey ? this.tabs.get(tabKey) : null;
         if (!tabKey || !tab) return;
+        this.navigations.delete(contents);
         const reason = readRenderProcessGoneReason(args);
         this.updateTab(tabKey, {
           lifecycleState: "crashed",
@@ -3156,7 +3076,7 @@ export class BrowserState {
     >,
   ): BrowserSidebarTabSnapshot | null {
     const tabId = this.webContentsTabIds.get(webContentsId);
-    if (!tabId) return null;
+    if (!tabId || !this.isCurrentBrowserGuest(webContentsId, contents)) return null;
     return this.refreshSnapshotFromWebContents(tabId, contents, patch);
   }
 
@@ -3171,7 +3091,9 @@ export class BrowserState {
     if (!current) return null;
     if (contents.isDestroyed()) return current;
 
-    const url = typeof patch.url === "string" ? patch.url : contents.getURL() || current.url;
+    const pending = "pendingUrl" in patch ? patch.pendingUrl : current.pendingUrl;
+    const url =
+      patch.url ?? pending ?? current.failure?.failedUrl ?? (contents.getURL() || current.url);
     const title =
       typeof patch.title === "string"
         ? patch.title
@@ -3192,27 +3114,33 @@ export class BrowserState {
     contents: BrowserWebContentsLike,
     args: unknown[],
   ): void {
-    const errorCode = readErrorCodeFromEventArgs(args);
+    const key = this.webContentsTabIds.get(webContentsId);
+    if (!key || args[4] === false) return;
+    const code = readErrorCodeFromEventArgs(args) ?? 0;
+    if (code === -3) return;
     const url = readUrlFromEventArgs(args, contents.getURL());
-    if (errorCode === -3) {
-      this.updateTabForWebContents(webContentsId, contents, {
-        isLoading: false,
-        isWaitingForResponse: false,
-        pendingUrl: undefined,
-      });
-      this.logger.debug("Browser load aborted", { webContentsId, hasUrl: url.length > 0 });
+    const current = this.navigations.get(contents);
+    if (!current || !this.isPending(key, contents, current) || !sameDestination(current.url, url))
       return;
-    }
+    this.failNavigation(key, contents, url, code, readErrorDescriptionFromEventArgs(args));
+  }
 
-    this.updateTabForWebContents(webContentsId, contents, {
+  private failNavigation(
+    key: string,
+    contents: BrowserWebContentsLike,
+    url: string,
+    code: number,
+    description?: string,
+  ): void {
+    this.navigations.set(contents, { url, phase: "failed" });
+    this.refreshSnapshotFromWebContents(key, contents, {
       url,
       isLoading: false,
       isWaitingForResponse: false,
       pendingUrl: undefined,
-      failure: classifyBrowserPageFailure(errorCode, url, readErrorDescriptionFromEventArgs(args)),
-      errorMessage: readErrorDescriptionFromEventArgs(args) ?? "Failed to load page",
+      failure: classifyBrowserPageFailure(code, url, description),
+      errorMessage: description ?? "Failed to load page",
     });
-    this.logger.warn("Browser load failed", { webContentsId, errorCode, hasUrl: url.length > 0 });
   }
 
   private syncDeviceEmulation(
@@ -3349,17 +3277,6 @@ export class BrowserState {
           }
         }
 
-        const preparedPage =
-          savedPage ?? this.preparedPagesByStorageId.get(previousBrowserStorageId);
-        this.preparedPagesByStorageId.delete(previousBrowserStorageId);
-        if (preparedPage) {
-          this.preparedPagesByStorageId.set(browserStorageId, {
-            ...preparedPage,
-            browserStorageId,
-          });
-        } else {
-          this.preparedPagesByStorageId.delete(browserStorageId);
-        }
         this.invalidatedPageStorageIds.delete(previousBrowserStorageId);
 
         const snapshot = this.updateTab(key, {
@@ -3370,7 +3287,6 @@ export class BrowserState {
                 hasBrowserPage: !isBlankBrowserUrl(savedPage.url),
                 pageActionsDisabled: isBlankBrowserUrl(savedPage.url),
                 pendingUrl: undefined,
-                restoreResult: "snapshot-ready" as const,
                 title: savedPage.title,
                 url: savedPage.url,
               }
@@ -3384,81 +3300,137 @@ export class BrowserState {
     );
   }
 
-  private restoreSavedPage(
-    tabId: string,
+  private startPage(
+    key: string,
     contents: BrowserWebContentsLike,
-    preparedPage?: BrowserSerializedPage,
-    lease?: BrowserEarlyPageRestoreLease,
-  ): Effect.Effect<BrowserSidebarTabSnapshot> {
+    tab: BrowserSidebarTabSnapshot,
+  ): Effect.Effect<void> {
     return Effect.gen(
       function* (this: BrowserState) {
-        const current = this.tabs.get(tabId);
-        if (!current) return yield* Effect.die("Browser tab is not registered");
-        const isActive = lease?.isActive ?? (() => true);
-        if (!isActive()) return current;
-        const browserStorageId = current.browserStorageId;
-        const pageStore = this.pageStore;
-        const navigationHistory = contents.navigationHistory;
-        if (!browserStorageId || !navigationHistory || !pageStore) {
-          return this.updateTab(tabId, {
-            lifecycleState: current.presented ? "live-attached" : "live-detached",
-            restoreResult: "missing",
-          });
+        const url = tab.pendingUrl ?? tab.url;
+        const request: BrowserNavigation = { url, phase: "requested" };
+        this.navigations.set(contents, request);
+        const page =
+          tab.browserStorageId && !tab.pendingUrl
+            ? yield* this.readSavedPage(tab.browserStorageId, tab)
+            : null;
+        if (!this.isPending(key, contents, request)) return;
+        const history = contents.navigationHistory;
+        if (!page || !history) {
+          this.loadPage(key, contents, url);
+          return;
         }
-
-        const page = preparedPage ?? (yield* this.readSavedPage(browserStorageId, current));
-        if (!isActive()) return this.tabs.get(tabId) ?? current;
-        if (!page) {
-          return this.updateTab(tabId, {
-            lifecycleState: current.presented ? "live-attached" : "live-detached",
-            restoreResult: "missing",
-          });
-        }
-
-        this.updateTab(tabId, {
+        request.url = page.navigation.entries[page.navigation.currentIndex]?.url ?? page.url;
+        this.updateTab(key, {
+          url: request.url,
           lifecycleState: "restoring",
-          restoreResult: "snapshot-ready",
+          isLoading: true,
+          isWaitingForResponse: true,
+          failure: undefined,
+          errorMessage: undefined,
         });
-        const restored = yield* Effect.exit(
-          Effect.promise(() =>
-            navigationHistory.restore({
+        yield* this.runNavigation(
+          key,
+          contents,
+          request,
+          () =>
+            history.restore({
               entries: page.navigation.entries,
               index: page.navigation.currentIndex,
             }),
-          ),
-        );
-        if (restored._tag === "Success") {
-          if (!isActive()) return this.tabs.get(tabId) ?? current;
-          return (
-            this.refreshSnapshotFromWebContents(tabId, contents, {
-              url: page.url,
-              title: page.title,
-              faviconUrl: page.faviconUrl,
-              lifecycleState: current.presented ? "live-attached" : "live-detached",
-              restoreResult: "snapshot-ready",
-              errorMessage: undefined,
-              failure: undefined,
-            }) ?? current
-          );
-        }
-        if (!isActive()) return this.tabs.get(tabId) ?? current;
-        this.invalidatedPageStorageIds.add(browserStorageId);
-        yield* pageStore.delete(browserStorageId).pipe(Effect.ignore);
-        if (!isActive()) return this.tabs.get(tabId) ?? current;
-        const description = readBoundedErrorMessage(restored.cause);
-        return this.updateTab(tabId, {
-          lifecycleState: current.presented ? "live-attached" : "live-detached",
-          restoreResult: "missing",
-          failure: {
-            kind: "generic",
-            failedUrl: page.url,
-            code: 0,
-            description,
+          (error) => {
+            // A native failure already describes the destination. Fall back only
+            // when the history operation itself failed before a terminal event.
+            this.logger.warn("Could not restore Browser history", {
+              error: readBoundedErrorMessage(error),
+            });
+            this.loadPage(key, contents, page.url);
           },
-          errorMessage: "Saved Browser history could not be restored. Reload to retry.",
+        );
+        const current = this.tabs.get(key);
+        if (
+          !this.isCurrentBrowserGuest(contents.id, contents) ||
+          current?.lifecycleState !== "restoring"
+        )
+          return;
+        this.updateTab(key, {
+          lifecycleState: current.presented ? "live-attached" : "live-detached",
         });
       }.bind(this),
     );
+  }
+
+  private isPending(
+    key: string,
+    contents: BrowserWebContentsLike,
+    request: BrowserNavigation,
+  ): boolean {
+    return (
+      this.tabs.get(key)?.webContentsId === contents.id &&
+      this.isCurrentBrowserGuest(contents.id, contents) &&
+      this.navigations.get(contents) === request &&
+      (request.phase === "requested" || request.phase === "started")
+    );
+  }
+
+  private loadPage(key: string, contents: BrowserWebContentsLike, url: string): void {
+    const request: BrowserNavigation = { url, phase: "requested" };
+    this.navigations.set(contents, request);
+    this.fork(
+      this.runNavigation(
+        key,
+        contents,
+        request,
+        () => contents.loadURL(url),
+        (error) => {
+          const code =
+            error &&
+            typeof error === "object" &&
+            "errno" in error &&
+            typeof error.errno === "number"
+              ? error.errno
+              : 0;
+          this.failNavigation(key, contents, request.url, code, readBoundedErrorMessage(error));
+        },
+      ),
+    );
+  }
+
+  private runNavigation(
+    key: string,
+    contents: BrowserWebContentsLike,
+    request: BrowserNavigation,
+    start: () => Promise<void>,
+    failed: (error: unknown) => void,
+  ): Effect.Effect<void> {
+    return Effect.suspend(() => {
+      if (!this.isPending(key, contents, request)) return Effect.void;
+      return Effect.tryPromise({ try: start, catch: (error) => error }).pipe(
+        Effect.catch((error) =>
+          Effect.sync(() => {
+            if (!this.isPending(key, contents, request)) return;
+            if (!isCancelledNavigation(error)) return failed(error);
+            request.phase = "stopped";
+            this.refreshSnapshotFromWebContents(key, contents, {
+              pendingUrl: undefined,
+              isWaitingForResponse: false,
+            });
+          }),
+        ),
+      );
+    });
+  }
+
+  private recordVisit(
+    contents: BrowserWebContentsLike,
+    snapshot: BrowserSidebarTabSnapshot | null,
+  ): void {
+    if (!snapshot || this.navigations.get(contents)?.phase !== "committed") return;
+    if (this.historyStore)
+      this.fork(
+        this.historyStore.record({ url: snapshot.url, title: snapshot.title }).pipe(Effect.ignore),
+      );
+    this.fork(this.persistPageSnapshotForWebContents(contents.id, contents));
   }
 
   private persistPageSnapshotForWebContents(
@@ -3468,7 +3440,14 @@ export class BrowserState {
     const tabId = this.webContentsTabIds.get(webContentsId);
     const pageStore = this.pageStore;
     const navigationHistory = contents.navigationHistory;
-    if (!tabId || !pageStore || !navigationHistory || contents.isDestroyed()) return Effect.void;
+    if (
+      !tabId ||
+      !pageStore ||
+      !navigationHistory ||
+      !this.isCurrentBrowserGuest(webContentsId, contents)
+    )
+      return Effect.void;
+    if (this.navigations.get(contents)?.phase !== "committed") return Effect.void;
     const tab = this.tabs.get(tabId);
     const browserStorageId = tab?.browserStorageId;
     if (!tab || !browserStorageId || this.invalidatedPageStorageIds.has(browserStorageId)) {
@@ -3495,23 +3474,17 @@ export class BrowserState {
       return Effect.void;
     }
 
-    const latest = this.tabs.get(tabId);
-    if (
-      !latest ||
-      latest.browserStorageId !== browserStorageId ||
-      this.invalidatedPageStorageIds.has(browserStorageId)
-    ) {
-      return Effect.void;
-    }
+    const active = entries[currentIndex];
+    if (!active || !sameDestination(active.url, tab.url)) return Effect.void;
     return pageStore
       .set({
         schemaVersion: 1,
         runtime: "electron-webview",
         browserStorageId,
-        identity: browserIdentity(latest),
-        title: latest.title,
-        url: latest.url,
-        ...(latest.faviconUrl === undefined ? {} : { faviconUrl: latest.faviconUrl }),
+        identity: browserIdentity(tab),
+        title: tab.title,
+        url: active.url,
+        ...(tab.faviconUrl === undefined ? {} : { faviconUrl: tab.faviconUrl }),
         updatedAt: Date.now(),
         navigation: {
           currentIndex,
@@ -3522,7 +3495,7 @@ export class BrowserState {
         Effect.catch((error) =>
           Effect.sync(() =>
             this.logger.warn("Failed to persist Browser page snapshot", {
-              ...browserIdentity(latest),
+              ...browserIdentity(tab),
               error: readBoundedErrorMessage(error),
             }),
           ),
@@ -3860,6 +3833,16 @@ function readErrorDescriptionFromEventArgs(args: unknown[]): string | undefined 
   return undefined;
 }
 
+function isCancelledNavigation(error: unknown): boolean {
+  return (
+    !!error &&
+    typeof error === "object" &&
+    (("errno" in error && error.errno === -3) ||
+      ("code" in error && error.code === "ERR_ABORTED") ||
+      (error instanceof Error && error.message.startsWith("ERR_ABORTED (-3)")))
+  );
+}
+
 function classifyBrowserPageFailure(
   errorCode: number | null,
   failedUrl: string,
@@ -3867,6 +3850,8 @@ function classifyBrowserPageFailure(
 ): BrowserSidebarTabSnapshot["failure"] {
   const code = errorCode ?? 0;
   const normalizedDescription = description?.toLowerCase() ?? "";
+  if (code === -6 && failedUrl.startsWith("file:"))
+    return { kind: "file-missing", failedUrl, code };
   if (code === -105 || normalizedDescription.includes("name_not_resolved")) {
     return { kind: "dns", failedUrl, code };
   }

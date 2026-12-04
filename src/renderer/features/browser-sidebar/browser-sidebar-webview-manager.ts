@@ -170,7 +170,8 @@ class BrowserSidebarRendererWebviewHost implements ManagedBrowserWebviewHost {
     this.webview.style.width = "100%";
     this.webview.style.height = "100%";
     this.webview.setAttribute("partition", makeBrowserSidebarRoutePartition(input, input));
-    this.webview.setAttribute("src", normalizeInitialWebviewUrl(input.initialUrl));
+    // Electron needs a nonempty src to create the guest. Main chooses its first navigation.
+    this.webview.setAttribute("src", "about:blank");
     this.webview.setAttribute("data-browser-sidebar-conversation-id", input.browserConversationId);
     this.webview.setAttribute("data-browser-sidebar-view-scope-id", input.browserViewScopeId);
     this.webview.setAttribute("data-browser-sidebar-browser-tab-id", input.browserTabId);
