@@ -538,9 +538,10 @@ provides attribution, and removing it drops Agent authorship.
   remain independent of the version-update schedule.
 - The `dependency-security` group audits JavaScript dependencies, including
   development and optional dependencies. Manifest, lockfile, package-manager
-  configuration, and override changes select the gate. With a comparison base,
-  only unaccepted advisories affecting newly introduced package versions fail
-  the gate. When the audit queries the registry, it reports findings on
+  configuration, and override changes select the gate. It checks peer compatibility
+  across the entire lockfile on every run. With a comparison base, the advisory
+  check fails for unaccepted advisories affecting newly introduced package
+  versions. When the audit queries the registry, it reports findings on
   unchanged versions for follow-up. Nightly Reliability CI, release-source
   certification, and full audits enforce current advisories across the complete
   graph. Both scopes honor configured advisory exceptions, and registry failures

@@ -159,6 +159,12 @@ export const STATIC_CHECKS: readonly StaticCheck[] = [
     name: "tooling contracts",
   },
   {
+    command: ["exec", "pnpm", "peers", "check"],
+    group: "dependency-security",
+    id: "dependency-peers",
+    name: "workspace peer dependencies",
+  },
+  {
     command: ["exec", "tsx", "scripts/ci/audit-dependencies.ts"],
     group: "dependency-security",
     id: "dependency-security",
@@ -260,7 +266,7 @@ const main = async (): Promise<void> => {
   if (groups) {
     await runStaticChecks(
       selectStaticChecks(STATIC_CHECKS, groups).map((check) =>
-        check.group === "dependency-security"
+        check.id === "dependency-security"
           ? { ...check, command: [...check.command, ...auditBaseArgs] }
           : check,
       ),

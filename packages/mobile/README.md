@@ -10,7 +10,9 @@ cd packages/mobile
 EXPO_OFFLINE=1 vp exec expo install --check
 ```
 
-Dependency validation uses the installed SDK 58 patch and its React Native 0.88.0 version.
+Dependency validation uses the installed Expo SDK's native module ranges. When upgrading
+React Native, pin `@react-native/metro-config` to the same version for the community CLI
+and Worklets, then run `vp exec pnpm peers check` from the workspace root.
 
 For iOS, install Xcode with an iOS Simulator runtime and put CocoaPods on your PATH. For Android, install JDK 21, the Android SDK command-line tools, and an emulator with a system image. Set the SDK and Java paths and install the build tools.
 
