@@ -40,17 +40,13 @@ test("App surfaces that overlap a Browser page sit above its content @automatic"
     await withElectronScenario(
       { label: "web-content-layering", scenarioId: null, prepareAgentRuntime: false },
       async ({ harness, page }) => {
-        await page.setViewportSize({ width: 1280, height: 800 });
+        const nativeWindow = await harness.application.browserWindow(page);
+        await nativeWindow.evaluate((window) => window.setContentSize(1280, 800));
         await page.emulateMedia({ reducedMotion: "reduce" });
-        await page.getByRole("button", { name: "New tab", exact: true }).click();
-        const address = page.getByRole("combobox", { name: "Search pages or enter a URL" });
-        await address.fill(site.url);
-        await address.press("Enter");
+        await openBrowserPage(page, site.url);
         await expect(page.getByRole("tab", { name: title, exact: true })).toBeVisible();
 
-        const webview = page.locator(
-          '[data-browser-sidebar-webview-manager-root][data-browser-sidebar-webview-host-kind="panel"]:visible webview',
-        );
+        const webview = visibleBrowserGuest(page);
         await expect(webview).toBeVisible();
         const bounds = await webview.boundingBox();
         expect(bounds?.width ?? 0).toBeGreaterThan(200);
@@ -95,7 +91,6 @@ test("App surfaces that overlap a Browser page sit above its content @automatic"
           },
         };
         // Exercise the real Main-to-renderer delivery boundary without starting an Agent Run.
-        const nativeWindow = await harness.application.browserWindow(page);
         await nativeWindow.evaluate((window, payload) => {
           window.webContents.send("readback:event", payload);
         }, event);
