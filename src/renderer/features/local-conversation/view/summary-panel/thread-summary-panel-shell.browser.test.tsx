@@ -212,50 +212,63 @@ test("summary popover slides in and back out inside a still frame that the chat 
     const pane = document
       .querySelector("[data-app-shell-main-content-layout]")!
       .getBoundingClientRect();
-    const sampleSlide = async () => {
-      const samples: { frame: DOMRect; slide: number; clipRightEdge: number | null }[] = [];
-      await act(async () => {
-        for (let index = 0; index < 14; index += 1) {
-          await frames(1);
-          const popup = popupElement();
-          const frame = popup?.parentElement;
-          if (!popup || !frame) continue;
-          const rect = frame.getBoundingClientRect();
-          const inset = /^inset\((\S+)px (\S+)px/.exec(getComputedStyle(frame).clipPath);
-          expect(popup.getBoundingClientRect().width).toBeCloseTo(300, 0);
-          samples.push({
-            frame: rect,
-            slide: new DOMMatrixReadOnly(getComputedStyle(popup).transform).m41,
-            clipRightEdge: inset ? rect.right - Number(inset[2]) : null,
-          });
-        }
+    const toggleAndMeasure = async (opening: boolean) => {
+      await act(async () => fireEvent.click(trigger));
+      // Sample the browser's transform animation at known positions, independent of frame rate.
+      const { popup, frame, animation } = await waitFor(() => {
+        const popup = popupElement();
+        const frame = popup?.parentElement;
+        const animation = popup
+          ?.getAnimations()
+          .find(
+            ({ effect }) =>
+              effect instanceof KeyframeEffect &&
+              effect.getKeyframes().some((key) => key.transform),
+          );
+        if (
+          !popup ||
+          !frame ||
+          !animation ||
+          !frame.style.clipPath ||
+          !frame.getClientRects().length
+        )
+          throw new Error("Waiting for the positioned slide");
+        return { popup, frame, animation };
       });
-      const sliding = samples.filter(({ slide }) => slide > 1 && slide < 299);
-      expect(sliding.length).toBeGreaterThan(1);
-      for (const sample of sliding) {
-        // The frame never moves, and its clip ends exactly at the pane's edge.
-        expect(sample.frame.right).toBeCloseTo(sliding[0]!.frame.right, 0);
-        expect(sample.clipRightEdge).not.toBeNull();
-        expect(sample.clipRightEdge!).toBeCloseTo(pane.right, 0);
-      }
+      const duration = Number(animation.effect!.getComputedTiming().duration);
+      animation.pause();
+      // Floating positioning can finish after Motion has created its animation.
+      await waitFor(() => {
+        const bounds = frame.getBoundingClientRect();
+        const inset = /^inset\((\S+)px (\S+)px/.exec(getComputedStyle(frame).clipPath);
+        expect(bounds.right).toBeCloseTo(pane.right - 8, 0);
+        expect(bounds.right - Number(inset?.[2])).toBeCloseTo(pane.right, 0);
+      });
+      const samples = [0.1, 0.3].map((fraction) => {
+        animation.currentTime = duration * fraction;
+        const bounds = frame.getBoundingClientRect();
+        const inset = /^inset\((\S+)px (\S+)px/.exec(getComputedStyle(frame).clipPath);
+        expect(popup.getBoundingClientRect().width).toBeCloseTo(300, 0);
+        expect(inset).not.toBeNull();
+        expect(bounds.right - Number(inset![2])).toBeCloseTo(pane.right, 0);
+        return {
+          frameRight: bounds.right,
+          slide: new DOMMatrixReadOnly(getComputedStyle(popup).transform).m41,
+        };
+      });
+      expect(samples[0]!.frameRight).toBeCloseTo(samples[1]!.frameRight, 0);
+      if (opening) expect(samples[1]!.slide).toBeLessThan(samples[0]!.slide);
+      else expect(samples[1]!.slide).toBeGreaterThan(samples[0]!.slide);
+      await act(async () => {
+        animation.play();
+        await animation.finished;
+      });
     };
-
-    await act(async () => {
-      fireEvent.click(trigger);
-    });
-    await sampleSlide();
-    await act(async () => {
-      await frames(25);
-    });
+    await toggleAndMeasure(true);
     await waitFor(() =>
       expect(getComputedStyle(popupElement()!.parentElement!).clipPath).toBe("none"),
     );
-
-    // Closing plays the slide back out before the popover lets the popup go.
-    await act(async () => {
-      fireEvent.click(trigger);
-    });
-    await sampleSlide();
+    await toggleAndMeasure(false);
     await waitFor(() => expect(popupElement()).toBeNull());
   } finally {
     view.dispose();

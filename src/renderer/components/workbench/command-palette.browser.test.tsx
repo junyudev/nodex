@@ -297,9 +297,9 @@ test("shows one archived Library Page as Top result and opens its matching Block
     ],
     updatedAt: "2026-11-18T00:00:00Z",
   };
+  const onOpenPage = vi.fn();
+  const view = render(<PaletteFixture onOpenPage={onOpenPage} />);
   try {
-    const onOpenPage = vi.fn();
-    const view = render(<PaletteFixture onOpenPage={onOpenPage} />);
     await act(async () => userEvent.click(view.getByRole("button", { name: "Open command menu" })));
     await act(async () => userEvent.type(view.getByRole("combobox"), "Nebula"));
     const top = await view.findByRole("group", { name: "Top result" });
@@ -315,6 +315,7 @@ test("shows one archived Library Page as Top result and opens its matching Block
       text: "Nebula",
     });
   } finally {
+    view.unmount();
     fixture.libraryHit = null;
   }
 });

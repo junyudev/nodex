@@ -1,5 +1,5 @@
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { describe, expect, test, afterEach } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { FileTree } from "./file-tree";
@@ -41,7 +41,7 @@ describe("file tree", () => {
     return row;
   }
 
-  /** Folder listings that arrive a moment after the folder expands, as workspace reads do. */
+  /** The host controls which directory listings have arrived, independently of expansion. */
   const LISTINGS: Record<string, readonly string[]> = {
     "": ["outer/", "readme.md"],
     outer: ["outer/inner/", "outer/x.ts"],
@@ -50,28 +50,21 @@ describe("file tree", () => {
   function LazyTree({
     sorted,
     onExpanded,
+    loadedPaths,
   }: {
     sorted: boolean;
+    loadedPaths: readonly string[];
     onExpanded?: (paths: readonly string[]) => void;
   }) {
     const [expandedPaths, setExpandedPaths] = useState<readonly string[]>([]);
-    const [loaded, setLoaded] = useState<ReadonlySet<string>>(new Set([""]));
-    const pending = expandedPaths.filter((path) => !loaded.has(path));
-    useEffect(() => {
-      if (pending.length === 0) return;
-      const timer = setTimeout(
-        () => setLoaded((current) => new Set([...current, ...pending])),
-        150,
-      );
-      return () => clearTimeout(timer);
-    }, [pending]);
+    const pending = expandedPaths.filter((path) => !loadedPaths.includes(path));
     return (
       <div style={{ height: 240, width: 280 }}>
         <FileTree
           ariaLabel="Files"
           appearance="workspace"
           paths={["", ...expandedPaths]
-            .filter((path) => loaded.has(path))
+            .filter((path) => loadedPaths.includes(path))
             .flatMap((path) => LISTINGS[path] ?? [])}
           expandedPaths={expandedPaths}
           loadingDirectoryPaths={pending}
@@ -85,11 +78,6 @@ describe("file tree", () => {
       </div>
     );
   }
-  const loadSettled = async () => {
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    await settle();
-  };
-
   describe("shared file tree navigation", () => {
     test("updates shadow-root filename typography with UI preferences without remounting rows", async () => {
       const preferences = {
@@ -166,40 +154,45 @@ describe("file tree", () => {
     for (const sorted of [false, true])
       test(`collapses a folder that contains an expanded folder${sorted ? " with sorted sections" : ""}`, async () => {
         const reported: (readonly string[])[] = [];
-        const view = render(
-          <LazyTree sorted={sorted} onExpanded={(paths) => reported.push(paths)} />,
+        const tree = (loadedPaths: readonly string[]) => (
+          <LazyTree
+            sorted={sorted}
+            loadedPaths={loadedPaths}
+            onExpanded={(paths) => reported.push(paths)}
+          />
         );
+        const view = render(tree([""]));
         await act(settle);
         await act(async () => userEvent.click(getRow(view.container, "outer/")));
-        await act(loadSettled);
-        await act(async () => userEvent.click(getRow(view.container, "outer/inner/")));
-        await act(loadSettled);
-        expect(getRow(view.container, "outer/inner/y.ts")).toBeDefined();
+        view.rerender(tree(["", "outer"]));
+        const inner = await waitFor(() => getRow(view.container, "outer/inner/"));
+        await act(async () => userEvent.click(inner));
+        view.rerender(tree(["", "outer", "outer/inner"]));
+        await waitFor(() => expect(findRow(view.container, "outer/inner/y.ts")).not.toBeNull());
 
         await act(async () => userEvent.click(getRow(view.container, "outer/")));
-        await act(loadSettled);
+        await act(settle);
         expect(getRow(view.container, "outer/").getAttribute("aria-expanded")).toBe("false");
         expect(findRow(view.container, "outer/inner/")).toBeNull();
         // The child keeps its own expansion, and comes back open with its parent.
         expect(reported.at(-1)).toEqual(["outer/inner"]);
         await act(async () => userEvent.click(getRow(view.container, "outer/")));
-        await act(loadSettled);
+        await act(settle);
         expect(getRow(view.container, "outer/inner/").getAttribute("aria-expanded")).toBe("true");
         expect(getRow(view.container, "outer/inner/y.ts")).toBeDefined();
       });
 
     test("shows an inert placeholder row while an expanded folder loads", async () => {
-      const view = render(<LazyTree sorted={false} />);
+      const view = render(<LazyTree sorted={false} loadedPaths={[""]} />);
       await act(settle);
       await act(async () => userEvent.click(getRow(view.container, "outer/")));
-      await act(settle);
-      const placeholder = getRow(view.container, "outer/.nodex-loading");
+      const placeholder = await waitFor(() => getRow(view.container, "outer/.nodex-loading"));
       expect(placeholder.hasAttribute("data-file-tree-loading")).toBe(true);
       expect(placeholder.getAttribute("aria-label")).toBe("Loading directory entries…");
       expect(view.getByRole("status").textContent).toBe("Loading directory entries…");
-      await act(loadSettled);
+      view.rerender(<LazyTree sorted={false} loadedPaths={["", "outer"]} />);
+      await waitFor(() => expect(findRow(view.container, "outer/x.ts")).not.toBeNull());
       expect(findRow(view.container, "outer/.nodex-loading")).toBeNull();
-      expect(getRow(view.container, "outer/x.ts")).toBeDefined();
       expect(view.queryByRole("status")).toBeNull();
     });
 

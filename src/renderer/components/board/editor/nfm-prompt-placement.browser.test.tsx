@@ -1,6 +1,7 @@
 import { act, useState } from "react";
 import { render, waitFor, type RenderResult } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "vite-plus/test";
+import { renderWithAppMaitai } from "@/test/app-maitai";
 import { useNfmPromptSendAnchor } from "./nfm-prompt-send-anchor";
 import { BlockNoteEditor } from "@blocknote/core";
 import { BlockNoteViewRaw } from "@blocknote/react";
@@ -105,7 +106,7 @@ describe("prompt block", () => {
       ],
     });
     editors.push(editor);
-    const view = render(
+    const view = renderWithAppMaitai(
       <NodexTooltipProvider>
         <NfmPromptRuntimeProvider
           value={{
