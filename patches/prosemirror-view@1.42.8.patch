@@ -1,5 +1,5 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index 8bc4db8b6eeb7ae01f4eba474228660e79ce2a3f..d5783eae400f7d7970adb3f497e7042c4e65146d 100644
+index 8bc4db8b6eeb7ae01f4eba474228660e79ce2a3f..37fbd1f18201d41a1e09b2e2689d4e41d3ef2f7f 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
 @@ -2963,6 +2963,7 @@ var InputState = _createClass(function InputState() {
@@ -10,7 +10,17 @@ index 8bc4db8b6eeb7ae01f4eba474228660e79ce2a3f..d5783eae400f7d7970adb3f497e7042c
    this.lastClick = {
      time: 0,
      x: 0,
-@@ -3039,12 +3040,22 @@ function eventBelongsToView(view, event) {
+@@ -3025,6 +3026,9 @@ function ensureListeners(view) {
+   });
+ }
+ function runCustomHandler(view, event) {
++  // Native paste can arrive before selectionchange delivers the new caret.
++  if (event.type == "paste" && event.isTrusted && view.editable && !view.composing)
++    view.domObserver.flush();
+   return view.someProp("handleDOMEvents", function (handlers) {
+     var handler = handlers[event.type];
+     return handler ? handler(view, event) || event.defaultPrevented : false;
+@@ -3039,12 +3043,22 @@ function eventBelongsToView(view, event) {
  function _dispatchEvent(view, event) {
    if (!runCustomHandler(view, event) && handlers[event.type] && (view.editable || !(event.type in editHandlers))) handlers[event.type](view, event);
  }
@@ -33,7 +43,7 @@ index 8bc4db8b6eeb7ae01f4eba474228660e79ce2a3f..d5783eae400f7d7970adb3f497e7042c
    if (android && chrome && event.keyCode == 13) return;
    if (event.keyCode != 229) view.domObserver.forceFlush();
    if (ios && event.keyCode == 13 && !event.ctrlKey && !event.altKey && !event.metaKey) {
-@@ -3052,15 +3063,11 @@ editHandlers.keydown = function (view, _event) {
+@@ -3052,15 +3066,11 @@ editHandlers.keydown = function (view, _event) {
      view.input.lastIOSEnter = now;
      view.input.lastIOSEnterFallbackTimeout = setTimeout(function () {
        if (view.input.lastIOSEnter == now) {
@@ -51,7 +61,7 @@ index 8bc4db8b6eeb7ae01f4eba474228660e79ce2a3f..d5783eae400f7d7970adb3f497e7042c
      event.preventDefault();
    } else {
      setSelectionOrigin(view, "key");
-@@ -3719,9 +3726,7 @@ handlers.beforeinput = function (view, _event) {
+@@ -3719,9 +3729,7 @@ handlers.beforeinput = function (view, _event) {
        if (view.input.domChangeCount != domChangeCount) return;
        view.dom.blur();
        view.focus();
@@ -62,7 +72,7 @@ index 8bc4db8b6eeb7ae01f4eba474228660e79ce2a3f..d5783eae400f7d7970adb3f497e7042c
        var $cursor = view.state.selection.$cursor;
        if ($cursor && $cursor.pos > 0) view.dispatch(view.state.tr["delete"]($cursor.pos - 1, $cursor.pos).scrollIntoView());
      }, 50);
-@@ -4875,9 +4880,7 @@ function readDOMChange(view, from, to, typeOver, addedNodes) {
+@@ -4875,9 +4883,7 @@ function readDOMChange(view, from, to, typeOver, addedNodes) {
      var origin = view.input.lastSelectionTime > Date.now() - 50 ? view.input.lastSelectionOrigin : null;
      var newSel = selectionFromDOM(view, origin);
      if (newSel && !view.state.selection.eq(newSel)) {
@@ -73,7 +83,7 @@ index 8bc4db8b6eeb7ae01f4eba474228660e79ce2a3f..d5783eae400f7d7970adb3f497e7042c
        var tr = view.state.tr.setSelection(newSel);
        if (origin == "pointer") tr.setMeta("pointer", true);else if (origin == "key") tr.scrollIntoView();
        if (compositionID) tr.setMeta("composition", compositionID);
-@@ -4906,9 +4909,7 @@ function readDOMChange(view, from, to, typeOver, addedNodes) {
+@@ -4906,9 +4912,7 @@ function readDOMChange(view, from, to, typeOver, addedNodes) {
    if (change) view.input.domChangeCount++;
    if ((ios && view.input.lastIOSEnter > Date.now() - 225 || android) && addedNodes.some(function (n) {
      return isElt(n) && !isInline.test(n.nodeName);
@@ -84,7 +94,7 @@ index 8bc4db8b6eeb7ae01f4eba474228660e79ce2a3f..d5783eae400f7d7970adb3f497e7042c
      view.input.lastIOSEnter = 0;
      return;
    }
-@@ -4950,15 +4951,11 @@ function readDOMChange(view, from, to, typeOver, addedNodes) {
+@@ -4950,15 +4954,11 @@ function readDOMChange(view, from, to, typeOver, addedNodes) {
    var inlineChange = $from.sameParent($to) && $from.parent.inlineContent && $fromA.end() >= change.endA;
    if ((ios && view.input.lastIOSEnter > Date.now() - 225 && (!inlineChange || addedNodes.some(function (n) {
      return n.nodeName == "DIV" || n.nodeName == "P";
@@ -102,7 +112,7 @@ index 8bc4db8b6eeb7ae01f4eba474228660e79ce2a3f..d5783eae400f7d7970adb3f497e7042c
      if (android && chrome) view.domObserver.suppressSelectionUpdates();
      return;
    }
-@@ -4967,9 +4964,7 @@ function readDOMChange(view, from, to, typeOver, addedNodes) {
+@@ -4967,9 +4967,7 @@ function readDOMChange(view, from, to, typeOver, addedNodes) {
      change.endB -= 2;
      $to = parse.doc.resolveNoCache(change.endB - parse.from);
      setTimeout(function () {
@@ -114,7 +124,7 @@ index 8bc4db8b6eeb7ae01f4eba474228660e79ce2a3f..d5783eae400f7d7970adb3f497e7042c
    }
    var chFrom = change.start,
 diff --git a/dist/index.js b/dist/index.js
-index 37521100e6800b065f48f551ceddfae2f9b48386..a61778cfefaa0de7678c3db3bcd4dac059ba86df 100644
+index 37521100e6800b065f48f551ceddfae2f9b48386..7125cde8f0b9aceda45d1aea24537f02df869c5c 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -3137,6 +3137,7 @@ class InputState {
@@ -125,7 +135,17 @@ index 37521100e6800b065f48f551ceddfae2f9b48386..a61778cfefaa0de7678c3db3bcd4dac0
          this.lastClick = { time: 0, x: 0, y: 0, type: "", button: 0 };
          this.lastSelectionOrigin = null;
          this.lastSelectionTime = 0;
-@@ -3217,6 +3218,15 @@ function dispatchEvent(view, event) {
+@@ -3196,6 +3197,9 @@ function ensureListeners(view) {
+     });
+ }
+ function runCustomHandler(view, event) {
++  // Native paste can arrive before selectionchange delivers the new caret.
++  if (event.type == "paste" && event.isTrusted && view.editable && !view.composing)
++    view.domObserver.flush();
+     return view.someProp("handleDOMEvents", handlers => {
+         let handler = handlers[event.type];
+         return handler ? handler(view, event) || event.defaultPrevented : false;
+@@ -3217,6 +3221,15 @@ function dispatchEvent(view, event) {
          (view.editable || !(event.type in editHandlers)))
          handlers[event.type](view, event);
  }
@@ -141,7 +161,7 @@ index 37521100e6800b065f48f551ceddfae2f9b48386..a61778cfefaa0de7678c3db3bcd4dac0
  editHandlers.keydown = (view, _event) => {
      let event = _event;
      view.input.shiftKey = event.keyCode == 16 || event.shiftKey;
-@@ -3224,6 +3234,7 @@ editHandlers.keydown = (view, _event) => {
+@@ -3224,6 +3237,7 @@ editHandlers.keydown = (view, _event) => {
          return;
      view.input.lastKeyCode = event.keyCode;
      view.input.lastKeyCodeTime = Date.now();
@@ -149,7 +169,7 @@ index 37521100e6800b065f48f551ceddfae2f9b48386..a61778cfefaa0de7678c3db3bcd4dac0
      // Suppress enter key events on Chrome Android, because those tend
      // to be part of a confused sequence of composition events fired,
      // and handling them eagerly tends to corrupt the input.
-@@ -3240,12 +3251,12 @@ editHandlers.keydown = (view, _event) => {
+@@ -3240,12 +3254,12 @@ editHandlers.keydown = (view, _event) => {
          view.input.lastIOSEnter = now;
          view.input.lastIOSEnterFallbackTimeout = setTimeout(() => {
              if (view.input.lastIOSEnter == now) {
@@ -164,7 +184,7 @@ index 37521100e6800b065f48f551ceddfae2f9b48386..a61778cfefaa0de7678c3db3bcd4dac0
          event.preventDefault();
      }
      else {
-@@ -3970,7 +3981,7 @@ handlers.beforeinput = (view, _event) => {
+@@ -3970,7 +3984,7 @@ handlers.beforeinput = (view, _event) => {
              // This bug tends to close the virtual keyboard, so we refocus
              view.dom.blur();
              view.focus();
@@ -173,7 +193,7 @@ index 37521100e6800b065f48f551ceddfae2f9b48386..a61778cfefaa0de7678c3db3bcd4dac0
                  return;
              let { $cursor } = view.state.selection;
              // Crude approximation of backspace behavior when no command handled it
-@@ -5172,7 +5183,7 @@ function readDOMChange(view, from, to, typeOver, addedNodes) {
+@@ -5172,7 +5186,7 @@ function readDOMChange(view, from, to, typeOver, addedNodes) {
          if (newSel && !view.state.selection.eq(newSel)) {
              if (chrome && android &&
                  view.input.lastKeyCode === 13 && Date.now() - 100 < view.input.lastKeyCodeTime &&
@@ -182,7 +202,7 @@ index 37521100e6800b065f48f551ceddfae2f9b48386..a61778cfefaa0de7678c3db3bcd4dac0
                  return;
              let tr = view.state.tr.setSelection(newSel);
              if (origin == "pointer")
-@@ -5209,7 +5220,7 @@ function readDOMChange(view, from, to, typeOver, addedNodes) {
+@@ -5209,7 +5223,7 @@ function readDOMChange(view, from, to, typeOver, addedNodes) {
      if ((ios && view.input.lastIOSEnter > Date.now() - 225 || android) &&
          addedNodes.some(n => isElt(n) && !isInline.test(n.nodeName)) &&
          (!change || change.endA >= change.endB) &&
@@ -191,7 +211,7 @@ index 37521100e6800b065f48f551ceddfae2f9b48386..a61778cfefaa0de7678c3db3bcd4dac0
          view.input.lastIOSEnter = 0;
          return;
      }
-@@ -5266,7 +5277,7 @@ function readDOMChange(view, from, to, typeOver, addedNodes) {
+@@ -5266,7 +5280,7 @@ function readDOMChange(view, from, to, typeOver, addedNodes) {
      if (((ios && view.input.lastIOSEnter > Date.now() - 225 &&
          (!inlineChange || addedNodes.some(n => n.nodeName == "DIV" || n.nodeName == "P"))) ||
          (!inlineChange && looksLikeEnter(parse.doc, $from.pos, $to.pos))) &&
@@ -200,7 +220,7 @@ index 37521100e6800b065f48f551ceddfae2f9b48386..a61778cfefaa0de7678c3db3bcd4dac0
          view.input.lastIOSEnter = 0;
          return;
      }
-@@ -5274,7 +5285,7 @@ function readDOMChange(view, from, to, typeOver, addedNodes) {
+@@ -5274,7 +5288,7 @@ function readDOMChange(view, from, to, typeOver, addedNodes) {
      if (view.state.selection.anchor > change.start &&
          (inlineChange ? change.endA > change.start && change.endB == change.start
              : looksLikeBlockJoin(doc, change.start, change.endA, $from, $to)) &&
@@ -209,7 +229,7 @@ index 37521100e6800b065f48f551ceddfae2f9b48386..a61778cfefaa0de7678c3db3bcd4dac0
          if (android && chrome)
              view.domObserver.suppressSelectionUpdates(); // #820
          return;
-@@ -5296,9 +5307,7 @@ function readDOMChange(view, from, to, typeOver, addedNodes) {
+@@ -5296,9 +5310,7 @@ function readDOMChange(view, from, to, typeOver, addedNodes) {
          parse.sel && parse.sel.anchor == parse.sel.head && parse.sel.head == change.endA) {
          change.endB -= 2;
          $to = parse.doc.resolveNoCache(change.endB - parse.from);
@@ -284,7 +304,7 @@ index 5e441c3e9219185ad647cae11c1c85f8a3b48474..ae9c16138f7e1ad61fcbc061934de6c3
  
    let chFrom = change.start, chTo = change.endA
 diff --git a/src/input.ts b/src/input.ts
-index b385cc19d572f49ce00b3335c9a5c9b35da3fab5..a151ae83fd17fddf95653289c9464ef7b16a3867 100644
+index b385cc19d572f49ce00b3335c9a5c9b35da3fab5..eaacb3ced149331e09826b54ebff9d8b4bddcee1 100644
 --- a/src/input.ts
 +++ b/src/input.ts
 @@ -21,6 +21,7 @@ export class InputState {
@@ -295,7 +315,17 @@ index b385cc19d572f49ce00b3335c9a5c9b35da3fab5..a151ae83fd17fddf95653289c9464ef7
    lastClick = {time: 0, x: 0, y: 0, type: "", button: 0}
    lastSelectionOrigin: string | null = null
    lastSelectionTime = 0
-@@ -104,12 +105,21 @@ export function dispatchEvent(view: EditorView, event: Event) {
+@@ -82,6 +83,9 @@ export function ensureListeners(view: EditorView) {
+ }
+ 
+ function runCustomHandler(view: EditorView, event: Event) {
++  // Native paste can arrive before selectionchange delivers the new caret.
++  if (event.type == "paste" && event.isTrusted && view.editable && !view.composing)
++    view.domObserver.flush()
+   return view.someProp("handleDOMEvents", handlers => {
+     let handler = handlers[event.type]
+     return handler ? handler(view, event) || event.defaultPrevented : false
+@@ -104,12 +108,21 @@ export function dispatchEvent(view: EditorView, event: Event) {
      handlers[event.type](view, event)
  }
  
@@ -317,7 +347,7 @@ index b385cc19d572f49ce00b3335c9a5c9b35da3fab5..a151ae83fd17fddf95653289c9464ef7
    // Suppress enter key events on Chrome Android, because those tend
    // to be part of a confused sequence of composition events fired,
    // and handling them eagerly tends to corrupt the input.
-@@ -125,11 +135,11 @@ editHandlers.keydown = (view: EditorView, _event: Event) => {
+@@ -125,11 +138,11 @@ editHandlers.keydown = (view: EditorView, _event: Event) => {
      view.input.lastIOSEnter = now
      view.input.lastIOSEnterFallbackTimeout = setTimeout(() => {
        if (view.input.lastIOSEnter == now) {
@@ -331,7 +361,7 @@ index b385cc19d572f49ce00b3335c9a5c9b35da3fab5..a151ae83fd17fddf95653289c9464ef7
      event.preventDefault()
    } else {
      setSelectionOrigin(view, "key")
-@@ -873,7 +883,7 @@ handlers.beforeinput = (view, _event: Event) => {
+@@ -873,7 +886,7 @@ handlers.beforeinput = (view, _event: Event) => {
        // This bug tends to close the virtual keyboard, so we refocus
        view.dom.blur()
        view.focus()

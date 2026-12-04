@@ -1563,9 +1563,14 @@ ProseMirror must not run synthetic Enter or Backspace key handlers during IME
 composition, or more than once for one key press. Since 1.42.7, ProseMirror
 reports a deletion inside marked text as Backspace, and any key handler that
 dispatches then redraws the composing text and cuts off the input method. Drop
-the patch only for a release that contains the fix, and only after
-`vp test run --config config/vitest.browser.config.ts src/renderer/components/board/editor/nfm-ime-composition.browser.test.ts`
-passes against that release.
+the key handler change once the IME composition browser suite passes against a
+release containing the upstream fix.
+
+The same patch lets ProseMirror process pending DOM changes before a native
+paste reaches its handlers. Chromium can deliver paste before the selection
+change from a click. The cross-window image cut and paste case in
+`tests/e2e/electron-smoke.spec.ts` checks the subsequent paste at the new caret
+and both undo steps. Run it when updating the patch.
 
 ### Block drag-and-drop smoke
 
