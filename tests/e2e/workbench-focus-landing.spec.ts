@@ -1,7 +1,11 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import { createUuidV7 } from "../../src/shared/uuid-v7";
 import { withElectronScenario } from "../../scripts/scenarios/harness/electron-e2e-harness";
 import { landingSharedPagesScenario } from "../../scripts/scenarios/scenarios/landing-showcase";
+
+// Background Electron windows can receive CDP keyboard input without owning desktop focus.
+const documentFocus = (target: Locator) =>
+  expect.poll(() => target.evaluate((element) => element.ownerDocument.activeElement === element));
 
 test("Workbench lands the keyboard after chat, history, and Project navigation @automatic", async () => {
   await withElectronScenario(
@@ -30,7 +34,7 @@ test("Workbench lands the keyboard after chat, history, and Project navigation @
 
       await test.step("opening the active Project Home focuses its Inbox", async () => {
         await openProject.click();
-        await expect(inbox).toBeFocused();
+        await documentFocus(inbox).toBe(true);
         await project.hover();
         const expand = project.getByRole("button", { name: "Expand project", exact: true });
         if (await expand.isVisible()) await expand.click();
@@ -39,16 +43,16 @@ test("Workbench lands the keyboard after chat, history, and Project navigation @
       await test.step("the sidebar lands in the chat and history restores the Inbox", async () => {
         await inbox.focus();
         await chat.click();
-        await expect(session.locator(composer)).toBeFocused();
+        await documentFocus(session.locator(composer)).toBe(true);
         await page.getByRole("button", { name: "Back", exact: true }).click();
-        await expect(inbox).toBeFocused();
+        await documentFocus(inbox).toBe(true);
         await page.getByRole("button", { name: "Forward", exact: true }).click();
-        await expect(session.locator(composer)).toBeFocused();
+        await documentFocus(session.locator(composer)).toBe(true);
       });
 
       await test.step("reopening a Project preserves its active tab until Open Inbox", async () => {
         await openProject.click();
-        await expect(inbox).toBeFocused();
+        await documentFocus(inbox).toBe(true);
         await projectScene.getByRole("button", { name: "Open Board", exact: true }).click();
         await expect(inbox).toHaveCount(0);
         const boardTab = page
@@ -56,16 +60,16 @@ test("Workbench lands the keyboard after chat, history, and Project navigation @
           .getByRole("tab", { selected: true });
         await boardTab.focus();
         await chat.click();
-        await expect(session.locator(composer)).toBeFocused();
+        await documentFocus(session.locator(composer)).toBe(true);
         await page.getByRole("button", { name: "Back", exact: true }).click();
-        await expect(boardTab).toBeFocused();
+        await documentFocus(boardTab).toBe(true);
         await page.getByRole("button", { name: "Forward", exact: true }).click();
-        await expect(session.locator(composer)).toBeFocused();
+        await documentFocus(session.locator(composer)).toBe(true);
         await openProject.click();
         await expect(projectScene).toBeVisible();
         await expect(inbox).toHaveCount(0);
         await page.keyboard.press("ControlOrMeta+Shift+d");
-        await expect(inbox).toBeFocused();
+        await documentFocus(inbox).toBe(true);
       });
 
       await test.step("settling the selected chat lands in its successor", async () => {
@@ -94,7 +98,7 @@ test("Workbench lands the keyboard after chat, history, and Project navigation @
         await expect(finishedScene).toBeVisible();
         await finishedRow.hover();
         await finishedRow.getByRole("button", { name: "Settle", exact: true }).click();
-        await expect(session.locator(composer)).toBeFocused();
+        await documentFocus(session.locator(composer)).toBe(true);
       });
 
       const sceneOnScreen = () =>
@@ -116,13 +120,13 @@ test("Workbench lands the keyboard after chat, history, and Project navigation @
 
       await test.step("chat shortcuts keep working from the composer they land in", async () => {
         await titled("Flow chat one").click();
-        await expect(composer).toBeFocused();
+        await documentFocus(composer).toBe(true);
         const seen = new Set([await sceneOnScreen()]);
         for (let step = 0; step < 2; step += 1) {
           const before = await sceneOnScreen();
           await page.keyboard.press("ControlOrMeta+Alt+ArrowDown");
           await expect.poll(sceneOnScreen).not.toBe(before);
-          await expect(composer).toBeFocused();
+          await documentFocus(composer).toBe(true);
           seen.add(await sceneOnScreen());
         }
         expect(seen.size).toBe(3);
@@ -130,26 +134,26 @@ test("Workbench lands the keyboard after chat, history, and Project navigation @
 
       await test.step("Escape releases an empty composer and the next chat still lands", async () => {
         await page.keyboard.press("Escape");
-        await expect(composer).not.toBeFocused();
+        await documentFocus(composer).toBe(false);
         const before = await sceneOnScreen();
         await page.keyboard.press("ControlOrMeta+Alt+ArrowUp");
         await expect.poll(sceneOnScreen).not.toBe(before);
-        await expect(composer).toBeFocused();
+        await documentFocus(composer).toBe(true);
       });
 
       await test.step("New chat and Archive run from inside a composer", async () => {
         const before = await sceneOnScreen();
         await page.keyboard.press("ControlOrMeta+n");
         await expect.poll(sceneOnScreen).not.toBe(before);
-        await expect(composer).toBeFocused();
+        await documentFocus(composer).toBe(true);
         await page.keyboard.insertText("typed straight away");
         await expect(composer).toContainText("typed straight away");
 
         await titled("Flow chat two").click();
-        await expect(composer).toBeFocused();
+        await documentFocus(composer).toBe(true);
         await page.keyboard.press("ControlOrMeta+Shift+a");
         await expect(titled("Flow chat two")).toHaveCount(0);
-        await expect(composer).toBeFocused();
+        await documentFocus(composer).toBe(true);
       });
 
       await test.step("Home opens after viewing Nodex guidance", async () => {
