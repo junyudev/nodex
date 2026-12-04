@@ -178,6 +178,8 @@ respect_system_proxy = false
         );
         try {
           const page = await harness.launch();
+          const win = await harness.application.browserWindow(page);
+          await win.evaluate((window) => window.setContentSize(1024, 674));
           await setAgentExecutionProfile(page, { preferredModelId: "gpt-5.5" });
           const draft = await createAgentSmokeDraft(
             page,
@@ -190,8 +192,14 @@ respect_system_proxy = false
             "Start annotation delivery test",
           );
           const target = { sessionId: draft.projectSessionId, threadId };
-          await waitForRuntimeCompletedAgentTurn(page, target);
-          await waitForFinalMarker(page, "Ready for annotations");
+          const verifyReply = async (marker: string) => {
+            // The reader can be above the virtualized tail when sending from the Browser panel.
+            await waitForRuntimeCompletedAgentTurn(page, target);
+            const latest = page.getByRole("button", { name: "Scroll to latest message" });
+            if (await latest.isVisible()) await latest.click();
+            await waitForFinalMarker(page, marker);
+          };
+          await verifyReply("Ready for annotations");
           await openBrowserPage(page, `${site.origin}/`);
           const guest = visibleBrowserGuest(page);
           await expect(guest).toBeVisible();
@@ -239,15 +247,16 @@ respect_system_proxy = false
           await expect(page.getByRole("textbox", { name: "Annotation note" })).toHaveValue(
             "Make checkout clearer",
           );
-          await page.getByRole("textbox", { name: "Annotation note" }).press("Escape");
+          const annotatedField = page.getByRole("textbox", { name: "Annotation note" });
+          await clickAboveBrowserPage(page, annotatedField);
+          await annotatedField.press("Escape");
           await expect(page.getByRole("textbox", { name: "Annotation note" })).toHaveCount(0);
           await expect(
             page.getByRole("button", { name: "Exit comment mode", exact: true }),
           ).toBeVisible();
 
           await sendAgentFollowUp(page, "Review the first annotation");
-          await waitForRuntimeCompletedAgentTurn(page, target);
-          await waitForFinalMarker(page, "First annotation received");
+          await verifyReply("First annotation received");
           await expect(chip).toHaveCount(0);
           await expect.poll(pins).toEqual([]);
           // Fail the physical screenshot boundary; saving and prompt delivery still work.
@@ -274,8 +283,7 @@ respect_system_proxy = false
           await expect(failedChip).toBeVisible();
           await expect.poll(pins).toEqual(["2"]);
           await sendAgentFollowUp(page, "Review the failed screenshot annotation");
-          await waitForRuntimeCompletedAgentTurn(page, target);
-          await waitForFinalMarker(page, "Second annotation received");
+          await verifyReply("Second annotation received");
           await expect(failedChip).toHaveCount(0);
           await expect.poll(pins).toEqual([]);
           await harness.application.evaluate(({ webContents }, id) => {
@@ -296,8 +304,7 @@ respect_system_proxy = false
           await page
             .getByRole("textbox", { name: "Annotation note" })
             .press(process.platform === "darwin" ? "Meta+Enter" : "Control+Enter");
-          await waitForRuntimeCompletedAgentTurn(page, target);
-          await waitForFinalMarker(page, "Direct annotation received");
+          await verifyReply("Direct annotation received");
           await expect(composer).toHaveText("Keep this draft unsent");
           await expect.poll(pins).toEqual([]);
           for (const note of ["Together first note", "Together second note"]) {
@@ -319,8 +326,7 @@ respect_system_proxy = false
           await page
             .getByRole("button", { name: "Send 2 annotations to chat", exact: true })
             .click();
-          await waitForRuntimeCompletedAgentTurn(page, target);
-          await waitForFinalMarker(page, "Both annotations received");
+          await verifyReply("Both annotations received");
           await expect(composer).toHaveText("Keep this draft unsent");
           await expect.poll(pins).toEqual([]);
           await expect(page.getByRole("button", { name: /^\d+\. Together/ })).toHaveCount(0);
@@ -340,8 +346,7 @@ respect_system_proxy = false
           });
           await page.getByRole("textbox", { name: "Annotation note" }).fill("Quick browser note");
           await page.getByRole("textbox", { name: "Annotation note" }).press("Enter");
-          await waitForRuntimeCompletedAgentTurn(page, target);
-          await waitForFinalMarker(page, "Quick annotation received");
+          await verifyReply("Quick annotation received");
           await expect(composer).toHaveText("Keep this draft unsent");
           await expect.poll(pins).toEqual([]);
           await expect(page.getByRole("button", { name: "Annotate", exact: true })).toBeVisible();
