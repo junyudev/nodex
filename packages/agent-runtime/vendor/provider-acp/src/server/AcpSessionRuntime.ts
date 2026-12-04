@@ -1489,23 +1489,29 @@ export const make = (
     const redactExitStderr = (text: string) =>
       sanitizeAcpStderrExcerpt(redactProviderApiKey(text, options.diagnosticApiKey), homeDirectory)
         .slice(-ACP_STDERR_TAIL_MAX_CHARS);
-    const enrichProcessExitWithStderr = (
+    const withStderrDiagnostic = (
       error: EffectAcpErrors.AcpError,
     ): Effect.Effect<EffectAcpErrors.AcpError> => {
-      if (error._tag !== "AcpProcessExitedError") return Effect.succeed(error);
+      // A child can break stdin before stdout reports its exit. Both failures can carry
+      // the diagnostic the child wrote before closing its pipes.
+      if (error._tag !== "AcpProcessExitedError" && error._tag !== "AcpTransportError")
+        return Effect.succeed(error);
       const excerpt = error.stderr?.trim()
         ? Effect.succeed(error.stderr)
         : Deferred.await(stderrDrained).pipe(
             Effect.timeout("250 millis"),
+            withWallClock,
             Effect.ignore,
             Effect.andThen(Ref.get(stderrTailRef)),
           );
       return excerpt.pipe(
         Effect.map((text) => {
           const stderr = redactExitStderr(text);
-          return stderr.length === 0 && error.stderr === undefined
-            ? error
-            : new EffectAcpErrors.AcpProcessExitedError({ ...error, stderr });
+          if (stderr === (error.stderr ?? "")) return error;
+          // Error.cause is non-enumerable.
+          return error._tag === "AcpProcessExitedError"
+            ? new EffectAcpErrors.AcpProcessExitedError({ ...error, cause: error.cause, stderr })
+            : new EffectAcpErrors.AcpTransportError({ ...error, cause: error.cause, stderr });
         }),
       );
     };
@@ -1516,7 +1522,7 @@ export const make = (
       if (yield* Ref.get(stoppingRef)) {
         return;
       }
-      const enriched = yield* enrichProcessExitWithStderr(error);
+      const enriched = yield* withStderrDiagnostic(error);
       const firstTermination = yield* Ref.modify(terminationErrorRef, (current) =>
         Option.isSome(current)
           ? ([false, current] as const)
@@ -1544,7 +1550,7 @@ export const make = (
             : effect
           ).pipe(
             Effect.catch((error) =>
-              enrichProcessExitWithStderr(error).pipe(Effect.flatMap(Effect.fail)),
+              withStderrDiagnostic(error).pipe(Effect.flatMap(Effect.fail)),
             ),
             Effect.tap((result) =>
               logRequest({

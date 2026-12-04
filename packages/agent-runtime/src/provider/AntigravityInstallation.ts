@@ -94,7 +94,9 @@ export class AntigravityInstallationError extends Schema.TaggedError<Antigravity
   }
 }
 const isInstallationError = Schema.is(AntigravityInstallationError);
-const isAcpProcessExitedError = Schema.is(EffectAcpErrors.AcpProcessExitedError);
+const isAcpStdioError = Schema.is(
+  Schema.Union([EffectAcpErrors.AcpProcessExitedError, EffectAcpErrors.AcpTransportError]),
+);
 
 export type {
   AntigravityExecutable,
@@ -1044,7 +1046,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       Effect.provideService(Crypto.Crypto, random),
       Effect.mapError((cause) => {
         if (isInstallationError(cause)) return cause;
-        const stderr = isAcpProcessExitedError(cause) ? (cause.stderr ?? "") : "";
+        const stderr = isAcpStdioError(cause) ? (cause.stderr ?? "") : "";
         const detail = /\b(?:AF_INET6|enforce_kernel_ipv6_support)\b/.test(stderr)
           ? "Antigravity requires IPv6 socket support. Enable IPv6 on this computer. On WSL, remove ipv6.disable=1 from .wslconfig and run wsl --shutdown."
           : /page-size\.cc|Compile-time page size does not match/.test(stderr)

@@ -643,38 +643,53 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
   );
 
   // The runtime's own abort is a real process; Windows has no POSIX sh.
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "explains that the linux-arm64 runtime needs 4 KiB pages when it aborts on a 16 KiB kernel",
-    () =>
-      Effect.gen(function* () {
-        const realSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-        // Google's linux-arm64 build aborts like this on Asahi and Raspberry Pi 5 kernels.
-        const spawner = ChildProcessSpawner.make((command) =>
-          ChildProcess.isStandardCommand(command) &&
-          String(command.command).endsWith(executableName)
-            ? realSpawner.spawn(
-                ChildProcess.make(
-                  "sh",
-                  [
-                    "-c",
-                    "echo 'F1111 11:50:12.383176 page-size.cc:19] Check failed: sysconf(_SC_PAGE_SIZE) == kPageSize (16384 vs. 4096) Compile-time page size does not match runtime page size' >&2; kill -ABRT $$",
-                  ],
-                  { stdin: "pipe", stdout: "pipe", stderr: "pipe" },
-                ),
-              )
-            : realSpawner.spawn(command),
-        );
-        const { installation } = yield* makeHarness({
-          arch: "arm64",
-          useDefaultValidation: true,
-          spawner,
-        });
-        yield* installation.start;
-        const state = yield* terminalState(installation);
-        expect(state.phase).toBe("failed");
-        expect(state.message).toMatch(/page/i);
-      }),
-  );
+  for (const first of ["stdout EOF", "broken stdin"] as const) {
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+      `explains the linux-arm64 page size mismatch after ${first}`,
+      () =>
+        Effect.gen(function* () {
+          const realSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+          // Google's linux-arm64 build aborts like this on Asahi and Raspberry Pi 5 kernels.
+          const spawner = ChildProcessSpawner.make((command) => {
+            if (
+              !ChildProcess.isStandardCommand(command) ||
+              !String(command.command).endsWith(executableName)
+            )
+              return realSpawner.spawn(command);
+            const aborting = realSpawner.spawn(
+              ChildProcess.make(
+                "sh",
+                [
+                  "-c",
+                  "echo 'page-size.cc:19] Compile-time page size does not match runtime page size (16384 vs. 4096)' >&2; kill -ABRT $$",
+                ],
+                { stdin: "pipe", stdout: "pipe", stderr: "pipe" },
+              ),
+            );
+            if (first === "stdout EOF") return aborting;
+            // The child's write pipe fails while a descendant still holds its read pipe open.
+            return aborting.pipe(
+              Effect.map((child) =>
+                ChildProcessSpawner.makeHandle({
+                  ...child,
+                  stdout: Stream.never,
+                  stdin: Sink.forEach(() => child.exitCode.pipe(Effect.asVoid)),
+                }),
+              ),
+            );
+          });
+          const { installation } = yield* makeHarness({
+            arch: "arm64",
+            useDefaultValidation: true,
+            spawner,
+          });
+          yield* installation.start;
+          const state = yield* terminalState(installation);
+          expect(state.phase).toBe("failed");
+          expect(state.message).toContain("4 KiB memory pages");
+        }),
+    );
+  }
 
   it.effect.each(["downloaded", "existing", "concurrent"] as const)(
     "reports a verification timeout for a %s runtime without changing the active release",
