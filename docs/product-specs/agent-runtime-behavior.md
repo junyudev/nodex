@@ -120,7 +120,7 @@ A continuation reactivating an idle tree inherits that tree's previous episode c
 Only automatic episodes count toward capacity. Delegated tasks share their root's
 episode, so answers, child starts, recovery and completion delivery cannot deadlock
 behind a capacity wait. Blocking task tools wait directly for their result; they do not
-release or reacquire capacity and a Session-only `task_wait` does not need `parentRunId`.
+release or reacquire capacity and a Session-only `task_wait` needs no owning Run.
 
 A tree becomes quiescent only when it has no non-terminal Run, live native provider turn,
 or pending start effect. Native background work keeps its episode active after the
@@ -1446,8 +1446,9 @@ eligible until received; a receipt from an earlier native incarnation cannot sup
 delivery to a replacement.
 
 Delegation attaches to the native call's exact source Run, including a completed
-foreground Run that still has live native background work. A Session-only caller
-chooses `parentRunId` explicitly; that target never becomes a claimed source Run.
+foreground Run that still has live native background work. A Session-only delegation
+joins the Session's active Run owned by its provider, or its latest such Run while the
+caller's native session is still live; that owner never becomes a claimed source Run.
 Retries with the same command identity replay their durable receipt and create one
 child. Child follow-ups use the sending Agent's captured Run for task ownership. A Session-only or human follow-up retains the
 original task owner and does not infer the current foreground Run. Owner lookup reads

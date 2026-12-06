@@ -87,6 +87,26 @@ describe("orchestrator MCP contracts", () => {
     ]);
   });
 
+  it("decodes a JSON-text delegation target with shorthand model options", () => {
+    const target = {
+      providerInstanceId: "codex",
+      model: "gpt-5.6-luna",
+      options: { reasoning: "low" },
+    };
+    expect(
+      decodeDelegateTaskInput({ task: "Say hello.", target: JSON.stringify(target) }).target,
+    ).toEqual({ ...target, options: [{ id: "reasoning", value: "low" }] });
+  });
+
+  it("allows only whole-millisecond delegation wait budgets from 1 ms to 1 hour", () => {
+    for (const timeoutMs of [1, 3_600_000]) {
+      expect(decodeDelegateTaskInput({ task: "Say hello.", timeoutMs }).timeoutMs).toBe(timeoutMs);
+    }
+    for (const timeoutMs of [0, 1.5, 3_600_001]) {
+      expect(() => decodeDelegateTaskInput({ task: "Say hello.", timeoutMs })).toThrow();
+    }
+  });
+
   it("rejects target model options that are not strings or booleans", () => {
     expect(() =>
       decodeDelegateTaskInput({

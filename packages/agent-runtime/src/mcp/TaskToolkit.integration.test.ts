@@ -1329,16 +1329,39 @@ describe("task tools", () => {
                 Effect.provideService(McpSchema.McpServerClient, client),
               );
 
+          const { providerThreads } = yield* orchestrator.getThreadRecords(parentThreadId, [
+            "providerThreads",
+          ]);
+          const providerThread = providerThreads[0]!;
           const delegationStart = yield* orchestrator.getThreadEventSequence(parentThreadId);
-          const delegated = yield* decodeTaskView(
-            (yield* invoke("delegate_task", {
-              parentRunId: (yield* orchestrator.getThreadShell(parentThreadId))!.activeRunId!,
-              task: delegatedPrompt,
-              target: { providerInstanceId: codexInstanceId, model: codexModel },
-              mode: "async",
-              idempotencyKey: "delegate-codex-replay-1",
-            })).structuredContent,
-          ).pipe(Effect.orDie);
+          const delegation = yield* invoke("delegate_task", {
+            task: delegatedPrompt,
+            target: { providerInstanceId: codexInstanceId, model: codexModel },
+            mode: "async",
+            idempotencyKey: "delegate-codex-replay-1",
+          }).pipe(
+            Effect.provideService(ExecutionHost.McpTurnAdmission, {
+              actor: {
+                source: "native-session",
+                incarnationId: "mcp-replay-parent",
+                runtimeId: "runtime-mcp-task",
+                runtimeGeneration: "generation-mcp-task",
+                projectId,
+                threadId: parentThreadId,
+                runId: null,
+                attemptId: null,
+                providerInstanceId: codexInstanceId,
+                providerSessionId: providerThread.providerSessionId!,
+                providerThreadId: providerThread.id,
+                nativeGeneration: 1,
+                nativeThreadRef: providerThread.nativeThreadRef,
+                cwd,
+              },
+              requestId: undefined,
+              assertCurrent: () => Effect.void,
+            }),
+          );
+          const delegated = yield* decodeTaskView(delegation.structuredContent).pipe(Effect.orDie);
           const childThreadId = yield* childThreadOf(orchestrator, delegated.taskId);
           yield* awaitEvent(
             parentThreadId,
