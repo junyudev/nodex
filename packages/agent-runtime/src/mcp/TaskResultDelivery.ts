@@ -13,7 +13,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import { McpSchema, McpServer } from "effect/ai";
+import { McpSchema } from "effect/ai";
 
 export const TASK_RESULT_DELIVERY_META = "nodex/task-result-delivery";
 export const TaskResultDelivery = Schema.Struct({
@@ -103,12 +103,3 @@ export const withTaskResultDelivery = Effect.fn("TaskResultDelivery.withResponse
     },
   });
 });
-
-export const registration = Effect.map(McpServer.McpServer, (server) => ({
-  ...server,
-  addTool: (options: Parameters<typeof server.addTool>[0]) =>
-    server.addTool({
-      ...options,
-      handle: (payload: unknown) => withTaskResultDelivery(options.handle(payload)),
-    }),
-}));

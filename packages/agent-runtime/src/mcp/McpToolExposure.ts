@@ -12,12 +12,20 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { McpSchema, McpServer } from "effect/ai";
 import { McpInvocationContext } from "./McpInvocationContext.ts";
+import { advertiseMcpTool } from "./McpToolAdvertisement.ts";
 
 type Registration = Parameters<McpServer.McpServer["Service"]["addTool"]>[0];
 
-/** Apply the Nodex catalog policy after a tool has its advertised descriptor. */
-export const advertiseTool = (registration: Registration): Registration => {
-  const { tool, annotations } = registration;
+/**
+ * The one seam every `nodex_app` tool registers through: a compact declaration, then the
+ * catalog policy. `parameters` is the decoder's own schema when the tool has one.
+ */
+export const advertiseTool = (
+  registration: Registration,
+  parameters?: Schema.Constraint,
+): Registration => {
+  const { annotations } = registration;
+  const tool = advertiseMcpTool(registration.tool, parameters);
   const core = NODEX_APP_CORE_TOOL_NAMES.has(tool.name);
   const enabled = Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
   return {

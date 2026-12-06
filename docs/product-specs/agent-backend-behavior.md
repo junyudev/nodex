@@ -308,6 +308,10 @@ native transport proves it. Standard ACP calls carry their real Session with an
 unknown Run left null. Model-authored metadata and later foreground work cannot
 supply a missing source identity.
 
+Agents receive compact tool declarations: schemas leave out null alternatives, nested
+unions and text fallbacks that guide no model, while each call is still validated
+against the full contract.
+
 Ordinary Turn settlement preserves live background tools. Cancellation, native
 connection retirement, replacement and Session deletion invalidate old callbacks.
 Source-less native execution retires its connection and credential before the next

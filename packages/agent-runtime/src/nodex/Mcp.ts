@@ -49,6 +49,24 @@ const makeAuthentication = Effect.gen(function* () {
 const layerAuthentication = HttpRouter.middleware<{
   provides: Invocation.McpInvocationContext;
 }>()(makeAuthentication).layer.pipe(Layer.provide(McpServer.McpServer.layer));
+const taskToolRegistry = Effect.map(McpServer.McpServer, (server) => ({
+  ...server,
+  addTool: (options: Parameters<typeof server.addTool>[0]) => {
+    const definition = Object.values(TaskToolkit.tools).find(
+      ({ name }) => name === options.tool.name,
+    );
+    return server.addTool(
+      Exposure.advertiseTool(
+        {
+          ...options,
+          handle: (payload: unknown) =>
+            TaskResultDelivery.withTaskResultDelivery(options.handle(payload)),
+        },
+        definition?.parametersSchema,
+      ),
+    );
+  },
+}));
 const registration = Layer.effectDiscard(McpServer.registerToolkit(TaskToolkit));
 // The scoped credential middleware installs the caller for each request, never at registration.
 const layerRegistration = registration as Layer.Layer<
@@ -57,21 +75,13 @@ const layerRegistration = registration as Layer.Layer<
   Exclude<Layer.Services<typeof registration>, Invocation.McpInvocationContext>
 >;
 
-/** Task tools register beside the host's Session and content tools on one server. */
-export const layerToolkit = layerRegistration.pipe(
-  Layer.provide(
-    Layer.effect(
-      McpServer.McpServer,
-      Effect.map(TaskResultDelivery.registration, (server) => ({
-        ...server,
-        addTool: (options: Parameters<typeof server.addTool>[0]) =>
-          server.addTool(Exposure.advertiseTool(options)),
-      })),
-    ),
-  ),
+export const layerTaskRegistration = layerRegistration.pipe(
+  Layer.provide(Layer.effect(McpServer.McpServer, taskToolRegistry)),
   Layer.provide(Access.HandlersLayer.layer(Handlers.layer)),
-  Layer.provide(OrchestratorService.layer),
 );
+
+/** Task tools register beside the host's Session and content tools on one server. */
+export const layerToolkit = layerTaskRegistration.pipe(Layer.provide(OrchestratorService.layer));
 
 /** Only execution operations run here; desktop and content tools belong to their host. */
 export const layer = Layer.merge(layerToolkit, Exposure.layer).pipe(
