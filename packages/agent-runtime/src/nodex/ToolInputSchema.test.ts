@@ -1,4 +1,8 @@
 import { describe, expect, it } from "vitest";
+import type { JsonSchemaType } from "@modelcontextprotocol/sdk/validation";
+import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
+import { McpSchema } from "effect/ai";
+import { advertiseMcpTool } from "../mcp/McpToolAdvertisement.ts";
 import {
   flattenToolInputSchema,
   portableToolInputSchema,
@@ -10,6 +14,164 @@ const object = (properties: Record<string, unknown>, required: ReadonlyArray<str
   properties,
   required,
   additionalProperties: false,
+});
+
+describe("MCP tool advertisement", () => {
+  it("drops schema noise and preserves required nulls, meaningful bounds and descriptions", () => {
+    const integer = { type: "integer", minimum: Number.MIN_SAFE_INTEGER, maximum: 30 };
+    const nullSchema = { type: "null" };
+    const schema = new McpSchema.Tool({
+      name: "example",
+      inputSchema: {
+        type: "object",
+        $schema: "https://json-schema.org/draft/2020-12/schema",
+        additionalProperties: true,
+        properties: {
+          count: { description: "Maximum count.", anyOf: [integer, nullSchema] },
+          value: {
+            anyOf: [text, { anyOf: [integer, { type: "boolean", enum: [true] }] }, nullSchema],
+          },
+          amount: {
+            anyOf: [{ type: "number" }, { type: "string", enum: ["Infinity", "-Infinity", "NaN"] }],
+          },
+          requiredNullable: { anyOf: [text, nullSchema] },
+        },
+        required: ["requiredNullable"],
+      },
+    });
+
+    expect(advertiseMcpTool(schema).inputSchema).toEqual({
+      type: "object",
+      properties: {
+        count: { type: "integer", maximum: 30, description: "Maximum count." },
+        value: { anyOf: [text, { type: "integer", maximum: 30 }, { type: "boolean" }] },
+        amount: { type: "number" },
+        requiredNullable: { anyOf: [text, nullSchema] },
+      },
+      required: ["requiredNullable"],
+    });
+  });
+
+  it("merges a tagged union of objects and keeps only the tag and common fields required", () => {
+    const tool = new McpSchema.Tool({
+      name: "example",
+      inputSchema: {
+        type: "object",
+        properties: {
+          target: {
+            oneOf: [
+              object(
+                {
+                  kind: { ...literal("url"), description: "Target kind." },
+                  name: text,
+                  address: { ...text, description: "Remote address." },
+                  port: { type: "integer", maximum: Number.MAX_SAFE_INTEGER },
+                },
+                ["kind", "name", "address"],
+              ),
+              object(
+                {
+                  kind: { type: "string", enum: ["file"] },
+                  name: text,
+                  address: { ...text, description: "Local file path." },
+                },
+                ["kind", "name"],
+              ),
+            ],
+          },
+        },
+      },
+    });
+
+    expect(advertiseMcpTool(tool).inputSchema.properties?.target).toEqual(
+      object(
+        {
+          kind: { type: "string", enum: ["url", "file"], description: "Target kind." },
+          name: text,
+          address: {
+            anyOf: [
+              { ...text, description: "Remote address." },
+              { ...text, description: "Local file path." },
+            ],
+          },
+          port: { type: "integer" },
+        },
+        ["kind", "name"],
+      ),
+    );
+  });
+
+  it("advertises an options map and drops an alternate JSON-string representation", () => {
+    const map = { type: "object", additionalProperties: { anyOf: [text, { type: "boolean" }] } };
+    const tool = new McpSchema.Tool({
+      name: "example",
+      inputSchema: {
+        type: "object",
+        properties: {
+          options: {
+            description: "Options by name.",
+            anyOf: [
+              { type: "array", items: object({ key: text, value: text }, ["key", "value"]) },
+              map,
+              { type: "string", contentMediaType: "application/json", contentSchema: map },
+            ],
+          },
+          jsonText: {
+            anyOf: [{ type: "string", contentMediaType: "application/json" }, { type: "null" }],
+          },
+        },
+      },
+    });
+
+    const advertised = advertiseMcpTool(tool);
+    expect(advertised.inputSchema.properties?.options).toEqual({
+      ...map,
+      description: "Options by name.",
+    });
+    expect(advertised.inputSchema.properties?.jsonText).toEqual({
+      type: "string",
+      contentMediaType: "application/json",
+    });
+  });
+
+  it("keeps recursive references, example values and tool metadata intact", () => {
+    const ref = { $ref: "#/$defs/Tree" };
+    const tree = {
+      type: "object",
+      properties: { name: text, child: { anyOf: [ref, { type: "null" }] } },
+      required: ["name"],
+      additionalProperties: true,
+    };
+    const examples = [
+      { name: "leaf", maximum: Number.MAX_SAFE_INTEGER, additionalProperties: true },
+    ];
+    const tool = new McpSchema.Tool({
+      name: "example",
+      description: "Write a tree.",
+      annotations: { title: "Tree", readOnlyHint: true },
+      _meta: { "antigravity/alwaysLoad": true },
+      inputSchema: {
+        type: "object",
+        properties: { tree: { ...ref, examples } },
+        $defs: { Tree: tree },
+      },
+    });
+
+    const advertised = advertiseMcpTool(tool);
+    expect(advertised).toMatchObject({
+      description: tool.description,
+      annotations: tool.annotations,
+      _meta: tool._meta,
+    });
+    expect(advertised.inputSchema.properties?.tree).toEqual({ ...ref, examples });
+    expect(tool.inputSchema.$defs).toEqual({ Tree: tree });
+    const validate = new AjvJsonSchemaValidator().getValidator(
+      advertised.inputSchema as JsonSchemaType,
+    );
+    expect(validate({ tree: { name: "root", child: { name: "leaf" } } }).valid).toBe(true);
+    expect(validate({ tree: { name: "root", child: {} } }).valid).toBe(false);
+    expect(validate({ tree: { name: "root", child: null } }).valid).toBe(false);
+  });
 });
 const literal = (value: string) => ({ type: "string", const: value });
 const text = { type: "string", minLength: 1 };
