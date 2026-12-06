@@ -46,7 +46,7 @@ const OrchestratorMcpTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(512)
   description: "Optional concise display title.",
 });
 export const OrchestratorMcpIdempotencyKey = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)).annotate({
-  description: "Optional: any string you choose, from 1 to 128 characters. Nodex remembers a key for 7 days. Use a descriptive prefix and a unique random or timestamp suffix for each new intent. Reuse the key and identical arguments only after an uncertain result.",
+  description: "Optional retry key.",
 });
 
 /**
@@ -181,26 +181,26 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   mode: Schema.optional(
     Schema.Literals(["async", "wait"]).annotate({
       description:
-        "Defaults to async. Use wait only when this turn needs the child's result before you can continue.",
+        "Defaults to async; use wait only when this turn needs the result.",
     }),
   ),
   timeoutMs: Schema.optional(
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 60 * 60 * 1_000 })),
   ).annotate({
     description:
-      "Wait budget for mode=wait only. Default 10 minutes. Elapsing it returns waitTimedOut=true on that call and does not cancel the child.",
+      "mode wait only; default 10 minutes. A timeout never cancels the child.",
   }),
   idempotencyKey: Schema.optional(OrchestratorMcpIdempotencyKey),
   runtimeMode: Schema.optional(
     OrchestratorMcpRuntimeMode.annotate({
       description:
-        "Omit to inherit yours. A narrower mode makes the child ask a person for approval; a broader one is rejected.",
+        "Omit to inherit yours; a narrower mode asks a person for approval.",
     }),
   ),
   interactionMode: Schema.optional(OrchestratorMcpInteractionMode),
   mayDelegate: Schema.optional(Schema.Boolean).annotate({
     description:
-      "Default true, within what the person allows. false keeps the task from delegating or starting chats of its own; pass it when the person wants the task done without more Agents.",
+      "false keeps the task from delegating or starting chats; pass it when the person wants no more Agents.",
   }),
 });
 export type OrchestratorMcpDelegateTaskInput = typeof OrchestratorMcpDelegateTaskInput.Type;

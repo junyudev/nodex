@@ -34,7 +34,7 @@ export const sessionQuestionSchema = z
 export const sessionQuestionTool: Tool = {
   name: "session_question",
   description:
-    "Pending questions in a Session's conversation, or in a Runtime child selected by execution.threadId. list: their requestIds; approvals are excluded. read: one by requestId. respond: answer it with answers, as the user would in its question panel; this cannot approve a permission request. Answer only when the user's instructions decide it; otherwise ask the user. The answer is attributed to your conversation. Reuse idempotencyKey and identical arguments to retry without another answer.",
+    "Pending questions in a Session or a child execution: list, read, or respond as the user would in the question panel. Answer only when the user's instructions decide it; otherwise ask the user. Cannot approve permission requests.",
   inputSchema: toolInputSchema(sessionQuestionSchema),
   annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
 };

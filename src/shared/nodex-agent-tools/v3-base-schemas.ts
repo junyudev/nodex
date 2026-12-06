@@ -101,7 +101,7 @@ export const InlineMarkdownTitleInputSchema = z
 export const MarkdownInputSchema = z
   .string()
   .max(MAX_PAGE_WRITE_BODY_BYTES)
-  .describe(`Nodex Markdown, at most ${MAX_PAGE_WRITE_BODY_BYTES} UTF-8 bytes`);
+  .describe("Nodex Markdown.");
 export const checkContentText = (
   schema: z.ZodType<string>,
   value: string | undefined,

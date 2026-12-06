@@ -175,14 +175,19 @@ export const flattenToolInputSchema = (schema: JsonObject): JsonObject => {
       const distinct = unique(schemas);
       property = distinct.length === 1 ? (distinct[0] as JsonObject) : { anyOf: distinct };
     }
+    // Name the shorter side: "operation other than list or view" beats listing four operations.
     const among = (subset: ReadonlyArray<JsonObject>) =>
       discriminators.flatMap((discriminator) => {
         if (discriminator === name) return [];
         if (!subset.every((variant) => discriminator in propertiesOf(variant))) return [];
         const used = valuesOf(discriminator, subset);
-        return used.length < valuesOf(discriminator, variants).length
-          ? [`${discriminator} ${spoken(used)}`]
-          : [];
+        const all = valuesOf(discriminator, variants);
+        if (used.length >= all.length) return [];
+        const usedKeys = new Set(used.map((value) => JSON.stringify(value)));
+        const unused = all.filter((value) => !usedKeys.has(JSON.stringify(value)));
+        const inclusive = `${discriminator} ${spoken(used)}`;
+        const exclusive = `${discriminator} other than ${spoken(unused)}`;
+        return [exclusive.length < inclusive.length ? exclusive : inclusive];
       });
     const requiring = users.filter((variant) => requiredOf(variant).includes(name));
     const only = users.length < variants.length ? among(users) : [];

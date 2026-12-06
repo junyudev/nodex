@@ -1,12 +1,7 @@
 import { z } from "zod";
 
 const boundedText = (maxBytes: number) =>
-  z
-    .string()
-    .regex(/\S/, "Must contain a non-whitespace character")
-    .min(1)
-    .max(maxBytes)
-    .describe(`Nonblank text, at most ${maxBytes} UTF-8 bytes`);
+  z.string().regex(/\S/, "Must contain a non-whitespace character").min(1).max(maxBytes);
 
 const eventFilter = z.strictObject({
   sourceId: boundedText(512).nullable(),

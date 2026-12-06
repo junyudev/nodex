@@ -81,15 +81,14 @@ export const sessionControlSchemas = {
 };
 const descriptions: Record<keyof typeof sessionControlSchemas, string> = {
   stop_session:
-    "Stop a Session's running work as the user's Stop does: end its current turn, hold queued messages and stop delegated tasks. Idle Sessions are unchanged. The calling Session cannot stop itself. Use only when the user authorized it. Reuse idempotencyKey and identical arguments to retry without repeating the change.",
+    "Stop a Session's running work as the user's Stop does, including queued messages and delegated tasks. Use only when the user authorized it. A Session cannot stop itself.",
   set_session_snooze:
-    "Snooze a chat for the Member you act for. Set until to an ISO 8601 instant with an offset up to 366 days ahead, or null to wake it. It becomes unread at that time. A new question, approval request, or failed Run wakes it early, as do a pin, settlement, or a message from the Member. Omit sessionId for your calling Session. Reuse idempotencyKey and identical arguments to retry without repeating the change.",
-  set_session_unread:
-    "Mark a Nodex Session read or unread, as its sidebar shows. Omit sessionId for your calling Session. Reuse idempotencyKey and identical arguments to retry without repeating the change.",
+    "Snooze a chat for the Member you act for until an ISO 8601 instant up to 366 days ahead, or null to wake it. It returns unread then, or earlier on a question, approval request, failure or message. Omit sessionId for your own.",
+  set_session_unread: "Mark a Session read or unread; omit sessionId for your own.",
   set_session_settled:
-    "Settle 1–200 distinct chats for the Member you act for, or reopen them with settled: false. Settling moves each chat to their Settled shelf, unpins it, and ends its snooze. The result includes only the IDs whose settlement changed. Reuse idempotencyKey and identical arguments to retry without repeating the change.",
+    "Settle 1 to 200 chats for the Member you act for, or reopen them with settled false. Settling unpins them and ends their snooze.",
   session_queue:
-    "Manage messages queued behind a Session's active turn, or a Runtime child's via execution.threadId. list: delivery order; read: one by queuedId; edit: replace text, keeping attachments; remove: drop a message; reorder: before beforeId, or last with null; steer: send it into the active turn. Runtime deliveries (delegated_completion and notification) are read-only. Writes fail once it has started. Reuse idempotencyKey and identical arguments to retry without repeating the change.",
+    "Manage messages queued behind a Session's active turn, or a child's via execution.threadId: list, read, edit, remove, reorder, or steer one into the active turn. Runtime deliveries are read-only, and a message that has started cannot change.",
 };
 export const sessionControlToolCatalog: readonly Tool[] = Object.entries(sessionControlSchemas).map(
   ([name, schema]) => ({

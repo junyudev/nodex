@@ -8,7 +8,7 @@ export const uninstallPluginSchema = z.strictObject({
 export const uninstallPluginTool: Tool = {
   name: "uninstall_plugin",
   description:
-    "Uninstall a Codex plugin only when explicitly requested by the user. Supply its exact installed ID or name. Ambiguous names return candidates without changing anything; retry with the selected exact ID. Nodex-managed desktop plugins cannot be removed through this tool. Reports uninstalled only after reading back the installed inventory.",
+    "Uninstall a Codex plugin only when the user explicitly asks, by its exact installed ID or name; ambiguous names return candidates. Nodex-managed desktop plugins cannot be removed.",
   inputSchema: toolInputSchema(uninstallPluginSchema),
   annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
 };
