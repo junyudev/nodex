@@ -256,20 +256,20 @@ const makeFixture = Effect.fnUntraced(function* ({
       if (input.kind !== "agent_runtime_session_binding_by_execution")
         throw new Error(`Unexpected Core read ${input.kind}`);
       const sideChat = input.runtime_thread_id === sideChatRootThreadId;
-      if (!sideChat) assert.equal(input.runtime_thread_id, "thread:root");
       return {
         value: {
           kind: "agent_runtime_session_binding",
-          binding: bound
-            ? {
-                session_id: sideChat ? "session:side" : "session",
-                project_id: boundProjectId,
-                runtime_id: "runtime",
-                runtime_thread_id: input.runtime_thread_id,
-                launch_request_id: "launch",
-                bound_at: "2026-10-14T00:00:00Z",
-              }
-            : null,
+          binding:
+            bound && (sideChat || input.runtime_thread_id === "thread:root")
+              ? {
+                  session_id: sideChat ? "session:side" : "session",
+                  project_id: boundProjectId,
+                  runtime_id: "runtime",
+                  runtime_thread_id: input.runtime_thread_id,
+                  launch_request_id: "launch",
+                  bound_at: "2026-10-14T00:00:00Z",
+                }
+              : null,
         },
       };
     });
@@ -873,6 +873,29 @@ const prepareThread = (
   },
   cwd,
 });
+
+it.effect("prepares decision tool access only for the bound decision run Thread", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    const request = prepareThread("codex");
+    if (request.operation !== "thread.prepare") throw new Error("expected preparation");
+    const prepare = (threadId: string) =>
+      f.execute({
+        ...request,
+        identity: { ...request.identity, threadId },
+        forMcp: true,
+      });
+
+    assert.deepEqual(yield* prepare("thread:root"), {});
+    f.moveToProject(null);
+    assert.deepEqual(yield* prepare("thread:root"), {});
+    for (const kind of ["routing", "assessment"] as const) {
+      f.setDecisionKind(kind);
+      assert.deepEqual(yield* prepare("thread:root"), { decisionRun: true });
+      assert.deepEqual(yield* prepare("thread:child"), {});
+    }
+  }).pipe(Effect.scoped),
+);
 
 it.effect("only the current lease's Codex threads receive the desktop tool config", () =>
   Effect.gen(function* () {

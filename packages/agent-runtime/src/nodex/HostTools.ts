@@ -9,7 +9,7 @@ import * as Schema from "effect/Schema";
 import { McpSchema, McpServer } from "effect/ai";
 import * as ExecutionHost from "@nodex/provider-core/server/ExecutionHost";
 import * as Invocation from "../mcp/McpInvocationContext.ts";
-import { advertiseTool } from "../mcp/McpToolExposure.ts";
+import { advertiseTool, RequiredToolCapability } from "../mcp/McpToolExposure.ts";
 import { HostBridge } from "./HostBridge.ts";
 import type { AgentRuntimeConfiguration } from "./Interface.ts";
 import { toolInputSchemaProblem } from "./ToolInputSchema.ts";
@@ -44,7 +44,7 @@ export const layer = (configuration: AgentRuntimeConfiguration) =>
         if (session?.nativeGeneration !== prepared.nativeGeneration) return null;
         return session.desktopToolAttachment?.(nativeThreadId) ?? null;
       });
-      for (const descriptor of configuration.host.tools) {
+      for (const { requiredCapability, ...descriptor } of configuration.host.tools) {
         const tool = yield* decodeTool(descriptor);
         // Some providers silently drop a tool whose arguments are not one object.
         const inputProblem = toolInputSchemaProblem(tool.inputSchema);
@@ -60,7 +60,7 @@ export const layer = (configuration: AgentRuntimeConfiguration) =>
         }
         const registration = advertiseTool({
           tool,
-          annotations: Context.empty(),
+          annotations: Context.make(RequiredToolCapability, requiredCapability),
           handle: (input) =>
             Effect.withFiber((fiber) =>
               Effect.gen(function* () {

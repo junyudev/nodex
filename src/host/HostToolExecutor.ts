@@ -27,6 +27,7 @@ export const runtimeHostToolCatalog: ReadonlyArray<AgentHostTool> = appToolCatal
     : {}),
   inputSchema: tool.inputSchema,
   ...(tool.annotations ? { annotations: { ...tool.annotations } } : {}),
+  ...(tool.requiredCapability ? { requiredCapability: tool.requiredCapability } : {}),
 }));
 export const HostAppToolCatalog = Context.Reference<ReadonlyArray<AgentHostTool>>(
   "nodex/host/HostAppToolCatalog",

@@ -100,6 +100,7 @@ export interface HostThreadPreparation {
   readonly config?: Readonly<Record<string, unknown>>;
   readonly environment?: HostWorkspaceEnvironment;
   readonly desktopTools?: HostDesktopTools;
+  readonly decisionRun?: true;
 }
 
 /** The environment with a workspace's setup changes applied. */
@@ -225,6 +226,8 @@ export class ExecutionHost extends Context.Reference<{
     readonly providerInstanceId: ProviderInstanceId;
     readonly nativeDriver: import("@nodex/runtime-contracts").ProviderDriverKind;
     readonly cwd: string | null;
+    /** Resolve the MCP credential scope before provisioning native tools or launch resources. */
+    readonly forMcp?: true;
     /** The thread a prewarmed native session will serve, which decides what it launches with. */
     readonly prewarm?: { readonly rootThreadId: ThreadId; readonly directsWork: boolean };
   }) => Effect.Effect<HostThreadPreparation, ExecutionHostError>;

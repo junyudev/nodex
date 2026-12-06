@@ -28,7 +28,7 @@ import {
   type ChatGptBackendRequestAuth,
   type ChatGptBackendRouting,
 } from "./chatgpt-backend-routing";
-import { appToolCatalog } from "../../shared/nodex-app-tools/catalog";
+import { decisionRunToolCatalog } from "../../shared/nodex-app-tools/decision-run-schemas";
 import { selectAppToolCatalog } from "../../shared/nodex-app-tools/catalog-selection";
 import {
   DISABLED_DESKTOP_TOOL_REPL_CONFIG,
@@ -499,7 +499,10 @@ describe("codex-thread-config", () => {
           },
         });
         expect(config["mcp_servers.nodex_app.enabled_tools"]).toEqual(["removed_tool"]);
-        expect(selectAppToolCatalog({ nativeMcp: true, purpose })).toEqual(appToolCatalog);
+        const listed = selectAppToolCatalog({ nativeMcp: true, purpose });
+        expect(listed.length).toBeGreaterThan(0);
+        const names = new Set(listed.map(({ name }) => name));
+        for (const { name } of decisionRunToolCatalog) expect(names.has(name)).toBe(false);
         expect(config.model_reasoning_effort).toBe("high");
       },
     );

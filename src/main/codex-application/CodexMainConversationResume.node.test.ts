@@ -30,7 +30,7 @@ import { buildAgentActivityV2CorpusThread } from "../../shared/codex-conversatio
 import { residentConversationTurns } from "../../shared/codex-conversation-state/codex-turn-mutation";
 import type { ConversationStreamRole } from "../../shared/codex-conversation-stream";
 import type { CodexApplicationProtocolOccurrence } from "../codex-runtime/CodexApplicationRequestInbox";
-import { appToolCatalog } from "../../shared/nodex-app-tools/catalog";
+import { ordinaryAppToolCatalog } from "../../shared/nodex-app-tools/catalog";
 import { CodexTurnPresentation } from "../../host/TurnPresentation";
 import {
   makeTestTurnPresentation,
@@ -1160,7 +1160,9 @@ describe("CodexConversationCreation", () => {
               : {}),
             ...(capability.nativeAppTools
               ? {
-                  "mcp_servers.nodex_app.enabled_tools": appToolCatalog.map((tool) => tool.name),
+                  "mcp_servers.nodex_app.enabled_tools": ordinaryAppToolCatalog.map(
+                    (tool) => tool.name,
+                  ),
                 }
               : {}),
             model_reasoning_effort: "max",

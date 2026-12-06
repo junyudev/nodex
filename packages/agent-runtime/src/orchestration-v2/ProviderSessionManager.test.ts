@@ -1975,7 +1975,8 @@ it.effect.each(["available", "failed", "absent"] as const)(
       const driver = ProviderDriverKind.make("acpRegistry");
       const host = ExecutionHost.ExecutionHost.of({
         prepareTurn: () => Effect.succeed({}),
-        prepareThread: ({ cwd }) => {
+        prepareThread: ({ cwd, forMcp }) => {
+          if (forMcp) return Effect.succeed({});
           cwds.push(cwd);
           if (availability === "failed")
             return Effect.fail(
@@ -2785,14 +2786,24 @@ it.effect(
     }),
 );
 
-it.effect(
-  "ProviderSessionManagerV2 keeps a thread's MCP credential stable across detach and re-attach on a shared session",
-  () =>
+it.effect.each([false, true])(
+  "ProviderSessionManagerV2 rotates an MCP credential on re-attach when decision access changes: %s",
+  (decisionAccessChanges) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const mcpConfigs = yield* Ref.make<
         ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
       >([]);
+      const decisionRun = yield* Ref.make(true);
+      const host = ExecutionHost.ExecutionHost.of({
+        prepareTurn: () => Effect.succeed({}),
+        prepareThread: ({ forMcp }) =>
+          forMcp
+            ? Ref.get(decisionRun).pipe(
+                Effect.map((enabled) => (enabled ? { decisionRun: true } : {})),
+              )
+            : Effect.succeed({}),
+      });
       const effect = Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -2820,6 +2831,7 @@ it.effect(
         assert.isDefined(original);
         const originalToken = original?.authorizationHeader.replace(/^Bearer\s+/, "");
         assert.isDefined(originalToken);
+        assert.isTrue((yield* registry.resolve(originalToken!))?.capabilities.has("decision"));
 
         // Workspace-change handoff on a shared multi-thread session (codex):
         // the thread detaches while the provider process keeps running, and the
@@ -2831,25 +2843,30 @@ it.effect(
           "detach must not revoke the credential the live provider process still holds",
         );
 
-        // The continuation run re-attaches the same thread to the same session;
-        // the credential must be reused, not rotated, so the provider process's
-        // long-lived MCP client stays authorized.
+        yield* Ref.set(decisionRun, !decisionAccessChanges);
+        // Continue on the same provider process and re-check the credential's scope.
         yield* manager.open({
           threadId,
           providerSessionId,
           modelSelection,
           runtimePolicy,
         });
+        const current = yield* mcpSessions.read(threadId);
+        const currentToken = current?.authorizationHeader.replace(/^Bearer\s+/, "");
+        assert.isDefined(currentToken);
         assert.equal(
-          (yield* mcpSessions.read(threadId))?.providerSessionId,
-          original?.providerSessionId,
-          "re-attach must reuse the existing credential, not rotate it",
+          current?.providerSessionId === original?.providerSessionId,
+          !decisionAccessChanges,
         );
-        assert.equal((yield* registry.resolve(originalToken!))?.thread.threadId, threadId);
+        assert.equal(
+          (yield* registry.resolve(currentToken!))?.capabilities.has("decision"),
+          !decisionAccessChanges,
+        );
+        if (decisionAccessChanges) assert.isUndefined(yield* registry.resolve(originalToken!));
 
         // Releasing the session (provider process gone) still revokes.
         yield* manager.close(providerSessionId);
-        assert.isUndefined(yield* registry.resolve(originalToken!));
+        assert.isUndefined(yield* registry.resolve(currentToken!));
       });
 
       yield* effect.pipe(
@@ -2858,7 +2875,7 @@ it.effect(
             state,
             idleTimeoutMs: 1_000,
             mcpConfigs,
-          }),
+          }).pipe(Layer.provide(Layer.succeed(ExecutionHost.ExecutionHost, host))),
         ),
       );
     }),

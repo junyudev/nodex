@@ -1174,6 +1174,7 @@ export interface AgentHostTool {
   readonly description?: string;
   readonly inputSchema: Readonly<Record<string, unknown>>;
   readonly annotations?: Readonly<Record<string, unknown>>;
+  readonly requiredCapability?: import("../mcp/McpInvocationContext.ts").McpCapability;
 }
 
 export type AgentHostTurnIdentity = AgentWire<HostTurnIdentity> & {
@@ -1258,6 +1259,7 @@ export type AgentHostRequest =
         readonly nativeDriver: string;
       };
       readonly cwd: string | null;
+      readonly forMcp?: true;
       readonly prewarm?: AgentHostThreadPrewarm;
     }
   | {

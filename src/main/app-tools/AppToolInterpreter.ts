@@ -11,7 +11,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { appToolCatalog } from "../../shared/nodex-app-tools/catalog";
+import { appToolCatalog, ordinaryAppToolCatalog } from "../../shared/nodex-app-tools/catalog";
 import { sidebarSchemas } from "../../shared/nodex-app-tools/sidebar-schemas";
 import { sessionSchemas } from "../../shared/nodex-app-tools/session-schemas";
 import { sessionObservationSchemas } from "../../shared/nodex-app-tools/session-observation-schemas";
@@ -44,7 +44,7 @@ import { make as makeWorkbenchTools } from "./WorkbenchAppTools";
 import { workbenchObservationSchemas } from "../../shared/nodex-app-tools/workbench-observation-schemas";
 import { workbenchControlSchemas } from "../../shared/nodex-app-tools/workbench-control-schemas";
 import { sessionPresentationSchemas } from "../../shared/nodex-app-tools/session-presentation-schemas";
-import { isNativeAppTool, nativeAppToolCatalog } from "./HostedAppToolCatalog";
+import { isNativeAppTool } from "./HostedAppToolCatalog";
 import { captureAppToolAuthority, type AppToolCaller } from "./AppToolCaller";
 import { CodexTurnAuthority } from "../codex-application/CodexTurnAuthority";
 import { makeDesktopToolCapabilities } from "./DesktopToolCapabilities";
@@ -192,7 +192,9 @@ export const make = Effect.gen(function* () {
         backend: input.caller.backend ?? "codex",
         transport: "native_mcp",
         hostId: input.caller.hostId,
-        tools: (native ? nativeAppToolCatalog : appToolCatalog).map((tool) => tool.name),
+        tools: ordinaryAppToolCatalog
+          .map(({ name }) => name)
+          .filter((name) => !native || isNativeAppTool(name)),
         sessionContext: native ? "session_history" : "workbench_observation",
         contentAccess: "profile_sql",
         workbenchControl: native ? "unavailable" : "revision_fenced_commands",

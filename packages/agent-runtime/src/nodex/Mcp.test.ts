@@ -1,4 +1,4 @@
-import { expect, it } from "@effect/vitest";
+import { expect, it, vi } from "@effect/vitest";
 // @effect-diagnostics nodeBuiltinImport:off
 import { createServer } from "node:http";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
@@ -161,6 +161,17 @@ it.live(
         ...tool("get_context", "Get context."),
         _meta: { "fixture/metadata": 1 },
       };
+      const { runtimeHostToolCatalog } = yield* Effect.promise(() =>
+        vi.importActual<{
+          readonly runtimeHostToolCatalog: NonNullable<AgentRuntimeConfiguration["host"]>["tools"];
+        }>("../../../../src/host/HostToolExecutor.ts"),
+      );
+      const decisionToolNames = [
+        "answer_inbox_question",
+        "automation_assessment_read",
+        "automation_assessment_submit",
+        "inbox_suggest",
+      ];
       const configuration = {
         home: "/runtime",
         cwd: "/workspace",
@@ -175,6 +186,7 @@ it.live(
             tool("read_page", "Read a Page.", { pageId: { type: "string" } }),
             tool("wide_schema", "Wide schema.", { value: { description: "x".repeat(8_000) } }),
             tool("long_description", '🙂"'.repeat(4_000)),
+            ...runtimeHostToolCatalog.filter(({ name }) => decisionToolNames.includes(name)),
           ],
         },
       } satisfies AgentRuntimeConfiguration;
@@ -270,28 +282,33 @@ it.live(
         const { config } = yield* registry.issue({ threadId, providerInstanceId });
         yield* bridge.registerNativeSession({ ...actor, credentialId: config.providerSessionId });
         yield* bridge.prepareTurn(actor);
-        const client = new Client({ name: "tool-exposure-test", version: "1" });
         let core = true;
-        const transport = new StreamableHTTPClientTransport(new URL(config.endpoint), {
-          requestInit: { headers: { authorization: config.authorizationHeader } },
-          fetch: (input, init) => {
-            const headers = new Headers(init?.headers);
-            if (core) headers.set(MCP_TOOL_EXPOSURE_HEADER, "core");
-            return fetch(input, { ...init, headers });
-          },
+        const connect = Effect.fnUntraced(function* (credential: typeof config) {
+          const client = new Client({ name: "tool-exposure-test", version: "1" });
+          const transport = new StreamableHTTPClientTransport(new URL(credential.endpoint), {
+            requestInit: { headers: { authorization: credential.authorizationHeader } },
+            fetch: (input, init) => {
+              const headers = new Headers(init?.headers);
+              if (core) headers.set(MCP_TOOL_EXPOSURE_HEADER, "core");
+              return fetch(input, { ...init, headers });
+            },
+          });
+          yield* Effect.addFinalizer(() => Effect.promise(() => client.close()));
+          yield* Effect.promise(() => client.connect(transport));
+          expect(transport.sessionId).toBeDefined();
+          return client;
         });
-        yield* Effect.addFinalizer(() => Effect.promise(() => client.close()));
-        yield* Effect.promise(() => client.connect(transport));
-        expect(transport.sessionId).toBeDefined();
+        const client = yield* connect(config);
 
         const list = Effect.promise(() => client.listTools());
         const call = (
           name: string,
           args: Record<string, unknown>,
           metadata?: Record<string, unknown>,
+          caller = client,
         ) =>
           Effect.promise(() =>
-            client.request(
+            caller.request(
               {
                 method: "tools/call",
                 params: {
@@ -303,10 +320,10 @@ it.live(
               CallToolResultSchema,
             ),
           );
-        const search = (query: string) =>
-          call(TOOL_SEARCH, { query }).pipe(
+        const search = (query: string, caller = client) =>
+          call(TOOL_SEARCH, { query }, undefined, caller).pipe(
             Effect.map((result) => {
-              expect(result.isError).not.toBe(true);
+              expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
               const content = result.content[0];
               if (content?.type !== "text") throw new Error("Tool search must return text");
               expect(Buffer.byteLength(content.text, "utf8")).toBeLessThanOrEqual(8_000);
@@ -337,7 +354,9 @@ it.live(
         expect(all.map(({ name }) => name).toSorted()).toEqual(
           [
             ...NODEX_APP_TASK_TOOL_NAMES,
-            ...configuration.host.tools.map(({ name }) => name),
+            ...configuration.host.tools
+              .map(({ name }) => name)
+              .filter((name) => !decisionToolNames.includes(name)),
           ].toSorted(),
         );
         for (const descriptor of [...coreTools, ...all].filter(({ name }) =>
@@ -361,6 +380,25 @@ it.live(
           description: expect.stringMatching(/…$/u),
         });
         expect(yield* search("tool_call")).toEqual({ tools: [] });
+        const decision = yield* registry.issue({
+          threadId,
+          providerInstanceId,
+          capabilities: new Set(["decision"]),
+        });
+        yield* bridge.registerNativeSession({
+          ...actor,
+          credentialId: decision.config.providerSessionId,
+        });
+        const decisionClient = yield* connect(decision.config);
+        const decisionTools = (yield* Effect.promise(() =>
+          decisionClient.listTools(),
+        )).tools.filter(({ name }) => decisionToolNames.includes(name));
+        expect(decisionTools.map(({ name }) => name).toSorted()).toEqual(decisionToolNames);
+        for (const tool of decisionTools) {
+          expect(tool).not.toHaveProperty("requiredCapability");
+          expect(yield* search(tool.name)).toEqual({ tools: [] });
+          expect((yield* search(tool.name, decisionClient)).tools[0]?.name).toBe(tool.name);
+        }
         expect(
           (yield* call(TOOL_CALL, { name: "read_page", arguments: args })).structuredContent,
         ).toMatchObject({ input: args });

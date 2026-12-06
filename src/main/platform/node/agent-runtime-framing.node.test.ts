@@ -50,6 +50,24 @@ describe("Agent Runtime frame decoding", () => {
 });
 
 describe("Agent Runtime transport frame admission", () => {
+  it("preserves credential preparation across the host bridge", () => {
+    const frame = {
+      type: "host.request",
+      id: "prepare",
+      operation: "thread.prepare",
+      forMcp: true,
+      identity: {
+        runtimeId: "runtime",
+        runtimeGeneration: "generation",
+        threadId: "thread",
+        providerInstanceId: "codex",
+        nativeDriver: "codex",
+      },
+      cwd: null,
+    };
+    expect(decodeAgentRuntimeTransportFrame(frame)).toEqual({ success: true, data: frame });
+  });
+
   it("routes replies, notifications and startup failures by their wire shape", () => {
     const notifications = [
       { type: "event.error", subscriptionId: "obs", message: "reset" },
