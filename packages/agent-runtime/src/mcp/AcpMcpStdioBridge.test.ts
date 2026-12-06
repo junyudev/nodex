@@ -9,19 +9,27 @@ import { vi } from "vitest";
 import * as NodeStream from "node:stream";
 
 import { describe, expect, it } from "@effect/vitest";
+import {
+  MCP_TOOL_EXPOSURE_HEADER,
+  type McpToolExposureMode,
+} from "@nodex/runtime-shared/nodexAppMcp";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 
 import { desktopFixtureResult, startDesktopMcpFixture } from "./AcpMcpStdioBridge.testkit.ts";
 import { AcpMcpBridgeError, callAcpMcpTool, runAcpMcpStdioBridge } from "./AcpMcpStdioBridge.ts";
 
-function makeHarness(responder: (request: Request) => Promise<Response> | Response) {
+function makeHarness(
+  responder: (request: Request) => Promise<Response> | Response,
+  toolExposure?: McpToolExposureMode,
+) {
   const input = new NodeStream.PassThrough();
   const written: Array<string> = [];
   const requests: Array<{ readonly headers: Headers; readonly body: string }> = [];
   const bridge = runAcpMcpStdioBridge({
     endpoint: "http://127.0.0.1:1/mcp",
     authorization: "Bearer bridge-test",
+    toolExposure,
     input,
     output: {
       write: (chunk: string) => {
@@ -88,6 +96,7 @@ describe("AcpMcpStdioBridge", () => {
 
       expect(result).toEqual({ structuredContent: { providers: ["codex"] } });
       expect(requests).toHaveLength(3);
+      expect(requests.every(({ headers }) => !headers.has(MCP_TOOL_EXPOSURE_HEADER))).toBe(true);
       expect(requests[0]?.headers.get("authorization")).toBe("Bearer bridge-test");
       expect(requests[1]?.headers.get("mcp-session-id")).toBe("session-42");
       expect(requests[2]?.headers.get("mcp-protocol-version")).toBe("2025-06-18");
@@ -114,7 +123,7 @@ describe("AcpMcpStdioBridge", () => {
             headers: { "content-type": "application/json", "mcp-session-id": "session-42" },
           },
         );
-      });
+      }, "core");
       const fiber = yield* Effect.forkChild(bridge);
 
       input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" })}\n`);
@@ -126,6 +135,10 @@ describe("AcpMcpStdioBridge", () => {
       expect(written).toHaveLength(2);
       expect(JSON.parse(written[0]!)).toMatchObject({ id: 1 });
       expect(JSON.parse(written[1]!)).toMatchObject({ id: 2, result: { ok: true } });
+      expect(requests.map(({ headers }) => headers.get(MCP_TOOL_EXPOSURE_HEADER))).toEqual([
+        "core",
+        "core",
+      ]);
       expect(requests[0]?.headers.get("authorization")).toBe("Bearer bridge-test");
       expect(requests[1]?.headers.get("mcp-session-id")).toBe("session-42");
       expect(requests[1]?.headers.get("mcp-protocol-version")).toBe("2025-06-18");

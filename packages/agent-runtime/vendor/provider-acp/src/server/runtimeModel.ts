@@ -21,6 +21,8 @@ import {
   NODEX_APP_MCP_SERVER,
   NODEX_APP_MCP_SERVER_PATTERN,
   NODEX_APP_TASK_TOOL_NAMES,
+  TOOL_CALL,
+  isMcpDiscoveryTool,
   isNodexAppMcpServer,
 } from "@nodex/runtime-shared/nodexAppMcp";
 import type {
@@ -1305,8 +1307,16 @@ function mcpToolIdentity(server: string, tool: string): AcpMcpToolCallIdentity {
 }
 
 const ANTIGRAVITY_TOOL_TITLE = /^Run(?:ning)? (?<name>[^\s?]+)\??$/;
-const APP_MCP_TOOL_NAMES = new Set([...NODEX_APP_TASK_TOOL_NAMES, HTML_RENDER_TOOL_NAME]);
+const NODEX_APP_IDENTIFIED_TOOL_NAMES = new Set([...NODEX_APP_TASK_TOOL_NAMES, TOOL_CALL]);
+const APP_MCP_TOOL_NAMES = new Set([...NODEX_APP_IDENTIFIED_TOOL_NAMES, HTML_RENDER_TOOL_NAME]);
 const BARE_TOOL_TITLE_CALL = /^(?<tool>[A-Za-z0-9_]+)(?::\s|$)/;
+
+interface McpToolIdentityOptions {
+  /** Command lines of client terminals embedded in this tool call. */
+  readonly embeddedTerminalCommands?: ReadonlyArray<string>;
+  readonly skipTerminalFallback?: boolean;
+  readonly antigravityToolIdentity?: boolean;
+}
 
 /**
  * Best-effort recovery of MCP identity from a generic ACP tool call.
@@ -1320,12 +1330,26 @@ const BARE_TOOL_TITLE_CALL = /^(?<tool>[A-Za-z0-9_]+)(?::\s|$)/;
  */
 export function extractMcpToolCallIdentity(
   toolCall: AcpToolCallState,
-  options?: {
-    /** Command lines of client terminals embedded in this tool call. */
-    readonly embeddedTerminalCommands?: ReadonlyArray<string>;
-    readonly skipTerminalFallback?: boolean;
-    readonly antigravityToolIdentity?: boolean;
-  },
+  options?: McpToolIdentityOptions,
+): AcpMcpToolCallIdentity | undefined {
+  const identity = inferMcpToolCallIdentity(toolCall, options);
+  if (identity?.tool !== TOOL_CALL || !isNodexAppMcpServer(identity.server)) return identity;
+  const rawInput = isRecord(toolCall.data.rawInput) ? toolCall.data.rawInput : undefined;
+  const wrapper =
+    identity.input ??
+    (typeof rawInput?.server === "string" && rawInput.tool === TOOL_CALL && isRecord(rawInput.arguments)
+      ? rawInput.arguments
+      : rawInput);
+  const name = wrapper?.name;
+  const args = wrapper?.arguments;
+  if (typeof name !== "string" || name.length === 0 || isMcpDiscoveryTool(name)) return identity;
+  if (args !== undefined && !isRecord(args)) return identity;
+  return { server: NODEX_APP_MCP_SERVER, tool: name, input: args ?? {} };
+}
+
+function inferMcpToolCallIdentity(
+  toolCall: AcpToolCallState,
+  options: McpToolIdentityOptions | undefined,
 ): AcpMcpToolCallIdentity | undefined {
   const rawInput = isRecord(toolCall.data.rawInput) ? toolCall.data.rawInput : undefined;
   const meta = isRecord(toolCall.data.meta) ? toolCall.data.meta : undefined;
@@ -1371,7 +1395,7 @@ export function extractMcpToolCallIdentity(
   const metaServerId = typeof meta?.serverId === "string" ? meta.serverId.trim() : "";
   const metaToolName = typeof meta?.toolName === "string" ? meta.toolName.trim() : "";
   if (isNodexAppMcpServer(metaServerId) && metaToolName.length > 0) {
-    for (const knownTool of NODEX_APP_TASK_TOOL_NAMES) {
+    for (const knownTool of NODEX_APP_IDENTIFIED_TOOL_NAMES) {
       const boundary = metaToolName.length - knownTool.length - 1;
       if (
         metaToolName === knownTool ||
@@ -1409,7 +1433,9 @@ export function extractMcpToolCallIdentity(
     meta?.toolName,
     claudeCode?.toolName,
     gooseToolCall?.toolName,
-    desktopToolFromTitle(toolCall.data.name) === undefined ? undefined : toolCall.data.name,
+    options?.antigravityToolIdentity || desktopToolFromTitle(toolCall.data.name) !== undefined
+      ? toolCall.data.name
+      : undefined,
     toolCall.data.title,
   ].filter((value): value is string => typeof value === "string");
   for (const candidate of candidates) {
@@ -1433,9 +1459,8 @@ export function extractMcpToolCallIdentity(
     const candidateTool = match?.groups?.tool;
     if (
       candidateTool !== undefined &&
-      (options?.antigravityToolIdentity ? APP_MCP_TOOL_NAMES : NODEX_APP_TASK_TOOL_NAMES).has(
-        candidateTool,
-      )
+      (options?.antigravityToolIdentity ? APP_MCP_TOOL_NAMES : NODEX_APP_IDENTIFIED_TOOL_NAMES)
+        .has(candidateTool)
     ) {
       return { server: NODEX_APP_MCP_SERVER, tool: candidateTool };
     }

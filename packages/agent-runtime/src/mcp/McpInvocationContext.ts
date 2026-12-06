@@ -10,6 +10,7 @@ import {
   type RuntimeMode,
   type ThreadId,
 } from "@nodex/runtime-contracts";
+import type { McpToolExposureMode } from "@nodex/runtime-shared/nodexAppMcp";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
@@ -52,6 +53,11 @@ export interface McpInvocationScope {
   readonly requestNamespace: string;
   readonly thread: McpThreadCaller | undefined;
   readonly client: McpClientCaller | undefined;
+  /** Present only for a request, never on the credential's stored scope. */
+  readonly request?: {
+    readonly method: string;
+    readonly toolExposure: McpToolExposureMode | undefined;
+  };
 }
 
 /** Content access does not grant a thread more native execution authority. */

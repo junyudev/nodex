@@ -617,9 +617,9 @@ it.live("serves only current Project skills and contains and bounds package read
       authorize: Effect.sync(() => authorized),
     });
     const client = yield* attach(lease);
-    expect((yield* Effect.promise(() => client.listTools())).tools.map(({ name }) => name)).toEqual(
-      ["list_plugin_skills", "read_plugin_skill"],
-    );
+    const { tools } = yield* Effect.promise(() => client.listTools());
+    expect(tools.map(({ name }) => name)).toEqual(["list_plugin_skills", "read_plugin_skill"]);
+    expect(tools.every(({ _meta }) => _meta?.["antigravity/alwaysLoad"] === true)).toBe(true);
     const call = (name: string, args: Record<string, unknown> = {}) =>
       Effect.promise(() => client.callTool({ name, arguments: args })).pipe(
         Effect.map((result) => {

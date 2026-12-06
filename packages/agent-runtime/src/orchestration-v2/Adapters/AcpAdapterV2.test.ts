@@ -1272,6 +1272,13 @@ describe("AcpAdapterV2", () => {
   it.live.each([
     { method: "session/new", transport: "stdio", desktop: false },
     { method: "session/new", transport: "stdio", desktop: true },
+    {
+      method: "session/new",
+      transport: "stdio",
+      desktop: true,
+      exposure: "core",
+      plugins: "stdio",
+    },
     { method: "session/new", transport: "acp", desktop: true },
     { method: "session/new", transport: "stdio", desktop: false, plugins: "stdio" },
     { method: "session/new", transport: "acp", desktop: false, plugins: "http" },
@@ -1284,6 +1291,7 @@ describe("AcpAdapterV2", () => {
       Effect.gen(function* () {
         const { method, transport, desktop } = fixture;
         const plugins = "plugins" in fixture ? fixture.plugins : undefined;
+        const exposure = "exposure" in fixture ? fixture.exposure : undefined;
         const catalog = {
           name: "nodex_plugin_skills",
           url: "http://127.0.0.1:1/catalog",
@@ -1357,6 +1365,7 @@ describe("AcpAdapterV2", () => {
           instanceId,
           flavor: {
             driver: ACP_TEST_DRIVER,
+            ...(exposure === undefined ? {} : { toolExposure: exposure, mcpOverHttp: true }),
             capabilities: AcpProviderCapabilitiesV2,
             makeRuntime: (input) =>
               Effect.sync(() => {
@@ -1451,6 +1460,22 @@ describe("AcpAdapterV2", () => {
         }
         assert.equal(mcpServer.command, process.execPath);
         assert.deepEqual(mcpServer.args, ["acp-mcp-bridge"]);
+        const exposureEnv = "NODEX_ACP_MCP_TOOL_EXPOSURE";
+        assert.equal(
+          servers[0]?.env?.find((entry: { name: string }) => entry.name === exposureEnv)?.value,
+          exposure,
+        );
+        assert.notProperty(runtimeInput?.processEnvironment ?? {}, exposureEnv);
+        if (exposure === "core") {
+          assert.deepEqual(
+            runtimeInput?.httpMcpServers?.map((server) =>
+              "headers" in server && Array.isArray(server.headers)
+                ? server.headers.find(({ name }) => name === "nodex-tool-exposure")?.value
+                : undefined,
+            ),
+            ["core", undefined],
+          );
+        }
         assert.equal(runtimeInput?.processEnvironment?.NODEX_ACP_MCP_NODE, process.execPath);
         assert.equal(runtimeInput?.processEnvironment?.NODEX_ACP_MCP_ENTRYPOINT, undefined);
       }).pipe(
@@ -1525,6 +1550,7 @@ describe("AcpAdapterV2", () => {
           flavor: {
             driver: ACP_TEST_DRIVER,
             capabilities: AcpProviderCapabilitiesV2,
+            ...(canReactivate ? { toolExposure: "core" as const } : {}),
             makeRuntime: makeMockRuntime({
               childProcessSpawner,
               mockAgentPath,
@@ -1693,6 +1719,9 @@ describe("AcpAdapterV2", () => {
         assert.include(firstDefault.prompt, "<nodex_instructions>");
         assert.include(firstDefault.prompt, "Nodex interaction mode: Default");
         assert.notInclude(firstDefault.prompt, "node_repl");
+        assert.include(firstDefault.prompt, "acp-mcp-call --server nodex_app");
+        assert.equal(firstDefault.prompt.includes("`tool_search`"), canReactivate);
+        assert.equal(firstDefault.prompt.includes("`tool_call`"), canReactivate);
         assert.include(firstDefault.prompt, "list_plugin_skills");
         assert.notInclude(
           firstDefault.methods,
@@ -1735,7 +1764,7 @@ describe("AcpAdapterV2", () => {
         assert.include(firstDesktop.prompt, "/ready-plugin/skills/browser/SKILL.md");
         assert.include(firstDesktop.prompt, "Open a page");
         assert.include(firstDesktop.prompt, "the `js` tool of the `node_repl` MCP server");
-        assert.include(firstDesktop.prompt, "acp-mcp-call --server node_repl");
+        assert.include(firstDesktop.prompt, "acp-mcp-call --server <server>");
         const unchanged = yield* runTurn(7, defaultPolicy, "Read another page.");
         assert.notInclude(unchanged.prompt, "node_repl");
         yield* readyDesktopSkills("computer-use");

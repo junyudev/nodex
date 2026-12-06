@@ -6,6 +6,7 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as Invocation from "../mcp/McpInvocationContext.ts";
 import * as Sessions from "../mcp/McpSessionRegistry.ts";
 import * as Access from "../mcp/McpToolAccess.ts";
+import * as Exposure from "../mcp/McpToolExposure.ts";
 import * as OrchestratorService from "../mcp/OrchestratorMcpService.ts";
 import * as Handlers from "../mcp/toolkits/task/handlers.ts";
 import { TaskToolkit } from "../mcp/toolkits/task/tools.ts";
@@ -26,7 +27,8 @@ type Authenticate = (
 
 const makeAuthentication = Effect.gen(function* () {
   const sessions = yield* Sessions.McpSessionRegistry;
-  const admit = yield* Ingress.make;
+  const server = yield* McpServer.McpServer;
+  const admit = yield* Ingress.make((name) => server.tools.some(({ tool }) => tool.name === name));
   return Effect.fn("AgentRuntime.authenticateMcp")(function* (requestEffect) {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const authorization = request.headers.authorization;
@@ -46,7 +48,7 @@ const makeAuthentication = Effect.gen(function* () {
 });
 const layerAuthentication = HttpRouter.middleware<{
   provides: Invocation.McpInvocationContext;
-}>()(makeAuthentication).layer;
+}>()(makeAuthentication).layer.pipe(Layer.provide(McpServer.McpServer.layer));
 const registration = Layer.effectDiscard(McpServer.registerToolkit(TaskToolkit));
 // The scoped credential middleware installs the caller for each request, never at registration.
 const layerRegistration = registration as Layer.Layer<
@@ -57,13 +59,22 @@ const layerRegistration = registration as Layer.Layer<
 
 /** Task tools register beside the host's Session and content tools on one server. */
 export const layerToolkit = layerRegistration.pipe(
-  Layer.provide(Layer.effect(McpServer.McpServer, TaskResultDelivery.registration)),
+  Layer.provide(
+    Layer.effect(
+      McpServer.McpServer,
+      Effect.map(TaskResultDelivery.registration, (server) => ({
+        ...server,
+        addTool: (options: Parameters<typeof server.addTool>[0]) =>
+          server.addTool(Exposure.advertiseTool(options)),
+      })),
+    ),
+  ),
   Layer.provide(Access.HandlersLayer.layer(Handlers.layer)),
   Layer.provide(OrchestratorService.layer),
 );
 
 /** Only execution operations run here; desktop and content tools belong to their host. */
-export const layer = layerToolkit.pipe(
+export const layer = Layer.merge(layerToolkit, Exposure.layer).pipe(
   Layer.provideMerge(
     McpServer.layerHttp({
       name: "Nodex",
