@@ -74,15 +74,15 @@ export const sessionPresentationSchemas = {
 
 const descriptions: Record<keyof typeof sessionPresentationSchemas, string> = {
   navigate_to_session:
-    "Show a Session in the current Profile in the calling Turn's submission window and wait for its navigation receipt. An explicit window must be a current window reference returned by Workbench context. Never infers global focus. Without a submission window, supply an explicit returned window reference.",
+    "Show a Session in your Turn's submission window and wait until it is shown. Without a submission window, pass a window reference returned by Workbench context.",
   open_in_nodex:
-    "Show a file (optionally at a line), Browser URL or existing Browser tab, native GitHub issue or pull request, Terminal, Review, Page, View or Canvas in the calling Session's panel. Use this after creating or editing an artifact when showing the result would help the user. A local HTML file opens rendered in the Browser, reloading a tab that already shows it; set line to open its source in Files instead. Browser URLs may be HTTP, HTTPS or a file on this device. Choose github with a thread URL for a native GitHub tab, including its view and anchor. Set sessionId only for an explicitly requested other Session. Without a submission window, Nodex uses the window showing that Session, then one that has shown it, then the most recently focused window. Status queued means that window keeps the tab until the Session is next shown there, without navigating. Existing Browser and Terminal identities must belong to that Session. Local workspace targets require a local Session. Returns the exact window, Scene receipt and the surface that opened; this opens presentation and does not read file contents or execute shell commands on behalf of the Agent.",
+    "Show a file (optionally at a line), Browser URL or tab, GitHub issue or pull request, Terminal, Review, Page, View or Canvas beside the chat. Use it after creating or editing an artifact when seeing the result helps. A local HTML file opens rendered; set line to open its source. Set sessionId only for an explicitly requested other Session. Status queued means it opens when that Session is next shown.",
 };
 export const sessionPresentationToolCatalog: readonly Tool[] = Object.entries(
   sessionPresentationSchemas,
 ).map(([name, schema]) => ({
   name,
-  description: `${descriptions[name as keyof typeof descriptions]} Reuse idempotencyKey only for an exact retry.`,
+  description: descriptions[name as keyof typeof descriptions],
   inputSchema: toolInputSchema(schema),
   annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
 }));

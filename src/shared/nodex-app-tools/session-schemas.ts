@@ -23,11 +23,11 @@ export const sessionSchemas = {
 
 const descriptions: Record<keyof typeof sessionSchemas, string> = {
   set_session_title:
-    "Rename a Nodex Session, including drafts without a Thread and ACP Sessions. Omit sessionId to rename your calling Session. Returns the accepted title and operation receipt; reuse idempotencyKey with identical arguments for retries.",
+    "Rename a Session, including drafts and ACP Sessions; omit sessionId for your own.",
   set_session_archived:
-    "Archive or restore a Nodex Session, including threadless drafts and ACP Sessions. Omit sessionId for your calling Session. Archiving reconciles the attached backend lifecycle and descendant cleanup. Reuse idempotencyKey for retries.",
+    "Archive or restore a Session, including drafts and ACP Sessions; omit sessionId for your own.",
   set_session_pinned:
-    "Pin or unpin a Nodex Session, including threadless drafts and ACP Sessions. Omit sessionId for your calling Session. Pinning clears custom Section placement. Reuse idempotencyKey for retries.",
+    "Pin or unpin a Session, including drafts and ACP Sessions; omit sessionId for your own. Pinning clears its custom Section.",
 };
 
 export const sessionToolCatalog: readonly Tool[] = Object.entries(sessionSchemas).map(

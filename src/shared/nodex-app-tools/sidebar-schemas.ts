@@ -75,13 +75,13 @@ export const sidebarSchemas = {
 
 const descriptions: Record<keyof typeof sidebarSchemas, string> = {
   list_sidebar_order:
-    "Read one complete built-in Sidebar order lane using a canonical Section ID. Projects accepts itemKind project; Pinned accepts project or session. Pinned Sessions include drafts and ACP Sessions. Follow every page and retain the orderRevision before reordering. Membership or ordering changes invalidate continuations.",
+    "Read a built-in Sidebar order lane, Projects or Pinned, by Section ID. Read every page and keep orderRevision before reordering.",
   reorder_sidebar_projects:
-    "Move the listed Projects to the front of the built-in Projects or Pinned Section in the supplied order; unlisted Projects retain their relative order. Supply unique current projectIds and the orderRevision from list_sidebar_order. An empty list leaves the order unchanged. Concurrent membership or order changes reject the whole command. Reuse idempotencyKey and identical arguments to reconcile retries.",
+    "Move the listed Projects to the front of the Projects or Pinned Section, in order, with the orderRevision from list_sidebar_order. Unlisted Projects keep their order; concurrent changes reject the command.",
   list_sidebar_section_items:
-    "List a custom Sidebar Section's direct Project and Session placements in mixed order, including archived items. Follow every page before reordering. Returns placementId, revision and rankKey for each item; Project-inherited Sessions are not separate placements.",
+    "List a custom Sidebar Section's direct Project and Session placements, archived included, with placementId, revision and rankKey. Read every page before reordering.",
   reorder_section:
-    "Atomically reorder every direct Project and Session placement in a custom Sidebar Section. Read all list_sidebar_section_items pages first, then supply every placementId exactly once in desired order with its observed revision as expectedRevision and rankKey as expectedRankKey. Concurrent placement changes reject the whole command; reread before trying a new order. Reuse idempotencyKey and identical arguments to reconcile an uncertain result. For the built-in Pinned Section, use sessionIds and expectedOrderRevision instead of items after reading all list_sidebar_order pages for itemKind session. Include every pinned Session, including drafts and ACP Sessions, exactly once. Pages and Chats have no manual item order.",
+    "Reorder every direct placement in a custom Sidebar Section at once: after reading all list_sidebar_section_items pages, pass each placementId once in the new order with its revision and rankKey. For the Pinned Section, pass sessionIds with expectedOrderRevision from list_sidebar_order instead. Concurrent changes reject the command.",
   list_sidebar_sections:
     "List active Sidebar Sections with canonical IDs, kinds, revisions and a pagination cursor. Use these IDs for organization commands.",
   create_sidebar_section:

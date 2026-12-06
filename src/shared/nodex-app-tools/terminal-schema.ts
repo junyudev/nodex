@@ -20,7 +20,7 @@ export const readSessionTerminalSchema = z.strictObject({
 export const readSessionTerminalTool: Tool = {
   name: "read_session_terminal",
   description:
-    "Read a bounded terminal buffer attached to your calling Session or Thread. If several terminals exist, returns candidates; select their exact terminalId. Includes exited terminals while their owner retains them. Never reads another Session or redirects to a globally focused terminal.",
+    "Read a bounded buffer from a terminal attached to your Session. With several terminals, it returns candidates to choose from by terminalId.",
   inputSchema: toolInputSchema(readSessionTerminalSchema),
   annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 };

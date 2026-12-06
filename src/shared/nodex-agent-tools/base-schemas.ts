@@ -14,40 +14,28 @@ export {
   type NodexAgentToolName,
 } from "./identity";
 
-const boundedIdentity = (description: string) =>
-  z
-    .string()
-    .regex(/\S/, "Must contain a non-whitespace character")
-    .min(1)
-    .max(512)
-    .describe(description);
+/** An ID field's name says what it identifies, so its schema carries no description. */
+const boundedIdentity = () =>
+  z.string().regex(/\S/, "Must contain a non-whitespace character").min(1).max(512);
 
-export const ProjectIdSchema = boundedIdentity(
-  "Stable Nodex Project identity",
-).brand<"ProjectId">();
-export const LibraryIdSchema = boundedIdentity("Stable Nodex Library identity");
-export const DataSourceIdSchema = boundedIdentity("Stable Nodex Data Source identity");
-export const BlockIdSchema = boundedIdentity("Stable Nodex Block identity").brand<"BlockId">();
-export const DocumentIdSchema = boundedIdentity(
-  "Stable Nodex Document identity",
-).brand<"DocumentId">();
-export const ViewIdSchema = boundedIdentity(
-  "Stable Nodex Database View identity",
-).brand<"ViewId">();
-export const PropertyIdSchema = boundedIdentity(
-  "Stable Nodex Database Property identity",
-).brand<"PropertyId">();
+export const ProjectIdSchema = boundedIdentity().brand<"ProjectId">();
+export const LibraryIdSchema = boundedIdentity();
+export const DataSourceIdSchema = boundedIdentity();
+export const BlockIdSchema = boundedIdentity().brand<"BlockId">();
+export const DocumentIdSchema = boundedIdentity().brand<"DocumentId">();
+export const ViewIdSchema = boundedIdentity().brand<"ViewId">();
+export const PropertyIdSchema = boundedIdentity().brand<"PropertyId">();
 export const CursorSchema = z
   .string()
 
   .min(1)
   .max(16_384)
-  .describe("Opaque cursor bound to the captured Project snapshot")
+  .describe("Cursor from a previous result.")
   .brand<"Cursor">();
 export const ETagSchema = z
   .string()
   .regex(/^nxe2\.[A-Za-z0-9_-]{43}$/u)
-  .describe("Opaque validator for one observed semantic state")
+  .describe("ETag from your latest read.")
   .brand<"ETag">();
 
 export const JsonValueSchema = z.json();

@@ -11,6 +11,4 @@ export const idempotencyKeySchema = z
   .string()
   .regex(retryKeyPattern, "Idempotency key must contain 1 to 128 Unicode scalar values")
   .meta({ minLength: 1, maxLength: 128, pattern: undefined })
-  .describe(
-    "Optional: any string of 1 to 128 Unicode scalar values. Nodex remembers a key for 7 days. Use a descriptive prefix and a unique random or timestamp suffix for each new intent. Reuse the key and identical arguments only after an uncertain result.",
-  );
+  .describe("Optional retry key.");

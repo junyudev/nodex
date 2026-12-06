@@ -104,7 +104,6 @@ it.effect("registered inputs keep an object root and document transformed task f
     expect(properties("delegate_task")?.task).toMatchObject({
       type: "string",
       description: "Self-contained prompt for one delegated task.",
-      maxLength: 120_000,
     });
     for (const name of ["task_status", "task_wait"]) {
       expect(properties(name)?.taskId, name).toMatchObject({

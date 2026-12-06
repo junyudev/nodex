@@ -83,25 +83,22 @@ export const workbenchControlSchemas = {
 
 const descriptions: Record<keyof typeof workbenchControlSchemas, string> = {
   open_tab:
-    "Open a semantic Page, Page File, View, Canvas, Browser URL, Files, Review or Terminal target in a group returned by list_tab_groups. Nodex resolves runtime identities and presentation destinations. Does not navigate another window or expose arbitrary saved layout/configuration fields.",
-  activate_tab: "Select an observed tab through the normal Workbench lifecycle.",
-  close_tab:
-    "Close an observed tab, saving its content and releasing its view attachment through the normal Workbench lifecycle. Protected primary tabs cannot close.",
-  move_tab:
-    "Move an observed tab to an existing group and index, optionally splitting at that edge. Protected primary placement and transient-tab constraints are preserved.",
-  reorder_tabs:
-    "Replace the complete observed order of one tab group. Include every tab handle in that group exactly once.",
+    "Open a Page, Page File, View, Canvas, Browser URL, Files, Review or Terminal in a group from list_tab_groups.",
+  activate_tab: "Select an observed tab.",
+  close_tab: "Close an observed tab, saving its content; primary tabs cannot close.",
+  move_tab: "Move an observed tab to a group and index, optionally splitting at that edge.",
+  reorder_tabs: "Set the complete order of one tab group, listing every tab handle once.",
   split_tab_group:
-    "Split an existing group at an edge, optionally moving one observed tab into the new group.",
-  merge_tab_group: "Merge a group with its sibling through the existing Workbench layout rules.",
+    "Split a group at an edge, optionally moving an observed tab into the new group.",
+  merge_tab_group: "Merge a group with its sibling.",
   set_panel_state:
-    "Change a panel's collapse, size or maximized group. For a Session's right panel, side selects physical left or right placement; an unset side follows the Profile preference. fullWidth=false shows split view when open and Chat only when collapsed; fullWidth=true shows the selected content tab when open and Chat when collapsed, with content tabs retained. Collapsing preserves fullWidth. side is unavailable on bottom panels and non-Session Scenes. This does not replace the complete layout.",
+    "Collapse, resize or maximize a panel. For a Session's right panel, side places it left or right and fullWidth chooses split view or content only.",
 };
 export const workbenchControlToolCatalog: readonly Tool[] = Object.entries(
   workbenchControlSchemas,
 ).map(([name, schema]) => ({
   name,
-  description: `${descriptions[name as keyof typeof descriptions]} Use observation-scoped handles. Commands check the observed revision atomically; refresh context after a successful change. Reuse idempotencyKey only for an exact retry.`,
+  description: `${descriptions[name as keyof typeof descriptions]} Works from observed handles and revision; refresh context after a change.`,
   inputSchema: toolInputSchema(schema),
   annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
 }));

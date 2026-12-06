@@ -202,28 +202,28 @@ export const sessionObservationToolCatalog: readonly Tool[] = [
   {
     name: "wait_sessions",
     description:
-      "Wait for the first of up to eight Sessions in the current Profile to reach a terminal state, become unavailable, or start waiting on its person: a live question, secret or approval, with per-target errors. Asynchronous questions do not end a wait while work continues. Answer questions with session_question; approvals need the user. execution.threadId selects a Runtime child within its Session. One target defaults to ten minutes and supports up to one hour; multiple targets retain a two-minute default and maximum. Each target pins the latest Run when the call starts, or pass runId for a specific Run. Automatic restart continuations stay in the same wait; unrelated newer Runs never replace it. Results return selectedRunId and the resolved runId. Use timeoutMs: 0 for an immediate snapshot. Pass each returned cursor as afterCursor to avoid repeating unchanged completion, attention or progress. Core, native and Runtime events drive the same observer for every caller. Results include compact status, latest reply text with its read_session continuation and latest tool status. Progress coverage and response-budget deferral are explicit. Waits end when the calling Turn is cancelled. An unloaded backend is explicitly unavailable; it is not resumed by observation.",
+      "Wait until any of up to eight Sessions finishes, becomes unavailable or needs its person (a question, secret or approval). One target waits up to an hour, ten minutes by default; several wait at most two minutes. timeoutMs 0 returns a snapshot. Pass each returned cursor as afterCursor to skip unchanged updates. Answer questions with session_question; approvals need the user.",
     inputSchema: toolInputSchema(waitSchema),
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   },
   {
     name: "list_sessions",
     description:
-      'List chats in conversation-recency order by default. Use scope: "profile" for every Project or projectId for one Project. Use includeSubagents: false for chat roots only. Each row has the calling Member’s attention, including lane, waitingOn, working and unread. Working lane: {scope:"profile", lanes:["working"]}. Snoozed soonest first: {scope:"profile", lanes:["snoozed"], order:"attention"}. To review what’s on the person’s plate: {scope:"profile", lanes:["active","working","snoozed"], order:"attention"}. Pins have their own lane, so inspect attention.working or attention.waitingOn across lanes to include them. Filter by title/preview query or status. Continue short or empty pages until nextCursor is null. If a source is unavailable, retry later.',
+      'List chats, most recent first. scope "profile" covers every Project and projectId one; includeSubagents false keeps chat roots. Each row has the Member\'s attention: lane, waitingOn, working and unread. For what needs the person: {scope:"profile", lanes:["active","working","snoozed"], order:"attention"}. Filter by query or status; page until nextCursor is null.',
     inputSchema: toolInputSchema(listSchema),
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   },
   {
     name: "list_archived_sessions",
     description:
-      'List archived chats in conversation-recency order. Use scope: "profile" for every Project or projectId for one Project. Use includeSubagents: false for chat roots only. Filter by title/preview query or status. Each row has the calling Member’s attention marks and a null lane. Continue short or empty pages until nextCursor is null. If a source is unavailable, retry later.',
+      'List archived chats, most recent first. scope "profile" covers every Project and projectId one; includeSubagents false keeps chat roots. Filter by query or status; page until nextCursor is null.',
     inputSchema: toolInputSchema(listArchivedSchema),
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   },
   {
     name: "read_session",
     description:
-      "Read a Session without opening or resuming it; omit sessionId for your calling Session. The attention block describes the whole chat for the calling Member, including when reading a child execution. messages returns messages and plans; activity returns complete typed JSON including tools, file changes and attachments. Default newest_first pages older items; oldest_first reads forward and its tailCursor resumes future appends. Preserve history.page.nextCursor separately from each content.nextCursor for exact text/JSON continuation. Execution metadata includes provenance, lineage, counts and recent Runs; execution.runsPage.nextCursor continues Run summaries via runCursor. Pass itemId and optional sourceThreadId/runId/textOffset to read a search hit directly. Sources without point lookup return page.locating and a nextCursor until found. execution.threadId selects a Runtime child within this Session. Positive quantity budgets normalize to safe limits, and the complete response budget remains fixed. Changed content reports cursor_stale. A direct parent reading a complete terminal child result acknowledges its task delivery.",
+      "Read a Session without opening or resuming it; omit sessionId for your own. view messages returns messages and plans; activity returns typed JSON with tools and file changes. newest_first pages older items; oldest_first reads forward and its tailCursor resumes later appends. Keep page and content cursors separate. Use itemId to read a search hit; execution.threadId selects a child execution.",
     inputSchema: toolInputSchema(sessionObservationSchemas.read_session),
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },

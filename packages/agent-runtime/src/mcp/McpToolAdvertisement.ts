@@ -185,6 +185,17 @@ const schemaKeywords = new Set([
   "unevaluatedProperties",
 ]);
 
+/**
+ * Bounds a model never comes near and the non-blank check only reject what no Agent writes; the
+ * decoder still enforces them. A bound a model can meet, such as a title limit, stays advertised.
+ */
+const NEGLIGIBLE_MAX_LENGTH = 512;
+const isValidationOnly = (key: string, value: unknown) =>
+  (key === "pattern" && value === "\\S") ||
+  (key === "minLength" && value === 1) ||
+  (key === "maxLength" && typeof value === "number" && value >= NEGLIGIBLE_MAX_LENGTH) ||
+  key === "title";
+
 const compact = (schema: unknown, optional = false): unknown => {
   if (!isObject(schema)) return schema;
   const required = new Set(Array.isArray(schema.required) ? schema.required : []);
@@ -192,6 +203,7 @@ const compact = (schema: unknown, optional = false): unknown => {
     if (key === "additionalProperties" && value === true) return [];
     if (key === "minimum" && value === Number.MIN_SAFE_INTEGER) return [];
     if (key === "maximum" && value === Number.MAX_SAFE_INTEGER) return [];
+    if (isValidationOnly(key, value)) return [];
     // Gemini rejects enums that contain non-string values.
     if (key === "enum" && Array.isArray(value) && value.some((item) => typeof item !== "string"))
       return [];

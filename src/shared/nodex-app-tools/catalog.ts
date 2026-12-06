@@ -35,7 +35,7 @@ export const appToolGroups = {
     {
       name: "load_workspace_dependencies",
       description:
-        "Get the verified Node and Python paths and document library versions for Word, PowerPoint, spreadsheets, PDFs and images. Installs Document Tools on first use where offered. Retry shortly if the result is unavailable with reason installing. Use the returned Python with -I -B to isolate imports and avoid bytecode writes.",
+        "Get verified Node and Python paths and the document library versions for Word, PowerPoint, spreadsheets, PDFs and images, installing them on first use. Run that Python with -I -B.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
@@ -71,7 +71,7 @@ export const appToolGroups = {
     {
       name: "query_content",
       description:
-        "Run complete-or-fail read-only SQL over the current Profile's Library content. Use describe_content_schema for relations and explicit filters for a selected Project. There is no SQL cursor; narrow large results with SQL.",
+        "Run read-only SQL over the Profile's Library content; results are complete or fail. Use describe_content_schema for relations, and filter by Project explicitly.",
       inputSchema: queryContentInputSchema,
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },

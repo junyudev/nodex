@@ -9,20 +9,15 @@ import { idempotencyKeySchema } from "./idempotency-key";
 import { toolInputSchema } from "./tool-input-schema";
 
 const boundedText = (maxBytes: number) =>
-  z
-    .string()
-    .regex(/\S/, "Must contain a non-whitespace character")
-    .min(1)
-    .max(maxBytes)
-    .describe(`Nonblank text, at most ${maxBytes} UTF-8 bytes`);
+  z.string().regex(/\S/, "Must contain a non-whitespace character").min(1).max(maxBytes);
 const id = boundedText(512);
 const expectedRevision = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const clockTrigger = AutomationClockTriggerInputSchema.extend({
   rrule: AutomationClockTriggerInputSchema.shape.rrule.describe(
-    "RRULE such as FREQ=WEEKLY;BYDAY=MO;BYHOUR=9;BYMINUTE=0, at most 16384 UTF-8 bytes.",
+    "RRULE, such as FREQ=WEEKLY;BYDAY=MO;BYHOUR=9;BYMINUTE=0.",
   ),
   timezone: AutomationClockTriggerInputSchema.shape.timezone.describe(
-    "IANA timezone for the RRULE. Omitted keeps the saved timezone when updating a clock trigger, and otherwise uses the current timezone.",
+    "IANA timezone; omitted keeps the saved one, or uses yours.",
   ),
 }).describe("Runs on a schedule.");
 const eventFilter = AutomationEventTriggerSchema.shape.filter;
@@ -30,20 +25,18 @@ const eventTrigger = AutomationEventTriggerSchema.extend({
   filter: eventFilter.extend({
     sourceId: eventFilter.shape.sourceId
       .default(null)
-      .describe("GitHub Source to watch; null watches every Source in the Space."),
+      .describe("GitHub Source; null watches every Source."),
     repositories: eventFilter.shape.repositories
       .default([])
-      .describe("owner/repo names; empty selects every watched repository."),
-    events: eventFilter.shape.events.describe("GitHub events that are assessed."),
+      .describe("owner/repo names; empty selects all."),
+    events: eventFilter.shape.events.describe("Events to assess."),
     labels: eventFilter.shape.labels
       .default([])
-      .describe("Labels that narrow the events; empty applies no label filter."),
-    actorClass: eventFilter.shape.actorClass
-      .default("any")
-      .describe("person ignores bots and CI; any includes them."),
+      .describe("Labels that narrow events; empty applies none."),
+    actorClass: eventFilter.shape.actorClass.default("any").describe("person ignores bots and CI."),
   }),
 }).describe(
-  "Assesses matching GitHub events against conditionText. It has no schedule, so it takes no rrule or timezone. Requires kind cron, a projectId, a model, and conditionText.",
+  "Assesses matching GitHub events against conditionText; needs kind cron, projectId, model and conditionText.",
 );
 /** The trigger a cron Automation accepts; a heartbeat accepts only the clock. */
 export const automationTriggerInputSchema = z.discriminatedUnion("kind", [
@@ -60,31 +53,21 @@ const definitionFields = {
       z.strictObject({ kind: z.literal("project"), projectId: id }),
     ])
     .optional()
-    .describe(
-      "Where this Automation applies, independently of its execution Project; omitted preserves its scope on update.",
-    ),
+    .describe("Where it applies, apart from the execution Project."),
   mode: z
     .enum(["dry_run", "ask_first", "run"])
     .optional()
-    .describe(
-      "dry_run records decisions, ask_first waits in the Inbox, and run starts work unattended. Prefer ask_first; choose run only when the user asked for unattended runs or clearly wants them. Only the Automation's Owner may choose run or change the mode. Omitted on create defaults to ask_first; omitted on update preserves the current mode.",
-    ),
-  ownerMemberId: id
-    .optional()
-    .describe("Member who authorizes this Automation; defaults to the current person."),
+    .describe("Defaults to ask_first on create."),
+  ownerMemberId: id.optional().describe("Member who authorizes it; defaults to the user."),
   conditionText: boundedText(16 * 1024)
     .optional()
-    .describe(
-      "Natural-language condition that governs judgement. Required with an event trigger. With a clock trigger, omitted keeps the saved condition on update and reads as the RRULE on create.",
-    ),
+    .describe("Condition that governs judgement; required with an event trigger."),
   runbookPageId: id
     .nullable()
     .optional()
-    .describe(
-      "Page whose current content every run follows as standing instructions. Runs may update it for future runs. Null or omitted removes the runbook.",
-    ),
+    .describe("Page every run follows as standing instructions and may update; null removes it."),
   backendBinding: AgentBackendBindingSchema.optional().describe(
-    "Agent and exact configured instance that runs the task. Omit on create to use the calling Session's Agent, or on update to keep the current one; a Heartbeat always uses its target Session's Agent. To choose another Agent, copy backendBinding from a task returned by view.",
+    "Agent instance that runs it; omit to use yours on create or keep it on update. To change it, copy one from view.",
   ),
   name: z
     .string()
@@ -93,54 +76,38 @@ const definitionFields = {
     .max(512)
     .meta({ maxLength: 256 }),
   prompt: boundedText(1024 * 1024).describe(
-    "Self-contained task instructions, at most 1048576 UTF-8 bytes. Keep scheduling, execution settings, and notification preferences in their separate fields.",
+    "Self-contained task instructions; schedule and settings go in their own fields.",
   ),
   notificationPolicy: z
     .literal("failed_runs_only")
     .nullable()
     .optional()
-    .describe(
-      "Suppress completion notifications except failed runs; null restores normal notifications.",
-    ),
+    .describe("failed_runs_only silences other completion notifications; null restores them."),
   ...operationFields,
 };
 const cronFields = {
   ...definitionFields,
   kind: z.literal("cron"),
-  trigger: automationTriggerInputSchema.describe(
-    "What starts the Automation: a clock schedule or matching GitHub events.",
-  ),
-  projectId: id
-    .nullable()
-    .describe("Explicit Project ID, or null for an independent projectless local run."),
+  trigger: automationTriggerInputSchema.describe("A clock schedule or matching GitHub events."),
+  projectId: id.nullable().describe("Project, or null for a projectless local run."),
   executionEnvironment: z.enum(["local", "worktree"]),
-  model: boundedText(512)
-    .optional()
-    .describe("Model ID the selected Agent offers. Omit to use its first available model."),
-  reasoningEffort: boundedText(64)
-    .optional()
-    .describe("A reasoning effort the chosen model offers. Omit when it offers none."),
-  serviceTier: boundedText(64)
-    .optional()
-    .describe("A service tier the chosen model offers. Omit when it offers none."),
+  model: boundedText(512).optional().describe("Omit for the Agent's first model."),
+  reasoningEffort: boundedText(64).optional().describe("Omit when the model offers none."),
+  serviceTier: boundedText(64).optional().describe("Omit when the model offers none."),
   cwds: z
     .array(boundedText(16 * 1024))
     .max(128)
     .optional()
-    .describe(
-      "Absolute folders belonging to the selected Project. Omit or use [] for projectless runs.",
-    ),
+    .describe("Absolute Project folders; omit for projectless runs."),
   localEnvironmentConfigPath: boundedText(16 * 1024)
     .optional()
-    .describe("Optional absolute Environment configuration path for worktree setup."),
+    .describe("Environment configuration path for worktree setup."),
 };
 const heartbeatFields = {
   ...definitionFields,
   kind: z.literal("heartbeat"),
-  trigger: clockTrigger.describe("A heartbeat continues its Session on a clock schedule."),
-  targetSessionId: id
-    .optional()
-    .describe("Stable target Session ID. Omit for the calling Session."),
+  trigger: clockTrigger.describe("A heartbeat runs on a clock schedule."),
+  targetSessionId: id.optional().describe("Omit for your own Session."),
 };
 const updateFields = {
   id,
@@ -250,7 +217,7 @@ export type AutomationProposal = Extract<
 export const automationTool: Tool = {
   name: "automations_update",
   description:
-    "List, read, propose, create, replace, or delete an Automation. Use operation to select the command and mode for dry_run, ask_first, or run. dry_run records decisions only; ask_first holds an editable decision in the Inbox; run starts work unattended. You act with the user's authority over Automations. Create with ask_first by default; use run, or switch an Automation to run, only when the user asked for unattended runs or clearly wants them, and ask when unsure. Only an Automation's Owner may choose run, change its mode, or edit one set to run; for another Member's Automation, use suggested_create or suggested_update so its Owner can review and apply the change. Proposals do not save or enable an Automation. Use heartbeat to continue a stable Session, defaulting to the calling Session; use cron for a new chat per configured folder, with an explicit Project or projectId null. trigger chooses what starts it: a clock trigger {kind: clock, rrule, timezone} runs on a schedule; an event trigger {kind: event, filter} assesses matching GitHub events against conditionText, has no schedule, and needs kind cron, a projectId, a model and conditionText. A heartbeat always uses a clock trigger. Creation starts ACTIVE. List supports query/cursor/limit. Read before update/delete and pass automationRevision as expectedRevision. Update replaces the definition, including trigger; send the trigger returned by view without its read-only nextRunAt. scope selects where it applies independently of the execution Project. Omitted scope, backendBinding, notificationPolicy, mode, Owner, clock conditionText and clock timezone retain their values. Reuse idempotencyKey with identical input to reconcile an uncertain write. Runbook content is read when work executes and never changes Automation authority. Automated Turns do not wait for interactive questions or approvals.",
+    "List, view, create, update or delete Automations, or propose changes with suggested_create or suggested_update. Modes: dry_run records decisions, ask_first holds each one in the Inbox, run works unattended. Create with ask_first; choose run only when the user asked for unattended runs. Only an Automation's Owner may choose run, change its mode or edit one set to run; otherwise propose. heartbeat continues a Session on a clock; cron starts a new chat per run, on a clock or on matching GitHub events (with projectId, model and conditionText). View before update or delete and pass its revision as expectedRevision; update replaces the definition, so resend the viewed trigger without nextRunAt. Omitted optional fields keep their values.",
   inputSchema: toolInputSchema(automationSchema),
   annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
 };

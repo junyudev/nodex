@@ -17,7 +17,7 @@ const object = (properties: Record<string, unknown>, required: ReadonlyArray<str
 });
 
 describe("MCP tool advertisement", () => {
-  it("drops schema noise and preserves required nulls, meaningful bounds and descriptions", () => {
+  it("drops schema noise and validation-only bounds, keeping required nulls, meaningful bounds and descriptions", () => {
     const integer = { type: "integer", minimum: Number.MIN_SAFE_INTEGER, maximum: 30 };
     const nullSchema = { type: "null" };
     const schema = new McpSchema.Tool({
@@ -35,6 +35,7 @@ describe("MCP tool advertisement", () => {
             anyOf: [{ type: "number" }, { type: "string", enum: ["Infinity", "-Infinity", "NaN"] }],
           },
           requiredNullable: { anyOf: [text, nullSchema] },
+          id: { type: "string", title: "ID", minLength: 1, maxLength: 512, pattern: "\\S" },
         },
         required: ["requiredNullable"],
       },
@@ -47,6 +48,7 @@ describe("MCP tool advertisement", () => {
         value: { anyOf: [text, { type: "integer", maximum: 30 }, { type: "boolean" }] },
         amount: { type: "number" },
         requiredNullable: { anyOf: [text, nullSchema] },
+        id: { type: "string" },
       },
       required: ["requiredNullable"],
     });
@@ -174,7 +176,7 @@ describe("MCP tool advertisement", () => {
   });
 });
 const literal = (value: string) => ({ type: "string", const: value });
-const text = { type: "string", minLength: 1 };
+const text = { type: "string", maxLength: 80 };
 
 describe("tool input schemas every provider accepts", () => {
   it("names what would make a provider drop a tool", () => {

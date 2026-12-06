@@ -30,7 +30,7 @@ export const appContentToolContracts = {
     inputSchema: searchInputSchema,
     outputSchema: searchOutputSchema,
     description:
-      "Find readable Pages, Blocks and chats anywhere in the current Space. Defaults to Page and chat hits. Choose kinds and optionally narrow to one Project with place. Search includes archived results and reports coverage by source. Continue with page.nextCursor. Use fetch with a Page or Block ID, read_session with a chat ID, or pass a chat_item anchor to read_session. Use SQL search_hits to combine Page search with structured filters.",
+      "Find Pages, Blocks and chats in the current Space (Pages and chats by default), optionally in one Project; archived results included. Read hits with fetch or read_session and continue with page.nextCursor. For structured filters, use SQL search_hits.",
   },
   create_pages: {
     ...NODEX_AGENT_V6_TOOL_CONTRACTS.create_pages,

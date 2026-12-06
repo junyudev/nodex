@@ -273,7 +273,7 @@ const ListAgentModelsTool = Tool.make("list_agent_models", {
 
 const DelegateTaskTool = Tool.make("delegate_task", {
   description:
-    "Start a child task with only the supplied prompt. Use for cross-provider work or models your native subagents cannot run; choose from list_agent_models. Provider, model, options and execution mode inherit unless overridden. Execution cannot exceed yours; a narrower child asks a person for approval. Prefer mode='async' and keep working or end your turn: questions and results arrive mid-turn when supported, otherwise they wake you in a new turn. The wake includes results when they fit; use task_status only when it says to. mode='wait' returns on a result, any task owned by your Run asking a live or message question, this task's approval, or timeoutMs without cancelling. Answer or dismiss delivered questions.",
+    "Start a child task from a self-contained prompt, on any model from list_agent_models; provider, model and modes inherit unless set. Prefer mode async and continue or end your turn: results and questions wake you. mode wait returns on a result, a question, an approval or timeoutMs, without cancelling the child.",
   parameters: OrchestratorMcpDelegateTaskInput,
   success: TaskView,
   failure: OrchestratorMcpFailure,
@@ -301,7 +301,7 @@ const TaskStatusTool = Tool.make("task_status", {
 
 const TaskWaitTool = Tool.make("task_wait", {
   description:
-    "Wait for a task's result, its approval, any task owned by your Run asking a live or message question, or timeoutMs. Questions include taskId, requestId and inline detail; answer or dismiss each one. The awaited task keeps running and completion delivery stays armed. Use only when this turn needs the result; otherwise end your turn and let completion or a question wake you.",
+    "Wait for a task's result, approval or question, or timeoutMs; the task keeps running. Use only when this turn needs the result; otherwise end your turn and let completion wake you. Answer or dismiss returned questions.",
   parameters: TaskWaitInput,
   success: TaskView,
   failure: OrchestratorMcpFailure,
@@ -315,7 +315,7 @@ const TaskWaitTool = Tool.make("task_wait", {
 
 const TaskSendTool = Tool.make("task_send", {
   description:
-    "Send a follow-up to a delegated task's own conversation. The delegated task names the whole child conversation: its taskId (returned as conversationTaskId) keeps working for reads, follow-ups and cancellation. A follow-up that starts a turn is carried by its own task (the returned taskId), whose completion wakes you; every task's result stays unchanged, even while the conversation is still running. A message steered into a running turn joins that turn and returns the task that turn belongs to. For an independent round, call delegate_task again with the full context instead.",
+    "Send a follow-up to a delegated task's conversation; its taskId keeps working for reads, follow-ups and cancellation. A follow-up that starts a turn gets its own taskId, whose completion wakes you; a steer joins the running turn. For an independent round, call delegate_task with the full context.",
   parameters: TaskSendInput,
   success: TaskSendResult,
   failure: OrchestratorMcpFailure,
@@ -329,7 +329,7 @@ const TaskSendTool = Tool.make("task_send", {
 
 const TaskQuestionTool = Tool.make("task_question", {
   description:
-    "Questions from a task you delegated, including finished tasks. list: pending requestIds; read: full questions; respond: answer with answers keyed by question id; dismiss: drop an unneeded message question (live questions need an answer or Stop). Answer or dismiss each delivered question. A late answer starts a follow-up task whose result wakes you; retain the returned taskId. Approvals are excluded.",
+    "Questions from a task you delegated: list, read, respond with answers keyed by question id, or dismiss a message question. Answer or dismiss each delivered question; a late answer starts a follow-up task. Approvals are excluded.",
   parameters: TaskQuestionInput,
   success: TaskQuestionResult,
   failure: OrchestratorMcpFailure,
@@ -342,7 +342,7 @@ const TaskQuestionTool = Tool.make("task_question", {
 
 const TaskReadTool = Tool.make("task_read", {
   description:
-    "Read your own conversation, or a delegated task by taskId. Newest first by default; oldest_first supports incremental reads with page.tailCursor. Use itemId and optional textOffset for a point read, or opaque cursors to continue. messages returns canonical text, activity returns complete typed diagnostic JSON or exact JSON fragments. Continue older/newer items with page.nextCursor and long content with content.nextCursor. Reading a complete child result acknowledges its delivery.",
+    "Read your own conversation, or a delegated task by taskId. newest_first by default; oldest_first reads forward with page.tailCursor. Use itemId for a point read, and page or content cursors to continue. Reading a complete child result acknowledges it.",
   parameters: TaskReadInput,
   success: TaskReadResult,
   failure: OrchestratorMcpFailure,
@@ -358,7 +358,7 @@ const TaskReadTool = Tool.make("task_read", {
 
 const TaskCancelTool = Tool.make("task_cancel", {
   description:
-    "Stop a subagent's conversation by any of its task IDs. Its running turn stops, queued follow-ups are cancelled, and its delegated work stops. Those turns send no result or wake. The response reports the addressed task's status, which stays unchanged if it was already settled.",
+    "Stop a delegated task's conversation, its queued follow-ups and its delegated work; they send no result or wake. A settled task keeps its status.",
   parameters: TaskCancelInput,
   success: TaskCancelResult,
   failure: OrchestratorMcpFailure,
