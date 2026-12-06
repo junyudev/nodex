@@ -1,6 +1,38 @@
 /** The Runtime's application MCP server, registered under this name for every provider. */
 export const NODEX_APP_MCP_SERVER = "nodex_app";
 
+export type McpToolExposureMode = "core";
+export const MCP_TOOL_EXPOSURE_HEADER = "nodex-tool-exposure";
+export const ACP_MCP_TOOL_EXPOSURE_ENV = "NODEX_ACP_MCP_TOOL_EXPOSURE";
+/** Eager-loading hint. Core exposure limits Nodex's share of Antigravity's toolbox. */
+export const ANTIGRAVITY_ALWAYS_LOAD = "antigravity/alwaysLoad";
+
+export const TOOL_SEARCH = "tool_search";
+export const TOOL_CALL = "tool_call";
+
+export const NODEX_APP_CORE_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "list_agent_models",
+  "delegate_task",
+  "task_status",
+  "task_wait",
+  "task_send",
+  "task_read",
+  "task_question",
+  "task_cancel",
+  "get_context",
+  "search",
+  "fetch",
+  "open_in_nodex",
+  "send_to_inbox",
+  TOOL_SEARCH,
+  TOOL_CALL,
+]);
+
+export const parseMcpToolExposure = (value: string | undefined): McpToolExposureMode | undefined =>
+  value?.trim() === "core" ? "core" : undefined;
+
+export const isMcpDiscoveryTool = (name: string) => name === TOOL_SEARCH || name === TOOL_CALL;
+
 export const SESSION_SINGLE_WAIT_DEFAULT_MS = 10 * 60_000;
 export const SESSION_SINGLE_WAIT_MAX_MS = 60 * 60_000;
 export const SESSION_MULTI_WAIT_DEFAULT_MS = 2 * 60_000;

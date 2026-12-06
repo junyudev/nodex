@@ -458,7 +458,12 @@ describe("Desktop Tools", () => {
           "js_add_node_module_dir",
         ]);
         expect(
-          tools.every((tool) => !tool.annotations && tool._meta?.["anthropic/alwaysLoad"]),
+          tools.every(
+            (tool) =>
+              !tool.annotations &&
+              tool._meta?.["anthropic/alwaysLoad"] === true &&
+              tool._meta?.["antigravity/alwaysLoad"] === true,
+          ),
         ).toBe(true);
         for (const name of ["turn_ended", "another_hidden"]) {
           expect((await first.client.callTool({ name })).isError).toBe(true);

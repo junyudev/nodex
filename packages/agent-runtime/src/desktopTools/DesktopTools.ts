@@ -1,3 +1,4 @@
+import { ANTIGRAVITY_ALWAYS_LOAD } from "@nodex/runtime-shared/nodexAppMcp";
 import { desktopToolAttachmentFromRepl } from "../../../../src/shared/desktop-tool-attachment.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
@@ -530,7 +531,7 @@ export function makeDesktopTools(
         .filter((tool) => !hidden(tool))
         .map(({ annotations: _annotations, ...tool }) => ({
           ...tool,
-          _meta: { ...tool._meta, "anthropic/alwaysLoad": true },
+          _meta: { ...tool._meta, "anthropic/alwaysLoad": true, [ANTIGRAVITY_ALWAYS_LOAD]: true },
         })),
     };
   };

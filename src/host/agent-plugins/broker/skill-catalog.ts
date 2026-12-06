@@ -23,9 +23,11 @@ const readInput = Schema.Struct({
   file: Schema.optionalKey(boundedPath),
 });
 
+const eagerLoadHint = { "antigravity/alwaysLoad": true };
 const tools: readonly Tool[] = [
   {
     name: "list_plugin_skills",
+    _meta: eagerLoadHint,
     description: "List enabled plugin skills in this Project. Use nextOffset to continue.",
     inputSchema: {
       type: "object",
@@ -34,6 +36,7 @@ const tools: readonly Tool[] = [
   },
   {
     name: "read_plugin_skill",
+    _meta: eagerLoadHint,
     description:
       "Read a listed skill and its supporting file paths, or read one supporting text file. " +
       "A file path is relative to the skill's directory and can reach the rest of its plugin, " +

@@ -1,6 +1,12 @@
 import * as Stream from "effect/Stream";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ThreadId } from "@nodex/runtime-contracts";
+import {
+  MCP_TOOL_EXPOSURE_HEADER,
+  TOOL_CALL,
+  isMcpDiscoveryTool,
+  parseMcpToolExposure,
+} from "@nodex/runtime-shared/nodexAppMcp";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -39,37 +45,70 @@ const sameNativeSession = (left: NativeSession | undefined, right: NativeSession
   left.providerSessionId === right.providerSessionId &&
   left.nativeGeneration === right.nativeGeneration;
 
-/** Transport source tags are captured here and never become semantic tool parameters. */
 const isJsonObject = (value: Schema.Json | undefined): value is Schema.JsonObject =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
-const semanticRequest = (
-  request: HttpServerRequest.HttpServerRequest,
+const sourceArgumentNames = ["__nodexExecutionCall", "__nodexNativeExecution"] as const;
+
+const withToolParams = (body: Schema.JsonObject, params: Schema.JsonObject): Schema.JsonObject =>
+  Object.fromEntries([...Object.entries(body), ["params", params]]);
+
+function rewriteToolCall(
   body: Schema.Json | undefined,
-): HttpServerRequest.HttpServerRequest => {
-  if (!isJsonObject(body)) return request;
-  if (body.method !== "tools/call") return request;
+  thread: Invocation.McpThreadCaller | undefined,
+  hasRegisteredTool: (name: string) => boolean,
+) {
+  if (!isJsonObject(body) || body.method !== "tools/call") return;
   const params = body.params;
-  if (!isJsonObject(params)) return request;
-  const args = params.arguments;
-  if (!isJsonObject(args)) return request;
-  if (!("__nodexExecutionCall" in args) && !("__nodexNativeExecution" in args)) return request;
-  const cleanArgs = Object.fromEntries(
-    Object.entries(args).filter(
-      ([key]) => key !== "__nodexExecutionCall" && key !== "__nodexNativeExecution",
-    ),
+  if (!isJsonObject(params) || params.name !== TOOL_CALL) return;
+  const id = typeof body.id === "number" || typeof body.id === "string" ? body.id : null;
+  const invalid = (message: string) => ({ message, id }) as const;
+  if (thread === undefined) return invalid("tool_call requires a Nodex chat credential.");
+  const wrapper = isJsonObject(params.arguments) ? params.arguments : undefined;
+  const name = wrapper?.name;
+  if (typeof name !== "string" || name.length === 0)
+    return invalid("name must be an exact tool name.");
+  if (isMcpDiscoveryTool(name)) return invalid(`Cannot invoke '${name}' through tool_call.`);
+  if (!hasRegisteredTool(name)) return invalid(`Unknown Nodex tool '${name}'.`);
+  const args = wrapper?.arguments;
+  if (args !== undefined && !isJsonObject(args)) return invalid("arguments must be a JSON object.");
+  // Native clients may attach execution evidence to the outer call's arguments.
+  const source = sourceArgumentNames.flatMap((key) =>
+    wrapper?.[key] === undefined ? [] : [[key, wrapper[key]] as const],
   );
-  const cleanParams = Object.fromEntries([...Object.entries(params), ["arguments", cleanArgs]]);
-  const clean = Object.fromEntries([...Object.entries(body), ["params", cleanParams]]);
-  // Preserve the physical source used by HTTP response hooks, headers, and lifecycle ownership.
-  return Object.create(request, {
-    json: { value: Effect.succeed(clean) },
-    text: { value: Effect.succeed(JSON.stringify(clean)) },
-  });
+  const target = Object.fromEntries([
+    ...Object.entries(params),
+    ["name", name],
+    ["arguments", Object.fromEntries([...Object.entries(args ?? {}), ...source])],
+  ]);
+  return { body: withToolParams(body, target) };
+}
+
+/** Transport source tags are captured here and never become semantic tool parameters. */
+const semanticBody = (body: Schema.Json | undefined): Schema.Json | undefined => {
+  if (!isJsonObject(body) || body.method !== "tools/call") return body;
+  const params = body.params;
+  if (!isJsonObject(params)) return body;
+  const args = params.arguments;
+  if (!isJsonObject(args) || !sourceArgumentNames.some((key) => key in args)) return body;
+  const cleanArgs = Object.fromEntries(
+    Object.entries(args).filter(([key]) => !sourceArgumentNames.some((source) => source === key)),
+  );
+  return withToolParams(
+    body,
+    Object.fromEntries([...Object.entries(params), ["arguments", cleanArgs]]),
+  );
 };
 
+const toolError = (id: string | number | null, text: string) =>
+  HttpServerResponse.jsonUnsafe({
+    jsonrpc: "2.0",
+    id,
+    result: { isError: true, content: [{ type: "text", text }] },
+  });
+
 /** Bind native incarnation, then capture the exact Run or truthful Session source at ingress. */
-export const make = Effect.gen(function* () {
+export const make = Effect.fnUntraced(function* (hasRegisteredTool: (name: string) => boolean) {
   const bridge = yield* HostBridge;
   const projections = yield* Projections.ProjectionStoreV2;
   const orchestrator = yield* OrchestratorV2;
@@ -98,10 +137,14 @@ export const make = Effect.gen(function* () {
       caller === undefined || registeredNative === undefined
         ? undefined
         : yield* bridge.preparedTurn(caller.threadId, registeredNative);
-    const body =
+    const rawBody =
       request.method !== "POST"
         ? undefined
         : yield* request.json.pipe(Effect.orElseSucceed(() => undefined));
+    const rewrite = rewriteToolCall(rawBody, caller, hasRegisteredTool);
+    if (rewrite !== undefined && "message" in rewrite)
+      return toolError(rewrite.id, rewrite.message);
+    const body = rewrite?.body ?? rawBody;
     const payload = yield* decodeRequest(body).pipe(Effect.orElseSucceed(() => undefined));
     // Native MCP initialization can precede the first prepared Run.
     const native =
@@ -242,16 +285,8 @@ export const make = Effect.gen(function* () {
       );
     if (guarded) {
       const admitted = yield* assertCurrent().pipe(Effect.result);
-      if (admitted._tag === "Failure") {
-        return HttpServerResponse.jsonUnsafe({
-          jsonrpc: "2.0",
-          id: payload.id ?? null,
-          result: {
-            isError: true,
-            content: [{ type: "text", text: admitted.failure.message }],
-          },
-        });
-      }
+      if (admitted._tag === "Failure")
+        return toolError(payload.id ?? null, admitted.failure.message);
     }
     // Code-mode can keep a real MCP request alive after its foreground tool has yielded.
     // Its owner is the captured Run/attempt, not that foreground call or the HTTP connection.
@@ -290,18 +325,35 @@ export const make = Effect.gen(function* () {
       Effect.asVoid,
       Effect.orElseSucceed(() => undefined),
     );
-    const response = yield* requestEffect.pipe(
-      Effect.provideService(HttpServerRequest.HttpServerRequest, semanticRequest(request, body)),
-      Effect.provideService(
-        Invocation.McpInvocationContext,
-        actor === undefined || scope.thread === undefined
-          ? scope
-          : {
-              ...scope,
-              requestNamespace: `native-thread:${actor.threadId}`,
-              thread: { ...scope.thread, threadId: ThreadId.make(actor.threadId) },
+    const clean = semanticBody(body);
+    // Keep the physical request source used by response hooks, headers and lifecycle ownership.
+    const semanticRequest =
+      clean === rawBody
+        ? request
+        : (Object.create(request, {
+            json: { value: Effect.succeed(clean) },
+            text: { value: Effect.succeed(JSON.stringify(clean)) },
+          }) as HttpServerRequest.HttpServerRequest);
+    const invocation: Invocation.McpInvocationScope = {
+      ...scope,
+      ...(actor === undefined || caller === undefined
+        ? {}
+        : {
+            requestNamespace: `native-thread:${actor.threadId}`,
+            thread: { ...caller, threadId: ThreadId.make(actor.threadId) },
+          }),
+      ...(payload === undefined
+        ? {}
+        : {
+            request: {
+              method: payload.method,
+              toolExposure: parseMcpToolExposure(request.headers[MCP_TOOL_EXPOSURE_HEADER]),
             },
-      ),
+          }),
+    };
+    const response = yield* requestEffect.pipe(
+      Effect.provideService(HttpServerRequest.HttpServerRequest, semanticRequest),
+      Effect.provideService(Invocation.McpInvocationContext, invocation),
       Effect.provideService(ExecutionHost.McpTurnAdmission, {
         actor,
         requestId: payload?.id,

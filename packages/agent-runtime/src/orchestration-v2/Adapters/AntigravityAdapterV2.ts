@@ -246,6 +246,8 @@ export function makeAntigravityAcpAdapterFlavor(
         : Effect.void,
     // Agents that advertise HTTP MCP skip the stdio bridge process; others keep stdio.
     mcpOverHttp: true,
+    // agy 1.5.25 freezes the toolbox per turn and drops its on-demand caller over budget.
+    toolExposure: "core",
     sessionCarriesPullRequestLinking: antigravityAppendsSystemPrompt,
     makeRuntime,
     buildAttachmentPrompt: ({ text, attachments, resolveAttachmentPath, promptCapabilities }) =>

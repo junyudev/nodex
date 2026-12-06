@@ -1,0 +1,1 @@
+Antigravity chats can now reach every Nodex tool, including delegating tasks to other Agents, reading and writing pages, and the browser. Nodex gives Antigravity its essential tools directly and lets it find and run the rest with `tool_search` and `tool_call`, and delegating a task no longer asks the Agent for a Run ID.

@@ -4,6 +4,12 @@
 import { jsonLines } from "../nodex/JsonLines.ts";
 
 import { requestAcpMcp } from "@nodex/provider-acp/server/mcpHttp";
+import {
+  ACP_MCP_TOOL_EXPOSURE_ENV,
+  MCP_TOOL_EXPOSURE_HEADER,
+  parseMcpToolExposure,
+  type McpToolExposureMode,
+} from "@nodex/runtime-shared/nodexAppMcp";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
@@ -45,6 +51,7 @@ const MCP_PROTOCOL_VERSION = "2025-06-18";
 export interface AcpMcpStdioBridgeOptions {
   readonly endpoint: string;
   readonly authorization: string;
+  readonly toolExposure?: McpToolExposureMode | undefined;
   readonly input: NodeJS.ReadableStream;
   readonly output: { write(chunk: string): unknown };
   readonly fetchImplementation?: (url: string, init?: RequestInit) => Promise<Response>;
@@ -205,6 +212,9 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
                 "content-type": "application/json",
                 accept: "application/json, text/event-stream",
                 authorization: options.authorization,
+                ...(options.toolExposure === undefined
+                  ? {}
+                  : { [MCP_TOOL_EXPOSURE_HEADER]: options.toolExposure }),
                 ...(sessionId === null ? {} : { "mcp-session-id": sessionId }),
                 ...(protocolVersion === null ? {} : { "mcp-protocol-version": protocolVersion }),
               },
@@ -301,6 +311,7 @@ export async function runAcpMcpCliFastPath(
       runAcpMcpStdioBridge({
         endpoint,
         authorization,
+        toolExposure: parseMcpToolExposure(process.env[ACP_MCP_TOOL_EXPOSURE_ENV]),
         input: process.stdin,
         output: process.stdout,
       }),

@@ -8,7 +8,13 @@ import { ExecutionHost } from "@nodex/provider-core/server/ExecutionHost";
 import { acpPluginSkillInstructions } from "./pluginDelivery.ts";
 import { makeAcpBackgroundCommands, type AcpBackgroundCommandSource } from "./backgroundCommands.ts";
 import * as BoundedQueue from "@nodex/runtime-shared/BoundedQueue";
-import { NODEX_APP_MCP_SERVER, resolveNodexAppTool } from "@nodex/runtime-shared/nodexAppMcp";
+import {
+  ACP_MCP_TOOL_EXPOSURE_ENV,
+  MCP_TOOL_EXPOSURE_HEADER,
+  NODEX_APP_MCP_SERVER,
+  resolveNodexAppTool,
+  type McpToolExposureMode,
+} from "@nodex/runtime-shared/nodexAppMcp";
 import {
   desktopToolInstructions,
   invokeDesktopSkillInstructions,
@@ -442,8 +448,8 @@ export interface AcpAdapterV2Flavor {
     EffectAcpSchema.InitializeRequest["clientCapabilities"]
   >["_meta"];
   readonly mcpOverHttp?: boolean;
-  /** The agent has no tool search of its own, so Nodex lists optional tools on demand. */
-  readonly deferMcpTools?: boolean;
+  /** The client freezes its toolbox per turn and has no working on-demand call route. */
+  readonly toolExposure?: McpToolExposureMode;
   readonly normalizeSessionUpdate?: (
     notification: EffectAcpSchema.SessionNotification,
   ) => EffectAcpSchema.SessionNotification;
@@ -1048,7 +1054,7 @@ function negotiatedCapabilities(
 }
 
 interface AcpPromptInstructionState extends AcpInstructionState {
-  readonly desktopInstructions: string | undefined;
+  readonly mcpInstructions: string | undefined;
   readonly pluginInstructions: string | undefined;
 }
 
@@ -1064,6 +1070,7 @@ function acpStdioMcpServer(
   name: string,
   endpoint: string,
   authorization: string,
+  toolExposure?: McpToolExposureMode,
 ): EffectAcpSchema.McpServer {
   return {
     name,
@@ -1076,6 +1083,9 @@ function acpStdioMcpServer(
       { name: "NODE_OPTIONS", value: "" },
       { name: "NODEX_ACP_MCP_ENDPOINT", value: endpoint },
       { name: "NODEX_ACP_MCP_AUTHORIZATION", value: authorization },
+      ...(toolExposure === undefined
+        ? []
+        : [{ name: ACP_MCP_TOOL_EXPOSURE_ENV, value: toolExposure }]),
     ],
   };
 }
@@ -1084,7 +1094,7 @@ function acpMcpContext(
   session: McpProviderSession.McpProviderSessionConfig | undefined,
   self: SelfInvocation,
   mcpOverHttp?: boolean,
-  _deferMcpTools?: boolean,
+  toolExposure?: McpToolExposureMode,
 ): AcpMcpContext {
   if (session === undefined) {
     return { servers: [] };
@@ -1106,7 +1116,13 @@ function acpMcpContext(
   ];
   return {
     servers: routes.map(({ name, endpoint }) =>
-      acpStdioMcpServer(self, name, endpoint, session.authorizationHeader),
+      acpStdioMcpServer(
+        self,
+        name,
+        endpoint,
+        session.authorizationHeader,
+        name === NODEX_APP_MCP_SERVER ? toolExposure : undefined,
+      ),
     ),
     httpServers:
       mcpOverHttp === true
@@ -1114,7 +1130,12 @@ function acpMcpContext(
             type: "http" as const,
             name,
             url: endpoint,
-            headers: [{ name: "Authorization", value: session.authorizationHeader }],
+            headers: [
+              { name: "Authorization", value: session.authorizationHeader },
+              ...(name === NODEX_APP_MCP_SERVER && toolExposure !== undefined
+                ? [{ name: MCP_TOOL_EXPOSURE_HEADER, value: toolExposure }]
+                : []),
+            ],
           }))
         : [],
     ...(session.desktopTools === undefined ? {} : { desktopTools: session.desktopTools }),
@@ -2256,12 +2277,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
   const { flavor, selfInvocation: self } = options;
   const readMcpContext = (threadId: ThreadId | null) =>
     threadId === null
-      ? Effect.succeed(acpMcpContext(undefined, self, flavor.mcpOverHttp, flavor.deferMcpTools))
+      ? Effect.succeed(acpMcpContext(undefined, self, flavor.mcpOverHttp, flavor.toolExposure))
       : mcpSessions
           .read(threadId)
           .pipe(
             Effect.map((session) =>
-              acpMcpContext(session, self, flavor.mcpOverHttp, flavor.deferMcpTools),
+              acpMcpContext(session, self, flavor.mcpOverHttp, flavor.toolExposure),
             ),
           );
   const driver = flavor.driver;
@@ -9571,18 +9592,25 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           );
           const mcpContext = yield* readMcpContext(turnInput.threadId);
           const desktopTools = mcpContext.desktopTools;
-          const desktopInstructions =
-            desktopTools === undefined
+          const mcpInstructions =
+            mcpContext.servers.length === 0
               ? undefined
               : [
                   desktopToolInstructions(desktopTools, {
                     jsToolName: "the `js` tool of the `node_repl` MCP server",
                     nativeSkills: false,
                   }),
-                  "If `node_repl` is missing from your tool list, run " +
+                  flavor.toolExposure === "core"
+                    ? "Your tool list holds Nodex's core tools. Find any other Nodex tool with `tool_search` and run it with `tool_call`."
+                    : undefined,
+                  (desktopTools === undefined
+                    ? "If the `nodex_app` MCP server is missing, run "
+                    : "If either MCP server (`nodex_app` or `node_repl`) is missing, run ") +
                     '`ELECTRON_RUN_AS_NODE=1 NODE_OPTIONS= "$NODEX_ACP_MCP_NODE"' +
                     (self.entrypoint === undefined ? "" : ' "$NODEX_ACP_MCP_ENTRYPOINT"') +
-                    " acp-mcp-call --server node_repl <tool> '<arguments-json>'` in your terminal.",
+                    " acp-mcp-call --server " +
+                    (desktopTools === undefined ? "nodex_app" : "<server>") +
+                    " <tool> '<arguments-json>'` in your terminal.",
                 ]
                   .filter((part) => part !== undefined)
                   .join("\n\n");
@@ -9592,7 +9620,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const instructionState = {
             interactionMode: turnInput.runtimePolicy.interactionMode,
             hasAppTools: mcpContext.servers.length > 0,
-            desktopInstructions,
+            mcpInstructions,
             pluginInstructions,
           } satisfies AcpPromptInstructionState;
           const previousInstructionState = (yield* Ref.get(promptInstructionStates)).get(sessionId);
@@ -9622,7 +9650,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ? {}
               : { hostOrchestrationInstructions: turnInput.hostOrchestrationInstructions }),
             ...(previousInstructionState === undefined ||
-            previousInstructionState.desktopInstructions !== desktopInstructions ||
+            previousInstructionState.mcpInstructions !== mcpInstructions ||
             previousInstructionState.pluginInstructions !== pluginInstructions
               ? {}
               : { previousState: previousInstructionState }),
@@ -9635,11 +9663,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const append = [
             acpSystemInstructions({
               ...promptInstructions,
-              hostInstructions: [
-                turnInput.hostInstructions,
-                desktopInstructions,
-                pluginInstructions,
-              ]
+              hostInstructions: [turnInput.hostInstructions, mcpInstructions, pluginInstructions]
                 .filter(Boolean)
                 .join("\n\n"),
             }),
@@ -9661,13 +9685,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ? undefined
               : pluginInstructions;
           const text =
-            (desktopInstructions !== undefined || firstPluginInstructions !== undefined) &&
+            (mcpInstructions !== undefined || firstPluginInstructions !== undefined) &&
             baseText !== messageText
               ? acpPromptWithInstructions({
                   ...promptInstructions,
                   hostInstructions: [
                     turnInput.hostInstructions,
-                    desktopInstructions,
+                    mcpInstructions,
                     firstPluginInstructions,
                   ]
                     .filter((part) => part !== undefined)

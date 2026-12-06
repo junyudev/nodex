@@ -120,6 +120,13 @@ Project skills resolve in this order when names overlap: `.gemini/skills`, `.age
 then `.agent/skills`. Account-wide skills come from `~/.gemini/config/skills`. Available
 skills appear in the Composer for the current workspace.
 
+Nodex's tools reach Antigravity as a short list it loads directly: the delegation and task
+tools, `get_context`, `search`, `fetch`, `open_in_nodex`, `send_to_inbox`, and `tool_search`
+with `tool_call`, which find and run every other Nodex tool. Antigravity sets tools aside once a
+session's tools grow past its budget, its own MCP servers included, so the short list keeps every
+Nodex tool within reach. A tool run through `tool_call` appears in the transcript as that tool.
+Browser and Computer Use tools are always listed.
+
 Images use the model's image input. Supported audio, PDFs and text documents are included
 when the session accepts their content type. Other files, folders and line ranges are
 referenced by path in local chats. In live and copied chats, an image file read keeps its path and

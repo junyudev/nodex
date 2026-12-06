@@ -33,7 +33,9 @@ import { HostBridge, make as makeBridge } from "./HostBridge.ts";
 import { make as makeIngress } from "./Ingress.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import * as Stream from "effect/Stream";
-const make = makeIngress.pipe(
+const make = makeIngress((name) =>
+  ["list_agent_models", "content_write", "report_work", "hand_back_message"].includes(name),
+).pipe(
   Effect.provide(
     Layer.mock(OrchestratorV2)({
       getThreadEventSequence: () => Effect.succeed(0),
@@ -416,7 +418,7 @@ it.live("releases every ended native client's HTTP profile while retaining a liv
 );
 
 it.effect(
-  "routes private native metadata through strict tool decoding to the original Run and refuses cancellation",
+  "routes an aliased call and its private native metadata to the original Run before strict decoding and cancellation checks",
   () =>
     Effect.gen(function* () {
       const next = {
@@ -510,11 +512,15 @@ it.effect(
                 method: "tools/call",
                 id: "native:original",
                 params: {
-                  name: "content_write",
+                  name: "tool_call",
                   arguments: {
-                    ...extra,
+                    name: "content_write",
+                    arguments: {
+                      ...extra,
+                      __nodexExecutionCall: "not-the-captured-call",
+                      __nodexNativeExecution: { nativeThreadId: "transport-only" },
+                    },
                     __nodexExecutionCall: "call:original",
-                    __nodexNativeExecution: { nativeThreadId: "transport-only" },
                   },
                 },
               },
@@ -663,13 +669,14 @@ it.live(
           profileId?: string,
           name = "content_write",
           threadId = "native:thread",
+          throughAlias = false,
         ) =>
           request(
             {
               method: "tools/call",
               id: "native:original",
               params: {
-                name,
+                ...(throughAlias ? { name: "tool_call", arguments: { name } } : { name }),
                 _meta: {
                   callId: "exec:original",
                   threadId,
@@ -707,11 +714,16 @@ it.live(
           nativeSubagent: true,
           nativeTurnId: "native:turn",
         });
-        for (const tool of ["report_work", "hand_back_message"]) {
+        for (const [tool, throughAlias] of [
+          ["report_work", false],
+          ["hand_back_message", false],
+          ["report_work", true],
+          ["hand_back_message", true],
+        ] as const) {
           const response = yield* admit(
             mutate,
             scope,
-            nativeRequest("profile:codex", tool, "native:subagent"),
+            nativeRequest("profile:codex", tool, "native:subagent", throughAlias),
           );
           assertRejected(response);
           if (response.body._tag !== "Uint8Array") throw new Error("Expected refusal");
@@ -1232,7 +1244,7 @@ it.live("cancels a yielded background host call when its exact captured Run is s
         ),
     });
     const invoked = Effect.gen(function* () {
-      const admit = yield* makeIngress;
+      const admit = yield* makeIngress(() => false);
       const pending = yield* admit(
         bridge
           .callTool({ ...captured, nativeDriver: captured.nativeDriver }, "wait_sessions", {})

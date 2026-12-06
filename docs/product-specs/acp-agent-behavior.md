@@ -104,7 +104,10 @@ selection because numeric version alone can be misleading, and session setup res
 the negotiated generation's shape. Methods are gated by actual capabilities. File and terminal
 callbacks use v1's transport and are never advertised over v2. Nodex's tools reach every Agent as
 stdio MCP servers, also when an Agent offers ACP's own MCP transport: that transport carries only
-stateless MCP requests, which Nodex's tool endpoint does not serve.
+stateless MCP requests, which Nodex's tool endpoint does not serve. An Agent that fixes its tools
+for a whole turn and cannot run tools it has not loaded receives Nodex's core tools with
+`tool_search` and `tool_call`; other Agents receive the complete list. Any Nodex tool stays callable
+by name either way.
 
 The model menu preserves exact native IDs. Model config options take priority; legacy session models
 use the native model method when config options are absent. Literal auto/default IDs are ordinary

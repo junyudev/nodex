@@ -731,4 +731,27 @@ describe("Antigravity native tool presentation", () => {
       tool,
     });
   });
+
+  it.each([
+    { name: "mcp_nodex_app_tool_call", title: "Run mcp_nodex_app_tool_call" },
+    { title: "Running mcp_nodex_app_tool_call?" },
+  ])("projects the actual Nodex tool in $title", (invocation) => {
+    const args = { task: "Review the test coverage" };
+    const event = parseToolUpdate({
+      sessionId: "session-native-mcp",
+      update: {
+        ...invocation,
+        sessionUpdate: "tool_call",
+        toolCallId: "mcp-alias",
+        kind: "other",
+        status: "completed",
+        rawInput: { name: "delegate_task", arguments: args },
+      },
+    });
+    expect(
+      extractMcpToolCallIdentity(event.toolCall, {
+        antigravityToolIdentity: true,
+      }),
+    ).toEqual({ server: "nodex_app", tool: "delegate_task", input: args });
+  });
 });

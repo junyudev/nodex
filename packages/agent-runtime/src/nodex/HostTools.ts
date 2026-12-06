@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import { McpSchema, McpServer } from "effect/ai";
 import * as ExecutionHost from "@nodex/provider-core/server/ExecutionHost";
 import * as Invocation from "../mcp/McpInvocationContext.ts";
+import { advertiseTool } from "../mcp/McpToolExposure.ts";
 import { HostBridge } from "./HostBridge.ts";
 import type { AgentRuntimeConfiguration } from "./Interface.ts";
 import { toolInputSchemaProblem } from "./ToolInputSchema.ts";
@@ -57,7 +58,7 @@ export const layer = (configuration: AgentRuntimeConfiguration) =>
             new Error(`Host tool '${tool.name}' conflicts with an execution tool.`),
           );
         }
-        yield* server.addTool({
+        const registration = advertiseTool({
           tool,
           annotations: Context.empty(),
           handle: (input) =>
@@ -114,6 +115,7 @@ export const layer = (configuration: AgentRuntimeConfiguration) =>
               }).pipe(Effect.catchCause((cause) => Effect.succeed(refusal(String(cause))))),
             ),
         });
+        yield* server.addTool(registration);
       }
     }),
   );
