@@ -12,6 +12,7 @@ import {
   ACP_MCP_TOOL_EXPOSURE_ENV,
   MCP_TOOL_EXPOSURE_HEADER,
   NODEX_APP_MCP_SERVER,
+  advertisedNodeReplJsTool,
   resolveNodexAppTool,
   type McpToolExposureMode,
 } from "@nodex/runtime-shared/nodexAppMcp";
@@ -1116,13 +1117,7 @@ function acpMcpContext(
   ];
   return {
     servers: routes.map(({ name, endpoint }) =>
-      acpStdioMcpServer(
-        self,
-        name,
-        endpoint,
-        session.authorizationHeader,
-        name === NODEX_APP_MCP_SERVER ? toolExposure : undefined,
-      ),
+      acpStdioMcpServer(self, name, endpoint, session.authorizationHeader, toolExposure),
     ),
     httpServers:
       mcpOverHttp === true
@@ -1132,7 +1127,7 @@ function acpMcpContext(
             url: endpoint,
             headers: [
               { name: "Authorization", value: session.authorizationHeader },
-              ...(name === NODEX_APP_MCP_SERVER && toolExposure !== undefined
+              ...(toolExposure !== undefined
                 ? [{ name: MCP_TOOL_EXPOSURE_HEADER, value: toolExposure }]
                 : []),
             ],
@@ -9592,12 +9587,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           );
           const mcpContext = yield* readMcpContext(turnInput.threadId);
           const desktopTools = mcpContext.desktopTools;
+          const jsToolName =
+            `the \`${advertisedNodeReplJsTool(flavor.toolExposure)}\` tool of the \`node_repl\` MCP server`;
           const mcpInstructions =
             mcpContext.servers.length === 0
               ? undefined
               : [
                   desktopToolInstructions(desktopTools, {
-                    jsToolName: "the `js` tool of the `node_repl` MCP server",
+                    jsToolName,
                     nativeSkills: false,
                   }),
                   flavor.toolExposure === "core"
@@ -9632,7 +9629,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (omitted.length) yield* turnInput.reportUnavailableSkills?.(omitted) ?? Effect.void;
           const explicitSkills = invokeDesktopSkillInstructions(
             selected.filter((skill) => skill !== undefined),
-            "the `js` tool of the `node_repl` MCP server",
+            jsToolName,
           );
           const messageText = providerMessageTextWithAttachmentPaths({
             text: [turnInput.message.text, explicitSkills].filter(Boolean).join("\n\n"),

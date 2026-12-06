@@ -703,9 +703,11 @@ describe("Antigravity native tool presentation", () => {
   });
 
   it.each([
-    { name: "mcp_nodex_app_fetch", server: "nodex_app", tool: "fetch" },
-    { name: "mcp_node_repl_js", server: "node_repl", tool: "js" },
-  ])("preserves MCP identity for $name", ({ name, server, tool }) => {
+    { server: "nodex_app", tool: "fetch", canonical: "fetch" },
+    { server: "node_repl", tool: "js", canonical: "js" },
+    { server: "node_repl", tool: "run_js", canonical: "js" },
+  ])("preserves MCP identity for $server.$tool", ({ server, tool, canonical }) => {
+    const name = `mcp_${server}_${tool}`;
     const normalized = normalizeAntigravitySessionUpdate({
       sessionId: "session-native-mcp",
       update: {
@@ -728,7 +730,24 @@ describe("Antigravity native tool presentation", () => {
       }),
     ).toEqual({
       server,
-      tool,
+      tool: canonical,
+    });
+  });
+
+  it("recovers the canonical Desktop tool from a title-only update", () => {
+    const event = parseToolUpdate({
+      sessionId: "session-native-mcp",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "mcp-desktop-alias",
+        title: "Running mcp_node_repl_run_js?",
+        kind: "other",
+        status: "completed",
+      },
+    });
+    expect(extractMcpToolCallIdentity(event.toolCall, { antigravityToolIdentity: true })).toEqual({
+      server: "node_repl",
+      tool: "js",
     });
   });
 

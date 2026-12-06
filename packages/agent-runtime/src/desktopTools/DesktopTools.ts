@@ -1,4 +1,10 @@
-import { ANTIGRAVITY_ALWAYS_LOAD } from "@nodex/runtime-shared/nodexAppMcp";
+import {
+  ANTIGRAVITY_ALWAYS_LOAD,
+  NODE_REPL_JS_TOOL,
+  advertisedNodeReplJsTool,
+  canonicalNodeReplTool,
+  type McpToolExposureMode,
+} from "@nodex/runtime-shared/nodexAppMcp";
 import { desktopToolAttachmentFromRepl } from "../../../../src/shared/desktop-tool-attachment.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
@@ -518,6 +524,7 @@ export function makeDesktopTools(
     caller: DesktopCaller,
     params: ListToolsRequest["params"],
     signal: AbortSignal,
+    toolExposure: McpToolExposureMode | undefined,
   ) => {
     const thread = lookup(caller);
     if (!thread) throw new Error("Desktop tools are unavailable");
@@ -531,6 +538,8 @@ export function makeDesktopTools(
         .filter((tool) => !hidden(tool))
         .map(({ annotations: _annotations, ...tool }) => ({
           ...tool,
+          name:
+            tool.name === NODE_REPL_JS_TOOL ? advertisedNodeReplJsTool(toolExposure) : tool.name,
           _meta: { ...tool._meta, "anthropic/alwaysLoad": true, [ANTIGRAVITY_ALWAYS_LOAD]: true },
         })),
     };
@@ -538,13 +547,13 @@ export function makeDesktopTools(
 
   const approveCode = async (invocation: Invocation, params: CallToolRequest["params"]) => {
     if (invocation.signal.aborted) return false;
-    if (params.name !== "js" && params.name !== "js_add_node_module_dir") return true;
+    if (params.name !== NODE_REPL_JS_TOOL && params.name !== "js_add_node_module_dir") return true;
     if (invocation.runtimeMode === "full-access") return true;
     const { threadId, runId, attemptId } = invocation.turn.identity;
     if (await ports.isAllowedForChat(threadId)) return !invocation.signal.aborted;
     if (invocation.signal.aborted) return false;
     const prompt =
-      params.name === "js"
+      params.name === NODE_REPL_JS_TOOL
         ? params.arguments?.code
         : (params.arguments?.path ?? params.arguments?.dir ?? params.arguments?.directory);
     if (typeof prompt !== "string") return false;
@@ -565,10 +574,11 @@ export function makeDesktopTools(
 
   const call = async (
     caller: DesktopCaller,
-    params: CallToolRequest["params"],
+    requestParams: CallToolRequest["params"],
     requestSignal: AbortSignal,
     onprogress: (progress: Progress) => void,
   ): Promise<CallToolResult> => {
+    const params = { ...requestParams, name: canonicalNodeReplTool(requestParams.name) };
     const thread = lookup(caller);
     if (!thread) return toolError("Desktop tools are unavailable");
     if (params.name === "turn_ended") return toolError("Tool is reserved for the host");
@@ -642,7 +652,7 @@ export function makeDesktopTools(
         return toolError("Desktop tool call cancelled");
       // One kernel runs this Thread's calls, so a call its caller gave up on finishes first.
       await whileWaiting(Promise.all(thread.abandoned), signal);
-      const executesJavaScript = params.name === "js";
+      const executesJavaScript = params.name === NODE_REPL_JS_TOOL;
       const usesJavaScript = executesJavaScript || params.name === "js_add_node_module_dir";
       if (usesJavaScript) await thread.rememberSession();
       if (turn.executionPolicy) {

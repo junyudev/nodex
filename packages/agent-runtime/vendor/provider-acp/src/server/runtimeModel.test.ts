@@ -1523,12 +1523,41 @@ describe("extractMcpToolCallIdentity", () => {
     ).toEqual({ server: "nodex_app", tool: "delegate_task", input: { task: "x" } });
   });
 
-  it("recovers Desktop tool identity and arguments from the terminal fallback selector", () => {
+  it.each([
+    { title: "run_js (node_repl MCP Server)" },
+    { title: "mcp__node_repl__run_js" },
+    {
+      title: "Running JavaScript",
+      _meta: { "gemini-cli": { mcp: { server_name: "node_repl", tool_name: "run_js" } } },
+    },
+  ])("recovers canonical Desktop tool identity from $title", (invocation) => {
+    const toolCall = toolCallFromUpdate({
+      ...invocation,
+      sessionUpdate: "tool_call",
+      toolCallId: "desktop-alias",
+      kind: "execute",
+    });
+    expect(extractMcpToolCallIdentity(toolCall)).toEqual({ server: "node_repl", tool: "js" });
+  });
+
+  it("preserves another MCP server's run_js identity", () => {
+    const toolCall = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "foreign-alias",
+      title: "mcp__other_server__run_js",
+    });
+    expect(extractMcpToolCallIdentity(toolCall)).toEqual({
+      server: "other_server",
+      tool: "run_js",
+    });
+  });
+
+  it.each(["js", "run_js"])("recovers Desktop tool identity and arguments from fallback %s", (name) => {
     const toolCall = toolCallFromUpdate({
       sessionUpdate: "tool_call",
       toolCallId: "desktop-exec",
       kind: "execute",
-      title: 'acp-mcp-call --server node_repl js {"code":"console.log(42)"}',
+      title: `acp-mcp-call --server node_repl ${name} {"code":"console.log(42)"}`,
       status: "in_progress",
     });
     expect(extractMcpToolCallIdentity(toolCall)).toEqual({

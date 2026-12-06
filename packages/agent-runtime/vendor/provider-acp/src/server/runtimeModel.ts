@@ -21,7 +21,9 @@ import {
   NODEX_APP_MCP_SERVER,
   NODEX_APP_MCP_SERVER_PATTERN,
   NODEX_APP_TASK_TOOL_NAMES,
+  NODE_REPL_JS_TOOL,
   TOOL_CALL,
+  canonicalNodeReplTool,
   isMcpDiscoveryTool,
   isNodexAppMcpServer,
 } from "@nodex/runtime-shared/nodexAppMcp";
@@ -1288,22 +1290,27 @@ const NODEX_APP_TITLE_SUFFIX_CALL = new RegExp(
 );
 
 const DESKTOP_TOOL_NAMES: ReadonlySet<string> = new Set([
-  "js",
+  NODE_REPL_JS_TOOL,
   "js_reset",
   "js_add_node_module_dir",
 ]);
 const DESKTOP_TITLE_CALL =
-  /^(?:(?:node_repl[._]|mcp__node_repl__)(?<prefixTool>\w+)$|(?<suffixTool>\w+) \(node_repl MCP Server\)(?::|$))/;
+  /^(?:(?:node_repl[._]|mcp__node_repl__|mcp_node_repl_)(?<prefixTool>\w+)$|(?<suffixTool>\w+) \(node_repl MCP Server\)(?::|$))/;
 
 function desktopToolFromTitle(title: unknown): string | undefined {
   if (typeof title !== "string") return undefined;
   const match = DESKTOP_TITLE_CALL.exec(title.trim());
-  const tool = match?.groups?.prefixTool ?? match?.groups?.suffixTool;
-  return tool !== undefined && DESKTOP_TOOL_NAMES.has(tool) ? tool : undefined;
+  const reported = match?.groups?.prefixTool ?? match?.groups?.suffixTool;
+  if (reported === undefined) return undefined;
+  const tool = canonicalNodeReplTool(reported);
+  return DESKTOP_TOOL_NAMES.has(tool) ? tool : undefined;
 }
 
 function mcpToolIdentity(server: string, tool: string): AcpMcpToolCallIdentity {
-  return { server, tool: server === "node_repl" ? (desktopToolFromTitle(tool) ?? tool) : tool };
+  return {
+    server,
+    tool: server === "node_repl" ? (desktopToolFromTitle(tool) ?? canonicalNodeReplTool(tool)) : tool,
+  };
 }
 
 const ANTIGRAVITY_TOOL_TITLE = /^Run(?:ning)? (?<name>[^\s?]+)\??$/;
@@ -1360,8 +1367,8 @@ function inferMcpToolCallIdentity(
   if (geminiServer === "node_repl") {
     const reportedTool = geminiMcp?.tool_name ?? toolCall.data.name ?? toolCall.data.title;
     if (typeof reportedTool === "string") {
-      const tool = desktopToolFromTitle(reportedTool) ?? reportedTool;
-      if (DESKTOP_TOOL_NAMES.has(tool)) return { server: "node_repl", tool };
+      const identity = mcpToolIdentity(geminiServer, reportedTool);
+      if (DESKTOP_TOOL_NAMES.has(identity.tool)) return identity;
     }
   }
   const server = typeof rawInput?.server === "string" ? rawInput.server.trim() : "";
@@ -1380,8 +1387,7 @@ function inferMcpToolCallIdentity(
   const proxiedTool = typeof rawInput?.ToolName === "string" ? rawInput.ToolName.trim() : "";
   if (options?.antigravityToolIdentity && proxiedServer && proxiedTool)
     return {
-      server: proxiedServer,
-      tool: proxiedTool,
+      ...mcpToolIdentity(proxiedServer, proxiedTool),
       ...(isRecord(rawInput?.Arguments) ? { input: rawInput.Arguments } : {}),
     };
   const claudeCode = isRecord(meta?.claudeCode) ? meta.claudeCode : undefined;
@@ -1446,7 +1452,7 @@ function inferMcpToolCallIdentity(
     const qualified = /^mcp__(.+?)__(.+)$/i.exec(trimmed);
     if (qualified?.[1] && qualified[2] && !isNodexAppMcpServer(qualified[1])) {
       if (qualified[1] === "node_repl" && !canInferDesktopOrigin) continue;
-      return { server: qualified[1], tool: qualified[2] };
+      return mcpToolIdentity(qualified[1], qualified[2]);
     }
     const desktopTool = desktopToolFromTitle(trimmed);
     if (desktopTool !== undefined && canInferDesktopOrigin) {
@@ -1477,8 +1483,7 @@ function inferMcpToolCallIdentity(
     if (match?.[2] !== undefined) {
       const input = acpMcpFallbackInput(match[3]);
       return {
-        server: match[1] ?? NODEX_APP_MCP_SERVER,
-        tool: match[2],
+        ...mcpToolIdentity(match[1] ?? NODEX_APP_MCP_SERVER, match[2]),
         ...(input === undefined ? {} : { input }),
       };
     }
