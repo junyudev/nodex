@@ -9,6 +9,7 @@ import {
   isInitializeRequest,
   type RequestId,
 } from "@modelcontextprotocol/sdk/types.js";
+import { MCP_TOOL_EXPOSURE_HEADER, parseMcpToolExposure } from "@nodex/runtime-shared/nodexAppMcp";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -59,13 +60,15 @@ export const layer = Layer.unwrap(
         const signal = extra.authInfo?.extra?.socketSignal;
         return signal instanceof AbortSignal ? [signal] : [];
       };
-      server.setRequestHandler(ListToolsRequestSchema, (request, extra) =>
-        tools.list(
+      server.setRequestHandler(ListToolsRequestSchema, (request, extra) => {
+        const exposure = extra.requestInfo?.headers[MCP_TOOL_EXPOSURE_HEADER];
+        return tools.list(
           caller,
           request.params,
           AbortSignal.any([controller.signal, extra.signal, ...socketSignal(extra)]),
-        ),
-      );
+          parseMcpToolExposure(typeof exposure === "string" ? exposure : undefined),
+        );
+      });
       server.setNotificationHandler(CancelledNotificationSchema, ({ params }) => {
         if (params.requestId !== undefined) requests.get(params.requestId)?.abort();
       });

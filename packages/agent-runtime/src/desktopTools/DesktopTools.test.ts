@@ -40,6 +40,7 @@ import {
   type ProviderApprovalDecision,
   type RuntimeMode,
 } from "@nodex/runtime-contracts";
+import { MCP_TOOL_EXPOSURE_HEADER } from "@nodex/runtime-shared/nodexAppMcp";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -275,9 +276,12 @@ async function provision(
   };
 }
 
-async function connect(info: Awaited<ReturnType<typeof provision>>) {
+async function connect(
+  info: Awaited<ReturnType<typeof provision>>,
+  headers: HeadersInit = info.headers,
+) {
   const transport = new StreamableHTTPClientTransport(new URL(info.endpoint), {
-    requestInit: { headers: info.headers },
+    requestInit: { headers },
   });
   const client = new Client({ name: "test", version: "1" });
   await client.connect(transport);
@@ -524,6 +528,45 @@ describe("Desktop Tools", () => {
         expect(isAlive(Number(forkResult.structuredContent?.pid))).toBe(true);
         await Promise.all([replacement.client.close(), fork.client.close()]);
       }),
+  );
+
+  it.live("advertises the JavaScript alias per request and applies the same call approval", () =>
+    fixture(async (context) => {
+      const route = await provision(context);
+      const headers = new Headers(route.headers);
+      const { client, js } = await connect(route, headers);
+      const standard = (await client.listTools()).tools;
+      expect(standard[0]?.name).toBe("js");
+
+      headers.set(MCP_TOOL_EXPOSURE_HEADER, "core");
+      const core = (await client.listTools()).tools;
+      expect(core).toEqual([{ ...standard[0], name: "run_js" }, ...standard.slice(1)]);
+
+      context.setMode("approval-required");
+      context.setDecision("decline");
+      const runJs = (code: string) => client.callTool({ name: "run_js", arguments: { code } });
+      expect(await runJs("declined code")).toMatchObject({
+        isError: true,
+        content: [{ type: "text", text: "Desktop tool execution was declined" }],
+      });
+
+      context.setDecision("accept");
+      expect(await runJs("approved alias")).toMatchObject({ content: fixtureContent });
+      expect((await js("approved canonical")).content).toEqual(fixtureContent);
+      expect(context.approvals.map(({ kind, prompt }) => ({ kind, prompt }))).toEqual([
+        { kind: "command", prompt: "declined code" },
+        { kind: "command", prompt: "approved alias" },
+        { kind: "command", prompt: "approved canonical" },
+      ]);
+
+      headers.delete(MCP_TOOL_EXPOSURE_HEADER);
+      expect((await client.listTools()).tools).toEqual(standard);
+      expect(await runJs("alias without exposure")).toMatchObject({ content: fixtureContent });
+      const trace = await readFile(context.trace, "utf8");
+      expect(trace.match(/"event":"js"/gu)).toHaveLength(3);
+      expect(trace).not.toContain('"event":"run_js"');
+      await client.close();
+    }),
   );
 
   it.live(

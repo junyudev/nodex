@@ -60,6 +60,10 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import { expect } from "vite-plus/test";
 
 import * as TestProviderHost from "@nodex/provider-testing/TestProviderHost";
+import {
+  ACP_MCP_TOOL_EXPOSURE_ENV,
+  MCP_TOOL_EXPOSURE_HEADER,
+} from "@nodex/runtime-shared/nodexAppMcp";
 import * as McpProviderSessions from "@nodex/provider-core/server/McpProviderSessions";
 import * as AcpSessionRuntime from "@nodex/provider-acp/server/AcpSessionRuntime";
 import {
@@ -1426,6 +1430,9 @@ describe("AcpAdapterV2", () => {
                 name: "NODEX_ACP_MCP_AUTHORIZATION",
                 value: "Bearer self-contained-mcp-bridge-token",
               },
+              ...(exposure === undefined
+                ? []
+                : [{ name: ACP_MCP_TOOL_EXPOSURE_ENV, value: exposure }]),
             ],
           });
         }
@@ -1460,20 +1467,21 @@ describe("AcpAdapterV2", () => {
         }
         assert.equal(mcpServer.command, process.execPath);
         assert.deepEqual(mcpServer.args, ["acp-mcp-bridge"]);
-        const exposureEnv = "NODEX_ACP_MCP_TOOL_EXPOSURE";
         assert.equal(
-          servers[0]?.env?.find((entry: { name: string }) => entry.name === exposureEnv)?.value,
+          servers[0]?.env?.find(
+            (entry: { name: string }) => entry.name === ACP_MCP_TOOL_EXPOSURE_ENV,
+          )?.value,
           exposure,
         );
-        assert.notProperty(runtimeInput?.processEnvironment ?? {}, exposureEnv);
+        assert.notProperty(runtimeInput?.processEnvironment ?? {}, ACP_MCP_TOOL_EXPOSURE_ENV);
         if (exposure === "core") {
           assert.deepEqual(
             runtimeInput?.httpMcpServers?.map((server) =>
               "headers" in server && Array.isArray(server.headers)
-                ? server.headers.find(({ name }) => name === "nodex-tool-exposure")?.value
+                ? server.headers.find(({ name }) => name === MCP_TOOL_EXPOSURE_HEADER)?.value
                 : undefined,
             ),
-            ["core", undefined],
+            ["core", "core"],
           );
         }
         assert.equal(runtimeInput?.processEnvironment?.NODEX_ACP_MCP_NODE, process.execPath);
@@ -1763,7 +1771,13 @@ describe("AcpAdapterV2", () => {
         assert.equal(yield* readTerminalRoute(), "http://127.0.0.1:43123/mcp/node_repl");
         assert.include(firstDesktop.prompt, "/ready-plugin/skills/browser/SKILL.md");
         assert.include(firstDesktop.prompt, "Open a page");
-        assert.include(firstDesktop.prompt, "the `js` tool of the `node_repl` MCP server");
+        assert.include(
+          firstDesktop.prompt,
+          "Desktop skills call the JavaScript tool `mcp__node_repl__js`. " +
+            (canReactivate
+              ? "Here that is the `run_js` tool of the `node_repl` MCP server"
+              : "Here that is the `js` tool of the `node_repl` MCP server"),
+        );
         assert.include(firstDesktop.prompt, "acp-mcp-call --server <server>");
         const unchanged = yield* runTurn(7, defaultPolicy, "Read another page.");
         assert.notInclude(unchanged.prompt, "node_repl");

@@ -7,6 +7,16 @@ export const ACP_MCP_TOOL_EXPOSURE_ENV = "NODEX_ACP_MCP_TOOL_EXPOSURE";
 /** Eager-loading hint. Core exposure limits Nodex's share of Antigravity's toolbox. */
 export const ANTIGRAVITY_ALWAYS_LOAD = "antigravity/alwaysLoad";
 
+export const NODE_REPL_JS_TOOL = "js";
+/** Antigravity drops MCP tools named with fewer than three characters. */
+const NODE_REPL_JS_ALIAS = "run_js";
+
+export const advertisedNodeReplJsTool = (exposure: McpToolExposureMode | undefined) =>
+  exposure === "core" ? NODE_REPL_JS_ALIAS : NODE_REPL_JS_TOOL;
+
+export const canonicalNodeReplTool = (name: string) =>
+  name === NODE_REPL_JS_ALIAS ? NODE_REPL_JS_TOOL : name;
+
 export const TOOL_SEARCH = "tool_search";
 export const TOOL_CALL = "tool_call";
 
