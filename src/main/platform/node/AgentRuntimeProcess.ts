@@ -230,6 +230,7 @@ const hostRequestSchema = z.discriminatedUnion("operation", [
     type: z.literal("host.request"),
     id: z.string().min(1),
     operation: z.literal("thread.prepare"),
+    forMcp: z.literal(true).optional(),
     prewarm: z
       .object({ rootThreadId: z.string().min(1), directsWork: z.boolean() })
       .strict()

@@ -1282,6 +1282,7 @@ for. Nodex's automatic starts act for the Member who granted consent. The root A
 of the Page's active chat can use `reply_to_origin` to acknowledge the request on
 GitHub and announce its result.
 
+Nodex offers Inbox routing and Automation assessment tools only to decision runs.
 Core binds each decision run to one request. Only the bound routing run can use
 `inbox_suggest` and `answer_inbox_question` for its request. Only the bound assessment
 run can use `automation_assessment_read` and `automation_assessment_submit` for its

@@ -11,10 +11,23 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { McpSchema, McpServer } from "effect/ai";
-import { McpInvocationContext } from "./McpInvocationContext.ts";
+import { McpInvocationContext, type McpCapability } from "./McpInvocationContext.ts";
 import { advertiseMcpTool } from "./McpToolAdvertisement.ts";
 
 type Registration = Parameters<McpServer.McpServer["Service"]["addTool"]>[0];
+
+export const RequiredToolCapability = Context.Reference<McpCapability | undefined>(
+  "nodex/runtime/mcp/RequiredToolCapability",
+  { defaultValue: () => undefined },
+);
+
+export const hasToolCapability = (
+  annotations: Registration["annotations"],
+  capabilities: ReadonlySet<McpCapability> | undefined,
+): boolean => {
+  const required = Context.get(annotations, RequiredToolCapability);
+  return required === undefined || capabilities?.has(required) === true;
+};
 
 /**
  * The one seam every `nodex_app` tool registers through: a compact declaration, then the
@@ -41,6 +54,7 @@ export const advertiseTool = (
       const fiber = Fiber.getCurrent();
       const invocation = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
       if (invocation?.request?.method !== "tools/list") return true;
+      if (!hasToolCapability(annotations, invocation.capabilities)) return false;
       if (invocation.thread !== undefined && invocation.request.toolExposure === "core")
         return core;
       return !isMcpDiscoveryTool(tool.name);
@@ -136,7 +150,8 @@ export const layer = Layer.effectDiscard(
         annotations: Context.empty(),
         handle: (input: unknown) =>
           Effect.withFiber((fiber) => {
-            if (Context.getOrUndefined(fiber.context, McpInvocationContext)?.thread === undefined) {
+            const invocation = Context.getOrUndefined(fiber.context, McpInvocationContext);
+            if (invocation?.thread === undefined) {
               return Effect.succeed(
                 textResult("tool_search requires a Nodex chat credential.", true),
               );
@@ -145,7 +160,11 @@ export const layer = Layer.effectDiscard(
               Effect.map(({ query }) =>
                 textResult(
                   searchCatalog(
-                    server.tools.map(({ tool }) => tool),
+                    server.tools
+                      .filter(({ annotations }) =>
+                        hasToolCapability(annotations, invocation.capabilities),
+                      )
+                      .map(({ tool }) => tool),
                     query,
                   ),
                 ),

@@ -7,6 +7,7 @@ import { accountToolCatalog } from "./account-schemas";
 import { uninstallPluginTool } from "./plugin-schema";
 import { queryContentInputSchema, describeContentInputSchema } from "./query-schemas";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { AgentHostTool } from "@nodex/agent-runtime/contracts";
 import { sidebarToolCatalog } from "./sidebar-schemas";
 import { sessionToolCatalog } from "./session-schemas";
 import { sessionObservationToolCatalog } from "./session-observation-schemas";
@@ -99,4 +100,9 @@ export const appToolGroups = {
   ],
 } as const satisfies Record<string, readonly Tool[]>;
 
-export const appToolCatalog: readonly Tool[] = Object.values(appToolGroups).flat();
+export const appToolCatalog: readonly (Tool & Pick<AgentHostTool, "requiredCapability">)[] =
+  Object.values(appToolGroups).flat();
+
+export const ordinaryAppToolCatalog = appToolCatalog.filter(
+  ({ requiredCapability }) => requiredCapability === undefined,
+);

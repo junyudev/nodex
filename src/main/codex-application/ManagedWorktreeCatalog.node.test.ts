@@ -56,7 +56,7 @@ import type { CodexExecutionHostConfig } from "../codex-runtime/CodexEndpointMap
 import type { ProjectWorkspaceReadSnapshot } from "../core-client/types";
 import { CoreModules, type CoreModuleClients } from "../core-runtime/CoreModules";
 import { WorktreeWorkerRuntime } from "../host-runtime/WorktreeWorkerRuntime";
-import { appToolCatalog } from "../../shared/nodex-app-tools/catalog";
+import { ordinaryAppToolCatalog } from "../../shared/nodex-app-tools/catalog";
 import { DISABLED_DESKTOP_TOOL_REPL_CONFIG } from "../codex/codex-thread-config";
 import {
   CodexAppServerCapabilities,
@@ -1526,7 +1526,7 @@ describe("CodexThreadExecution", () => {
           }
           assert.deepEqual(
             config["mcp_servers.nodex_app.enabled_tools"],
-            hostId === "local" ? appToolCatalog.map((tool) => tool.name) : undefined,
+            hostId === "local" ? ordinaryAppToolCatalog.map((tool) => tool.name) : undefined,
           );
           assert.deepEqual(resume.scheduling, { expectedHostId: hostId, expectedGeneration: 7 });
           assert.strictEqual(projected.length, 1);

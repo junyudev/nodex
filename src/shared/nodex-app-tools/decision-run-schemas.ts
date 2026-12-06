@@ -1,4 +1,5 @@
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { AgentHostTool } from "@nodex/agent-runtime/contracts";
 import { z } from "zod";
 import { InboxSnoozedUntilSchema, InboxSuggestedSkillsSchema } from "../schemas/inbox";
 import { MAX_INBOX_ADDITION_CHARS, MAX_INBOX_ADDITIONS } from "../inbox";
@@ -136,9 +137,11 @@ export const automationAssessmentSubmitSchema = z.strictObject({
     )
     .max(200),
 });
-export const decisionRunToolCatalog: readonly Tool[] = [
+export const decisionRunToolCatalog: readonly (Tool &
+  Required<Pick<AgentHostTool, "requiredCapability">>)[] = [
   {
     name: "automation_assessment_read",
+    requiredCapability: "decision",
     description:
       "Assessment decision runs only. Read retained assessment evidence with request_id and generation. Resources: triggers, thread, automations, pages (including completed), follows, decisions. Copy next_cursor for more. No URL, shell or credential access. Read every automation before submitting.",
     inputSchema: toolInputSchema(automationAssessmentReadSchema),
@@ -146,6 +149,7 @@ export const decisionRunToolCatalog: readonly Tool[] = [
   },
   {
     name: "automation_assessment_submit",
+    requiredCapability: "decision",
     description:
       "Assessment decision runs only. Judge every applicable automation exactly once, including negative judgements, with exact revision, factual reason and evidence IDs. Propose a Page for each matched automation using its exact Project and execution_target, and this thread. Core coalesces equivalent actions and supplies mode and authority; tools cannot change automations or grant work. Stale policy is requeued.",
     inputSchema: toolInputSchema(automationAssessmentSubmitSchema),
@@ -153,6 +157,7 @@ export const decisionRunToolCatalog: readonly Tool[] = [
   },
   {
     name: "inbox_suggest",
+    requiredCapability: "decision",
     description:
       "Routing decision runs only. Submit the complete Routing request response, echoing request_id and generation. Cover every member exactly once; grouped/refine requests need one action. explicit_request says the person clearly asked for work now. A chat prompt is a routing note of at most 30 words, since the chat receives the messages unchanged. Only new_chat or plan steps choose a model, and their model fields stay null if any member already has an Agent Assignee. Forks and plans require explicit_request false; plans have 2–8 acyclic steps; unused targets/model fields are null, non-chat additions and skills are empty. Validation errors leave the request pending: correct them and resubmit.",
     inputSchema: toolInputSchema(InboxSuggestionOutput),
@@ -160,6 +165,7 @@ export const decisionRunToolCatalog: readonly Tool[] = [
   },
   {
     name: "answer_inbox_question",
+    requiredCapability: "decision",
     description:
       "Routing decision runs only. Answer the person's pending Inbox question in at most 100 words. Creates one quiet answer and handles the question atomically. An exact retry returns the same answer.",
     inputSchema: toolInputSchema(answerInboxQuestionSchema),

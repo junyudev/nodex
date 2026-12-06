@@ -61,7 +61,7 @@ const layerTools = Layer.unwrap(
 );
 
 const listTools = McpServer.McpServer.pipe(
-  Effect.map((server) => server.tools.map(({ tool }) => tool)),
+  Effect.map((server) => server.tools),
   Effect.provide(layerTools),
 );
 
@@ -79,7 +79,10 @@ const listingBytes = (
 // while a session's whole catalog, its own MCP servers included, stays small: about 51 KB kept
 // every tool, about 84 KB dropped the larger ones. The core listing must stay far below that.
 it.effect("the nodex_app listings match their committed context budget", () =>
-  Effect.map(listTools, (tools) => {
+  Effect.map(listTools, (registered) => {
+    const tools = registered
+      .filter(({ annotations }) => Exposure.hasToolCapability(annotations, undefined))
+      .map(({ tool }) => tool);
     const measured = {
       completeBytes: listingBytes(tools.filter(({ name }) => !isMcpDiscoveryTool(name))),
       coreBytes: listingBytes(tools.filter(({ name }) => NODEX_APP_CORE_TOOL_NAMES.has(name))),
@@ -92,7 +95,8 @@ it.effect("the nodex_app listings match their committed context budget", () =>
 );
 
 it.effect("registered inputs keep an object root and document transformed task fields", () =>
-  Effect.map(listTools, (tools) => {
+  Effect.map(listTools, (registered) => {
+    const tools = registered.map(({ tool }) => tool);
     for (const tool of tools)
       expect(toolInputSchemaProblem(tool.inputSchema), tool.name).toBeUndefined();
     const properties = (name: string) =>

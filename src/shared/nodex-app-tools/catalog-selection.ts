@@ -1,5 +1,5 @@
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
-import { appToolCatalog } from "./catalog";
+import { ordinaryAppToolCatalog } from "./catalog";
 
 export type AppToolCatalogPurpose = "session" | "automation" | "system";
 
@@ -9,5 +9,5 @@ export function selectAppToolCatalog(input: {
   readonly purpose: AppToolCatalogPurpose;
 }): readonly Tool[] {
   if (!input.nativeMcp || input.purpose === "system") return [];
-  return appToolCatalog;
+  return ordinaryAppToolCatalog;
 }

@@ -675,6 +675,7 @@ export const layerWithOptions = (
       const prepareMcpSession = (
         threadId: ThreadId,
         providerInstanceId: ProviderInstanceId,
+        nativeDriver: ProviderDriverKind,
         desktopPreparation?: DesktopPreparation,
       ): Effect.Effect<PreparedMcpCredential> =>
         options.configureMcp === false
@@ -684,6 +685,18 @@ export const layerWithOptions = (
           : mcpPrepareLock.withLock(
               threadId,
               Effect.gen(function* () {
+                const hostPreparation = yield* (
+                  executionHost
+                    .prepareThread?.({
+                      threadId,
+                      providerInstanceId,
+                      nativeDriver,
+                      cwd: desktopPreparation?.cwd ?? null,
+                      forMcp: true,
+                    })
+                    .pipe(Effect.orElseSucceed(() => undefined)) ?? Effect.undefined
+                );
+                const decisionRun = hostPreparation?.decisionRun === true;
                 // Reuse a still-valid credential for this thread instead of
                 // rotating: long-lived provider processes (codex app-server)
                 // build their MCP client once per conversation and keep using
@@ -697,6 +710,7 @@ export const layerWithOptions = (
                 >(["orchestration", "worktree", "pull-requests"]);
                 if (browserToolsAvailable) capabilities.add("preview");
                 if (deviceToolsAvailable) capabilities.add("device");
+                if (decisionRun) capabilities.add("decision");
                 const existing = yield* mcpSessions.read(threadId);
                 if (existing !== undefined) {
                   // Reserve before the async resolve so a release cannot
@@ -718,10 +732,10 @@ export const layerWithOptions = (
                     resolved !== undefined &&
                     resolved.thread.threadId === threadId &&
                     resolved.thread.providerInstanceId === providerInstanceId &&
-                    // A flipped browser-access setting must not survive through
-                    // credential reuse: rotate so the new scope reflects it.
+                    // Reuse only while the credential carries the current scope.
                     resolved.capabilities.has("preview") === browserToolsAvailable &&
-                    resolved.capabilities.has("device") === deviceToolsAvailable
+                    resolved.capabilities.has("device") === deviceToolsAvailable &&
+                    resolved.capabilities.has("decision") === decisionRun
                   ) {
                     yield* withDesktopTools(existing, desktopPreparation).pipe(
                       Effect.tap((updated) =>
@@ -1728,6 +1742,7 @@ export const layerWithOptions = (
               const prepared = yield* prepareMcpSession(
                 input.threadId,
                 input.providerInstanceId,
+                attached.driver,
                 input.desktopPreparation,
               );
               preparedForCleanup = prepared;
@@ -3242,6 +3257,7 @@ export const layerWithOptions = (
               const prepared = yield* prepareMcpSession(
                 input.threadId,
                 input.modelSelection.instanceId,
+                adapter.driver,
                 { driver: adapter.driver, cwd: input.runtimePolicy.cwd ?? null },
               );
               const mcpCredentialId = prepared.mcpCredentialId;

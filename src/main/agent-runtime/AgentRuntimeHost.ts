@@ -728,6 +728,12 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
       if (request.operation === "thread.prepare") {
         const { identity } = request;
         if (!isCurrentLease(identity)) return yield* unavailable("thread.prepare");
+        if (request.forMcp) {
+          const binding = yield* runtimeBinding(identity.threadId);
+          if (!binding || binding.project_id != null) return {};
+          const decision = yield* readDecisionRun(core, binding.session_id);
+          return decision ? { decisionRun: true } : {};
+        }
         if (request.prewarm !== undefined)
           return { launch: yield* previewLaunch(request, request.prewarm) };
         if (
