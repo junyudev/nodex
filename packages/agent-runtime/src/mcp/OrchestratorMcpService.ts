@@ -507,6 +507,16 @@ function stableOperationMessageId(input: {
   );
 }
 
+function isAvailableRun(
+  run: OrchestrationV2Run | undefined,
+): run is OrchestrationV2Run & { readonly rootNodeId: NodeId } {
+  return (
+    run !== undefined &&
+    run.rootNodeId !== null &&
+    !["cancelled", "interrupted", "rolled_back"].includes(run.status)
+  );
+}
+
 function taskPrompt(input: OrchestratorMcpDelegateTaskInput): string {
   return input.role === undefined || input.role === "general"
     ? input.task
@@ -601,30 +611,64 @@ export const make = Effect.gen(function* () {
       threadManagement.getThreadRecords(threadId, []).pipe(Effect.map(({ thread }) => thread)),
     );
 
-  const sourceRun = (scope: McpThreadInvocationScope, targetRunId?: RunId) =>
-    Effect.gen(function* () {
-      const admission = yield* ExecutionHost.McpTurnAdmission;
-      if (admission !== undefined)
-        yield* admission
-          .assertCurrent()
-          .pipe(Effect.mapError((error) => failure("parent_not_active", error.message)));
-      const source = admission?.actor;
-      const runId =
-        targetRunId ?? (source?.threadId === scope.thread.threadId ? source.runId : null);
-      if (runId === null || runId === undefined) return undefined;
-      const records = yield* threadManagement
-        .getThreadRecords(scope.thread.threadId, ["runs"], { runIds: [runId] })
-        .pipe(Effect.mapError(threadManagementFailure));
-      const run = records.runs[0];
-      if (
-        run === undefined ||
-        run.rootNodeId === null ||
-        ["cancelled", "interrupted", "rolled_back"].includes(run.status)
-      ) {
-        return yield* failure("run_not_found", `Run ${runId} is unavailable for this operation.`);
-      }
-      return run;
-    });
+  const currentCaller = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const admission = yield* ExecutionHost.McpTurnAdmission;
+    if (admission === undefined) return undefined;
+    yield* admission
+      .assertCurrent()
+      .pipe(Effect.mapError((error) => failure("parent_not_active", error.message)));
+    return admission.actor?.threadId === threadId ? admission.actor : undefined;
+  });
+
+  const requireAvailableRun = Effect.fnUntraced(function* (threadId: ThreadId, runId: RunId) {
+    const {
+      runs: [run],
+    } = yield* threadManagement
+      .getThreadRecords(threadId, ["runs"], { runIds: [runId] })
+      .pipe(Effect.mapError(threadManagementFailure));
+    if (!isAvailableRun(run)) {
+      return yield* failure("run_not_found", `Run ${runId} is unavailable for this operation.`);
+    }
+    return run;
+  });
+
+  const sourceRun = Effect.fnUntraced(function* (scope: McpThreadInvocationScope) {
+    const actor = yield* currentCaller(scope.thread.threadId);
+    if (actor?.runId == null) return undefined;
+    return yield* requireAvailableRun(scope.thread.threadId, actor.runId);
+  });
+
+  /** Default task ownership for a Session-only call without attributing it to a source Run. */
+  const delegationOwnerRun = Effect.fn("OrchestratorMcpService.delegationOwnerRun")(function* ({
+    thread,
+  }: McpThreadInvocationScope) {
+    const actor = yield* currentCaller(thread.threadId);
+    if (actor?.runId != null) return yield* requireAvailableRun(thread.threadId, actor.runId);
+
+    const notActive = failure(
+      "parent_not_active",
+      "Delegation needs a live native Session with an eligible Run owned by its provider.",
+    );
+    // Admission verifies the native Session is still live, including after its Run settles.
+    if (actor?.providerInstanceId !== thread.providerInstanceId) return yield* notActive;
+
+    const latestRun = (runStatuses?: ReadonlyArray<OrchestrationV2Run["status"]>) =>
+      threadManagement
+        .getThreadRecords(thread.threadId, ["runs"], {
+          ...(runStatuses === undefined ? {} : { runStatuses }),
+          runLimit: 1,
+          runOrder: "desc",
+        })
+        .pipe(
+          Effect.map(({ runs }) => runs[0]),
+          Effect.mapError(threadManagementFailure),
+        );
+    const active = yield* latestRun(["preparing", "starting", "running", "waiting"]);
+    const owner = active ?? (yield* latestRun());
+    if (!isAvailableRun(owner) || owner.providerInstanceId !== actor.providerInstanceId)
+      return yield* notActive;
+    return owner;
+  });
 
   /** Resolve native execution authority separately from content access. */
   const loadCaller = (scope: McpInvocationScope) =>
@@ -1409,8 +1453,10 @@ export const make = Effect.gen(function* () {
       targetMetadata.thread.lineage.relationshipToParent !== "subagent"
     )
       return { acknowledged: 0 };
-    const callerRun = yield* sourceRun(scope as McpThreadInvocationScope, input.callerRunId);
-    if (!callerRun) return { acknowledged: 0 };
+    const actor = yield* currentCaller(scope.thread.threadId);
+    const callerRunId = input.callerRunId ?? actor?.runId;
+    if (callerRunId == null) return { acknowledged: 0 };
+    const callerRun = yield* requireAvailableRun(scope.thread.threadId, callerRunId);
     const verified: Array<{ readonly id: string; readonly runId: RunId | null }> = [];
     for (const evidence of input.items.slice(0, 100)) {
       if (evidence.sourceThreadId !== input.threadId) continue;
@@ -1542,7 +1588,8 @@ export const make = Effect.gen(function* () {
           }).pipe(Effect.mapError(threadManagementFailure))).contentVersion !== proof.contentVersion
         )
           continue;
-        yield* sourceRun(scope as McpThreadInvocationScope, callerRun.id);
+        yield* currentCaller(scope.thread.threadId);
+        yield* requireAvailableRun(scope.thread.threadId, callerRun.id);
         yield* readTask(
           scope as McpThreadInvocationScope,
           task.id,
@@ -1611,13 +1658,7 @@ export const make = Effect.gen(function* () {
     delegateTask: (callerScope, input) =>
       Effect.gen(function* () {
         const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
-        const parentRun = yield* sourceRun(scope, input.parentRunId);
-        if (parentRun === undefined || parentRun.rootNodeId === null) {
-          return yield* failure(
-            "invalid_request",
-            "Pass parentRunId to choose which Run owns this delegated task; this native call identifies only its Session.",
-          );
-        }
+        const parentRun = yield* delegationOwnerRun(scope);
         const providers = yield* loadProviders;
         // Computed before resolving the target so a retry of an already
         // accepted delegation can be recognized: dispatching under the same

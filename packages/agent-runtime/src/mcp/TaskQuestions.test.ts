@@ -139,6 +139,33 @@ const scope = (threadId = parentId): Invocation.McpInvocationScope => ({
   issuedAt: 0,
   capabilities: new Set(["orchestration"]),
 });
+const parentIdentity = {
+  runtimeId: "questions",
+  runtimeGeneration: "generation:questions",
+  projectId: ProjectId.make("project:questions"),
+  threadId: parentId,
+  providerInstanceId: instanceId,
+  providerSessionId: ProviderSessionId.make("session:parent"),
+  providerThreadId: ProviderThreadId.make("provider-thread:parent"),
+  nativeGeneration: 1,
+  nativeThreadRef: null,
+  cwd: null,
+};
+const parentSessionAdmission = {
+  actor: {
+    ...parentIdentity,
+    source: "native-session" as const,
+    incarnationId: "parent-incarnation",
+    runId: null,
+    attemptId: null,
+  },
+  requestId: undefined,
+  assertCurrent: () => Effect.void,
+};
+const asParentSession = Effect.provideService(
+  ExecutionHost.McpTurnAdmission,
+  parentSessionAdmission,
+);
 const questions = [
   {
     id: "format",
@@ -178,18 +205,20 @@ const setup = Effect.fn("TaskQuestions.setup")(function* (
       createdBy: "user",
       creationSource: "web",
     });
+  const startParent = (turn: string) =>
+    orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`start:question-parent:${turn}`),
+      threadId: parentId,
+      messageId: MessageId.make(`message:question-parent:${turn}`),
+      text: "Delegate the research",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
   yield* create(parentId);
-  yield* orchestrator.dispatch({
-    type: "message.dispatch",
-    commandId: CommandId.make("start:question-parent"),
-    threadId: parentId,
-    messageId: MessageId.make("message:question-parent"),
-    text: "Delegate the research",
-    attachments: [],
-    dispatchMode: { type: "start_immediately" },
-    createdBy: "user",
-    creationSource: "web",
-  });
+  yield* startParent("first");
   const parentRun = (yield* projections.getThreadRecords(parentId, ["runs"])).runs[0]!;
   yield* orchestrator.dispatch({
     type: "delegated_task.request",
@@ -400,6 +429,7 @@ const setup = Effect.fn("TaskQuestions.setup")(function* (
     invoke,
     question,
     notifications,
+    startParent,
     settleParent,
   };
 });
@@ -714,11 +744,12 @@ it.effect.each(executionModeCases)("delegation $name", (testCase) =>
         ),
       }),
     );
-    const operation = tasks.delegateTask(scope(), {
-      task: "Inspect the sources within the selected execution mode.",
-      parentRunId: f.parentRun.id,
-      ...(testCase.requested === undefined ? {} : { runtimeMode: testCase.requested }),
-    });
+    const operation = tasks
+      .delegateTask(scope(), {
+        task: "Inspect the sources within the selected execution mode.",
+        ...(testCase.requested === undefined ? {} : { runtimeMode: testCase.requested }),
+      })
+      .pipe(asParentSession);
     if (testCase.error !== undefined) {
       expect(yield* Effect.flip(operation)).toMatchObject({ code: testCase.error });
       expect(
@@ -736,6 +767,102 @@ it.effect.each(executionModeCases)("delegation $name", (testCase) =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect(
+  "defaults Session-only delegation to the active Run and replays the original receipt",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* setup();
+      const tasks = yield* Tasks.OrchestratorMcpService;
+      const args = { task: "Check the citations", idempotencyKey: "check-citations" };
+      const started = yield* tasks.delegateTask(scope(), args);
+      yield* f.settleParent();
+      yield* f.startParent("replacement");
+      const active = (yield* f.orchestrator.getThreadShell(parentId))?.activeRunId;
+      expect(active).toBeTruthy();
+      expect(active).not.toBe(f.parentRun.id);
+
+      const retry = yield* tasks.delegateTask(scope(), args);
+      const fresh = yield* tasks.delegateTask(scope(), { task: "Check the figures" });
+      expect(retry.taskId).toBe(started.taskId);
+      const { subagents } = yield* f.projections.getThreadRecords(parentId, ["subagents"]);
+      expect(subagents).toHaveLength(3);
+      expect(subagents.find(({ id }) => id === started.taskId)?.runId).toBe(f.parentRun.id);
+      expect(subagents.find(({ id }) => id === fresh.taskId)?.runId).toBe(active);
+    }).pipe(asParentSession, Effect.provide(layerTest)),
+);
+
+it.effect("delegates from a live native Session between Runs", () =>
+  Effect.gen(function* () {
+    const f = yield* setup();
+    yield* f.settleParent();
+    expect((yield* f.orchestrator.getThreadShell(parentId))?.activeRunId).toBeNull();
+
+    const tasks = yield* Tasks.OrchestratorMcpService;
+    const task = yield* tasks.delegateTask(scope(), { task: "Summarize the findings" });
+    const { subagents } = yield* f.projections.getThreadRecords(parentId, ["subagents"]);
+    expect(subagents.find(({ id }) => id === task.taskId)?.runId).toBe(f.parentRun.id);
+  }).pipe(asParentSession, Effect.provide(layerTest)),
+);
+
+it.effect.each(["missing", "retired"] as const)(
+  "refuses an idle Session's delegation when native admission is %s",
+  (admission) =>
+    Effect.gen(function* () {
+      const f = yield* setup();
+      yield* f.settleParent();
+      const tasks = yield* Tasks.OrchestratorMcpService;
+
+      const result = yield* tasks.delegateTask(scope(), { task: "Summarize the findings" }).pipe(
+        Effect.provideService(
+          ExecutionHost.McpTurnAdmission,
+          admission === "missing"
+            ? undefined
+            : {
+                ...parentSessionAdmission,
+                assertCurrent: () =>
+                  Effect.fail(
+                    new ExecutionHost.ExecutionHostError({
+                      operation: "mcp.admission",
+                      message: "Native MCP session generation changed.",
+                    }),
+                  ),
+              },
+        ),
+        Effect.flip,
+      );
+
+      expect(result).toMatchObject({ code: "parent_not_active" });
+      const { subagents } = yield* f.projections.getThreadRecords(parentId, ["subagents"]);
+      expect(subagents).toHaveLength(1);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("keeps a proved source Run as task owner after a newer Run starts", () =>
+  Effect.gen(function* () {
+    const f = yield* setup();
+    yield* f.settleParent();
+    yield* f.startParent("replacement");
+    const active = (yield* f.orchestrator.getThreadShell(parentId))?.activeRunId;
+    expect(active).toBeTruthy();
+    expect(active).not.toBe(f.parentRun.id);
+
+    const tasks = yield* Tasks.OrchestratorMcpService;
+    const task = yield* tasks.delegateTask(scope(), { task: "Summarize the findings" }).pipe(
+      Effect.provideService(ExecutionHost.McpTurnAdmission, {
+        actor: {
+          ...parentIdentity,
+          runId: f.parentRun.id,
+          attemptId: f.parentRun.activeAttemptId!,
+        },
+        requestId: undefined,
+        assertCurrent: () => Effect.void,
+      }),
+    );
+    const { subagents } = yield* f.projections.getThreadRecords(parentId, ["subagents"]);
+    expect(subagents.find(({ id }) => id === task.taskId)?.runId).toBe(f.parentRun.id);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("keeps delegated planning intent within the caller's ceiling", () =>
   Effect.gen(function* () {
     const f = yield* setup("always", "auto");
@@ -750,15 +877,15 @@ it.effect("keeps delegated planning intent within the caller's ceiling", () =>
       yield* tasks
         .delegateTask(scope(), {
           task: "Leave Plan mode",
-          parentRunId: f.parentRun.id,
           interactionMode: "default",
         })
-        .pipe(Effect.flip),
+        .pipe(asParentSession, Effect.flip),
     ).toMatchObject({ code: "interaction_mode_escalation_denied" });
-    const task = yield* tasks.delegateTask(scope(), {
-      task: "Keep planning",
-      parentRunId: f.parentRun.id,
-    });
+    const task = yield* tasks
+      .delegateTask(scope(), {
+        task: "Keep planning",
+      })
+      .pipe(asParentSession);
     expect((yield* f.projections.getThreadRecords(task.childThreadId, [])).thread).toMatchObject({
       runtimeMode: "auto",
       interactionMode: "plan",
@@ -915,11 +1042,10 @@ it.effect.each(["user_input", "permission"] as const)(
         .delegateTask(scope(), {
           task: "Ask the coordinator",
           title: "Blocking question",
-          parentRunId: f.parentRun.id,
           mode: "wait",
           idempotencyKey: "blocking-question",
         })
-        .pipe(Effect.forkChild);
+        .pipe(asParentSession, Effect.forkChild);
       yield* Deferred.await(subscribed);
       const task = (yield* f.projections.getThreadRecords(parentId, ["subagents"])).subagents.find(
         (task) => task.title === "Blocking question",
@@ -1510,11 +1636,12 @@ it.effect.each(["live", "message"] as const)(
     Effect.gen(function* () {
       const f = yield* setup();
       const tasks = yield* Tasks.OrchestratorMcpService;
-      const b = yield* tasks.delegateTask(scope(), {
-        task: "Independent work",
-        parentRunId: f.parentRun.id,
-        mode: "async",
-      });
+      const b = yield* tasks
+        .delegateTask(scope(), {
+          task: "Independent work",
+          mode: "async",
+        })
+        .pipe(asParentSession);
       const watched = yield* watchingTasks();
       const waiting = yield* watched.tasks
         .waitTask(scope(), { taskId: b.taskId })
