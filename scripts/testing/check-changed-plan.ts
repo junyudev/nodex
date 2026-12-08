@@ -64,7 +64,10 @@ const fileCommands = (prefix: readonly string[], files: readonly string[]): Step
 };
 
 const focusedCompilerCommands = (files: readonly string[]) =>
-  fileCommands(["exec", "tsx", "scripts/ci/react-compiler-ratchet.ts", "--files"], files);
+  fileCommands(
+    ["exec", "tsx", "scripts/ci/react-compiler-ratchet.ts", "--files"],
+    files.filter((file) => file.startsWith("src/renderer/") && isCodeFile(file)),
+  );
 
 function rustSteps(plan: CiGatePlan | null): CheckStep[] {
   const rust = (name: string, args: readonly string[], budget = true): CheckStep => ({
@@ -96,21 +99,26 @@ function rustSteps(plan: CiGatePlan | null): CheckStep[] {
 
 const touchesSource = (files: readonly string[]) => files.some((file) => file.startsWith("src/"));
 
-function feedbackSteps(present: readonly string[], checkI18n: boolean): CheckStep[] {
+function feedbackSteps(
+  files: readonly string[],
+  present: readonly string[],
+  checkI18n: boolean,
+): CheckStep[] {
+  const fileChecks = [
+    ...fileCommands(["fmt", "--check", "--no-error-on-unmatched-pattern"], present),
+    ...fileCommands(
+      ["exec", "tsx", "scripts/ci/lint-warning-ratchet.ts", "--files"],
+      files.filter(isCodeFile),
+    ),
+  ];
   return [
-    present.length
+    fileChecks.length
       ? {
           name: "changed-file format/lint",
           kind: "command",
-          commands: [
-            ...fileCommands(["fmt", "--check", "--no-error-on-unmatched-pattern"], present),
-            ...fileCommands(
-              ["exec", "tsx", "scripts/ci/lint-warning-ratchet.ts", "--files"],
-              present.filter((file) => isCodeFile(file)),
-            ),
-          ],
+          commands: fileChecks,
         }
-      : skip("changed-file format/lint", "no changed files to read"),
+      : skip("changed-file format/lint", "no changed files to check"),
     checkI18n
       ? { ...command("i18n", ["run", "i18n:check"]), resource: "feedback" }
       : skip("i18n", "no catalog check selected"),
@@ -126,7 +134,7 @@ export function planCheckSteps(
   const groups = plan?.staticGroups ?? [];
   const types = groups.includes("types");
   const steps: CheckStep[] = [
-    ...feedbackSteps(present, groups.includes("ui-contracts") || touchesSource(files)),
+    ...feedbackSteps(files, present, groups.includes("ui-contracts") || touchesSource(files)),
     {
       ...command(types ? "static types" : "semantic", ["run", types ? "check" : "check:semantic"]),
       resource: "semantic",
@@ -152,11 +160,10 @@ export function planCheckSteps(
                 (check): StepCommand[] => {
                   if (check.id === "display-language-catalogs") return [];
                   if (check.id === "react-compiler-coverage")
-                    return focusedCompilerCommands(
-                      present.filter(
-                        (file) => file.startsWith("src/renderer/") && isCodeFile(file),
-                      ),
-                    ).map((item) => ({ ...item, label: check.name }));
+                    return focusedCompilerCommands(files).map((item) => ({
+                      ...item,
+                      label: check.name,
+                    }));
                   return [{ args: check.command, label: check.name }];
                 },
               ),
@@ -273,11 +280,9 @@ export function planFastCheckSteps(
   rustPackages: readonly string[],
   base: string,
 ) {
-  const compiler = focusedCompilerCommands(
-    present.filter((file) => file.startsWith("src/renderer/") && isCodeFile(file)),
-  );
+  const compiler = focusedCompilerCommands(files);
   const steps: CheckStep[] = [
-    ...feedbackSteps(present, touchesSource(files)),
+    ...feedbackSteps(files, present, touchesSource(files)),
     {
       ...command("types", [
         "exec",

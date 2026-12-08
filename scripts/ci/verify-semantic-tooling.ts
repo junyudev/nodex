@@ -299,9 +299,28 @@ export async function verifyLintWarningRatchet(): Promise<void> {
     if (JSON.stringify(readBaseline()) !== JSON.stringify(initial))
       throw new Error("Lowering the baseline did not drop the fixed file.");
 
-    writeFileSync(baselinePath, JSON.stringify({ ...initial, "src/warning.ts": { [rule]: 2 } }));
-    await expect([...lint, "--files", "src/warning.ts"], 0, "1 baseline warnings, 0 new.");
-    await expect(["run", "typecheck"], 1, "stale baseline 2", "vp run lint:baseline");
+    writeFileSync(
+      baselinePath,
+      JSON.stringify({
+        ...initial,
+        "<configuration>": { "oxlint/diagnostic": 1 },
+        "src/warning.ts": { [rule]: 2 },
+      }),
+    );
+    await expect([...lint, "--files", "src/unused.ts"], 0, "1 baseline warnings, 0 new.");
+    await expect(
+      [...lint, "--files", "./src/warning.ts"],
+      1,
+      `src/warning.ts: ${rule}: 1 warnings (stale baseline 2).`,
+      "vp run lint:baseline",
+    );
+    await expect(
+      ["run", "typecheck"],
+      1,
+      "<configuration>: oxlint/diagnostic: 0 warnings (stale baseline 1).",
+      "stale baseline 2",
+      "vp run lint:baseline",
+    );
     await expect(["run", "lint:baseline"], 0, "2 warnings.");
     if (readBaseline()["src/warning.ts"][rule] !== 1)
       throw new Error("The updater did not lower a rule count.");
@@ -372,6 +391,7 @@ export async function verifyLintWarningRatchet(): Promise<void> {
       path.join(directory, "src/committed.ts"),
       path.join(directory, "src/moved warning.ts"),
     );
+    await expect([...lint, "--files", "src/moved warning.ts"], 0, "1 baseline warnings, 0 new.");
     await expect(lint, 0, "2 baseline warnings, 0 new.");
     await runGit(["diff", "--cached", "--exit-code"]);
     await expect(["run", "lint:baseline"], 0, "2 warnings.");
@@ -383,6 +403,13 @@ export async function verifyLintWarningRatchet(): Promise<void> {
     )
       throw new Error("Git moves did not carry the warning allowance.");
     await runGit(["diff", "--cached", "--exit-code"]);
+    unlinkSync(path.join(directory, "src/moved warning.ts"));
+    await expect(
+      [...lint, "--files", "src/unused.ts"],
+      1,
+      `src/moved warning.ts: ${rule}: 0 warnings (stale baseline 1).`,
+      "vp run lint:baseline",
+    );
   });
 }
 
@@ -481,6 +508,13 @@ export async function verifyReactCompilerRatchet(): Promise<void> {
     await expect(compiler, 0, "1 baseline uncompiled functions, 0 new.");
     // A successful task must invalidate when either the baseline or shared checker changes.
     writeFileSync(baselinePath, JSON.stringify({ [filename]: { uncompiled: 2 } }));
+    await expect([...focused, "src/renderer/greeting.tsx"], 0, "0 baseline uncompiled functions");
+    await expect(
+      [...focused, `./${filename}`],
+      1,
+      `${filename}: uncompiled: 1 uncompiled functions (stale baseline 2).`,
+      "vp run react-compiler:baseline",
+    );
     await expect(compiler, 1, "stale baseline 2", "vp run react-compiler:baseline");
     await expect(update, 0, "1 uncompiled functions.");
     await expect(compiler, 0, "1 baseline uncompiled functions, 0 new.");
@@ -530,6 +564,13 @@ export async function verifyReactCompilerRatchet(): Promise<void> {
       throw new Error("The compiler baseline did not follow the Git rename.");
     writeFileSync(path.join(renderer, "moved finally.tsx"), compiling);
     await expect(compiler, 1, "stale baseline 1");
+    unlinkSync(path.join(renderer, "moved finally.tsx"));
+    await expect(
+      [...focused, "src/renderer/moved finally.tsx"],
+      1,
+      "src/renderer/moved finally.tsx: uncompiled: 0 uncompiled functions (stale baseline 1).",
+      "vp run react-compiler:baseline",
+    );
     await expect(update, 0, "0 uncompiled functions.");
     if (readFileSync(baselinePath, "utf8") !== "{}\n")
       throw new Error("The compiler updater did not remove a fixed file.");

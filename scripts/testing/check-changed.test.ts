@@ -331,6 +331,32 @@ describe("fast check selection", () => {
     expect(observedChangedInput(pass, [newCatalog], new Set([newCatalog]))).toBe(true);
   });
 
+  it("runs both scoped ratchets for a deletion-only renderer change", () => {
+    const { steps } = planFastCheckSteps([component], [], {}, [], base);
+    expect(steps.find(({ name }) => name === "changed-file format/lint")).toMatchObject({
+      kind: "command",
+      commands: [
+        {
+          args: ["exec", "tsx", "scripts/ci/lint-warning-ratchet.ts", "--files", `./${component}`],
+        },
+      ],
+    });
+    expect(steps.find(({ name }) => name === "static ui-contracts")).toMatchObject({
+      kind: "command",
+      commands: [
+        {
+          args: [
+            "exec",
+            "tsx",
+            "scripts/ci/react-compiler-ratchet.ts",
+            "--files",
+            `./${component}`,
+          ],
+        },
+      ],
+    });
+  });
+
   it("runs only focused Chromium specs through the ordinary runner", () => {
     const sibling = "src/renderer/components/widget.browser.test.tsx";
     const changedTest = "src/renderer/changed.browser.test.ts";

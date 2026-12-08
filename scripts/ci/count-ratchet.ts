@@ -6,6 +6,10 @@ import path from "node:path";
 export type CountBaseline = Record<string, Record<string, number>>;
 
 export const baselineGrowthFlag = "--allow-baseline-growth";
+export const configurationCountKey = "<configuration>";
+
+export const relativeRatchetFile = (file: string) =>
+  path.relative(process.cwd(), path.resolve(file)).split(path.sep).join("/");
 
 export function parseRatchetArguments(args: readonly string[], entrypoint: string) {
   const filesIndex = args.indexOf("--files");
@@ -23,7 +27,12 @@ export function parseRatchetArguments(args: readonly string[], entrypoint: strin
   if (files && update) throw new Error("--files cannot update a repository-wide baseline.");
   const allowGrowth = flags.includes(baselineGrowthFlag);
   if (allowGrowth && !update) throw new Error(`${baselineGrowthFlag} requires --update.`);
-  return { update, allowGrowth, all: flags.includes("--all"), files };
+  return {
+    update,
+    allowGrowth,
+    all: flags.includes("--all"),
+    files: files?.map(relativeRatchetFile),
+  };
 }
 
 type RatchetArguments = ReturnType<typeof parseRatchetArguments>;
@@ -151,8 +160,16 @@ export function finishRatchet({
     console.error(forbiddenMessage);
     return 1;
   }
-  if (!update && !files && stale.length > 0) {
-    for (const { file, rule, count, actual } of stale)
+  const scopedFiles = files && new Set(files);
+  // A scoped run knows changed and deleted file counts. Configuration has no file to check.
+  const staleInScope = scopedFiles
+    ? stale.filter(
+        ({ file }) =>
+          file !== configurationCountKey && (scopedFiles.has(file) || !existsSync(file)),
+      )
+    : stale;
+  if (!update && staleInScope.length > 0) {
+    for (const { file, rule, count, actual } of staleInScope)
       console.error(`${file}: ${rule}: ${actual} ${unit} (stale baseline ${count}).`);
     console.error(`Run ${updateCommand} to lock in fixed counts and file moves.`);
     return 1;

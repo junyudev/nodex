@@ -1,6 +1,6 @@
 import type { NodePath, PluginObj, types as t } from "@babel/core";
 import type { LoggerEvent } from "babel-plugin-react-compiler";
-import { readFileSync, readdirSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { resolveConfig } from "vite";
 import {
@@ -60,6 +60,7 @@ export async function collectRendererCompilerFailures(
         .map((entry) => path.resolve(entry.parentPath, entry.name));
   const filenames = [...new Set(candidates)]
     .filter((filename) => isRendererCompilerSource(filename, root))
+    .filter((filename) => !files || lstatSync(filename, { throwIfNoEntry: false })?.isFile())
     .sort();
   if (filenames.length === 0) return { counts: {}, failures: [], compiled: 0, files: 0 };
   let events: LoggerEvent[] = [];

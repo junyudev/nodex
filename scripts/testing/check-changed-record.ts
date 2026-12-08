@@ -232,7 +232,7 @@ export function formatSummary(record: RunRecord, mainCiNotice?: string): string 
         : ""),
     ...(record.fastTests
       ? [
-          "Fast check skips the full lint ratchet, repository-wide static contracts, unselected tests, and full Rust gates. CI runs those gates.",
+          "Fast check scopes lint and React Compiler counts to changed files and checks for deleted baseline paths. CI runs the complete ratchets and the remaining static, test, and Rust gates.",
         ]
       : []),
     ...(mainCiNotice ? ["", mainCiNotice] : []),

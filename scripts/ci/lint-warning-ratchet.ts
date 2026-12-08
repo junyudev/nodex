@@ -1,14 +1,15 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import path from "node:path";
 import { vitePlusCommand } from "../vite-plus-command";
 
 import {
   compareBaseline,
+  configurationCountKey,
   finishRatchet,
   followBaselineRenames,
   parseRatchetArguments,
   readBaseline,
+  relativeRatchetFile,
   type CountBaseline,
 } from "./count-ratchet";
 
@@ -36,12 +37,8 @@ function ruleKey(diagnostic: Diagnostic): string {
     : "oxlint/diagnostic";
 }
 
-const relativeFile = (file: string) =>
-  path.relative(process.cwd(), path.resolve(file)).split(path.sep).join("/");
-
 function filename(diagnostic: Diagnostic): string {
-  if (!diagnostic.filename) return "<configuration>";
-  return relativeFile(diagnostic.filename);
+  return diagnostic.filename ? relativeRatchetFile(diagnostic.filename) : configurationCountKey;
 }
 
 function countWarnings(diagnostics: readonly Diagnostic[]): CountBaseline {
@@ -82,7 +79,7 @@ function printDiagnostic(diagnostic: Diagnostic): void {
 function main(): number {
   const options = parseRatchetArguments(process.argv.slice(2), "lint-warning-ratchet.ts");
   const baseline = followBaselineRenames(readBaseline(baselinePath, options));
-  const files = options.files && new Set(options.files.map(relativeFile));
+  const files = options.files && new Set(options.files);
   const invocation = vitePlusCommand([
     "lint",
     "--format",
