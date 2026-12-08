@@ -1476,6 +1476,7 @@ export class BrowserState {
     // completed its first page load. did-attach-webview is the one public
     // lifecycle boundary where the WebContents exists and restoration can
     // still begin synchronously.
+    this.preparedPagesByStorageId.delete(route.browserStorageId);
     this.earlyPageRestores.start(guestWebContentsId, (lease) =>
       this.restoreSavedPage(key, contents, preparedPage, lease),
     );
@@ -1580,6 +1581,8 @@ export class BrowserState {
             contents,
             this.themeVariantsByViewScope.get(event.browserViewScopeId) ?? "light",
           );
+          // The guest may already have committed and saved a new page by this acknowledgement.
+          // Only consume a restore that began at native attachment.
           const earlyRestore = this.earlyPageRestores.result(event.webContentsId);
           const restored = yield* Effect.exit(
             alreadyLive
@@ -1598,7 +1601,7 @@ export class BrowserState {
                       });
                     }),
                   )
-                : this.restoreSavedPage(key, contents),
+                : Effect.sync(() => this.updateTab(key, { restoreResult: "missing" })),
           );
           if (restored._tag === "Failure") {
             if (earlyRestore && !earlyRestore.isActive()) {
@@ -1611,9 +1614,6 @@ export class BrowserState {
           }
           snapshot = restored.value;
           this.earlyPageRestores.release(event.webContentsId);
-          if (snapshot.browserStorageId) {
-            this.preparedPagesByStorageId.delete(snapshot.browserStorageId);
-          }
           yield* initialColorSchemeSync;
           if (!contents.isDestroyed()) {
             yield* this.syncDeviceEmulation(snapshot, contents);
@@ -1741,21 +1741,40 @@ export class BrowserState {
           if (context.ownerWebContentsId === undefined) {
             return { ok: false, message: "Browser host owner is unavailable" };
           }
-          if (!this.isRegisteredBrowserStorage(command, command.browserStorageId)) {
+          const key = browserTabKey(command);
+          const previous = this.tabs.get(key);
+          const { browserStorageId } = command;
+          const savedPage =
+            previous?.browserStorageId === browserStorageId &&
+            previous.webContentsId === null &&
+            previous.mountGeneration > 0 &&
+            !this.invalidatedPageStorageIds.has(browserStorageId)
+              ? yield* this.readSavedPage(browserStorageId, command)
+              : null;
+          const current = this.tabs.get(key);
+          if (!current || current.browserStorageId !== browserStorageId) {
             return {
               ok: false,
               message: "Browser host registration failed: storage-identity-mismatch",
             };
           }
           const result = this.runtimeRegistry.registerHost(context.ownerWebContentsId, command);
-          if (result.ok) {
-            this.setThemeVariantForViewScope(command.browserViewScopeId, command.themeVariant);
-            return { ok: true };
+          if (!result.ok)
+            return {
+              ok: false,
+              message: `Browser host registration failed: ${result.reason}`,
+            };
+          // A returning tab has to prepare its last page before the renderer creates a guest.
+          if (
+            savedPage &&
+            current.webContentsId === null &&
+            current.mountGeneration === previous?.mountGeneration &&
+            !this.invalidatedPageStorageIds.has(browserStorageId)
+          ) {
+            this.preparedPagesByStorageId.set(browserStorageId, savedPage);
           }
-          return {
-            ok: false,
-            message: `Browser host registration failed: ${result.reason}`,
-          };
+          this.setThemeVariantForViewScope(command.browserViewScopeId, command.themeVariant);
+          return { ok: true };
         }
 
         if (command.type === "sync-host") {
@@ -3387,28 +3406,18 @@ export class BrowserState {
   private restoreSavedPage(
     tabId: string,
     contents: BrowserWebContentsLike,
-    preparedPage?: BrowserSerializedPage,
-    lease?: BrowserEarlyPageRestoreLease,
+    page: BrowserSerializedPage,
+    lease: BrowserEarlyPageRestoreLease,
   ): Effect.Effect<BrowserSidebarTabSnapshot> {
     return Effect.gen(
       function* (this: BrowserState) {
         const current = this.tabs.get(tabId);
         if (!current) return yield* Effect.die("Browser tab is not registered");
-        const isActive = lease?.isActive ?? (() => true);
-        if (!isActive()) return current;
+        if (!lease.isActive()) return current;
         const browserStorageId = current.browserStorageId;
         const pageStore = this.pageStore;
         const navigationHistory = contents.navigationHistory;
         if (!browserStorageId || !navigationHistory || !pageStore) {
-          return this.updateTab(tabId, {
-            lifecycleState: current.presented ? "live-attached" : "live-detached",
-            restoreResult: "missing",
-          });
-        }
-
-        const page = preparedPage ?? (yield* this.readSavedPage(browserStorageId, current));
-        if (!isActive()) return this.tabs.get(tabId) ?? current;
-        if (!page) {
           return this.updateTab(tabId, {
             lifecycleState: current.presented ? "live-attached" : "live-detached",
             restoreResult: "missing",
@@ -3428,7 +3437,7 @@ export class BrowserState {
           ),
         );
         if (restored._tag === "Success") {
-          if (!isActive()) return this.tabs.get(tabId) ?? current;
+          if (!lease.isActive()) return this.tabs.get(tabId) ?? current;
           return (
             this.refreshSnapshotFromWebContents(tabId, contents, {
               url: page.url,
@@ -3441,10 +3450,10 @@ export class BrowserState {
             }) ?? current
           );
         }
-        if (!isActive()) return this.tabs.get(tabId) ?? current;
+        if (!lease.isActive()) return this.tabs.get(tabId) ?? current;
         this.invalidatedPageStorageIds.add(browserStorageId);
         yield* pageStore.delete(browserStorageId).pipe(Effect.ignore);
-        if (!isActive()) return this.tabs.get(tabId) ?? current;
+        if (!lease.isActive()) return this.tabs.get(tabId) ?? current;
         const description = readBoundedErrorMessage(restored.cause);
         return this.updateTab(tabId, {
           lifecycleState: current.presented ? "live-attached" : "live-detached",

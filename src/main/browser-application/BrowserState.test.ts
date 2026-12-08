@@ -39,7 +39,10 @@ const identity = {
 } as const;
 
 class FakeWebContents extends EventEmitter {
-  readonly id = 101;
+  constructor(readonly id = 101) {
+    super();
+  }
+
   readonly debugger = Object.assign(new EventEmitter(), {
     attach: () => undefined,
     detach: () => undefined,
@@ -159,6 +162,7 @@ function makeMemoryPages(initial: readonly BrowserSerializedPage[] = []): {
 const makeFixture = (
   options: {
     readonly contents?: FakeWebContents;
+    readonly replacement?: FakeWebContents;
     readonly page?: BrowserSerializedPage;
     readonly permissionStore?: BrowserPermissionStore;
     readonly saveBrowserImage?: ConstructorParameters<typeof BrowserState>[0]["saveBrowserImage"];
@@ -194,12 +198,11 @@ const makeFixture = (
           externalUrls.push(url);
         },
         presentContextMenu: () => undefined,
-        webContentsFromId: (webContentsId) =>
-          webContentsId === contents.id
-            ? (contents as unknown as BrowserWebContentsLike)
-            : webContentsId === 7
-              ? (owner as unknown as BrowserWebContentsLike)
-              : null,
+        webContentsFromId: (webContentsId) => {
+          if (webContentsId === 7) return owner as unknown as BrowserWebContentsLike;
+          const guest = webContentsId === contents.id ? contents : options.replacement;
+          return guest?.id === webContentsId ? (guest as unknown as BrowserWebContentsLike) : null;
+        },
       },
       clipboard: { writeImage: () => Effect.void, writeText: () => Effect.void },
       events: { publish: (event) => events.push(event) },
@@ -251,6 +254,14 @@ function readTab(state: BrowserState, tabIdentity: BrowserSidebarTabIdentity = i
   if (!tab) throw new Error("Missing Browser tab");
   return tab;
 }
+
+const hostRoute = {
+  ...identity,
+  browserStorageId: "browser:durable",
+  rendererInstanceId: "renderer-1",
+  hostGeneration: 1,
+  mountGeneration: 2,
+} as const;
 
 const hostCreated = (state: BrowserState, ownerWebContentsId?: number) =>
   state.handleWebviewHostCreated(
@@ -354,16 +365,7 @@ describe("BrowserState semantic capability", () => {
       };
       const { state } = yield* makeFixture({ contents, page });
       yield* registerTab(state);
-      state.prepareAttachedWebviewHistoryRestore(
-        {
-          ...identity,
-          browserStorageId: "browser:durable",
-          rendererInstanceId: "renderer-1",
-          hostGeneration: 1,
-          mountGeneration: 2,
-        },
-        contents.id,
-      );
+      state.prepareAttachedWebviewHistoryRestore(hostRoute, contents.id);
       const attached = yield* Effect.forkChild(hostCreated(state), { startImmediately: true });
       contents.destroyed = true;
       contents.emit("destroyed");
@@ -1209,9 +1211,61 @@ describe("Browser entry-point navigation policies", () => {
       };
       const { state, contents, pages } = yield* makeFixture({ page });
       yield* registerTab(state);
-      yield* hostCreated(state);
+      state.registerAttachedWebviewOwnership(7, contents.id, identity, "browser:durable");
+      state.prepareAttachedWebviewHistoryRestore(hostRoute, contents.id);
+      yield* hostCreated(state, 7);
       expect(contents.restoredHistory).toEqual(page.navigation);
       expect(pages.get("browser:durable")?.navigation.entries).toEqual(entries);
+    }),
+  );
+
+  it.effect("restores a returning tab's history at the replacement guest's native attachment", () =>
+    Effect.gen(function* () {
+      const replacement = new FakeWebContents(102);
+      const { state, contents } = yield* makeFixture({ replacement });
+      yield* registerTab(state);
+      state.registerAttachedWebviewOwnership(7, contents.id, identity, "browser:durable");
+      yield* hostCreated(state, 7);
+      const history = [
+        { url: "https://example.com/first", title: "First" },
+        { url: "https://example.com/second", title: "Second" },
+      ];
+      contents.historyEntries = history;
+      contents.url = history[0]!.url;
+      contents.title = history[0]!.title;
+      contents.emit("did-navigate", { url: contents.url });
+      yield* Effect.yieldNow;
+      contents.destroyed = true;
+      contents.emit("destroyed");
+
+      const context = { ownerWebContentsId: 7 };
+      yield* state.handleCommand(
+        {
+          type: "register-renderer-session",
+          browserViewScopeId: hostRoute.browserViewScopeId,
+          rendererInstanceId: hostRoute.rendererInstanceId,
+        },
+        context,
+      );
+      const route = { ...hostRoute, hostGeneration: 2, mountGeneration: 3 };
+      expect(
+        yield* state.handleCommand(
+          {
+            ...route,
+            type: "register-host",
+            hostKind: "panel",
+            pagePersistence: "durable",
+            themeVariant: "light",
+          },
+          context,
+        ),
+      ).toEqual({ ok: true });
+      state.registerAttachedWebviewOwnership(7, replacement.id, route, route.browserStorageId);
+      state.prepareAttachedWebviewHistoryRestore(route, replacement.id);
+
+      // The native restore runs during attachment, before the renderer acknowledges the guest.
+      yield* Effect.yieldNow;
+      expect(replacement.restoredHistory).toEqual({ currentIndex: 0, entries: history });
     }),
   );
 
@@ -1248,6 +1302,33 @@ describe("Browser entry-point navigation policies", () => {
         isLoading: false,
         isWaitingForResponse: false,
       });
+    }),
+  );
+
+  it.effect("keeps a new page live when it saves history before the renderer acknowledges it", () =>
+    Effect.gen(function* () {
+      const { state, contents, pages } = yield* makeFixture();
+      yield* registerTab(state);
+      state.registerAttachedWebviewOwnership(7, contents.id, identity, "browser:durable");
+      contents.url = "https://example.com/article";
+      contents.title = "Article";
+      contents.historyEntries = [{ url: contents.url, title: contents.title }];
+      contents.navigationHistory.restore = async () => {
+        throw new Error("Electron cannot restore history after the first page commits");
+      };
+      contents.emit("did-navigate", { url: contents.url });
+      yield* Effect.yieldNow;
+      expect(pages.get("browser:durable")?.navigation.entries).toEqual(contents.historyEntries);
+
+      yield* hostCreated(state, 7);
+      expect(readTab(state)).toMatchObject({
+        url: contents.url,
+        title: contents.title,
+        presented: true,
+        isLoading: false,
+      });
+      expect(readTab(state).failure).toBeUndefined();
+      expect(pages.get("browser:durable")?.navigation.entries).toEqual(contents.historyEntries);
     }),
   );
 
