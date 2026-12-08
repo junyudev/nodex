@@ -288,9 +288,6 @@
   "src/renderer/components/board/editor/selected-block-decorations.browser.test.tsx": {
     "nodex(no-real-time-wait-in-tests)": 2
   },
-  "src/renderer/components/conversation-media/conversation-media.browser.test.tsx": {
-    "nodex(no-real-time-wait-in-tests)": 1
-  },
   "src/renderer/components/ui/context-menu.browser.test.tsx": {
     "nodex(no-real-time-wait-in-tests)": 1
   },
