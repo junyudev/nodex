@@ -2,6 +2,24 @@
 
 The notes of every Nodex release, newest first. Changes that have not been released yet are files in [`changes/`](changes/).
 
+## [0.6.3] - 2026-12-08
+
+Antigravity chats reach every Nodex tool
+
+### Fixed
+
+- Antigravity setup now explains when the downloaded runtime needs 4 KiB memory pages or IPv6 support, even if it exits before the startup handshake finishes.
+- Clicking a chat in the sidebar now puts the cursor in the message box even when its preview is open.
+- Undo and other notification actions stay available under the pointer when another notification disappears.
+- Pasting immediately after clicking a new position in a Page now uses the new caret. Previously, a second paste could replace the Block you had just pasted.
+- Clicking Show less in a long sidebar list keeps the button under the pointer even when the last animation frame is delayed.
+- Antigravity chats can now reach every Nodex tool, including delegating tasks to other Agents, reading and writing pages, and the browser. Nodex gives Antigravity its essential tools directly and lets it find and run the rest with `tool_search` and `tool_call`, and delegating a task no longer asks the Agent for a Run ID.
+- Fixed fast-loading pages sometimes disappearing from the Browser just after opening.
+
+### Security
+
+- Mermaid diagram previews and exports now use DOMPurify 3.5.1, which fixes two issues in how the sanitizer handles template expressions.
+
 ## [0.6.2] - 2026-12-03
 
 Import your notes and guide your Agents
