@@ -14,7 +14,8 @@ import {
   materializeReplayTranscriptWorkspace,
   readProviderReplayTranscript,
 } from "@nodex/provider-testing/replayTranscript";
-import * as Duration from "effect/Duration";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -87,7 +88,6 @@ export const STEADY_REASONING_BYTES = manifest.streamReasoningBytes;
 const reasoningItem = stream.items.find((item) => item.kind === "reasoning")!;
 const assistantItem = stream.items.find((item) => item.kind === "assistant")!;
 const REASONING_ID = "rs_stream_steady";
-const STREAM_READY = "stream-steady/reasoning-started";
 
 type Frame = { readonly method?: string; readonly params?: Record<string, unknown> };
 const frameOf = (entry: ProviderReplayEntry): Frame =>
@@ -96,11 +96,11 @@ const frameOf = (entry: ProviderReplayEntry): Frame =>
     : {};
 
 /** The recorded one-turn Codex transcript with the corpus streamed into its turn. */
-function streamSteadyTranscript(
+function streamSteadyReplay(
   recorded: ProviderReplayTranscript,
   replayStream: typeof stream,
   reasoning: typeof reasoningItem,
-): ProviderReplayTranscript {
+) {
   const entries = [...recorded.entries];
   const started = entries.findIndex(
     (entry) =>
@@ -119,7 +119,7 @@ function streamSteadyTranscript(
       ...(afterMs === undefined ? {} : { afterMs }),
     }) as ProviderReplayEntry;
   const reasoningFrames = [
-    inbound(STREAM_READY, "item/started", {
+    inbound("item/started", "item/started", {
       ...identity,
       item: { type: "reasoning", id: REASONING_ID, summary: [], content: [] },
     }),
@@ -176,16 +176,34 @@ function streamSteadyTranscript(
   const rest = entries
     .slice(started + 1)
     .filter((entry) => frameOf(entry).method !== "item/agentMessage/delta");
+  // Drive only the delay before each frame. Once all paced frames are released,
+  // the Run can finish its workspace I/O with the clock held at the end of the stream.
+  const pacedEntries = [
+    ...entries.slice(0, started),
+    ...reasoningFrames,
+    entries[started]!,
+    ...deltas,
+    ...rest,
+  ]
+    .map(withFinalText)
+    .map((entry, index) => {
+      if (entry.type !== "emit_inbound" || entry.afterMs === undefined || entry.afterMs <= 0) {
+        return { entry };
+      }
+      const { afterMs, ...frame } = entry;
+      const label = `stream-steady/frame-${index}`;
+      return {
+        entry: { ...frame, label },
+        step: { type: "release_replay_gate", label, advanceClockBy: afterMs } as const,
+      };
+    });
   return {
-    ...recorded,
-    scenario: "stream_steady",
-    entries: [
-      ...entries.slice(0, started),
-      ...reasoningFrames,
-      entries[started]!,
-      ...deltas,
-      ...rest,
-    ].map(withFinalText),
+    transcript: {
+      ...recorded,
+      scenario: "stream_steady",
+      entries: pacedEntries.map(({ entry }) => entry),
+    },
+    clockSteps: pacedEntries.flatMap(({ step }) => (step === undefined ? [] : [step])),
   };
 }
 
@@ -277,10 +295,11 @@ const streamSteadyEvents = (reasoningBytes: number) =>
     const recorded = yield* readProviderReplayTranscript(
       new URL("./fixtures/simple/codex_transcript.ndjson", import.meta.url),
     ).pipe(Effect.provide(NodeServices.layer));
-    const transcriptInput = materializeReplayTranscriptRuntimeInstructions(
-      streamSteadyTranscript(recorded, replayStream, reasoning),
-      { driver: ProviderDriverKind.make("codex"), model: CODEX_MODEL_SELECTION.model },
-    );
+    const replay = streamSteadyReplay(recorded, replayStream, reasoning);
+    const transcriptInput = materializeReplayTranscriptRuntimeInstructions(replay.transcript, {
+      driver: ProviderDriverKind.make("codex"),
+      model: CODEX_MODEL_SELECTION.model,
+    });
     const workspace = yield* checkpointWorkspace("stream_steady");
     const materialized = yield* materializeFixtureInput({
       scenario: "stream_steady",
@@ -296,26 +315,9 @@ const streamSteadyEvents = (reasoningBytes: number) =>
     );
     const threadId = materialized.projectionThreadIds[0]!;
     const steps = materialized.steps.flatMap((step): OrchestratorV2ScenarioStep[] =>
-      step.type === "await_thread_idle"
-        ? [
-            // Wait for real workspace preparation before advancing any virtual deadlines.
-            { type: "release_replay_gate", label: STREAM_READY },
-            {
-              type: "drive_clock_until_thread_idle",
-              threadId,
-              tick: Duration.millis(replayStream.intervalMs),
-              limit: Duration.millis(
-                Math.ceil(
-                  (reasoningBytes + manifest.streamAssistantBytes) / replayStream.chunkBytes,
-                ) *
-                  replayStream.intervalMs *
-                  2,
-              ),
-            },
-          ]
-        : [step],
+      step.type === "await_thread_idle" ? [...replay.clockSteps, step] : [step],
     );
-    const result = yield* runOrchestratorV2ProviderReplayScenario(
+    const scenario = runOrchestratorV2ProviderReplayScenario(
       {
         name: "stream_steady/codex",
         transcript,
@@ -326,7 +328,25 @@ const streamSteadyEvents = (reasoningBytes: number) =>
       },
       CodexOrchestratorReplayHarness,
       { responseStreamingMode: stream.streamingMode, databaseLayer: database.layer },
-    ).pipe(provideDeterministicTestRuntime);
+    );
+    const [result, finishedAt] = yield* Effect.all([scenario, Clock.currentTimeMillis]).pipe(
+      provideDeterministicTestRuntime,
+    );
+    const run = result.projections.get(threadId)?.runs[0];
+    assert.isDefined(run);
+    assert.strictEqual(run.status, "completed");
+    const finalizing = result.domainEvents.findLast(
+      (event) =>
+        event.type === "run.updated" &&
+        event.runId === run.id &&
+        event.payload.status === "waiting",
+    );
+    assert.isDefined(finalizing);
+    assert.strictEqual(
+      finishedAt,
+      DateTime.toEpochMillis(finalizing.occurredAt),
+      "Workspace finalization must leave replay time unchanged",
+    );
     return { result, threadId, workspace, reasoning, database: database.read() };
   });
 

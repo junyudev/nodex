@@ -47,16 +47,6 @@ export type OrchestratorV2ScenarioStep =
       readonly threadId: ThreadId;
     }
   | {
-      /**
-       * Moves the test clock one tick at a time, letting the runtime settle after each, until
-       * the thread is idle: a provider paced in test-clock time streams through every window.
-       */
-      readonly type: "drive_clock_until_thread_idle";
-      readonly threadId: ThreadId;
-      readonly tick: Duration.Input;
-      readonly limit: Duration.Input;
-    }
-  | {
       /** Waits until the thread's Waiting strip lists no background work. */
       readonly type: "await_no_background_work";
       readonly threadId: ThreadId;
@@ -98,6 +88,8 @@ export type OrchestratorV2ScenarioStep =
   | {
       readonly type: "release_replay_gate";
       readonly label: string;
+      /** Advance virtual time once the provider is ready to emit this frame. */
+      readonly advanceClockBy?: Duration.Input;
     }
   | {
       readonly type: "capture_shell_snapshot";
@@ -234,10 +226,7 @@ function scenarioCommands(scenario: OrchestratorV2Scenario): ReadonlyArray<Orche
 const findPendingRuntimeRequest = (projection: OrchestrationV2ThreadProjection) =>
   projection.runtimeRequests.find((request) => request.status === "pending");
 
-const hasActiveRun = (projection: Pick<OrchestrationV2ThreadProjection, "runs">) =>
-  projection.runs.some((run) =>
-    ["preparing", "queued", "starting", "running", "waiting"].includes(run.status),
-  );
+const ACTIVE_RUN_STATUSES = ["preparing", "queued", "starting", "running", "waiting"] as const;
 
 const SCENARIO_WAIT_ATTEMPTS = 10_000;
 // Iterations count event-loop turns, not time: while async work (git
@@ -343,46 +332,21 @@ export function runOrchestratorV2Scenario(
           return yield* waitForPendingRuntimeRequest(threadId, attemptsRemaining - 1, deadlineAt);
         });
 
-      const driveClockUntilThreadIdle = (
-        step: Extract<
-          OrchestratorV2ScenarioStep,
-          { readonly type: "drive_clock_until_thread_idle" }
-        >,
-      ) =>
-        Effect.gen(function* () {
-          const ticks = Math.ceil(
-            Duration.toMillis(Duration.fromInputUnsafe(step.limit)) /
-              Duration.toMillis(Duration.fromInputUnsafe(step.tick)),
-          );
-          for (let tick = 0; tick < ticks; tick += 1) {
-            if (!hasActiveRun(yield* orchestrator.getThreadRecords(step.threadId, ["runs"])))
-              return;
-            yield* TestClock.adjust(step.tick);
-            yield* yieldToRuntime;
-          }
-          return yield* new OrchestratorV2ScenarioStepError({
-            scenario: scenario.name,
-            step: `drive_clock_until_thread_idle:${step.threadId}`,
-          });
-        });
-
       const waitForThreadIdle = (
         threadId: ThreadId,
         attemptsRemaining = SCENARIO_WAIT_ATTEMPTS,
         deadlineAt = scenarioWaitDeadline(),
       ): Effect.Effect<void, Orchestrator.OrchestratorV2Error | OrchestratorV2ScenarioStepError> =>
         Effect.gen(function* () {
-          const projection = yield* orchestrator.getThreadProjection(threadId);
-          if (!hasActiveRun(projection)) {
+          const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"], {
+            runStatuses: ACTIVE_RUN_STATUSES,
+          });
+          if (runs.length === 0) {
             return;
           }
           if (scenarioWaitExhausted(attemptsRemaining, deadlineAt)) {
-            const activeRuns = projection.runs
-              .filter((run) =>
-                ["preparing", "queued", "starting", "running", "waiting"].includes(run.status),
-              )
-              .map((run) => `${run.id}:${run.status}`)
-              .join(",");
+            const projection = yield* orchestrator.getThreadProjection(threadId);
+            const activeRuns = runs.map((run) => `${run.id}:${run.status}`).join(",");
             const pendingRequests = projection.runtimeRequests
               .filter((request) => request.status === "pending")
               .map((request) => `${request.id}:${request.kind}`)
@@ -624,17 +588,33 @@ export function runOrchestratorV2Scenario(
         }
       });
 
-      const releaseReplayGate = Effect.fn("scenario.releaseReplayGate")(function* (label: string) {
+      const releaseReplayGate = Effect.fn("scenario.releaseReplayGate")(function* (
+        step: Extract<OrchestratorV2ScenarioStep, { readonly type: "release_replay_gate" }>,
+      ) {
+        const { label, advanceClockBy } = step;
         const gate = options.replayGate;
-        const reached =
-          gate === undefined ? false : yield* Effect.promise(() => gate.waitForReached(label));
-        if (!reached) {
+        if (gate === undefined) {
           return yield* new OrchestratorV2ScenarioStepError({
             scenario: scenario.name,
             step: `release_replay_gate:${label}:not_configured`,
           });
         }
-        gate?.release(label);
+        const reached = yield* Effect.promise(() => gate.waitForReached(label)).pipe(
+          Effect.timeoutOption(Duration.millis(SCENARIO_WAIT_DEADLINE_MS)),
+          Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
+        );
+        if (Option.isNone(reached) || !reached.value) {
+          return yield* new OrchestratorV2ScenarioStepError({
+            scenario: scenario.name,
+            step: `release_replay_gate:${label}:${Option.isNone(reached) ? "timed_out" : "not_configured"}`,
+          });
+        }
+        if (advanceClockBy !== undefined) {
+          // Let the previous frame reach the Adapter before advancing its timers.
+          yield* yieldToRuntime;
+          yield* TestClock.adjust(advanceClockBy);
+        }
+        gate.release(label);
       });
 
       for (const step of scenarioSteps(scenario)) {
@@ -671,9 +651,6 @@ export function runOrchestratorV2Scenario(
           case "await_thread_idle":
             yield* waitForThreadIdle(step.threadId);
             break;
-          case "drive_clock_until_thread_idle":
-            yield* driveClockUntilThreadIdle(step);
-            break;
           case "await_no_background_work":
             yield* waitForNoBackgroundWork(step.threadId);
             break;
@@ -693,7 +670,7 @@ export function runOrchestratorV2Scenario(
             yield* releaseReplayGateAfterWaiting(step.label, step.threadId, step.runId);
             break;
           case "release_replay_gate":
-            yield* releaseReplayGate(step.label);
+            yield* releaseReplayGate(step);
             break;
           case "capture_shell_snapshot":
             capturedShellSnapshots.set(step.key, yield* orchestrator.getShellSnapshot());
