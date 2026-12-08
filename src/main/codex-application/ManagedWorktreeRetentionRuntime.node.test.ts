@@ -1238,7 +1238,9 @@ describe("ManagedWorktreeHandoff", () => {
                 FileSystem.FileSystem,
                 FileSystem.makeNoop({
                   stat: (directory) =>
-                    (options.directories ?? ["/repo"]).includes(directory)
+                    (options.directories ?? ["/repo"]).some(
+                      (existing) => path.resolve(existing) === path.resolve(directory),
+                    )
                       ? Effect.succeed({ type: "Directory" } as FileSystem.File.Info)
                       : Effect.fail(
                           systemError({ _tag: "NotFound", module: "FileSystem", method: "stat" }),
@@ -1489,7 +1491,7 @@ describe("ManagedWorktreeHandoff", () => {
         });
         assert.deepEqual(prepared.destination, {
           ...missingWorktree.source,
-          cwd: "/repo/packages/app",
+          cwd: path.join("/repo", "packages", "app"),
           workspaceRoots: ["/repo", "/secondary/z", "/secondary/a"],
           managedWorktreePath: null,
         });

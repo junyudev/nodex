@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import net, { type Server } from "node:net";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import {
@@ -140,9 +141,8 @@ async function makeDirectory(): Promise<string> {
   return directory;
 }
 
-describe("Chrome extension pipe registry", () => {
+describe.skipIf(process.platform === "win32")("Chrome extension Unix socket registry", () => {
   test("admits only allowlisted extension endpoints and focuses the exact instance", async () => {
-    if (process.platform === "win32") return;
     const directory = await makeDirectory();
     const requests: Array<{ readonly method: string; readonly params: unknown }> = [];
     await makeBackend(directory, "extension.sock", { extensionInstanceId: "profile-a" }, requests);
@@ -231,7 +231,6 @@ describe("Chrome extension pipe registry", () => {
   });
 
   test("fails closed for duplicate instance identities and unsafe tab ids", async () => {
-    if (process.platform === "win32") return;
     const directory = await makeDirectory();
     const requests: Array<{ readonly method: string; readonly params: unknown }> = [];
     await makeBackend(directory, "first.sock", { extensionInstanceId: "duplicate" }, requests);
@@ -257,7 +256,6 @@ describe("Chrome extension pipe registry", () => {
   });
 
   test("enforces one end-to-end focus deadline across re-attestation and focus", async () => {
-    if (process.platform === "win32") return;
     const directory = await makeDirectory();
     const requests: Array<{ readonly method: string; readonly params: unknown }> = [];
     const deadline = new AbortController();
@@ -292,17 +290,7 @@ describe("Chrome extension pipe registry", () => {
     }
   });
 
-  test("treats a missing controlled directory as a healthy disconnected provider", async () => {
-    const directory = path.join("/tmp", `nodex-chrome-missing-${process.pid}-${Date.now()}`);
-    const registry = new ChromeExtensionPipeRegistry({
-      authority: TEST_CHROME_AUTHORITY,
-      transport: makeTransport({ directory }),
-    });
-    expect(await registry.refresh()).toEqual({ instances: [], providerReady: false, revision: 0 });
-  });
-
   test("reports early connection closure and clears the fault when the host answers again", async () => {
-    if (process.platform === "win32") return;
     const directory = await makeDirectory();
     const requests: Array<{ readonly method: string; readonly params: unknown }> = [];
     const diagnostics: string[] = [];
@@ -334,7 +322,6 @@ describe("Chrome extension pipe registry", () => {
   });
 
   test("limits an explicit runtime probe to newly observed socket names", async () => {
-    if (process.platform === "win32") return;
     const directory = await makeDirectory();
     const requests: Array<{ readonly method: string; readonly params: unknown }> = [];
     await makeBackend(directory, "existing.sock", { extensionInstanceId: "existing" }, requests);
@@ -367,4 +354,13 @@ describe("Chrome extension pipe registry", () => {
       },
     ]);
   });
+});
+
+test("treats a missing controlled directory as a healthy disconnected provider", async () => {
+  const directory = path.join(tmpdir(), `nodex-chrome-missing-${process.pid}-${Date.now()}`);
+  const registry = new ChromeExtensionPipeRegistry({
+    authority: TEST_CHROME_AUTHORITY,
+    transport: makeTransport({ directory }),
+  });
+  expect(await registry.refresh()).toEqual({ instances: [], providerReady: false, revision: 0 });
 });

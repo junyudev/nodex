@@ -15,7 +15,7 @@ import { assert, it } from "@effect/vitest";
 import { execFile } from "node:child_process";
 import { access, mkdir, mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, normalize } from "node:path";
 import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 import type { components } from "@nodex/core-protocol";
@@ -8861,7 +8861,8 @@ it.effect("requires linked Git evidence for existing legacy Runtime checkouts", 
         [nested, managed],
         [join(missing, "beef", "package"), missing],
       ] as const) {
-        assert.equal(yield* classify(cwd, [source], Effect.succeed(currentRoot)), expected, cwd);
+        const classified = yield* classify(cwd, [source], Effect.succeed(currentRoot));
+        assert.equal(classified === null ? null : normalize(classified), expected, cwd);
       }
     }),
   ).pipe(

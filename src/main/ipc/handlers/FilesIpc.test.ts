@@ -162,8 +162,7 @@ describe("FilesIpc", () => {
         const exported = path.join(exportDirectory, name);
         assert.strictEqual(yield* materialize(), exported);
         assert.strictEqual(fs.readFileSync(exported, "utf8"), "captured");
-        if (process.platform !== "win32")
-          assert.strictEqual(fs.statSync(exported).mode & 0o777, 0o444);
+        assert.strictEqual(fs.statSync(exported).mode & 0o222, 0);
         assert.strictEqual(yield* materialize(), exported);
         assert.deepStrictEqual(reads, [input, input, input]);
 
@@ -173,8 +172,7 @@ describe("FilesIpc", () => {
         const repaired = yield* Effect.all([materialize(), materialize()], { concurrency: 2 });
         assert.deepStrictEqual(repaired, [exported, exported]);
         assert.strictEqual(fs.readFileSync(exported, "utf8"), "captured");
-        if (process.platform !== "win32")
-          assert.strictEqual(fs.statSync(exported).mode & 0o777, 0o444);
+        assert.strictEqual(fs.statSync(exported).mode & 0o222, 0);
 
         const sibling = path.join(exportDirectory, "Another Name.png");
         const fallback = path.join(exportDirectory, "File.PnG");
@@ -240,7 +238,8 @@ describe("FilesIpc", () => {
         ]);
       } finally {
         yield* Scope.close(scope, Exit.void);
-        fs.rmSync(home, { recursive: true, force: true });
+        // The published copies are read-only. Use Node's asynchronous recursive removal.
+        yield* Effect.promise(() => rm(home, { recursive: true, force: true }));
       }
     }),
   );

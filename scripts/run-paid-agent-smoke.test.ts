@@ -86,11 +86,8 @@ describe("Paid Agent smoke runner", () => {
     ).toThrow("requires Codex authentication");
   });
 
-  test("restricts private key files to the keyed Browser discovery profile", () => {
+  test("restricts API-key provider arguments to the Browser discovery profile", () => {
     const root = authenticatedHome();
-    fs.rmSync(path.join(root, "codex", "auth.json"));
-    const keyFile = path.join(root, "deepseek.key");
-    fs.writeFileSync(keyFile, "fixture-key", { mode: 0o600 });
     const input = { cwd: root, codexHome: path.join(root, "codex") };
     const args = ["--case", "browser-discovery", "--provider", "deepseek"];
 
@@ -113,6 +110,17 @@ describe("Paid Agent smoke runner", () => {
     expect(() =>
       resolvePaidAgentSmokeInvocation([...args, "--model", "deepseek-flash"], input),
     ).toThrow("only by the custom provider");
+    expect(() => resolvePaidAgentSmokeInvocation([...args, "--provider", "codex"], input)).toThrow(
+      "only the documented options once",
+    );
+  });
+
+  test.runIf(process.platform === "darwin")("accepts only owner-only API key files", () => {
+    const root = authenticatedHome();
+    fs.rmSync(path.join(root, "codex", "auth.json"));
+    const keyFile = path.join(root, "deepseek.key");
+    fs.writeFileSync(keyFile, "fixture-key", { mode: 0o600 });
+    const input = { cwd: root, codexHome: path.join(root, "codex") };
     const custom = resolvePaidAgentSmokeInvocation(
       [
         "--case",
@@ -133,11 +141,15 @@ describe("Paid Agent smoke runner", () => {
       model: "Flash-1017",
     });
     expect(formatPaidAgentSmokeBanner(custom)).toContain("Flash-1017 / high");
-    expect(() => resolvePaidAgentSmokeInvocation([...args, "--provider", "codex"], input)).toThrow(
-      "only the documented options once",
-    );
 
-    const keyedArgs = [...args, "--api-key-file", "deepseek.key"];
+    const keyedArgs = [
+      "--case",
+      "browser-discovery",
+      "--provider",
+      "deepseek",
+      "--api-key-file",
+      "deepseek.key",
+    ];
     const invocation = resolvePaidAgentSmokeInvocation(keyedArgs, input);
     const resolvedKeyFile = fs.realpathSync(keyFile);
     expect(invocation).toMatchObject({

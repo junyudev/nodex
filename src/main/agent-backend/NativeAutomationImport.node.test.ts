@@ -116,7 +116,9 @@ it.effect(
     Effect.scoped(
       Effect.gen(function* () {
         const root = yield* Effect.acquireRelease(
-          Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), "nodex-import-tasks-")))),
+          Effect.sync(() =>
+            realpathSync.native(mkdtempSync(join(tmpdir(), "nodex-import-tasks-"))),
+          ),
           (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
         );
         const [a, b, codexHome] = ["a", "b", "codex"].map((name) => join(root, name)) as [
@@ -315,8 +317,14 @@ it.effect(
           kind: "imported",
           automationIds: ["automation-2"],
         });
-        expect((yield* service.importSelection(heartbeat.selection)).kind).toBe("imported");
-        expect((yield* service.importSelection(heartbeat.selection)).kind).toBe("imported");
+        expect(yield* service.importSelection(heartbeat.selection)).toEqual({
+          kind: "imported",
+          automationIds: ["automation-3"],
+        });
+        expect(yield* service.importSelection(heartbeat.selection)).toEqual({
+          kind: "imported",
+          automationIds: ["automation-3"],
+        });
         expect(moves).toEqual(["earlier-run"]);
         expect(created.map(({ name }) => name)).toEqual([
           "Database task",

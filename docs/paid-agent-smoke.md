@@ -2,8 +2,8 @@
 
 Paid Agent smoke tests are local, explicit canaries for the boundary between a
 Agent using a live provider and Nodex's production Electron composition.
-They are not part of CI, release certification, or the ordinary deterministic
-E2E suite. See [Agent runtime testing](./agent-runtime-testing.md) for how this
+They run on macOS using the staged Agent runtime. They are not part of CI, release
+certification, or the ordinary deterministic E2E suite. See [Agent runtime testing](./agent-runtime-testing.md) for how this
 paid boundary fits with deterministic model and app-server fixtures.
 
 ## Running one case

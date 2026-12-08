@@ -889,7 +889,7 @@ describe("ManagedWorktreeCatalog", () => {
                   projectId: "project-one",
                   sessionId: "agent-session",
                   executionHostId: owner.hostId,
-                  cwd: `${owner.worktreeGitRoot}/packages/app`,
+                  cwd: path.join(owner.worktreeGitRoot, "packages", "app"),
                   managedWorktreePath: owner.worktreeGitRoot,
                   runtimeWorkspaceRoots: [],
                   archived: false,
@@ -906,7 +906,7 @@ describe("ManagedWorktreeCatalog", () => {
               Effect.succeed({
                 hostId: "local",
                 projectId: "project-one",
-                cwd: `${worktreeGitRoot}/packages/app`,
+                cwd,
                 workspaceRoots: [worktreeGitRoot],
                 managedWorktreePath: worktreeGitRoot,
                 projectlessOutputDirectory: null,
@@ -947,7 +947,7 @@ describe("ManagedWorktreeCatalog", () => {
         {
           hostId: "local",
           worktreeGitRoot,
-          cwd: `${worktreeGitRoot}/packages/app`,
+          cwd,
           candidateRepositoryPaths: ["/repositories/repository"],
         },
       ]);

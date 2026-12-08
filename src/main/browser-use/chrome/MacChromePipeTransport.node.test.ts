@@ -134,7 +134,7 @@ function requestInfo(stream: Duplex): Promise<string> {
   });
 }
 
-describe("macOS Chrome extension pipe transport", () => {
+describe.runIf(process.platform === "darwin")("macOS Chrome extension pipe transport", () => {
   test("accepts only private or current-user sticky socket directories", () => {
     const currentUserId = 501;
     expect(

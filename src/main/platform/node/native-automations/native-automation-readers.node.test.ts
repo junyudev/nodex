@@ -23,7 +23,7 @@ import { readCodexNativeAutomations } from "./codex";
 const fixtures = new URL("./fixtures/", import.meta.url);
 const fixture = (name: string) => readFileSync(new URL(name, fixtures), "utf8");
 const temporaryRoot = Effect.acquireRelease(
-  Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), "nodex-native-automations-")))),
+  Effect.sync(() => realpathSync.native(mkdtempSync(join(tmpdir(), "nodex-native-automations-")))),
   (root) => Effect.sync(() => rmSync(root, { recursive: true, force: true })),
 );
 
