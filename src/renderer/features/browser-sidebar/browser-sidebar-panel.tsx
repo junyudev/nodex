@@ -2034,9 +2034,6 @@ export function BrowserSidebarPanel({
         ) : snapshot.failure ? (
           <BrowserPageFailureState
             failure={snapshot.failure}
-            onBack={() => {
-              void command({ type: "go-back", ...browserIdentity });
-            }}
             onRetry={() => {
               void command({ type: "reload", ...browserIdentity });
             }}
@@ -2928,11 +2925,9 @@ function BrowserOverflowMenu({
 export function BrowserPageFailureState({
   failure,
   onRetry,
-  onBack,
 }: {
   failure: BrowserPageFailure;
   onRetry: () => void;
-  onBack: () => void;
 }) {
   const intl = useIntl();
   const content = browserFailureContent(failure, intl);
@@ -2945,17 +2940,7 @@ export function BrowserPageFailureState({
         <p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-token-text-secondary">
           {content.description}
         </p>
-        <div className="mt-5 flex items-center justify-center gap-2">
-          <button
-            type="button"
-            className="rounded-lg border border-token-border px-3 py-1.5 text-sm text-token-text-secondary hover:bg-token-list-hover-background hover:text-token-text-primary"
-            onClick={onBack}
-          >
-            {intl.formatMessage({
-              id: "browser.browserSidebarPanel.goBack",
-              defaultMessage: "Go back",
-            })}
-          </button>
+        <div className="mt-5">
           <button
             type="button"
             className="rounded-lg bg-token-foreground px-3 py-1.5 text-sm font-medium text-token-background hover:opacity-90"
@@ -2967,9 +2952,19 @@ export function BrowserPageFailureState({
             })}
           </button>
         </div>
-        <div className="mt-5 truncate font-mono text-[11px] text-token-text-tertiary">
-          {failure.failedUrl}
-        </div>
+        {failure.kind === "generic" && (
+          <details className="mt-4 text-xs text-token-text-tertiary">
+            <summary className="cursor-pointer">
+              {intl.formatMessage({
+                id: "browser.browserSidebarPanel.errorDetails",
+                defaultMessage: "Details",
+              })}
+            </summary>
+            <code className="mt-2 block select-text break-all">
+              {failure.description} ({failure.code})
+            </code>
+          </details>
+        )}
       </div>
     </section>
   );
@@ -2982,6 +2977,18 @@ function browserFailureContent(
   title: string;
   description: string;
 } {
+  if (failure.kind === "file-missing") {
+    return {
+      title: intl.formatMessage({
+        id: "browser.browserSidebarPanel.fileMissing",
+        defaultMessage: "File not found",
+      }),
+      description: intl.formatMessage({
+        id: "browser.browserSidebarPanel.fileMissingHint",
+        defaultMessage: "The file may have been moved, renamed, or deleted.",
+      }),
+    };
+  }
   if (failure.kind === "dns") {
     return {
       title: intl.formatMessage({
@@ -3071,7 +3078,10 @@ function browserFailureContent(
       id: "browser.browserSidebarPanel.loadError",
       defaultMessage: "This page couldn’t be loaded",
     }),
-    description: failure.description,
+    description: intl.formatMessage({
+      id: "browser.browserSidebarPanel.loadHint",
+      defaultMessage: "Check the address or try again later.",
+    }),
   };
 }
 
