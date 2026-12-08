@@ -2,6 +2,7 @@ import { act, fireEvent, render, waitFor, within } from "@testing-library/react"
 import { expect, test, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import "@/globals.css";
+import silentVideo from "../../../../tests/fixtures/workspace-media/silent-vp8.webm?url&inline";
 import { ConversationTokenRenderer } from "@/lib/markdown/conversation-token-renderer";
 import { streamdownComponents } from "@/lib/streamdown";
 import { installWindowApi } from "@/test/browser-globals";
@@ -102,37 +103,6 @@ function silentWav() {
   view.setUint32(40, bytes.length - 44, true);
   return base64(bytes);
 }
-async function canvasVideo(canvas: HTMLCanvasElement) {
-  const stream = canvas.captureStream(30);
-  const chunks: Blob[] = [];
-  const recorder = new MediaRecorder(stream, { mimeType: "video/webm;codecs=vp8" });
-  let frame = 0;
-  const paint = canvas.getContext("2d")!;
-  const frames = setInterval(() => {
-    paint.fillStyle = frame++ % 2 ? "#334455" : "#445566";
-    paint.fillRect(0, 0, canvas.width, canvas.height);
-  }, 30);
-  const stopped = new Promise<void>((resolve, reject) => {
-    recorder.addEventListener("dataavailable", (event) => chunks.push(event.data));
-    recorder.addEventListener("stop", () => resolve(), { once: true });
-    recorder.addEventListener(
-      "error",
-      () => reject(new Error("Synthetic video recording failed")),
-      { once: true },
-    );
-  });
-  try {
-    recorder.start();
-    await new Promise((resolve) => setTimeout(resolve, 800));
-    recorder.stop();
-    await stopped;
-    return base64(new Uint8Array(await new Blob(chunks).arrayBuffer()));
-  } finally {
-    clearInterval(frames);
-    stream.getTracks().forEach((track) => track.stop());
-  }
-}
-
 test("decodes captured file media, preserves grouped image identity through terminal text, and drives silent native audio/video", async (context) => {
   const originalBridge = window.electronBridge;
   const nativeMenu = vi.fn(async () => "open");
@@ -148,7 +118,7 @@ test("decodes captured file media, preserves grouped image identity through term
   paint.fillStyle = "#334455";
   paint.fillRect(0, 0, 640, 400);
   const png = canvas.toDataURL("image/png").split(",")[1]!;
-  const videoBytes = await canvasVideo(canvas);
+  const videoBytes = silentVideo.split(",")[1]!;
   const reads: string[] = [];
   installWindowApi({
     invoke: async (channel: string, input: unknown) => {
@@ -206,8 +176,10 @@ test("decodes captured file media, preserves grouped image identity through term
       expect(streamingAudio.networkState).not.toBe(HTMLMediaElement.NETWORK_LOADING);
     });
     await settleAsyncRender();
-    await waitFor(() => expect(view.getByLabelText("Synthetic video").tagName).toBe("VIDEO"));
-    const streamingVideo = view.getByLabelText("Synthetic video");
+    const streamingVideo = (await view.findByLabelText("Synthetic video", {
+      selector: "video",
+    })) as HTMLVideoElement;
+    await waitFor(() => expect(streamingVideo.videoWidth).toBe(640));
     const button = view.getByRole("button", { name: "One" });
     await act(async () => {
       button.focus();
@@ -289,7 +261,6 @@ test("decodes captured file media, preserves grouped image identity through term
     expect(view.getByRole("link", { name: "after video" }).getAttribute("href")).toBe(
       "https://example.test/review",
     );
-    await waitFor(() => expect(video.videoWidth).toBe(640));
     expect(video.videoHeight).toBe(400);
     expect(video.controls).toBe(false);
     const decodedVideoUrl = video.getAttribute("src");
