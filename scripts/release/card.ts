@@ -31,16 +31,12 @@ function run(
   }).trim();
 }
 
-function readTaggedChanges(cwd: string, tag: string, dryRun: boolean): readonly UnreleasedChange[] {
+/**
+ * The published tag on origin is authoritative: a local tag of the same name can predate a
+ * history rewrite. Read it in a scratch repository so the checkout's refs stay untouched.
+ */
+function readPublishedChanges(cwd: string, tag: string): readonly UnreleasedChange[] {
   const ref = `refs/tags/${tag}`;
-  if (run("git", ["tag", "--list", tag], cwd) === tag) {
-    return readUnreleasedChangesWithMedia(readChangeFilesAtRef(cwd, ref));
-  }
-  if (!dryRun) {
-    run("git", ["fetch", "--no-tags", "--no-write-fetch-head", "origin", "tag", tag], cwd);
-    return readUnreleasedChangesWithMedia(readChangeFilesAtRef(cwd, ref));
-  }
-  // A preview of a remote tag must leave the current repository's refs and objects alone.
   const remote = run("git", ["remote", "get-url", "origin"], cwd);
   const temporary = mkdtempSync(join(tmpdir(), "nodex-release-card-"));
   try {
@@ -113,7 +109,7 @@ function main(): void {
   if (!sourceId) throw new Error("--parent must name a board's Data Source as data_source:<id>.");
 
   const cwd = process.cwd();
-  const changes = readTaggedChanges(cwd, tag, values["dry-run"]);
+  const changes = readPublishedChanges(cwd, tag);
   const { body, url: releaseUrl } = JSON.parse(
     run("gh", ["release", "view", tag, "--json", "body,url"], cwd),
   ) as { body: string; url: string };
