@@ -3,12 +3,15 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { build } from "esbuild";
-import type { ElectronApplication } from "playwright";
 import { expect, test } from "vite-plus/test";
-import { launchTestElectron } from "../../scripts/testing/launch-electron";
+import { isolatedElectronArguments } from "../../scripts/isolated-run/electron-arguments";
+import { electronApplicationEnvironment } from "../../scripts/isolated-run/electron-environment";
+import { runCommand } from "../../scripts/tooling/process";
 
 // GitHub Release downloads always redirect; Electron must hand each hop back for validation.
-test("returns redirects and streams bodies through Electron's network stack", async () => {
+test("returns redirects and streams bodies through Electron's network stack", async ({
+  signal,
+}) => {
   mkdirSync(".generated", { recursive: true });
   const directory = mkdtempSync(path.resolve(".generated/update-fetch-integration-"));
   const server: Server = createServer((request, response) => {
@@ -22,8 +25,8 @@ test("returns redirects and streams bodies through Electron's network stack", as
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  let application: ElectronApplication | null = null;
   try {
+    const entry = path.join(directory, "main.cjs");
     await build({
       stdin: {
         resolveDir: process.cwd(),
@@ -31,13 +34,20 @@ test("returns redirects and streams bodies through Electron's network stack", as
           import { app } from "electron";
           import { electronUpdateFetch } from "./src/main/electron-update-fetch";
           app.setPath("userData", ${JSON.stringify(path.join(directory, "profile"))});
-          globalThis.updateFetchProbe = app.whenReady().then(async () => {
+          app.whenReady().then(async () => {
+            if (process.platform === "darwin") app.setActivationPolicy("accessory");
             const redirect = await electronUpdateFetch(${JSON.stringify(`${origin}/release/download`)}, {});
             const download = await electronUpdateFetch(new URL(redirect.headers.get("location"), ${JSON.stringify(origin)}).href, {});
             const aborted = await electronUpdateFetch(${JSON.stringify(`${origin}/assets/installer.exe`)}, { signal: AbortSignal.abort() })
               .then(() => "resolved", (error) => error.name);
             return { redirect: [redirect.status, redirect.headers.get("location")], download: [download.status, await download.text()], aborted };
-          });
+          }).then(
+            (result) => process.stdout.write(JSON.stringify(result), () => app.exit(0)),
+            (error) => {
+              const message = error instanceof Error ? error.stack ?? error.message : String(error);
+              process.stderr.write(message, () => app.exit(1));
+            },
+          );
         `,
       },
       bundle: true,
@@ -45,25 +55,36 @@ test("returns redirects and streams bodies through Electron's network stack", as
       platform: "node",
       format: "cjs",
       target: "node24",
-      outfile: path.join(directory, "main.cjs"),
+      outfile: entry,
     });
-    const env = Object.fromEntries(
-      Object.entries(process.env).filter(
-        ([key, value]) => key !== "ELECTRON_RUN_AS_NODE" && value !== undefined,
-      ),
-    ) as Record<string, string>;
-    application = await launchTestElectron({ args: [path.join(directory, "main.cjs")], env });
-    const result = await application.evaluate(
-      async () =>
-        (globalThis as unknown as { updateFetchProbe: Promise<unknown> }).updateFetchProbe,
-    );
-    expect(result).toEqual({
+    // Launch this Main-only probe without the inspector. Playwright's injected
+    // UtilityScript can read the lazy performance global while perf_hooks is
+    // loading, leaving it undefined when loading Headers initializes Undici.
+    let stdout = "";
+    let stderr = "";
+    const result = await runCommand({
+      command: process.execPath,
+      args: [
+        ...(process.platform === "linux" ? ["--no-sandbox"] : []),
+        entry,
+        ...isolatedElectronArguments(),
+      ],
+      env: electronApplicationEnvironment(process.env),
+      signal,
+      onStdout: (chunk) => {
+        stdout += chunk;
+      },
+      onStderr: (chunk) => {
+        stderr += chunk;
+      },
+    });
+    expect(result.exitCode, stderr).toBe(0);
+    expect(JSON.parse(stdout)).toEqual({
       redirect: [302, `${origin}/assets/installer.exe`],
       download: [200, "installer bytes"],
       aborted: "AbortError",
     });
   } finally {
-    await application?.close();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     rmSync(directory, { recursive: true, force: true });
   }
