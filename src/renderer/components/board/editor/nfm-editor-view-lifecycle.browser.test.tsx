@@ -441,13 +441,14 @@ describe("blocknote view lifecycle", () => {
         await view.findByTestId("formatting-toolbar-exit-probe");
         const openPopover = document.body.querySelector<HTMLElement>(".notion-text-action-menu");
         if (!openPopover) throw new Error("Expected an open formatting toolbar popover.");
+        await waitFor(() => expect(getComputedStyle(openPopover).opacity).toBe("1"));
         const openProbe = view.getByTestId("formatting-toolbar-exit-probe");
-        const openPosition = {
-          left: openPopover.style.left,
-          top: openPopover.style.top,
-        };
+        const { left, top } = openPopover.style;
         const openRect = openPopover.getBoundingClientRect();
 
+        // Floating UI unmounts on a timer. Hold that timer so a slow frame
+        // cannot remove the exiting toolbar before we inspect its last anchor.
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         await act(async () => {
           fireEvent.keyDown(mountedView.dom, {
             key: "Backspace",
@@ -457,49 +458,30 @@ describe("blocknote view lifecycle", () => {
         });
         expect(editor.prosemirrorState.doc.textContent).toBe("");
 
-        const exitPositions: Array<{
-          left: string;
-          top: string;
-          rectLeft: number;
-          rectTop: number;
-          opacity: string;
-        }> = [];
-        for (let frame = 0; frame < 10; frame += 1) {
-          await act(async () => {
-            await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-          });
-          const closingPopover = document.body.querySelector<HTMLElement>(
-            ".notion-text-action-menu",
-          );
-          if (!closingPopover) break;
-          // The controller opts into an inert HTML snapshot; its positioned root
-          // stays mounted while the child DOM preserves the committed appearance.
-          expect(closingPopover).toBe(openPopover);
-          expect(view.getByTestId("formatting-toolbar-exit-probe").outerHTML).toBe(
-            openProbe.outerHTML,
-          );
-          expect(closingPopover.inert).toBe(true);
-          expect(closingPopover.getAttribute("aria-hidden")).toBe("true");
-          exitPositions.push({
-            left: closingPopover.style.left,
-            top: closingPopover.style.top,
-            rectLeft: closingPopover.getBoundingClientRect().left,
-            rectTop: closingPopover.getBoundingClientRect().top,
-            opacity: getComputedStyle(closingPopover).opacity,
-          });
-        }
+        const closingPopover = document.body.querySelector<HTMLElement>(".notion-text-action-menu");
+        if (!closingPopover) throw new Error("Expected an exiting formatting toolbar popover.");
+        expect(closingPopover).toBe(openPopover);
+        expect(view.getByTestId("formatting-toolbar-exit-probe").outerHTML).toBe(
+          openProbe.outerHTML,
+        );
+        expect(closingPopover.inert).toBe(true);
+        expect(closingPopover.getAttribute("aria-hidden")).toBe("true");
+        expect(closingPopover.style.left).toBe(left);
+        expect(closingPopover.style.top).toBe(top);
+        const closingRect = closingPopover.getBoundingClientRect();
+        expect(Math.abs(closingRect.left - openRect.left)).toBeLessThan(12);
+        expect(Math.abs(closingRect.top - openRect.top)).toBeLessThan(12);
+        expect(closingPopover.style.opacity).toBe("0");
+        const exitStyle = getComputedStyle(closingPopover);
+        expect(exitStyle.transitionProperty.split(", ")).toContain("opacity");
+        expect(Number.parseFloat(exitStyle.transitionDuration)).toBeGreaterThan(0);
 
-        expect(exitPositions.length).toBeGreaterThan(0);
-        expect(exitPositions.some((position) => Number(position.opacity) < 1)).toBe(true);
-        expect(exitPositions.every((position) => position.left === openPosition.left)).toBe(true);
-        expect(exitPositions.every((position) => position.top === openPosition.top)).toBe(true);
-        expect(
-          exitPositions.every((position) => Math.abs(position.rectLeft - openRect.left) < 12),
-        ).toBe(true);
-        expect(
-          exitPositions.every((position) => Math.abs(position.rectTop - openRect.top) < 12),
-        ).toBe(true);
+        await act(async () => {
+          await vi.runOnlyPendingTimersAsync();
+        });
+        expect(openPopover.isConnected).toBe(false);
       } finally {
+        vi.useRealTimers();
         view.unmount();
         editor._tiptapEditor.destroy();
       }
