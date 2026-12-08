@@ -74,3 +74,13 @@ export function areWorkspacePathsEquivalent(left: string, right: string): boolea
     windowsLeft.path === windowsRight.path
   );
 }
+
+/** Exact match or descendant by workspace path identity and directory boundaries. */
+export function isWorkspacePathWithinRoot(candidate: string, root: string): boolean {
+  if (!root) return false;
+  const prefix = normalizeCodexPathIdentity(root);
+  return (
+    areWorkspacePathsEquivalent(candidate, root) ||
+    normalizeCodexPathIdentity(candidate).startsWith(prefix.endsWith("/") ? prefix : `${prefix}/`)
+  );
+}

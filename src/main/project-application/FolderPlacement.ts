@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import { v5 } from "uuid";
 import {
   areWorkspacePathsEquivalent,
+  isWorkspacePathWithinRoot,
   normalizeCodexPathIdentity,
 } from "../../shared/codex-workspace-paths";
 import type { FolderPlacement } from "../../shared/folder-placement";
@@ -45,14 +46,6 @@ export const folderPlacementPlaces = (config: MainConfigValue): PlacementPlaces 
   };
 };
 
-const contains = (root: string, folder: string) => {
-  const prefix = normalizeCodexPathIdentity(root);
-  return (
-    areWorkspacePathsEquivalent(root, folder) ||
-    normalizeCodexPathIdentity(folder).startsWith(prefix.endsWith("/") ? prefix : `${prefix}/`)
-  );
-};
-
 const sameRepository = (left: WorkspaceFolderIdentity, right: WorkspaceFolderIdentity) =>
   left.repository !== null &&
   right.repository !== null &&
@@ -70,7 +63,7 @@ export function resolveFolderPlacement(
 ): FolderPlacement {
   if (!folder) return { kind: "missing" };
   const matches = sources.flatMap((source) => {
-    const direct = contains(source.folder.path, folder.path);
+    const direct = isWorkspacePathWithinRoot(folder.path, source.folder.path);
     return direct || sameRepository(source.folder, folder)
       ? [{ source, priority: direct ? source.folder.path.length : 0 }]
       : [];

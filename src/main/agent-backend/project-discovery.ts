@@ -2,6 +2,10 @@ import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join, sep } from "node:path";
 import * as Effect from "effect/Effect";
 import {
+  areWorkspacePathsEquivalent,
+  isWorkspacePathWithinRoot,
+} from "../../shared/codex-workspace-paths";
+import {
   nativeAutomationConversationKey,
   type NativeAutomationImportRow,
   type NativeAutomationSelection,
@@ -77,7 +81,7 @@ export function isOfferedProjectFolder(
     readonly temporary: readonly string[];
   },
 ): boolean {
-  if (folder === places.home) return false;
+  if (areWorkspacePathsEquivalent(folder, places.home)) return false;
   const excluded = [
     places.nodexHome,
     join(places.home, "Downloads"),
@@ -87,7 +91,7 @@ export function isOfferedProjectFolder(
     join(places.home, "Documents", "Codex"),
     ...places.temporary,
   ];
-  return !excluded.some((parent) => isInside(folder, parent));
+  return !excluded.some((parent) => isWorkspacePathWithinRoot(folder, parent));
 }
 
 /** Groups conversations by the repository or folder they ran in, most useful first. */

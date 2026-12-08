@@ -95,6 +95,17 @@ describe("project-discovery", () => {
       expect(isOfferedProjectFolder(join(home, "Downloads-archive"), places)).toBe(true);
     });
 
+    it("keeps Windows Git paths under excluded folders even when their spelling differs", () => {
+      const windowsPlaces = {
+        home: "C:\\Users\\Ada",
+        nodexHome: "C:\\Users\\Ada\\.nodex",
+        temporary: ["C:\\Temp"],
+      };
+      expect(isOfferedProjectFolder("c:/users/ada", windowsPlaces)).toBe(false);
+      expect(isOfferedProjectFolder("c:/TEMP/scratch", windowsPlaces)).toBe(false);
+      expect(isOfferedProjectFolder("c:/Temp-project", windowsPlaces)).toBe(true);
+    });
+
     it.each([
       home,
       join(home, "Downloads", "thing"),

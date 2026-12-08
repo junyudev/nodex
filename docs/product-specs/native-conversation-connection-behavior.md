@@ -34,8 +34,9 @@ folder when a directory source matches it, contains it, or belongs to the same G
 including linked worktrees. For an eligible folder with no Project, import creates a Project at
 the repository’s main checkout or at the working folder itself outside Git. A recognizable
 repository remote supplies the Project name as `owner/name`. Chats from excluded folders or
-folders owned only by archived Projects stay in Chats. Each row previews its placement, and the
-selection shows how many Projects it will create.
+folders owned only by archived Projects stay in Chats. On Windows, drive paths match regardless
+of letter case or slash direction, including paths reported by Git. Each row previews its
+placement, and the selection shows how many Projects it will create.
 
 A missing working folder requires an existing replacement before the copy can be imported.
 The replacement determines placement. The imported chat keeps its selected execution folder,
