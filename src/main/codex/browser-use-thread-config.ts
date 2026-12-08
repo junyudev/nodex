@@ -87,6 +87,7 @@ function buildNodeReplServer(
   windows?: WindowsReplOptions,
 ) {
   const mac = bundle.manifest.targetPlatform === "darwin";
+  const marketplacePlatform = windows ? "win32" : undefined;
   const targetPath = windows ? path.win32 : path;
   const availableBackendsValue = availableBackends.join(",");
   // app-server installs local marketplace plugins into versioned directories
@@ -97,7 +98,7 @@ function buildNodeReplServer(
     codexHome,
     "plugins",
     "cache",
-    nodexDesktopToolMarketplaceName(runtimeStateHome, windows ? "win32" : undefined),
+    nodexDesktopToolMarketplaceName(runtimeStateHome, marketplacePlatform),
   );
   const trustedCodePaths = [runtimeStateHome, installedPluginCache, bundle.rootPath].join(
     targetPath.delimiter,
@@ -132,7 +133,7 @@ function buildNodeReplServer(
   };
   const platform = windows ? "win32" : bundle.manifest.targetPlatform;
   const plugins = targetPath.join(
-    desktopToolMarketplaceRoot(runtimeStateHome, platform),
+    desktopToolMarketplaceRoot(runtimeStateHome, marketplacePlatform),
     "plugins",
   );
   const computerUse = Boolean(windows?.computerUse || computerUseRuntime);

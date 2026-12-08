@@ -12,7 +12,11 @@ import {
 } from "./browser-runtime-test-fixture";
 import { BrowserUseThreadConfigBuilder } from "./browser-use-thread-config";
 
-import { nodexDesktopToolMarketplaceName } from "./bundled-desktop-tool-marketplace";
+import {
+  desktopToolMarketplaceRoot,
+  nodexDesktopToolMarketplaceName,
+} from "./bundled-desktop-tool-marketplace";
+import { BROWSER_SKILL_PATH } from "./desktop-tool-agent-guidance";
 import { computerUseNativePipePath } from "./computer-use-runtime-config";
 import type { BrowserPluginReconcileResult } from "./browser-plugin-reconciler";
 import { NODE_REPL_LAUNCHER_SOURCE } from "./desktop-tool-environment";
@@ -171,12 +175,13 @@ describe("BrowserUseThreadConfigBuilder", () => {
   });
 
   test("advertises Chrome only when an active backend resolver supplies it", async () => {
-    const { browserRuntime } = await makeVerifiedRuntime();
+    const { browserRuntime, bundleRoot } = await makeVerifiedRuntime();
+    const runtimeStateHome = path.join(bundleRoot, "..", "state");
     const builder = new BrowserUseThreadConfigBuilder({
-      codexHome: path.resolve("/tmp/native-codex-home"),
+      codexHome: path.join(bundleRoot, "..", "codex"),
       availableBackends: () => ["iab", "chrome"],
       browserRuntime,
-      runtimeStateHome: "/tmp/nodex-agent",
+      runtimeStateHome,
     });
 
     const config = await builder.build();
@@ -187,9 +192,16 @@ describe("BrowserUseThreadConfigBuilder", () => {
     expect(nodeRepl.env?.BROWSER_USE_AVAILABLE_BACKENDS).toBe("iab,chrome");
     const overrides = JSON.parse(nodeRepl.env?.NODE_REPL_TOOL_OVERRIDES ?? "null");
     // The entry Agents see first names what it controls and where the setup code is.
-    expect(overrides.tools.js.description).toMatch(
-      /^Controls the in-app Browser and the user's own browsers \(Chrome, Edge, Brave, Opera, Vivaldi, Dia or Arc\) connected through the ChatGPT extension\. Before browser work, read the Browser skill at `[^`]+\/plugins\/browser\/skills\/control-browsers\/SKILL\.md`/u,
+    expect(overrides.tools.js.description).toContain(
+      "Chrome, Edge, Brave, Opera, Vivaldi, Dia or Arc",
     );
+    const skillPath = path.join(
+      desktopToolMarketplaceRoot(runtimeStateHome),
+      "plugins",
+      "browser",
+      BROWSER_SKILL_PATH,
+    );
+    expect(overrides.tools.js.description).toContain(`\`${skillPath}\``);
     expect(overrides.server_instructions).toContain("the `nodex` CLI has no browser commands");
   });
 

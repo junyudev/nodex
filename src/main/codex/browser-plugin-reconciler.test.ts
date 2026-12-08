@@ -409,12 +409,12 @@ describe("BrowserPluginReconciler", () => {
           [`plugins.computer-use@${fixture.marketplaceName}.enabled`]: false,
           "mcp_servers.node_repl": {
             enabled: true,
-            env: {
-              BROWSER_USE_AVAILABLE_BACKENDS: "iab",
-              NODE_REPL_TOOL_OVERRIDES: expect.stringContaining(skillPath),
-            },
+            env: { BROWSER_USE_AVAILABLE_BACKENDS: "iab" },
           },
         });
+        const repl = config?.["mcp_servers.node_repl"] as { env?: Record<string, string> };
+        const overrides = JSON.parse(repl.env?.NODE_REPL_TOOL_OVERRIDES ?? "null");
+        expect(overrides.tools.js.description).toContain(`\`${skillPath}\``);
       }
       expect(fs.existsSync(skillPath)).toBe(true);
       expect(warnings).toEqual([

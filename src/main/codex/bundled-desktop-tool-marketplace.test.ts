@@ -166,8 +166,9 @@ describe("materializeBundledDesktopToolMarketplace", () => {
 
     // The skill names every browser it controls and imports its client from where it lives.
     expect(skill).toMatch(/^---\nname: control-browsers\ndescription: "Control web browsers/u);
-    expect(skill).toContain(
-      `await import(${JSON.stringify(path.join(result.browser.rootPath, "scripts", "browser-client.mjs"))})`,
+    const moduleLiteral = /await import\(("(?:[^"\\]|\\.)*")\)/u.exec(skill)?.[1];
+    expect(moduleLiteral ? path.normalize(JSON.parse(moduleLiteral)) : null).toBe(
+      path.join(result.browser.rootPath, "scripts", "browser-client.mjs"),
     );
     expect(skill).not.toContain("<plugin root>");
     expect(fs.existsSync(path.join(result.browser.rootPath, "docs", "SKILL.md"))).toBe(false);
