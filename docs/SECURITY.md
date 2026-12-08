@@ -590,6 +590,19 @@ provides attribution, and removing it drops Agent authorship.
   listed chain enters an application bundle, or when a tool starts compiling
   globs from untrusted input. Reassess the Grep guard when upgrading the
   bundled Claude Code executable.
+- [GHSA-c6wh-w8c3-cv3g](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g) is accepted
+  for `glob@7.2.3`, reached only through installer packaging: Electron
+  Builder's pinned `@electron/asar@3.4.1` (also used by `@electron/universal`
+  and `electron-winstaller`) and `electron-winstaller → temp → rimraf@2.6.3`.
+  The advisory concerns glob 9 and later, which paste the resolved `root` or
+  `cwd` into absolute `ignore` patterns; glob 7 matches each `ignore` pattern
+  directly against candidate paths and never composes it with a root. None of
+  these callers passes `ignore`, their inputs are build directories, and no
+  application bundle includes this copy. Every glob 9 or later resolves to the
+  patched 14.0.7 through the `glob@>=9` override. Upgrading would force the
+  incompatible asar 4 and rimraf 4 APIs onto pinned packaging tools. Remove the
+  exception when Electron Builder and `electron-winstaller` leave glob 7, and
+  reassess it before any caller passes `ignore` to this copy.
 
 ### Release supply chain
 

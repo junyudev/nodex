@@ -127,6 +127,8 @@ audit:
     - GHSA-hp3w-g68c-fv3c
     # The lockfile copy runs in repository tooling. See docs/SECURITY.md.
     - GHSA-fc5q-39xc-vjpf
+    # Packaging-only glob 7 lacks the glob 9+ root-composed ignore path; see docs/SECURITY.md.
+    - GHSA-c6wh-w8c3-cv3g
 
 allowBuilds:
   "@parcel/watcher": true
