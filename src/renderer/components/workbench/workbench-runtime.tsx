@@ -313,8 +313,6 @@ import {
   resolveAutoSettleIdleBefore,
   type SidebarAutoSettleDays,
   type SidebarChatPreviewLines,
-  type SidebarProjectsPerRow,
-  DEFAULT_SIDEBAR_PROJECTS_PER_ROW,
   type SidebarOptionalShelf,
   type SidebarOrganize,
 } from "@/lib/sidebar-chat-lifecycle";
@@ -628,7 +626,6 @@ export interface WorkbenchRuntimeProps {
     recentHomeScopes?: readonly HomeScope[];
     hiddenShelves?: readonly SidebarOptionalShelf[];
     previewLines?: SidebarChatPreviewLines;
-    projectsPerRow?: SidebarProjectsPerRow;
     autoSettleDays?: SidebarAutoSettleDays;
   };
   pageStageCloseRef: React.RefObject<(() => Promise<void>) | null>;
@@ -672,7 +669,6 @@ export interface WorkbenchRuntimeProps {
   rememberHomeScope?: (scope: HomeScope) => void;
   setSidebarHiddenShelves?: (shelves: readonly SidebarOptionalShelf[]) => void;
   setSidebarPreviewLines?: (lines: SidebarChatPreviewLines) => void;
-  setSidebarProjectsPerRow?: (projectsPerRow: SidebarProjectsPerRow) => void;
   setSidebarAutoSettleDays?: (days: SidebarAutoSettleDays) => void;
   recentPageSessions?: readonly RecentPageSession[];
   projectPickerOpenTick?: number;
@@ -690,7 +686,6 @@ const ignoreRememberHomeScope = (_scope: HomeScope) => {};
 const NO_RECENT_HOME_SCOPES: readonly HomeScope[] = [];
 const NO_HIDDEN_SHELVES: readonly SidebarOptionalShelf[] = [];
 const ignoreSidebarPreviewLinesChange = (_lines: SidebarChatPreviewLines) => {};
-const ignoreSidebarProjectsPerRowChange = (_projectsPerRow: SidebarProjectsPerRow) => {};
 const ignoreSidebarAutoSettleDaysChange = (_days: SidebarAutoSettleDays) => {};
 /** How often an open window settles long-idle chats. */
 const IDLE_CHAT_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
@@ -738,7 +733,6 @@ export function WorkbenchRuntime({
   rememberHomeScope,
   setSidebarHiddenShelves,
   setSidebarPreviewLines,
-  setSidebarProjectsPerRow,
   setSidebarAutoSettleDays,
   onNavigationStateChange,
   onRegisterCommandPort,
@@ -2863,8 +2857,6 @@ export function WorkbenchRuntime({
     onHiddenShelvesChange: setSidebarHiddenShelves ?? ignoreSidebarHiddenShelvesChange,
     previewLines: sidebar?.previewLines ?? DEFAULT_SIDEBAR_CHAT_PREVIEW_LINES,
     onPreviewLinesChange: setSidebarPreviewLines ?? ignoreSidebarPreviewLinesChange,
-    projectsPerRow: sidebar?.projectsPerRow ?? DEFAULT_SIDEBAR_PROJECTS_PER_ROW,
-    onProjectsPerRowChange: setSidebarProjectsPerRow ?? ignoreSidebarProjectsPerRowChange,
     autoSettleDays: sidebarAutoSettleDays,
     onAutoSettleDaysChange: setSidebarAutoSettleDays ?? ignoreSidebarAutoSettleDaysChange,
     openLane: sidebarOpenLane,

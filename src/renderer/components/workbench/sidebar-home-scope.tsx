@@ -610,7 +610,6 @@ export function SidebarHiddenPlaces({
   onExpandedChange,
   onShowAll,
   showAllShortcutLabel,
-  childrenClassName,
   children,
 }: {
   names: readonly string[];
@@ -620,8 +619,6 @@ export function SidebarHiddenPlaces({
   /** Brings every place back into view. */
   onShowAll: () => void;
   showAllShortcutLabel?: string;
-  /** How the unfolded places lay out: rows, or tiles in a grid. */
-  childrenClassName?: string;
   children: ReactNode;
 }) {
   const intl = useIntl();
@@ -629,10 +626,8 @@ export function SidebarHiddenPlaces({
   return (
     <div className="flex flex-col" data-app-action-sidebar-hidden-places="">
       {expanded ? (
-        <div className="@container">
-          <div className={childrenClassName ?? "flex flex-col"} role="list">
-            {children}
-          </div>
+        <div className="flex flex-col @container" role="list">
+          {children}
         </div>
       ) : null}
       <div className={cn(CODEX_SIDEBAR_DEFAULT_PAGER_ROW_CLASS, "group/folder-row min-w-0")}>

@@ -31,7 +31,7 @@ import {
   resolveCodexPageSearchShortcutLabel,
   type CodexProjectRowDndCapability,
 } from "./codex-sidebar";
-import { SidebarDropIndicator, SidebarTileDropIndicator } from "./sidebar-drop-indicator";
+import { SidebarDropIndicator } from "./sidebar-drop-indicator";
 import type { SidebarLibraryDragResource } from "./sidebar-library-dnd";
 import {
   SIDEBAR_SCROLL_AREA_CLASS,
@@ -102,7 +102,6 @@ import {
   type SidebarLifecycleChat,
   type SidebarOptionalShelf,
   type SidebarOrganize,
-  type SidebarProjectsPerRow,
 } from "@/lib/sidebar-chat-lifecycle";
 import { resolveSidebarGroupStatus, SIDEBAR_GROUP_STATUS_LABELS } from "@/lib/sidebar-status";
 import { SidebarStatusIndicator } from "./sidebar-status-indicator";
@@ -196,24 +195,6 @@ import {
 import { WorkbenchSidebarFrame, type WorkbenchSidebarFrameProps } from "./workbench-sidebar-frame";
 type ProjectSession = ProjectSessionDomain;
 const IDLE_SESSION_COLLECTION_STATE = { kind: "idle" } as const;
-
-/**
- * Projects side by side as tiles, each at least 110px wide: a narrow sidebar sets fewer than were
- * asked for. The list itself is the container they measure; the tile drop indicator stands upright
- * from the same 13.75rem width the second column appears at.
- */
-const PROJECT_TILE_GRID_CLASS: Readonly<Record<SidebarProjectsPerRow, string>> = {
-  1: "flex flex-col",
-  2: "grid grid-cols-1 gap-x-2 @min-[13.75rem]:grid-cols-2",
-  3: "grid grid-cols-1 gap-x-2 @min-[13.75rem]:grid-cols-2 @min-[20.625rem]:grid-cols-3",
-};
-
-/** How many columns a tile grid lays out now: its container decides, not the setting. */
-function tileGridColumnCount(grid: HTMLElement | null): number {
-  if (!grid) return 1;
-  const columns = getComputedStyle(grid).gridTemplateColumns;
-  return columns === "none" ? 1 : columns.split(" ").filter(Boolean).length;
-}
 
 function SidebarSessionCollectionFallback({
   state,
@@ -346,9 +327,6 @@ export interface SidebarChatLifecycle {
   /** The lines its rows give to what each chat is about. */
   readonly previewLines: SidebarChatPreviewLines;
   readonly onPreviewLinesChange: (lines: SidebarChatPreviewLines) => void;
-  /** How many Projects Attention view sets side by side. */
-  readonly projectsPerRow: SidebarProjectsPerRow;
-  readonly onProjectsPerRowChange: (projectsPerRow: SidebarProjectsPerRow) => void;
 }
 
 /**
@@ -390,11 +368,8 @@ function SidebarProjectGroupRowsContent({
   loading,
   reorderGroups,
   renderProjectGroup,
-  perRow = 1,
   segmentOf,
 }: {
-  /** Projects set side by side as tiles; one is the plain list of rows. */
-  perRow?: SidebarProjectsPerRow;
   /** Runs a Project keeps to while it moves, such as the pinned ones that lead the list. */
   segmentOf?: (projectId: string) => string;
   visibleItems: CodexSidebarProjectGroup[];
@@ -416,14 +391,10 @@ function SidebarProjectGroupRowsContent({
     () => new Map(visibleItems.map((group) => [group.project.id, group] as const)),
     [visibleItems],
   );
-  const tiled = perRow > 1;
-  const gridRef = useRef<HTMLDivElement>(null);
   const reorder = useSidebarGroupReorderController({
     groupIds: visibleGroupIds,
     reorderGroups,
     segmentOf,
-    // Tiles side by side take their place left or right of a tile, in reading order.
-    getAxis: () => (tiled && tileGridColumnCount(gridRef.current) > 1 ? "inline" : "block"),
   });
   const orderedVisibleItems = useMemo(
     () =>
@@ -435,7 +406,7 @@ function SidebarProjectGroupRowsContent({
 
   return (
     <div className="isolate flex flex-col [contain:layout]">
-      <SidebarProjectSortableContext groupIds={reorder.groupIds} layout={tiled ? "grid" : "list"}>
+      <SidebarProjectSortableContext groupIds={reorder.groupIds}>
         <div
           className="flex flex-col"
           role="list"
@@ -446,26 +417,13 @@ function SidebarProjectGroupRowsContent({
         >
           <SidebarPaginatedRows>
             {orderedVisibleItems.length > 0 ? (
-              <div className="@container">
-                <div ref={gridRef} className={PROJECT_TILE_GRID_CLASS[perRow]}>
-                  {orderedVisibleItems.map((group, index) =>
-                    tiled ? (
-                      // A tile carries the rail on the side the drop lands, so the grid's cells
-                      // stay the tiles alone.
-                      <div key={group.project.id} className="relative min-w-0">
-                        {renderProjectGroup(group, reorder.controller)}
-                        {reorder.dropTarget?.anchor.groupId === group.project.id ? (
-                          <SidebarTileDropIndicator edge={reorder.dropTarget.anchor.edge} />
-                        ) : null}
-                      </div>
-                    ) : (
-                      <Fragment key={group.project.id}>
-                        {reorder.dropIndicatorIndex === index ? <SidebarDropIndicator /> : null}
-                        {renderProjectGroup(group, reorder.controller)}
-                      </Fragment>
-                    ),
-                  )}
-                </div>
+              <div className="flex flex-col @container">
+                {orderedVisibleItems.map((group, index) => (
+                  <Fragment key={group.project.id}>
+                    {reorder.dropIndicatorIndex === index ? <SidebarDropIndicator /> : null}
+                    {renderProjectGroup(group, reorder.controller)}
+                  </Fragment>
+                ))}
               </div>
             ) : (
               <div
@@ -480,7 +438,7 @@ function SidebarProjectGroupRowsContent({
                   : emptyText}
               </div>
             )}
-            {!tiled && reorder.dropIndicatorIndex === orderedVisibleItems.length ? (
+            {reorder.dropIndicatorIndex === orderedVisibleItems.length ? (
               <SidebarDropIndicator />
             ) : null}
           </SidebarPaginatedRows>
@@ -2085,7 +2043,6 @@ function SidebarThreadOrganizerSections({
     currentSectionId: string | null = null,
     // A Project Home hides is a place to open and to show again, with no chats to unfold.
     hidden = false,
-    tile = false,
   ) => {
     // In Attention view, a Project is its Inbox; its chats sit in their lanes unless Home's scope
     // leaves them out.
@@ -2115,7 +2072,6 @@ function SidebarThreadOrganizerSections({
         inboxCount={projectInboxes.counts[project.id] ?? 0}
         inboxWaiting={projectInboxes.waiting[project.id] === true}
         chatsListed={chatsListed}
-        tile={tile}
         threadItems={projectThreadItems}
         onActivate={() =>
           arrangedByAttention || hidden
@@ -2190,14 +2146,12 @@ function SidebarThreadOrganizerSections({
       onExtraPagesChange: (extraPages: number) => void;
       emptyText?: string;
       readsProjectWindow?: boolean;
-      /** Projects side by side as tiles; tiles show as many rows as the list shows Projects. */
-      perRow?: SidebarProjectsPerRow;
     },
   ) => (
     <SidebarPaginatedItems
       items={groups}
       getKey={(group) => group.project.id}
-      maxItems={CODEX_SIDEBAR_PROJECT_GROUP_MAX_GROUPS * (options.perRow ?? 1)}
+      maxItems={CODEX_SIDEBAR_PROJECT_GROUP_MAX_GROUPS}
       extraPages={options.extraPages}
       onExtraPagesChange={options.onExtraPagesChange}
       forcedVisibleKey={activeProjectId}
@@ -2216,7 +2170,6 @@ function SidebarThreadOrganizerSections({
         const visibleGroupIds = pagination.visibleItems.map((group) => group.project.id);
         return (
           <SidebarProjectGroupRowsContent
-            perRow={options.perRow}
             visibleItems={pagination.visibleItems}
             pager={pager}
             emptyText={
@@ -2238,13 +2191,7 @@ function SidebarThreadOrganizerSections({
               return reorderVisibleProjectGroups(visibleGroupIds, nextVisibleGroupIds);
             }}
             renderProjectGroup={(group, groupDndController) =>
-              renderProjectGroup(
-                group,
-                { controller: groupDndController },
-                null,
-                false,
-                (options.perRow ?? 1) > 1,
-              )
+              renderProjectGroup(group, { controller: groupDndController })
             }
           />
         );
@@ -2260,7 +2207,7 @@ function SidebarThreadOrganizerSections({
     />
   ) : null;
   const chooseProjects = () => lifecycle.onHomeScopePickerOpenChange(true);
-  const renderHiddenPlaces = (perRow: SidebarProjectsPerRow) => (
+  const renderHiddenPlaces = () => (
     <SidebarHiddenPlaces
       names={hiddenPlaceNames}
       status={hiddenPlacesStatus}
@@ -2268,11 +2215,8 @@ function SidebarThreadOrganizerSections({
       onExpandedChange={setHiddenPlacesExpanded}
       onShowAll={() => lifecycle.onHomeScopeChange(ALL_HOME_SCOPE)}
       showAllShortcutLabel={lifecycle.homeScopeAllShortcutLabel}
-      childrenClassName={perRow > 1 ? PROJECT_TILE_GRID_CLASS[perRow] : undefined}
     >
-      {hiddenProjectGroups.map((group) =>
-        renderProjectGroup(group, undefined, null, true, perRow > 1),
-      )}
+      {hiddenProjectGroups.map((group) => renderProjectGroup(group, undefined, null, true))}
       {projectlessHidden ? (
         <SidebarProjectlessPlaceRow
           status={homeScopePlaceStatus(projectlessActivity)}
@@ -2485,9 +2429,8 @@ function SidebarThreadOrganizerSections({
               onExtraPagesChange: (extraPages) =>
                 onSidebarListExtraPagesChange("projectInboxes", extraPages),
               readsProjectWindow: true,
-              perRow: lifecycle.projectsPerRow,
             })}
-            {renderHiddenPlaces(lifecycle.projectsPerRow)}
+            {renderHiddenPlaces()}
           </CodexSidebarSection>
         ) : null}
         {pinnedLeads ? (
@@ -2658,7 +2601,7 @@ function SidebarThreadOrganizerSections({
               onSidebarListExtraPagesChange("projects", extraPages),
             readsProjectWindow: true,
           })}
-          {renderHiddenPlaces(1)}
+          {renderHiddenPlaces()}
         </CodexSidebarSection>
       ) : null}
       {listsTreePlace(null) ? (
@@ -3186,8 +3129,6 @@ export function ProjectSessionSidebar({
                       onHiddenShelvesChange={lifecycle.onHiddenShelvesChange}
                       previewLines={lifecycle.previewLines}
                       onPreviewLinesChange={lifecycle.onPreviewLinesChange}
-                      projectsPerRow={lifecycle.projectsPerRow}
-                      onProjectsPerRowChange={lifecycle.onProjectsPerRowChange}
                     />
                   }
                   projectInboxes={{

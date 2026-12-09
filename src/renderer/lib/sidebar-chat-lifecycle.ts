@@ -325,16 +325,6 @@ export type SidebarChatPreviewLines = 0 | 1 | 2;
 export const SIDEBAR_CHAT_PREVIEW_LINE_OPTIONS = [2, 1, 0] as const;
 export const DEFAULT_SIDEBAR_CHAT_PREVIEW_LINES = 2;
 
-/** How many Projects Attention view sets side by side; a narrow sidebar sets fewer. */
-export type SidebarProjectsPerRow = 1 | 2 | 3;
-
-export const SIDEBAR_PROJECTS_PER_ROW_OPTIONS = [1, 2, 3] as const;
-export const DEFAULT_SIDEBAR_PROJECTS_PER_ROW = 1;
-
-export function normalizeSidebarProjectsPerRow(value: unknown): SidebarProjectsPerRow {
-  return value === 1 || value === 2 || value === 3 ? value : DEFAULT_SIDEBAR_PROJECTS_PER_ROW;
-}
-
 export function normalizeSidebarChatPreviewLines(value: unknown): SidebarChatPreviewLines {
   return value === 0 || value === 1 || value === 2 ? value : DEFAULT_SIDEBAR_CHAT_PREVIEW_LINES;
 }

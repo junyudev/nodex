@@ -60,7 +60,6 @@ describe("Workbench profile preferences", () => {
         chatOrder: "manual",
         hiddenShelves: ["settled", "active", "working"],
         previewLines: 0,
-        projectsPerRow: 7,
       },
       recentPageSessions: [
         {
@@ -111,8 +110,6 @@ describe("Workbench profile preferences", () => {
       hiddenShelves: ["working", "settled"],
       // Turning previews off is a choice of its own, not a missing value.
       previewLines: 0,
-      // A count of tiles Nodex cannot lay out reads as the default.
-      projectsPerRow: 1,
       autoSettleDays: 7,
     });
     expect(preferences.recentPageSessions).toHaveLength(1);

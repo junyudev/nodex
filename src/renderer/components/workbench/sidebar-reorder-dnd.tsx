@@ -89,20 +89,18 @@ interface SidebarDragCollision {
   activeId: DragMoveEvent["active"]["id"];
   collisions: DragMoveEvent["collisions"];
   over: DragMoveEvent["over"];
-  pointerX: number | null;
   pointerY: number | null;
 }
 
 function resolveSidebarDragFrame<Event extends DragMoveEvent>(
   event: Event,
   collision: SidebarDragCollision | null,
-): { event: Event; pointerX: number | null; pointerY: number | null } {
+): { event: Event; pointerY: number | null } {
   if (collision === null || collision.activeId !== event.active.id) {
-    return { event, pointerX: null, pointerY: null };
+    return { event, pointerY: null };
   }
   return {
     event: { ...event, collisions: collision.collisions, over: collision.over },
-    pointerX: collision.pointerX,
     pointerY: collision.pointerY,
   };
 }
@@ -397,7 +395,6 @@ export function SidebarReorderDndProvider({
       latestCollisionRef.current = {
         activeId: args.active.id,
         collisions,
-        pointerX: args.pointerCoordinates?.x ?? null,
         pointerY: args.pointerCoordinates?.y ?? null,
         over:
           container && rect
@@ -497,13 +494,10 @@ export function SidebarReorderDndProvider({
   const refreshDragTarget = useCallback(
     (sensorEvent: DragMoveEvent | DragOverEvent) => {
       lastDragEventRef.current = sensorEvent;
-      const { event, pointerX, pointerY } = resolveSidebarDragFrame(
-        sensorEvent,
-        latestCollisionRef.current,
-      );
+      const { event, pointerY } = resolveSidebarDragFrame(sensorEvent, latestCollisionRef.current);
       const projectPayload = readSidebarGroupDndPayload(event.active.data.current);
       if (projectPayload) {
-        projectPayload.controller.handleDragOver?.(event, pointerY, pointerX);
+        projectPayload.controller.handleDragOver?.(event, pointerY);
         const itemTarget = projectItemTargetDetails(event.over?.data.current);
         const nextDestinationController =
           itemTarget?.controller !== projectPayload.controller ? itemTarget?.controller : null;
@@ -511,7 +505,7 @@ export function SidebarReorderDndProvider({
           cancelDestinationController();
           destinationControllerRef.current = nextDestinationController ?? null;
         }
-        nextDestinationController?.handleDragOver?.(event, pointerY, pointerX);
+        nextDestinationController?.handleDragOver?.(event, pointerY);
         return;
       }
       const sectionPayload = readSidebarSectionRootDndPayload(event.active.data.current);
@@ -587,10 +581,7 @@ export function SidebarReorderDndProvider({
         cancelGesture(source.event);
         return;
       }
-      const { event, pointerX, pointerY } = resolveSidebarDragFrame(
-        sensorEvent,
-        latestCollisionRef.current,
-      );
+      const { event, pointerY } = resolveSidebarDragFrame(sensorEvent, latestCollisionRef.current);
       const destinationController = destinationControllerRef.current;
       destinationControllerRef.current = null;
       resetGestureState();
@@ -603,7 +594,7 @@ export function SidebarReorderDndProvider({
           projectPayload.itemId !== undefined &&
           itemTarget?.controller === projectPayload.controller
         ) {
-          projectPayload.controller.handleDragEnd(event, pointerY, pointerX);
+          projectPayload.controller.handleDragEnd(event, pointerY);
           return;
         }
         const dropTarget = resolveSidebarProjectExternalDropTarget(event, pointerY);
@@ -620,7 +611,7 @@ export function SidebarReorderDndProvider({
           return;
         }
 
-        projectPayload.controller.handleDragEnd(event, pointerY, pointerX);
+        projectPayload.controller.handleDragEnd(event, pointerY);
         return;
       }
 
