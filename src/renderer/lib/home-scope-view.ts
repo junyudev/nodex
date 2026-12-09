@@ -2,11 +2,11 @@ import { getIntl } from "@/lib/i18n";
 import {
   ALL_HOME_SCOPE,
   homeScopeIncludes,
-  homeScopeOnly,
+  homeScopeShownMembers,
   homeScopeSingleProjectId,
-  homeScopeSize,
   hideFromHomeScope,
   showInHomeScope,
+  soloHomeScope,
   type HomeScope,
   type HomeScopeMember,
 } from "../../shared/home-scope";
@@ -33,14 +33,17 @@ export function homeScopePlaceStatus(
 
 /**
  * Where a new chat starts: in the place the person is, when Home shows it, otherwise in the first
- * place the scope holds. The sidebar's New chat and the New chat shortcut share this rule.
+ * Project Home shows, or without a Project when it shows none. The sidebar's New chat and the New
+ * chat shortcut share this rule.
  */
 export function resolveHomeNewChatProjectId(
   scope: HomeScope,
   locationProjectId: string | null,
+  everyMember: readonly HomeScopeMember[],
 ): string | null {
-  if (scope.kind === "all" || homeScopeIncludes(scope, locationProjectId)) return locationProjectId;
-  return scope.projectIds[0] ?? null;
+  if (homeScopeIncludes(scope, locationProjectId)) return locationProjectId;
+  const shown = scope.solo.length > 0 ? scope.solo : homeScopeShownMembers(scope, everyMember);
+  return shown.find((member): member is string => member !== null) ?? null;
 }
 
 /**
@@ -82,16 +85,19 @@ type HomeScopeMenuActionId =
 
 /**
  * What a place's or chat's menu offers for Home's scope. A place, a Project or the chats without
- * one, can be shown alone, hidden from Home or shown in it again; a chat offers its place alone.
- * The one place still in view offers every Project instead, since hiding it would leave nothing.
+ * one, can be soloed (`Show only`), muted (`Hide from Home`) or shown in Home again; a chat offers
+ * its place alone. The one place still in view offers every Project instead, since hiding it
+ * would leave nothing.
  */
 export function buildHomeScopeMenuItems(
   scope: HomeScope,
   member: HomeScopeMember,
   subject: "place" | "chat",
+  everyMember: readonly HomeScopeMember[],
 ): NativeContextMenuItem[] {
   const intl = getIntl();
-  if (homeScopeSize(scope) === 1 && homeScopeIncludes(scope, member)) {
+  const shown = homeScopeShownMembers(scope, everyMember);
+  if (shown.length === 1 && shown[0] === member) {
     return [
       {
         id: HOME_SCOPE_MENU_ACTION_IDS.all,
@@ -157,7 +163,7 @@ export function applyHomeScopeMenuAction(
 ): HomeScope | null {
   switch (actionId as HomeScopeMenuActionId) {
     case HOME_SCOPE_MENU_ACTION_IDS.only:
-      return homeScopeOnly(member);
+      return soloHomeScope(scope, member);
     case HOME_SCOPE_MENU_ACTION_IDS.hide:
       return hideFromHomeScope(scope, member, everyMember);
     case HOME_SCOPE_MENU_ACTION_IDS.show:
@@ -167,4 +173,27 @@ export function applyHomeScopeMenuAction(
     default:
       return null;
   }
+}
+
+/**
+ * Where the places sat when the person last changed Home's scope from one of them: in view, or
+ * folded among the hidden ones. Until they leave the sidebar each place keeps that list, so a
+ * switch they clicked stays under the pointer and the row beside it does not slide in.
+ */
+export interface HomePlaceHold {
+  /** The scope the person's change led to; a scope chosen any other way is a new list. */
+  readonly scopeKey: string;
+  readonly listed: ReadonlySet<HomeScopeMember>;
+  readonly hidden: ReadonlySet<HomeScopeMember>;
+}
+
+/** Whether a place sits among the places in view: where a hold keeps it, otherwise where Home shows it. */
+export function homePlaceListed(
+  member: HomeScopeMember,
+  shown: boolean,
+  hold: HomePlaceHold | null,
+): boolean {
+  if (hold?.listed.has(member)) return true;
+  if (hold?.hidden.has(member)) return false;
+  return shown;
 }

@@ -345,14 +345,22 @@ fn read_task_window_in_scope(
             return Err(not_found("Project task lane is unavailable"));
         }
     }
-    let chosen = match library_scope {
+    let places = match library_scope {
         Some(ProjectWorkspaceTaskLibraryScope::Chosen {
             project_ids,
             projectless,
-        }) => {
+        }) => Some(("chosen", project_ids, *projectless)),
+        Some(ProjectWorkspaceTaskLibraryScope::Except {
+            project_ids,
+            projectless,
+        }) => Some(("except", project_ids, *projectless)),
+        _ => None,
+    };
+    let places = places
+        .map(|(kind, project_ids, projectless)| {
             if project_ids.is_empty() && !projectless {
                 return Err(invalid(
-                    "A chosen Library scope must include at least one place",
+                    "A filtered Library scope must name at least one place",
                 ));
             }
             for id in project_ids {
@@ -361,12 +369,11 @@ fn read_task_window_in_scope(
             let mut ids = project_ids.iter().map(String::as_str).collect::<Vec<_>>();
             ids.sort_unstable();
             if ids.windows(2).any(|pair| pair[0] == pair[1]) {
-                return Err(invalid("A chosen Library scope names each Project once"));
+                return Err(invalid("A filtered Library scope names each Project once"));
             }
-            Some((ids, *projectless))
-        }
-        _ => None,
-    };
+            Ok((kind, ids, projectless))
+        })
+        .transpose()?;
     let query = query.map(str::trim).filter(|query| !query.is_empty());
     if query.is_some_and(|query| query.chars().count() > 200) {
         return Err(invalid("Task listing query exceeds 200 characters"));
@@ -375,11 +382,11 @@ fn read_task_window_in_scope(
     let normalized = normalize_request(request)?;
     // Pins and settlement order each Member's lanes, so a cursor belongs to its reader.
     let fingerprint = cursor::query_fingerprint(&(
-        "workspace_task_window_v11",
+        "workspace_task_window_v12",
         member,
         project_id,
         library_scope.is_some(),
-        &chosen,
+        &places,
         pinned_only,
         include_archived,
         placement_scope,
@@ -414,8 +421,8 @@ fn read_task_window_in_scope(
             Ok((*pin_bucket, *lane_order, coordinate.stable_id))
         })
         .transpose()?;
-    let scope_parameter = match &chosen {
-        Some((ids, _)) => SqlValue::Text(serde_json::json!(ids).to_string()),
+    let scope_parameter = match &places {
+        Some((_, ids, _)) => SqlValue::Text(serde_json::json!(ids).to_string()),
         None => project_id.map_or(SqlValue::Null, |id| SqlValue::Text(id.to_owned())),
     };
     let mut parameters = vec![
@@ -445,14 +452,23 @@ fn read_task_window_in_scope(
     let scope_predicate = if pinned_only {
         pinned.clone()
     } else {
-        match (&chosen, library_scope) {
-            (Some((ids, true)), _) if ids.is_empty() => "session.project_id IS NULL",
-            (Some((_, true)), _) => {
+        match library_scope {
+            Some(ProjectWorkspaceTaskLibraryScope::Chosen { project_ids, .. })
+                if project_ids.is_empty() => "session.project_id IS NULL",
+            Some(ProjectWorkspaceTaskLibraryScope::Chosen { projectless: true, .. }) => {
                 "(session.project_id IS NULL OR session.project_id IN (SELECT value FROM json_each(?1)))"
             }
-            (Some((_, false)), _) => "session.project_id IN (SELECT value FROM json_each(?1))",
-            (None, Some(_)) => "1",
-            (None, None) => "((?1 IS NULL AND session.project_id IS NULL) OR session.project_id = ?1)",
+            Some(ProjectWorkspaceTaskLibraryScope::Chosen { projectless: false, .. }) => {
+                "session.project_id IN (SELECT value FROM json_each(?1))"
+            }
+            Some(ProjectWorkspaceTaskLibraryScope::Except { projectless: true, .. }) => {
+                "(session.project_id IS NOT NULL AND session.project_id NOT IN (SELECT value FROM json_each(?1)))"
+            }
+            Some(ProjectWorkspaceTaskLibraryScope::Except { projectless: false, .. }) => {
+                "(session.project_id IS NULL OR session.project_id NOT IN (SELECT value FROM json_each(?1)))"
+            }
+            Some(ProjectWorkspaceTaskLibraryScope::All) => "1",
+            None => "((?1 IS NULL AND session.project_id IS NULL) OR session.project_id = ?1)",
         }
         .to_owned()
     };

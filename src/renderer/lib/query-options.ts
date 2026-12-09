@@ -1,6 +1,6 @@
 import { readModelCatalogForHost } from "../features/local-conversation/renderer-native-catalog";
 import { DEFAULT_CODEX_HOST_ID } from "../../shared/codex-host";
-import type { HomeScope } from "../../shared/home-scope";
+import type { HomeScopeFilter } from "../../shared/home-scope";
 import {
   infiniteQueryOptions,
   queryOptions,
@@ -149,19 +149,19 @@ export function projectSessionSummariesQueryOptions(
 
 /** One list of chats in the Home scope, for the reader's lifecycle. */
 export function librarySessionSummariesQueryOptions(
-  scope: HomeScope,
+  filter: HomeScopeFilter,
   order: NonNullable<ProjectSessionSummaryWindowInput["order"]>,
   lifecycle: NonNullable<ProjectSessionSummaryWindowInput["lifecycle"]>,
   query?: string | null,
 ) {
   const search = normalizeProjectSessionSummaryQuery(query);
   return queryOptions({
-    queryKey: queryKeys.projectSessions.librarySummaries(scope, order, lifecycle, search),
+    queryKey: queryKeys.projectSessions.librarySummaries(filter, order, lifecycle, search),
     queryFn: (context) =>
       fetchSessionSummaryWindow(
         context,
         null,
-        librarySessionSummaryLaneInput(scope, order, lifecycle, search),
+        librarySessionSummaryLaneInput(filter, order, lifecycle, search),
       ),
     ...sessionSummaryCacheOptions,
   });

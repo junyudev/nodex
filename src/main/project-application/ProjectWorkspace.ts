@@ -17,7 +17,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
 import type { CodexExecutionProfile } from "../../shared/codex-execution-profile";
-import { canonicalHomeScope, type HomeScope } from "../../shared/home-scope";
+import { homeScopeFilterKey } from "../../shared/home-scope";
 import { ProjectSessionClaimDraftCommandSchema } from "../../shared/schemas/project-session-commands";
 import {
   PageChatActivitySummaryInputSchema,
@@ -867,16 +867,19 @@ export const make: Effect.Effect<ProjectWorkspaceService, never, CoreModules | S
       Extract<ProjectWorkspaceRead, { kind: "task_window" }>["library_scope"]
     > =>
       evaluate("session.window.scope", () => {
-        const scope = (input?: HomeScope) => (input && canonicalHomeScope(input)) ?? null;
-        const first = scope(lanes[0]?.libraryScope);
-        const fingerprint = JSON.stringify(first);
-        if (lanes.some((lane) => JSON.stringify(scope(lane.libraryScope)) !== fingerprint))
+        const first = lanes[0]?.libraryScope ?? null;
+        const key = first && homeScopeFilterKey(first);
+        if (
+          lanes.some(
+            ({ libraryScope }) => (libraryScope ? homeScopeFilterKey(libraryScope) : null) !== key,
+          )
+        )
           throw new Error("Session lanes of one read share its scope");
         if (first && projectId !== null)
           throw new Error("A Library session read cannot also name a single Project");
-        if (first?.kind !== "chosen") return first;
+        if (!first || first.kind === "all") return first;
         return {
-          kind: "chosen",
+          kind: first.kind,
           project_ids: [...first.projectIds],
           projectless: first.projectless,
         };

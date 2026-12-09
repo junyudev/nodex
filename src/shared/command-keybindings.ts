@@ -873,7 +873,7 @@ export const CODEX_COMMAND_REGISTRY = [
   command(
     "chooseHomeScope",
     "Choose projects",
-    "Choose which projects Home shows",
+    "Choose which projects Home shows and whether to include chats without a project",
     176,
     "app",
     EDITABLE_SHORTCUT,
@@ -882,7 +882,7 @@ export const CODEX_COMMAND_REGISTRY = [
   command(
     "toggleHomeScope",
     "Show all projects or your choice",
-    "Switch Home between every project and the projects you chose last",
+    "Switch between showing every place in Home and restoring its last solo and mute settings",
     177,
     "app",
     EDITABLE_SHORTCUT,
@@ -1812,11 +1812,13 @@ const COMMAND_DESCRIPTION_MESSAGES = defineMessages({
   },
   chooseHomeScope: {
     id: "command.chooseHomeScope.description",
-    defaultMessage: "Choose which projects Home shows",
+    defaultMessage:
+      "Choose which projects Home shows and whether to include chats without a project",
   },
   toggleHomeScope: {
     id: "command.toggleHomeScope.description",
-    defaultMessage: "Switch Home between every project and the projects you chose last",
+    defaultMessage:
+      "Switch between showing every place in Home and restoring its last solo and mute settings",
   },
   findInThread: {
     id: "command.findInThread.description",

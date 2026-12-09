@@ -268,10 +268,11 @@ _Avoid_: arrange by attention, by attention.
 
 ### Home scope
 
-Home scope is the set of places a window's Home shows: every Project, or the Projects and
-the chats without a Project its person chose. Both sidebar arrangements, the Settled shelf
-and page, the Inbox entry and New chat follow it. It belongs to the window; navigating never
-changes it.
+Home scope is the set of places a window's Home shows, each Project and the chats without a
+Project, set in two layers as a mixer solos and mutes its tracks: a muted place stays out, and
+while any place is soloed only the soloed places show. A place is soloed or muted, never both.
+Both sidebar arrangements, the Settled shelf and page, the Inbox entry and New chat follow it.
+It belongs to the window; navigating never changes it.
 _Avoid_: project filter, focus mode, chats from.
 
 ### Active lane

@@ -20,7 +20,7 @@ import {
   type WorkbenchSessionCatalog,
 } from "@/lib/use-workbench-session-catalog";
 import type { Project, ProjectSession } from "../../../shared/types";
-import { homeScopeMembers, type HomeScope } from "../../../shared/home-scope";
+import { homeScopeFilter, type HomeScope } from "../../../shared/home-scope";
 import { homeScopeRowNamesProject } from "@/lib/home-scope-view";
 import { groupBySettledDay, type SettledDayBucket } from "./settled-chats-model";
 
@@ -102,7 +102,7 @@ export function SettledChatsRoute({
   const [search, setSearch] = useState("");
   const query = useDebouncedValue(search.trim(), SEARCH_DEBOUNCE_MS);
   const lane = useWorkbenchLibrarySessionLane({
-    scope,
+    filter: homeScopeFilter(scope),
     order: "settlement",
     lifecycle: "settled",
     enabled: true,
@@ -114,7 +114,8 @@ export function SettledChatsRoute({
   const [now] = useState(() => Date.now());
   const groups = groupBySettledDay(sessions, (session) => session.settledAt, now);
   const projectNames = new Map(projects.map((project) => [project.id, project.name]));
-  const scopeNames = homeScopeMembers(scope).map((member) =>
+  const soloing = scope.solo.length > 0;
+  const scopeNames = (soloing ? scope.solo : scope.muted).map((member) =>
     member === null
       ? intl.formatMessage({
           id: "settledChats.settledChatsRoute.projectless",
@@ -305,11 +306,17 @@ export function SettledChatsRoute({
               defaultMessage: "Chats you settled, most recent first. Reopen one to bring it back.",
             })
           : intl.formatMessage(
-              {
-                id: "settledChats.settledChatsRoute.scopedSubtitle",
-                defaultMessage:
-                  "Chats you settled in {places}, most recent first. Reopen one to bring it back.",
-              },
+              soloing
+                ? {
+                    id: "settledChats.settledChatsRoute.scopedSubtitle",
+                    defaultMessage:
+                      "Chats you settled in {places}, most recent first. Reopen one to bring it back.",
+                  }
+                : {
+                    id: "settledChats.settledChatsRoute.exceptSubtitle",
+                    defaultMessage:
+                      "Chats you settled outside {places}, most recent first. Reopen one to bring it back.",
+                  },
               { places: intl.formatList(scopeNames, { type: "conjunction" }) },
             )
       }

@@ -781,6 +781,90 @@ fn chosen_library_scope_filters_before_counting_and_keyset_paging() {
 }
 
 #[test]
+fn except_library_scope_filters_before_counting_and_keyset_paging() {
+    let w = seeded_workspace();
+    for project in ["kept", "muted", "quiet"] {
+        let id = format!("project:{project}");
+        create_project(&w.module, &format!("create-{project}"), &id);
+    }
+    for (name, project, activity) in [
+        ("kept1", Some("project:kept"), 500),
+        ("muted", Some("project:muted"), 450),
+        ("loose", None, 400),
+        ("quiet", Some("project:quiet"), 350),
+        ("kept2", Some("project:kept"), 300),
+    ] {
+        chat(&w, name, project, activity);
+    }
+    let except = |project_ids: &[&str], projectless| ProjectWorkspaceTaskLibraryScope::Except {
+        project_ids: project_ids.iter().map(|id| (*id).to_owned()).collect(),
+        projectless,
+    };
+    let page = |scope, after, first| {
+        try_page(
+            &w.module,
+            &context(),
+            Listing {
+                library_scope: Some(&scope),
+                ..chats(Open, Attention)
+            },
+            after,
+            first,
+        )
+    };
+
+    let first = page(except(&["project:muted", "project:quiet"], true), None, 1).unwrap();
+    assert_eq!(ids(&first), names(&["kept1"]));
+    assert_eq!(first.total_count, 2);
+    assert!(first.next_cursor.is_some());
+
+    let next = page(
+        except(&["project:quiet", "project:muted"], true),
+        first.next_cursor.clone(),
+        1,
+    )
+    .unwrap();
+    assert_eq!(ids(&next), names(&["kept2"]));
+    assert_eq!(next.total_count, 2);
+    assert!(next.next_cursor.is_none());
+    assert!(
+        page(
+            ProjectWorkspaceTaskLibraryScope::Chosen {
+                project_ids: vec!["project:muted".into(), "project:quiet".into()],
+                projectless: true,
+            },
+            first.next_cursor,
+            1,
+        )
+        .is_err()
+    );
+
+    let with_projectless =
+        page(except(&["project:muted", "project:quiet"], false), None, 10).unwrap();
+    assert_eq!(ids(&with_projectless), names(&["kept1", "loose", "kept2"]));
+    assert_eq!(with_projectless.total_count, 3);
+    let only_projects = page(except(&[], true), None, 10).unwrap();
+    assert_eq!(
+        ids(&only_projects),
+        names(&["kept1", "muted", "quiet", "kept2"])
+    );
+    assert_eq!(only_projects.total_count, 4);
+
+    for invalid_scope in [
+        except(&[], false),
+        except(&["project:muted", "project:muted"], true),
+        except(&[""], true),
+    ] {
+        assert_eq!(
+            page(invalid_scope, None, 1)
+                .expect_err("invalid scope")
+                .code,
+            CoreErrorCode::InvalidInput
+        );
+    }
+}
+
+#[test]
 fn attention_and_completion_orders_page_by_keyset() {
     let w = seeded_workspace();
     for (index, at) in [100, 200, 300, 400, 500, 500].into_iter().enumerate() {

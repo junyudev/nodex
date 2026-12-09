@@ -40,7 +40,7 @@ export interface WorkbenchWindowState {
   readonly location: WorkbenchLocation;
   readonly homeLocation: WorkbenchHomeLocation;
   readonly homeScope: HomeScope;
-  readonly lastChosenHomeScope: HomeScope | null;
+  readonly lastHomeScope: HomeScope | null;
   readonly databaseSearchByProject: Readonly<Record<string, string>>;
   readonly scenesByOwnerKey: Readonly<Record<string, WorkbenchSceneSnapshot>>;
   readonly history: WorkbenchLocationHistory;
@@ -59,7 +59,7 @@ export function createWorkbenchWindowState(
     location: snapshot.location,
     homeLocation: snapshot.homeLocation,
     homeScope: snapshot.homeScope,
-    lastChosenHomeScope: snapshot.lastChosenHomeScope,
+    lastHomeScope: snapshot.lastHomeScope,
     databaseSearchByProject: snapshot.databaseSearchByProject,
     scenesByOwnerKey: snapshot.scenesByOwnerKey,
     history: {
@@ -509,11 +509,11 @@ export function replaceWorkbenchWindowSnapshot(
 export function snapshotWorkbenchWindowState(state: WorkbenchWindowState): WorkbenchLayoutSnapshot {
   const location = getRestorableWorkbenchLocation(state.location);
   return {
-    version: 12,
+    version: 13,
     location,
     homeLocation: getWorkbenchHomeLocation(location) ?? state.homeLocation,
     homeScope: state.homeScope,
-    lastChosenHomeScope: state.lastChosenHomeScope,
+    lastHomeScope: state.lastHomeScope,
     databaseSearchByProject: {
       ...state.databaseSearchByProject,
     },

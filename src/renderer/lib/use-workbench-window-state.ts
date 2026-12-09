@@ -49,7 +49,7 @@ export function useWorkbenchWindowState(
       state,
       location: state.location,
       homeScope: state.homeScope,
-      lastChosenHomeScope: state.lastChosenHomeScope,
+      lastHomeScope: state.lastHomeScope,
       databaseSearchByProject: state.databaseSearchByProject,
       scenesByOwnerKey: state.scenesByOwnerKey,
       canNavigateBack: state.history.backStack.length > 0,

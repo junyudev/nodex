@@ -133,8 +133,8 @@ interface WorkbenchCommandPaletteHostProps {
   readonly onOpenSessionInNewWindow?: (session: ProjectSession) => Promise<void>;
   /** Where New chat starts: where the person is when Home shows it, else the scope's first place. */
   readonly newChatProjectId: string | null;
-  readonly homeScopeChosen: boolean;
-  readonly canReturnToChosenHomeScope: boolean;
+  readonly homeScopeNarrowed: boolean;
+  readonly canReturnToHomeScope: boolean;
   readonly chooseHomeScope: () => void;
   readonly toggleHomeScope: () => void;
 }
@@ -173,8 +173,8 @@ export function WorkbenchCommandPaletteHost({
   openKeyboardShortcuts,
   onOpenSessionInNewWindow,
   newChatProjectId,
-  homeScopeChosen,
-  canReturnToChosenHomeScope,
+  homeScopeNarrowed,
+  canReturnToHomeScope,
   chooseHomeScope,
   toggleHomeScope,
 }: WorkbenchCommandPaletteHostProps) {
@@ -260,8 +260,8 @@ export function WorkbenchCommandPaletteHost({
     canOpenSessionInNewWindow,
     commandKeymapState,
     gitBlameEnabled: activeLineBlame.enabled,
-    homeScopeChosen,
-    canReturnToChosenHomeScope,
+    homeScopeNarrowed,
+    canReturnToHomeScope,
   };
   const snoozeThread = (presetId: Parameters<typeof chatSnoozePresetTime>[0]) => {
     if (!activeSession) return;

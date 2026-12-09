@@ -122,7 +122,14 @@ import { SnoozeMenu, SnoozeStrip, useOpenCustomSnooze } from "@/components/share
 import type { PageTurnPhrase } from "@/lib/page-turn-phrase";
 import { PAGE_TURN_TONE_CLASS_NAME } from "./page-turn-chip";
 import { SidebarStatusIndicator } from "./sidebar-status-indicator";
-import { PROJECTLESS_PLACE, SHOW_PLACE_IN_HOME, useHomeScopeControls } from "./sidebar-home-scope";
+import {
+  HomeScopeMixBadge,
+  HomeScopeMixControls,
+  PROJECTLESS_PLACE,
+  SHOW_PLACE_IN_HOME,
+  useHomeScopeControls,
+  useHomeScopeMixState,
+} from "./sidebar-home-scope";
 import { homeScopeIncludes, showInHomeScope } from "../../../shared/home-scope";
 import { applyHomeScopeMenuAction, buildHomeScopeMenuItems } from "@/lib/home-scope-view";
 import { ChatWaitingIcon } from "@/components/shared/chat-waiting-icon";
@@ -703,7 +710,9 @@ export const CodexProjectActionsMenu = forwardRef<
           { project: project.name },
         )
       : undefined,
-    scopeItems: homeScope ? buildHomeScopeMenuItems(homeScope.scope, project.id, "place") : [],
+    scopeItems: homeScope
+      ? buildHomeScopeMenuItems(homeScope.scope, project.id, "place", homeScope.everyMember)
+      : [],
     paused: executionHold.paused,
     pinned: project.pinned,
     showPinAction: Boolean(onSetProjectPinned),
@@ -1122,29 +1131,37 @@ export interface CodexProjectRowDndCapability {
  */
 export function SidebarProjectlessPlaceRow({
   status,
+  mix = false,
   onShow,
 }: {
   status: SidebarGroupStatus | null;
+  /** Solo and mute switches, where places list one to a row. */
+  mix?: boolean;
   onShow: () => void;
 }) {
   const intl = useIntl();
   const name = intl.formatMessage(PROJECTLESS_PLACE);
   const showLabel = intl.formatMessage(SHOW_PLACE_IN_HOME, { place: name });
+  const mixState = useHomeScopeMixState(null);
   return (
     <CodexSidebarTreeRow role="listitem" data-app-action-sidebar-projectless-place="">
       <CodexSidebarRowLayout
         leadingSlot={<ChatIcon className="icon-xs opacity-50" />}
         actions={
           <div className="grid items-center">
-            {status ? (
-              <span className="pointer-events-none col-start-1 row-start-1 justify-self-end pe-0.5 group-hover/folder-row:invisible group-focus-within/folder-row:invisible">
-                <SidebarStatusIndicator
-                  status={status}
-                  label={SIDEBAR_GROUP_STATUS_LABELS[status]}
-                />
+            {status || mixState ? (
+              <span className="pointer-events-none col-start-1 row-start-1 flex items-center gap-1.5 justify-self-end pe-0.5 group-hover/folder-row:invisible group-focus-within/folder-row:invisible">
+                {mixState ? <HomeScopeMixBadge tone={mixState} /> : null}
+                {status ? (
+                  <SidebarStatusIndicator
+                    status={status}
+                    label={SIDEBAR_GROUP_STATUS_LABELS[status]}
+                  />
+                ) : null}
               </span>
             ) : null}
             <div className="col-start-1 row-start-1 flex gap-1">
+              {mix ? <HomeScopeMixControls member={null} place={name} /> : null}
               <SidebarProjectRowActionButton label={showLabel} onClick={onShow}>
                 <VisibilityIcon />
               </SidebarProjectRowActionButton>
@@ -1212,6 +1229,7 @@ export function CodexProjectRow({
   inboxCount = 0,
   inboxWaiting = false,
   chatsListed = expanded,
+  mix = false,
   children,
 }: {
   project: Project;
@@ -1250,11 +1268,17 @@ export function CodexProjectRow({
   inboxWaiting?: boolean;
   /** The sidebar lists this Project's chats, so the row does not summarize them. Open by default. */
   chatsListed?: boolean;
+  /**
+   * Solo and mute switches among the hover actions, where Projects list one to a row as places to
+   * open. A solo or mute shows at rest beside the Inbox count with or without them.
+   */
+  mix?: boolean;
   children?: ReactNode;
 }) {
   const intl = useIntl();
   const activity = mergeRuntimeProjectActivity(coreActivity, runtimeActivity);
   const homeVisibility = useProjectHomeVisibility(project);
+  const mixState = useHomeScopeMixState(project.id);
   // A Project in view offers a new chat on hover; a hidden one offers to show it again instead.
   const showInHome = homeVisibility?.shown === false ? homeVisibility.show : null;
   const sortableEnabled = dnd !== undefined;
@@ -1520,13 +1544,14 @@ export function CodexProjectRow({
             }
             actions={
               <div className="grid items-center">
-                {inboxCount > 0 || inboxWaiting || !chatsListed ? (
+                {mixState || inboxCount > 0 || inboxWaiting || !chatsListed ? (
                   <span
                     className={cn(
                       "pointer-events-none col-start-1 row-start-1 flex items-center gap-1.5 justify-self-end group-hover/folder-row:invisible group-focus-within/folder-row:invisible",
                       projectActionsMenuOpen && "invisible",
                     )}
                   >
+                    {mixState ? <HomeScopeMixBadge tone={mixState} /> : null}
                     {inboxCount > 0 ? (
                       <span
                         aria-label={intl.formatMessage(
@@ -1550,6 +1575,7 @@ export function CodexProjectRow({
                   </span>
                 ) : null}
                 <div className="col-start-1 row-start-1 flex gap-1">
+                  {mix ? <HomeScopeMixControls member={project.id} place={project.name} /> : null}
                   {showInHome ? (
                     <SidebarProjectRowActionButton
                       label={intl.formatMessage(SHOW_PLACE_IN_HOME, { place: project.name })}

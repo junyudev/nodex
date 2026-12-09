@@ -157,6 +157,10 @@ test("lists chats in Attention view and applies sidebar actions to their live la
         await expect(review).toHaveCount(0);
         const hidden = projects.locator("[data-app-action-sidebar-hidden-places]");
         const fold = hidden.locator("[data-app-action-sidebar-hidden-places-toggle]");
+        // Hidden from its own row, Web keeps its place, stepped back, until the pointer leaves.
+        await expect(webRow.getByRole("button", { name: "Show Web in Home" })).toHaveCount(1);
+        await expect(hidden).toHaveCount(0);
+        await page.mouse.move(1000, 600);
         await expect(fold).toHaveText(/^1 hidden · Web/);
         const showAll = hidden.getByRole("button", { name: "Show all projects" });
         // The list the shortcut opens shows one place alone.
@@ -190,6 +194,69 @@ test("lists chats in Attention view and applies sidebar actions to their live la
         await showAll.click();
         await expect(hidden).toHaveCount(0);
         await expect(inbox.getByLabel("3 in Inbox")).toBeVisible();
+        await expect(review).toBeVisible();
+      });
+
+      await test.step("solo and mute Projects from their rows", async () => {
+        const projects = section(page, "Projects");
+        const row = (name: string) =>
+          projects.locator(`[data-app-action-sidebar-project-label="${name}"]`);
+        const solo = (name: string) => row(name).getByRole("button", { name: `Solo ${name}` });
+        const mute = (name: string) => row(name).getByRole("button", { name: `Mute ${name}` });
+        const hidden = projects.locator("[data-app-action-sidebar-hidden-places]");
+        const fold = hidden.locator("[data-app-action-sidebar-hidden-places-toggle]");
+        const leaveSidebar = () => page.mouse.move(1000, 600);
+        // The switches stay off until the Projects heading's options turn them on.
+        await row("Core").hover();
+        await expect(solo("Core")).toHaveCount(0);
+        // The heading's tools show while the pointer is over it.
+        await projects.locator("[data-app-action-sidebar-section-toggle]").first().hover();
+        await projects.locator("[data-app-action-sidebar-project-options-menu]").click();
+        const switches = page.locator("[data-app-action-sidebar-solo-mute]");
+        await switches.click();
+        await expect(switches).toHaveAttribute("aria-checked", "true");
+        await page.keyboard.press("Escape");
+        const unfold = async (expanded: boolean) => {
+          if ((await fold.getAttribute("aria-expanded")) !== String(expanded)) await fold.click();
+          await expect(fold).toHaveAttribute("aria-expanded", String(expanded));
+        };
+        // Soloing Core takes Web's review out of the lanes at once, while the other Projects step
+        // back where they are until the pointer leaves the sidebar.
+        await row("Core").hover();
+        await solo("Core").click();
+        await expect(solo("Core")).toHaveAttribute("aria-pressed", "true");
+        await expect(review).toHaveCount(0);
+        await expect(row("Web").getByRole("button", { name: "Show Web in Home" })).toHaveCount(1);
+        // Released before leaving, the solo brings everything back without a row moving.
+        await solo("Core").click();
+        await expect(review).toBeVisible();
+        // Muted, Web stays in place until the pointer leaves, then folds away.
+        await row("Web").hover();
+        await mute("Web").click();
+        await expect(mute("Web")).toHaveAttribute("aria-pressed", "true");
+        await expect(review).toHaveCount(0);
+        await leaveSidebar();
+        await unfold(false);
+        await expect(fold).toHaveText(/^1 hidden · Web/);
+        // A solo lasts a while: released, Home returns to its mutes rather than every Project.
+        await row("Core").hover();
+        await solo("Core").click();
+        await leaveSidebar();
+        await expect(fold).toHaveText(/^3 hidden · /);
+        await expect(row("Core").locator('[data-home-scope-mix-state="solo"]')).toBeVisible();
+        await row("Core").hover();
+        await solo("Core").click();
+        await leaveSidebar();
+        await expect(fold).toHaveText(/^1 hidden · Web/);
+        // Unfolded, the muted Project says so, and unmuting it brings it back.
+        await unfold(true);
+        // The unfolded rows open under the pointer, and a hovered row trades its badge for actions.
+        await leaveSidebar();
+        await expect(row("Web").locator('[data-home-scope-mix-state="mute"]')).toBeVisible();
+        await row("Web").hover();
+        await mute("Web").click();
+        await leaveSidebar();
+        await expect(hidden).toHaveCount(0);
         await expect(review).toBeVisible();
       });
 

@@ -13449,6 +13449,11 @@ export interface components {
             readonly kind: "chosen";
             readonly project_ids: readonly string[];
             readonly projectless: boolean;
+        } | {
+            /** @enum {string} */
+            readonly kind: "except";
+            readonly project_ids: readonly string[];
+            readonly projectless: boolean;
         };
         /**
          * @description Which chats a task list shows by the reader's own settlement state.

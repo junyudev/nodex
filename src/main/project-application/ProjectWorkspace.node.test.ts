@@ -201,6 +201,15 @@ it.effect("keeps Session directories complete and scopes sidebar pages explicitl
       order: "attention",
       first: 50,
     });
+    yield* workspace.listProjectSessionSummaryWindow(null, {
+      libraryScope: {
+        kind: "except",
+        projectIds: ["project:two", "project:one"],
+        projectless: true,
+      },
+      lifecycle: "settled",
+      order: "settlement",
+    });
     assert.deepEqual(observed, [
       {
         kind: "task_window",
@@ -237,13 +246,27 @@ it.effect("keeps Session directories complete and scopes sidebar pages explicitl
         order: "attention",
         window: { after: null, first: 50 },
       },
+      {
+        kind: "task_window",
+        project_id: null,
+        library_scope: {
+          kind: "except",
+          project_ids: ["project:one", "project:two"],
+          projectless: true,
+        },
+        include_archived: false,
+        placement_scope: "all",
+        lifecycle: "settled",
+        order: "settlement",
+        window: { after: null },
+      },
     ]);
     // A Library selection cannot be combined with a separate Project coordinate.
     const scoped = yield* workspace
       .listProjectSessionSummaryWindow("project:one", { libraryScope: { kind: "all" } })
       .pipe(Effect.flip);
     assert.equal(scoped._tag, "ProjectWorkspaceError");
-    assert.equal(observed.length, 3);
+    assert.equal(observed.length, 4);
     assert.equal(sidebar.projectionRevision, 7);
     assert.equal(sidebar.totalCount, 51);
     yield* Scope.close(scope, Exit.void);

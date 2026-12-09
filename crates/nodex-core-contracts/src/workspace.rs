@@ -16,7 +16,7 @@ use crate::inbox::{
 };
 use crate::{ModuleMutationReceipt, ModuleName, VersionedModuleContract};
 
-pub const PROJECT_WORKSPACE_CONTRACT_VERSION: u32 = 94;
+pub const PROJECT_WORKSPACE_CONTRACT_VERSION: u32 = 95;
 
 /// Retry-key admission shared by the application tools and native CLI.
 pub const RETRY_KEY_MAX_SCALARS: usize = 128;
@@ -71,6 +71,11 @@ pub enum ProjectWorkspaceTaskPlacementScope {
 pub enum ProjectWorkspaceTaskLibraryScope {
     All,
     Chosen {
+        project_ids: Vec<String>,
+        projectless: bool,
+    },
+    /// Every place except these Projects and, if requested, chats without a Project.
+    Except {
         project_ids: Vec<String>,
         projectless: bool,
     },

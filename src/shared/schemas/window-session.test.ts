@@ -230,7 +230,7 @@ describe("WindowSession schemas", () => {
     });
 
     expect(parsed.sessions[0]?.layoutRevision).toBe(3);
-    expect(parsed.sessions[0]?.layout.version).toBe(12);
+    expect(parsed.sessions[0]?.layout.version).toBe(13);
     expect(parsed.sessions[1]?.lifecycle).toEqual({
       state: "closed",
       closedAt: "2026-07-24T00:00:00.000Z",
@@ -352,7 +352,7 @@ describe("WindowSession schemas", () => {
       ],
     });
     expect(parsed.sessions[0]?.spaceLayouts?.desktop?.layout).toMatchObject({
-      version: 12,
+      version: 13,
       location: { kind: "customize", path: "/instructions", projectId: "alpha" },
       homeLocation: home,
     });
@@ -379,7 +379,7 @@ describe("WindowSession schemas", () => {
       ],
     });
 
-    expect(parsed.sessions[0]?.layout.version).toBe(12);
+    expect(parsed.sessions[0]?.layout.version).toBe(13);
     expect(parsed.sessions[0]?.layout.scenesByOwnerKey).toEqual({});
   });
 });

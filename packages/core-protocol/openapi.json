@@ -56222,6 +56222,32 @@
                 "type": "boolean"
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "Every place except these Projects and, if requested, chats without a Project.",
+            "required": [
+              "project_ids",
+              "projectless",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "except"
+                ]
+              },
+              "project_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "projectless": {
+                "type": "boolean"
+              }
+            }
           }
         ],
         "description": "An explicit Library selection for a task window."
