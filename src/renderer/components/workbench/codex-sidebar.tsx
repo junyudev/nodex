@@ -469,10 +469,8 @@ interface CodexProjectActionsMenuProps {
   onOpenChange?: (open: boolean) => void;
   sectionCatalog?: SidebarSectionsCatalog;
   currentSectionId?: string | null;
-  /** Starts a chat here from the menu, for a row too small to offer it on hover. */
+  /** Starts a chat here from the menu, for a row whose hover offers something else. */
   onStartNewChat?: () => void;
-  /** Keeps the menu for right-clicks without an overflow button on the row. */
-  hidden?: boolean;
 }
 
 export const CodexProjectActionsMenu = forwardRef<
@@ -496,7 +494,6 @@ export const CodexProjectActionsMenu = forwardRef<
     sectionCatalog,
     currentSectionId = null,
     onStartNewChat,
-    hidden = false,
   }: CodexProjectActionsMenuProps,
   ref,
 ) {
@@ -786,12 +783,9 @@ export const CodexProjectActionsMenu = forwardRef<
   return (
     <div
       className={
-        // A tile keeps its menu for right-clicks; only a menu with no native form needs a button.
-        hidden && canShowNativeContextMenu()
-          ? "hidden"
-          : open
-            ? "opacity-100"
-            : "opacity-0 group-hover/folder-row:opacity-100 group-focus-within/folder-row:opacity-100"
+        open
+          ? "opacity-100"
+          : "opacity-0 group-hover/folder-row:opacity-100 group-focus-within/folder-row:opacity-100"
       }
       {...CODEX_SIDEBAR_ROW_ACTIONS_BOUNDARY}
     >
@@ -1137,12 +1131,7 @@ export function SidebarProjectlessPlaceRow({
   const name = intl.formatMessage(PROJECTLESS_PLACE);
   const showLabel = intl.formatMessage(SHOW_PLACE_IN_HOME, { place: name });
   return (
-    // Among tiles it spans the row: it is not a Project, and its name is longer than one.
-    <CodexSidebarTreeRow
-      role="listitem"
-      className="col-span-full"
-      data-app-action-sidebar-projectless-place=""
-    >
+    <CodexSidebarTreeRow role="listitem" data-app-action-sidebar-projectless-place="">
       <CodexSidebarRowLayout
         leadingSlot={<ChatIcon className="icon-xs opacity-50" />}
         actions={
@@ -1223,7 +1212,6 @@ export function CodexProjectRow({
   inboxCount = 0,
   inboxWaiting = false,
   chatsListed = expanded,
-  tile = false,
   children,
 }: {
   project: Project;
@@ -1262,11 +1250,6 @@ export function CodexProjectRow({
   inboxWaiting?: boolean;
   /** The sidebar lists this Project's chats, so the row does not summarize them. Open by default. */
   chatsListed?: boolean;
-  /**
-   * One tile of several in a row: hover offers only its next step, a new chat there or, while
-   * hidden, showing it in Home again, and the rest of its actions live in its menu.
-   */
-  tile?: boolean;
   children?: ReactNode;
 }) {
   const intl = useIntl();
@@ -1578,7 +1561,6 @@ export function CodexProjectRow({
                   ) : null}
                   <CodexProjectActionsMenu
                     ref={projectActionsMenuRef}
-                    hidden={tile}
                     onStartNewChat={showInHome ? onStartNewChat : undefined}
                     project={project}
                     threadItems={threadItems}

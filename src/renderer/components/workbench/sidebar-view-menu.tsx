@@ -16,13 +16,10 @@ import type { AttentionViewTip } from "@/features/tips/attention-view-tip";
 import { defineMessages, useIntl, type MessageDescriptor } from "@/lib/i18n";
 import {
   normalizeSidebarChatPreviewLines,
-  normalizeSidebarProjectsPerRow,
   SIDEBAR_CHAT_PREVIEW_LINE_OPTIONS,
-  SIDEBAR_PROJECTS_PER_ROW_OPTIONS,
   SIDEBAR_OPTIONAL_SHELVES,
   type SidebarChatPreviewLines,
   type SidebarOptionalShelf,
-  type SidebarProjectsPerRow,
   type SidebarOrganize,
 } from "@/lib/sidebar-chat-lifecycle";
 import { cn } from "@/lib/utils";
@@ -111,13 +108,6 @@ const PREVIEW_LINE_LABELS: Readonly<Record<SidebarChatPreviewLines, MessageDescr
     0: { id: "workbench.sidebarViewMenu.previewOff", defaultMessage: "Off" },
   });
 
-const PROJECTS_PER_ROW_LABELS: Readonly<Record<SidebarProjectsPerRow, MessageDescriptor>> =
-  defineMessages({
-    1: { id: "workbench.sidebarViewMenu.projectsPerRowOne", defaultMessage: "One" },
-    2: { id: "workbench.sidebarViewMenu.projectsPerRowTwo", defaultMessage: "Two" },
-    3: { id: "workbench.sidebarViewMenu.projectsPerRowThree", defaultMessage: "Three" },
-  });
-
 const SUBMENU_CLASS = "min-w-[180px]";
 
 /**
@@ -130,15 +120,11 @@ export function SidebarLaneViewMenu({
   onHiddenShelvesChange,
   previewLines,
   onPreviewLinesChange,
-  projectsPerRow,
-  onProjectsPerRowChange,
 }: {
   hiddenShelves: readonly SidebarOptionalShelf[];
   onHiddenShelvesChange: (shelves: readonly SidebarOptionalShelf[]) => void;
   previewLines: SidebarChatPreviewLines;
   onPreviewLinesChange: (lines: SidebarChatPreviewLines) => void;
-  projectsPerRow: SidebarProjectsPerRow;
-  onProjectsPerRowChange: (projectsPerRow: SidebarProjectsPerRow) => void;
 }) {
   const intl = useIntl();
   const toggleShelf = (shelf: SidebarOptionalShelf) =>
@@ -204,31 +190,6 @@ export function SidebarLaneViewMenu({
               data-app-action-sidebar-preview-lines={lines}
             >
               {intl.formatMessage(PREVIEW_LINE_LABELS[lines])}
-            </NodexDropdownRadioItem>
-          ))}
-        </NodexDropdownRadioGroup>
-      </NodexDropdownSummarySubmenuItem>
-      <NodexDropdownSummarySubmenuItem
-        label={intl.formatMessage({
-          id: "workbench.sidebarViewMenu.projectsPerRow",
-          defaultMessage: "Projects per row",
-        })}
-        value={intl.formatMessage(PROJECTS_PER_ROW_LABELS[projectsPerRow])}
-        contentClassName={SUBMENU_CLASS}
-      >
-        <NodexDropdownRadioGroup
-          value={String(projectsPerRow)}
-          onValueChange={(value) =>
-            onProjectsPerRowChange(normalizeSidebarProjectsPerRow(Number(value)))
-          }
-        >
-          {SIDEBAR_PROJECTS_PER_ROW_OPTIONS.map((count) => (
-            <NodexDropdownRadioItem
-              key={count}
-              value={String(count)}
-              data-app-action-sidebar-projects-per-row={count}
-            >
-              {intl.formatMessage(PROJECTS_PER_ROW_LABELS[count])}
             </NodexDropdownRadioItem>
           ))}
         </NodexDropdownRadioGroup>

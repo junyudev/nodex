@@ -159,7 +159,6 @@ export function WorkbenchShell({
     rememberHomeScope,
     setSidebarHiddenShelves,
     setSidebarPreviewLines,
-    setSidebarProjectsPerRow,
     setSidebarAutoSettleDays,
     recordRecentPageLeave,
   } = useWorkbenchProfilePreferences();
@@ -491,7 +490,6 @@ export function WorkbenchShell({
       rememberHomeScope={rememberHomeScope}
       setSidebarHiddenShelves={setSidebarHiddenShelves}
       setSidebarPreviewLines={setSidebarPreviewLines}
-      setSidebarProjectsPerRow={setSidebarProjectsPerRow}
       setSidebarAutoSettleDays={setSidebarAutoSettleDays}
       onLeavePageStage={recordPageLeave}
       pageStageSessionSnapshotRef={pageStageSessionSnapshotRef}
