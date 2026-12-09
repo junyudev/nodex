@@ -329,7 +329,7 @@ export const DEFAULT_SIDEBAR_CHAT_PREVIEW_LINES = 2;
 export type SidebarProjectsPerRow = 1 | 2 | 3;
 
 export const SIDEBAR_PROJECTS_PER_ROW_OPTIONS = [1, 2, 3] as const;
-export const DEFAULT_SIDEBAR_PROJECTS_PER_ROW = 2;
+export const DEFAULT_SIDEBAR_PROJECTS_PER_ROW = 1;
 
 export function normalizeSidebarProjectsPerRow(value: unknown): SidebarProjectsPerRow {
   return value === 1 || value === 2 || value === 3 ? value : DEFAULT_SIDEBAR_PROJECTS_PER_ROW;

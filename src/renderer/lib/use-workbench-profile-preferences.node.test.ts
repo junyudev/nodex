@@ -112,7 +112,7 @@ describe("Workbench profile preferences", () => {
       // Turning previews off is a choice of its own, not a missing value.
       previewLines: 0,
       // A count of tiles Nodex cannot lay out reads as the default.
-      projectsPerRow: 2,
+      projectsPerRow: 1,
       autoSettleDays: 7,
     });
     expect(preferences.recentPageSessions).toHaveLength(1);
