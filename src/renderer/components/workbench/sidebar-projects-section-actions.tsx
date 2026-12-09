@@ -8,6 +8,7 @@ import {
   ProjectRemovedIcon,
   ProjectReopenPreviousIcon,
   ClockIcon,
+  SidebarViewOptionsIcon,
   VisibilityIcon,
 } from "@/components/shared/icons";
 import {
@@ -16,6 +17,7 @@ import {
   NodexDropdownMenu,
   NodexDropdownRadioGroup,
   NodexDropdownRadioItem,
+  NodexDropdownSelectedIcon,
   NodexDropdownSeparator,
 } from "@/components/ui/dropdown";
 import type { SidebarProjectGroupCollapseAction } from "@/lib/sidebar-project-group-collapse-action";
@@ -43,10 +45,15 @@ export function SidebarProjectsSectionActions({
   openCreateDialogTick,
   onChooseProjects,
   chooseProjectsShortcutLabel,
+  soloMute,
+  onSoloMuteChange,
 }: {
   /** Opens the list of every place Home can show. */
   onChooseProjects?: () => void;
   chooseProjectsShortcutLabel?: string;
+  /** Whether Attention view's Projects show their solo and mute switches. */
+  soloMute: boolean;
+  onSoloMuteChange: (soloMute: boolean) => void;
   chatOrder: SidebarChatOrder;
   onChatOrderChange: (chatOrder: SidebarChatOrder) => void;
   organize: SidebarOrganize;
@@ -96,6 +103,8 @@ export function SidebarProjectsSectionActions({
         onOpenRemovedProjects={() => setRemovedProjectsOpen(true)}
         onChooseProjects={onChooseProjects}
         chooseProjectsShortcutLabel={chooseProjectsShortcutLabel}
+        soloMute={soloMute}
+        onSoloMuteChange={onSoloMuteChange}
       />
       <SidebarProjectAddButton
         onCreateProject={onCreateProject}
@@ -137,6 +146,8 @@ function SidebarProjectOptionsMenu({
   onOpenRemovedProjects,
   onChooseProjects,
   chooseProjectsShortcutLabel,
+  soloMute,
+  onSoloMuteChange,
 }: {
   chatOrder: SidebarChatOrder;
   onChatOrderChange: (chatOrder: SidebarChatOrder) => void;
@@ -146,6 +157,8 @@ function SidebarProjectOptionsMenu({
   onOpenRemovedProjects: () => void;
   onChooseProjects?: () => void;
   chooseProjectsShortcutLabel?: string;
+  soloMute: boolean;
+  onSoloMuteChange: (soloMute: boolean) => void;
 }) {
   const intl = useIntl();
   const [open, setOpen] = useState(false);
@@ -182,6 +195,23 @@ function SidebarProjectOptionsMenu({
           <FormattedMessage
             id="workbench.sidebarProjectsSectionActions.chooseProjects"
             defaultMessage="Choose projects"
+          />
+        </NodexDropdownItem>
+      ) : null}
+      {/* The switches sit on Attention view's Projects, where each is a place to open. */}
+      {organize === "attention" ? (
+        <NodexDropdownItem
+          role="menuitemcheckbox"
+          aria-checked={soloMute}
+          closeOnClick={false}
+          leftSlot={<SidebarViewOptionsIcon className={PROJECT_SIDEBAR_MENU_ICON_CLASS} />}
+          rightSlot={soloMute ? <NodexDropdownSelectedIcon /> : null}
+          data-app-action-sidebar-solo-mute=""
+          onSelect={() => onSoloMuteChange(!soloMute)}
+        >
+          <FormattedMessage
+            id="workbench.sidebarProjectsSectionActions.soloMute"
+            defaultMessage="Solo and mute switches"
           />
         </NodexDropdownItem>
       ) : null}

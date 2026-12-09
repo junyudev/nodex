@@ -164,21 +164,29 @@ import {
   PROJECTLESS_PLACE,
   SidebarHiddenPlaces,
   SidebarHomeScopeList,
+  useHomeScopeControls,
   useHomeScopePlaces,
+  type HomeScopeControls,
 } from "./sidebar-home-scope";
 import {
   ALL_HOME_SCOPE,
+  homeScopeFilter,
+  homeScopeFilterKey,
   homeScopeIncludes,
   homeScopeKey,
+  homeScopeShowsAll,
   showInHomeScope,
   type HomeScope,
   type HomeScopeMember,
+  type HomeSoloGroup,
 } from "../../../shared/home-scope";
 import {
+  homePlaceListed,
   homeScopeInboxProjectId,
   homeScopePlaceStatus,
   homeScopeRowNamesProject,
   resolveHomeNewChatProjectId,
+  type HomePlaceHold,
   type HomeScopePlaceActivity,
 } from "@/lib/home-scope-view";
 import { mergeRuntimeProjectActivity } from "@/lib/sidebar-runtime-group-activity";
@@ -309,8 +317,8 @@ export interface SidebarChatLifecycle {
    */
   readonly homeScope: HomeScope;
   readonly onHomeScopeChange: (scope: HomeScope) => void;
-  /** Recent scopes of several places, most recent first. */
-  readonly recentHomeScopes: readonly HomeScope[];
+  /** Places recently soloed together, most recent first. */
+  readonly recentHomeSolos: readonly HomeSoloGroup[];
   readonly onRememberHomeScope: (scope: HomeScope) => void;
   readonly homeScopePickerOpen: boolean;
   readonly onHomeScopePickerOpenChange: (open: boolean) => void;
@@ -327,6 +335,9 @@ export interface SidebarChatLifecycle {
   /** The lines its rows give to what each chat is about. */
   readonly previewLines: SidebarChatPreviewLines;
   readonly onPreviewLinesChange: (lines: SidebarChatPreviewLines) => void;
+  /** Whether Attention view's Projects show their solo and mute switches. */
+  readonly soloMute: boolean;
+  readonly onSoloMuteChange: (soloMute: boolean) => void;
 }
 
 /**
@@ -417,6 +428,7 @@ function SidebarProjectGroupRowsContent({
         >
           <SidebarPaginatedRows>
             {orderedVisibleItems.length > 0 ? (
+              // Its rows' solo and mute switches measure the list for room.
               <div className="flex flex-col @container">
                 {orderedVisibleItems.map((group, index) => (
                   <Fragment key={group.project.id}>
@@ -1445,22 +1457,69 @@ function SidebarThreadOrganizerSections({
       ...allProjectGroups.filter((group) => !pinnedIds.has(group.project.id)),
     ];
   }, [allProjectGroups, pinnedProjectGroups]);
+  // A place changed from its own row in Attention view keeps its list until the person leaves the
+  // sidebar: a switch they click never carries its row away from under the pointer.
+  const homeScopeControls = useHomeScopeControls();
+  // A scope chosen any other way, from the list of every place or the keyboard, is a new list
+  // and shows at once.
+  const [hiddenPlacesExpanded, setHiddenPlacesExpanded] = useState(false);
+  const [placeHold, setPlaceHold] = useState<HomePlaceHold | null>(null);
+  const placesHeld = arrangedByAttention && laneHolding;
+  const currentScopeKey = homeScopeKey(homeScope);
+  if (placeHold !== null && (!placesHeld || placeHold.scopeKey !== currentScopeKey))
+    setPlaceHold(null);
+  const heldPlaces = placesHeld && placeHold?.scopeKey === currentScopeKey ? placeHold : null;
   /** The Projects in scope as places to open, the person's pinned ones first. */
   const placeProjectGroups = useMemo(
-    () => orderedProjectGroups.filter((group) => listsPlace(group.project.id, "lane")),
-    [listsPlace, orderedProjectGroups],
+    () =>
+      orderedProjectGroups.filter((group) =>
+        homePlaceListed(group.project.id, listsPlace(group.project.id, "lane"), heldPlaces),
+      ),
+    [heldPlaces, listsPlace, orderedProjectGroups],
   );
   // The places the scope hides fold into the last row of the Projects list, in the same order.
   const placeUnit = arrangedByAttention ? "lane" : "tree";
   const hiddenProjectGroups = useMemo(
     () =>
-      homeScope.kind === "all"
-        ? []
-        : orderedProjectGroups.filter((group) => !listsPlace(group.project.id, placeUnit)),
-    [homeScope.kind, listsPlace, orderedProjectGroups, placeUnit],
+      orderedProjectGroups.filter(
+        (group) =>
+          !homePlaceListed(group.project.id, listsPlace(group.project.id, placeUnit), heldPlaces),
+      ),
+    [heldPlaces, listsPlace, orderedProjectGroups, placeUnit],
   );
-  const projectlessHidden = homeScope.kind === "chosen" && !listsPlace(null, placeUnit);
-  const [hiddenPlacesExpanded, setHiddenPlacesExpanded] = useState(false);
+  const projectlessHidden = !homePlaceListed(null, listsPlace(null, placeUnit), heldPlaces);
+  const placeScopeControls = useMemo<HomeScopeControls | null>(
+    () =>
+      homeScopeControls && {
+        ...homeScopeControls,
+        change: (scope: HomeScope) => {
+          if (placesHeld)
+            setPlaceHold({
+              scopeKey: homeScopeKey(scope),
+              listed: new Set(placeProjectGroups.map((group) => group.project.id)),
+              // Only an unfolded list of hidden places has rows under the pointer to keep; a
+              // place shown from a folded one comes into view at once.
+              hidden: new Set<HomeScopeMember>(
+                hiddenPlacesExpanded
+                  ? [
+                      ...hiddenProjectGroups.map((group) => group.project.id),
+                      ...(projectlessHidden ? [null] : []),
+                    ]
+                  : [],
+              ),
+            });
+          homeScopeControls.change(scope);
+        },
+      },
+    [
+      hiddenPlacesExpanded,
+      hiddenProjectGroups,
+      homeScopeControls,
+      placeProjectGroups,
+      placesHeld,
+      projectlessHidden,
+    ],
+  );
   const everyScopeMember = useMemo<readonly HomeScopeMember[]>(
     () => [...allProjectGroups.map((group) => group.project.id), null],
     [allProjectGroups],
@@ -1599,14 +1658,14 @@ function SidebarThreadOrganizerSections({
   );
   // Choosing only some places, the Projects heading steps aside when none of its Projects show.
   const listsProjectsSection =
-    homeScope.kind === "all" ||
+    homeScopeShowsAll(homeScope) ||
     unpinnedProjectGroups.length > 0 ||
     pendingStableWorktrees.length > 0 ||
     hiddenProjectGroups.length > 0 ||
     projectlessHidden;
   const scopedSectionItemsBySectionId = useMemo(
     () =>
-      homeScope.kind === "all"
+      homeScopeShowsAll(homeScope)
         ? sectionCatalog.itemsBySectionId
         : new Map(
             [...sectionCatalog.itemsBySectionId].map(([sectionId, items]) => [
@@ -1618,7 +1677,7 @@ function SidebarThreadOrganizerSections({
               ),
             ]),
           ),
-    [homeScope.kind, listsTreePlace, sectionCatalog.itemsBySectionId],
+    [homeScope, listsTreePlace, sectionCatalog.itemsBySectionId],
   );
   const projectlessThreadKeys = useMemo(() => {
     const canonicalThreadKeys = projectlessSessions
@@ -1918,7 +1977,7 @@ function SidebarThreadOrganizerSections({
     chats: lifecycleChats,
     activeSessionId,
     holding: laneHolding,
-    scopeKey: homeScopeKey(homeScope),
+    scopeKey: homeScopeFilterKey(homeScopeFilter(homeScope)),
     ready: lifecycle.openLane.collection.state.kind === "ready",
   });
   // The Snoozed lane reads each chat by its row's key.
@@ -2072,6 +2131,8 @@ function SidebarThreadOrganizerSections({
         inboxCount={projectInboxes.counts[project.id] ?? 0}
         inboxWaiting={projectInboxes.waiting[project.id] === true}
         chatsListed={chatsListed}
+        // Attention view's Projects are places to open, so they carry solo and mute switches.
+        mix={arrangedByAttention}
         threadItems={projectThreadItems}
         onActivate={() =>
           arrangedByAttention || hidden
@@ -2220,6 +2281,7 @@ function SidebarThreadOrganizerSections({
       {projectlessHidden ? (
         <SidebarProjectlessPlaceRow
           status={homeScopePlaceStatus(projectlessActivity)}
+          mix={arrangedByAttention}
           onShow={() =>
             lifecycle.onHomeScopeChange(showInHomeScope(homeScope, null, everyScopeMember))
           }
@@ -2395,7 +2457,7 @@ function SidebarThreadOrganizerSections({
     return (
       <>
         {/* Each Project here is its Inbox, so the Projects follow the Inbox entry above them. */}
-        {shows("projects") || homeScope.kind === "chosen" ? (
+        {shows("projects") || !homeScopeShowsAll(homeScope) ? (
           <CodexSidebarSection
             heading={intl.formatMessage({
               id: "workbench.workbenchSessionSidebar.projects",
@@ -2416,6 +2478,8 @@ function SidebarThreadOrganizerSections({
                 openCreateDialogTick={projectPickerOpenTick}
                 onChooseProjects={chooseProjects}
                 chooseProjectsShortcutLabel={lifecycle.homeScopeShortcutLabel}
+                soloMute={lifecycle.soloMute}
+                onSoloMuteChange={lifecycle.onSoloMuteChange}
               />
             }
           >
@@ -2423,14 +2487,16 @@ function SidebarThreadOrganizerSections({
               entries={pendingStableWorktrees}
               onOpen={onOpenStableWorktree}
             />
-            {renderProjectGroupRows(placeProjectGroups, {
-              reorderScope: "places",
-              extraPages: sidebarListExtraPages.projectInboxes ?? 0,
-              onExtraPagesChange: (extraPages) =>
-                onSidebarListExtraPagesChange("projectInboxes", extraPages),
-              readsProjectWindow: true,
-            })}
-            {renderHiddenPlaces()}
+            <HomeScopeContext value={placeScopeControls}>
+              {renderProjectGroupRows(placeProjectGroups, {
+                reorderScope: "places",
+                extraPages: sidebarListExtraPages.projectInboxes ?? 0,
+                onExtraPagesChange: (extraPages) =>
+                  onSidebarListExtraPagesChange("projectInboxes", extraPages),
+                readsProjectWindow: true,
+              })}
+              {renderHiddenPlaces()}
+            </HomeScopeContext>
           </CodexSidebarSection>
         ) : null}
         {pinnedLeads ? (
@@ -2525,7 +2591,7 @@ function SidebarThreadOrganizerSections({
     <>
       {renderPinnedSection()}
       <SidebarCustomSections
-        listsPlace={homeScope.kind === "chosen" ? listsTreePlace : undefined}
+        listsPlace={homeScopeShowsAll(homeScope) ? undefined : listsTreePlace}
         runtimeActivities={runtimeGroupActivity.sections}
         catalog={sectionCatalog}
         sessionsByProject={sectionSessionsByProject}
@@ -2587,6 +2653,8 @@ function SidebarThreadOrganizerSections({
               openCreateDialogTick={projectPickerOpenTick}
               onChooseProjects={chooseProjects}
               chooseProjectsShortcutLabel={lifecycle.homeScopeShortcutLabel}
+              soloMute={lifecycle.soloMute}
+              onSoloMuteChange={lifecycle.onSoloMuteChange}
             />
           }
         >
@@ -3000,18 +3068,23 @@ export function ProjectSessionSidebar({
     inboxWaiting: inboxCounts.waiting.projects,
   });
   const inboxProjectId = homeScopeInboxProjectId(homeScope);
-  const newChatProjectId = resolveHomeNewChatProjectId(homeScope, activeProjectId);
   const everyScopeMember = useMemo(
     () => scopePlaces.places.map((place) => place.member),
     [scopePlaces.places],
+  );
+  const newChatProjectId = resolveHomeNewChatProjectId(
+    homeScope,
+    activeProjectId,
+    everyScopeMember,
   );
   const homeScopeControls = useMemo(
     () => ({
       scope: homeScope,
       everyMember: everyScopeMember,
       change: lifecycle.onHomeScopeChange,
+      soloMute: lifecycle.soloMute,
     }),
-    [everyScopeMember, homeScope, lifecycle.onHomeScopeChange],
+    [everyScopeMember, homeScope, lifecycle.onHomeScopeChange, lifecycle.soloMute],
   );
   // The list of every place hangs under the Projects heading while the Projects list is shown.
   const [projectsHeading, setProjectsHeading] = useState<HTMLButtonElement | null>(null);
@@ -3061,8 +3134,9 @@ export function ProjectSessionSidebar({
                 <>
                   <SidebarHomeScopeList
                     scope={homeScope}
+                    soloMute={lifecycle.soloMute}
                     places={scopePlaces.places}
-                    recent={lifecycle.recentHomeScopes}
+                    recent={lifecycle.recentHomeSolos}
                     anchor={projectsHeading}
                     open={lifecycle.homeScopePickerOpen}
                     onOpenChange={lifecycle.onHomeScopePickerOpenChange}

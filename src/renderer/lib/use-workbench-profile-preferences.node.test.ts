@@ -1,5 +1,4 @@
 import { describe, expect, test } from "vite-plus/test";
-import { ALL_HOME_SCOPE, chosenHomeScope, homeScopeOnly } from "../../shared/home-scope";
 import {
   legacyWorkbenchProfilePreferencesStorageKey,
   loadWorkbenchProfilePreferencesFromStorage,
@@ -60,6 +59,7 @@ describe("Workbench profile preferences", () => {
         chatOrder: "manual",
         hiddenShelves: ["settled", "active", "working"],
         previewLines: 0,
+        soloMute: "yes",
       },
       recentPageSessions: [
         {
@@ -105,11 +105,13 @@ describe("Workbench profile preferences", () => {
       chatOrder: "manual",
       // A Profile that never chose an arrangement keeps chats under their Projects.
       organize: "project",
-      recentHomeScopes: [],
+      recentHomeSolos: [],
       // Active always shows, so only the lists that can hide stay hidden.
       hiddenShelves: ["working", "settled"],
       // Turning previews off is a choice of its own, not a missing value.
       previewLines: 0,
+      // The solo and mute switches stay off until the person turns them on.
+      soloMute: false,
       autoSettleDays: 7,
     });
     expect(preferences.recentPageSessions).toHaveLength(1);
@@ -122,28 +124,28 @@ describe("Workbench profile preferences", () => {
     });
   });
 
-  test("loads the most recent distinct multi-place Home scopes from Profile storage", () => {
-    const mostRecent = chosenHomeScope(["beta", "alpha", null]);
-    const next = chosenHomeScope(["gamma", null]);
-    const third = chosenHomeScope(["delta", "epsilon"]);
+  test("loads the most recent distinct multi-place solo groups from Profile storage", () => {
+    const mostRecent = ["beta", "alpha", null];
+    const next = ["gamma", null];
+    const third = ["delta", "epsilon"];
     const preferences = normalizeWorkbenchProfilePreferences({
       sidebar: {
-        recentHomeScopes: [
+        recentHomeSolos: [
           null,
           { kind: "invalid" },
-          ALL_HOME_SCOPE,
-          homeScopeOnly("alpha"),
+          [],
+          ["alpha"],
           mostRecent,
-          { kind: "chosen", projectIds: ["gamma", 42, "gamma"], projectless: true },
-          chosenHomeScope(["alpha", "beta", null]),
+          ["gamma", 42, "gamma", null],
+          ["alpha", "beta", null],
           third,
-          chosenHomeScope(["old-a", "old-b"]),
+          ["old-a", "old-b"],
         ],
       },
     });
 
-    expect(normalizeWorkbenchProfilePreferences(undefined).sidebar.recentHomeScopes).toEqual([]);
-    expect(preferences.sidebar.recentHomeScopes).toEqual([mostRecent, next, third]);
+    expect(normalizeWorkbenchProfilePreferences(undefined).sidebar.recentHomeSolos).toEqual([]);
+    expect(preferences.sidebar.recentHomeSolos).toEqual([mostRecent, next, third]);
   });
 
   test("orders chats by activity unless manual order was chosen", () => {

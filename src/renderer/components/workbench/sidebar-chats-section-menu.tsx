@@ -31,7 +31,9 @@ export function SidebarChatsSectionMenu() {
   const intl = useIntl();
   const homeScope = useHomeScopeControls();
   // Like a Project's menu, the Chats menu shows its place alone, or hides it from Home.
-  const scopeItems = homeScope ? buildHomeScopeMenuItems(homeScope.scope, null, "place") : [];
+  const scopeItems = homeScope
+    ? buildHomeScopeMenuItems(homeScope.scope, null, "place", homeScope.everyMember)
+    : [];
   const [menuOpen, setMenuOpen] = useState(false);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);

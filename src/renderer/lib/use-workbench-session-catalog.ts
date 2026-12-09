@@ -1,5 +1,5 @@
 import { NEW_CHAT_TITLE } from "../../shared/session-title";
-import type { HomeScope } from "../../shared/home-scope";
+import type { HomeScopeFilter } from "../../shared/home-scope";
 import { getIntl } from "@/lib/i18n";
 import type { ChatSearchReveal } from "./chat-search-reveal";
 import { runWithCleanup } from "./run-with-cleanup";
@@ -483,18 +483,18 @@ const IDLE_LIBRARY_SESSION_COLLECTION: WorkbenchSessionCollection = {
 };
 
 /**
- * Reads the Member's open chats or Settled shelf for one Project or the whole Library.
+ * Reads the Member's open or settled chats in the places Home shows.
  * A hidden lane does not fetch.
  */
 export function useWorkbenchLibrarySessionLane({
-  scope,
+  filter,
   order,
   lifecycle,
   enabled,
   resolveScene,
   query: queryText,
 }: {
-  scope: HomeScope;
+  filter: HomeScopeFilter;
   order: NonNullable<ProjectSessionSummaryWindowInput["order"]>;
   lifecycle: NonNullable<ProjectSessionSummaryWindowInput["lifecycle"]>;
   enabled: boolean;
@@ -504,8 +504,8 @@ export function useWorkbenchLibrarySessionLane({
   const queryClient = useQueryClient();
   const search = normalizeProjectSessionSummaryQuery(queryText);
   const options = useMemo(
-    () => librarySessionSummariesQueryOptions(scope, order, lifecycle, search),
-    [scope, order, lifecycle, search],
+    () => librarySessionSummariesQueryOptions(filter, order, lifecycle, search),
+    [filter, order, lifecycle, search],
   );
   const { queryKey } = options;
   const scopeKey = JSON.stringify(queryKey[4]);
@@ -562,7 +562,7 @@ export function useWorkbenchLibrarySessionLane({
       async () => {
         await loadNextProjectSessionSummaryWindow(queryClient, queryKey, (after, first) =>
           listWorkbenchSessions(null, {
-            ...librarySessionSummaryLaneInput(scope, order, lifecycle, search),
+            ...librarySessionSummaryLaneInput(filter, order, lifecycle, search),
             after,
             first,
           }),
@@ -576,7 +576,7 @@ export function useWorkbenchLibrarySessionLane({
         },
       },
     );
-  }, [enabled, laneKey, lifecycle, order, scope, queryClient, queryKey, search, setContinuation]);
+  }, [enabled, filter, laneKey, lifecycle, order, queryClient, queryKey, search, setContinuation]);
   const retry = useCallback(async (): Promise<void> => {
     if (!loadingRef.current.has(laneKey)) setContinuation();
     await queryClient.refetchQueries({ queryKey, exact: true });

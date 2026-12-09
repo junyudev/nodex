@@ -8,21 +8,25 @@ const scopeProjectId = z
     (id) => id.length > 0 && id.trim() === id && new TextEncoder().encode(id).length <= 512,
     "Project ID is invalid",
   );
+const taskLibraryScopePlaces = z.strictObject({
+  projectIds: z.array(scopeProjectId),
+  projectless: z.boolean(),
+});
 const taskLibraryScope = z
   .discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("all") }),
-    z.strictObject({
-      kind: z.literal("chosen"),
-      projectIds: z.array(scopeProjectId),
-      projectless: z.boolean(),
-    }),
+    taskLibraryScopePlaces.extend({ kind: z.literal("chosen") }),
+    taskLibraryScopePlaces.extend({ kind: z.literal("except") }),
   ])
   .refine(
     (scope) =>
       scope.kind === "all" ||
       ((scope.projectless || scope.projectIds.length > 0) &&
         new Set(scope.projectIds).size === scope.projectIds.length),
-    "A chosen Library scope must name at least one place, each only once",
+    "A filtered Library scope must name at least one place, each only once",
+  )
+  .transform((scope) =>
+    scope.kind === "all" ? scope : { ...scope, projectIds: scope.projectIds.toSorted() },
   );
 export const ProjectSessionPlacementSchema = z
   .object({

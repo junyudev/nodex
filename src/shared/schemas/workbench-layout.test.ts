@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
 import { legacyAgentInstanceId } from "../agents/legacy-identity";
 import { parseDatabaseId } from "../database-identities";
-import { ALL_HOME_SCOPE, chosenHomeScope } from "../home-scope";
+import { ALL_HOME_SCOPE, homeScope } from "../home-scope";
 
 import {
   createDefaultWorkbenchLayoutSnapshotV3,
@@ -462,7 +462,7 @@ describe("WorkbenchLayoutSnapshotV6Schema", () => {
     });
 
     expect(migrated).toMatchObject({
-      version: 12,
+      version: 13,
       location: { kind: "project", projectId: "alpha" },
       databaseSearchByProject: { alpha: "owner:me" },
     });
@@ -615,7 +615,7 @@ describe("WorkbenchLayoutSnapshotV6Schema", () => {
   });
 });
 
-describe("WorkbenchLayoutSnapshotSchema v12", () => {
+describe("WorkbenchLayoutSnapshotSchema v13", () => {
   test("adds default Home scopes when restoring a v11 window", () => {
     const previous = {
       version: 11,
@@ -627,9 +627,9 @@ describe("WorkbenchLayoutSnapshotSchema v12", () => {
 
     expect(WorkbenchLayoutSnapshotSchema.parse(previous)).toEqual({
       ...previous,
-      version: 12,
+      version: 13,
       homeScope: ALL_HOME_SCOPE,
-      lastChosenHomeScope: null,
+      lastHomeScope: null,
     });
   });
 
@@ -641,12 +641,12 @@ describe("WorkbenchLayoutSnapshotSchema v12", () => {
         ...layout,
         location,
         homeScope: { kind: "invalid" },
-        lastChosenHomeScope: "alpha",
+        lastHomeScope: "alpha",
       }),
     ).toEqual({ ...layout, location, homeLocation: location });
     expect(
       WorkbenchLayoutSnapshotSchema.parse({
-        version: 12,
+        version: 13,
         location: layout.location,
         homeLocation: layout.homeLocation,
         databaseSearchByProject: {},
@@ -655,12 +655,36 @@ describe("WorkbenchLayoutSnapshotSchema v12", () => {
     ).toEqual(layout);
   });
 
-  test("round-trips the current Home scope and the last chosen scope", () => {
-    const chosen = chosenHomeScope(["beta", "alpha", null]);
+  test("restores a v12 window's chosen places as solos", () => {
+    const previous = {
+      version: 12,
+      location: { kind: "library" },
+      homeLocation: { kind: "project", projectId: "alpha" },
+      homeScope: { kind: "chosen", projectIds: ["beta", "alpha"], projectless: true },
+      lastChosenHomeScope: { kind: "chosen", projectIds: ["beta", "alpha"], projectless: true },
+      databaseSearchByProject: { alpha: "owner:me" },
+      scenesByOwnerKey: {},
+    };
+    const layout = WorkbenchLayoutSnapshotSchema.parse(previous);
+
+    expect(layout).toEqual({
+      ...createDefaultWorkbenchLayoutSnapshot(),
+      location: previous.location,
+      homeLocation: previous.homeLocation,
+      homeScope: { solo: ["beta", "alpha", null], muted: [] },
+      lastHomeScope: { solo: ["beta", "alpha", null], muted: [] },
+      databaseSearchByProject: { alpha: "owner:me" },
+    });
+    expect(
+      WorkbenchLayoutSnapshotSchema.parse({ ...previous, homeScope: { kind: "all" } }),
+    ).toEqual({ ...layout, homeScope: ALL_HOME_SCOPE });
+  });
+
+  test("round-trips both Home layers and the last narrowed scope", () => {
     const layout = {
       ...createDefaultWorkbenchLayoutSnapshot(),
-      homeScope: chosen,
-      lastChosenHomeScope: chosen,
+      homeScope: homeScope(["beta"], ["alpha", null]),
+      lastHomeScope: homeScope([], ["alpha", null]),
     };
 
     expect(WorkbenchLayoutSnapshotSchema.parse(JSON.parse(JSON.stringify(layout)))).toEqual(layout);
@@ -669,8 +693,8 @@ describe("WorkbenchLayoutSnapshotSchema v12", () => {
       homeScope: ALL_HOME_SCOPE,
     });
     expect(
-      WorkbenchLayoutSnapshotSchema.parse({ ...layout, lastChosenHomeScope: ALL_HOME_SCOPE })
-        .lastChosenHomeScope,
+      WorkbenchLayoutSnapshotSchema.parse({ ...layout, lastHomeScope: ALL_HOME_SCOPE })
+        .lastHomeScope,
     ).toBeNull();
   });
 
@@ -709,7 +733,7 @@ describe("WorkbenchLayoutSnapshotSchema v12", () => {
       },
     });
 
-    expect(restored.version).toBe(12);
+    expect(restored.version).toBe(13);
     expect(restored.scenesByOwnerKey.library).toEqual(current);
   });
 
@@ -725,7 +749,7 @@ describe("WorkbenchLayoutSnapshotSchema v12", () => {
 
     const parsed = WorkbenchLayoutSnapshotSchema.parse(v8);
 
-    expect(parsed.version).toBe(12);
+    expect(parsed.version).toBe(13);
     expect(parsed.location).toEqual({ kind: "inbox" });
     expect(parsed.homeLocation).toEqual({ kind: "inbox" });
     expect(parsed.scenesByOwnerKey).toEqual({ library });
@@ -843,7 +867,7 @@ describe("WorkbenchLayoutSnapshotSchema locations", () => {
         ...createDefaultWorkbenchLayoutSnapshotV7(),
         location: legacy,
       });
-      expect(parsed.version).toBe(12);
+      expect(parsed.version).toBe(13);
       expect(parsed.location).toEqual(current);
       expect(parsed.homeLocation).toEqual(current);
       expect(WorkbenchLayoutSnapshotSchema.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(

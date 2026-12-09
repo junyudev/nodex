@@ -11,7 +11,7 @@ import type { PageTurn } from "./page-turn";
 import type { PageAssignee, PageWork, WorkSummary } from "./work-graph";
 import type { RemoteSignalBlock } from "./product-analytics/remote-signals";
 import type { WorkflowStatusValue } from "./workflow-status";
-import type { HomeScope } from "./home-scope";
+import type { HomeScopeFilter } from "./home-scope";
 import type { components as CoreProtocolComponents } from "@nodex/core-protocol";
 import type { CodexTurnPresentationTicket } from "./schemas/agent-runtime-api";
 import type {
@@ -1311,7 +1311,7 @@ export interface ProjectSessionSummaryWindowInput extends ProjectSessionListOpti
   placementScope?: CoreProtocolComponents["schemas"]["ProjectWorkspaceTaskPlacementScope"];
   lifecycle?: ProjectSessionLifecycle;
   /** Explicit Library selection; the separate Project coordinate must be null. */
-  libraryScope?: HomeScope;
+  libraryScope?: HomeScopeFilter;
   /** A substring of the displayed chat title or preview. */
   query?: string;
   after?: string | null;

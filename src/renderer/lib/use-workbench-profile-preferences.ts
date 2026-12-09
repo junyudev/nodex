@@ -1,5 +1,11 @@
 import { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import { decodeHomeScope, rememberRecentHomeScope, type HomeScope } from "../../shared/home-scope";
+import {
+  decodeHomeSoloGroup,
+  homeScope,
+  rememberRecentHomeSolo,
+  type HomeScope,
+  type HomeSoloGroup,
+} from "../../shared/home-scope";
 import { WorkbenchRecentPageSessionSchema } from "../../shared/schemas/workbench";
 import type { WorkbenchRecentPageSession } from "./types";
 import {
@@ -49,11 +55,13 @@ export interface WorkbenchSidebarPreferences {
   readonly listExtraPages: SidebarListExtraPagesState;
   readonly chatOrder: SidebarChatOrder;
   readonly organize: SidebarOrganize;
-  readonly recentHomeScopes: readonly HomeScope[];
+  readonly recentHomeSolos: readonly HomeSoloGroup[];
   /** The lists Attention view leaves out. */
   readonly hiddenShelves: readonly SidebarOptionalShelf[];
   /** The lines Attention view's rows give to what each chat is about. */
   readonly previewLines: SidebarChatPreviewLines;
+  /** Whether Projects show their solo and mute switches and say when they are soloed or muted. */
+  readonly soloMute: boolean;
   readonly autoSettleDays: SidebarAutoSettleDays;
 }
 
@@ -88,9 +96,10 @@ function makeDefaultWorkbenchProfilePreferences(): WorkbenchProfilePreferences {
       listExtraPages: {},
       chatOrder: "activity",
       organize: normalizeSidebarOrganize(undefined),
-      recentHomeScopes: [],
+      recentHomeSolos: [],
       hiddenShelves: [],
       previewLines: DEFAULT_SIDEBAR_CHAT_PREVIEW_LINES,
+      soloMute: false,
       autoSettleDays: DEFAULT_SIDEBAR_AUTO_SETTLE_DAYS,
     },
     databaseViewTabs: { displayModeByDatabaseId: {}, ruleBarOpenByViewId: {} },
@@ -105,11 +114,11 @@ function readRecord(value: unknown): Record<string, unknown> | null {
   return value as Record<string, unknown>;
 }
 
-function normalizeRecentHomeScopes(value: unknown): readonly HomeScope[] {
+function normalizeRecentHomeSolos(value: unknown): readonly HomeSoloGroup[] {
   if (!Array.isArray(value)) return [];
-  return value.reduceRight<readonly HomeScope[]>((recent, candidate: unknown) => {
-    const scope = decodeHomeScope(candidate);
-    return scope ? rememberRecentHomeScope(recent, scope) : recent;
+  return value.reduceRight<readonly HomeSoloGroup[]>((recent, candidate: unknown) => {
+    const group = decodeHomeSoloGroup(candidate);
+    return group ? rememberRecentHomeSolo(recent, homeScope(group)) : recent;
   }, []);
 }
 
@@ -185,9 +194,10 @@ function normalizeWorkbenchProfilePreferencesAtBoundary(
       listExtraPages: normalizeSidebarListExtraPages(sidebar?.listExtraPages),
       chatOrder: normalizeSidebarChatOrder(sidebar?.chatOrder),
       organize: normalizeSidebarOrganize(sidebar?.organize),
-      recentHomeScopes: normalizeRecentHomeScopes(sidebar?.recentHomeScopes),
+      recentHomeSolos: normalizeRecentHomeSolos(sidebar?.recentHomeSolos),
       hiddenShelves: normalizeSidebarHiddenShelves(sidebar?.hiddenShelves),
       previewLines: normalizeSidebarChatPreviewLines(sidebar?.previewLines),
+      soloMute: sidebar?.soloMute === true,
       autoSettleDays: normalizeSidebarAutoSettleDays(sidebar?.autoSettleDays),
     },
     databaseViewTabs: {
@@ -406,13 +416,13 @@ export function useWorkbenchProfilePreferences() {
     [update],
   );
 
-  const rememberHomeScope = useCallback(
+  const rememberHomeSolo = useCallback(
     (scope: HomeScope) => {
       update((current) => {
-        const previous = current.sidebar.recentHomeScopes;
-        const recentHomeScopes = rememberRecentHomeScope(previous, scope);
-        if (recentHomeScopes === previous) return current;
-        return { ...current, sidebar: { ...current.sidebar, recentHomeScopes } };
+        const previous = current.sidebar.recentHomeSolos;
+        const recentHomeSolos = rememberRecentHomeSolo(previous, scope);
+        if (recentHomeSolos === previous) return current;
+        return { ...current, sidebar: { ...current.sidebar, recentHomeSolos } };
       });
     },
     [update],
@@ -427,6 +437,16 @@ export function useWorkbenchProfilePreferences() {
           return current;
         }
         return { ...current, sidebar: { ...current.sidebar, hiddenShelves: next } };
+      });
+    },
+    [update],
+  );
+
+  const setSidebarSoloMute = useCallback(
+    (soloMute: boolean) => {
+      update((current) => {
+        if (current.sidebar.soloMute === soloMute) return current;
+        return { ...current, sidebar: { ...current.sidebar, soloMute } };
       });
     },
     [update],
@@ -523,9 +543,10 @@ export function useWorkbenchProfilePreferences() {
       setSidebarListExtraPages,
       setSidebarChatOrder,
       setSidebarOrganize,
-      rememberHomeScope,
+      rememberHomeSolo,
       setSidebarHiddenShelves,
       setSidebarPreviewLines,
+      setSidebarSoloMute,
       setSidebarAutoSettleDays,
       setDatabaseViewTabDisplayMode,
       setDatabaseViewRuleBarOpen,
@@ -541,9 +562,10 @@ export function useWorkbenchProfilePreferences() {
       setSidebarListExtraPages,
       setSidebarChatOrder,
       setSidebarOrganize,
-      rememberHomeScope,
+      rememberHomeSolo,
       setSidebarHiddenShelves,
       setSidebarPreviewLines,
+      setSidebarSoloMute,
       setSidebarAutoSettleDays,
       setDatabaseViewTabDisplayMode,
       setDatabaseViewRuleBarOpen,

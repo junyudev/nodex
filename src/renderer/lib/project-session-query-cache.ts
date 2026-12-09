@@ -1,5 +1,4 @@
 import type { InfiniteData, QueryClient, QueryKey } from "@tanstack/react-query";
-import { homeScopeIncludes } from "../../shared/home-scope";
 import { mergeProjectSessionChanges } from "../../shared/project-session-invalidation";
 import type {
   PageChatActivitySummaryResult,
@@ -299,7 +298,11 @@ function catalogLane(key: QueryKey): CatalogLane {
 
 function laneIncludesProject(lane: CatalogLane, projectId: string | null): boolean {
   const { libraryScope } = lane.input;
-  return libraryScope ? homeScopeIncludes(libraryScope, projectId) : projectId === lane.projectId;
+  if (!libraryScope) return projectId === lane.projectId;
+  if (libraryScope.kind === "all") return true;
+  const named =
+    projectId === null ? libraryScope.projectless : libraryScope.projectIds.includes(projectId);
+  return libraryScope.kind === "chosen" ? named : !named;
 }
 
 async function refreshCatalogHead(

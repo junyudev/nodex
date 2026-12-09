@@ -2,7 +2,7 @@ import { imageSourceIdentity } from "./content-image/image-source-identity";
 import { normalizeProjectSessionSummaryQuery } from "./project-session-summary-window";
 import { spaceQueryKey } from "./renderer-space";
 import { DEFAULT_CODEX_HOST_ID } from "../../shared/codex-host";
-import { canonicalHomeScope, homeScopeKey, type HomeScope } from "../../shared/home-scope";
+import { homeScopeFilterKey, type HomeScopeFilter } from "../../shared/home-scope";
 import type { AgentRuntimeAttachmentReference } from "../../shared/agent-runtime-attachments";
 import type {
   ProjectSessionSummaryWindowInput,
@@ -197,7 +197,7 @@ export const queryKeys = {
     /** Library lanes for every Home scope. */
     librarySummariesAll: () => spaceQueryKey(["projectSessions", "librarySummaries"] as const),
     librarySummaries: (
-      scope: HomeScope,
+      filter: HomeScopeFilter,
       order: NonNullable<ProjectSessionSummaryWindowInput["order"]>,
       lifecycle: NonNullable<ProjectSessionSummaryWindowInput["lifecycle"]>,
       query?: string | null,
@@ -205,7 +205,7 @@ export const queryKeys = {
       spaceQueryKey([
         "projectSessions",
         "librarySummaries",
-        [homeScopeKey(scope), canonicalHomeScope(scope)],
+        [homeScopeFilterKey(filter), filter],
         order,
         normalizeProjectSessionSummaryQuery(query) ?? null,
         lifecycle,

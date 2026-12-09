@@ -1,5 +1,5 @@
 import { presentSessionTitle } from "@/lib/session-title-presentation";
-import type { HomeScope } from "../../../shared/home-scope";
+import type { HomeScope, HomeScopeMember } from "../../../shared/home-scope";
 import { applyHomeScopeMenuAction, buildHomeScopeMenuItems } from "@/lib/home-scope-view";
 import { getIntl, defineMessage } from "@/lib/i18n";
 import { isHostedChat } from "@/lib/hosted-chat";
@@ -143,6 +143,7 @@ interface WorkbenchSidebarControllerInput {
     Pick<WorkbenchWindowOwner, "holdPlace" | "landOnScene">;
   /** Home's scope, which a chat's menu can narrow to the chat's place. */
   readonly homeScope: HomeScope;
+  readonly everyHomeMember: readonly HomeScopeMember[];
   readonly onHomeScopeChange: (scope: HomeScope) => void;
   readonly panelController: WorkbenchPanelController;
   readonly codexControl: ReturnType<typeof useCodexAppServerControl>;
@@ -201,6 +202,7 @@ function reportChatPinError(pin: boolean): void {
  */
 export function useWorkbenchSidebarController({
   homeScope,
+  everyHomeMember,
   onHomeScopeChange,
   projects,
   knownSessions,
@@ -1217,10 +1219,12 @@ export function useWorkbenchSidebarController({
     session: ProjectSessionDomain,
     actionId: string,
   ) => {
-    const nextHomeScope = applyHomeScopeMenuAction(homeScope, session.projectId, actionId, [
-      ...projects.filter((project) => project.lifecycle === "active").map((project) => project.id),
-      null,
-    ]);
+    const nextHomeScope = applyHomeScopeMenuAction(
+      homeScope,
+      session.projectId,
+      actionId,
+      everyHomeMember,
+    );
     if (nextHomeScope) {
       onHomeScopeChange(nextHomeScope);
       return;
@@ -1464,7 +1468,7 @@ export function useWorkbenchSidebarController({
         : null;
     const items = buildSessionContextMenuItems({
       session,
-      scopeItems: buildHomeScopeMenuItems(homeScope, session.projectId, "chat"),
+      scopeItems: buildHomeScopeMenuItems(homeScope, session.projectId, "chat", everyHomeMember),
       projects,
       sections: customSections,
       directSectionId,

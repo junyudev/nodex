@@ -3,12 +3,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { installWindowApi } from "@/test/browser-globals";
-import {
-  ALL_HOME_SCOPE,
-  chosenHomeScope,
-  homeScopeIncludes,
-  homeScopeOnly,
-} from "../../shared/home-scope";
+import { ALL_HOME_SCOPE, homeScope, homeScopeFilter } from "../../shared/home-scope";
 import * as codexNavigation from "../features/local-conversation/use-workbench-codex-navigation";
 import { makeAttachedSession } from "../components/workbench/workbench-testkit/workbench-shell-fixtures";
 import type {
@@ -303,7 +298,7 @@ describe("useWorkbenchSessionCatalog", () => {
     const { result, rerender } = renderHook(
       ({ search }) =>
         useWorkbenchLibrarySessionLane({
-          scope: ALL_HOME_SCOPE,
+          filter: homeScopeFilter(ALL_HOME_SCOPE),
           order: "settlement",
           lifecycle: "settled",
           enabled: true,
@@ -1403,9 +1398,9 @@ describe("useWorkbenchSessionCatalog", () => {
 describe("live chat catalog repairs", () => {
   test("settlement moves chats into only the unsearched settled lanes that include their place", () => {
     const client = new QueryClient();
-    const scope = chosenHomeScope(["alpha", "beta", null]);
-    const other = homeScopeOnly("gamma");
-    const loose = homeScopeOnly(null);
+    const scope = homeScopeFilter(homeScope(["alpha", "beta", null]));
+    const other = homeScopeFilter(homeScope(["gamma"]));
+    const loose = homeScopeFilter(homeScope([null]));
     const open = queryKeys.projectSessions.librarySummaries(scope, "attention", "open");
     const matching = queryKeys.projectSessions.librarySummaries(scope, "settlement", "settled");
     const projectless = queryKeys.projectSessions.librarySummaries(loose, "settlement", "settled");
@@ -1441,17 +1436,17 @@ describe("live chat catalog repairs", () => {
   test("a chat moved out of the projectless place repairs both Home scopes through loaded pages", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
     const departing = queryKeys.projectSessions.librarySummaries(
-      chosenHomeScope(["alpha", null]),
+      homeScopeFilter(homeScope(["alpha", null])),
       "attention",
       "open",
     );
     const arriving = queryKeys.projectSessions.librarySummaries(
-      chosenHomeScope(["alpha", "beta"]),
+      homeScopeFilter(homeScope([], ["gamma", null])),
       "attention",
       "open",
     );
     const unrelated = queryKeys.projectSessions.librarySummaries(
-      homeScopeOnly("gamma"),
+      homeScopeFilter(homeScope(["gamma"])),
       "attention",
       "open",
     );
@@ -1491,13 +1486,12 @@ describe("live chat catalog repairs", () => {
         });
       }
       if (channel === "workspace:tasks:list") {
-        const scope = input.libraryScope!;
-        expect(homeScopeIncludes(scope, "alpha")).toBe(true);
+        const except = input.libraryScope?.kind === "except";
         return Promise.resolve(
           makeWindow([anchor], {
             nextCursor: "new-head",
             hasMore: true,
-            totalCount: homeScopeIncludes(scope, "beta") ? 6 : 5,
+            totalCount: except ? 6 : 5,
             projectionRevision: 2,
           }),
         );

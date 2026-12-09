@@ -68,7 +68,7 @@ import type {
 import { parseDatabaseId, parseDatabaseViewId } from "../database-identities";
 import type { LibraryPlacedResourceTarget } from "../library-module";
 import { normalizeAutomationsLayout } from "../automations-route";
-import { ALL_HOME_SCOPE, decodeHomeScope } from "../home-scope";
+import { ALL_HOME_SCOPE, decodeHomeScope, homeScopeShowsAll } from "../home-scope";
 
 const UnknownRecordSchema = z.record(z.string(), z.unknown());
 
@@ -1180,23 +1180,35 @@ const migrateWorkbenchLayoutSnapshotToV12 = (value: unknown): unknown => {
   return { ...record, version: 12, homeScope: ALL_HOME_SCOPE, lastChosenHomeScope: null };
 };
 
+const migrateWorkbenchLayoutSnapshotToV13 = (value: unknown): unknown => {
+  const record = asLocationRecord(migrateWorkbenchLayoutSnapshotToV12(value));
+  if (record?.version !== 12) return record ?? value;
+  const { lastChosenHomeScope, ...layout } = record;
+  return {
+    ...layout,
+    version: 13,
+    homeScope: decodeHomeScope(layout.homeScope) ?? ALL_HOME_SCOPE,
+    lastHomeScope: decodeHomeScope(lastChosenHomeScope),
+  };
+};
+
 export const WorkbenchLayoutSnapshotSchema: z.ZodType<WorkbenchLayoutSnapshot> = z.preprocess(
-  migrateWorkbenchLayoutSnapshotToV12,
+  migrateWorkbenchLayoutSnapshotToV13,
   z
     .object({
-      version: z.literal(12),
+      version: z.literal(13),
       location: PersistedWorkbenchLocationSchemaCurrent,
       homeLocation: WorkbenchHomeLocationSchema,
       homeScope: z
         .unknown()
         .optional()
         .transform((value) => decodeHomeScope(value) ?? ALL_HOME_SCOPE),
-      lastChosenHomeScope: z
+      lastHomeScope: z
         .unknown()
         .optional()
         .transform((value) => {
           const scope = decodeHomeScope(value);
-          return scope?.kind === "chosen" ? scope : null;
+          return scope && !homeScopeShowsAll(scope) ? scope : null;
         }),
       databaseSearchByProject: StringRecordSchema.catch({}),
       scenesByOwnerKey: z.record(z.string().min(1), WorkbenchSceneSnapshotSchema),

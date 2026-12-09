@@ -156,9 +156,10 @@ export function WorkbenchShell({
     setSidebarListExtraPages,
     setSidebarChatOrder,
     setSidebarOrganize,
-    rememberHomeScope,
+    rememberHomeSolo,
     setSidebarHiddenShelves,
     setSidebarPreviewLines,
+    setSidebarSoloMute,
     setSidebarAutoSettleDays,
     recordRecentPageLeave,
   } = useWorkbenchProfilePreferences();
@@ -487,9 +488,10 @@ export function WorkbenchShell({
       setSidebarListExtraPages={setSidebarListExtraPages}
       setSidebarChatOrder={setSidebarChatOrder}
       setSidebarOrganize={setSidebarOrganize}
-      rememberHomeScope={rememberHomeScope}
+      rememberHomeSolo={rememberHomeSolo}
       setSidebarHiddenShelves={setSidebarHiddenShelves}
       setSidebarPreviewLines={setSidebarPreviewLines}
+      setSidebarSoloMute={setSidebarSoloMute}
       setSidebarAutoSettleDays={setSidebarAutoSettleDays}
       onLeavePageStage={recordPageLeave}
       pageStageSessionSnapshotRef={pageStageSessionSnapshotRef}

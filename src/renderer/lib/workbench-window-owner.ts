@@ -1,4 +1,4 @@
-import { sameHomeScope, type HomeScope } from "../../shared/home-scope";
+import { homeScopeShowsAll, sameHomeScope, type HomeScope } from "../../shared/home-scope";
 import { createSecureRuntimeId } from "../../shared/secure-runtime-id";
 import type { ChatSearchReveal } from "./chat-search-reveal";
 import type { WorkbenchPendingSurfaceReveal } from "./workbench-surface-reveal";
@@ -430,7 +430,7 @@ function createWorkbenchWindowOwner(scope: ScopeHandle, initialSnapshot?: Workbe
         return {
           ...state,
           homeScope,
-          lastChosenHomeScope: homeScope.kind === "chosen" ? homeScope : state.lastChosenHomeScope,
+          lastHomeScope: homeScopeShowsAll(homeScope) ? state.lastHomeScope : homeScope,
         };
       }),
     openRoute: (route: Parameters<typeof openWorkbenchRoute>[1]) => {

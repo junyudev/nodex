@@ -331,13 +331,13 @@ export type WorkbenchPrimaryDestination =
   | "insights";
 
 export interface WorkbenchLayoutSnapshot {
-  readonly version: 12;
+  readonly version: 13;
   readonly location: Exclude<WorkbenchLocation, { readonly kind: "pending-worktree" }>;
   readonly homeLocation: WorkbenchHomeLocation;
-  /** Which Projects this window's Home shows. */
+  /** Which places this window's Home shows. */
   readonly homeScope: HomeScope;
-  /** The places this window chose last, so `⌥⌘0` can switch back from every Project. */
-  readonly lastChosenHomeScope: HomeScope | null;
+  /** The last scope that narrowed Home, which `⌥⌘0` can restore. */
+  readonly lastHomeScope: HomeScope | null;
   readonly databaseSearchByProject: Record<string, string>;
   readonly scenesByOwnerKey: Record<WorkbenchSceneKey, WorkbenchSceneSnapshot>;
 }
@@ -428,11 +428,11 @@ export function createDefaultWorkbenchLayoutSnapshotV7(): WorkbenchLayoutSnapsho
 
 export function createDefaultWorkbenchLayoutSnapshot(): WorkbenchLayoutSnapshot {
   return {
-    version: 12,
+    version: 13,
     location: { kind: "empty" },
     homeLocation: { kind: "empty" },
     homeScope: ALL_HOME_SCOPE,
-    lastChosenHomeScope: null,
+    lastHomeScope: null,
     databaseSearchByProject: {},
     scenesByOwnerKey: {},
   };

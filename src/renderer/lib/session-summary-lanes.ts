@@ -1,5 +1,5 @@
 import { MAX_PROJECT_SESSION_SUMMARY_LANES } from "../../shared/schemas/session-order";
-import { canonicalHomeScope, type HomeScope } from "../../shared/home-scope";
+import { homeScopeFilterKey, type HomeScopeFilter } from "../../shared/home-scope";
 import type { ProjectSessionSummaryWindow, ProjectSessionSummaryWindowInput } from "./types";
 import { invokeRendererQuery } from "./renderer-command";
 import { retainProjectSessionContinuation } from "./project-session-summary-window";
@@ -24,13 +24,13 @@ const pendingByScope = new Map<string, PendingScope>();
 let flushScheduled = false;
 
 export function librarySessionSummaryLaneInput(
-  scope: HomeScope,
+  filter: HomeScopeFilter,
   order: NonNullable<ProjectSessionSummaryWindowInput["order"]>,
   lifecycle: NonNullable<ProjectSessionSummaryWindowInput["lifecycle"]>,
   query?: string,
 ): ProjectSessionSummaryWindowInput {
   return {
-    libraryScope: scope,
+    libraryScope: filter,
     placementScope: "all",
     order,
     lifecycle,
@@ -91,7 +91,7 @@ export function readSessionSummaryLane(
   return new Promise((resolve, reject) => {
     const key = JSON.stringify([
       projectId,
-      input.libraryScope && canonicalHomeScope(input.libraryScope),
+      input.libraryScope && homeScopeFilterKey(input.libraryScope),
       revision,
     ]);
     const scope = pendingByScope.get(key);

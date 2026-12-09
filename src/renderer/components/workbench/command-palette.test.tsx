@@ -1900,6 +1900,17 @@ describe("buildCommandPaletteCommands navigation", () => {
     expect(forwardCommand?.disabled).toBe(false);
   });
 
+  test.each([
+    { homeScopeNarrowed: false, canReturnToHomeScope: false, disabled: true },
+    { homeScopeNarrowed: true, canReturnToHomeScope: false, disabled: false },
+    { homeScopeNarrowed: false, canReturnToHomeScope: true, disabled: false },
+  ])("offers a Home scope toggle when the window can switch scopes (%j)", (scenario) => {
+    const { disabled, ...context } = scenario;
+    const commands = buildCommandPaletteCommands(makeCommandContext(context));
+
+    expect(commands.find((command) => command.id === "toggleHomeScope")?.disabled).toBe(disabled);
+  });
+
   test("builds non-mac navigation shortcut labels", async () => {
     const commands = buildCommandPaletteCommands(
       makeCommandContext({

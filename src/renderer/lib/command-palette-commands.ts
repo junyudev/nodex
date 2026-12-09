@@ -138,10 +138,10 @@ export interface CommandPaletteShellCommandContext {
   commandKeymapState?: CommandKeymapState | null;
   /** Whether the Files editor shows the active line's author and commit. */
   gitBlameEnabled?: boolean;
-  /** Whether Home shows chosen places rather than every Project. */
-  homeScopeChosen?: boolean;
-  /** Whether this window chose places before, so Home can return to them. */
-  canReturnToChosenHomeScope?: boolean;
+  /** Whether this window is soloing or muting places in Home. */
+  homeScopeNarrowed?: boolean;
+  /** Whether this window can restore its last narrowed Home scope. */
+  canReturnToHomeScope?: boolean;
 }
 
 function fallbackCommandKeymapState(isMac: boolean): CommandKeymapState {
@@ -690,7 +690,8 @@ export function buildCommandPaletteCommands(
       { id: "lib.commandPaletteCommands.chooseProjects.title", defaultMessage: "Choose projects" },
       {
         id: "lib.commandPaletteCommands.chooseProjects.description",
-        defaultMessage: "Choose which projects Home shows",
+        defaultMessage:
+          "Choose which projects Home shows and whether to include chats without a project",
       },
       ["projects", "scope", "filter", "focus", "home", "sidebar", "show"],
       945,
@@ -699,29 +700,29 @@ export function buildCommandPaletteCommands(
     command(
       "toggleHomeScope",
       "Navigation",
-      context.homeScopeChosen
+      context.homeScopeNarrowed
         ? {
             id: "lib.commandPaletteCommands.showAllProjects.title",
             defaultMessage: "Show all projects",
           }
         : {
-            id: "lib.commandPaletteCommands.showChosenProjects.title",
-            defaultMessage: "Show chosen projects",
+            id: "lib.commandPaletteCommands.restoreHomeScope.title",
+            defaultMessage: "Restore previous Home scope",
           },
-      context.homeScopeChosen
+      context.homeScopeNarrowed
         ? {
             id: "lib.commandPaletteCommands.showAllProjects.description",
-            defaultMessage: "Show every project's chats in Home",
+            defaultMessage: "Show chats from every place in Home",
           }
         : {
-            id: "lib.commandPaletteCommands.showChosenProjects.description",
-            defaultMessage: "Return Home to the projects you chose last",
+            id: "lib.commandPaletteCommands.restoreHomeScope.description",
+            defaultMessage: "Return Home to its last solo and mute settings",
           },
       ["projects", "scope", "all", "focus", "home", "sidebar", "show"],
       944,
       {
         shortcut: shortcutLabel("toggleHomeScope", "CmdOrCtrl+Alt+0"),
-        disabled: !context.homeScopeChosen && !context.canReturnToChosenHomeScope,
+        disabled: !context.homeScopeNarrowed && !context.canReturnToHomeScope,
       },
     ),
     command(

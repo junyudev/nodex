@@ -1,7 +1,7 @@
 import type { PropsWithChildren } from "react";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
-import { ALL_HOME_SCOPE, chosenHomeScope } from "../../shared/home-scope";
+import { ALL_HOME_SCOPE, homeScope } from "../../shared/home-scope";
 import {
   createDefaultWorkbenchLayoutSnapshot,
   getWorkbenchPrimaryDestination,
@@ -54,35 +54,35 @@ afterEach(() => {
 });
 
 describe("Workbench synchronous Window owner", () => {
-  test("keeps Home scope across navigation and remembers the last chosen scope", async () => {
+  test("keeps Home scope across navigation and remembers the last narrowed scope", async () => {
     const view = renderHook(() => useWorkbenchWindowState(), { wrapper: wrapper() });
-    const chosen = chosenHomeScope(["beta", "alpha", null]);
+    const muted = homeScope([], ["beta", "alpha", null]);
     expect(view.result.current.homeScope).toEqual(ALL_HOME_SCOPE);
-    expect(view.result.current.lastChosenHomeScope).toBeNull();
+    expect(view.result.current.lastHomeScope).toBeNull();
 
     await act(async () => {
       view.result.current.selectLibrary();
-      view.result.current.setHomeScope(chosen);
+      view.result.current.setHomeScope(muted);
       view.result.current.navigateBack();
       view.result.current.navigateForward();
     });
-    expect(view.result.current.homeScope).toEqual(chosen);
-    expect(view.result.current.lastChosenHomeScope).toEqual(chosen);
+    expect(view.result.current.homeScope).toEqual(muted);
+    expect(view.result.current.lastHomeScope).toEqual(muted);
 
     const owner = view.result.current.owner;
     const revision = owner.read().presentationRevision;
     await act(async () => {
-      view.result.current.setHomeScope(chosenHomeScope(["alpha", "beta", null]));
+      view.result.current.setHomeScope(homeScope([], ["alpha", "beta", null]));
     });
     expect(owner.read().presentationRevision).toBe(revision);
-    expect(view.result.current.homeScope).toEqual(chosen);
+    expect(view.result.current.homeScope).toEqual(muted);
 
     await act(async () => {
       view.result.current.setHomeScope(ALL_HOME_SCOPE);
     });
     expect(owner.snapshotForPersistence()).toMatchObject({
       homeScope: ALL_HOME_SCOPE,
-      lastChosenHomeScope: chosen,
+      lastHomeScope: muted,
     });
   });
 
