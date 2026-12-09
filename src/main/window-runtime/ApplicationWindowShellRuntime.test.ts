@@ -105,22 +105,34 @@ describe("ApplicationWindowShellRuntime", () => {
     expect(appearance).not.toHaveProperty("transparent");
   });
 
-  test("keeps Reduce transparency opaque without changing window identity", () => {
-    const backdrop = resolveElectronWindowBackdrop({
-      bounds: { width: 1_400, height: 900 },
-      isFocused: true,
-      platform: "darwin",
-      prefersDarkColors: true,
-      prefersReducedTransparency: true,
-      scaleFactor: 2,
-    });
+  // Electron fixes a macOS window's compositor transparency at creation. A shell created opaque
+  // that turns its material on later keeps stale translucent pixels, so it is still created with
+  // vibrancy and paints its opaque color until attaching applies the opaque surface.
+  test.each([
+    { reason: "Reduce transparency", bounds: { width: 1_400, height: 900 }, reduced: true },
+    { reason: "a large window", bounds: { width: 1_976, height: 1_291 }, reduced: false },
+  ])(
+    "creates a shell that starts opaque for $reason able to show native material later",
+    ({ bounds, reduced }) => {
+      const backdrop = resolveElectronWindowBackdrop({
+        bounds,
+        isFocused: true,
+        platform: "darwin",
+        prefersDarkColors: true,
+        prefersReducedTransparency: reduced,
+        scaleFactor: 2,
+      });
 
-    expect(resolveApplicationWindowShellAppearance("darwin", backdrop)).toMatchObject({
-      acceptFirstMouse: true,
-      backgroundColor: "#000000",
-      vibrancy: undefined,
-    });
-  });
+      expect(backdrop.opaqueWindowSurfaceEnabled).toBe(true);
+      const appearance = resolveApplicationWindowShellAppearance("darwin", backdrop);
+      expect(appearance).toMatchObject({
+        acceptFirstMouse: true,
+        backgroundColor: "#000000",
+        vibrancy: "menu",
+      });
+      expect(appearance).not.toHaveProperty("transparent");
+    },
+  );
 
   it.effect.each(["last-focused", "personal"] as const)(
     "restores windows on demand once and activates the %s window first",

@@ -3,6 +3,8 @@ export const CODEX_ELECTRON_OPAQUE_SHORT_EDGE_PHYSICAL_PX = 2160;
 export const CODEX_ELECTRON_TRANSPARENT_BACKGROUND_COLOR = "#00000000";
 export const CODEX_ELECTRON_OPAQUE_DARK_BACKGROUND_COLOR = "#000000";
 export const CODEX_ELECTRON_OPAQUE_LIGHT_BACKGROUND_COLOR = "#f9f9f9";
+/** The native material macOS windows show behind the translucent window chrome. */
+export const MACOS_WINDOW_VIBRANCY = "menu" as const;
 
 export interface ElectronWindowBackdropBounds {
   width: number;
@@ -27,7 +29,7 @@ export interface ElectronWindowBackdrop {
   backgroundColor: string;
   backgroundMaterial: "mica" | "none" | null;
   opaqueWindowSurfaceEnabled: boolean;
-  vibrancy: "menu" | null;
+  vibrancy: typeof MACOS_WINDOW_VIBRANCY | null;
 }
 
 function supportsOpaqueSurface(platform: NodeJS.Platform): boolean {
@@ -83,7 +85,7 @@ export function resolveElectronWindowBackdrop(
     backgroundColor: CODEX_ELECTRON_TRANSPARENT_BACKGROUND_COLOR,
     backgroundMaterial: null,
     opaqueWindowSurfaceEnabled,
-    vibrancy: input.platform === "darwin" ? "menu" : null,
+    vibrancy: input.platform === "darwin" ? MACOS_WINDOW_VIBRANCY : null,
   };
 }
 

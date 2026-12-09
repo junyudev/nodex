@@ -27,7 +27,7 @@ import { MainConfig } from "../app/MainConfig";
 import { MainShutdown } from "../app/MainShutdown";
 import { ScopedCallbackRuntime } from "../app/ScopedCallbackRuntime";
 import { resolveBundledElectronPreload } from "../electron-preload-path";
-import { resolveElectronWindowBackdrop } from "../electron-window-backdrop";
+import { MACOS_WINDOW_VIBRANCY, resolveElectronWindowBackdrop } from "../electron-window-backdrop";
 import type { ElectronWindowBackdrop } from "../electron-window-backdrop";
 import { AppProtocolRuntime } from "../host-runtime/AppProtocolRuntime";
 import { getLogger } from "../logging/logger";
@@ -180,9 +180,15 @@ export function resolveApplicationWindowShellAppearance(
     // Native material comes from vibrancy alone; a transparent NSWindow would also
     // drop the window shadow and pass clicks through clear pixels. The first click
     // on an inactive window must reach the titlebar control under the pointer.
-    ...(platform === "darwin"
-      ? { acceptFirstMouse: true, vibrancy: backdrop.vibrancy ?? undefined }
-      : {}),
+    //
+    // Every macOS shell is created with vibrancy, even one that starts opaque.
+    // Electron fixes a window's compositor transparency at creation: a window
+    // created opaque that turns its material on later (it shrinks from a large
+    // size, or Reduce transparency turns off) redraws changed areas without
+    // clearing them, so translucent chrome keeps a fading copy of what it showed
+    // before, such as a sidebar row's actions after the pointer leaves. Attaching
+    // the shell applies its opaque surface before it is shown.
+    ...(platform === "darwin" ? { acceptFirstMouse: true, vibrancy: MACOS_WINDOW_VIBRANCY } : {}),
     ...(platform === "win32" ? { backgroundMaterial: backdrop.backgroundMaterial ?? "none" } : {}),
   };
 }
