@@ -22,6 +22,7 @@ import {
 import { readPublishedReleaseIndex, releaseAssetPaths } from "./github-release";
 import { buildIdentityOf, sha256File } from "./model";
 import { appComponentManifestName } from "../../src/shared/app-component-manifest";
+import { releaseDownloadUrl } from "../../src/shared/release-download";
 import { macComponentManifest } from "./components";
 import {
   NODEX_MACOS_TEAM_IDENTIFIER,
@@ -102,7 +103,7 @@ const makeUpdate = (
   mkdirSync(root);
   const fullName = `Nodex-${VERSION}-${architecture}.tar.xz`;
   const fullPath = join(architectureRoot, fullName);
-  const fullUrl = `https://github.com/junyudev/nodex/releases/download/v${VERSION}/${fullName}`;
+  const fullUrl = releaseDownloadUrl(`v${VERSION}`, fullName);
   const deltaName = `Nodex-${PREVIOUS_VERSION}-to-${VERSION}-${architecture}.delta`;
   const deltaPath = join(root, deltaName);
   if (includeDelta) writeFileSync(deltaPath, `${architecture}:delta`);
@@ -117,7 +118,7 @@ const makeUpdate = (
           sha256: sha256File(deltaPath),
           toBuildVersion: BUILD_VERSION,
           toVersion: VERSION,
-          url: `https://github.com/junyudev/nodex/releases/download/v${VERSION}/${deltaName}`,
+          url: releaseDownloadUrl(`v${VERSION}`, deltaName),
         },
       ]
     : [];

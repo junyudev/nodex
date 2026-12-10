@@ -298,7 +298,7 @@ const manifest = () => ({
       sha256: "b".repeat(64),
       toBuildVersion: VERSION,
       toVersion: VERSION,
-      url: `https://github.com/junyudev/nodex/releases/download/v${VERSION}/Nodex-0.2.1-to-${VERSION}-arm64.delta`,
+      url: releaseDownloadUrl(`v${VERSION}`, `Nodex-0.2.1-to-${VERSION}-arm64.delta`),
     },
   ],
   full: {
@@ -306,7 +306,7 @@ const manifest = () => ({
     edSignature: SIGNATURE,
     name: `Nodex-${VERSION}-arm64.tar.xz`,
     sha256: "c".repeat(64),
-    url: `https://github.com/junyudev/nodex/releases/download/v${VERSION}/Nodex-${VERSION}-arm64.tar.xz`,
+    url: releaseDownloadUrl(`v${VERSION}`, `Nodex-${VERSION}-arm64.tar.xz`),
   },
   schemaVersion: 3,
   sourceSha: "d".repeat(40),

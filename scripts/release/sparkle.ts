@@ -19,6 +19,7 @@ import path from "node:path";
 
 import { type Element, DOMParser, XMLSerializer } from "@xmldom/xmldom";
 
+import { releaseDownloadUrl } from "../../src/shared/release-download";
 import { PACKAGED_BUILD_PROVENANCE_SCHEMA_VERSION } from "../package-provenance.mjs";
 import { immutableDirectoryDigest } from "../immutable-artifact-cache";
 import { materializeSparkleRuntime } from "../materialize-sparkle-runtime";
@@ -170,9 +171,6 @@ const directEnclosures = (item: Element): Element[] => {
   return result;
 };
 
-const normalizedReleaseUrl = (tag: string, name: string): string =>
-  `https://github.com/junyudev/nodex/releases/download/${tag}/${encodeURIComponent(name)}`;
-
 export const normalizeGeneratedAppcast = (options: {
   readonly appcastPath: string;
   readonly architecture: MacArchitecture;
@@ -207,7 +205,7 @@ export const normalizeGeneratedAppcast = (options: {
   if (fullEnclosures.length !== 1)
     throw new Error("Current appcast item must contain one full enclosure.");
   const fullName = path.basename(options.currentFullPath);
-  const fullUrl = normalizedReleaseUrl(options.tag, fullName);
+  const fullUrl = releaseDownloadUrl(options.tag, fullName);
   const fullSignature = signFile(options.signUpdate, options.currentFullPath, options.privateKey);
   const fullEnclosure = fullEnclosures[0];
   fullEnclosure.setAttribute("url", fullUrl);
@@ -247,7 +245,7 @@ export const normalizeGeneratedAppcast = (options: {
     const deltaName = `Nodex-${fromBuildVersion}-to-${options.version}-${options.architecture}.delta`;
     const deltaPath = path.join(options.workingDirectory, deltaName);
     if (path.resolve(originalPath) !== path.resolve(deltaPath)) renameSync(originalPath, deltaPath);
-    const deltaUrl = normalizedReleaseUrl(options.tag, deltaName);
+    const deltaUrl = releaseDownloadUrl(options.tag, deltaName);
     const signature = signFile(options.signUpdate, deltaPath, options.privateKey);
     enclosure.setAttribute("url", deltaUrl);
     enclosure.setAttribute("length", String(statSync(deltaPath).size));
@@ -468,7 +466,7 @@ export async function finalizeSparkleArchitectureUpdate(
         "-",
         "--disable-signing-warning",
         "--download-url-prefix",
-        `https://github.com/junyudev/nodex/releases/download/${tag}/`,
+        new URL(".", releaseDownloadUrl(tag, "appcast.xml")).href,
         "--embed-release-notes",
         "--link",
         "https://nodex.jyu.app/",

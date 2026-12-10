@@ -3,6 +3,7 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { releaseDownloadUrl } from "../../src/shared/release-download";
 import { assembleReleaseBundle, parseReleaseBundleManifest } from "./bundle";
 import { releaseAssetPaths } from "./github-release";
 import { sha256File } from "./model";
@@ -41,8 +42,9 @@ test.each(["stable", "nightly"] as const)(
       "utf8",
     );
     expect(xml).toContain(`sparkle:os="windows"`);
+    // Installers download from the release bucket; GitHub keeps the same bytes as the archive.
     expect(xml).toContain(
-      `/releases/download/${identity.tag}/Nodex-${identity.version}-windows-x64.exe`,
+      `url="${releaseDownloadUrl(identity.tag, `Nodex-${identity.version}-windows-x64.exe`)}"`,
     );
     const bundlePath = join(output, "release-bundle.json");
     const assetNames = releaseAssetPaths(bundlePath, inputs.windowsPublicKey).map((path) =>
@@ -145,7 +147,7 @@ test("rejects Windows update projection and identity substitutions", () => {
       ...manifest,
       full: {
         ...manifest.full,
-        url: manifest.full.url.replace("/download/v0.2.2/", "/latest/download/"),
+        url: `https://github.com/junyudev/nodex/releases/latest/download/${manifest.full.name}`,
       },
     },
     { ...manifest, target: { ...manifest.target, buildVersion: "2.0.0" } },

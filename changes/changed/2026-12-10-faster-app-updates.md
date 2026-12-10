@@ -1,0 +1,1 @@
+App updates on Mac and Windows download much faster where GitHub is slow, because Nodex now fetches them from its own download host at Cloudflare's edge. Every update is still checked against its signature before it installs.
