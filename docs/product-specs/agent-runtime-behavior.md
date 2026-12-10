@@ -1324,10 +1324,13 @@ have their own results and can keep working independently.
 reports the addressed task's status. A Stop authorized for one Run requires separate authority
 if an unfinished follow-up belongs to another Run.
 
-`list_agent_models` reports whether the caller may delegate now and, if not, who decided.
-`delegate_task` accepts `mayDelegate: false` to keep that task from delegating or starting chats;
-a caller that may not delegate is refused with `delegation_denied`, as
-[Agent permissions](agent-permissions-behavior.md#subagents-that-delegate) describes.
+`list_agent_models` reports whether the caller may delegate now and, if not, why, with the same
+checks and reason `delegate_task` would give. `delegate_task` accepts `mayDelegate: false` to keep
+that task from delegating or starting chats; a caller that may not delegate is refused with
+`delegation_denied`, as [Agent permissions](agent-permissions-behavior.md#subagents-that-delegate)
+describes. A caller with no reply to own the task is refused with `parent_not_active`: the call
+matched no reply, the conversation's latest reply was stopped or rewound, or another Agent now
+runs the conversation.
 
 `delegate_task`, `task_send` and `task_cancel` accept optional `idempotencyKey`, an opaque
 1–128-character string. Omit it for a first attempt; reuse it with identical arguments only
