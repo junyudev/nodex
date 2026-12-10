@@ -876,6 +876,42 @@ describe("task tools", () => {
           };
           expect(yield* childDelegation()).toEqual({ allowed: true, reason: null });
           expect(models.delegation).toEqual({ allowed: true, reason: null });
+          // An Agent the conversation has moved away from hears one refusal from both tools.
+          const invokeAsPreviousAgent = (name: string, args: Record<string, unknown>) =>
+            server.callTool({ name, arguments: args }).pipe(
+              Effect.provideService(ExecutionHost.McpTurnAdmission, {
+                actor: {
+                  runtimeId: "runtime-mcp-task",
+                  runtimeGeneration: "generation-mcp-task",
+                  projectId,
+                  threadId: parentThreadId,
+                  source: "native-session",
+                  runId: null,
+                  attemptId: null,
+                  incarnationId: "previous-agent",
+                  providerInstanceId: claudeInstanceId,
+                  providerSessionId: parent.providerThreads[0]!.providerSessionId!,
+                  providerThreadId: parent.providerThreads[0]!.id,
+                  nativeGeneration: 1,
+                  nativeThreadRef: null,
+                  cwd,
+                },
+                requestId: undefined,
+                assertCurrent: () => Effect.void,
+              }),
+              Effect.provideService(
+                McpInvocationContext.McpInvocationContext,
+                scopeFor(parentThreadId, claudeInstanceId),
+              ),
+              Effect.provideService(McpSchema.McpServerClient, client),
+            );
+          const movedAway = declaredFailure(yield* invokeAsPreviousAgent("delegate_task", nested));
+          expect(movedAway).toMatchObject({ code: "parent_not_active" });
+          expect(
+            (yield* decodeModels(
+              (yield* invokeAsPreviousAgent("list_agent_models", {})).structuredContent,
+            ).pipe(Effect.orDie)).delegation,
+          ).toEqual({ allowed: false, reason: movedAway.message });
           // Off in Settings, then answered otherwise by the conversation, then off for it alone.
           yield* delegationOwner.replace(false);
           expect(declaredFailure(yield* invokeAsChild("delegate_task", nested))).toMatchObject({

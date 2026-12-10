@@ -185,6 +185,16 @@ function failure(code: OrchestratorMcpFailure["code"], message: string): Orchest
   return new OrchestratorMcpFailure({ code, message });
 }
 
+/** Why no reply of the caller's conversation can own a task it delegates; read by the Agent. */
+const DELEGATION_OWNER_REFUSAL = {
+  unmatched:
+    "Nodex could not match this call to a reply in your conversation, so no reply can own the task. Do the work yourself, and tell the person that delegation was unavailable.",
+  noReply:
+    "Your conversation's latest reply was stopped or rewound, so no reply can own the task. Stop here and tell the person what you meant to delegate.",
+  anotherAgent:
+    "Another Agent now runs your conversation, so you can no longer delegate from it. Finish what you are doing, and say in your result what else would need another Agent.",
+} as const;
+
 function threadManagementFailure(error: unknown): OrchestratorMcpFailure {
   if (!isThreadManagementError(error)) return failure("orchestration_error", errorMessage(error));
   switch (error._tag) {
@@ -645,12 +655,9 @@ export const make = Effect.gen(function* () {
     const actor = yield* currentCaller(thread.threadId);
     if (actor?.runId != null) return yield* requireAvailableRun(thread.threadId, actor.runId);
 
-    const notActive = failure(
-      "parent_not_active",
-      "Delegation needs a live native Session with an eligible Run owned by its provider.",
-    );
     // Admission verifies the native Session is still live, including after its Run settles.
-    if (actor?.providerInstanceId !== thread.providerInstanceId) return yield* notActive;
+    if (actor?.providerInstanceId !== thread.providerInstanceId)
+      return yield* failure("parent_not_active", DELEGATION_OWNER_REFUSAL.unmatched);
 
     const latestRun = (runStatuses?: ReadonlyArray<OrchestrationV2Run["status"]>) =>
       threadManagement
@@ -665,9 +672,35 @@ export const make = Effect.gen(function* () {
         );
     const active = yield* latestRun(["preparing", "starting", "running", "waiting"]);
     const owner = active ?? (yield* latestRun());
-    if (!isAvailableRun(owner) || owner.providerInstanceId !== actor.providerInstanceId)
-      return yield* notActive;
+    if (!isAvailableRun(owner))
+      return yield* failure("parent_not_active", DELEGATION_OWNER_REFUSAL.noReply);
+    if (owner.providerInstanceId !== actor.providerInstanceId)
+      return yield* failure("parent_not_active", DELEGATION_OWNER_REFUSAL.anotherAgent);
     return owner;
+  });
+
+  /**
+   * Why delegate_task would refuse this caller now, checked in the order it checks them, so
+   * list_agent_models never reports delegation open while delegate_task refuses it.
+   */
+  const delegationStanding = Effect.fn("OrchestratorMcpService.delegationStanding")(function* (
+    scope: McpInvocationScope,
+    parent: OrchestrationV2AppThread | undefined,
+  ) {
+    const owner = yield* requireThreadScope(scope, "delegate_task").pipe(
+      Effect.flatMap(delegationOwnerRun),
+      Effect.as(null),
+      Effect.catchIf(
+        ({ code }) =>
+          code === "thread_credential_required" ||
+          code === "parent_not_active" ||
+          code === "run_not_found",
+        ({ message }) => Effect.succeed(message),
+      ),
+    );
+    if (owner !== null || parent === undefined) return owner;
+    const refusal = yield* delegationRefusal(parent);
+    return refusal === null ? null : Delegation.DELEGATION_REFUSAL_MESSAGE[refusal];
   });
 
   /** Resolve native execution authority separately from content access. */
@@ -1616,12 +1649,9 @@ export const make = Effect.gen(function* () {
         const run = scope.thread ? yield* sourceRun(scope as McpThreadInvocationScope) : undefined;
         const callerSelection = run?.modelSelection ?? parent?.thread.modelSelection;
         const origin = yield* owner.origin(true, callerSelection?.instanceId);
-        const refusal = parent === undefined ? null : yield* delegationRefusal(parent.thread);
+        const refusal = yield* delegationStanding(scope, parent?.thread);
         return {
-          delegation: {
-            allowed: refusal === null,
-            reason: refusal === null ? null : Delegation.DELEGATION_REFUSAL_MESSAGE[refusal],
-          },
+          delegation: { allowed: refusal === null, reason: refusal },
           inherited:
             callerSelection === undefined
               ? null
