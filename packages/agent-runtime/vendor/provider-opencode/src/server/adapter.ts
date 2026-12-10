@@ -1001,7 +1001,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         const cwd = input.runtimePolicy.cwd ?? host.paths.cwd;
         const mcpSession = options.settings.serverUrl.trim()
           ? undefined
-          : yield* mcpSessions.read(input.threadId);
+          : yield* mcpSessions.read(input.threadId, options.instanceId);
         const desktopSkillPaths = skillPaths(mcpSession?.desktopTools?.pluginRoots);
         const { client, connection } = yield* connectClient(cwd, desktopSkillPaths);
         const hasAppTools = mcpSession !== undefined && !connection.external;
@@ -1076,7 +1076,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         ) {
           const requested = input.message.skillInvocations ?? [];
           if (!requested.length || !hasDesktopTools()) return [];
-          const desktop = (yield* mcpSessions.read(input.threadId))?.desktopTools;
+          const desktop = (yield* mcpSessions.read(input.threadId, options.instanceId))?.desktopTools;
           return requested.flatMap((invocation) => {
             const skill = DesktopTools.selectedDesktopSkill(desktop, invocation, options.instanceId);
             return skill ? [skill] : [];
@@ -3419,7 +3419,9 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 );
               }
               const desktop = yield* syncDesktopTools(
-                connection.external ? undefined : yield* mcpSessions.read(turnInput.threadId),
+                connection.external
+                  ? undefined
+                  : yield* mcpSessions.read(turnInput.threadId, options.instanceId),
               );
               yield* applyPermissionRules(state, turnInput.runtimePolicy);
               const parsedModel = OpenCodeRuntime.parseOpenCodeModelSlug(

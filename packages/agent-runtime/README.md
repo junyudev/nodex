@@ -175,7 +175,9 @@ Utilities run read-only without prompts; information questions still await a use
 Project coordinates determine placement, working directory, list selection and lifecycle.
 Ordinary Session creation binds its product identity before the first Run begins.
 
-MCP profiles remain bound to the native incarnation that initialized them. Native call metadata
+Each Thread has a separate application MCP credential for each provider instance. A pooled
+provider process uses a separate credential for each Thread it serves. MCP profiles remain bound
+to the native incarnation that initialized them. Native call metadata
 captures the original Session, Run and attempt, including background work after its parent Turn
 ends. Each call revalidates that exact identity. Cancellation and incarnation retirement invalidate
 old calls. Independent native notifications and HTTP ingress use a bounded registration barrier,

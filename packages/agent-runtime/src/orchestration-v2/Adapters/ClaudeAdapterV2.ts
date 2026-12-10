@@ -5214,7 +5214,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
       ...(yield* userInvocableSkills(cwd)),
       ...pluginSkills.filter(({ userInvocable }) => userInvocable !== false),
     ];
-    const desktop = (yield* mcpSessions.read(turn.threadId))?.desktopTools;
+    const desktop = (yield* mcpSessions.read(turn.threadId, adapterOptions.instanceId))
+      ?.desktopTools;
     const optionalSkills = (requested ?? []).flatMap((invocation) =>
       selectedDesktopSkill(desktop, invocation, adapterOptions.instanceId) ||
       skills.some((skill) =>
@@ -9767,7 +9768,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             });
           }
 
-          const mcpSession = yield* mcpSessions.read(input.threadId);
+          const mcpSession = yield* mcpSessions.read(input.threadId, adapterOptions.instanceId);
           const hostServer = callbackOptions.mcpServer?.name === NODEX_APP_MCP_SERVER;
           const registeredTool =
             mcpSession?.registeredToolNames?.some(
@@ -10190,7 +10191,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if (
             acceptance !== undefined &&
             request.serverName === NODEX_APP_MCP_SERVER &&
-            (yield* mcpSessions.read(input.threadId)) !== undefined
+            (yield* mcpSessions.read(input.threadId, adapterOptions.instanceId)) !== undefined
           )
             return acceptance;
           const context = yield* Ref.get(activeTurn);
@@ -10508,7 +10509,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : JSON.stringify([cliShell.bin, cliShell.taskId, cliShell.profileHome]);
           const queryPolicy = yield* queryPolicyForTurn(turnInput.runtimePolicy);
           const mcpOverrides = claudeMcpQueryOverrides({
-            mcpSession: yield* mcpSessions.read(turnInput.threadId),
+            mcpSession: yield* mcpSessions.read(turnInput.threadId, adapterOptions.instanceId),
             ...(queryPolicy.allowedTools === undefined
               ? {}
               : { allowedTools: queryPolicy.allowedTools }),
