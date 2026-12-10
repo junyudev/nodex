@@ -2274,7 +2274,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
     threadId === null
       ? Effect.succeed(acpMcpContext(undefined, self, flavor.mcpOverHttp, flavor.toolExposure))
       : mcpSessions
-          .read(threadId)
+          .read(threadId, options.instanceId)
           .pipe(
             Effect.map((session) =>
               acpMcpContext(session, self, flavor.mcpOverHttp, flavor.toolExposure),
@@ -5245,6 +5245,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               // A failed call may have published before the provider lost its result.
               yield* mcpSessions.takeHtmlRender(
                 context.input.threadId,
+                options.instanceId,
                 input,
                 htmlRenderFromToolItem({ toolName, output }),
               );
@@ -5257,9 +5258,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 output: acpMcpToolCallOutput(previous?.data.rawOutput ?? previous?.data.content),
               });
               const page = reportedPage
-                ? yield* mcpSessions.takeHtmlRender(context.input.threadId, input, reportedPage)
+                ? yield* mcpSessions.takeHtmlRender(
+                    context.input.threadId, options.instanceId, input, reportedPage,
+                  )
                 : (previousPage ??
-                  (yield* mcpSessions.takeHtmlRender(context.input.threadId, input)));
+                  (yield* mcpSessions.takeHtmlRender(context.input.threadId, options.instanceId, input)));
               if (reportedPage === undefined && page !== undefined) {
                 output = { htmlRender: page };
                 context.tools.set(toolCall.toolCallId, {

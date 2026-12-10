@@ -879,9 +879,9 @@ describe("AntigravityAdapterV2 html_render pages", () => {
                       rawInput,
                     });
                   }
-                  yield* mcpSessions.recordHtmlRender(threadId, report, page("report"));
-                  yield* mcpSessions.recordHtmlRender(threadId, failed, page("failed"));
-                  yield* mcpSessions.recordHtmlRender(threadId, errored, page("error"));
+                  yield* mcpSessions.recordHtmlRender(threadId, instanceId, report, page("report"));
+                  yield* mcpSessions.recordHtmlRender(threadId, instanceId, failed, page("failed"));
+                  yield* mcpSessions.recordHtmlRender(threadId, instanceId, errored, page("error"));
                   for (const [toolCallId, status] of [
                     ["unpublished", "completed"],
                     ["failed", "failed"],
@@ -914,7 +914,12 @@ describe("AntigravityAdapterV2 html_render pages", () => {
                       status: "in_progress",
                       rawInput,
                     });
-                    yield* mcpSessions.recordHtmlRender(threadId, rawInput, page(toolCallId));
+                    yield* mcpSessions.recordHtmlRender(
+                      threadId,
+                      instanceId,
+                      rawInput,
+                      page(toolCallId),
+                    );
                     yield* send({
                       sessionUpdate: "tool_call_update",
                       toolCallId: name,
@@ -931,7 +936,12 @@ describe("AntigravityAdapterV2 html_render pages", () => {
                       rawOutput: `Summary of ${toolCallId}`,
                     });
                   }
-                  yield* mcpSessions.recordHtmlRender(threadId, report, page("replacement"));
+                  yield* mcpSessions.recordHtmlRender(
+                    threadId,
+                    instanceId,
+                    report,
+                    page("replacement"),
+                  );
                   yield* send({
                     sessionUpdate: "tool_call_update",
                     toolCallId: "published",
@@ -953,7 +963,12 @@ describe("AntigravityAdapterV2 html_render pages", () => {
                     status: "in_progress",
                     rawInput: { ...telemetry, toolSummary: "Render telemetry" },
                   });
-                  yield* mcpSessions.recordHtmlRender(threadId, telemetry, page("agy-1.5.8"));
+                  yield* mcpSessions.recordHtmlRender(
+                    threadId,
+                    instanceId,
+                    telemetry,
+                    page("agy-1.5.8"),
+                  );
                   yield* send({
                     sessionUpdate: "tool_call_update",
                     toolCallId: "agy-1.5.8",
@@ -1092,10 +1107,22 @@ describe("AntigravityAdapterV2 html_render pages", () => {
           output: { htmlRender: page(name) },
         });
       }
-      assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, report), undefined);
-      assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, failed), undefined);
-      assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, errored), undefined);
-      assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, telemetry), undefined);
+      assert.strictEqual(
+        yield* mcpSessions.takeHtmlRender(threadId, instanceId, report),
+        undefined,
+      );
+      assert.strictEqual(
+        yield* mcpSessions.takeHtmlRender(threadId, instanceId, failed),
+        undefined,
+      );
+      assert.strictEqual(
+        yield* mcpSessions.takeHtmlRender(threadId, instanceId, errored),
+        undefined,
+      );
+      assert.strictEqual(
+        yield* mcpSessions.takeHtmlRender(threadId, instanceId, telemetry),
+        undefined,
+      );
     }).pipe(Effect.provide(layerSession)),
   );
 });

@@ -745,7 +745,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           ],
         },
       });
-      yield* Effect.addFinalizer(() => sessions.clear(threadId));
+      yield* Effect.addFinalizer(() => sessions.clear(threadId, instanceId));
       const scope = yield* Scope.make();
       const { runtime, thread } = yield* resumed(
         [
@@ -3662,7 +3662,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           authorizationHeader: "Bearer thread-credential",
           browserToolsAvailable: false,
         });
-        yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+        yield* Effect.addFinalizer(() => mcpSessions.clear(threadId, instanceId));
         const server = "nodex_app-thread_opencode2-adapter";
         const { runtime, thread } = yield* resumed([
           // Registered for the session's directory under the thread's own name;
@@ -3718,7 +3718,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           desktopTools: tools,
         };
         yield* sessions.set(config);
-        yield* Effect.addFinalizer(() => sessions.clear(threadId));
+        yield* Effect.addFinalizer(() => sessions.clear(threadId, instanceId));
         const add = (server: string, bearer: string, directory: string = WORK) => [
           out("mcp.add", {
             server,
@@ -3894,7 +3894,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           browserToolsAvailable: false,
           desktopTools: { endpoint: `${endpoint}/node_repl`, pluginRoots: [], skills: [] },
         });
-        yield* Effect.addFinalizer(() => sessions.clear(threadId));
+        yield* Effect.addFinalizer(() => sessions.clear(threadId, instanceId));
         const add = [
           out("mcp.add", { server: app, "location[directory]": WORK }),
           reply("mcp.add", null),
@@ -3961,7 +3961,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         authorizationHeader: "Bearer thread-credential",
         browserToolsAvailable: false,
       });
-      yield* Effect.addFinalizer(() => mcpSessions.clear(child));
+      yield* Effect.addFinalizer(() => mcpSessions.clear(child, instanceId));
       const runtime = yield* openCode2ReplayRuntimeWithInstructions([
         ...opening,
         out("session.get", { sessionID: SESSION }),

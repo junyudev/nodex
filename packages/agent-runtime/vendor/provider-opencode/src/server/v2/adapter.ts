@@ -873,7 +873,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
    * server that died is started again on the next borrow.
    */
   const borrow = Effect.fnUntraced(function* (threadId: ThreadId) {
-    const mcpSession = yield* mcpSessions.read(threadId);
+    const mcpSession = yield* mcpSessions.read(threadId, instanceId);
     const lent = yield* Deferred.make<
       OpenCode2Server.OpenCode2Connection,
       OpenCodeRuntime.OpenCodeRuntimeError
@@ -3544,7 +3544,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state: ThreadState,
       turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
     ) {
-      const mcpSession = connection.external ? undefined : yield* mcpSessions.read(turnInput.threadId);
+      const mcpSession = connection.external
+        ? undefined
+        : yield* mcpSessions.read(turnInput.threadId, instanceId);
       const directory = turnInput.runtimePolicy.cwd ?? host.paths.cwd;
       const appName = yield* mcpServerNameFor(turnInput.threadId);
       const desktopName = desktopMcpServerName(appName);
@@ -3905,7 +3907,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
       const desktopServer = desktopMcpServerName(yield* mcpServerNameFor(input.threadId));
       const desktop = requested.length && state.mcp.get(desktopServer)?.ready
-        ? (yield* mcpSessions.read(input.threadId))?.desktopTools
+        ? (yield* mcpSessions.read(input.threadId, instanceId))?.desktopTools
         : undefined;
       const resolved = requested.map((invocation) => {
         const hostSkill = DesktopTools.selectedDesktopSkill(desktop, invocation, instanceId);

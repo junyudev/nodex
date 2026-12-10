@@ -1,11 +1,10 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Pure synchronous hashing keeps page matching bounded without a runtime dependency.
 import * as NodeCrypto from "node:crypto";
-import type { ThreadId } from "@nodex/runtime-contracts";
+import type { ProviderInstanceId, ThreadId } from "@nodex/runtime-contracts";
 import type { HtmlRenderReference } from "@nodex/runtime-shared/htmlRender";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Ref from "effect/Ref";
 
 import type { McpProviderSessionConfig } from "./mcpSession.ts";
 
@@ -32,10 +31,19 @@ export class McpProviderSessions extends Context.Service<
   McpProviderSessions,
   {
     readonly set: (config: McpProviderSessionConfig) => Effect.Effect<void>;
-    readonly read: (threadId: ThreadId) => Effect.Effect<McpProviderSessionConfig | undefined>;
-    readonly clear: (threadId: ThreadId) => Effect.Effect<void>;
+    readonly read: (
+      threadId: ThreadId,
+      providerInstanceId: ProviderInstanceId,
+    ) => Effect.Effect<McpProviderSessionConfig | undefined>;
+    readonly clear: (
+      threadId: ThreadId,
+      providerInstanceId: ProviderInstanceId,
+      expectedCredentialId?: string,
+    ) => Effect.Effect<void>;
+    readonly clearThread: (threadId: ThreadId) => Effect.Effect<void>;
     readonly recordHtmlRender: (
       threadId: ThreadId,
+      providerInstanceId: ProviderInstanceId,
       input: {
         readonly html: string;
         readonly path?: string | undefined;
@@ -48,6 +56,7 @@ export class McpProviderSessions extends Context.Service<
     // unique inline match.
     readonly takeHtmlRender: (
       threadId: ThreadId,
+      providerInstanceId: ProviderInstanceId,
       input: PageInput,
       reported?: HtmlRenderReference,
     ) => Effect.Effect<HtmlRenderReference | undefined>;
@@ -103,82 +112,97 @@ const matchingPageIndex = (kept: ReadonlyArray<KeptHtmlRender>, input: PageInput
   return matches.length === 1 ? matches[0]! : -1;
 };
 
-const make = Effect.gen(function* () {
-  const sessions = yield* Ref.make(new Map<ThreadId, McpProviderSessionConfig>());
-  const htmlRenders = yield* Ref.make(new Map<ThreadId, ReadonlyArray<KeptHtmlRender>>());
+interface ProviderSessionState {
+  config?: McpProviderSessionConfig;
+  htmlRenders: ReadonlyArray<KeptHtmlRender>;
+}
+
+const make = Effect.sync(() => {
+  const sessions = new Map<ThreadId, Map<ProviderInstanceId, ProviderSessionState>>();
+  const getOrCreate = (threadId: ThreadId, providerInstanceId: ProviderInstanceId) => {
+    let instances = sessions.get(threadId);
+    if (instances === undefined) {
+      instances = new Map();
+      sessions.set(threadId, instances);
+    }
+    let session = instances.get(providerInstanceId);
+    if (session === undefined) {
+      session = { htmlRenders: [] };
+      instances.set(providerInstanceId, session);
+    }
+    return session;
+  };
+
   return McpProviderSessions.of({
-    set: Effect.fn("McpProviderSessions.set")(function* (config) {
-      const current = yield* Ref.get(sessions);
-      if (current.get(config.threadId)?.providerSessionId !== config.providerSessionId) {
-        yield* Ref.update(htmlRenders, (kept) => {
-          const next = new Map(kept);
-          next.delete(config.threadId);
-          return next;
-        });
-      }
-      yield* Ref.update(sessions, (current) => new Map(current).set(config.threadId, config));
+    set: Effect.fn("McpProviderSessions.set")(function (config) {
+      return Effect.sync(() => {
+        const session = getOrCreate(config.threadId, config.providerInstanceId);
+        if (session.config?.providerSessionId !== config.providerSessionId) {
+          session.htmlRenders = [];
+        }
+        session.config = config;
+      });
     }),
-    read: Effect.fn("McpProviderSessions.read")(function (threadId) {
-      return Ref.get(sessions).pipe(Effect.map((current) => current.get(threadId)));
+    read: Effect.fn("McpProviderSessions.read")(function (threadId, providerInstanceId) {
+      return Effect.sync(() => sessions.get(threadId)?.get(providerInstanceId)?.config);
     }),
-    clear: Effect.fn("McpProviderSessions.clear")(function (threadId) {
-      return Ref.update(sessions, (current) => {
-        const next = new Map(current);
-        next.delete(threadId);
-        return next;
-      }).pipe(
-        Effect.andThen(
-          Ref.update(htmlRenders, (current) => {
-            const next = new Map(current);
-            next.delete(threadId);
-            return next;
-          }),
-        ),
-      );
+    clear: Effect.fn("McpProviderSessions.clear")(function (
+      threadId,
+      providerInstanceId,
+      expectedCredentialId,
+    ) {
+      return Effect.sync(() => {
+        const instances = sessions.get(threadId);
+        if (instances === undefined) return;
+        if (
+          expectedCredentialId !== undefined &&
+          instances.get(providerInstanceId)?.config?.providerSessionId !== expectedCredentialId
+        )
+          return;
+        instances.delete(providerInstanceId);
+        if (instances.size === 0) sessions.delete(threadId);
+      });
+    }),
+    clearThread: Effect.fn("McpProviderSessions.clearThread")(function (threadId) {
+      return Effect.sync(() => {
+        sessions.delete(threadId);
+      });
     }),
     recordHtmlRender: Effect.fn("McpProviderSessions.recordHtmlRender")(
-      function (threadId, input, reference) {
-        return Ref.update(htmlRenders, (current) =>
-          new Map(current).set(
-            threadId,
-            [
-              ...(current.get(threadId) ?? []),
-              {
-                path: input.path,
-                title: input.title,
-                height: input.height,
-                htmlLength: input.html.length,
-                htmlHash: hashHtml(input.html),
-                // Copy the tail so its backing storage cannot retain the entire HTML string.
-                htmlEnd: Buffer.from(input.html.slice(-KEPT_HTML_END_LENGTH), "utf16le").toString(
-                  "utf16le",
-                ),
-                reference,
-              },
-            ].slice(-MAX_KEPT_HTML_RENDERS),
-          ),
-        );
+      function (threadId, providerInstanceId, input, reference) {
+        return Effect.sync(() => {
+          const session = getOrCreate(threadId, providerInstanceId);
+          session.htmlRenders = [
+            ...session.htmlRenders,
+            {
+              path: input.path,
+              title: input.title,
+              height: input.height,
+              htmlLength: input.html.length,
+              htmlHash: hashHtml(input.html),
+              // Copy the tail so its backing storage cannot retain the entire HTML string.
+              htmlEnd: Buffer.from(input.html.slice(-KEPT_HTML_END_LENGTH), "utf16le").toString(
+                "utf16le",
+              ),
+              reference,
+            },
+          ].slice(-MAX_KEPT_HTML_RENDERS);
+        });
       },
     ),
     takeHtmlRender: Effect.fn("McpProviderSessions.takeHtmlRender")(
-      function (threadId, input, reported) {
-        return Ref.modify(htmlRenders, (current) => {
-          const kept = current.get(threadId) ?? [];
+      function (threadId, providerInstanceId, input, reported) {
+        return Effect.sync(() => {
+          const session = sessions.get(threadId)?.get(providerInstanceId);
+          if (session === undefined) return undefined;
+          const kept = session.htmlRenders;
           const index =
             reported === undefined
               ? matchingPageIndex(kept, input)
               : kept.findIndex((page) => page.reference.attachmentId === reported.attachmentId);
-          if (index === -1) {
-            return [undefined, current];
-          }
-          const rest = kept.filter((_, keptIndex) => keptIndex !== index);
-          const next = new Map(current);
-          if (rest.length === 0) {
-            next.delete(threadId);
-          } else {
-            next.set(threadId, rest);
-          }
-          return [kept[index]!.reference, next];
+          if (index === -1) return undefined;
+          session.htmlRenders = kept.filter((_, keptIndex) => keptIndex !== index);
+          return kept[index]!.reference;
         });
       },
     ),

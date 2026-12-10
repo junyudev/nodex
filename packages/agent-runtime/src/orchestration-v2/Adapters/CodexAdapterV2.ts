@@ -1982,7 +1982,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const executionHost = yield* ExecutionHost.ExecutionHost;
   const readMcpSession = (threadId: ThreadId | null) =>
-    threadId === null ? Effect.succeed(undefined) : mcpSessions.read(threadId);
+    threadId === null
+      ? Effect.succeed(undefined)
+      : mcpSessions.read(threadId, adapterOptions.instanceId);
   // A host that cannot contribute its tools leaves the thread usable without them.
   const readHostThreadConfig = (threadId: ThreadId | null, cwd: string | null | undefined) =>
     threadId === null || executionHost.prepareThread === undefined
@@ -7725,7 +7727,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               );
             }
             const threadId = yield* getNativeThreadId(turnInput.providerThread);
-            const mcpSession = yield* mcpSessions.read(turnInput.threadId);
+            const mcpSession = yield* mcpSessions.read(
+              turnInput.threadId,
+              adapterOptions.instanceId,
+            );
             const turnStartParams = yield* buildCodexTurnStartParams({
               nativeThreadId: threadId,
               codexInput,
