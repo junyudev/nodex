@@ -1,6 +1,7 @@
 import { FileLinkAnchor } from "@/components/shared/file-link-anchor";
 import { useIntl } from "@/lib/i18n";
 import { explorationMessages } from "../../../projection/tool-metadata/tool-exploration";
+import { ACTIVITY_INLINE_LINK_CLASS_NAME, ActivityLinkSentence } from "./tool-primitives";
 
 export function ExplorationReadLink({
   path,
@@ -13,7 +14,7 @@ export function ExplorationReadLink({
 }) {
   const intl = useIntl();
   return (
-    <>
+    <ActivityLinkSentence>
       {intl.formatMessage(explorationMessages.read, {
         phase: "completed",
         target: (
@@ -21,12 +22,12 @@ export function ExplorationReadLink({
             href={path}
             projectWorkspacePath={cwd}
             showLocalFileTooltip
-            className="pointer-events-auto max-w-full truncate align-bottom text-inherit underline decoration-dotted decoration-[0.5px] underline-offset-2 group-hover/activity-header:!text-token-foreground hover:!text-token-foreground"
+            className={ACTIVITY_INLINE_LINK_CLASS_NAME}
           >
             {name}
           </FileLinkAnchor>
         ),
       })}
-    </>
+    </ActivityLinkSentence>
   );
 }

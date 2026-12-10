@@ -212,7 +212,7 @@ function ResolvedLinkAnchor({
         {webUrl ? (
           <SiteIcon href={webUrl} className="relative top-[0.14em] me-[0.25em] size-[1em]" />
         ) : null}
-        <span className="break-words whitespace-normal" data-state="closed">
+        <span className="break-words" data-state="closed">
           {children}
         </span>
       </a>
@@ -410,7 +410,7 @@ export function FileReferenceButton({
         }).catch(() => undefined);
       }}
     >
-      <span className="break-words whitespace-normal" data-state="closed">
+      <span className="break-words" data-state="closed">
         {children}
       </span>
     </button>

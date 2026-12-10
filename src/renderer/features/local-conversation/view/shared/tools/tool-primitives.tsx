@@ -152,7 +152,32 @@ export function ThreadActivitySummaryText({ children, className }: ThreadActivit
 
 /** A named object inside an activity sentence: quiet like the sentence, marked as openable. */
 export const ACTIVITY_INLINE_LINK_CLASS_NAME =
-  "pointer-events-auto inline-block max-w-full cursor-interaction truncate align-bottom text-inherit underline decoration-dotted decoration-[0.5px] underline-offset-2 group-hover/activity-header:!text-token-foreground hover:!text-token-foreground";
+  "pointer-events-auto inline-block min-w-0 max-w-full cursor-interaction truncate whitespace-nowrap align-bottom text-inherit underline decoration-dotted decoration-[0.5px] underline-offset-2 group-hover/activity-header:!text-token-foreground hover:!text-token-foreground";
+
+/**
+ * A one-line activity sentence that names an object, such as "Read <file>": its words keep
+ * their width and only the named object shrinks to an ellipsis. An inline link is an atomic box,
+ * so an enclosing `truncate` would otherwise hide it whole behind a lone "…" once the words
+ * leave it too little room. Words outside a link are its direct children, with their own spaces.
+ */
+export function ActivityLinkSentence({
+  children,
+  className,
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <span
+      className={cn(
+        "inline-flex max-w-full min-w-0 items-baseline align-top whitespace-pre",
+        className,
+      )}
+    >
+      {children}
+    </span>
+  );
+}
 
 /** Owns summary text across tool rows and group headers; icons and accessories stay outside. */
 export function ThreadActivitySummaryLabel({

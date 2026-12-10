@@ -21,6 +21,7 @@ import type { CodexTranscriptEntry } from "@/lib/types";
 import { McpToolCall } from "./mcp-tool-call";
 import { DynamicToolCall } from "./dynamic-tool-call";
 import { ToolCallInspector } from "./tool-call-inspector";
+import { FileChangeToolCall } from "./file-change-tool-call";
 
 describe("mcp tool call", () => {
   installRendererThemeFixture();
@@ -381,6 +382,68 @@ describe("tool call inspection", () => {
         "aria-selected",
         "true",
       );
+    } finally {
+      view.unmount();
+    }
+  });
+});
+
+describe("activity sentences that name a file", () => {
+  installRendererThemeFixture();
+
+  const path =
+    "/Users/person/.gemini/antigravity-acp/brain/9b2fafdc-0e83-4765-8b1b-3e55b16027f5/.system_generated/tasks/task-36.log";
+  const read: CodexTranscriptEntry = {
+    threadId: "thread-1",
+    turnId: "turn-1",
+    itemId: "read-1",
+    type: "dynamicToolCall",
+    kind: "toolCall",
+    semanticKind: "dynamicToolCall",
+    status: "completed",
+    dynamicToolCall: {
+      callId: "read-1",
+      namespace: null,
+      tool: "read",
+      cwd: "/Users/person/project",
+      arguments: { file_path: path },
+      status: "completed",
+      contentItems: [{ type: "inputText", text: "herus.tail6f8e36.ts.net:443" }],
+      success: true,
+      durationMs: 4,
+      completed: true,
+    },
+    createdAt: 1,
+    updatedAt: 1,
+  };
+
+  // A link wider than the words leave room for used to vanish behind the row's own lone "…".
+  test.each([
+    ["a read outside the workspace", () => <DynamicToolCall item={read} />],
+    ["an edit", () => <FileChangeToolCall item={THREAD_TOOL_CALL_FIXTURE_ITEMS.fileChange} />],
+  ] as const)("%s keeps its words and ellipsizes only the file name", async (_, Row) => {
+    await page.viewport(900, 400);
+    installWindowApi({ invoke: async () => null, on: () => () => {} });
+    const view = renderWithMaitai(
+      <TestQueryProvider>
+        <NodexTooltipProvider>
+          <div style={{ width: 360 }}>
+            <Row />
+          </div>
+        </NodexTooltipProvider>
+      </TestQueryProvider>,
+    );
+    try {
+      await waitFor(() =>
+        expect(document.querySelector("[data-agent-activity-file-link]")).not.toBeNull(),
+      );
+      const link = document.querySelector<HTMLElement>("[data-agent-activity-file-link]")!;
+      // The row's label clips with its own ellipsis; the link must fit inside it.
+      let label = link.parentElement!;
+      while (getComputedStyle(label).textOverflow !== "ellipsis") label = label.parentElement!;
+      const bounds = link.getBoundingClientRect();
+      expect(bounds.right).toBeLessThanOrEqual(label.getBoundingClientRect().right + 0.5);
+      expect(bounds.height).toBeLessThanOrEqual(parseFloat(getComputedStyle(link).lineHeight) + 1);
     } finally {
       view.unmount();
     }

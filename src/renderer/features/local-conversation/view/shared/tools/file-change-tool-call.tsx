@@ -35,6 +35,7 @@ import { CodexShimmerText } from "../codex-shimmer-text";
 import { CopyMessageActionButton } from "../thread-message-actions";
 import {
   ACTIVITY_INLINE_LINK_CLASS_NAME,
+  ActivityLinkSentence,
   CodeBlock,
   ThreadActivityDisclosureRegion,
   ThreadRichActivityHeader,
@@ -691,25 +692,25 @@ function FileChangeRow({
     </div>
   );
   const summary = wasDeclinedByAutoReview ? (
-    <span className="select-none">
+    <ActivityLinkSentence className="select-none">
       {intl.formatMessage({
         id: "conversation.fileChangeToolCall.declined",
         defaultMessage: "File change declined by auto-review:",
       })}{" "}
-      <span className="text-token-text-secondary">
+      <span className="flex min-w-0 text-token-text-secondary">
         <PatchPathLink displayPath={row.displayPath} onOpen={openCollapsedFile} />
       </span>
-    </span>
+    </ActivityLinkSentence>
   ) : (
-    <>
+    <ActivityLinkSentence>
       {actionLabel}
       {!useExpandedSettledHeader ? (
         <>
-          {row.state === "pending" ? null : " "}
+          {row.state === "pending" ? null : <span> </span>}
           <PatchPathLink displayPath={row.displayPath} onOpen={openCollapsedFile} />
         </>
       ) : null}
-    </>
+    </ActivityLinkSentence>
   );
   const statsAccessory =
     showInlineStats && row.summary ? (
