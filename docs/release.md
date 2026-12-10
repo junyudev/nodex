@@ -378,8 +378,11 @@ Skills on Stable.
 The R2 copy omits GitHub's duplicate `Nodex-latest-*` aliases. Stable and Nightly
 publication run in separate serialized queues. After publication, verification
 checks the canonical and cache-busted feed digests and the enclosure URLs, plus
-the Stable installer redirects. Each feed enclosure points to its exact GitHub
-Release tag. The finalizer accepts history only from an immutable
+the Stable installer redirects. Each feed enclosure points to its exact tag on
+`dl.nodex.jyu.app` (`releases/<tag>/` or `nightly/<tag>/`), so updates download from
+the release bucket while GitHub Releases keeps the same bytes; installed apps accept
+either host. Publication uploads the bucket objects before it writes the feeds. The
+finalizer accepts history only from an immutable
 Release in the same channel whose tag resolves to the Release Bundle source SHA. Before it signs a
 release, it proves the protected private key matches the reviewed public key
 and that the extracted App plist/runtime carry that key; the Apple silicon build
@@ -477,7 +480,7 @@ Ed25519 key as macOS. The direct protected job matrix covers `arm64` and
 Each Windows feed has exactly one item with the Release Identity build version,
 display version, source publication date, embedded release notes, and one
 `application/octet-stream` enclosure marked `sparkle:os="windows"`. Its URL is
-the immutable tag's versioned installer, never a Latest alias. The enclosure's
+the immutable tag's versioned installer on `dl.nodex.jyu.app`, never a Latest alias. The enclosure's
 length and Ed25519 signature cover the exact installer bytes. The appcast is
 also signed with Sparkle; its closed update manifest records a detached
 signature over the final XML bytes. Assembly independently verifies both

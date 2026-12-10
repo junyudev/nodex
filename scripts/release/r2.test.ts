@@ -316,7 +316,8 @@ test.each(["stable", "nightly"] as const)(
           },
         });
       }
-      if (url.hostname === "github.com") {
+      // Enclosures live on the release bucket host; verification only checks them with HEAD.
+      if (url.origin === RELEASE_DOWNLOAD_ORIGIN) {
         expect(init?.method).toBe("HEAD");
         return new Response(null);
       }

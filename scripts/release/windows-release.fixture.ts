@@ -4,6 +4,7 @@ import { windowsComponentPins, windowsProbeFixture } from "./windows-components.
 import { generateKeyPairSync, sign } from "node:crypto";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { releaseDownloadUrl } from "../../src/shared/release-download";
 import { PACKAGED_BUILD_PROVENANCE_SCHEMA_VERSION } from "../package-provenance.mjs";
 import type { ArchitectureBuildManifest } from "./bundle";
 import { buildIdentityOf, sha256File, type ReleaseIdentity } from "./model";
@@ -160,7 +161,7 @@ export function makeReleaseFixture(root: string, channel: "stable" | "nightly" =
   const full = {
     ...fileIdentity(arm64Directory, `Nodex-${identity.version}-arm64.tar.xz`),
     edSignature: signature,
-    url: `https://github.com/junyudev/nodex/releases/download/${identity.tag}/Nodex-${identity.version}-arm64.tar.xz`,
+    url: releaseDownloadUrl(identity.tag, `Nodex-${identity.version}-arm64.tar.xz`),
   };
   const appcastName = `Nodex-${identity.version}-appcast-arm64.xml`;
   writeFileSync(

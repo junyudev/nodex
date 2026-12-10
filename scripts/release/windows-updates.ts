@@ -9,6 +9,7 @@ import {
   sha256File,
   type ReleaseIdentity,
 } from "./model";
+import { releaseDownloadUrl } from "../../src/shared/release-download";
 import { readArchitectureDirectory, type ReleaseDistributionBundle } from "./bundle";
 import { verifySparkleAppcastContract } from "./sparkle-appcast-contract";
 import { parseSparkleFileIdentity, type SparkleFileIdentity } from "./sparkle-manifest";
@@ -133,7 +134,7 @@ export function createWindowsArchitectureUpdate(options: {
     edSignature: options.sign(options.installerPath),
     name,
     sha256: sha256File(options.installerPath),
-    url: `https://github.com/junyudev/nodex/releases/download/${identity.tag}/${encodeURIComponent(name)}`,
+    url: releaseDownloadUrl(identity.tag, name),
   };
   verifyFileSignature(options.installerPath, full.edSignature, options.publicKey);
   const document = new DOMImplementation().createDocument(null, "rss", null);
