@@ -925,6 +925,10 @@ A finished, failed or stopped chat can change Agent the same way. Sending while 
 runs follows the usual delivery: a queued message waits with its own choice, while
 steering stops the running reply and continues that Run on the chosen Agent with the
 conversation so far. Queued messages keep the Agent they were queued with.
+Moving to another Agent releases the previous Agent's session for the chat, unless background
+work is still running in it; that session stays so the work can finish. Each Agent's session
+keeps its own connection to Nodex's tools throughout, and returning to an Agent resumes its
+native conversation whether or not its session was released.
 
 Another Agent stays listed but cannot be chosen when the chat cannot hand over: while a
 reply is starting before its Agent session exists, when the chat's Agent session cannot

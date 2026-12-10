@@ -926,6 +926,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
+  const sessionHasBackgroundWork = Effect.fnUntraced(
+    function* (
+      session: OrchestrationV2ThreadProjection["providerSessions"][number],
+      providerThreads: OrchestrationV2ThreadProjection["providerThreads"],
+    ) {
+      const runtime = yield* providerSessions.get(session.id);
+      if (Option.isNone(runtime)) return false;
+      const { hasPendingBackgroundWork, hasPendingBackgroundWorkForThread } = runtime.value;
+      // A dedicated process can have native background work outside the projected task list.
+      // A shared process must only keep the chat attached for work in its own native threads.
+      if (
+        !session.capabilities.sessions.supportsMultipleProviderThreadsPerSession &&
+        hasPendingBackgroundWork !== undefined
+      ) {
+        return yield* hasPendingBackgroundWork;
+      }
+      if (hasPendingBackgroundWorkForThread === undefined) return false;
+      const attachedThreads = providerThreads.filter(
+        (thread) => thread.providerSessionId === session.id,
+      );
+      return Option.isSome(
+        yield* Effect.findFirst(attachedThreads, hasPendingBackgroundWorkForThread),
+      );
+    },
+    // A failed probe cannot confirm that the work ended.
+    Effect.catchCause(() => Effect.succeed(true)),
+  );
+
   const providerSessionIdFor = (input: {
     readonly adapter: ProviderAdapter.ProviderAdapterV2["Service"];
     readonly providerInstanceId: ProviderInstanceId;
@@ -6651,24 +6679,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : null;
       // Account overlays share native history. Selection commands may already
       // have updated the app thread, so classify against the native thread's owner.
+      const switchPlan = isProviderSwitch
+        ? yield* providerSwitchService
+            .plan({
+              projection: {
+                ...projection,
+                thread: {
+                  ...projection.thread,
+                  modelSelection: {
+                    ...projection.thread.modelSelection,
+                    instanceId: activeProviderThread.providerInstanceId,
+                  },
+                },
+              },
+              targetModelSelection: modelSelection,
+            })
+            .pipe(mapDispatchError(command))
+        : null;
       const canResumeAcrossInstances =
         isProviderSwitch &&
         activeProviderThread.nativeThreadRef !== null &&
-        (yield* providerSwitchService
-          .plan({
-            projection: {
-              ...projection,
-              thread: {
-                ...projection.thread,
-                modelSelection: {
-                  ...projection.thread.modelSelection,
-                  instanceId: activeProviderThread.providerInstanceId,
-                },
-              },
-            },
-            targetModelSelection: modelSelection,
-          })
-          .pipe(mapDispatchError(command))).transition.type === "restart_and_resume";
+        switchPlan?.transition.type === "restart_and_resume";
 
       if (
         pendingForkTransfer === undefined &&
@@ -7949,30 +7980,55 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
 
-      if (canResumeAcrossInstances && activeProviderThread.providerSessionId !== null) {
-        const previousProviderSessionId = activeProviderThread.providerSessionId;
+      const releaseSessionIds = switchPlan?.releaseProviderSessionIds ?? [];
+      // Message intake only reads selected native threads and can include historical session IDs.
+      // Read the chat's current bindings and every native thread they may still be running.
+      const { providerSessions: boundSessions, providerThreads } =
+        releaseSessionIds.length === 0
+          ? { providerSessions: [], providerThreads: [] }
+          : yield* projectionStore
+              .getThreadRecords(command.threadId, ["providerSessions", "providerThreads"])
+              .pipe(mapDispatchError(command));
+      const detachReason = canResumeAcrossInstances
+        ? "Provider account changed; continuing the native thread."
+        : "Provider instance changed.";
+      for (const session of boundSessions) {
+        if (
+          !releaseSessionIds.includes(session.id) ||
+          session.status === "stopped" ||
+          session.status === "error"
+        ) {
+          continue;
+        }
+        // A handoff can leave background work running. An account switch replaces the session.
+        if (
+          switchPlan?.transition.type === "create_with_handoff" &&
+          (yield* sessionHasBackgroundWork(session, providerThreads))
+        ) {
+          continue;
+        }
         yield* emitEvent({
           type: "provider-session.detached",
           threadId: command.threadId,
-          driver: activeProviderThread.driver,
-          providerInstanceId: activeProviderThread.providerInstanceId,
+          driver: session.driver,
+          providerInstanceId: session.providerInstanceId,
           occurredAt: now,
           payload: {
-            providerSessionId: previousProviderSessionId,
+            providerSessionId: session.id,
             detachedAt: now,
-            reason: "Provider account changed; continuing the native thread.",
+            reason: detachReason,
           },
         });
         yield* Ref.update(effects, (existing) => [
           ...existing,
           {
-            id: `effect:${command.commandId}:provider-session.detach:${previousProviderSessionId}`,
+            id: `effect:${command.commandId}:provider-session.detach:${session.id}`,
             commandId: command.commandId,
             threadId: command.threadId,
             request: {
               type: "provider-session.detach",
-              providerSessionId: previousProviderSessionId,
-              detail: "Provider account changed; continuing the native thread.",
+              providerSessionId: session.id,
+              detail: detachReason,
             },
           } satisfies PendingOrchestrationEffectV2,
         ]);
