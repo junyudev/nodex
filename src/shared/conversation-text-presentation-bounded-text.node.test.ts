@@ -120,13 +120,17 @@ describe("compact Markdown text", () => {
       "First Second old new done",
     );
   });
-  it("hides HTML scripts, styles and comments while retaining visible content", () => {
+  it("hides HTML scripts, styles, comments and hidden elements while retaining visible content", () => {
     expect(project("hello <script>secret **code**</script> world <!-- private -->")).toBe(
       "hello world",
     );
     expect(project("<div>Visible <style>body { color: red }</style> text</div>")).toBe(
       "Visible text",
     );
+    expect(project("<div>Shown<template>draft</template><p hidden>private</p></div>")).toBe(
+      "Shown",
+    );
+    expect(project("<p>Line<br>break &amp; entity</p>")).toBe("Line break & entity");
   });
   it("keeps directive labels and container content without attributes", () => {
     expect(project('::codex-followup[Continue]{prompt="private"}')).toBe("Continue");

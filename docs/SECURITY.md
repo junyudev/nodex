@@ -550,6 +550,11 @@ provides attribution, and removing it drops Agent authorship.
   when its transitive dependency has a fix that upstream has not adopted yet;
   retain the upstream contract and verify affected runtime behavior. Do not
   force an unrelated major version solely to make an advisory disappear.
+- The audit sees lockfile packages only. A package that pre-bundles its own
+  dependencies into its published files keeps those copies out of both the audit
+  and overrides. When an advisory reaches an application bundle, confirm the
+  built output contains the patched copy, and prefer dependencies that declare
+  what they use over ones that vendor it.
 - Any accepted advisory must be individually identified in the audit ignore
   configuration and documented here with its dependency path, exposure rationale,
   and reassessment trigger. Development-only status or lack of a published fix

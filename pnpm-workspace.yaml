@@ -62,6 +62,8 @@ overrides:
   # plist omits the MIME type required by xmldom 0.9; keep its patched 0.8 API.
   "plist>@xmldom/xmldom": 0.8.15
   "cross-spawn@^7": 7.1.2
+  # css-select 5/6 and SVGO use the selector API unchanged in the bounded 8.1 parser.
+  "css-what@<8.1.0": 8.1.0
   dompurify: "catalog:"
   flatted: 3.4.2
   form-data: 4.0.6

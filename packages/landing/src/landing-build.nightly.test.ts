@@ -14,7 +14,7 @@ import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { runInNewContext } from "node:vm";
-import { parse } from "node-html-parser";
+import { JSDOM } from "jsdom";
 import {
   CHANGES_DIRECTORY,
   parseChangelog,
@@ -64,8 +64,12 @@ afterAll(() => {
   rmSync(outputDir, { force: true, recursive: true });
 });
 
+function readDocument(path: string) {
+  return new JSDOM(readFileSync(path, "utf8")).window.document;
+}
+
 function readPage(route: string) {
-  return parse(readFileSync(join(outputDir, route, "index.html"), "utf8"));
+  return readDocument(join(outputDir, route, "index.html"));
 }
 
 test("builds independently of unrelated ancestor TypeScript projects", async () => {
@@ -100,9 +104,9 @@ test("builds independently of unrelated ancestor TypeScript projects", async () 
 
     await buildSite(root, outDir);
 
-    expect(
-      parse(readFileSync(join(outDir, "index.html"), "utf8")).querySelector("h1")?.textContent,
-    ).toBe("Isolated site");
+    expect(readDocument(join(outDir, "index.html")).querySelector("h1")?.textContent).toBe(
+      "Isolated site",
+    );
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }
@@ -121,7 +125,7 @@ test("the static build emits each public page with its canonical URL", () => {
     const page = readPage(route);
     const pathname = route ? `/${route}/` : "/";
 
-    expect(page.querySelector("h1")?.textContent.replace(/\s+/g, " ").trim()).toBe(heading);
+    expect(page.querySelector("h1")?.textContent?.replace(/\s+/g, " ").trim()).toBe(heading);
     expect(page.querySelector('link[rel="canonical"]')?.getAttribute("href")).toBe(
       `https://nodex.jyu.app${pathname}`,
     );
@@ -190,7 +194,7 @@ test("the homepage follows browser language until the visitor chooses a language
     const setUrl = (target: URL) => {
       current = target.href;
     };
-    runInNewContext(script.rawText, {
+    runInNewContext(script.textContent ?? "", {
       URL,
       document: { documentElement: root, referrer },
       navigator: { language: browserLanguage },
@@ -312,7 +316,7 @@ test("the homepage sends someone after the phone app to its listings on the down
     .getElementById(anchor!)
     ?.querySelectorAll("a[data-download]");
 
-  expect(listings?.map((link) => link.getAttribute("data-download"))).toEqual(
+  expect(listings && Array.from(listings, (link) => link.getAttribute("data-download"))).toEqual(
     Object.keys(MOBILE_LISTINGS),
   );
 });
@@ -394,9 +398,9 @@ test("the changelog leads with the repository's unreleased changes, then every p
       };
     });
   const unreleased = readUnreleasedChanges(changeFiles).flatMap(({ entries }) => entries);
-  const releases = readPage("changelog").querySelectorAll("article[data-release]");
+  const releases = Array.from(readPage("changelog").querySelectorAll("article[data-release]"));
   const status = (release: (typeof releases)[number]) =>
-    release.querySelector("[data-release-status]")?.textContent.trim();
+    release.querySelector("[data-release-status]")?.textContent?.trim();
   const dated = releases.filter((release) => release.id !== "unreleased");
 
   expect(dated.map(({ id }) => id)).toEqual(publishedReleases.map(({ version }) => `v${version}`));
@@ -408,23 +412,27 @@ test("the changelog leads with the repository's unreleased changes, then every p
   }
   const [first] = releases;
   expect(first?.id).toBe("unreleased");
-  expect(first?.querySelector("h2")?.textContent.trim()).toBe("Unreleased");
+  expect(first?.querySelector("h2")?.textContent?.trim()).toBe("Unreleased");
   expect(first && status(first)).toBe("In development");
   const normalize = (text: string) => text.replace(/\s+/gu, " ").trim();
-  const rendered = first?.querySelectorAll("section li").map((entry) => {
-    entry.querySelectorAll("figure, script").forEach((element) => element.remove());
-    return normalize(entry.textContent);
-  });
+  const rendered =
+    first &&
+    Array.from(first.querySelectorAll("section li"), (entry) => {
+      entry.querySelectorAll("figure, script").forEach((element) => element.remove());
+      return normalize(entry.textContent ?? "");
+    });
   // Media availability affects presentation order. Every release entry still renders exactly once.
   expect(rendered?.sort()).toEqual(
-    unreleased.map((entry) => normalize(parse(inlineHtml(entry)).textContent)).sort(),
+    unreleased
+      .map((entry) => normalize(JSDOM.fragment(inlineHtml(entry)).textContent ?? ""))
+      .sort(),
   );
 });
 
 test("every release in the changelog rail jumps to that release", () => {
   const page = readPage("changelog");
   const releases = new Set(
-    page.querySelectorAll("article[data-release]").map((release) => release.id),
+    Array.from(page.querySelectorAll("article[data-release]"), (release) => release.id),
   );
   const links = page.querySelectorAll("[data-release-link]");
 
@@ -438,13 +446,13 @@ test("the published changelog JSON uses the same headlines and anchors as the pa
   const rawFeed: unknown = JSON.parse(readFileSync(join(outputDir, "changelog.json"), "utf8"));
   const feed = decodeChangelogFeed(rawFeed);
   expect(feed).toEqual(rawFeed);
-  const datedReleases = readPage("changelog")
-    .querySelectorAll("article[data-release]")
-    .filter(({ id }) => id !== "unreleased");
+  const datedReleases = Array.from(
+    readPage("changelog").querySelectorAll("article[data-release]"),
+  ).filter(({ id }) => id !== "unreleased");
   expect(feed.releases.map(({ url, headline }) => [new URL(url).hash.slice(1), headline])).toEqual(
     datedReleases
       .slice(0, 12)
-      .map((release) => [release.id, release.querySelector("h2")?.textContent.trim()]),
+      .map((release) => [release.id, release.querySelector("h2")?.textContent?.trim()]),
   );
 });
 

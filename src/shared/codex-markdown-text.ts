@@ -4,7 +4,8 @@ import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
 import { directiveFromMarkdown } from "mdast-util-directive";
 import { directive } from "micromark-extension-directive";
-import { parse } from "node-html-parser";
+import { fromHtml } from "hast-util-from-html";
+import { toText } from "hast-util-to-text";
 import type { Nodes } from "mdast";
 
 /** Keep literal autolinks out of an unfinished Markdown link label. */
@@ -100,13 +101,8 @@ function extractMarkdownText(node: Nodes, source: string): string {
     return extractMarkdownText(tree, literal);
   }
   if (node.type === "break") return " ";
-  if (node.type === "html") {
-    if (/^<br\s*\/?\s*>$/i.test(node.value.trim())) return " ";
-    if (/^(?:<!--(?:(?!-->)[\s\S])*-->\s*)+$/.test(node.value.trim())) return "";
-    const html = parse(node.value);
-    for (const element of html.querySelectorAll("script, style")) element.remove();
-    return html.structuredText;
-  }
+  // Rendered text only: scripts, styles, comments and hidden elements contribute nothing.
+  if (node.type === "html") return toText(fromHtml(node.value, { fragment: true }));
   if (!("children" in node)) return markdownNodeToString(node);
   let hidden: string | null = null;
   const text: string[] = [];
