@@ -143,6 +143,9 @@ function makeTestAdapter(input: {
   readonly holdRunOrdinal?: number;
   readonly holdFirstTurn?: Deferred.Deferred<void>;
   readonly releaseFirstTurn?: Deferred.Deferred<void>;
+  readonly onSessionClose?: Effect.Effect<void>;
+  readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
+  readonly hasPendingBackgroundWorkForThread?: ProviderAdapter.ProviderAdapterV2SessionRuntime["hasPendingBackgroundWorkForThread"];
 }): ProviderAdapter.ProviderAdapterV2["Service"] {
   return {
     instanceId: input.instanceId,
@@ -175,6 +178,8 @@ function makeTestAdapter(input: {
           });
         }
         const events = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const onSessionClose = input.onSessionClose;
+        if (onSessionClose !== undefined) yield* Effect.addFinalizer(() => onSessionClose);
         const now = yield* DateTime.now;
         const providerSession: OrchestrationV2ProviderSession = {
           id: sessionInput.providerSessionId,
@@ -199,6 +204,12 @@ function makeTestAdapter(input: {
             ? {}
             : { nativeResumeFailurePolicy: input.nativeResumeFailurePolicy }),
           events: Stream.fromPubSub(events),
+          ...(input.hasPendingBackgroundWork === undefined
+            ? {}
+            : { hasPendingBackgroundWork: input.hasPendingBackgroundWork }),
+          ...(input.hasPendingBackgroundWorkForThread === undefined
+            ? {}
+            : { hasPendingBackgroundWorkForThread: input.hasPendingBackgroundWorkForThread }),
           ...(input.getModelContextWindow === undefined
             ? {}
             : { getModelContextWindow: input.getModelContextWindow }),
@@ -1700,19 +1711,8 @@ describe("orchestration v2 provider switching", () => {
             );
             yield* wait(3);
           }
-          if (replaceNative) {
-            const target = (yield* orchestrator.getThreadProjection(threadId)).providerThreads.find(
-              (thread) => thread.providerInstanceId === CLAUDE_MODEL_SELECTION.instanceId,
-            )!;
-            yield* orchestrator.dispatch({
-              type: "provider-session.detach",
-              commandId: CommandId.make("detach-for-native-replacement"),
-              threadId,
-              providerSessionId: target.providerSessionId!,
-            });
-            yield* worker.drain();
-            yield* Ref.set(failResumeOnce, true);
-          }
+          // The handoff back to Codex already released Claude's session.
+          if (replaceNative) yield* Ref.set(failResumeOnce, true);
           if (scenario.includes("retry")) yield* Ref.set(failStartOnce, true);
           yield* dispatch(targetOrdinal, current, targetSelection);
           yield* wait(targetOrdinal);
@@ -3736,12 +3736,17 @@ describe("orchestration v2 provider switching", () => {
     () => importedFailureScenario(true),
   );
 
-  it.live("uses portable fallback when native resume fails after a provider switch", () =>
+  it.live.each([
+    ["releases idle sessions and resumes the returning Agent with only missed Runs", "resume"],
+    ["keeps the outgoing session attached while it has background work", "busy"],
+    ["uses portable fallback when native resume fails after a provider switch", "fallback"],
+  ] as const)("%s", ([, scenario]) =>
     Effect.scoped(
       Effect.gen(function* () {
         const cwd = yield* checkpointWorkspace("provider-switch");
         const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
         const codexNativeThreadGeneration = yield* Ref.make(0);
+        const claudeSessionClosed = yield* Ref.make(false);
         const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
           makeTestAdapter({
             instanceId: ProviderInstanceId.make("codex"),
@@ -3753,8 +3758,11 @@ describe("orchestration v2 provider switching", () => {
               3: "codex after return",
             },
             capturedTurns,
-            failResume: true,
+            failResume: scenario === "fallback",
             nativeThreadGeneration: codexNativeThreadGeneration,
+            // Other native threads can keep the shared process busy.
+            hasPendingBackgroundWork: Effect.succeed(true),
+            hasPendingBackgroundWorkForThread: () => Effect.succeed(false),
           }),
           makeTestAdapter({
             instanceId: ProviderInstanceId.make("claudeAgent"),
@@ -3763,6 +3771,10 @@ describe("orchestration v2 provider switching", () => {
             modelSelection: CLAUDE_MODEL_SELECTION,
             responseByRunOrdinal: { 2: "claude switched response" },
             capturedTurns,
+            onSessionClose: Ref.set(claudeSessionClosed, true),
+            // Claude's native subagents can be absent from the task list.
+            hasPendingBackgroundWork: Effect.succeed(scenario === "busy"),
+            hasPendingBackgroundWorkForThread: () => Effect.succeed(false),
           }),
         ]);
         const commands = [
@@ -3820,35 +3832,65 @@ describe("orchestration v2 provider switching", () => {
 
         const projection = yield* Effect.gen(function* () {
           const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const outbox = yield* EffectOutbox.EffectOutboxV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
           yield* orchestrator.dispatch(commands[0]!);
           yield* orchestrator.dispatch(commands[1]!);
-          yield* waitForIdle(threadId);
+          const beforeSwitch = yield* waitForIdle(threadId);
+          const codexSession = beforeSwitch.providerSessions.find(
+            (session) => session.providerInstanceId === CODEX_MODEL_SELECTION.instanceId,
+          );
+          const originalNativeRef = beforeSwitch.providerThreads[0]?.nativeThreadRef;
+          assert.equal(codexSession?.status, "ready");
+          assert.isDefined(originalNativeRef?.nativeId);
           yield* orchestrator.dispatch(commands[2]!);
           assert.deepEqual(
             (yield* orchestrator.getThreadProjection(threadId)).thread.modelSelection,
             CLAUDE_MODEL_SELECTION,
           );
-          yield* waitForIdle(threadId);
-          // Stopping the shared Codex process drops its loaded native thread, so
-          // returning to Codex has to resume it (and fall back when that fails).
-          const codexSession = (yield* orchestrator.getThreadProjection(
-            threadId,
-          )).providerSessions.find(
-            (session) => session.providerInstanceId === CODEX_MODEL_SELECTION.instanceId,
-          )!;
-          yield* orchestrator.dispatch({
-            type: "provider-session.detach",
-            commandId: CommandId.make("command:provider-switch:stop-codex"),
-            threadId,
-            providerSessionId: codexSession.id,
-          });
-          yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+          const afterSwitch = yield* waitForIdle(threadId);
+          yield* worker.drain();
+          const detachEvents = yield* eventSink
+            .readByCommandId({ commandId: commands[2]!.commandId })
+            .pipe(
+              Stream.map(({ event }) => event),
+              Stream.filter((event) => event.type === "provider-session.detached"),
+              Stream.map((event) => event.payload.providerSessionId),
+              Stream.runCollect,
+            );
+          assert.deepEqual(detachEvents, [codexSession!.id]);
+          const detachEffects = (yield* outbox.listByCommandId(commands[2]!.commandId)).flatMap(
+            (effect) =>
+              effect.request.type === "provider-session.detach"
+                ? [[effect.threadId, effect.request.providerSessionId, effect.status]]
+                : [],
+          );
+          assert.deepEqual(detachEffects, [[threadId, codexSession!.id, "succeeded"]]);
+          assert.deepEqual(
+            afterSwitch.providerSessions.map((session) => session.providerInstanceId),
+            [CLAUDE_MODEL_SELECTION.instanceId],
+          );
+          assert.deepEqual(
+            afterSwitch.providerThreads.find(
+              (thread) => thread.id === beforeSwitch.runs[0]?.providerThreadId,
+            )?.nativeThreadRef,
+            originalNativeRef,
+          );
+
           yield* orchestrator.dispatch(commands[3]!);
           assert.deepEqual(
             (yield* orchestrator.getThreadProjection(threadId)).thread.modelSelection,
             CODEX_MODEL_SELECTION,
           );
-          return yield* waitForIdle(threadId);
+          const returned = yield* waitForIdle(threadId);
+          yield* worker.drain();
+          assert.equal(yield* Ref.get(claudeSessionClosed), scenario !== "busy");
+          const claudeSession = returned.providerSessions.find(
+            (session) => session.providerInstanceId === CLAUDE_MODEL_SELECTION.instanceId,
+          );
+          assert.equal(claudeSession?.status, scenario === "busy" ? "ready" : undefined);
+          return returned;
         }).pipe(
           Effect.provide(
             ProviderReplayHarness.layerWithRegistry(
@@ -3875,12 +3917,14 @@ describe("orchestration v2 provider switching", () => {
         assert.lengthOf(projection.providerThreads, 2);
         assert.equal(projection.runs[0]?.providerThreadId, projection.runs[2]?.providerThreadId);
         assert.notEqual(projection.runs[0]?.providerThreadId, projection.runs[1]?.providerThreadId);
-        // The failed resume bound a fresh native Codex thread to the same row.
-        assert.equal(yield* Ref.get(codexNativeThreadGeneration), 2);
+        const fallback = scenario === "fallback";
+        // Only the fallback replaces the native conversation.
+        assert.equal(yield* Ref.get(codexNativeThreadGeneration), fallback ? 2 : 1);
+        const nativeId = `codex:${threadId}:${fallback ? 1 : 0}`;
         const codexThread = projection.providerThreads.find(
           (providerThread) => providerThread.id === projection.runs[2]?.providerThreadId,
         );
-        assert.equal(codexThread?.nativeThreadRef?.nativeId, `codex:${threadId}:1`);
+        assert.equal(codexThread?.nativeThreadRef?.nativeId, nativeId);
         assert.deepEqual(
           projection.contextHandoffs.map((handoff) => [
             handoff.strategy,
@@ -3890,20 +3934,20 @@ describe("orchestration v2 provider switching", () => {
           ]),
           [
             ["full_thread_summary", { from: 1, to: 1 }, "inline", `claudeAgent:${threadId}`],
-            ["delta_since_target_last_seen", { from: 2, to: 2 }, "inline", `codex:${threadId}:1`],
-            ["full_thread_summary", { from: 1, to: 2 }, "inline", `codex:${threadId}:1`],
+            ["delta_since_target_last_seen", { from: 2, to: 2 }, "inline", nativeId],
+            ...(fallback ? [["full_thread_summary", { from: 1, to: 2 }, "inline", nativeId]] : []),
           ],
         );
         assert.deepEqual(
-          projection.contextTransfers.map((transfer) => [
-            transfer.type,
-            transfer.status,
-            transfer.resolution?.strategy,
-          ]),
+          projection.contextTransfers.map(
+            (transfer) => [transfer.type, transfer.status, transfer.resolution?.strategy] as const,
+          ),
           [
             ["provider_handoff", "consumed", "portable_context"],
             ["provider_handoff", "consumed", "delta_context"],
-            ["provider_handoff", "resolved_portable", "portable_context"],
+            ...(fallback
+              ? [["provider_handoff", "resolved_portable", "portable_context"] as const]
+              : []),
           ],
         );
         assert.deepEqual(
@@ -3927,11 +3971,14 @@ describe("orchestration v2 provider switching", () => {
         assert.include(turns[1]?.text ?? "", "Context handoff (full_thread_summary):");
         assert.include(turns[1]?.text ?? "", "codex before switch");
         assert.include(turns[1]?.text ?? "", claudePrompt);
-        // The fresh native thread has none of the earlier Codex turn, so the
-        // portable fallback re-sends it alongside the Claude delta.
-        assert.include(turns[2]?.text ?? "", "Context handoff (full_thread_summary):");
         assert.include(turns[2]?.text ?? "", "Context handoff (delta_since_target_last_seen):");
-        assert.include(turns[2]?.text ?? "", "codex before switch");
+        if (fallback) {
+          assert.include(turns[2]?.text ?? "", "Context handoff (full_thread_summary):");
+          assert.include(turns[2]?.text ?? "", "codex before switch");
+        } else {
+          assert.equal(turns[2]?.nativeThreadId, turns[0]?.nativeThreadId);
+          assert.notInclude(turns[2]?.text ?? "", "codex before switch");
+        }
         assert.include(turns[2]?.text ?? "", "claude switched response");
         assert.include(turns[2]?.text ?? "", returnPrompt);
         assert.equal(turns[0]?.providerThreadId, turns[2]?.providerThreadId);
