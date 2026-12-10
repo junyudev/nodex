@@ -177,10 +177,12 @@ Ordinary Session creation binds its product identity before the first Run begins
 
 Each Thread has a separate application MCP credential for each provider instance. A pooled
 provider process uses a separate credential for each Thread it serves. MCP profiles remain bound
-to the native incarnation that initialized them. Native call metadata
-captures the original Session, Run and attempt, including background work after its parent Turn
-ends. Each call revalidates that exact identity. Cancellation and incarnation retirement invalidate
-old calls. Independent native notifications and HTTP ingress use a bounded registration barrier,
+to the native incarnation that initialized them, and that live incarnation admits each call.
+Native call metadata attributes a call to its original Run and attempt, including background work
+after its parent Turn ends. A call whose metadata is missing or no longer registered is admitted
+with its Session identity and no Run; only OpenCode, whose server connection serves several
+Threads, requires metadata to name the Thread. Each call revalidates its incarnation and, when
+attributed, its Run. Cancellation and incarnation retirement invalidate old calls. Independent native notifications and HTTP ingress use a bounded registration barrier,
 so a request never borrows a newer foreground Run. Closing an incarnation removes its HTTP
 profiles and call registrations. Admission retains at most 4096 profiles and 128 native calls.
 

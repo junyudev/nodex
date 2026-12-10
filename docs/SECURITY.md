@@ -7,16 +7,26 @@ read and mutate every resource in that Profile's Library. Project is execution
 and presentation routing; it does not restrict content access. Plan mode changes
 how an Agent plans work and adds no content permission boundary.
 
-Core verifies Profile, Library, Store epoch, connection and exact captured
-execution identity before an Agent operation. A later foreground Run cannot
-supply an earlier caller's identity. Background and child work keep their own
-captured identity when a foreground parent completes. Cancellation, native
-Scope exit, generation retirement and Session lifecycle invalidate the affected
-lease. Parent relationships do not confer or limit content access.
-When a native transport provides no causal Run evidence, Core admits its exact
-Session connection lifetime separately from Run admission. Run remains absent;
-there is no synthetic Run or latest-foreground lookup. A retired incarnation
-cannot be rebound or reactivated, including by replaying an earlier admission.
+Core verifies Profile, Library, Store epoch, connection and captured execution
+identity before an Agent operation. A call's execution identity is its native
+Session connection: the credential, the live native incarnation it is bound to and
+that incarnation's generation. That connection decides whether the call may
+proceed. Causal call metadata only attributes it: metadata that still resolves adds
+the exact Run and attempt, and a call without it keeps its Session identity with Run
+absent rather than being refused. A provider whose one connection serves several
+conversations names the conversation only through that metadata, so it stays
+required there. No Run is synthesized for a Session-level caller or borrowed from
+the latest foreground, and a later foreground Run cannot supply an earlier caller's
+identity. Background and child work keep their own captured identity when a
+foreground parent completes. Cancelling or rewinding an attributed Run, native
+Scope exit, generation retirement, execution holds and Session lifecycle invalidate
+the affected lease. Parent relationships do not confer or limit content access.
+Ownership is separate from identity: a task a Session-level caller delegates joins
+its conversation's active Run, or its latest Run between replies, only while the
+caller's provider still runs the conversation, and that owner never becomes the
+caller's identity ([Agent Runtime behavior](product-specs/agent-runtime-behavior.md)).
+A retired incarnation cannot be rebound or reactivated, including by replaying an
+earlier admission.
 
 The Runtime supervisor owns process startup, recovery, and reverse callbacks.
 They run in the Host's authority context even when a Member's request starts a

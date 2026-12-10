@@ -59,6 +59,14 @@ const actor = {
   nativeThreadRef: null,
   cwd: "/workspace",
 };
+const asSessionActor = (turn: typeof actor) => ({
+  ...turn,
+  source: "native-session" as const,
+  runId: null,
+  attemptId: null,
+  incarnationId: "incarnation:test",
+  admittedAtMs: 0,
+});
 const scope: Invocation.McpInvocationScope = {
   environmentId: EnvironmentId.make("runtime:test"),
   capabilities: new Set(["orchestration"]),
@@ -151,6 +159,7 @@ it.effect("binds the emitted initialize session before checking canonical execut
           runtimeGeneration: actor.runtimeGeneration,
           nativeSessionLive: () => Effect.succeed(true),
           preparedTurn: () => Effect.succeed(actor),
+          nativeSessionActor: () => Effect.succeed(asSessionActor(actor)),
           nativeSessions: () =>
             Effect.succeed([
               {
@@ -216,6 +225,7 @@ it.effect(
             runtimeGeneration: actor.runtimeGeneration,
             nativeSessionLive: () => Effect.succeed(true),
             preparedTurn: () => Ref.get(current),
+            nativeSessionActor: () => Ref.get(current).pipe(Effect.map(asSessionActor)),
             nativeSessions: () =>
               Ref.get(current).pipe(
                 Effect.map((turn) => [
@@ -233,7 +243,7 @@ it.effect(
     }),
 );
 
-it.effect("keeps the ingress Run immutable while a request body is delayed", () =>
+it.effect("leaves the Run unknown when a request arrives across foreground Runs", () =>
   Effect.gen(function* () {
     const current = yield* Ref.make(actor);
     const body = yield* Deferred.make<Schema.Json>();
@@ -250,7 +260,7 @@ it.effect("keeps the ingress Run immutable while a request body is delayed", () 
         Effect.gen(function* () {
           observed = true;
           const captured = yield* ExecutionHost.McpTurnAdmission;
-          expect(captured?.actor?.runId).toBe(actor.runId);
+          expect(captured?.actor?.runId).toBeNull();
           expect(captured?.requestId).toBe(7);
           return HttpServerResponse.empty();
         }),
@@ -273,6 +283,7 @@ it.effect("keeps the ingress Run immutable while a request body is delayed", () 
           runtimeGeneration: actor.runtimeGeneration,
           nativeSessionLive: () => Effect.succeed(true),
           preparedTurn: () => Ref.get(current),
+          nativeSessionActor: () => Ref.get(current).pipe(Effect.map(asSessionActor)),
           nativeSessions: () =>
             Ref.get(current).pipe(
               Effect.map((turn) => [
@@ -390,8 +401,8 @@ it.live("releases every ended native client's HTTP profile while retaining a liv
     }).pipe(
       Effect.provideService(HostBridge, {
         ...bridge,
-        preparedTurn: (threadId) =>
-          Effect.succeed(threadId === actor.threadId ? actor : siblingActor),
+        nativeSessionActor: (threadId) =>
+          Effect.succeed(asSessionActor(threadId === actor.threadId ? actor : siblingActor)),
       }),
       Effect.provide(
         Layer.mergeAll(
@@ -418,15 +429,17 @@ it.live("releases every ended native client's HTTP profile while retaining a liv
 );
 
 it.effect(
-  "routes an aliased call and its private native metadata to the original Run before strict decoding and cancellation checks",
+  "keeps a released Claude token's Run attribution and strips private metadata before strict decoding",
   () =>
     Effect.gen(function* () {
       const next = {
         ...actor,
+        nativeDriver: ProviderDriverKind.make("claudeAgent"),
         runId: RunId.make("run:new"),
         attemptId: RunAttemptId.make("attempt:new"),
       };
       let cancelled = false;
+      let registered = true;
       const seen: string[] = [];
       const toolkit = Toolkit.make(
         Tool.make("content_write", {
@@ -440,6 +453,7 @@ it.effect(
             content_write: () =>
               Effect.gen(function* () {
                 const frame = yield* ExecutionHost.McpTurnAdmission;
+                registered = false;
                 seen.push(frame!.actor!.runId!);
                 yield* frame!.assertCurrent().pipe(Effect.orDie);
                 return { runId: frame!.actor!.runId! };
@@ -535,6 +549,7 @@ it.effect(
           runId: actor.runId,
         });
         expect(seen).toEqual([actor.runId]);
+        registered = true;
         expect(Exit.isFailure(yield* invoke({ unsupported: true }).pipe(Effect.exit))).toBe(true);
         expect(seen).toEqual([actor.runId]);
         cancelled = true;
@@ -552,9 +567,10 @@ it.effect(
               runtimeGeneration: actor.runtimeGeneration,
               nativeSessionLive: () => Effect.succeed(true),
               preparedTurn: () => Effect.succeed(next),
+              nativeSessionActor: () => Effect.succeed(asSessionActor(next)),
               resolveNativeToolCall: (token) =>
                 Effect.succeed(
-                  token === "call:original"
+                  registered && token === "call:original"
                     ? { ...actor, nativeCallId: "tool:original", nativeCallKey: "call:original" }
                     : undefined,
                 ),
@@ -811,7 +827,7 @@ it.live(
 );
 
 it.live(
-  "routes shared OpenCode namespaces by native source and invalidates a released call during suspension",
+  "requires an OpenCode native source to select the Thread and keeps captured attribution",
   () =>
     Effect.gen(function* () {
       let bridge!: Effect.Success<ReturnType<typeof makeBridge>>;
@@ -882,6 +898,17 @@ it.live(
           ),
           initialize,
         );
+        const missing = yield* admit(
+          Effect.die("OpenCode must identify its native Thread"),
+          otherScope,
+          request(
+            { method: "tools/call", id: 2, params: { name: "content_write" } },
+            "profile:other",
+          ),
+        );
+        expect(missing.body._tag).toBe("Uint8Array");
+        if (missing.body._tag !== "Uint8Array") throw new Error("Expected refusal");
+        expect(JSON.parse(new TextDecoder().decode(missing.body.body)).result.isError).toBe(true);
         const response = yield* admit(
           Effect.gen(function* () {
             const captured = yield* ExecutionHost.McpTurnAdmission;
@@ -892,14 +919,14 @@ it.live(
             expect(invocation.requestNamespace).toBe(`native-thread:${original.threadId}`);
             yield* captured!.assertCurrent().pipe(Effect.orDie);
             yield* bridge.releaseNativeToolCall(token);
-            expect((yield* captured!.assertCurrent().pipe(Effect.result))._tag).toBe("Failure");
+            yield* captured!.assertCurrent().pipe(Effect.orDie);
             return HttpServerResponse.empty();
           }),
           otherScope,
           request(
             {
               method: "tools/call",
-              id: 2,
+              id: 3,
               params: { name: "content_write", arguments: { __nodexNativeExecution: native } },
             },
             "profile:other",
@@ -948,9 +975,15 @@ it.live(
     ),
 );
 
-it.live(
-  "keeps standard ACP calls on their real Session with unknown Run and expires the native incarnation",
-  () =>
+it.effect.each([
+  { driver: "grok", tool: "content_write" },
+  { driver: "claudeAgent", tool: "report_work" },
+  { driver: "claudeAgent", tool: "hand_back_message", token: "unknown-token" },
+  { driver: "claude-code", tool: "content_write" },
+  { driver: "codex", tool: "content_write" },
+] as const)(
+  "admits $driver $tool without a registered call and refuses deleted Threads and retired Sessions",
+  (test) =>
     Effect.gen(function* () {
       let bridge!: Effect.Success<ReturnType<typeof makeBridge>>;
       bridge = yield* makeBridge(
@@ -967,15 +1000,23 @@ it.live(
               ).pipe(Effect.asVoid, Effect.orDie)
             : Effect.void,
       );
-      const nativeScope = yield* Scope.make();
+      const nativeScope = yield* Scope.fork(yield* Scope.Scope);
+      const first = {
+        ...actor,
+        nativeDriver: ProviderDriverKind.make(test.driver),
+        providerInstanceId: ProviderInstanceId.make(test.driver),
+      };
+      const caller = {
+        ...scope,
+        thread: { ...scope.thread!, providerInstanceId: first.providerInstanceId },
+      };
       yield* bridge
         .registerNativeSession({
-          credentialId: scope.thread!.providerSessionId,
-          providerSessionId: actor.providerSessionId,
-          nativeGeneration: actor.nativeGeneration,
+          credentialId: caller.thread.providerSessionId,
+          providerSessionId: first.providerSessionId,
+          nativeGeneration: first.nativeGeneration,
         })
         .pipe(Effect.provideService(Scope.Scope, nativeScope));
-      const first = { ...actor, nativeDriver: ProviderDriverKind.make("grok") };
       yield* bridge.prepareTurn(first);
       const original = yield* bridge.nativeSessionActor(first.threadId, first);
       expect(original?.runId).toBeNull();
@@ -985,6 +1026,7 @@ it.live(
         attemptId: RunAttemptId.make("attempt:later"),
       });
       expect(yield* bridge.nativeSessionActor(first.threadId, first)).toEqual(original);
+      let deleted = false;
       yield* Effect.gen(function* () {
         const admit = yield* make;
         const initialize = request({ method: "initialize", id: 1 });
@@ -995,31 +1037,57 @@ it.live(
                 yield* Effect.context(),
                 (_request, response) =>
                   Effect.succeed(
-                    HttpServerResponse.setHeader(response, "mcp-session-id", "profile:acp"),
+                    HttpServerResponse.setHeader(response, "mcp-session-id", "profile:session"),
                   ),
               );
               return HttpServerResponse.empty();
             }),
-            scope,
+            caller,
             initialize,
           ),
           initialize,
         );
+        const call = (id: number) =>
+          request(
+            {
+              method: "tools/call",
+              id,
+              params: {
+                name: test.tool,
+                ...("token" in test ? { arguments: { __nodexExecutionCall: test.token } } : {}),
+              },
+            },
+            "profile:session",
+          );
         const response = yield* admit(
           Effect.gen(function* () {
             const captured = yield* ExecutionHost.McpTurnAdmission;
-            expect(captured?.actor?.runId).toBeNull();
-            expect(captured?.actor?.attemptId).toBeNull();
+            expect(captured?.actor).toMatchObject({
+              source: "native-session",
+              threadId: first.threadId,
+              providerInstanceId: first.providerInstanceId,
+              runId: null,
+              attemptId: null,
+            });
             yield* captured!.assertCurrent().pipe(Effect.orDie);
+            deleted = true;
+            const refused = yield* admit(
+              Effect.die("A deleted Thread must not execute the tool"),
+              caller,
+              call(3),
+            );
+            if (refused.body._tag !== "Uint8Array") throw new Error("Expected refusal");
+            expect(JSON.parse(new TextDecoder().decode(refused.body.body)).result).toMatchObject({
+              isError: true,
+              content: [{ text: "Thread authority is no longer valid." }],
+            });
+            deleted = false;
             yield* Scope.close(nativeScope, Exit.void);
             expect((yield* captured!.assertCurrent().pipe(Effect.result))._tag).toBe("Failure");
             return HttpServerResponse.empty();
           }),
-          scope,
-          request(
-            { method: "tools/call", id: 2, params: { name: "content_write" } },
-            "profile:acp",
-          ),
+          caller,
+          call(2),
         );
         expect(response.status).toBe(204);
       }).pipe(
@@ -1030,13 +1098,13 @@ it.live(
               expect(runId).toBeNull();
               expect(providerThreadId).toBe(actor.providerThreadId);
               return Effect.succeed({
-                thread: { id: actor.threadId, deletedAt: null },
+                thread: { id: first.threadId, deletedAt: deleted ? {} : null },
                 runs: [],
                 providerThreads: [
                   {
                     id: actor.providerThreadId,
                     providerSessionId: actor.providerSessionId,
-                    providerInstanceId: actor.providerInstanceId,
+                    providerInstanceId: first.providerInstanceId,
                     nativeThreadRef: null,
                   },
                 ],
@@ -1164,7 +1232,7 @@ it.live(
     ),
 );
 
-it.live("cancels a yielded background host call when its exact captured Run is stopped", () =>
+const expectHostCallRevocation = (kind: "Run" | "Session") =>
   Effect.gen(function* () {
     const events =
       yield* PubSub.unbounded<import("@nodex/runtime-contracts").OrchestrationV2StoredEvent>();
@@ -1188,21 +1256,28 @@ it.live("cancels a yielded background host call when its exact captured Run is s
       },
     );
     const captured = { ...actor, nativeDriver: ProviderDriverKind.make("codex") };
-    yield* bridge.registerNativeSession({
-      credentialId: scope.thread!.providerSessionId,
-      providerSessionId: captured.providerSessionId,
-      nativeGeneration: captured.nativeGeneration,
-    });
+    const nativeScope = yield* Scope.fork(yield* Scope.Scope);
+    yield* bridge
+      .registerNativeSession({
+        credentialId: scope.thread!.providerSessionId,
+        providerSessionId: captured.providerSessionId,
+        nativeGeneration: captured.nativeGeneration,
+      })
+      .pipe(Effect.provideService(Scope.Scope, nativeScope));
     yield* bridge.prepareTurn(captured);
-    yield* bridge.captureNativeToolCall({
-      identity: captured,
+    const metadata = {
       nativeCallId: "background:call",
       nativeThreadId: "native:thread",
       nativeTurnId: "native:turn",
-    });
+    };
+    const token =
+      kind === "Run"
+        ? yield* bridge.captureNativeToolCall({ identity: captured, ...metadata })
+        : undefined;
     const authority = Layer.mock(Projections.ProjectionStoreV2)({
-      getHostToolAuthorityContext: () =>
+      getHostToolAuthorityContext: (_threadId, runId) =>
         Effect.gen(function* () {
+          expect(runId).toBe(kind === "Run" ? captured.runId : null);
           if (status === "completed") yield* Deferred.succeed(completedChecked, undefined);
           return {
             thread: { id: captured.threadId, deletedAt: null },
@@ -1245,44 +1320,71 @@ it.live("cancels a yielded background host call when its exact captured Run is s
     });
     const invoked = Effect.gen(function* () {
       const admit = yield* makeIngress(() => false);
-      const pending = yield* admit(
-        bridge
-          .callTool({ ...captured, nativeDriver: captured.nativeDriver }, "wait_sessions", {})
-          .pipe(
-            ExecutionHost.withMcpTurnLifetime,
-            Effect.orDie,
-            Effect.as(HttpServerResponse.empty()),
+      const initialize = request({ method: "initialize", id: 1 });
+      yield* send(
+        admit(
+          Effect.succeed(
+            HttpServerResponse.empty({ headers: { "mcp-session-id": "profile:wait" } }),
           ),
+          scope,
+          initialize,
+        ),
+        initialize,
+      );
+      const pending = yield* admit(
+        Effect.gen(function* () {
+          const admission = yield* ExecutionHost.McpTurnAdmission;
+          if (admission?.actor === undefined) return yield* Effect.die("Expected a captured actor");
+          return yield* bridge.callTool(admission.actor, "wait_sessions", {});
+        }).pipe(
+          ExecutionHost.withMcpTurnLifetime,
+          Effect.orDie,
+          Effect.as(HttpServerResponse.empty()),
+        ),
         scope,
-        request({
-          method: "tools/call",
-          id: "http:background",
-          params: {
-            name: "wait_sessions",
-            arguments: {},
-            _meta: {
-              callId: "background:call",
-              threadId: "native:thread",
-              "x-codex-turn-metadata": { turn_id: "native:turn" },
+        request(
+          {
+            method: "tools/call",
+            id: "http:background",
+            params: {
+              name: "wait_sessions",
+              ...(token === undefined
+                ? {}
+                : {
+                    _meta: {
+                      callId: metadata.nativeCallId,
+                      threadId: metadata.nativeThreadId,
+                      "x-codex-turn-metadata": { turn_id: metadata.nativeTurnId },
+                    },
+                  }),
             },
           },
-        }),
+          "profile:wait",
+        ),
       ).pipe(Effect.forkChild);
       const hostId = yield* Deferred.await(hostStarted);
       yield* Deferred.await(subscribed);
+      if (token !== undefined) yield* bridge.releaseNativeToolCall(token);
       status = "completed";
       yield* PubSub.publish(events, {
         sequence: 8,
-        event: { type: "run.updated", payload: { id: captured.runId } },
+        event:
+          kind === "Run"
+            ? { type: "run.updated", payload: { id: captured.runId } }
+            : { type: "provider-session.detached" },
       } as never);
       yield* Deferred.await(completedChecked);
       yield* Effect.yieldNow;
       expect(pending.pollUnsafe()).toBeUndefined();
-      status = "interrupted";
-      yield* PubSub.publish(events, {
-        sequence: 9,
-        event: { type: "run.updated", payload: { id: captured.runId } },
-      } as never);
+      if (kind === "Session") {
+        yield* Scope.close(nativeScope, Exit.void);
+      } else {
+        status = "interrupted";
+        yield* PubSub.publish(events, {
+          sequence: 9,
+          event: { type: "run.updated", payload: { id: captured.runId } },
+        } as never);
+      }
       expect(yield* Deferred.await(hostCancelled)).toBe(hostId);
       const exit = yield* Fiber.await(pending);
       expect(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)).toBe(true);
@@ -1300,5 +1402,9 @@ it.live("cancels a yielded background host call when its exact captured Run is s
       }),
     ),
     Effect.timeout(ASYNC_WAIT_TIMEOUT_MS),
-  ),
+  );
+
+it.live.each(["Run", "Session"] as const)(
+  "revokes a yielded host call with %s attribution",
+  expectHostCallRevocation,
 );

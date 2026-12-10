@@ -175,12 +175,23 @@ export const make = Effect.fn("AgentRuntime.makeHostBridge")(function* (
           readonly providerSessionId: string;
           readonly nativeGeneration: number;
           readonly scope: Scope.Scope;
+          readonly closed: Deferred.Deferred<void>;
           readonly incarnationId: string;
           readonly openedAtMs: number;
         }
       >
     >
   >(new Map());
+  const nativeSessionForCredential = (
+    identity: NativeSession & { readonly credentialId: string },
+  ) =>
+    Ref.get(nativeSessions).pipe(
+      Effect.map((current) =>
+        current
+          .get(identity.credentialId)
+          ?.get(`${identity.providerSessionId}:${identity.nativeGeneration}`),
+      ),
+    );
   const registerNativeSession = Effect.fn("AgentRuntime.registerNativeSession")(
     function* (identity: {
       readonly credentialId: string;
@@ -191,9 +202,10 @@ export const make = Effect.fn("AgentRuntime.makeHostBridge")(function* (
       const key = `${identity.providerSessionId}:${identity.nativeGeneration}`;
       const incarnationId = yield* crypto.randomUUIDv4().pipe(Effect.orDie);
       const openedAtMs = yield* Clock.currentTimeMillis;
+      const closed = yield* Deferred.make<void>();
       yield* Ref.update(nativeSessions, (current) => {
         const members = new Map(current.get(identity.credentialId));
-        members.set(key, { ...identity, scope, incarnationId, openedAtMs });
+        members.set(key, { ...identity, scope, closed, incarnationId, openedAtMs });
         return new Map(current).set(identity.credentialId, members);
       });
       yield* Effect.addFinalizer(() =>
@@ -205,6 +217,7 @@ export const make = Effect.fn("AgentRuntime.makeHostBridge")(function* (
           else next.set(identity.credentialId, members);
           return next;
         }).pipe(
+          Effect.andThen(Deferred.succeed(closed, undefined)),
           Effect.andThen(
             Ref.update(
               prepared,
@@ -661,21 +674,20 @@ export const make = Effect.fn("AgentRuntime.makeHostBridge")(function* (
     ...(configuration.host?.sessionPlugins ? { openPlugins } : {}),
     desktopSkillRoots,
     observeNativeTurn,
+    awaitNativeSessionClose: (identity: NativeSession & { readonly credentialId: string }) =>
+      nativeSessionForCredential(identity).pipe(
+        Effect.flatMap((native) =>
+          native === undefined ? Effect.void : Deferred.await(native.closed),
+        ),
+      ),
     onNativeSessionClose: (
-      identity: {
-        readonly credentialId: string;
-        readonly providerSessionId: string;
-        readonly nativeGeneration: number;
-      },
+      identity: NativeSession & { readonly credentialId: string },
       cleanup: Effect.Effect<void>,
     ) =>
-      Ref.get(nativeSessions).pipe(
-        Effect.flatMap((current) => {
-          const native = current
-            .get(identity.credentialId)
-            ?.get(`${identity.providerSessionId}:${identity.nativeGeneration}`);
-          return native === undefined ? cleanup : Scope.addFinalizer(native.scope, cleanup);
-        }),
+      nativeSessionForCredential(identity).pipe(
+        Effect.flatMap((native) =>
+          native === undefined ? cleanup : Scope.addFinalizer(native.scope, cleanup),
+        ),
       ),
     nativeSessions: (credentialId: string) =>
       Ref.get(nativeSessions).pipe(
