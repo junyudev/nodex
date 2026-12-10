@@ -79,6 +79,7 @@ const UNLOAD_THREAD_TIMEOUT_MS = 10 * 1000;
 export const ProviderSessionReleaseReason = Schema.Literals([
   "idle_timeout",
   "idle_budget",
+  "agent_superseded",
   "runtime_error",
   "manual_shutdown",
   "server_shutdown",
@@ -876,12 +877,13 @@ export const layerWithOptions = (
         readonly threadIds: Iterable<ThreadId>;
         readonly type: "provider-session.attached" | "provider-session.updated";
         readonly payload: OrchestrationV2ProviderSession;
+        readonly detachReason?: ProviderSessionReleaseReason;
       }) =>
         Effect.gen(function* () {
           const now = yield* DateTime.now;
           const events = yield* Effect.forEach(input.threadIds, (threadId) =>
             Effect.gen(function* () {
-              return {
+              const sessionEvent = {
                 id: yield* idAllocator.allocate.event({
                   threadId,
                   providerSessionId: input.runtime.providerSessionId,
@@ -893,10 +895,27 @@ export const layerWithOptions = (
                 occurredAt: now,
                 payload: input.payload,
               } satisfies OrchestrationV2DomainEvent;
+              if (input.detachReason === undefined) return [sessionEvent];
+              return [
+                sessionEvent,
+                {
+                  ...sessionEvent,
+                  id: yield* idAllocator.allocate.event({
+                    threadId,
+                    providerSessionId: input.runtime.providerSessionId,
+                  }),
+                  type: "provider-session.detached",
+                  payload: {
+                    providerSessionId: input.runtime.providerSessionId,
+                    detachedAt: now,
+                    reason: input.detachReason,
+                  },
+                } satisfies OrchestrationV2DomainEvent,
+              ];
             }),
           );
           if (events.length > 0) {
-            yield* eventSink.write({ events });
+            yield* eventSink.write({ events: events.flat() });
           }
         });
 
@@ -924,6 +943,7 @@ export const layerWithOptions = (
                 : [input.entry.openedForThreadId],
             type: "provider-session.updated",
             payload,
+            ...(input.reason === "agent_superseded" ? { detachReason: input.reason } : {}),
           });
         });
 
@@ -1381,6 +1401,25 @@ export const layerWithOptions = (
           ),
         );
 
+      const isSupersededDedicatedSession = Effect.fnUntraced(function* (entry: LiveSessionEntry) {
+        if (
+          entry.supportsMultipleProviderThreads ||
+          !entry.published ||
+          entry.attachedThreadIds.size === 0
+        ) {
+          return false;
+        }
+        const instanceId = entry.runtime.instanceId;
+        const currentThread = yield* Effect.findFirst(entry.attachedThreadIds, (threadId) =>
+          projectionStore.getThread(threadId).pipe(
+            Effect.map((thread) => thread.providerInstanceId === instanceId),
+            // A failed read cannot establish that this Thread changed Agents.
+            Effect.orElseSucceed(() => true),
+          ),
+        );
+        return Option.isNone(currentThread);
+      });
+
       // Annotated to break the releaseIfStillIdle <-> scheduleIdleReleaseInternal
       // inference cycle introduced by the pin re-arm below.
       const releaseIfStillIdle = (input: {
@@ -1405,7 +1444,7 @@ export const layerWithOptions = (
             probedRuntime.hasPendingBackgroundWork === undefined
               ? false
               : yield* probedRuntime.hasPendingBackgroundWork.pipe(
-                  Effect.catchCause(() => Effect.succeed(false)),
+                  Effect.catchCause(() => Effect.succeed(undefined)),
                 );
           const now = yield* Clock.currentTimeMillis;
           if (hasPendingWork) {
@@ -1446,28 +1485,43 @@ export const layerWithOptions = (
             });
           }
           const remainingMs = entry.lastActivityAtMs + idleTimeoutMs - now;
-          if (!hasPendingWork && remainingMs > 0) {
+          const keepWarm = yield* sessionOpen.withLock(
+            input.providerSessionId,
+            Effect.gen(function* () {
+              const latest = (yield* Ref.get(sessions)).get(key);
+              if (
+                latest?.runtime !== probedRuntime ||
+                latest.busyTurns.size > 0 ||
+                latest.idleGeneration !== input.generation
+              ) {
+                return false;
+              }
+              const superseded =
+                hasPendingWork === false && (yield* isSupersededDedicatedSession(latest));
+              if (!hasPendingWork && !superseded && remainingMs > 0) return true;
+              // The projection read can yield to a turn start. Release checks
+              // the generation again, and a reopen waits for the release records.
+              yield* releaseEntry({
+                providerSessionId: input.providerSessionId,
+                reason: superseded ? "agent_superseded" : "idle_timeout",
+                cancelIdleFiber: false,
+                onlyIfIdleGeneration: input.generation,
+                expectedRuntime: probedRuntime,
+              }).pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("orchestration-v2.driver-session.idle-release-failed", {
+                    providerSessionId: input.providerSessionId,
+                    cause,
+                  }),
+                ),
+              );
+              return false;
+            }),
+          );
+          if (keepWarm) {
             yield* Effect.sleep(Duration.millis(remainingMs));
             return yield* releaseIfStillIdle(input);
           }
-          // hasPendingBackgroundWork yields to the adapter, so the idle
-          // decision above can go stale; the generation guard revalidates
-          // busyTurns and idleGeneration inside releaseEntry's atomic
-          // entry removal.
-          yield* releaseEntry({
-            providerSessionId: input.providerSessionId,
-            reason: "idle_timeout",
-            cancelIdleFiber: false,
-            onlyIfIdleGeneration: input.generation,
-            expectedRuntime: probedRuntime,
-          }).pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("orchestration-v2.driver-session.idle-release-failed", {
-                providerSessionId: input.providerSessionId,
-                cause,
-              }),
-            ),
-          );
         });
 
       // One sweep at a time. A completion or an open during a sweep schedules
@@ -1528,15 +1582,21 @@ export const layerWithOptions = (
       // that went silent for maxIdlePinMs is released.
       const scheduleIdleReleaseInternal = (
         providerSessionId: ProviderSessionId,
-        options?: { readonly providerActivity?: boolean },
+        options?: { readonly providerActivity?: boolean; readonly nativeGeneration?: number },
       ) =>
         Effect.gen(function* () {
           const key = sessionKey(providerSessionId);
           const lastActivityAtMs = yield* Clock.currentTimeMillis;
           const next = yield* Ref.modify(sessions, (latest) => {
             const entry = latest.get(key);
-            if (entry === undefined || entry.busyTurns.size > 0)
+            if (
+              entry === undefined ||
+              entry.busyTurns.size > 0 ||
+              (options?.nativeGeneration !== undefined &&
+                entry.exposedRuntime.nativeGeneration !== options.nativeGeneration)
+            ) {
               return [undefined, latest] as const;
+            }
             const updated = new Map(latest);
             const generation = entry.idleGeneration + 1;
             updated.set(key, {
@@ -3310,7 +3370,7 @@ export const layerWithOptions = (
                     threadId === null ||
                     providerThread.providerSessionId !== input.providerSessionId
                   )
-                    return false;
+                    return { bound: false, changed: false };
                   return yield* eventSink.writeProviderBackgroundTasks({
                     id: yield* idAllocator.allocate.event({
                       threadId,
@@ -3327,6 +3387,16 @@ export const layerWithOptions = (
                   Effect.retry({ times: 2 }),
                   Effect.orDie,
                   requestEventPermit.withPermits(1),
+                  // Direct roster reports bypass the event pump's activity tracking.
+                  Effect.tap(({ changed }) =>
+                    changed
+                      ? scheduleIdleReleaseInternal(input.providerSessionId, {
+                          providerActivity: true,
+                          nativeGeneration,
+                        })
+                      : Effect.void,
+                  ),
+                  Effect.map(({ bound }) => bound),
                 );
               const runtime = yield* adapter
                 .openSession({

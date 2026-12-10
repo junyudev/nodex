@@ -337,10 +337,9 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly mcpConfigs?: Ref.Ref<
       ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
     >;
-    readonly beforeOpen?: (input: {
-      readonly providerSessionId: ProviderSessionId;
-      readonly initialProviderItemIdentityVersion?: 2;
-    }) => Effect.Effect<void>;
+    readonly beforeOpen?: (
+      input: ProviderAdapter.ProviderAdapterV2OpenSessionInput,
+    ) => Effect.Effect<void>;
     readonly hasPendingBackgroundWork?:
       | Effect.Effect<boolean>
       | ((providerSessionId: ProviderSessionId) => Effect.Effect<boolean>);
@@ -533,10 +532,9 @@ function layerTest(input: {
   readonly mcpConfigs?: Ref.Ref<
     ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
   >;
-  readonly beforeOpen?: (input: {
-    readonly providerSessionId: ProviderSessionId;
-    readonly initialProviderItemIdentityVersion?: 2;
-  }) => Effect.Effect<void>;
+  readonly beforeOpen?: (
+    input: ProviderAdapter.ProviderAdapterV2OpenSessionInput,
+  ) => Effect.Effect<void>;
   readonly failReleaseEventWrites?: boolean;
   readonly flakyReleaseWrites?: FlakyReleaseWrites;
   readonly pauseAttachWrite?: Parameters<typeof layerPausingAttachEventSink>[0];
@@ -3356,6 +3354,157 @@ it.effect("ProviderSessionManagerV2 releases idle sessions without sweeping all 
     });
 
     yield* effect.pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1000 })));
+  }),
+);
+
+it.effect.each([
+  { name: "at the first idle check", pinned: false, switchBack: false },
+  {
+    name: "at the first idle check after background work finishes",
+    pinned: true,
+    switchBack: false,
+  },
+  { name: "only if the chat has not switched back", pinned: false, switchBack: true },
+])("releases a superseded dedicated session $name", ({ pinned, switchBack }) =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const pendingWork = yield* Ref.make(pinned);
+    const reportRoster =
+      yield* Deferred.make<
+        NonNullable<ProviderAdapter.ProviderAdapterV2OpenSessionInput["reportBackgroundTasks"]>
+      >();
+    const otherSelection = {
+      instanceId: ProviderInstanceId.make("other-agent"),
+      model: "other-model",
+    } satisfies ModelSelection;
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const eventStore = yield* EventStore.EventStoreV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-superseded-session");
+      const created = yield* makeThreadCreatedEvent({ idAllocator, threadId, now });
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      const open = (selection: ModelSelection, providerSessionId: ProviderSessionId) =>
+        manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection: selection,
+          runtimePolicy,
+        });
+      const switchAgent = Effect.fnUntraced(function* (selection: ModelSelection) {
+        const switchedAt = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "thread.provider-switched",
+              threadId,
+              providerInstanceId: selection.instanceId,
+              occurredAt: switchedAt,
+              payload: {
+                ...created.payload,
+                providerInstanceId: selection.instanceId,
+                modelSelection: selection,
+                updatedAt: switchedAt,
+              },
+            },
+          ],
+        });
+      });
+      const sessions = projectionStore
+        .getThreadRecords(threadId, ["providerSessions"])
+        .pipe(Effect.map((projection) => projection.providerSessions));
+
+      yield* eventSink.write({ events: [created] });
+      const original = yield* open(modelSelection, providerSessionId);
+      const providerThread = makeProviderThread({ idAllocator, threadId, providerSessionId, now });
+      yield* eventSink.write({
+        events: [
+          {
+            id: yield* idAllocator.allocate.event({ threadId }),
+            type: "provider-thread.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              ...providerThread,
+              ...(pinned ? { pendingBackgroundTasks: [{ taskId: "shell", kind: "command" }] } : {}),
+            },
+          },
+        ],
+      });
+      yield* switchAgent(otherSelection);
+      const other = yield* open(
+        otherSelection,
+        idAllocator.derive.providerSession({ providerInstanceId: otherSelection.instanceId }),
+      );
+
+      yield* TestClock.adjust(switchBack ? "20 minutes" : "29 minutes");
+      assert.equal((yield* sessions).find(({ id }) => id === providerSessionId)?.status, "ready");
+      if (switchBack) {
+        yield* switchAgent(modelSelection);
+        const reused = yield* open(modelSelection, providerSessionId);
+        assert.equal(reused.nativeGeneration, original.nativeGeneration);
+        yield* TestClock.adjust("30 minutes");
+        assert.equal((yield* sessions).find(({ id }) => id === providerSessionId)?.status, "ready");
+        assert.equal((yield* Ref.get(state)).openCount, 2);
+        return;
+      }
+
+      yield* TestClock.adjust("1 minute");
+      if (pinned) {
+        assert.equal((yield* sessions).find(({ id }) => id === providerSessionId)?.status, "ready");
+        yield* TestClock.adjust("15 minutes");
+        yield* Ref.set(pendingWork, false);
+        const report = yield* Deferred.await(reportRoster);
+        assert.isTrue(yield* report({ ...providerThread, pendingBackgroundTasks: [] }));
+        // Completion is activity. The old pin check at minute 60 must not release it.
+        yield* TestClock.adjust("29 minutes");
+        assert.equal((yield* sessions).find(({ id }) => id === providerSessionId)?.status, "ready");
+        yield* TestClock.adjust("1 minute");
+      }
+
+      yield* Effect.yieldNow;
+      assert.isTrue(Option.isNone(yield* manager.get(providerSessionId)));
+      assert.equal((yield* Ref.get(state)).closeCount, 1);
+      const bound = yield* sessions;
+      assert.isFalse(bound.some(({ id }) => id === providerSessionId));
+      assert.equal(bound.find(({ id }) => id === other.providerSessionId)?.status, "ready");
+      const events = yield* eventStore.read({ threadId }).pipe(Stream.runCollect);
+      assert.isTrue(
+        events.some(
+          ({ event }) =>
+            event.type === "provider-session.updated" &&
+            event.payload.id === providerSessionId &&
+            event.payload.status === "stopped",
+        ),
+      );
+      assert.isTrue(
+        events.some(
+          ({ event }) =>
+            event.type === "provider-session.detached" &&
+            event.payload.providerSessionId === providerSessionId &&
+            event.payload.reason === "agent_superseded",
+        ),
+      );
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          idleTimeoutMs: 8 * 60 * 60 * 1000,
+          capabilities: ExclusiveCapabilities,
+          otherInstanceId: otherSelection.instanceId,
+          hasPendingBackgroundWork: Ref.get(pendingWork),
+          beforeOpen: ({ reportBackgroundTasks }) =>
+            Deferred.succeed(reportRoster, reportBackgroundTasks!).pipe(Effect.asVoid),
+        }),
+      ),
+    );
   }),
 );
 
