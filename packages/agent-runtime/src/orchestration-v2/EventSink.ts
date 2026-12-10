@@ -96,7 +96,7 @@ const sameNode = Schema.toEquivalence(OrchestrationV2ExecutionNode);
 export interface EventSinkV2Shape {
   readonly writeProviderBackgroundTasks: (
     event: ProviderThreadUpdate,
-  ) => Effect.Effect<boolean, EventSinkV2Error>;
+  ) => Effect.Effect<{ readonly bound: boolean; readonly changed: boolean }, EventSinkV2Error>;
   readonly write: (input: {
     /** Reject orphan cleanup if a native turn has been adopted by another attempt. */
     readonly expectedProviderTurn?: {
@@ -748,7 +748,7 @@ const layerBase: Layer.Layer<
         }),
         ({ events }) => publishStoredEvents(events),
       ).pipe(
-        Effect.map(({ bound }) => bound),
+        Effect.map(({ bound, events }) => ({ bound, changed: events.length > 0 })),
         Effect.mapError((cause) => new EventSinkWriteError({ eventCount: 1, cause })),
       );
 
