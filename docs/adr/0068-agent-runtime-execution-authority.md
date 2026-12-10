@@ -45,9 +45,13 @@ Native execution access is a separate per-Session permission mode, specified by
 user information remain interactive.
 
 Desktop Host invocation identity belongs to an exact native connection of the current
-engine process. Providers supplying causal call metadata also identify the original Run
-and attempt. Standard ACP calls retain accurate Session identity with an unknown Run left
-null. Host preparation completes before execution starts. Each tool use re-proves the
+engine process: its credential, bound incarnation and generation. That connection decides
+whether a call may proceed; causal call metadata only attributes it. Metadata that still
+resolves also identifies the original Run and attempt. Without it, a call from any provider
+retains accurate Session identity with an unknown Run left null instead of being refused,
+because the process already holds the connection that admits it. Only a provider whose one
+connection serves several conversations needs metadata to name the conversation, and there it
+remains required. Host preparation completes before execution starts. Each tool use re-proves the
 execution live with the engine and names its engine coordinates and bound Session; Core
 validates that binding inside the same use and keeps no per-Run credential record.
 Completion does not retire a live background process. Cancellation, native connection

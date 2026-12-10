@@ -152,9 +152,14 @@ export const make = Effect.fnUntraced(function* (hasRegisteredTool: (name: strin
       (payload?.method === "initialize" || profileActor !== undefined
         ? registeredNative
         : undefined);
+    const driver = profileActor?.nativeDriver;
+    const isClaude = driver === "claudeAgent" || driver === "claude-code";
+    const isOpenCode = driver === "opencode" || driver === "opencode2";
     const token = payload?.params?.arguments?.__nodexExecutionCall;
     const tagged =
-      typeof token === "string" ? yield* bridge.resolveNativeToolCall(token) : undefined;
+      isClaude && typeof token === "string"
+        ? yield* bridge.resolveNativeToolCall(token)
+        : undefined;
     const meta = payload?.params?._meta;
     const metadata = meta?.["x-codex-turn-metadata"];
     const turnMetadata = yield* Schema.decodeUnknownEffect(
@@ -176,9 +181,6 @@ export const make = Effect.fnUntraced(function* (hasRegisteredTool: (name: strin
             nativeTurnId: turnMetadata.turn_id,
           }
         : undefined;
-    const driver = profileActor?.nativeDriver;
-    const isOpenCode = driver === "opencode" || driver === "opencode2";
-    const usesNativeMetadata = driver === "codex" || isOpenCode;
     const sourceCall = driver === "codex" ? codexCall : (nativeExecution ?? codexCall);
     // OpenCode publishes one native tool catalog per owned server. The namespace's bearer
     // authenticates this transport; the registered native tuple identifies the actual caller.
@@ -193,32 +195,20 @@ export const make = Effect.fnUntraced(function* (hasRegisteredTool: (name: strin
     // Stateless native clients attest through the exact registered call. An explicit
     // HTTP session ID must still resolve to its own live physical incarnation.
     const transportSource = profileId === undefined ? nativeCall : profile;
-    const sourceLess =
-      driver !== undefined &&
-      !usesNativeMetadata &&
-      driver !== "claudeAgent" &&
-      driver !== "claude-code";
+    const exact = isClaude ? tagged : nativeCall;
     const sessionActor =
-      sourceLess && native !== undefined && caller !== undefined
+      !isOpenCode && native !== undefined && caller !== undefined
         ? yield* bridge.nativeSessionActor(caller.threadId, native)
         : undefined;
-    const actor = sourceLess
-      ? sessionActor
-      : usesNativeMetadata
-        ? nativeCall
-        : typeof token === "string"
-          ? tagged
-          : (nativeCall ?? profileActor);
+    const actor = exact ?? sessionActor;
     const guarded = payload?.method === "tools/call" && !discovery.has(payload.params?.name ?? "");
-    const checkCurrent = Effect.fn("AgentRuntime.assertMcpAdmission")(function* () {
+    const assertCurrent = Effect.fn("AgentRuntime.assertMcpAdmission")(function* () {
       const refuse = (message: string) =>
         new ExecutionHost.ExecutionHostError({ operation: "mcp.admission", message });
       if (
         caller === undefined ||
         actor === undefined ||
         native === undefined ||
-        ((driver === "claudeAgent" || driver === "claude-code") && tagged === undefined) ||
-        (driver === "codex" && (nativeCall === undefined || codexCall === undefined)) ||
         (isOpenCode && (nativeExecution === undefined || nativeCall === undefined)) ||
         (!isOpenCode && actor.threadId !== caller.threadId) ||
         actor.providerInstanceId !== caller.providerInstanceId ||
@@ -229,7 +219,7 @@ export const make = Effect.fnUntraced(function* (hasRegisteredTool: (name: strin
       // Some providers run native children on their parent's authorized connection.
       // The captured call still identifies the actual execution inside that provider.
       if (
-        (nativeCall?.nativeSubagent || tagged?.nativeSubagent) &&
+        exact?.nativeSubagent &&
         (payload?.params?.name === "report_work" || payload?.params?.name === "hand_back_message")
       )
         return yield* Effect.fail(
@@ -243,26 +233,10 @@ export const make = Effect.fnUntraced(function* (hasRegisteredTool: (name: strin
         !(yield* bridge.nativeSessionLive(actor))
       )
         return yield* Effect.fail(refuse("Native MCP session generation changed."));
-      // Registration can end while the request is suspended in another service. Check it on
-      // every mutation boundary rather than accepting a once-captured, now-retired call.
-      const registered =
-        actor.runId === null
-          ? yield* bridge.nativeSessionActor(actor.threadId, actor)
-          : usesNativeMetadata && callLookup !== undefined
-            ? yield* bridge.resolveNativeCallById(callLookup)
-            : typeof token === "string"
-              ? yield* bridge.resolveNativeToolCall(token)
-              : actor;
-      if (
-        registered === undefined ||
-        registered.threadId !== actor.threadId ||
-        registered.runId !== actor.runId ||
-        registered.attemptId !== actor.attemptId ||
-        !sameNativeSession(registered, actor) ||
-        (actor.runId === null &&
-          (registered.runId !== null || registered.incarnationId !== actor.incarnationId))
-      )
-        return yield* Effect.fail(refuse("The captured native call has ended."));
+      if (actor.runId === null && !(yield* bridge.nativeSessionActor(actor.threadId, actor)))
+        return yield* Effect.fail(refuse("Native MCP session incarnation changed."));
+      // The captured attribution survives call registration. Durable execution state still
+      // fences mutations if its Run or native thread has since been cancelled or replaced.
       const state = yield* projections
         .getHostToolAuthorityContext(
           ThreadId.make(actor.threadId),
@@ -273,54 +247,43 @@ export const make = Effect.fnUntraced(function* (hasRegisteredTool: (name: strin
       const denied = hostToolAuthorityRefusal(state, actor, actor.nativeGeneration);
       if (denied !== undefined) return yield* Effect.fail(refuse(denied));
     });
-    const assertCurrent = () =>
-      checkCurrent().pipe(
-        Effect.mapError(
-          (error) =>
-            new ExecutionHost.ExecutionHostError({
-              operation: "mcp.admission",
-              message: error.message,
-            }),
-        ),
-      );
     if (guarded) {
       const admitted = yield* assertCurrent().pipe(Effect.result);
       if (admitted._tag === "Failure")
         return toolError(payload.id ?? null, admitted.failure.message);
     }
-    // Code-mode can keep a real MCP request alive after its foreground tool has yielded.
-    // Its owner is the captured Run/attempt, not that foreground call or the HTTP connection.
+    // A background request keeps the lifetime of its captured Run or native Session.
     const awaitRevoked = Effect.gen(function* () {
-      if (actor === undefined || !guarded) return yield* Effect.never;
+      if (actor === undefined || caller === undefined || native === undefined || !guarded)
+        return yield* Effect.never;
       const threadId = ThreadId.make(actor.threadId);
-      // Capture replay position before the canonical point read so cancellation cannot fall
-      // between admission and subscription. Ordinary completion keeps live background work valid.
-      const afterSequence = yield* orchestrator.getThreadEventSequence(threadId);
-      const revoked = Effect.gen(function* () {
-        if (!(yield* bridge.nativeSessionLive(actor))) return true;
-        const state = yield* projections.getHostToolAuthorityContext(
-          threadId,
-          actor.runId,
-          actor.providerThreadId,
-        );
-        return hostToolAuthorityRefusal(state, actor, actor.nativeGeneration) !== undefined;
+      const awaitDurableRevocation = Effect.gen(function* () {
+        // Read the replay cursor before checking authority so cancellation cannot fall
+        // between that check and the subscription.
+        const afterSequence = yield* orchestrator.getThreadEventSequence(threadId);
+        const revoked = assertCurrent().pipe(Effect.isFailure);
+        if (yield* revoked) return;
+        yield* orchestrator
+          .streamStoredEventsFrom({ threadId, afterSequence, capturedCursor: true })
+          .pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "thread.deleted" ||
+                event.type === "thread.provider-switched" ||
+                event.type === "provider-thread.updated" ||
+                event.type === "provider-session.detached" ||
+                event.type === "run.execution-retired" ||
+                (event.type === "run.updated" && event.payload.id === actor.runId),
+            ),
+            Stream.filterEffect(() => revoked),
+            Stream.runHead,
+          );
       });
-      if (yield* revoked) return;
-      yield* orchestrator
-        .streamStoredEventsFrom({ threadId, afterSequence, capturedCursor: true })
-        .pipe(
-          Stream.filter(
-            ({ event }) =>
-              event.type === "thread.deleted" ||
-              event.type === "thread.provider-switched" ||
-              event.type === "provider-thread.updated" ||
-              event.type === "provider-session.detached" ||
-              event.type === "run.execution-retired" ||
-              (event.type === "run.updated" && event.payload.id === actor.runId),
-          ),
-          Stream.filterEffect(() => revoked),
-          Stream.runHead,
-        );
+      // The detach event can be written before the native process actually closes.
+      yield* Effect.raceFirst(
+        bridge.awaitNativeSessionClose({ ...native, credentialId: caller.providerSessionId }),
+        awaitDurableRevocation,
+      );
     }).pipe(
       Effect.asVoid,
       Effect.orElseSucceed(() => undefined),

@@ -309,19 +309,21 @@ the workspace boundary of narrower permission modes.
 
 Host preparation creates and binds the product Session before its first Run executes. Every
 application call carries exact runtime, Thread, native incarnation and connection
-identity. Providers supplying causal tool metadata also carry the captured Run and
-attempt. Standard ACP calls carry their real Session with Run and attempt left null. Model-authored metadata cannot mint that identity. A captured
-request keeps its original Run when another Run starts, including after foreground
-completion while its native process remains live. Cancelled or retired execution fails
-instead of borrowing replacement credentials. Cancelling source-less native execution
-retires its connection and credential before another prompt is admitted.
+identity. A registered native call adds its Run and attempt. On a verified Session
+connection, a call with missing or unregistered metadata has Session attribution and
+leaves Run and attempt unknown. OpenCode shares a credential across its conversations,
+so its call must identify the Thread through a registered native source. Model-authored
+metadata cannot mint execution identity.
 
-For providers with causal metadata, the Runtime verifies the exact native MCP call
-against its live registration. The Host rechecks its Run and attempt independently
-of native Turn history. An explicit HTTP MCP session ID must identify that same live
-incarnation. An unknown or retired ID cannot fall back to native call metadata.
-MCP initialization may bind the credential's sole registered incarnation before the
-first Run is prepared. It never assigns a Run or resolves an ambiguous connection.
+A request that proves its Run keeps that attribution after its native call registration
+ends or another Run starts. The Host rechecks the Session and any captured Run and
+attempt before work proceeds. A deleted Thread, retired Session, or cancelled or
+replaced captured Run loses authority. An explicit HTTP MCP session ID must identify a
+live incarnation, and a call without a session ID requires an exact native call that
+proves its connection. MCP initialization can bind the credential's sole registered
+incarnation before the first Run is prepared.
+For standard ACP Agents, cancelling native execution retires its connection and
+credential before another prompt is admitted.
 
 On macOS, Desktop reads the active fixed web proxies when it configures models for
 Nodex Accounts and API key connections. An explicit HTTP, HTTPS or all-proxy environment
@@ -1286,6 +1288,9 @@ The root Agent of a linked chat can call `report_work`. Any verified Agent can c
 for. Nodex's automatic starts act for the Member who granted consent. The root Agent
 of the Page's active chat can use `reply_to_origin` to acknowledge the request on
 GitHub and announce its result.
+When the provider identifies a native subagent as the caller, Nodex refuses
+`report_work` and `hand_back_message`. Session-only calls proceed to each tool's
+own authority checks.
 
 Nodex offers Inbox routing and Automation assessment tools only to decision runs.
 Core binds each decision run to one request. Only the bound routing run can use

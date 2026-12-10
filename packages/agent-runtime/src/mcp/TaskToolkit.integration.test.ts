@@ -41,7 +41,11 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { McpSchema, McpServer } from "effect/ai";
+import { HttpEffect, HttpServerRequest, HttpServerResponse } from "effect/http";
 
+import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
+import { HostBridge, make as makeHostBridge } from "../nodex/HostBridge.ts";
+import { make as makeIngress } from "../nodex/Ingress.ts";
 import { ClaudeProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import { CodexOrchestratorReplayHarness } from "../orchestration-v2/Adapters/CodexAdapterV2.testkit.ts";
@@ -1110,8 +1114,86 @@ describe("task tools", () => {
           ).pipe(Effect.orDie);
           expect(blocking).toMatchObject({ waitTimedOut: true, workState: "working" });
           const blockingChild = yield* childThreadOf(orchestrator, blocking.taskId);
-          yield* waitForProjection(orchestrator, blockingChild, (projection) =>
+          const claude = yield* waitForProjection(orchestrator, blockingChild, (projection) =>
             projection.providerTurns.some((turn) => turn.status === "running"),
+          );
+          const claudeRun = claude.runs.find((run) => run.status === "running")!;
+          const claudeThread = claude.providerThreads.find(
+            (thread) => thread.id === claudeRun.providerThreadId,
+          )!;
+          const claudeScope = scopeFor(blockingChild, claudeInstanceId);
+          let bridge!: HostBridge["Service"];
+          bridge = yield* makeHostBridge(
+            { home: cwd, cwd, providers: {}, host: { tools: [] } },
+            (event) =>
+              event.type === "host.request"
+                ? Effect.suspend(() =>
+                    bridge.accept({ type: "host.result", id: event.id, success: true, output: {} }),
+                  ).pipe(Effect.orDie, Effect.asVoid)
+                : Effect.void,
+          ).pipe(
+            Effect.provide(NodeServices.layer),
+            Effect.provideService(ServerEnvironmentIdentity, {
+              getEnvironmentId: Effect.succeed(claudeScope.environmentId),
+            }),
+          );
+          const claudeIdentity = {
+            nativeDriver: ProviderDriverKind.make("claudeAgent"),
+            projectId,
+            threadId: blockingChild,
+            runId: claudeRun.id,
+            attemptId: claudeRun.activeAttemptId!,
+            providerInstanceId: claudeInstanceId,
+            providerSessionId: claudeThread.providerSessionId!,
+            providerThreadId: claudeThread.id,
+            nativeGeneration: 1,
+            nativeThreadRef: claudeThread.nativeThreadRef,
+            cwd,
+          };
+          yield* bridge.registerNativeSession({
+            ...claudeIdentity,
+            credentialId: claudeScope.thread.providerSessionId,
+          });
+          yield* bridge.prepareTurn(claudeIdentity);
+          const admit = yield* makeIngress(() => true).pipe(
+            Effect.provideService(HostBridge, bridge),
+          );
+          const post = (body: unknown, headers?: HeadersInit) =>
+            HttpServerRequest.fromWeb(
+              new Request("http://127.0.0.1/mcp", {
+                method: "POST",
+                ...(headers === undefined ? {} : { headers }),
+                body: JSON.stringify(body),
+              }),
+            );
+          const profileId = "mcp:claude-task";
+          const initialize = post({ method: "initialize", id: 1 });
+          yield* HttpEffect.toHandled(
+            admit(
+              Effect.succeed(
+                HttpServerResponse.empty({ headers: { "mcp-session-id": profileId } }),
+              ),
+              claudeScope,
+              initialize,
+            ),
+            () => Effect.void,
+          ).pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, initialize));
+          const params = { name: "delegate_task", arguments: { ...nested, mode: "async" } };
+          const delegatedByClaude = yield* admit(
+            server.callTool(params).pipe(
+              Effect.provideService(McpSchema.McpServerClient, client),
+              Effect.orDie,
+              Effect.map((result) => HttpServerResponse.jsonUnsafe(result)),
+            ),
+            claudeScope,
+            post({ method: "tools/call", id: 2, params }, { "mcp-session-id": profileId }),
+          );
+          if (delegatedByClaude.body._tag !== "Uint8Array") throw new Error("Expected tool result");
+          const nestedTask = yield* decodeTaskView(
+            JSON.parse(new TextDecoder().decode(delegatedByClaude.body.body)).structuredContent,
+          ).pipe(Effect.orDie);
+          expect((yield* orchestrator.getThreadProjection(blockingChild)).subagents).toContainEqual(
+            expect.objectContaining({ id: nestedTask.taskId, runId: claudeRun.id }),
           );
           const timedOutWait = yield* decodeTaskView(
             yield* call("task_wait", { taskId: blocking.taskId, timeoutMs: 20 }),
