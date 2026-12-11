@@ -62,6 +62,13 @@ cancelled, missing, and failed results are rejected. Manual PR/Main dispatch
 can request full deterministic source coverage, but still cannot select
 Electron E2E, stress, performance, or macOS runtime in the merge loop.
 
+**Retry Runner Shortages** reruns failed jobs in the original Main CI, Nightly
+Reliability CI, Nightly Release, Release, or Distribution Rehearsal run on
+`main` when GitHub confirms that a hosted runner was never assigned and any other
+failures came from downstream aggregate checks. The retry preserves completed
+work and retained artifacts. The decision is recorded in the retry job summary,
+and automatic retries stop at three total attempts.
+
 ## Main CI verdict
 
 The `main complete` summary and the `main-ci-verdict` artifact carry the same

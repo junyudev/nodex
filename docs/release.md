@@ -707,9 +707,10 @@ vp run release:advance -- <stable-tag> --repo junyudev/nodex
 gh workflow run deploy-landing-site.yml --repo junyudev/nodex --ref main
 ```
 
-An advance failure leaves the release available. For a failed Nightly, rerun the
-failed jobs in its original run so the certificate and retained artifacts stay
-associated with the producing run.
+An advance failure leaves the release available. Nightly automatically retries
+eligible [hosted runner shortages](CI.md#workflow-tiers). To retry a failed
+Nightly manually, rerun the failed jobs in its original run so the certificate
+and retained artifacts stay associated with the producing run.
 
 ### Recover public distribution from GitHub Releases
 
