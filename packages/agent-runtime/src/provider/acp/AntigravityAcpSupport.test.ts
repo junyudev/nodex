@@ -13,7 +13,8 @@ import * as Stream from "effect/Stream";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
-import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import { resolveAttachmentPath, resolveSeparateOriginalPath } from "../../attachmentStore.ts";
+import { providerMessageTextWithAttachmentPaths } from "@nodex/provider-core/server/attachmentPrompt";
 import {
   applyAntigravityAcpModelSelection,
   antigravityClientInfo,
@@ -299,7 +300,7 @@ const makeAttachmentFixture = Effect.fn("AntigravityAcpSupportTest.makeAttachmen
     });
     const resolve = (attachment: ChatAttachment) =>
       resolveAttachmentPath({ attachmentsDir, attachment });
-    return { fs, attachmentsDir, resolve, write };
+    return { fs, path, attachmentsDir, resolve, write };
   },
 );
 
@@ -322,6 +323,45 @@ it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
       expect(prompt).toEqual([
         { type: "text", text: "Explain this image." },
         { type: "image", data: bytes.toString("base64"), mimeType: "image/png" },
+      ]);
+    }),
+  );
+
+  it.effect("inlines the stored copy and names the full-resolution original", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeAttachmentFixture();
+      const originalPath = fixture.path.join(fixture.attachmentsDir, "original.png");
+      const sizeBytes = PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1;
+      const attachment = {
+        ...imageAttachment,
+        mimeType: "image/jpeg",
+        sizeBytes: 3,
+        width: 2048,
+        height: 1152,
+        original: { kind: "file" as const, path: originalPath, mimeType: "image/png", sizeBytes },
+      };
+      yield* fixture.fs.writeFileString(originalPath, "");
+      yield* fixture.fs.truncate(originalPath, sizeBytes);
+      yield* fixture.write(attachment, Uint8Array.of(4, 5, 6));
+      const text = providerMessageTextWithAttachmentPaths({
+        text: "Describe this.",
+        attachments: [attachment],
+        resolveAttachmentPath: fixture.resolve,
+        resolveSeparateOriginalPath: (attachment) =>
+          resolveSeparateOriginalPath({ attachmentsDir: fixture.attachmentsDir, attachment }),
+      });
+      const prompt = yield* buildAntigravityPrompt({
+        input: text,
+        attachments: [attachment],
+        resolveAttachmentPath: fixture.resolve,
+        promptCapabilities: { image: true },
+      });
+      expect(prompt).toEqual([
+        {
+          type: "text",
+          text: `Describe this.\n\n[Attached image "${attachment.name}" is saved at: ${originalPath}. You see a copy scaled to 2048×1152; the file is the full-resolution original.]`,
+        },
+        { type: "image", mimeType: "image/jpeg", data: "BAUG" },
       ]);
     }),
   );

@@ -1,9 +1,11 @@
+import { CHAT_IMAGE_MAX_BYTES } from "@nodex/agent-runtime/contracts";
+
 /**
  * The largest image Nodex takes in, however it arrives: pasted, dropped, picked, handed over from
- * the Browser or sent to an Agent. One bound, so an image never passes one step and fails a later
- * one; Agents get a copy fitted to what they read, never this size.
+ * the Browser or sent to an Agent. Chats reference a person’s file and keep other originals when
+ * they store a fitted copy.
  */
-export const MAX_IMAGE_BYTES = 64 * 1024 * 1024;
+export const MAX_IMAGE_BYTES = CHAT_IMAGE_MAX_BYTES;
 /** The longest data URL an image within {@link MAX_IMAGE_BYTES} takes: `data:image/webp;base64,…`. */
 export const MAX_IMAGE_DATA_URL_LENGTH =
   "data:image/webp;base64,".length + 4 * Math.ceil(MAX_IMAGE_BYTES / 3);

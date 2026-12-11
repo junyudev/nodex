@@ -19,8 +19,8 @@ import type {
   CoreInboxDispatchContext,
   CoreInboxDispatchWork,
 } from "../../main/core-client/inbox-adapter";
-import { fitPromptImages, type PromptImageBytes } from "../../main/agent-backend/AgentImageFitting";
 import { NativePromptImages } from "../../main/agent-backend/NativePromptImages";
+import { FileExportRuntime } from "../../main/library-application/FileExportRuntime";
 import { LibraryModule } from "../../main/library-application/LibraryModule";
 import { ProjectWorkspace } from "../../main/project-application/ProjectWorkspace";
 import { ApplicationSettings } from "../../main/settings/ApplicationSettings";
@@ -173,32 +173,32 @@ const settingsService = ApplicationSettings.of({
   snapshot: () => Effect.succeed({ inbox: settings }),
 } as unknown as ApplicationSettings["Service"]);
 const FITTED_JPEG = new Uint8Array([255, 216, 255]);
+const REMOTE_ORIGINAL = new Uint8Array([255, 216, 255, 224, 0, 16]);
 
 type ImageFiles = Readonly<
   Record<string, { readonly mimeType: string; readonly bytes: Uint8Array }>
 >;
-const imageLayer = (files: ImageFiles = {}, fit?: NativePromptImages["Service"]["fit"]) =>
-  Layer.merge(
+const imageLayer = (files: ImageFiles = {}) =>
+  Layer.mergeAll(
+    // A remote native chat receives fitted images; every image here fits to a small JPEG.
     Layer.succeed(NativePromptImages, {
       validate: () => Effect.void,
-      // Fitting shrinks an oversized image to a small JPEG, as the Electron codec would.
-      fit:
-        fit ??
-        ((images: readonly PromptImageBytes[]) =>
-          Effect.promise(() =>
-            fitPromptImages(images, async () => ({
-              mediaType: "image/jpeg",
-              bytes: FITTED_JPEG,
-            })),
-          ).pipe(
-            Effect.map((fitted) =>
-              fitted.map((image) => ({
-                mediaType: image.mediaType,
-                data: Buffer.from(image.bytes).toString("base64"),
-              })),
-            ),
-          )),
+      fit: (images: readonly unknown[]) =>
+        Effect.succeed(
+          images.map(() => ({
+            mediaType: "image/jpeg" as const,
+            data: Buffer.from(FITTED_JPEG).toString("base64"),
+          })),
+        ),
     } as unknown as NativePromptImages["Service"]),
+    Layer.succeed(FileExportRuntime, {
+      materialize: (_route, input) => {
+        if (input.version !== 1 || !files[input.fileId])
+          return Effect.die("Expected an immutable File version");
+        return Effect.succeed(`/library/exports/${input.fileId}`);
+      },
+      clipboardText: () => Effect.die("Unused"),
+    }),
     Layer.succeed(LibraryModule, {
       read: (_routing: unknown, request: LibraryModuleReadRequest) => {
         if (request.read.mode !== "file_versions") return Effect.die("Expected File versions");
@@ -217,6 +217,8 @@ const imageLayer = (files: ImageFiles = {}, fit?: NativePromptImages["Service"][
                   ? [
                       {
                         version: 1,
+                        byte_length: file.bytes.byteLength,
+                        mime_type: file.mimeType,
                         blob_etag: createHash("sha256").update(file.bytes).digest("hex"),
                       },
                     ]
@@ -556,20 +558,25 @@ it.effect("a dispatched chat receives the messages' Library images with their te
       },
     });
     yield* drain;
-    // A kind of image an Agent cannot read, or one no longer in the Library, stays on its Page;
-    // an oversized one is fitted rather than left out.
-    assert.deepEqual(calls[0]?.message.images, [
+    assert.isUndefined(calls[0]?.message.images);
+    assert.deepEqual(calls[0]?.resources, [
       {
-        source: `data:image/png;base64,${Buffer.from(png).toString("base64")}`,
-        caption: "[Image #1]",
+        source: "/library/exports/shot",
+        name: "[Image #1]",
+        mimeType: "image/png",
+        sizeBytes: png.length,
       },
       {
-        source: `data:image/jpeg;base64,${Buffer.from(FITTED_JPEG).toString("base64")}`,
-        caption: "[Image #4]",
+        source: "/library/exports/huge",
+        name: "[Image #4]",
+        mimeType: "image/png",
+        sizeBytes: huge.length,
       },
       {
-        source: `data:image/jpeg;base64,${Buffer.from(png).toString("base64")}`,
-        caption: "[Image #5]",
+        source: "/library/exports/detail",
+        name: "[Image #5]",
+        mimeType: "image/jpeg",
+        sizeBytes: png.length,
       },
     ]);
     assert.strictEqual(
@@ -854,7 +861,10 @@ it.effect("persists remote uncertainty before submitting and never automatically
       }),
       thread_id: "thread:remote",
       final_text: "Read [Image #1] and [Image #2]",
-      images: [suggestionImage("missing", FITTED_JPEG), suggestionImage("present", FITTED_JPEG)],
+      images: [
+        suggestionImage("missing", REMOTE_ORIGINAL),
+        suggestionImage("present", REMOTE_ORIGINAL),
+      ],
     };
     const start = vi.fn(() =>
       Effect.sync(() => {
@@ -864,7 +874,7 @@ it.effect("persists remote uncertainty before submitting and never automatically
     const complete = vi.fn(() => Effect.void);
     const { drain } = yield* delivery({
       session: () => nativeSession,
-      files: { present: { mimeType: "image/jpeg", bytes: FITTED_JPEG } },
+      files: { present: { mimeType: "image/jpeg", bytes: REMOTE_ORIGINAL } },
       runtime: {},
       inbox: {
         outbox: () => Effect.succeed(pending ? [confirmed] : []),
@@ -1027,10 +1037,12 @@ it.effect(
         calls[0]?.message.text,
         `${confirmed.final_text}\n\n[Image #1], [Image #3] could not be attached.`,
       );
-      assert.deepEqual(calls[0]?.message.images, [
+      assert.deepEqual(calls[0]?.resources, [
         {
-          source: `data:image/png;base64,${Buffer.from(original).toString("base64")}`,
-          caption: "[Image #2]",
+          source: "/library/exports/present",
+          name: "[Image #2]",
+          mimeType: "image/png",
+          sizeBytes: original.length,
         },
       ]);
       assert.isAtLeast(complete.mock.calls.length, 1);

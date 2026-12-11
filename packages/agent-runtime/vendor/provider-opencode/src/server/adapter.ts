@@ -3119,6 +3119,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             ].filter(Boolean).join("\n\n"),
             attachments: turnInput.message.attachments,
             resolveAttachmentPath: host.resolveAttachmentPath,
+            resolveSeparateOriginalPath: host.resolveSeparateOriginalPath,
           }).trim();
           const files = OpenCodeRuntime.toOpenCodeFileParts({
             attachments: turnInput.message.attachments,
@@ -3653,6 +3654,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 text: [steerInput.message.text, explicitSkills].filter(Boolean).join("\n\n"),
                 attachments: steerInput.message.attachments,
                 resolveAttachmentPath: host.resolveAttachmentPath,
+                resolveSeparateOriginalPath: host.resolveSeparateOriginalPath,
               }).trim();
               const files = OpenCodeRuntime.toOpenCodeFileParts({
                 attachments: steerInput.message.attachments,

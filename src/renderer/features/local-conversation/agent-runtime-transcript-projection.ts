@@ -34,7 +34,9 @@ import type {
 import { projectCodexCanonicalTurnViews } from "../../../shared/codex-canonical-item-projector";
 import { projectCodexItemViewToTranscriptEntry } from "../../../shared/codex-transcript-entry-projection";
 import {
+  agentRuntimeImageOriginalVariant,
   buildAgentRuntimeAttachmentSource,
+  type AgentRuntimeAttachmentVariant,
   buildAgentRuntimeToolResultSource,
   replyPictureAttachmentId,
 } from "../../../shared/agent-runtime-attachments";
@@ -631,11 +633,16 @@ const unavailableImages = (item: AgentTurnItem): readonly CodexUnavailableImage[
   (item.unavailableImages ?? []).map(({ name, sourcePath }) => ({ name, sourcePath }));
 
 /** Pictures display from the item's owned attachment bytes, never from a recorded locator. */
-function attachmentSource(item: AgentTurnItem, attachmentId: string): string {
+function attachmentSource(
+  item: AgentTurnItem,
+  attachmentId: string,
+  variant?: AgentRuntimeAttachmentVariant,
+): string {
   return buildAgentRuntimeAttachmentSource({
     sourceThreadId: item.threadId,
     itemId: item.id,
     attachmentId,
+    variant,
   });
 }
 
@@ -822,6 +829,13 @@ export function projectAgentRuntimeItem(
       const sentAt = origin?.kind === "automation" ? agentRuntimeTime(item.startedAt) : null;
       const inputIntent = INPUT_INTENT[item.inputIntent];
       const missing = unavailableImages(item);
+      const originals = item.attachments.flatMap((attachment) => {
+        const variant = agentRuntimeImageOriginalVariant(attachment);
+        if (!variant) return [];
+        return [
+          [attachmentSource(item, attachment.id), attachmentSource(item, attachment.id, variant)],
+        ];
+      });
       return {
         type: "userMessage",
         id,
@@ -834,6 +848,7 @@ export function projectAgentRuntimeItem(
         ...(respondedBy ? { respondedBy } : {}),
         ...(inputIntent ? { inputIntent } : {}),
         ...(missing.length ? { unavailableImages: missing } : {}),
+        ...(originals.length ? { imageOriginals: Object.fromEntries(originals) } : {}),
         content: [
           {
             type: "text",
@@ -1262,11 +1277,7 @@ export function projectAgentRuntimeTurnDetails(input: {
               .filter((attachment) => attachment.type === "image")
               .map((attachment): UserInput => ({
                 type: "image",
-                url: buildAgentRuntimeAttachmentSource({
-                  sourceThreadId: openingItem.threadId,
-                  itemId: openingItem.id,
-                  attachmentId: attachment.id,
-                }),
+                url: attachmentSource(openingItem, attachment.id),
               })),
           ],
           clientUserMessageId: openingItem.messageId,

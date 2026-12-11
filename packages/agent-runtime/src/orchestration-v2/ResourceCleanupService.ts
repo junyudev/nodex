@@ -3,7 +3,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { resolveAttachmentPathById } from "../attachmentStore.ts";
+import { resolveAttachmentPathById, resolveKeptOriginalPathsById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 
 import { ResourceCleanupError, ResourceCleanupService } from "./ResourceCleanup.ts";
@@ -53,7 +53,7 @@ export const liveAttachmentReferences = Effect.fn("ResourceCleanup.liveAttachmen
 );
 
 /**
- * Nodex cleanup. Terminals and previews are host capabilities outside the execution runtime, so
+ * Nodex cleanup. Terminals and file previews are host capabilities outside the execution runtime, so
  * their per-Thread cleanup has nothing to release here. Attachment files are shared by forks and
  * reused message references; a file is removed only when no live Thread still shows it.
  */
@@ -81,18 +81,24 @@ export const layer = Layer.effect(
                 attachmentsDir: config.attachmentsDir,
                 attachmentId,
               });
-              return path === null
-                ? Effect.void
-                : fileSystem.remove(path, { force: true }).pipe(
-                    Effect.mapError(
-                      (cause) =>
-                        new ResourceCleanupError({
-                          operation: "attachment",
-                          attachmentId,
-                          cause,
-                        }),
-                    ),
-                  );
+              const keptPaths = resolveKeptOriginalPathsById({
+                attachmentsDir: config.attachmentsDir,
+                attachmentId,
+              });
+              return Effect.forEach(
+                path === null ? keptPaths : [path, ...keptPaths],
+                (file) => fileSystem.remove(file, { force: true }),
+                { discard: true },
+              ).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ResourceCleanupError({
+                      operation: "attachment",
+                      attachmentId,
+                      cause,
+                    }),
+                ),
+              );
             },
             { discard: true, concurrency: 4 },
           );

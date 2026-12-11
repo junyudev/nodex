@@ -500,6 +500,8 @@ export type CodexCanonicalUserMessageItem = Extract<ThreadItem, { type: "userMes
   readonly textSelections?: import("../thread-text-selection").ThreadTextSelectionContext;
   readonly pageReferences?: readonly import("../page-reference").PageReference[];
   readonly unavailableImages?: readonly CodexUnavailableImage[];
+  /** Separate original sources keyed by the stored image sources in the message. */
+  readonly imageOriginals?: Readonly<Record<string, string>>;
 };
 
 /** Imported replies render owned copies in place of their original Markdown image files. */

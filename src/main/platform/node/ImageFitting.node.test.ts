@@ -1,9 +1,12 @@
 /* @effect-diagnostics asyncFunction:off -- Real codec behavior is the Adapter contract. */
 import { randomBytes } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import sharp from "sharp";
 import { expect, test } from "vite-plus/test";
 import { AGENT_IMAGE_LIMITS } from "../../agent-backend/AgentImageFitting";
-import { fitAgentImage } from "./ImageFitting";
+import { fitAgentImage, validateAgentImage } from "./ImageFitting";
 
 test("keeps an oversized screenshot as PNG when it fits at the longest edge", async () => {
   const budget = AGENT_IMAGE_LIMITS.imageBytes;
@@ -14,14 +17,21 @@ test("keeps an oversized screenshot as PNG when it fits at the longest edge", as
     .toBuffer();
 
   expect(bytes.length).toBeGreaterThan(budget);
-  const fitted = await fitAgentImage({ bytes, mediaType: "image/png" }, budget);
-  expect(fitted.mediaType).toBe("image/png");
-  expect(fitted.bytes.byteLength).toBeLessThanOrEqual(budget);
-  expect(await sharp(fitted.bytes).metadata()).toMatchObject({
-    format: "png",
-    width: 2048,
-    height: 1024,
-  });
+  const directory = await mkdtemp(join(tmpdir(), "nodex-image-codec-"));
+  try {
+    const source = join(directory, "original.png");
+    await writeFile(source, bytes);
+    const fitted = await fitAgentImage(source, budget);
+    expect(fitted).toMatchObject({ mediaType: "image/png", width: 2048, height: 1024 });
+    expect(fitted.bytes.byteLength).toBeLessThanOrEqual(budget);
+    expect(await sharp(fitted.bytes).metadata()).toMatchObject({
+      format: "png",
+      width: fitted.width,
+      height: fitted.height,
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test.each(["gif", "webp"] as const)(
@@ -40,7 +50,7 @@ test.each(["gif", "webp"] as const)(
     const budget = 1024;
     expect(bytes.length).toBeGreaterThan(budget);
     expect((await sharp(bytes).metadata()).pages).toBe(2);
-    const fitted = await fitAgentImage({ bytes, mediaType: `image/${format}` }, budget);
+    const fitted = await fitAgentImage(bytes, budget);
     expect(fitted.mediaType).toBe("image/png");
     expect(fitted.bytes.byteLength).toBeLessThanOrEqual(budget);
     const { data, info } = await sharp(fitted.bytes).raw().toBuffer({ resolveWithObject: true });
@@ -59,7 +69,7 @@ test("applies JPEG EXIF orientation without enlarging the image", async () => {
 
   const budget = 512;
   expect(bytes.length).toBeGreaterThan(budget);
-  const fitted = await fitAgentImage({ bytes, mediaType: "image/jpeg" }, budget);
+  const fitted = await fitAgentImage(bytes, budget);
   expect(fitted.mediaType).toBe("image/png");
   expect(await sharp(fitted.bytes).metadata()).toMatchObject({
     format: "png",
@@ -84,8 +94,8 @@ test("steps down when JPEG at the current edge exceeds the budget and flattens o
     .toBuffer();
 
   const budget = 400_000;
-  const fitted = await fitAgentImage({ bytes, mediaType: "image/png" }, budget);
-  expect(fitted.mediaType).toBe("image/jpeg");
+  const fitted = await fitAgentImage(bytes, budget);
+  expect(fitted).toMatchObject({ mediaType: "image/jpeg", width: 1568, height: 784 });
   expect(fitted.bytes.byteLength).toBeLessThanOrEqual(budget);
   const { data, info } = await sharp(fitted.bytes).raw().toBuffer({ resolveWithObject: true });
   expect(info).toMatchObject({ width: 1568, height: 784, channels: 3 });
@@ -93,9 +103,9 @@ test("steps down when JPEG at the current edge exceeds the budget and flattens o
 });
 
 test("refuses unreadable pixels even when validating a small image", async () => {
-  await expect(
-    fitAgentImage({ bytes: Buffer.from("invalid image"), mediaType: "image/png" }, 5000),
-  ).rejects.toThrow("An image can’t be read. Remove it or add it again.");
+  await expect(validateAgentImage(Buffer.from("invalid image"))).rejects.toThrow(
+    "An image can’t be read. Remove it or add it again.",
+  );
 });
 
 test("refuses an image over the decode pixel bound as too large, not unreadable", async () => {
@@ -106,7 +116,7 @@ test("refuses an image over the decode pixel bound as too large, not unreadable"
     .toBuffer();
 
   expect(bytes.length).toBeLessThan(AGENT_IMAGE_LIMITS.imageBytes);
-  await expect(
-    fitAgentImage({ bytes, mediaType: "image/png" }, AGENT_IMAGE_LIMITS.sourceBytes),
-  ).rejects.toThrow("An image is too large to send to the Agent");
+  await expect(validateAgentImage(bytes)).rejects.toThrow(
+    "An image is too large to send to the Agent",
+  );
 });

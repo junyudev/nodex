@@ -1,4 +1,6 @@
 import * as NodeAssert from "node:assert/strict";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { describe, it } from "vite-plus/test";
 
@@ -312,6 +314,26 @@ describe("toOpenCodeFileParts", () => {
       parts.map((part) => part.mime),
       ["application/pdf", "text/markdown", "image/png"],
     );
+  });
+
+  it("sends the stored copy when an original is above the file-part size limit", () => {
+    const copyPath = resolve("attachments", "design.jpg");
+    const parts = OpenCodeRuntime.toOpenCodeFileParts({
+      attachments: [
+        {
+          ...attachment("image/jpeg", 12),
+          type: "image",
+          name: "design.png",
+          width: 2048,
+          height: 1152,
+          original: { kind: "kept", mimeType: "image/png", sizeBytes: 24 * 1024 * 1024 },
+        },
+      ],
+      resolveAttachmentPath: () => copyPath,
+    });
+    NodeAssert.equal(parts.length, 1);
+    NodeAssert.equal(parts[0]!.mime, "image/jpeg");
+    NodeAssert.equal(parts[0]!.url, pathToFileURL(copyPath).href);
   });
 
   it("keeps folded clipboard text on the lazy path fallback", () => {

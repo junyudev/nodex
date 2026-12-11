@@ -1,4 +1,7 @@
-import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@nodex/agent-runtime/contracts";
+import {
+  CHAT_IMAGE_MAX_BYTES,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+} from "@nodex/agent-runtime/contracts";
 import {
   MAX_TOOL_RESULT_AUDIO_BYTES,
   toolResultAudioMimeType,
@@ -35,6 +38,10 @@ export const readHostedChatAttachment = <E>(
     let first: HostedChatAttachmentChunk | null = null;
     let audioMimeType: string | null = null;
     const canReadAudio = isAgentRuntimeToolResultAttachmentId(reference.attachmentId);
+    const imageMaximum =
+      reference.variant === "original" && !canReadAudio
+        ? CHAT_IMAGE_MAX_BYTES
+        : PROVIDER_SEND_TURN_MAX_IMAGE_BYTES;
     do {
       const chunk: HostedChatAttachmentChunk = yield* readRange({
         ...reference,
@@ -46,9 +53,7 @@ export const readHostedChatAttachment = <E>(
         first = chunk;
         audioMimeType = canReadAudio ? toolResultAudioMimeType(chunk.mimeType) : null;
       }
-      const maximum = audioMimeType
-        ? MAX_TOOL_RESULT_AUDIO_BYTES
-        : PROVIDER_SEND_TURN_MAX_IMAGE_BYTES;
+      const maximum = audioMimeType ? MAX_TOOL_RESULT_AUDIO_BYTES : imageMaximum;
       const bytes = Buffer.from(chunk.base64, "base64");
       if (
         chunk.totalBytes !== first.totalBytes ||

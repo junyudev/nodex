@@ -486,9 +486,11 @@ const persistAdditionalMedia = Effect.fn("NativeImport.persistMedia")(function* 
           const bytes = yield* Effect.fromResult(Base64.decode(data.base64));
           if (bytes.byteLength === 0 || bytes.byteLength > maximum)
             return yield* fail("A Native media payload exceeds its byte budget.");
+          const source = yield* fs.makeTempFileScoped({ prefix: "nodex-native-media-" });
+          yield* fs.writeFile(source, bytes);
           return {
-            ...resource,
-            source: resource.source,
+            name: resource.name,
+            source,
             mimeType: data.mimeType,
             sizeBytes: bytes.byteLength,
           };
@@ -527,7 +529,7 @@ const persistAdditionalMedia = Effect.fn("NativeImport.persistMedia")(function* 
     ),
     attachments: resources,
   });
-});
+}, Effect.scoped);
 
 const IMPORTED_IMAGE_BYTES = 10 * 1024 * 1024;
 

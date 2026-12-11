@@ -116,7 +116,11 @@ import type { ThreadBackgroundTerminalsListResponse } from "@nodex/codex-app-ser
 import type { ThreadBackgroundTerminalsTerminateResponse } from "@nodex/codex-app-server-protocol/v2/ThreadBackgroundTerminalsTerminateResponse";
 
 import { fileURLToPath } from "node:url";
-import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
+import {
+  resolveAttachmentPath,
+  resolveAttachmentPathById,
+  resolveOriginalAttachmentPath,
+} from "../../attachmentStore.ts";
 import { parseBase64DataUrl } from "../../imageMime.ts";
 import { keepViewedImage, type ViewedPictureSource } from "../viewedImageCopy.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
@@ -4202,27 +4206,25 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             return planId;
           });
 
-        const resolveCodexAttachment = (attachment: ChatAttachment) =>
-          Effect.gen(function* () {
-            const attachmentPath = resolveAttachmentPath({
-              attachmentsDir: serverConfig.attachmentsDir,
-              attachment,
-            });
-            if (attachmentPath === null) {
-              return yield* toProtocolError(`Invalid attachment id '${attachment.id}'`);
-            }
-            const bytes = yield* fileSystem
-              .readFile(attachmentPath)
-              .pipe(
-                Effect.mapError((cause) =>
-                  toProtocolError(`Failed to read attachment '${attachment.id}'.`, cause),
-                ),
-              );
-            return {
-              type: "image" as const,
-              url: `data:${attachment.mimeType};base64,${Buffer.from(bytes).toString("base64")}`,
-            } satisfies CodexSchema.V2TurnStartParams__UserInput;
+        const resolveCodexAttachment = Effect.fnUntraced(function* (attachment: ChatAttachment) {
+          const path = resolveOriginalAttachmentPath({
+            attachmentsDir: serverConfig.attachmentsDir,
+            attachment,
           });
+          if (path === null) {
+            return yield* toProtocolError(`Invalid attachment id '${attachment.id}'`);
+          }
+          const info = yield* fileSystem.stat(path).pipe(
+            Effect.tap(() => fileSystem.access(path, { readable: true })),
+            Effect.mapError((cause) =>
+              toProtocolError(`Failed to read attachment '${attachment.id}'.`, cause),
+            ),
+          );
+          if (info.type !== "File") {
+            return yield* toProtocolError(`Failed to read attachment '${attachment.id}'.`);
+          }
+          return { type: "localImage", path } satisfies CodexSchema.V2TurnStartParams__UserInput;
+        });
 
         const toCodexInput = (
           turnInput: Pick<
@@ -4281,6 +4283,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 .filter(Boolean)
                 .join("\n\n"),
               attachments: turnInput.message.attachments,
+              imageDelivery: "local-image",
               resolveAttachmentPath: (attachment) =>
                 resolveAttachmentPath({ attachmentsDir: serverConfig.attachmentsDir, attachment }),
             });

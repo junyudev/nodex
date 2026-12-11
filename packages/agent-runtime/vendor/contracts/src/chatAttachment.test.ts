@@ -4,7 +4,10 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
 import {
+  CHAT_IMAGE_MAX_BYTES,
   ChatAttachment,
+  getProviderAttachmentLimitError,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   isProviderSendTurnSupportedImageMimeType,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   SnapShotAccessibility,
@@ -47,6 +50,40 @@ it.effect("rejects malformed known attachment types instead of tolerating them",
       decodeAttachment({ ...base, type: "image", mimeType: "application/pdf", sizeBytes: 12 }),
     );
     assert.strictEqual(Exit.isFailure(badMimeImage), true);
+  }),
+);
+
+it.effect("decodes old images and both kinds of original within their separate caps", () =>
+  Effect.gen(function* () {
+    const legacy = {
+      type: "image",
+      id: "thread-1-00000000-0000-4000-8000-000000000003",
+      name: "design.png",
+      mimeType: "image/png",
+      sizeBytes: PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+    } as const;
+    assert.deepEqual(yield* decodeAttachment(legacy), legacy);
+    const kept = { kind: "kept", mimeType: "image/png", sizeBytes: CHAT_IMAGE_MAX_BYTES } as const;
+    const file = { ...kept, kind: "file", path: "/workspace/design.png" } as const;
+    const stored = { ...legacy, mimeType: "image/jpeg", width: 2048, height: 1152 };
+    for (const original of [kept, file, { ...file, path: "C:/Users/Test/design.png" }]) {
+      const attachment = { ...stored, original };
+      assert.deepEqual(yield* decodeAttachment(attachment), attachment);
+    }
+    for (const invalid of [
+      { ...legacy, sizeBytes: legacy.sizeBytes + 1 },
+      { ...stored, original: kept, sizeBytes: legacy.sizeBytes + 1 },
+      { ...stored, original: { ...kept, sizeBytes: CHAT_IMAGE_MAX_BYTES + 1 } },
+      { ...stored, original: { ...file, path: "C:design.png" } },
+      { ...stored, original: { ...file, path: "relative/design.png" } },
+      { ...stored, original: kept, width: 0 },
+    ]) {
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(decodeAttachment(invalid))));
+    }
+
+    const withOriginal = { ...stored, original: kept };
+    assert.isUndefined(getProviderAttachmentLimitError(Array.from({ length: 8 }, () => withOriginal)));
+    assert.include(getProviderAttachmentLimitError(Array.from({ length: 9 }, () => withOriginal)) ?? "", "80 MiB");
   }),
 );
 

@@ -26,6 +26,7 @@ import { openRegularFile } from "../main/platform/node/open-regular-file";
 import { ProjectWorkspace } from "../main/project-application/ProjectWorkspace";
 import type { ProjectSession } from "../shared/types";
 import {
+  agentRuntimeAttachmentPath,
   isAgentRuntimeToolResultAttachmentId,
   parseReplyPictureAttachmentId,
 } from "../shared/agent-runtime-attachments";
@@ -359,7 +360,7 @@ export const make = Effect.gen(function* () {
       return yield* readNative(chat, { ...input, runId: input.runId }, unavailable);
     const replyPicture = parseReplyPictureAttachmentId(input.attachmentId);
     if (replyPicture !== null) return yield* readReplyPicture(input, replyPicture, unavailable);
-    const { offset, length, version: expected, runId: _native, ...attachment } = input;
+    const { offset, length, variant, version: expected, runId: _native, ...attachment } = input;
     const { sessionId, sourceThreadId, itemId, attachmentId } = attachment;
     const identity = [sessionId, input.threadId ?? "", sourceThreadId ?? "", itemId, attachmentId];
 
@@ -403,16 +404,16 @@ export const make = Effect.gen(function* () {
     const resource = yield* runtime.attachment(attachment).pipe(Effect.mapError(unavailable));
     if (!resource || !("path" in resource)) return yield* unavailable();
     const range = yield* readFileRange(
-      resource.path,
+      agentRuntimeAttachmentPath(resource, variant),
       { offset, length },
-      (file) => versionOf("file", ...identity, file),
+      (file) => versionOf("file", ...identity, variant ?? "copy", file),
       expected,
     );
     return {
       base64: range.bytes.toString("base64"),
       totalBytes: range.totalBytes,
-      mimeType: contentType(resource.attachment?.mimeType ?? null, range.head),
-      name: resource.attachment?.name ?? null,
+      mimeType: contentType(resource.attachment.mimeType, range.head),
+      name: resource.attachment.name,
       version: range.version,
     };
   });

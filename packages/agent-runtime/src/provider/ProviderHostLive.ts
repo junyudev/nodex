@@ -13,7 +13,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { keepViewedImage } from "../orchestration-v2/viewedImageCopy.ts";
 
-import { resolveAttachmentPath } from "../attachmentStore.ts";
+import { resolveAttachmentPath, resolveSeparateOriginalPath } from "../attachmentStore.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../config.ts";
@@ -50,6 +50,8 @@ export const layer = Layer.effect(
       shouldRunBackgroundWork: backgroundPolicy.shouldRunScopeWork,
       resolveAttachmentPath: (attachment) =>
         resolveAttachmentPath({ attachmentsDir: config.attachmentsDir, attachment }),
+      resolveSeparateOriginalPath: (attachment) =>
+        resolveSeparateOriginalPath({ attachmentsDir: config.attachmentsDir, attachment }),
       keepViewedImage: (item, cwd) => keepPicture(item, undefined, cwd ?? config.cwd),
       credentials: (namespace, bindingId) =>
         ProviderCredentialStore.make(namespace, bindingId).pipe(

@@ -68,6 +68,8 @@ export class ProviderHost extends Context.Service<
      * resolve inside the attachments directory.
      */
     readonly resolveAttachmentPath: (attachment: ChatAttachment) => string | null;
+    /** A separate original that still resolves to a readable file of the recorded size. */
+    readonly resolveSeparateOriginalPath: (attachment: ChatAttachment) => string | null;
     /** Records an image inspection in the step's own chat attachment storage. */
     readonly keepViewedImage?: (
       item: OrchestrationV2TurnItem,

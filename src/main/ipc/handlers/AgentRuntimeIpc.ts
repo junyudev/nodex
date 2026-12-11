@@ -7,6 +7,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type { IpcMainInvokeEvent } from "electron";
 import type { z } from "zod";
+import { agentRuntimeAttachmentPath } from "../../../shared/agent-runtime-attachments";
 import type {
   AgentRuntimeResponseInput,
   AgentRuntimeSessionEvent,
@@ -326,7 +327,18 @@ export const live = Layer.effectDiscard(
       handle(event, Inputs.AgentRuntimeItemSchema, value, application.item),
     );
     yield* ipc.handleQuery("agent-runtime:session:attachment", (event, value) =>
-      handle(event, Inputs.AgentRuntimeAttachmentSchema, value, application.attachment),
+      handle(event, Inputs.AgentRuntimeAttachmentSchema, value, ({ variant, ...reference }) =>
+        application.attachment(reference).pipe(
+          Effect.map((resource) =>
+            resource && "path" in resource
+              ? {
+                  path: agentRuntimeAttachmentPath(resource, variant),
+                  attachment: resource.attachment,
+                }
+              : resource,
+          ),
+        ),
+      ),
     );
     yield* ipc.handleQuery("agent-runtime:providers:read", (event, value) =>
       handle(event, Inputs.AgentRuntimeCatalogSchema, value ?? {}, application.catalog, true),

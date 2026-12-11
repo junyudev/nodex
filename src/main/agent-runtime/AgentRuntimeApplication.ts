@@ -104,13 +104,11 @@ import { resolveAgentRuntimeAgentConfig } from "../../shared/agent-runtime-agent
 import { generateSessionTitle, readNativeSessionTitle } from "./AgentRuntimeSessionTitle";
 import { SIDE_CHAT_DEFAULT_TITLE, sideChatRequestTitle } from "../../shared/side-chat-title";
 import {
+  isImageResource,
   make as makeMessageResources,
   type MessageResources,
 } from "./AgentRuntimeMessageResources";
-import type { AgentPromptImage } from "../../shared/agent-conversation";
-import { AGENT_IMAGE_LIMITS, unreadableImage } from "../agent-backend/AgentImageFitting";
-import { AgentRuntimeError } from "../agent-backend/AgentRuntimeError";
-import { isNativePromptImageType } from "../agent-backend/NativePromptImages";
+import type { FitPromptImage } from "../agent-backend/AgentImageFitting";
 import { splitCodexPromptAgentConfigLines } from "../../shared/codex-prompt-preparation";
 import {
   appendAgentAppContext,
@@ -301,9 +299,9 @@ export interface AgentRuntimeApplicationOptions {
     ) => Effect.Effect<{ readonly key: string; readonly parts: readonly unknown[] } | undefined>;
     readonly sent: (threadId: string, key: string) => Effect.Effect<void>;
   };
-  readonly prepareImages?: (
-    images: NonNullable<AgentRuntimeMessage["images"]>,
-  ) => Effect.Effect<readonly AgentPromptImage[], unknown>;
+  readonly fitImage?: FitPromptImage;
+  readonly resolveImageAsset?: (fileName: string) => string;
+  readonly ownedImageRoots?: readonly string[];
 }
 
 export class AgentRuntimeApplicationError extends Schema.TaggedError<AgentRuntimeApplicationError>()(
@@ -548,29 +546,9 @@ const hasImageInputs = (message: AgentRuntimeMessage) =>
   (message.images?.length ?? 0) > 0 ||
   message.attachments?.some((attachment) => attachment.type === "image") === true;
 const hasResourceImages = (resources?: MessageResources) =>
-  resources?.some((resource) => resource.mimeType.startsWith("image/")) === true;
-const isNativeResourceImage = (resource: MessageResources[number]) =>
-  isNativePromptImageType(resource.mimeType);
-const promptImageResource = (image: AgentPromptImage, name: string): MessageResources[number] => ({
-  name,
-  mimeType: image.mediaType,
-  sizeBytes: Buffer.byteLength(image.data, "base64"),
-  source: `data:${image.mediaType};base64,${image.data}`,
-});
+  resources?.some(isImageResource) === true;
 const imageRefusal = (message: string) =>
   new AgentRuntimeApplicationError({ operation: "images", message, admissionRejected: true });
-const imageCountRefusal = `Attach at most ${AGENT_IMAGE_LIMITS.count} images`;
-const imagePreparationRefusal = (error: unknown) => {
-  const cause =
-    error instanceof AgentRuntimeError && error.reason === "request" ? error.cause : undefined;
-  // The image service uses plain Errors for refusals and keeps decoder diagnostics in their causes.
-  // Node filesystem and URL errors can also reach this boundary with their platform error codes.
-  return imageRefusal(
-    cause instanceof Error && cause.constructor === Error && !("code" in cause)
-      ? cause.message
-      : unreadableImage().message,
-  );
-};
 /** A fork reads as its source conversation; an untitled source gets a neutral name. */
 export const forkTitle = (sourceTitle: string | null) => {
   const trimmed = sourceTitle?.trim() ?? "";
@@ -618,7 +596,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     : Effect.succeed({ writingModel: null, modelPolicy: DEFAULT_MODEL_POLICY });
   const lifecycle = yield* ProjectRuntimeLifecycleRuntime;
   const workspace = yield* ProjectWorkspace;
-  const messageResources = yield* makeMessageResources();
+  const messageResources = yield* makeMessageResources(options);
   const recordDelivery = yield* makeChatMessageDelivery;
   const sessionLanes = yield* RcMap.make({ lookup: (_sessionId: string) => Semaphore.make(1) });
   const ownerScope = yield* Effect.scope;
@@ -1384,100 +1362,37 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     }
     return prepared;
   });
-  const prepareMessageImages = Effect.fn("AgentRuntimeApplication.prepareMessageImages")(function* (
-    message: AgentRuntimeMessage,
-    resources: MessageResources,
-  ) {
-    const resourceImages = resources.filter(isNativeResourceImage);
-    const composerImages = message.images ?? [];
-    const count = resourceImages.length + composerImages.length;
-    if (!count) return { resources, images: [] };
-    if (count > AGENT_IMAGE_LIMITS.count) return yield* imageRefusal(imageCountRefusal);
-    const { prepareImages } = options;
-    if (!prepareImages) return yield* imageRefusal("Image preparation is unavailable");
-    const sources = yield* messageResources
-      .imageSources(resourceImages)
-      .pipe(Effect.mapError((error) => imageRefusal(error.message)));
-    const fitted = yield* prepareImages([...sources, ...composerImages]).pipe(
-      Effect.mapError(imagePreparationRefusal),
-    );
-
-    // Resource images keep their place among the message's resources; Composer images follow.
-    let imageIndex = 0;
-    const fittedResources = resources.map((resource) =>
-      isNativeResourceImage(resource)
-        ? promptImageResource(fitted[imageIndex++]!, resource.name)
-        : resource,
-    );
-    const images = composerImages.map((image, index) =>
-      promptImageResource(
-        fitted[imageIndex + index]!,
-        image.caption?.slice(0, 255) || `Image ${index + 1}`,
-      ),
-    );
-    return { resources: fittedResources, images };
-  }, Effect.scoped);
-  const persistMessageAttachments = Effect.fn("AgentRuntimeApplication.persistMessageAttachments")(
+  const prepareMessageResources = Effect.fn("AgentRuntimeApplication.prepareMessageResources")(
+    function* (message: AgentRuntimeMessage, resources: MessageResources) {
+      const prepared = yield* messageResources
+        .prepareImages(resources, message.images ?? [])
+        .pipe(Effect.mapError((error) => imageRefusal(error.message)));
+      const supplied = yield* messageResources.materializeFiles(prepared.resources);
+      const uploads = message.uploads?.length
+        ? yield* messageResources.localFiles(message.uploads)
+        : [];
+      // Supplied resources keep their order. Locally picked files precede Composer images.
+      return [...supplied, ...uploads, ...prepared.images];
+    },
+  );
+  const importMessageAttachments = Effect.fn("AgentRuntimeApplication.importMessageAttachments")(
     function* (
       connection: AgentRuntimeApplicationConnection,
       threadId: string,
       message: AgentRuntimeMessage,
-      fitted: Effect.Success<ReturnType<typeof prepareMessageImages>>,
+      resources: MessageResources,
       resourceMessageId = message.messageId,
     ) {
-      const { uploads, ...prepared } = message;
-      const localFiles = uploads?.length ? yield* messageResources.localFiles(uploads) : [];
-      const importFiles = (files: MessageResources, messageId: string) =>
-        files.length
-          ? messageResources.materialize(files).pipe(
-              Effect.flatMap((attachments) =>
-                connection.request("attachments.import", { threadId, messageId, attachments }),
-              ),
-              Effect.map(({ attachments }) => attachments),
-            )
-          : Effect.succeed([]);
-      const files = yield* importFiles(
-        fitted.resources.filter((resource) => !isNativeResourceImage(resource)),
-        resourceMessageId,
-      );
-      const uploaded = yield* importFiles(localFiles, message.messageId);
-      if (!fitted.resources.length && !fitted.images.length && !uploaded.length) return prepared;
-
-      const persistImage = (image: MessageResources[number], messageId: string) =>
-        // One attachment per request keeps transport frames bounded independently of total image input.
-        connection
-          .request("attachments.persist", {
-            threadId,
-            messageId,
-            attachments: [
-              {
-                type: "image",
-                name: image.name,
-                mimeType: image.mimeType,
-                sizeBytes: image.sizeBytes,
-                dataUrl: image.source,
-              },
-            ],
-          })
-          .pipe(Effect.map(({ attachments }) => attachments));
-      let fileIndex = 0;
-      const imported = yield* Effect.forEach(fitted.resources, (resource, index) => {
-        if (isNativeResourceImage(resource))
-          return persistImage(resource, `${resourceMessageId}:${index}`);
-        const file = files[fileIndex++];
-        return Effect.succeed(file ? [file] : []);
+      const { uploads: _uploads, images: _images, ...prepared } = message;
+      if (!resources.length) return prepared;
+      const { attachments } = yield* connection.request("attachments.import", {
+        threadId,
+        messageId: resourceMessageId,
+        attachments: resources,
       });
-      const images = yield* Effect.forEach(fitted.images, (image) =>
-        persistImage(image, message.messageId),
-      );
       return {
         ...prepared,
-        attachments: [
-          ...(message.attachments ?? []),
-          ...imported.flat(),
-          ...uploaded,
-          ...images.flat(),
-        ],
+        attachments: [...(message.attachments ?? []), ...attachments],
       };
     },
   );
@@ -1488,15 +1403,15 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     resources: MessageResources = [],
     resourceMessageId = message.messageId,
   ) {
-    const fitted = yield* prepareMessageImages(message, resources);
-    return yield* persistMessageAttachments(
+    const prepared = yield* prepareMessageResources(message, resources);
+    return yield* importMessageAttachments(
       connection,
       threadId,
       message,
-      fitted,
+      prepared,
       resourceMessageId,
     );
-  });
+  }, Effect.scoped);
   const messageCommand = (
     threadId: string,
     message: AgentRuntimeMessage,
@@ -1914,38 +1829,44 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
       (preparation.message.interactionMode ?? input.interactionMode) !== "plan"
     )
       return yield* failure("launch", "interaction_mode_escalation_denied");
-    const fitted = retained
-      ? null
-      : yield* prepareMessageImages(preparation.message, input.resources ?? []);
+    const fingerprint = input.messageFingerprint;
+    const prepareResources = prepareMessageResources(preparation.message, input.resources ?? []);
     const staged =
       retained ??
-      (fitted && input.messageFingerprint
-        ? yield* connection.request("thread.message-stage", {
-            threadId,
-            messageId: input.message.messageId,
-            commandId: commandId("message", { threadId, messageId: input.message.messageId }),
-            fingerprint: input.messageFingerprint,
-            sessionId: input.sessionId,
-            launchId: input.launchId,
-            acceptedAt: input.acceptedAt,
-            title: input.title,
-            runtimeMode,
-            modelSelection: preparation.message.modelSelection ?? input.modelSelection,
-            interactionMode: preparation.message.interactionMode ?? input.interactionMode,
-            message: {
-              messageId: preparation.message.messageId,
-              text: preparation.message.text,
-              ...(preparation.message.skillInvocations
-                ? { skillInvocations: preparation.message.skillInvocations }
-                : {}),
-              attachments: preparation.message.attachments ?? [],
-              ...(preparation.message.context ? { context: preparation.message.context } : {}),
-              modelSelection: preparation.message.modelSelection ?? input.modelSelection,
-              interactionMode: preparation.message.interactionMode ?? input.interactionMode,
-            },
-            resources: yield* messageResources.materialize([...fitted.resources, ...fitted.images]),
-          })
+      (fingerprint
+        ? yield* prepareResources.pipe(
+            Effect.flatMap((resources) =>
+              connection.request("thread.message-stage", {
+                threadId,
+                messageId: input.message.messageId,
+                commandId: commandId("message", { threadId, messageId: input.message.messageId }),
+                fingerprint,
+                sessionId: input.sessionId,
+                launchId: input.launchId,
+                acceptedAt: input.acceptedAt,
+                title: input.title,
+                runtimeMode,
+                modelSelection: preparation.message.modelSelection ?? input.modelSelection,
+                interactionMode: preparation.message.interactionMode ?? input.interactionMode,
+                message: {
+                  messageId: preparation.message.messageId,
+                  text: preparation.message.text,
+                  ...(preparation.message.skillInvocations
+                    ? { skillInvocations: preparation.message.skillInvocations }
+                    : {}),
+                  attachments: preparation.message.attachments ?? [],
+                  ...(preparation.message.context ? { context: preparation.message.context } : {}),
+                  modelSelection: preparation.message.modelSelection ?? input.modelSelection,
+                  interactionMode: preparation.message.interactionMode ?? input.interactionMode,
+                },
+                resources,
+              }),
+            ),
+            Effect.scoped,
+          )
         : null);
+    // Without a staged receipt, the launch scope keeps the sources alive through import.
+    const resources = staged ? [] : yield* prepareResources;
     const prepared = staged
       ? { message: staged.message, hasConfig: preparation.hasConfig }
       : preparation;
@@ -2192,10 +2113,9 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
         input.message.messageId,
       ) ?? Effect.void
     );
-    const message =
-      !staged && fitted
-        ? yield* persistMessageAttachments(connection, threadId, prepared.message, fitted)
-        : prepared.message;
+    const message = !staged
+      ? yield* importMessageAttachments(connection, threadId, prepared.message, resources)
+      : prepared.message;
     yield* recordDelivery(input.sessionId, message, {
       host: input.messageOrigin === "host" || input.messageOrigin === "automation",
       senderThreadId: sender?.threadId,

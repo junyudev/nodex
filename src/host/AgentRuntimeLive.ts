@@ -49,10 +49,10 @@ import {
   codexCliAppServerArgs,
 } from "../shared/codex-app-server-launch";
 import { acpProviderConfiguration } from "../main/agent-runtime/AcpProviderConfiguration";
-import {
-  NativePromptImages,
-  layer as promptImagesLayer,
-} from "../main/agent-backend/NativePromptImages";
+import { AgentImageFitting } from "../main/agent-backend/AgentImageFitting";
+import { layer as promptImagesLayer } from "../main/agent-backend/NativePromptImages";
+import { TemporaryAssets } from "../main/local-store/TemporaryAssets";
+import { getThreadGoalAttachmentsRoot } from "../main/thread-goal-attachments";
 import {
   NativeSessionWorkspace,
   layer as sessionWorkspaceLayer,
@@ -294,7 +294,8 @@ const supervisor = Layer.effectContext(
         } while (after);
       }
     });
-    const images = yield* NativePromptImages;
+    const images = yield* AgentImageFitting;
+    const assets = yield* TemporaryAssets;
     const workspace = yield* NativeSessionWorkspace;
     const folders = yield* SessionFolders;
     const pageWorkspaces = yield* makePageWorkspaces;
@@ -517,7 +518,15 @@ const supervisor = Layer.effectContext(
         workspaceRoot: projectlessWorkspaceRoot,
         ensureWorkspaceRoot: ensureProjectlessWorkspaceRoot,
       },
-      prepareImages: images.prepare,
+      fitImage: images.fit,
+      resolveImageAsset: assets.resolveAssetPath,
+      // The Runtime attachment store and Library export cache live under this Profile home.
+      ownedImageRoots: [
+        config.nodexHome,
+        assets.rootPath,
+        getThreadGoalAttachmentsRoot(platform.codexHome),
+        ...(hostPolicy ? [hostPolicy.coreHome] : []),
+      ],
       interactiveState: visualizationState
         ? {
             unsent: (threadId) =>

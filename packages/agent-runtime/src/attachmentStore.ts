@@ -3,7 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import type { ChatAttachment } from "@nodex/runtime-contracts";
+import type { ChatAttachment, ChatImageAttachment } from "@nodex/runtime-contracts";
 import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@nodex/runtime-shared/toolOutput";
 
 import {
@@ -164,6 +164,67 @@ export function resolveAttachmentPath(input: {
   return resolveAttachmentRelativePath({
     attachmentsDir: input.attachmentsDir,
     relativePath,
+  });
+}
+
+export function resolveKeptOriginalPath(input: {
+  readonly attachmentsDir: string;
+  readonly attachment: ChatImageAttachment;
+}): string | null {
+  const { attachment } = input;
+  if (attachment.original?.kind !== "kept") return null;
+  const extension = inferImageExtension({
+    mimeType: attachment.original.mimeType,
+    fileName: attachment.name,
+  });
+  return resolveAttachmentRelativePath({
+    attachmentsDir: input.attachmentsDir,
+    relativePath: `originals/${attachment.id}${extension}`,
+  });
+}
+
+/** A recorded original is usable only while it is a readable file of the recorded size. */
+export function resolveSeparateOriginalPath(input: {
+  readonly attachmentsDir: string;
+  readonly attachment: ChatAttachment;
+}): string | null {
+  const { attachment } = input;
+  if (attachment.type !== "image" || !("original" in attachment) || !attachment.original) {
+    return null;
+  }
+  const original = attachment.original;
+  const path =
+    original.kind === "file" ? original.path : resolveKeptOriginalPath({ ...input, attachment });
+  if (path === null || !NodePath.isAbsolute(path)) return null;
+  try {
+    const info = NodeFS.statSync(path);
+    if (!info.isFile() || info.size !== original.sizeBytes) return null;
+    NodeFS.accessSync(path, NodeFS.constants.R_OK);
+    return path;
+  } catch {
+    return null;
+  }
+}
+
+export function resolveOriginalAttachmentPath(input: {
+  readonly attachmentsDir: string;
+  readonly attachment: ChatAttachment;
+}): string | null {
+  return resolveSeparateOriginalPath(input) ?? resolveAttachmentPath(input);
+}
+
+export function resolveKeptOriginalPathsById(input: {
+  readonly attachmentsDir: string;
+  readonly attachmentId: string;
+}): ReadonlyArray<string> {
+  const id = normalizeAttachmentRelativePath(input.attachmentId);
+  if (!id || id.includes("/") || id.includes(".")) return [];
+  return ATTACHMENT_FILENAME_EXTENSIONS.flatMap((extension) => {
+    const path = resolveAttachmentRelativePath({
+      attachmentsDir: input.attachmentsDir,
+      relativePath: `originals/${id}${extension}`,
+    });
+    return path === null ? [] : [path];
   });
 }
 

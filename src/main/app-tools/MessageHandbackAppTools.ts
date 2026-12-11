@@ -1,9 +1,10 @@
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import { parseBase64DataUrl } from "@nodex/agent-runtime/image-mime";
 import type { components } from "@nodex/core-protocol";
 import { handBackMessageSchema } from "../../shared/nodex-app-tools/work-schema";
+import { readLocalFile } from "../ipc/handlers/file-local-import";
 import { AgentRuntimeApplication } from "../agent-runtime/AgentRuntimeApplication";
+import { attachmentFileResource } from "../agent-runtime/AgentRuntimeMessageResources";
 import { CoreAuthority, CoreSessionAccess } from "../core-runtime/CoreAuthority";
 import { CoreModules } from "../core-runtime/CoreModules";
 import { CoreApplicationAgent } from "../core-runtime/CoreApplicationAgent";
@@ -33,7 +34,6 @@ export const makeWithCapture = (
     const identity = yield* CoreAuthority;
     const sessions = yield* CoreSessionAccess;
     const runtime = yield* AgentRuntimeApplication;
-    const fs = yield* FileSystem.FileSystem;
     const admit = yield* makeAppToolOperation;
     return Effect.fn("MessageHandbackAppTools.execute")(
       function* (input: AppToolInvocation) {
@@ -99,11 +99,14 @@ export const makeWithCapture = (
                 "attachment_unavailable",
                 "An inbound attachment is unavailable; nothing was returned to the Inbox.",
               );
-            const bytes =
+            const file =
               "path" in resource
-                ? yield* fs.readFile(resource.path)
-                : Buffer.from(parseBase64DataUrl(resource.dataUrl)?.base64 ?? "", "base64");
-            if (bytes.byteLength !== attachment.sizeBytes)
+                ? attachmentFileResource(resource)
+                : { ...attachment, source: resource.dataUrl };
+            const bytes = file.source.startsWith("data:")
+              ? Buffer.from(parseBase64DataUrl(file.source)?.base64 ?? "", "base64")
+              : yield* Effect.tryPromise(() => readLocalFile(file.source));
+            if (bytes.byteLength !== file.sizeBytes)
               return toolFailure(
                 "attachment_changed",
                 "An inbound attachment changed; nothing was returned to the Inbox.",
@@ -125,7 +128,7 @@ export const makeWithCapture = (
                 operation.acceptedAtMs,
               ),
               default_name: attachment.name,
-              mime_type: attachment.mimeType,
+              mime_type: file.mimeType,
               prepared_blob_receipt_id: blob.receipt_id,
             });
           }

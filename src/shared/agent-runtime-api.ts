@@ -11,6 +11,7 @@ import type {
 } from "@nodex/agent-runtime/contracts";
 
 import type { ItemPatch } from "@nodex/agent-runtime/item-patch";
+import type { AgentRuntimeAttachmentVariant } from "./agent-runtime-attachments";
 export type { RuntimeMode } from "@nodex/agent-runtime/contracts";
 
 type CreateThread = Extract<AgentCommand, { readonly type: "thread.create" }>;
@@ -354,7 +355,9 @@ export type AgentRuntimeItemInput = AgentRuntimeSessionTarget & {
   readonly full?: true;
 };
 export type AgentRuntimeAttachmentInput = AgentRuntimeSessionTarget &
-  Omit<AgentRuntimeOperations["thread.attachment"]["input"], "threadId">;
+  Omit<AgentRuntimeOperations["thread.attachment"]["input"], "threadId"> & {
+    readonly variant?: AgentRuntimeAttachmentVariant;
+  };
 export type AgentRuntimeObserveInput = AgentRuntimeSessionTarget & {
   readonly subscriptionId: string;
   readonly afterSequence?: number;

@@ -148,7 +148,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import { resolveAttachmentPath, resolveSeparateOriginalPath } from "../../attachmentStore.ts";
 import {
   keepViewedImage,
   type ViewedPictureSource,
@@ -1907,6 +1907,31 @@ type ClaudePromptSkills = Pick<
   "skillNames" | "optionalSkills"
 >;
 
+const readClaudeOriginalImage = Effect.fnUntraced(function* (
+  fileSystem: FileSystem.FileSystem,
+  attachment: ChatAttachment,
+  resolveOriginalPath: (attachment: ChatAttachment) => string | null,
+) {
+  const original = "original" in attachment ? attachment.original : undefined;
+  if (!original || !isSupportedClaudeImageMimeType(original.mimeType)) return null;
+  const path = resolveOriginalPath(attachment);
+  if (path === null) return null;
+
+  // Claude Code fits inline originals before model delivery. Bound the read so a
+  // referenced file that changed after resolution can fall back to the stored copy.
+  const chunks = yield* fileSystem.stream(path, { bytesToRead: original.sizeBytes + 1 }).pipe(
+    Stream.runCollect,
+    Effect.orElseSucceed(() => null),
+  );
+  if (chunks === null) return null;
+  const bytes = Buffer.concat(chunks);
+  if (bytes.length !== original.sizeBytes) return null;
+  return {
+    type: "image",
+    source: { type: "base64", media_type: original.mimeType, data: bytes.toString("base64") },
+  } satisfies ClaudeUserContentBlock;
+});
+
 const prepareClaudeUserMessage = Effect.fnUntraced(function* (input: {
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
@@ -1925,32 +1950,34 @@ const prepareClaudeUserMessage = Effect.fnUntraced(function* (input: {
       });
   }
 
-  // The model's tools cannot dereference inlined pixels. Appending the
-  // on-disk path is what lets a turn like "include this screenshot in the
-  // PR" copy the actual file (the query grants attachmentsDir for reads).
-  const textWithAttachmentPaths = providerMessageTextWithAttachmentPaths({
-    text: input.text,
-    attachments: input.attachments,
-    resolveAttachmentPath: (attachment) =>
-      resolveAttachmentPath({ attachmentsDir: input.attachmentsDir, attachment }),
-  });
+  const pathContext = { attachmentsDir: input.attachmentsDir };
+  const resolveStoredPath = (attachment: ChatAttachment) =>
+    resolveAttachmentPath({ ...pathContext, attachment });
+  const resolveOriginalPath = (attachment: ChatAttachment) =>
+    resolveSeparateOriginalPath({ ...pathContext, attachment });
 
   const images: ClaudeUserContentBlock[] = [];
   for (const attachment of input.attachments) {
-    if (attachment.type === "file") {
+    if (attachment.type === "file") continue;
+    const originalImage = yield* readClaudeOriginalImage(
+      input.fileSystem,
+      attachment,
+      resolveOriginalPath,
+    );
+    if (originalImage !== null) {
+      images.push(originalImage);
       continue;
     }
-    if (!isSupportedClaudeImageMimeType(attachment.mimeType)) {
+
+    const mimeType = attachment.mimeType;
+    if (!isSupportedClaudeImageMimeType(mimeType)) {
       return yield* new ProviderAdapter.ProviderAdapterProtocolError({
         driver: CLAUDE_PROVIDER,
-        detail: `Unsupported Claude image attachment type '${attachment.mimeType}'`,
+        detail: `Unsupported Claude image attachment type '${mimeType}'`,
       });
     }
 
-    const attachmentPath = resolveAttachmentPath({
-      attachmentsDir: input.attachmentsDir,
-      attachment,
-    });
+    const attachmentPath = resolveStoredPath(attachment);
     if (attachmentPath === null) {
       return yield* new ProviderAdapter.ProviderAdapterProtocolError({
         driver: CLAUDE_PROVIDER,
@@ -1972,11 +1999,20 @@ const prepareClaudeUserMessage = Effect.fnUntraced(function* (input: {
       type: "image",
       source: {
         type: "base64",
-        media_type: attachment.mimeType,
+        media_type: mimeType,
         data: Buffer.from(bytes).toString("base64"),
       },
     });
   }
+
+  // The path lets the model's tools act on the file behind the inline image.
+  const textWithAttachmentPaths = providerMessageTextWithAttachmentPaths({
+    text: input.text,
+    attachments: input.attachments,
+    imageDelivery: "original-bytes",
+    resolveAttachmentPath: resolveStoredPath,
+    resolveSeparateOriginalPath: resolveOriginalPath,
+  });
 
   return (skills: ClaudePromptSkills): SDKUserMessage => {
     const dispatch =

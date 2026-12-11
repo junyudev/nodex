@@ -408,9 +408,7 @@ export function antigravityUnsupportedGoalControl(
 export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(function* (input: {
   readonly input: string | undefined;
   readonly attachments: ReadonlyArray<ChatAttachment>;
-  readonly resolveAttachmentPath: (
-    attachment: NonNullable<ReadonlyArray<ChatAttachment>>[number],
-  ) => string | null;
+  readonly resolveAttachmentPath: (attachment: ChatAttachment) => string | null;
   readonly promptCapabilities: EffectAcpSchema.AgentCapabilities["promptCapabilities"];
 }): Effect.fn.Return<
   ReadonlyArray<EffectAcpSchema.ContentBlock>,

@@ -1,10 +1,14 @@
 import { describe, expect } from "vite-plus/test";
-import { mkdir, mkdtemp, rm, writeFile, readFile, readdir, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile, readFile, readdir, stat, truncate } from "node:fs/promises";
 import { createHash, randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assert, it } from "@effect/vitest";
-import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@nodex/agent-runtime/contracts";
+import {
+  CHAT_IMAGE_MAX_BYTES,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+} from "@nodex/agent-runtime/contracts";
+import type { AgentRuntimeAttachmentVariant } from "../../shared/agent-runtime-attachments";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { IpcMainInvokeEvent } from "electron";
@@ -17,7 +21,7 @@ import {
   CoreAuthority,
 } from "../core-runtime/CoreAuthority";
 import { CoreModules } from "../core-runtime/CoreModules";
-import { NativePromptImages } from "../agent-backend/NativePromptImages";
+import { TemporaryAssets } from "../local-store/TemporaryAssets";
 import { LibraryModule } from "../library-application/LibraryModule";
 import { fileSource } from "../../shared/file-resources";
 import { ElectronIpc } from "../platform/electron/ElectronIpc";
@@ -68,20 +72,12 @@ describe("RemoteHostIpc", () => {
     readonly mimeType: string;
     readonly bytes: string;
   }
-  /** This desktop's image fitting and its Member's own Library, which hosted messages upload to. */
+  /** The Member's own Library, which hosted messages upload to. */
   const memberLibrary = (uploaded: Uploaded[] = []) => {
     const prepared = new Map<string, Uint8Array>();
     const files = new Map<string, Uploaded>();
     return Layer.mergeAll(
-      Layer.succeed(NativePromptImages, {
-        prepare: (images: readonly { source: string }[]) =>
-          Effect.succeed(
-            images.map(({ source }) => ({
-              mediaType: "image/png" as const,
-              data: Buffer.from(`fitted:${source}`).toString("base64"),
-            })),
-          ),
-      } as unknown as NativePromptImages["Service"]),
+      Layer.succeed(TemporaryAssets, {} as TemporaryAssets["Service"]),
       Layer.succeed(CoreAuthority, {
         identity: { storeEpoch: "epoch" },
       } as unknown as CoreAuthority["Service"]),
@@ -365,21 +361,28 @@ describe("RemoteHostIpc", () => {
           (path) => Effect.promise(() => rm(path, { recursive: true, force: true })),
         );
         const notes = join(folder, "notes.md");
+        const image = join(folder, "shot.png");
+        const original = "original pixels".repeat(400_000);
         yield* Effect.promise(() => writeFile(notes, "# Plan\n"));
+        yield* Effect.promise(() => writeFile(image, original));
         const context = { version: 1, records: [{ kind: "page", label: "Plan", payload: {} }] };
         yield* invoke("agent-runtime:session:message", {
           ...target,
           message: {
             ...message,
             context,
-            images: [{ source: "/Users/bob/Desktop/shot.png", caption: "shot.png" }],
+            images: [{ source: image, caption: "shot.png" }],
             uploads: [{ name: "notes.md", path: notes }],
           },
         });
-        expect(uploaded.map(({ name, mimeType, bytes }) => ({ name, mimeType, bytes }))).toEqual([
-          { name: "shot.png", mimeType: "image/png", bytes: "fitted:/Users/bob/Desktop/shot.png" },
-          { name: "notes.md", mimeType: "text/markdown", bytes: "# Plan\n" },
+        expect(uploaded.map(({ name, mimeType }) => ({ name, mimeType }))).toEqual([
+          { name: "shot.png", mimeType: "image/png" },
+          { name: "notes.md", mimeType: "text/markdown" },
         ]);
+        expect(createHash("sha256").update(uploaded[0]!.bytes).digest("hex")).toEqual(
+          createHash("sha256").update(original).digest("hex"),
+        );
+        expect(uploaded[1]?.bytes).toBe("# Plan\n");
         expect(calls.at(-1)).toEqual({
           operation: "session_message",
           input: {
@@ -501,22 +504,23 @@ describe("RemoteHostIpc", () => {
       // Larger than one range, so the desktop reads it in several pinned to one version.
       const photo = Buffer.concat([
         Buffer.from("89504e470d0a1a0a", "hex"),
-        Buffer.alloc(HOSTED_CHAT_ATTACHMENT_CHUNK_BYTES + 4096, 7),
+        Buffer.alloc(PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, 7),
       ]);
+      const copy = Buffer.from("ffd8ffe000104a464946000101", "hex");
       const audio = Buffer.alloc(HOSTED_CHAT_ATTACHMENT_CHUNK_BYTES + 4, 8);
       const recorded = {
-        photo: { bytes: photo, mimeType: "image/png" },
+        photo: { bytes: copy, mimeType: "image/jpeg" },
+        removed: { bytes: copy, mimeType: "image/jpeg" },
         page: { bytes: Buffer.from("<html><script>alert(1)</script>"), mimeType: "image/png" },
-        poster: {
-          bytes: Buffer.concat([
-            photo.subarray(0, 8),
-            Buffer.alloc(PROVIDER_SEND_TURN_MAX_IMAGE_BYTES),
-          ]),
-          mimeType: "image/png",
-        },
+        poster: { bytes: copy, mimeType: "image/jpeg" },
       };
       for (const [name, { bytes }] of Object.entries(recorded))
         yield* Effect.promise(() => writeFile(join(home, name), bytes));
+      yield* Effect.promise(() => writeFile(join(home, "photo-original"), photo));
+      yield* Effect.promise(() => writeFile(join(home, "poster-original"), photo.subarray(0, 8)));
+      yield* Effect.promise(() =>
+        truncate(join(home, "poster-original"), CHAT_IMAGE_MAX_BYTES + 1),
+      );
       const attachments = yield* makeChatAttachments.pipe(
         Effect.provide(testLayer()),
         Effect.provideService(ProjectWorkspace, {
@@ -541,9 +545,27 @@ describe("RemoteHostIpc", () => {
                 ? { dataUrl: `data:audio/ogg;base64,${audio.toString("base64")}` }
                 : {
                     path: join(home, attachmentId),
+                    ...(attachmentId === "photo" || attachmentId === "poster"
+                      ? { originalPath: join(home, `${attachmentId}-original`) }
+                      : {}),
                     attachment: {
+                      type: "image",
+                      id: attachmentId,
                       name: `${attachmentId}.png`,
                       mimeType: recorded[attachmentId].mimeType,
+                      sizeBytes: recorded[attachmentId].bytes.length,
+                      ...(attachmentId === "page"
+                        ? {}
+                        : {
+                            width: 20,
+                            height: 10,
+                            original: {
+                              kind: "file",
+                              path: join(home, `${attachmentId}-original`),
+                              mimeType: "image/png",
+                              sizeBytes: photo.length,
+                            },
+                          }),
                     },
                   },
             ),
@@ -591,29 +613,45 @@ describe("RemoteHostIpc", () => {
           Layer.provide(memberLibrary()),
         ),
       );
-      const read = (attachmentId: string) =>
+      const read = (attachmentId: string, variant?: AgentRuntimeAttachmentVariant) =>
         collector.invoke("agent-runtime:session:attachment", {} as IpcMainInvokeEvent, [
-          { sessionId: "session", threadId: "thread", itemId: "message", attachmentId },
+          { sessionId: "session", threadId: "thread", itemId: "message", attachmentId, variant },
         ]);
 
       expect(yield* read("photo")).toEqual({
+        dataUrl: `data:image/jpeg;base64,${copy.toString("base64")}`,
+      });
+      expect(calls).toHaveLength(1);
+
+      calls.length = 0;
+      expect(yield* read("photo", "original")).toEqual({
         dataUrl: `data:image/png;base64,${photo.toString("base64")}`,
       });
       expect(
         calls.map(({ operation, input }) => [operation, (input as { offset: number }).offset]),
-      ).toEqual([
-        ["session_attachment", 0],
-        ["session_attachment", HOSTED_CHAT_ATTACHMENT_CHUNK_BYTES],
-      ]);
+      ).toEqual(
+        Array.from(
+          { length: Math.ceil(photo.length / HOSTED_CHAT_ATTACHMENT_CHUNK_BYTES) },
+          (_, index) => ["session_attachment", index * HOSTED_CHAT_ATTACHMENT_CHUNK_BYTES],
+        ),
+      );
       const [first, second] = calls.map(({ input }) => input as { version?: string });
+      expect(calls[0]).toMatchObject({
+        operation: "session_attachment",
+        input: { offset: 0, variant: "original" },
+      });
       expect(first?.version).toBeUndefined();
       expect(second?.version).toEqual(expect.any(String));
+
+      expect(yield* read("removed", "original")).toEqual({
+        dataUrl: `data:image/jpeg;base64,${copy.toString("base64")}`,
+      });
 
       // Bytes that are not a picture never become one, whatever the transcript recorded.
       calls.length = 0;
       expect(yield* read("page")).toBeNull();
       // A picture larger than a chat can hold is not read past its first range.
-      expect(yield* read("poster")).toBeNull();
+      expect(yield* read("poster", "original")).toBeNull();
       expect(calls).toHaveLength(2);
 
       calls.length = 0;
@@ -680,7 +718,7 @@ describe("RemoteHostIpc", () => {
                 message: {
                   messageId: "message",
                   text: "Summarize the plan",
-                  images: [{ source: "/Users/bob/Desktop/shot.png", caption: "shot.png" }],
+                  images: [{ source: "data:image/png;base64,aW1hZ2U=", caption: "shot.png" }],
                 },
               },
             ],

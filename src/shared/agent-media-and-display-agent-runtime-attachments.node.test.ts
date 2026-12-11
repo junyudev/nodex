@@ -19,6 +19,12 @@ describe("agent runtime attachments", () => {
     expect(parseAgentRuntimeAttachmentSource(buildAgentRuntimeAttachmentSource(reference))).toEqual(
       reference,
     );
+    for (const variant of ["copy", "original"] as const) {
+      const read = { ...reference, variant };
+      expect(parseAgentRuntimeAttachmentSource(buildAgentRuntimeAttachmentSource(read))).toEqual(
+        read,
+      );
+    }
     expect(parseAgentRuntimeAttachmentSource("nodex-runtime-image:source/item/%zz")).toBeNull();
     expect(
       parseAgentRuntimeAttachmentSource("nodex-runtime-image:source/item/image/extra"),

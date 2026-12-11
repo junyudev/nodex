@@ -30,6 +30,8 @@ interface ImageActionInput {
   readonly composerTarget?: ImageEditComposerTarget;
   readonly isCurrent: () => boolean;
   readonly signal: AbortSignal;
+  /** Reads the original when available and otherwise returns the visible copy. */
+  readonly readOriginal?: () => Promise<string>;
   readonly download: () => Promise<void>;
 }
 
@@ -47,11 +49,14 @@ export function conversationImageWebAddress(...sources: readonly string[]): stri
 
 async function imageData(input: ImageActionInput): Promise<string | null> {
   if (!input.isCurrent() || input.signal.aborted) return null;
-  if (/^data:image\//iu.test(input.url)) return input.url;
-  const data = await fetchImageSourceAsDataUrl(input.url, undefined, {
-    signal: input.signal,
-    image: input.image,
-  });
+  const data = input.readOriginal
+    ? await input.readOriginal()
+    : /^data:image\//iu.test(input.url)
+      ? input.url
+      : await fetchImageSourceAsDataUrl(input.url, undefined, {
+          signal: input.signal,
+          image: input.image,
+        });
   return input.isCurrent() && !input.signal.aborted ? data : null;
 }
 

@@ -16,6 +16,7 @@ export {
   CONTENT_IMAGE_GC_TIME_MS,
   readContentAudio,
   readContentImage,
+  readOriginalImageOrCopy,
   requiresContentImageRead,
 } from "./content-image-read";
 export {

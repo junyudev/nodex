@@ -56,19 +56,25 @@ it.live("reads visible attachments by item and captured fork prefix across Proje
             },
           });
         }
+        const source = path.join(home, "capture.png");
+        const copySource = path.join(home, "copy.jpg");
+        yield* fs.writeFile(source, Uint8Array.of(1, 2, 3));
+        yield* fs.writeFile(copySource, Uint8Array.of(4, 5));
         const persisted = yield* runtime.handle({
           id: "image",
-          method: "attachments.persist",
+          method: "attachments.import",
           input: {
             threadId: "thread:source",
             messageId: "message:source",
             attachments: [
               {
-                type: "image",
                 name: "capture.png",
-                mimeType: "image/png",
-                sizeBytes: 3,
-                dataUrl: "data:image/png;base64,AQID",
+                mimeType: "image/jpeg",
+                sizeBytes: 2,
+                source: copySource,
+                width: 20,
+                height: 10,
+                original: { kind: "file", path: source, mimeType: "image/png", sizeBytes: 3 },
               },
             ],
           },
@@ -254,7 +260,8 @@ it.live("reads visible attachments by item and captured fork prefix across Proje
             input: { threadId, sourceThreadId, itemId, attachmentId },
           });
         const expected = {
-          path: path.join(home, "userdata", "attachments", `${image.id}.png`),
+          path: path.join(home, "userdata", "attachments", `${image.id}.jpg`),
+          originalPath: source,
           attachment: image,
         };
         expect(
@@ -294,6 +301,16 @@ it.live("reads visible attachments by item and captured fork prefix across Proje
           ),
         ).toEqual(expected);
         expect(yield* query("thread:fork", "item:late")).toBeNull();
+        yield* fs.writeFileString(source, "new size");
+        expect(yield* query("thread:source", "item:late")).toEqual({
+          path: expected.path,
+          attachment: image,
+        });
+        yield* fs.remove(source);
+        expect(yield* query("thread:source", "item:late")).toEqual({
+          path: expected.path,
+          attachment: image,
+        });
         expect(
           yield* query(
             "thread:foreign",

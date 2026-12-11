@@ -1571,7 +1571,7 @@ describe("ClaudeAdapterV2 resume compaction", () => {
 });
 
 describe("ClaudeAdapterV2 attachments", () => {
-  it.effect("forwards images and references generic files on sends and steering", () =>
+  it.effect("inlines the original on send and uses the stored copy after it disappears", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -1629,14 +1629,18 @@ describe("ClaudeAdapterV2 attachments", () => {
           modelSelection: CLAUDE_TEST_MODEL_SELECTION,
           runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
         });
+        const originalPath = path.join(attachmentsDir, "design-original.png");
         const attachment = ChatImageAttachment.make({
           type: "image",
           id: ChatAttachmentId.make(
             "thread-claude-attachments-12345678-1234-1234-1234-123456789abc",
           ),
           name: "diagram.png",
-          mimeType: "image/png",
-          sizeBytes: 4,
+          mimeType: "image/jpeg",
+          sizeBytes: 2,
+          width: 2048,
+          height: 1152,
+          original: { kind: "file", path: originalPath, mimeType: "image/png", sizeBytes: 4 },
         });
         const document = ChatFileAttachment.make({
           type: "file",
@@ -1647,13 +1651,12 @@ describe("ClaudeAdapterV2 attachments", () => {
           mimeType: "application/pdf",
           sizeBytes: 4,
         });
-        yield* fileSystem.writeFile(
-          path.join(attachmentsDir, attachmentRelativePath(attachment)!),
-          Uint8Array.from([1, 2, 3, 4]),
-        );
+        yield* fileSystem.writeFile(originalPath, Uint8Array.of(1, 2, 3, 4));
+        const storedPath = path.join(attachmentsDir, attachmentRelativePath(attachment)!);
+        yield* fileSystem.writeFile(storedPath, Uint8Array.of(9, 10));
         yield* fileSystem.writeFile(
           path.join(attachmentsDir, attachmentRelativePath(document)!),
-          Uint8Array.from([5, 6, 7, 8]),
+          Uint8Array.of(5, 6, 7, 8),
         );
         const attemptId = RunAttemptId.make("attempt-claude-attachments");
         const now = yield* DateTime.now;
@@ -1677,16 +1680,12 @@ describe("ClaudeAdapterV2 attachments", () => {
             data: "AQIDBA==",
           },
         } as const;
-        const expectedAttachmentPath = path.join(
-          attachmentsDir,
-          attachmentRelativePath(attachment)!,
-        );
         const expectedDocumentPath = path.join(attachmentsDir, attachmentRelativePath(document)!);
         assert.deepEqual(offeredMessages[0]?.message.content, [
           expectedImageBlock,
           {
             type: "text",
-            text: `What's in this image?\n\n[Attached image "diagram.png" is saved at: ${expectedAttachmentPath}]\n\n[Attached file "requirements.pdf" is saved at: ${expectedDocumentPath}]`,
+            text: `What's in this image?\n\n[Attached image "diagram.png" is saved at: ${originalPath}]\n\n[Attached file "requirements.pdf" is saved at: ${expectedDocumentPath}]`,
           },
         ]);
 
@@ -1694,6 +1693,7 @@ describe("ClaudeAdapterV2 attachments", () => {
           driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
           nativeTurnId: `turn:${attemptId}`,
         });
+        yield* fileSystem.remove(originalPath);
         yield* runtime.steerTurn({
           delivery: "prompt",
           threadId,
@@ -1711,10 +1711,13 @@ describe("ClaudeAdapterV2 attachments", () => {
 
         assert.equal(offeredMessages[1]?.priority, "now");
         assert.deepEqual(offeredMessages[1]?.message.content, [
-          expectedImageBlock,
+          {
+            type: "image",
+            source: { type: "base64", media_type: "image/jpeg", data: "CQo=" },
+          },
           {
             type: "text",
-            text: `Focus on the diagram labels.\n\n[Attached image "diagram.png" is saved at: ${expectedAttachmentPath}]\n\n[Attached file "requirements.pdf" is saved at: ${expectedDocumentPath}]`,
+            text: `Focus on the diagram labels.\n\n[Attached image "diagram.png" is saved at: ${storedPath}]\n\n[Attached file "requirements.pdf" is saved at: ${expectedDocumentPath}]`,
           },
         ]);
       }).pipe(

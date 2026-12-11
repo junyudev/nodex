@@ -126,22 +126,40 @@ it.live("deletes a shared attachment only after its last live Session is deleted
             creationSource: "web",
           },
         });
-        const persisted = (yield* request("attachments.persist", {
+        const source = path.join(home, "capture.png");
+        const copySource = path.join(home, "copy.jpg");
+        yield* fs.writeFile(source, Uint8Array.of(1, 2, 3));
+        yield* fs.writeFile(copySource, Uint8Array.of(4, 5));
+        const persisted = (yield* request("attachments.import", {
           threadId: "thread:source",
           messageId: "message:source",
           attachments: [
             {
-              type: "image",
               name: "capture.png",
-              mimeType: "image/png",
-              sizeBytes: 3,
-              dataUrl: "data:image/png;base64,AQID",
+              mimeType: "image/jpeg",
+              sizeBytes: 2,
+              source: copySource,
+              width: 20,
+              height: 10,
+              original: { kind: "kept", source, mimeType: "image/png", sizeBytes: 3 },
+            },
+            {
+              name: "capture.png",
+              mimeType: "image/jpeg",
+              sizeBytes: 2,
+              source: copySource,
+              original: { kind: "file", path: source, mimeType: "image/png", sizeBytes: 3 },
             },
           ],
         })) as { readonly attachments: ReadonlyArray<{ readonly id: string }> };
         expect(yield* request("thread.fork-source", { threadId: "thread:source" })).toBeNull();
         const image = persisted.attachments[0]!;
-        const file = path.join(home, "userdata", "attachments", `${image.id}.png`);
+        const attachmentDir = path.join(home, "userdata", "attachments");
+        const ownedPaths = [
+          path.join(attachmentDir, `${image.id}.jpg`),
+          path.join(attachmentDir, "originals", `${image.id}.png`),
+          path.join(attachmentDir, `${persisted.attachments[1]!.id}.jpg`),
+        ];
         yield* request("command.dispatch", {
           command: {
             type: "message.dispatch",
@@ -220,7 +238,7 @@ it.live("deletes a shared attachment only after its last live Session is deleted
             Effect.timeout(ASYNC_WAIT_TIMEOUT_MS),
           );
 
-        expect(yield* fs.exists(file)).toBe(true);
+        for (const ownedPath of ownedPaths) expect(yield* fs.exists(ownedPath)).toBe(true);
         yield* request("command.dispatch", {
           command: {
             type: "thread.delete",
@@ -229,8 +247,8 @@ it.live("deletes a shared attachment only after its last live Session is deleted
           },
         });
         yield* cleanupSettled("delete:source");
-        // The fork still shows the captured message, so the shared file survives.
-        expect(yield* fs.exists(file)).toBe(true);
+        // The fork still shows the captured message, so the chat-owned files survive.
+        for (const ownedPath of ownedPaths) expect(yield* fs.exists(ownedPath)).toBe(true);
 
         yield* request("command.dispatch", {
           command: {
@@ -240,7 +258,8 @@ it.live("deletes a shared attachment only after its last live Session is deleted
           },
         });
         yield* cleanupSettled("delete:fork");
-        expect(yield* fs.exists(file)).toBe(false);
+        for (const ownedPath of ownedPaths) expect(yield* fs.exists(ownedPath)).toBe(false);
+        expect(yield* fs.readFile(source)).toEqual(Buffer.from([1, 2, 3]));
       }).pipe(
         Effect.provide(
           Application.layer(

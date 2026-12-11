@@ -16,16 +16,23 @@ export interface PromptImageBytes {
   readonly bytes: Uint8Array;
 }
 
-/** Decodes one image to check readability and re-encodes it if it exceeds its byte budget. */
+export interface FittedPromptImage {
+  readonly mediaType: "image/png" | "image/jpeg";
+  readonly bytes: Uint8Array;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** Re-encodes an image from a local path or in-memory bytes to its inline budget. */
 export type FitPromptImage = (
-  image: PromptImageBytes,
+  source: string | Uint8Array,
   budgetBytes: number,
-) => Promise<PromptImageBytes>;
+) => Promise<FittedPromptImage>;
 
 /** The Host codec used to validate images and fit them for Agents. */
 export class AgentImageFitting extends Context.Service<
   AgentImageFitting,
-  { readonly fit: FitPromptImage }
+  { readonly fit: FitPromptImage; readonly validate: (bytes: Uint8Array) => Promise<void> }
 >()("nodex/main/agent-backend/AgentImageFitting") {}
 
 /** Keep decoder and filesystem details available in the cause. */
@@ -35,6 +42,13 @@ export const unreadableImage = (cause?: unknown): Error =>
 export const imageTooLargeToSend = (): Error =>
   new Error("An image is too large to send to the Agent. Resize it and try again.");
 
+export const imageCountRefusal = `Attach at most ${AGENT_IMAGE_LIMITS.count} images`;
+export const promptImageBudget = (count: number): number =>
+  Math.min(
+    AGENT_IMAGE_LIMITS.imageBytes,
+    Math.floor(AGENT_IMAGE_LIMITS.totalBytes / Math.max(1, count)),
+  );
+
 /**
  * Sends every image an Agent can take instead of failing or dropping the large ones: each gets
  * an equal share of what one message may carry, and only an image over its share is fitted.
@@ -43,18 +57,15 @@ export async function fitPromptImages(
   images: readonly PromptImageBytes[],
   fit: FitPromptImage,
 ): Promise<readonly PromptImageBytes[]> {
-  if (images.length > AGENT_IMAGE_LIMITS.count) throw new Error("Attach at most 20 images");
-  const budget = Math.min(
-    AGENT_IMAGE_LIMITS.imageBytes,
-    Math.floor(AGENT_IMAGE_LIMITS.totalBytes / Math.max(1, images.length)),
-  );
+  if (images.length > AGENT_IMAGE_LIMITS.count) throw new Error(imageCountRefusal);
+  const budget = promptImageBudget(images.length);
   const fitted: PromptImageBytes[] = [];
   for (const image of images) {
     if (image.bytes.byteLength <= budget) {
       fitted.push(image);
       continue;
     }
-    const smaller = await fit(image, budget);
+    const smaller = await fit(image.bytes, budget);
     if (smaller.bytes.byteLength > budget) throw imageTooLargeToSend();
     fitted.push(smaller);
   }

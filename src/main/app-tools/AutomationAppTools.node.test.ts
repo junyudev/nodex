@@ -2,6 +2,8 @@ import { describe, afterEach } from "vite-plus/test";
 import { createAppToolAdmissionFixture } from "./app-tool-operation.test-fixtures";
 import { CoreModules } from "../core-runtime/CoreModules";
 import { assert, it } from "@effect/vitest";
+import type { AgentRuntimeOperations } from "@nodex/agent-runtime/contracts";
+import * as NodeServices from "../platform/node/NodeServices";
 import * as Effect from "effect/Effect";
 import type { NodexAgentTurnContext } from "../../shared/nodex-agent-authority";
 import type {
@@ -977,6 +979,10 @@ describe("AutomationAppTools", () => {
 
 describe("MessageHandbackAppTools", () => {
   const makeWithCapture = makeWithCaptureMessageHandbackAppTools;
+  type StoredAttachment = Extract<
+    AgentRuntimeOperations["thread.message-attachment"]["output"],
+    { readonly path: string }
+  >;
   const fixture = Effect.gen(function* () {
     const authority: NodexAgentTurnContext = {
       threadId: "thread:work",
@@ -1012,6 +1018,8 @@ describe("MessageHandbackAppTools", () => {
     let withdrawn = false;
     let withdrawOnRead = false;
     let receipt: null | { receipt_id: string; page_ids: string[] } = null;
+    let image: StoredAttachment | null = null;
+    const uploaded: Uint8Array[] = [];
     let messageText = "Keep my words unchanged.";
     const execute = yield* makeWithCapture(() => Effect.succeed(withdrawn ? null : authority)).pipe(
       Effect.provideService(CoreModules, {
@@ -1040,21 +1048,44 @@ describe("MessageHandbackAppTools", () => {
         },
       } as never),
       Effect.provideService(CoreAuthority, { identity: { profileId: "profile" } } as never),
-      Effect.provideService(CoreSessionAccess, {} as never),
+      Effect.provideService(CoreSessionAccess, {
+        use: (
+          _operation: string,
+          read: (client: {
+            prepareFileBlob: (input: { bytes: Uint8Array }) => { receipt_id: string };
+          }) => { receipt_id: string },
+        ) =>
+          Effect.sync(() =>
+            read({
+              prepareFileBlob: ({ bytes }) => {
+                uploaded.push(bytes);
+                return { receipt_id: "library-image" };
+              },
+            }),
+          ),
+      } as never),
       Effect.provideService(AgentRuntimeApplication, {
+        messageAttachment: () => Effect.sync(() => image),
         readRunMessage: () =>
           Effect.sync(() => {
             reads++;
             if (withdrawOnRead) withdrawn = true;
-            return { id: "delivered", text: messageText, attachments: [] };
+            return {
+              id: "delivered",
+              text: messageText,
+              attachments: image ? [image.attachment] : [],
+            };
           }),
       } as never),
-      Effect.provide(FileSystem.layerNoop({})),
     );
     return {
       caller,
       commands,
       execute,
+      uploaded,
+      attach: (resource: StoredAttachment) => {
+        image = resource;
+      },
       answer: () => {
         answered = true;
       },
@@ -1093,6 +1124,59 @@ describe("MessageHandbackAppTools", () => {
       assert.equal(f.reads(), 1);
     }),
   );
+  it.effect.each([true, false])(
+    "uses the selected image variant on handback (original available: %s)",
+    (available) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const directory = yield* fs.makeTempDirectoryScoped();
+        const path = join(directory, "stored.jpg");
+        const originalPath = join(directory, "source.png");
+        const fitted = Uint8Array.of(4, 5);
+        const original = Uint8Array.of(1, 2, 3);
+        yield* fs.writeFile(path, fitted);
+        if (available) yield* fs.writeFile(originalPath, original);
+        const f = yield* fixture;
+        f.attach({
+          path,
+          ...(available ? { originalPath } : {}),
+          attachment: {
+            type: "image",
+            id: "evidence",
+            name: "Evidence",
+            mimeType: "image/jpeg",
+            sizeBytes: fitted.length,
+            width: 40,
+            height: 30,
+            original: {
+              kind: "file",
+              path: originalPath,
+              mimeType: "image/png",
+              sizeBytes: original.length,
+            },
+          },
+        });
+        const result = yield* f.execute({
+          caller: f.caller,
+          name: "hand_back_message",
+          arguments: { reason: "The documentation chat owns this." },
+        });
+        assert.isNotTrue(result.isError);
+        assert.deepEqual(
+          f.uploaded.map((bytes) => [...bytes]),
+          [[...(available ? original : fitted)]],
+        );
+        const command = f.commands[0]?.intent;
+        if (command?.kind !== "agent_command" || command.intent.kind !== "hand_back_message")
+          throw new Error("Missing authorized handback");
+        assert.include(command.intent.message?.files[0], {
+          kind: "create",
+          mime_type: available ? "image/png" : "image/jpeg",
+          prepared_blob_receipt_id: "library-image",
+        });
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect(
     "returns a batched GitHub Host message with its reason using the trusted inbound identity",
     () =>

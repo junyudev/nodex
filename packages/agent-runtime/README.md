@@ -154,11 +154,15 @@ trusted instructions. The same callback channel proxies host tool calls and
 preserves observed native Turn and MCP request metadata. Responses bypass the
 bounded command queue so native execution can await host decisions without
 blocking its replies.
-`attachments.persist` validates image payloads and retains snapshot source metadata. Stable
-content identities and atomic file publication preserve original assets across retries.
-Deleting a Thread removes an attachment file only when no live Thread still shows it, including
-forks whose captured Run prefix contains the referencing message; an indexed reference table
-proves this without reading message bodies.
+`attachments.import` and `thread.message-stage` copy Host resources from absolute local paths.
+An image attachment stores a copy up to 10 MiB and may record its dimensions. It can also
+reference a person's original file in place or keep a chat-owned original, up to 64 MiB.
+A separate original contributes its contents and, for a referenced file, its path to the
+attachment identity. Attachment reads return the stored copy path and include the separate
+original path while it resolves. Codex takes a local image path, Claude Code takes original
+bytes, and other drivers use the stored copy for inline image input.
+Deleting a Thread removes both files only after the last live Thread reference is gone.
+An indexed reference table includes forks whose captured Run prefix contains the message.
 
 Before opening SQLite, every runtime holds `<home>/.writer.lock` with a private `owner.json`
 containing the PID, ownership token, and diagnostic metadata. Startup retries

@@ -56,7 +56,6 @@ import {
   OrchestrationV2ThreadShell,
   OrchestrationV2DomainEvent,
   OrchestrationV2BackgroundTaskIds,
-  PersistChatAttachmentsInput,
   PersistChatAttachmentsResult,
   ProviderInstanceId,
   ProviderSessionId,
@@ -139,7 +138,6 @@ import * as IdAllocator from "@nodex/provider-core/server/IdAllocator";
 import * as Providers from "../provider/ProviderRegistry.ts";
 import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
 import * as Configuration from "../config.ts";
-import { persistChatAttachments } from "../assets/PersistChatAttachments.ts";
 import * as ProviderConfiguration from "./ProviderConfiguration.ts";
 import * as ExecutionRoots from "./ExecutionRoots.ts";
 import * as StoreCoordinate from "./StoreCoordinate.ts";
@@ -456,7 +454,6 @@ const AgentRequest = Schema.Union([
       subagentsMayDelegate: Schema.optional(Schema.Boolean),
     }),
   ),
-  request("attachments.persist", PersistChatAttachmentsInput),
   request("attachments.import", ImportChatAttachmentsInput),
   request(
     "thread.send",
@@ -1772,17 +1769,6 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
         if (!shell)
           return yield* Effect.fail(new Error("Attachment target execution is unavailable"));
         const attachments = yield* importChatAttachments(input.input).pipe(
-          Effect.provideService(Configuration.ServerConfig, configuration),
-          Effect.provideService(FileSystem.FileSystem, fileSystem),
-          Effect.provideService(Path.Path, path),
-        );
-        return yield* encodeAttachments({ attachments });
-      }
-      case "attachments.persist": {
-        const shell = yield* orchestrator.getThreadShell(input.input.threadId);
-        if (shell === null)
-          return yield* Effect.fail(new Error("The attachment target Thread does not exist."));
-        const attachments = yield* persistChatAttachments(input.input).pipe(
           Effect.provideService(Configuration.ServerConfig, configuration),
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
