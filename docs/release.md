@@ -174,7 +174,10 @@ its tester notes, adds it to the external **Public beta** group behind the
 download page's TestFlight link, and submits it to Beta App Review. Every step is
 idempotent: a build App Store Connect already holds is reused, and a repeated promotion can
 finish an existing build's group and review steps after the private IPA has
-expired, but never uploads a rebuilt one. Nightly and Rehearsal build and verify
+expired, but never uploads a rebuilt one. App Store Connect can list a build as
+processed minutes before its notes, group and review requests accept it, so those
+requests wait up to 15 minutes while Apple still answers that the build does not
+exist. Nightly and Rehearsal build and verify
 both apps without publishing them; internal testers receive every uploaded build.
 `vp run ios:testflight` in `packages/mobile` sends a clean checkout's Nightly
 build to internal testers through the same path.

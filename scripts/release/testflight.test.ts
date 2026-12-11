@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
 import { TESTFLIGHT_DIRECTORY, assembleReleaseBundle } from "./bundle";
 import {
+  AppStoreConnectError,
   appStoreConnect,
   publishTestFlight,
   type AppStoreConnect,
@@ -30,9 +31,15 @@ const credentials: AppStoreConnectCredentials = {
   privateKeyPem: "",
 };
 
-/** App Store Connect as far as publishing touches it: one app, its groups and its builds. */
-function fakeAppStoreConnect(initial: { processing?: number; externalState?: string } = {}) {
+/**
+ * App Store Connect as far as publishing touches it: one app, its groups and its builds. A processed
+ * build can stay unknown to the public group for `unknownFor` requests, as Apple's can for minutes.
+ */
+function fakeAppStoreConnect(
+  initial: { processing?: number; externalState?: string; unknownFor?: number } = {},
+) {
   const calls: string[] = [];
+  let unknownFor = initial.unknownFor ?? 0;
   let build: { processingState: string; externalState: string; polls: number } | null =
     initial.externalState
       ? { processingState: "VALID", externalState: initial.externalState, polls: 0 }
@@ -95,7 +102,11 @@ function fakeAppStoreConnect(initial: { processing?: number; externalState?: str
         if (build) build.externalState = "WAITING_FOR_BETA_REVIEW";
         return null;
       }
-      if (path === "/v1/betaGroups/public/relationships/builds") return null;
+      if (path === "/v1/betaGroups/public/relationships/builds") {
+        if (unknownFor-- > 0)
+          throw new AppStoreConnectError(404, "There is no resource of type 'builds'");
+        return null;
+      }
       throw new Error(`Unexpected ${method} ${path}`);
     },
   };
@@ -113,7 +124,7 @@ function assembleTestFlightBundle(channel: "stable" | "nightly"): string {
 
 const poll = { interval: 0, timeout: 1000 };
 
-test("a stable release uploads once, waits for processing, and opens to the public beta", async () => {
+test("a stable release uploads once, waits for its build, and opens to the public beta", async () => {
   const inputs = makeReleaseFixture(root);
   const output = join(root, "bundle");
   assembleReleaseBundle({ ...inputs, outputDirectory: output });
@@ -121,7 +132,7 @@ test("a stable release uploads once, waits for processing, and opens to the publ
     join(output, "release-notes.md"),
     "A quicker way to resume chats\n\n### Added\n\n- Resume chats from Home.\n",
   );
-  const asc = fakeAppStoreConnect({ processing: 2 });
+  const asc = fakeAppStoreConnect({ processing: 2, unknownFor: 2 });
   const receipt = await publishTestFlight({
     bundlePath: join(output, "release-bundle.json"),
     credentials,
@@ -138,7 +149,9 @@ test("a stable release uploads once, waits for processing, and opens to the publ
   expect(asc.notes()).toBe(
     "A quicker way to resume chats\nNodex 0.2.2. Use it with Nodex 0.2.2 on your computer.\nWhat's new: https://nodex.jyu.app/changelog/#v0.2.2",
   );
-  expect(asc.calls).toContain("POST /v1/betaGroups/public/relationships/builds");
+  expect(
+    asc.calls.filter((call) => call === "POST /v1/betaGroups/public/relationships/builds"),
+  ).toHaveLength(3);
   expect(asc.calls.filter((call) => call === "POST /v1/betaAppReviewSubmissions")).toHaveLength(1);
 });
 

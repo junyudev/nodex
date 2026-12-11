@@ -69,6 +69,17 @@ const token = ({ keyId, issuerId, privateKey }: AppStoreConnectCredentials): str
   return `${header}.${body}.${base64Url(signature)}`;
 };
 
+/** A request App Store Connect answered with an error status. */
+export class AppStoreConnectError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "AppStoreConnectError";
+  }
+}
+
 export interface AppStoreConnect {
   request(method: string, path: string, body?: unknown): Promise<Document | null>;
 }
@@ -102,7 +113,8 @@ export function appStoreConnect(credentials: AppStoreConnectCredentials): AppSto
         const text = await response.text();
         if (!response.ok) {
           // Apple's error details name the field at fault and never echo credentials.
-          throw new Error(
+          throw new AppStoreConnectError(
+            response.status,
             `App Store Connect ${method} ${path} failed (${response.status}): ${text}`,
           );
         }
@@ -148,6 +160,11 @@ export async function findBuild(
   };
 }
 
+interface Poll {
+  readonly interval?: number;
+  readonly timeout?: number;
+}
+
 const PROCESSING_TIMEOUT = 90 * 60 * SECOND;
 /** How long a refused duplicate upload may take to appear as the build Apple already has. */
 const REDUNDANT_UPLOAD_GRACE = 20 * 60 * SECOND;
@@ -159,7 +176,7 @@ const REDUNDANT_UPLOAD_GRACE = 20 * 60 * SECOND;
 export async function waitForProcessedBuild(
   client: AppStoreConnect,
   app: MobileApp,
-  options: { readonly interval?: number; readonly timeout?: number } = {},
+  options: Poll = {},
 ): Promise<TestFlightBuild> {
   const deadline = Date.now() + (options.timeout ?? PROCESSING_TIMEOUT);
   for (;;) {
@@ -169,6 +186,26 @@ export async function waitForProcessedBuild(
       throw new Error(`TestFlight build ${app.build} is ${build.processingState}.`);
     if (Date.now() > deadline)
       throw new Error(`TestFlight build ${app.build} was not processed in time.`);
+    await new Promise((settle) => setTimeout(settle, options.interval ?? 30 * SECOND));
+  }
+}
+
+/** How long a processed build may stay unknown to the requests that name it. */
+const BUILD_REFERENCE_TIMEOUT = 15 * 60 * SECOND;
+
+/**
+ * Runs a request that names the build. App Store Connect lists a build as processed minutes before
+ * every endpoint accepts it, and answers 404 meanwhile; the requests that name it are idempotent.
+ */
+async function onceBuildIsKnown<T>(request: () => Promise<T>, options: Poll = {}): Promise<T> {
+  const deadline = Date.now() + (options.timeout ?? BUILD_REFERENCE_TIMEOUT);
+  for (;;) {
+    try {
+      return await request();
+    } catch (error) {
+      if (!(error instanceof AppStoreConnectError && error.status === 404)) throw error;
+      if (Date.now() > deadline) throw error;
+    }
     await new Promise((settle) => setTimeout(settle, options.interval ?? 30 * SECOND));
   }
 }
@@ -312,7 +349,7 @@ export async function publishTestFlight(options: {
   readonly client?: AppStoreConnect;
   readonly credentials?: AppStoreConnectCredentials;
   readonly uploadPackage?: typeof upload;
-  readonly poll?: { readonly interval?: number; readonly timeout?: number };
+  readonly poll?: Poll;
 }): Promise<TestFlightReceipt> {
   const { app, publicBeta, artifactPath } = certifiedBuild(options.bundlePath);
   if (app.id !== MOBILE_APP_ID) throw new Error("The iOS build is not Nodex Mobile.");
@@ -342,19 +379,28 @@ export async function publishTestFlight(options: {
   let build = await waitForProcessedBuild(client, app, options.poll);
 
   if (notes !== null) {
-    await setTesterNotes(client, build.id, notes);
+    const { id } = build;
     const group = await findGroup(client, TESTFLIGHT_PUBLIC_GROUP);
-    await client.request("POST", `/v1/betaGroups/${group}/relationships/builds`, {
-      data: [{ type: "builds", id: build.id }],
-    });
+    await onceBuildIsKnown(() => setTesterNotes(client, id, notes), options.poll);
+    await onceBuildIsKnown(
+      () =>
+        client.request("POST", `/v1/betaGroups/${group}/relationships/builds`, {
+          data: [{ type: "builds", id }],
+        }),
+      options.poll,
+    );
     build = (await findBuild(client, app)) ?? build;
     if (!SUBMITTED_STATES.has(build.externalState ?? "")) {
-      await client.request("POST", "/v1/betaAppReviewSubmissions", {
-        data: {
-          type: "betaAppReviewSubmissions",
-          relationships: { build: { data: { type: "builds", id: build.id } } },
-        },
-      });
+      await onceBuildIsKnown(
+        () =>
+          client.request("POST", "/v1/betaAppReviewSubmissions", {
+            data: {
+              type: "betaAppReviewSubmissions",
+              relationships: { build: { data: { type: "builds", id } } },
+            },
+          }),
+        options.poll,
+      );
       build = (await findBuild(client, app)) ?? build;
     }
   }
