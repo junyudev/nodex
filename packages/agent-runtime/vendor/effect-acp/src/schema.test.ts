@@ -35,6 +35,28 @@ describe("pinned ACP wire schemas", () => {
     expect(Schema.is(V2.AvailableCommand)(v2Command)).toBe(false);
   });
 
+  it.each([V1.MessageMcpRequest, V2.MessageMcpRequest])(
+    "requires a session for a tool-attributed MCP message",
+    (schema) => {
+      const accepts = Schema.is(schema);
+      const request = { serverId: "mcp-1", requestId: "request-1", method: "tools/list" };
+      expect(accepts(request)).toBe(true);
+      expect(accepts({ ...request, toolCallId: null })).toBe(true);
+      expect(accepts({ ...request, toolCallId: "tool-1", sessionId: "session-1" })).toBe(true);
+      expect(accepts({ ...request, toolCallId: "tool-1" })).toBe(false);
+      expect(accepts({ ...request, toolCallId: "tool-1", sessionId: null })).toBe(false);
+    },
+  );
+
+  it("rejects v1 string values explicitly tagged as boolean", () => {
+    const accepts = Schema.is(V1.SetSessionConfigOptionRequest);
+    const request = { sessionId: "session-1", configId: "option" };
+    expect(accepts({ ...request, value: "model" })).toBe(true);
+    expect(accepts({ ...request, type: "future-type", value: "model" })).toBe(true);
+    expect(accepts({ ...request, type: "boolean", value: false })).toBe(true);
+    expect(accepts({ ...request, type: "boolean", value: "false" })).toBe(false);
+  });
+
   it("rejects a notice without a title in either generation", () => {
     const notice = {
       sessionId: "session-1",

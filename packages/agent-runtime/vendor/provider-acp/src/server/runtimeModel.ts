@@ -63,6 +63,33 @@ export interface AcpToolCallState {
   readonly data: Record<string, unknown>;
 }
 
+type AcpUsageField = "usedTokens" | "maxTokens" | "cost";
+
+export type AcpContextUsage = Pick<Partial<ThreadTokenUsageSnapshot>, AcpUsageField>;
+
+type AcpContextUsagePatch = {
+  readonly [Field in AcpUsageField]?: AcpContextUsage[Field] | null;
+};
+
+export function applyAcpContextUsagePatch(
+  previous: AcpContextUsage | null | undefined,
+  patch: AcpContextUsagePatch,
+): AcpContextUsage {
+  const usedTokens = patch.usedTokens === undefined ? previous?.usedTokens : patch.usedTokens;
+  const maxTokens = patch.maxTokens === undefined ? previous?.maxTokens : patch.maxTokens;
+  const cost = patch.cost === undefined ? previous?.cost : patch.cost;
+  return {
+    ...(usedTokens == null ? {} : { usedTokens }),
+    ...(maxTokens == null ? {} : { maxTokens }),
+    ...(cost == null ? {} : { cost }),
+  };
+}
+
+export function acpContextUsageSnapshot(usage: AcpContextUsage): ThreadTokenUsageSnapshot | null {
+  if (usage.usedTokens === undefined) return null;
+  return { ...usage, usedTokens: usage.usedTokens };
+}
+
 export interface AcpAgentTerminalState {
   readonly command?: string;
   readonly cwd?: string;
@@ -289,7 +316,7 @@ export type AcpParsedSessionEvent =
     }
   | {
       readonly _tag: "UsageUpdated";
-      readonly usage: ThreadTokenUsageSnapshot;
+      readonly usage: AcpContextUsagePatch;
       readonly rawPayload: unknown;
     }
   | {
@@ -1922,9 +1949,11 @@ export function parseSessionUpdateEvent(params: EffectAcpSchema.SessionNotificat
       events.push({
         _tag: "UsageUpdated",
         usage: {
-          usedTokens: upd.used,
-          ...(upd.size > 0 ? { maxTokens: upd.size } : {}),
-          ...(upd.cost && currency ? { cost: { amount: upd.cost.amount, currency } } : {}),
+          ...(upd.used === undefined ? {} : { usedTokens: upd.used }),
+          ...(upd.size === undefined ? {} : { maxTokens: (upd.size ?? 0) > 0 ? upd.size : null }),
+          ...(upd.cost === undefined
+            ? {}
+            : { cost: upd.cost && currency ? { amount: upd.cost.amount, currency } : null }),
         },
         rawPayload: params,
       });
