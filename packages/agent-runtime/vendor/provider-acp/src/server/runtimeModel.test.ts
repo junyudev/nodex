@@ -5,6 +5,8 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import {
   decideToolCallUpdateEmission,
   applyAcpAgentTerminalUpdate,
+  applyAcpContextUsagePatch,
+  acpContextUsageSnapshot,
   acpContentBlockDisplayText,
   embeddedTerminalIdsFromSessionUpdate,
   extractMcpToolCallIdentity,
@@ -37,6 +39,33 @@ function toolCallFromUpdate(
 }
 
 describe("AcpRuntimeModel", () => {
+  it("merges partial context usage and retains window and cost across missing occupancy", () => {
+    const updates = [
+      { size: 10_000, cost: { amount: 0.1, currency: "USD" } },
+      { used: 100 },
+      { used: null, size: 20_000 },
+      { used: 0 },
+      { size: null, cost: null },
+    ];
+    let usage = {};
+    const snapshots = updates.map((update) => {
+      const event = parseSessionUpdateEvent({
+        sessionId: "session-1",
+        update: { sessionUpdate: "usage_update", ...update },
+      }).events[0];
+      if (event?._tag !== "UsageUpdated") throw new Error("Expected a usage patch");
+      usage = applyAcpContextUsagePatch(usage, event.usage);
+      return acpContextUsageSnapshot(usage);
+    });
+    expect(snapshots).toEqual([
+      null,
+      { usedTokens: 100, maxTokens: 10_000, cost: { amount: 0.1, currency: "USD" } },
+      null,
+      { usedTokens: 0, maxTokens: 20_000, cost: { amount: 0.1, currency: "USD" } },
+      { usedTokens: 0 },
+    ]);
+  });
+
   it("parses session mode state from typed ACP session setup responses", () => {
     const modeState = parseSessionModeState({
       sessionId: "session-1",

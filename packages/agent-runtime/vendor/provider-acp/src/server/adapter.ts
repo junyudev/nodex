@@ -107,6 +107,8 @@ import * as McpProviderSessions from "@nodex/provider-core/server/McpProviderSes
 import * as McpProviderSession from "@nodex/provider-core/server/mcpSession";
 import {
   applyAcpAgentTerminalUpdate,
+  applyAcpContextUsagePatch,
+  acpContextUsageSnapshot,
   acpContentBlockDisplayText,
   acpReportedToolResult,
   acpToolContentBlocks,
@@ -121,6 +123,7 @@ import {
   parseSessionUpdateEvent,
   toolCallVisibleOutputChanged,
   withTrackedPermissionToolCall,
+  type AcpContextUsage,
   type AcpPlanUpdate,
   type AcpAgentTerminalState,
   type AcpSessionModeState,
@@ -2577,7 +2580,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         // session/load replays history before activeSessionId names the loaded session.
         const loadingSessionId = yield* Ref.make<string | null>(null);
         const contextUsageBySessionId = yield* Ref.make(
-          new Map<string, ThreadTokenUsageSnapshot>(),
+          new Map<string, AcpContextUsage>(),
         );
         const nativeMetadataBySessionId = yield* Ref.make(
           new Map<string, OrchestrationV2ProviderThreadNativeMetadata>(),
@@ -2585,6 +2588,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const providerThreadByNativeSessionId = yield* Ref.make(
           new Map<string, OrchestrationV2ProviderThread>(),
         );
+        const clearContextOccupancy = (context: ActiveAcpTurn) => {
+          const priorSnapshot = context.contextUsage;
+          context.contextUsage = null;
+          return Ref.update(contextUsageBySessionId, (current) =>
+            new Map(current).set(
+              context.nativeThreadId,
+              applyAcpContextUsagePatch(current.get(context.nativeThreadId) ?? priorSnapshot, {
+                usedTokens: null,
+              }),
+            ),
+          );
+        };
         const plansBySessionId = new Map<string, ActiveAcpTurn["plans"]>();
         const activeSessionSetup =
           yield* Ref.make<AcpSessionRuntime.AcpSessionRuntimeStartResult | null>(null);
@@ -5208,12 +5223,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 : { beforeTokenCount: context.contextUsage.usedTokens }),
             };
             if (status === "completed") {
-              context.contextUsage = null;
-              yield* Ref.update(contextUsageBySessionId, (current) => {
-                const updated = new Map(current);
-                updated.delete(context.nativeThreadId);
-                return updated;
-              });
+              yield* clearContextOccupancy(context);
               // A completion projected at turn end must not swallow the agent's later real one.
               yield* markSessionCompacted(
                 context.nativeThreadId,
@@ -6272,12 +6282,19 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               (event) => event._tag === "UsageUpdated" || event._tag === "SessionInfoUpdated",
             );
             if (stateEvent === undefined) return;
+            const knownProviderThread = (yield* Ref.get(providerThreadByNativeSessionId)).get(
+              notification.sessionId,
+            );
             if (stateEvent._tag === "UsageUpdated") {
-              yield* Ref.update(contextUsageBySessionId, (current) =>
-                new Map(current).set(notification.sessionId, stateEvent.usage),
-              );
+              const usage = yield* Ref.modify(contextUsageBySessionId, (current) => {
+                const next = applyAcpContextUsagePatch(
+                  current.get(notification.sessionId) ?? knownProviderThread?.contextUsage,
+                  stateEvent.usage,
+                );
+                return [next, new Map(current).set(notification.sessionId, next)] as const;
+              });
               if (context?.nativeThreadId === notification.sessionId) {
-                context.contextUsage = stateEvent.usage;
+                context.contextUsage = acpContextUsageSnapshot(usage);
               }
             } else {
               const metadata = yield* Ref.modify(nativeMetadataBySessionId, (current) => {
@@ -6291,17 +6308,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 context.nativeMetadata = metadata;
               }
             }
-            const knownProviderThread = (yield* Ref.get(providerThreadByNativeSessionId)).get(
-              notification.sessionId,
-            );
             if (knownProviderThread !== undefined) {
               const now = yield* DateTime.now;
+              const usage = (yield* Ref.get(contextUsageBySessionId)).get(notification.sessionId);
               const providerThread: OrchestrationV2ProviderThread = {
                 ...knownProviderThread,
                 contextUsage:
-                  (yield* Ref.get(contextUsageBySessionId)).get(notification.sessionId) ??
-                  knownProviderThread.contextUsage ??
-                  null,
+                  usage === undefined
+                    ? (knownProviderThread.contextUsage ?? null)
+                    : acpContextUsageSnapshot(usage),
                 nativeMetadata:
                   (yield* Ref.get(nativeMetadataBySessionId)).get(notification.sessionId) ??
                   knownProviderThread.nativeMetadata ??
@@ -9219,12 +9234,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             settledStatus === "completed" &&
             !context.tools.keys().some((id) => id.startsWith("acp-compaction:"))
           ) {
-            context.contextUsage = null;
-            yield* Ref.update(contextUsageBySessionId, (current) => {
-              const updated = new Map(current);
-              updated.delete(context.nativeThreadId);
-              return updated;
-            });
+            yield* clearContextOccupancy(context);
             const nativeItemId = `${context.nativeTurnId}:compaction`;
             yield* emitProviderEvent({
               type: "turn_item.updated",
@@ -10142,13 +10152,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               completed,
               itemOrdinals: new Map(),
               outgoingPrompt:
-                (yield* Ref.get(activeSessionSetup))?.initializeResult.protocolVersion === 2
+                (yield* Ref.get(activeSessionSetup))?.protocolGeneration === 2
                   ? promptParts?.prompt
                   : undefined,
               user: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
               assistant: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
               reasoning: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
-              contextUsage: rememberedContextUsage ?? turnInput.providerThread.contextUsage ?? null,
+              contextUsage:
+                rememberedContextUsage === undefined
+                  ? (turnInput.providerThread.contextUsage ?? null)
+                  : acpContextUsageSnapshot(rememberedContextUsage),
               nativeMetadata: initialNativeMetadata,
               tools: new Map(),
               stoppedToolCallIds: new Set(),

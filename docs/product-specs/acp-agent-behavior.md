@@ -124,12 +124,14 @@ actual applied state. Run admission captures its own model selection, so editing
 Composer cannot rewrite queued work.
 
 Conversation events retain text, thought, tools, plans, files, usage, supported images and native
-extensions through the existing normalized Runtime history. Completed image reads keep an owned
-copy or name the unavailable source. Identified MCP calls keep typed results and any supported,
-bounded result images on the original tool step. ACP Agents offer Ask for approval
-and Full access; native permission requests and client terminals follow the chat's mode, and
-questions that need user information remain interactive. Dedicated compatibility adapters require
-evidence of their native capability and never infer it solely from an executable basename.
+extensions through the existing normalized Runtime history. ACP v2 Agents can update context
+occupancy, window size, and cost independently. An omitted field keeps its previous value, and an
+explicit null clears it. Completed image reads keep an owned copy or name the unavailable source.
+Identified MCP calls keep typed results and any supported, bounded result images on the original
+tool step. ACP Agents offer Ask for approval and Full access. Native permission requests and client
+terminals follow the chat's mode. Questions that need user information remain interactive. Dedicated
+compatibility adapters require evidence of their native capability and never infer it solely from
+an executable basename.
 
 Claude ACP follows native working and idle state only after actual v2 wire negotiation. A finished
 foreground Run can retain live native child work, including nested children, and later status or

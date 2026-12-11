@@ -163,6 +163,8 @@ peerDependencyRules:
     - vite
 
 minimumReleaseAgeExclude:
+  # Match the pinned ACP v1 and v2 schemas in the scripted agents.
+  - "@agentclientprotocol/sdk@2.15.0"
   # Recently published tooling in the Expo SDK 58 lockfile.
   - "@expo/cli@58.1.19"
   - "@expo/config-plugins@58.0.12"

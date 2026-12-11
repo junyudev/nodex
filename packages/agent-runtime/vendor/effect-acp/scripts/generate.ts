@@ -13,8 +13,8 @@ import { Command, Flag } from "effect/cli";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-const V2_SCHEMA_RELEASE = "schema-v2.0.0-beta.3";
-const V1_SCHEMA_RELEASE = "schema-v1.34.1";
+const V2_SCHEMA_RELEASE = "schema-v2.0.0-beta.7";
+const V1_SCHEMA_RELEASE = "schema-v1.38.0";
 
 interface GenerateCommandError {
   readonly _tag: "GenerateCommandError";
@@ -166,6 +166,78 @@ function isJsonArray(value: Schema.Json | undefined): value is ReadonlyArray<Sch
   return Array.isArray(value);
 }
 
+function isSchemaObject(
+  value: Schema.Json | undefined,
+): value is Readonly<Record<string, Schema.Json>> {
+  return value !== undefined && value !== null && typeof value === "object" && !isJsonArray(value);
+}
+
+function singleRequiredProperty(schema: Schema.Json | undefined) {
+  if (!isSchemaObject(schema) || !isSchemaObject(schema.properties)) return undefined;
+  if (Object.keys(schema).length !== 2 || Object.keys(schema.properties).length !== 1)
+    return undefined;
+  const [entry] = Object.entries(schema.properties);
+  const required = schema.required;
+  if (
+    entry === undefined ||
+    !isJsonArray(required) ||
+    required.length !== 1 ||
+    required[0] !== entry[0]
+  )
+    return undefined;
+  return entry;
+}
+
+// A string toolCallId requires a string sessionId. Keep the unattributed and
+// attributed forms as disjoint branches so both validation and generated types
+// express the requirement.
+function normalizeStringPropertyImplication(
+  schema: Record<string, Schema.Json>,
+): Record<string, Schema.Json> {
+  const { if: condition, then: consequence, properties, ...base } = schema;
+  const antecedent = singleRequiredProperty(condition);
+  const consequent = singleRequiredProperty(consequence);
+  if (
+    !isSchemaObject(properties) ||
+    antecedent === undefined ||
+    consequent === undefined ||
+    JSON.stringify(antecedent[1]) !== '{"type":"string"}' ||
+    JSON.stringify(consequent[1]) !== '{"type":"string"}' ||
+    base.else !== undefined ||
+    base.anyOf !== undefined ||
+    base.oneOf !== undefined
+  )
+    throw new Error("Unsupported ACP conditional schema");
+
+  const [when] = antecedent;
+  const [required] = consequent;
+  const nonNullProperty = (key: string) => {
+    const property = properties[key];
+    if (!isSchemaObject(property) || !isJsonArray(property.anyOf) || property.anyOf.length !== 2)
+      throw new Error("Expected a nullable ACP attribution property");
+    const [reference, nil] = property.anyOf;
+    if (
+      !isSchemaObject(reference) ||
+      typeof reference.$ref !== "string" ||
+      JSON.stringify(nil) !== '{"type":"null"}'
+    )
+      throw new Error("Expected a nullable ACP identifier reference");
+    const { anyOf: _alternatives, ...annotations } = property;
+    return { ...reference, ...annotations };
+  };
+  return {
+    ...base,
+    properties,
+    anyOf: [
+      { properties: { [when]: { type: "null" } } },
+      {
+        properties: { [when]: nonNullProperty(when), [required]: nonNullProperty(required) },
+        required: [when, required],
+      },
+    ],
+  };
+}
+
 // Keywords whose value maps names to subschemas, so a property named `anyOf` or
 // `type` is never read as a keyword of the map itself.
 const SCHEMA_MAP_KEYWORDS = new Set([
@@ -246,6 +318,78 @@ function withForbiddenPropertyNames(
   };
 }
 
+// The Effect generator accepts `not: {}` as Never but lacks other exclusions.
+// Translate ACP's discriminator exclusions into equivalent string patterns.
+function normalizeExclusions(normalizedObject: Record<string, Schema.Json>): void {
+  const exclusion = normalizedObject.not;
+  if (exclusion === undefined) return;
+  if (!isSchemaObject(exclusion)) throw new Error("Unsupported ACP schema exclusion");
+  if (Object.keys(normalizedObject).length === 1 && Object.keys(exclusion).length === 0) return;
+
+  const propertyExclusion = singleRequiredProperty(exclusion);
+  if (propertyExclusion !== undefined) {
+    const [key, denied] = propertyExclusion;
+    const properties = normalizedObject.properties;
+    if (
+      !isSchemaObject(denied) ||
+      Object.keys(denied).length !== 1 ||
+      typeof denied.const !== "string" ||
+      !isSchemaObject(properties) ||
+      Object.hasOwn(properties, key)
+    )
+      throw new Error("Unsupported ACP property value exclusion");
+    // The v1 string-value setter accepts omitted or unrecognized tags, but
+    // a request explicitly tagged boolean must carry a boolean value.
+    normalizedObject.properties = {
+      ...properties,
+      [key]: {
+        anyOf: [
+          { type: "string", pattern: `^(?!${RegExp.escape(denied.const)}$)[\\s\\S]*$` },
+          { type: "boolean" },
+          { type: "number" },
+          { type: "null" },
+          { type: "array", items: {} },
+          { type: "object", additionalProperties: true },
+        ],
+      },
+    };
+    delete normalizedObject.not;
+    return;
+  }
+
+  if (!isJsonArray(exclusion.anyOf)) throw new Error("Unsupported ACP schema exclusion");
+  const excluded = exclusion.anyOf.map((variant) => {
+    if (!isSchemaObject(variant)) throw new Error("Invalid ACP excluded variant");
+    const properties = variant.properties;
+    if (!isSchemaObject(properties)) throw new Error("Invalid ACP excluded properties");
+    const entries = Object.entries(properties);
+    const entry = entries[0];
+    if (entries.length !== 1 || entry === undefined) throw new Error("Invalid ACP discriminator");
+    const [key, schema] = entry;
+    if (!isSchemaObject(schema) || typeof schema.const !== "string")
+      throw new Error("Invalid ACP discriminator value");
+    return { key, value: schema.const };
+  });
+  const discriminator = excluded[0]?.key;
+  const properties = normalizedObject.properties;
+  if (
+    discriminator === undefined ||
+    excluded.some((entry) => entry.key !== discriminator) ||
+    !isSchemaObject(properties)
+  )
+    throw new Error("Unsupported ACP discriminator exclusion");
+  const property = properties[discriminator];
+  if (!isSchemaObject(property)) throw new Error("Missing ACP discriminator property");
+  normalizedObject.properties = {
+    ...properties,
+    [discriminator]: {
+      ...property,
+      pattern: `^(?!(?:${excluded.map(({ value }) => RegExp.escape(value)).join("|")})$)[\\s\\S]*$`,
+    },
+  };
+  delete normalizedObject.not;
+}
+
 function normalizeSchemaKeywords(value: Schema.Json): Schema.Json {
   if (isJsonArray(value)) {
     return value.map(normalizeSchemaKeywords);
@@ -258,66 +402,24 @@ function normalizeSchemaKeywords(value: Schema.Json): Schema.Json {
     withForbiddenPropertyNames(value),
     normalizeSchemaKeywords,
   );
-  // ACP's forward-compatible variants exclude known discriminator values.
-  // The Effect generator does not support `not`; express this exact exclusion
-  // as a string pattern while preserving validation of the known variants.
-  // `{ not: {} }` admits no value, which Effect imports as `Never`.
-  const isEmptyExclusion =
-    Object.keys(normalizedObject).length === 1 && JSON.stringify(normalizedObject.not) === "{}";
-  if (normalizedObject.not !== undefined && !isEmptyExclusion) {
-    const exclusion = normalizedObject.not;
-    if (
-      exclusion === null ||
-      typeof exclusion !== "object" ||
-      isJsonArray(exclusion) ||
-      !isJsonArray(exclusion.anyOf)
-    ) {
-      throw new Error("Unsupported ACP schema exclusion");
+  normalizeExclusions(normalizedObject);
+  // An unconstrained anyOf arm admits every JSON value. Decode it first so
+  // a structured arm cannot strip fields from a value ACP preserves as sent.
+  const alternatives = normalizedObject.anyOf;
+  if (isJsonArray(alternatives)) {
+    const openIndex = alternatives.findIndex(
+      (member) => isSchemaObject(member) && Object.keys(member).every(isAnnotationKeyword),
+    );
+    if (openIndex > 0) {
+      normalizedObject.anyOf = [
+        alternatives[openIndex]!,
+        ...alternatives.slice(0, openIndex),
+        ...alternatives.slice(openIndex + 1),
+      ];
     }
-    const excluded = exclusion.anyOf.map((variant) => {
-      if (variant === null || typeof variant !== "object" || isJsonArray(variant))
-        throw new Error("Invalid ACP excluded variant");
-      const properties = variant.properties;
-      if (properties === null || typeof properties !== "object" || isJsonArray(properties))
-        throw new Error("Invalid ACP excluded properties");
-      const entries = Object.entries(properties);
-      const entry = entries[0];
-      if (entries.length !== 1 || entry === undefined) throw new Error("Invalid ACP discriminator");
-      const [key, schema] = entry;
-      if (
-        schema === null ||
-        typeof schema !== "object" ||
-        isJsonArray(schema) ||
-        typeof schema.const !== "string"
-      )
-        throw new Error("Invalid ACP discriminator value");
-      return { key, value: schema.const };
-    });
-    const discriminator = excluded[0]?.key;
-    const properties = normalizedObject.properties;
-    if (
-      discriminator === undefined ||
-      excluded.some((entry) => entry.key !== discriminator) ||
-      properties === null ||
-      typeof properties !== "object" ||
-      isJsonArray(properties)
-    )
-      throw new Error("Unsupported ACP discriminator exclusion");
-    const property = properties[discriminator];
-    if (property === null || typeof property !== "object" || isJsonArray(property))
-      throw new Error("Missing ACP discriminator property");
-    normalizedObject.properties = {
-      ...properties,
-      [discriminator]: {
-        ...property,
-        pattern: `^(?!(?:${excluded.map(({ value }) => RegExp.escape(value)).join("|")})$)[\\s\\S]*$`,
-      },
-    };
-    delete normalizedObject.not;
   }
   // ACP narrows an error's `data` for particular codes with `if`/`then`. Effect
-  // has no conditional schema; the open `ErrorData` variant still admits that
-  // data, so dropping the condition only stops requiring it.
+  // has no conditional schema. Error data stays open and preserves the payload.
   if (normalizedObject.if !== undefined || normalizedObject.then !== undefined) {
     const condition = normalizedObject.if;
     const code =
@@ -331,7 +433,7 @@ function normalizeSchemaKeywords(value: Schema.Json): Schema.Json {
       Object.keys(code).join() !== "code" ||
       normalizedObject.else !== undefined
     )
-      throw new Error("Unsupported ACP conditional schema");
+      return normalizeStringPropertyImplication(normalizedObject);
     delete normalizedObject.if;
     delete normalizedObject.then;
   }
@@ -406,12 +508,13 @@ function normalizeSchemaKeywords(value: Schema.Json): Schema.Json {
   };
 }
 
-// The JSON types a property schema admits, when it is a plain type, a string
-// constant or a union of those.
+// Compare plain types, references, string literals, and unions when an
+// intersection narrows a declared property.
 function propertyTypes(schema: Schema.Json): ReadonlySet<string> | undefined {
   if (schema === null || typeof schema !== "object" || isJsonArray(schema)) return undefined;
   if (typeof schema.const === "string") return new Set(["string"]);
   if (typeof schema.type === "string") return new Set([schema.type]);
+  if (typeof schema.$ref === "string") return new Set([schema.$ref]);
   if (!isJsonArray(schema.anyOf)) return undefined;
   const types = new Set<string>();
   for (const member of schema.anyOf) {

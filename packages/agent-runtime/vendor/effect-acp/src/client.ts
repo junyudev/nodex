@@ -19,7 +19,7 @@ import * as AcpRpcs from "./rpc.ts";
 import * as AcpSchema from "./compat.ts";
 import * as AcpSchemaV1 from "./_generated/schema-v1.gen.ts";
 import * as AcpSchemaV2 from "./_generated/schema.gen.ts";
-import { AGENT_METHODS, CLIENT_METHODS } from "./_generated/meta.gen.ts";
+import { AGENT_METHODS, CLIENT_METHODS, PROTOCOL_VERSION } from "./_generated/meta.gen.ts";
 import {
   callRpc,
   decodeExtNotificationRegistration,
@@ -710,6 +710,10 @@ function normalizeV1SessionUpdate(
   const shared = normalizeSharedSessionUpdate(notification.update);
   if (shared !== undefined) return { ...notification, update: shared };
   const update = notification.update;
+  if (update.sessionUpdate === "usage_update") {
+    // v1 reports a snapshot. An omitted cost clears the previous snapshot's cost.
+    return { ...notification, update: { ...update, cost: update.cost ?? null } };
+  }
   if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
     // v1 defines a null tool name as unchanged; v2 consumers read null as a clear.
     const { name, content, ...rest } = update;
@@ -868,7 +872,7 @@ function toV2InitializeRequest(
 ): AcpSchemaV2.InitializeRequest {
   const capabilities = request.clientCapabilities;
   return {
-    protocolVersion: 2,
+    protocolVersion: PROTOCOL_VERSION,
     info: request.clientInfo ?? { name: "nodex", version: "unknown" },
     capabilities: {
       ...(capabilities?.auth?.terminal === true ? { auth: { terminal: {} } } : {}),
