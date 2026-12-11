@@ -21,6 +21,7 @@ export const taskView = (task: OrchestratorMcpDelegateTaskResult): TaskView => (
       ? null
       : { status: task.latestTerminalStatus, summary: task.latestTerminalSummary },
   hasPendingFollowUps: task.hasPendingChildRuns,
+  ...(task.backgroundWork === undefined ? {} : { backgroundWork: task.backgroundWork }),
   pendingQuestions: task.pendingQuestions,
   questions: task.questions,
   pendingApproval: task.pendingApproval,

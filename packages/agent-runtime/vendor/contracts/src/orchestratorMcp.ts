@@ -28,6 +28,7 @@ import { ThreadLinkedPullRequest } from "./threadPullRequest.ts";
 import {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
+  OrchestrationV2DelegatedTaskBackgroundWork,
   OrchestrationV2RunStatus,
   OrchestrationV2RunRecoverySummaryJson,
   OrchestrationV2TurnItemStatus,
@@ -240,6 +241,7 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   workState: Schema.Literals(["working", "recovering", "waiting_for_children", "result_available"]),
   recovery: Schema.optional(Schema.NullOr(OrchestratorMcpTaskRecovery)),
   hasPendingChildRuns: Schema.Boolean,
+  backgroundWork: Schema.optional(OrchestrationV2DelegatedTaskBackgroundWork),
   latestTerminalRunId: Schema.NullOr(RunId),
   latestTerminalStatus: Schema.NullOr(OrchestratorMcpTerminalDelegatedTaskStatus),
   latestTerminalSummary: Schema.NullOr(Schema.String),

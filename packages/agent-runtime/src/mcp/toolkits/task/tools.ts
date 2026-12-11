@@ -1,6 +1,7 @@
 import {
   NodeId,
   NonNegativeInt,
+  OrchestrationV2DelegatedTaskBackgroundWork,
   OrchestrationV2RunStatus,
   OrchestrationV2UserInputQuestion,
   OrchestrationV2DispatchCommandResult,
@@ -77,6 +78,7 @@ export const TaskView = Schema.Struct({
   hasPendingFollowUps: Schema.Boolean.annotate({
     description: "Follow-up turns are queued or running in the task's conversation.",
   }),
+  backgroundWork: Schema.optional(OrchestrationV2DelegatedTaskBackgroundWork),
   pendingQuestions: Schema.Array(OrchestratorMcpPendingTaskQuestion),
   questions: Schema.Array(OrchestratorMcpDeliveredTaskQuestion),
   pendingApproval: OrchestratorMcpPendingTaskApproval,

@@ -22,6 +22,7 @@ import {
   resolveConversationRewindTargets,
 } from "@nodex/runtime-shared/orchestrationV2Rewind";
 import { delegatedResultReceipts } from "./DelegatedResultReceipt.ts";
+import { summarizeDelegatedTaskBackgroundWork } from "./DelegatedTaskState.ts";
 import { SIDE_CHAT_BOUNDARY_TEXT } from "../nodex/SideChat.ts";
 import {
   selectAsyncQuestionReplyBatch,
@@ -676,8 +677,14 @@ function delegatedCompletionWakeDetail(
     .map((taskId) => {
       const task = tasks.find((candidate) => candidate.id === taskId);
       const label = `Delegated task ${taskId}${task?.title == null ? "" : ` (${task.title})`}${task === undefined ? " reached a terminal state" : ` [${task.status}]`}`;
+      const background = (task?.backgroundWork ?? [])
+        .map(
+          ({ name, startedAt }) =>
+            `\nStill running: ${name} (${startedAt === null ? "start time unavailable" : `started ${startedAt}`})`,
+        )
+        .join("");
       if (task?.result != null && task.result.length > 0) {
-        const detail = `${label}:\n${task.result}`;
+        const detail = `${label}:\n${task.result}${background}`;
         const bytes = Buffer.byteLength(detail);
         if (bytes <= remainingBytes) {
           remainingBytes -= bytes;
@@ -685,7 +692,7 @@ function delegatedCompletionWakeDetail(
           return detail;
         }
       }
-      return `${label}. Use task_status with taskId ${taskId} to read the result.`;
+      return `${label}. Use task_status with taskId ${taskId} to read the result.${background}`;
     })
     .join("\n\n");
   return { text, inlinedResults };
@@ -8341,6 +8348,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  // Provider wakes for these kinds start their own reporting turn, even if the
+  // original task's reply is still running when the wake is queued.
+  const backgroundFollowupNotification = (
+    command: Extract<OrchestrationV2Command, { type: "message.dispatch" }>,
+  ) => {
+    const notification = command.notification;
+    switch (notification?.source.kind) {
+      case "command":
+      case "subagent":
+      case "background_task":
+        return notification;
+      default:
+        return undefined;
+    }
+  };
+
+  const canRecordSubagentFollowup = (
+    command: Extract<OrchestrationV2Command, { type: "message.dispatch" }>,
+  ) =>
+    command.scheduledTaskId === undefined &&
+    command.restartContinuationOfRunId === undefined &&
+    command.delegatedCompletion === undefined &&
+    (command.notification === undefined
+      ? command.createdBy === "user" || command.creationSource === "mcp"
+      : backgroundFollowupNotification(command) !== undefined);
+
   // Every Run that a follow-up starts in a delegated child conversation is
   // carried by a task of its own, whether the earlier task is still running,
   // queued behind other work, or already settled. The task owns that Run's
@@ -8351,13 +8384,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
   ) {
-    if (
-      command.scheduledTaskId !== undefined ||
-      command.notification !== undefined ||
-      command.restartContinuationOfRunId !== undefined ||
-      (command.createdBy !== "user" && command.creationSource !== "mcp")
-    )
-      return;
+    if (!canRecordSubagentFollowup(command)) return;
+    const background = backgroundFollowupNotification(command);
     const pending = yield* Ref.get(events);
     const message = pending
       .flatMap((event) =>
@@ -8372,7 +8400,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       child.lineage.relationshipToParent !== "subagent" ||
       parentThreadId === null ||
-      (command.createdBy !== "user" && command.senderThreadId !== parentThreadId)
+      (background === undefined &&
+        command.createdBy !== "user" &&
+        command.senderThreadId !== parentThreadId)
     )
       return;
     const run =
@@ -8389,7 +8419,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       })).runs.find((row) => row.id === message.runId);
     if (run === undefined || run.delegatedTaskId !== undefined) return;
     if (child.forkedFrom?.type !== "node") return;
-    // The original task owns person and Session-only follow-ups.
+    // Person, background and Session-only follow-ups use the original delegator.
     const {
       subagents: [original],
     } = yield* projectionStore
@@ -8402,7 +8432,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     )
       return;
     const ownerRunId =
-      command.createdBy === "agent" ? (command.senderRunId ?? original.runId) : original.runId;
+      command.createdBy === "agent" && background === undefined
+        ? (command.senderRunId ?? original.runId)
+        : original.runId;
     if (ownerRunId === null) return;
     const parent = yield* projectionStore
       .getHostToolAuthorityContext(parentThreadId, ownerRunId)
@@ -8412,6 +8444,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const now = message.createdAt;
     const adapter = yield* providerAdapters.get(run.providerInstanceId);
     const taskId = idAllocator.derive.delegatedTaskNode({ commandId: command.commandId });
+    const prompt =
+      background === undefined
+        ? command.text
+        : [background.summary, background.detail].filter(Boolean).join("\n");
     const task: OrchestrationV2Subagent = {
       threadId: parentThreadId,
       origin: "app_owned",
@@ -8426,7 +8462,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       providerThreadId: run.providerThreadId,
       model: run.modelSelection.model,
       modelSelection: run.modelSelection,
-      prompt: command.text,
+      prompt,
       title: child.title,
       completionWake: "always",
       completionDelivery: { state: "pending", observedByRunId: null },
@@ -8475,7 +8511,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       driver: task.driver,
       providerInstanceId: task.providerInstanceId,
       childThreadId: child.id,
-      prompt: command.text,
+      prompt,
       result: null,
     };
     const emitEvent = emit(events, command);
@@ -12491,10 +12527,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ).pipe(Effect.map((pending) => pending.includes(true)));
 
   const taskResultRun = Effect.fnUntraced(function* (
-    child: Pick<
-      OrchestrationV2ThreadProjection,
-      "thread" | "runs" | "messages" | "subagents" | "providerThreads"
-    >,
+    child: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages" | "subagents">,
     taskId: NodeId,
     settledContinuationOf?: RunId,
   ) {
@@ -12546,7 +12579,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (runs.some((run) => (run.delegatedCompletion?.delivery?.taskIds.length ?? 0) > 0))
       return undefined;
     for (const task of child.subagents) {
-      if (task.runId === null || !owned.has(task.runId)) continue;
+      if (task.origin !== "app_owned" || task.runId === null || !owned.has(task.runId)) continue;
       const delivery = task.completionDelivery?.state;
       if (isTerminalDelegatedTaskStatus(task.status)) {
         if (delivery === "pending" || delivery === "claimed") return undefined;
@@ -12556,23 +12589,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return undefined;
     }
 
-    const roster = child.providerThreads.flatMap((provider) =>
-      (provider.pendingBackgroundTasks ?? []).map((task) => ({ provider, task })),
-    );
-    if (roster.length === 0) return run;
-    const { turnItems } = yield* projectionStore.getThreadRecords(child.thread.id, ["turnItems"], {
-      turnItemIds: roster.flatMap(({ task }) =>
-        task.turnItemId === undefined ? [] : [task.turnItemId],
-      ),
-    });
-    const rosterIsOwned = roster.some(({ provider, task }) => {
-      const itemRunId = turnItems.find((item) => item.id === task.turnItemId)?.runId;
-      if (itemRunId != null) return owned.has(itemRunId);
-      return runs.some(
-        (run) => run.providerThreadId === provider.id && run.ordinal === provider.lastRunOrdinal,
-      );
-    });
-    return rosterIsOwned ? undefined : run;
+    return run;
   });
 
   const planDelegatedCompletionDelivery = Effect.fn(
@@ -12870,6 +12887,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
       const now = yield* DateTime.now;
       const result = subagentResultForRun(childProjection, childRun);
+      const backgroundWork = summarizeDelegatedTaskBackgroundWork(childControls);
       const parentRun =
         task.runId === null
           ? undefined
@@ -12883,6 +12901,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerThreadId: childRun.providerThreadId,
         status: terminalStatus,
         result: result.text,
+        ...(backgroundWork.length === 0 ? {} : { backgroundWork }),
         completedAt: now,
         updatedAt: now,
       };
@@ -14637,8 +14656,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         command.type !== "queue.resume" &&
         command.type !== "runtime-request.respond" &&
-        (command.type !== "message.dispatch" ||
-          (command.createdBy !== "user" && command.creationSource !== "mcp"))
+        (command.type !== "message.dispatch" || !canRecordSubagentFollowup(command))
       )
         return yield* dispatch;
       const parentThreadId = yield* appOwnedSubagentParentThreadId(command.threadId).pipe(
@@ -15020,7 +15038,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     Effect.gen(function* () {
       const child = yield* projectionStore.getThreadRecords(
         childThreadId,
-        ["runs", "messages", "subagents", "providerThreads"],
+        ["runs", "messages", "subagents"],
         { messageRoles: ["user"], taskLifecycleInputs: true },
       );
       return yield* taskResultRun(child, taskId);

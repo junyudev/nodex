@@ -207,6 +207,18 @@ export type LiveBackgroundWorkTask = Exclude<
   { readonly kind: "subagent" }
 >;
 
+/** Provider background work belonging to this conversation, including native subagents. */
+export function conversationBackgroundWork(input: {
+  readonly thread: { readonly id: ThreadId };
+  readonly providerThreads: ReadonlyArray<
+    PendingBackgroundWorkProviderThread & Pick<OrchestrationV2ProviderThread, "appThreadId">
+  >;
+}): ReadonlyArray<PendingBackgroundWorkTask> {
+  return providerRosterTasks(
+    input.providerThreads.filter((thread) => thread.appThreadId === input.thread.id),
+  );
+}
+
 /**
  * Live background tasks of one conversation are its non-subagent provider rosters.
  * Every retained roster belongs to a live provider-thread fact under the activity
@@ -214,15 +226,12 @@ export type LiveBackgroundWorkTask = Exclude<
  * Session activity rolls these same facts up through the root's tree. PR watches
  * and transcript items belong to completion waiting and whole-thread Stop instead.
  */
-export function liveBackgroundWork(input: {
-  readonly thread: { readonly id: ThreadId };
-  readonly providerThreads: ReadonlyArray<
-    PendingBackgroundWorkProviderThread & Pick<OrchestrationV2ProviderThread, "appThreadId">
-  >;
-}): ReadonlyArray<LiveBackgroundWorkTask> {
-  return providerRosterTasks(
-    input.providerThreads.filter((thread) => thread.appThreadId === input.thread.id),
-  ).filter((task): task is LiveBackgroundWorkTask => task.kind !== "subagent");
+export function liveBackgroundWork(
+  input: Parameters<typeof conversationBackgroundWork>[0],
+): ReadonlyArray<LiveBackgroundWorkTask> {
+  return conversationBackgroundWork(input).filter(
+    (task): task is LiveBackgroundWorkTask => task.kind !== "subagent",
+  );
 }
 
 function providerRosterTasks(

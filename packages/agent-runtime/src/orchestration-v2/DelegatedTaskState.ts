@@ -4,6 +4,21 @@ import type {
   OrchestrationV2ThreadProjection,
   OrchestratorMcpDelegateTaskResult,
 } from "@nodex/runtime-contracts";
+import { conversationBackgroundWork } from "@nodex/runtime-shared/orchestrationV2PendingBackgroundWork";
+import * as DateTime from "effect/DateTime";
+
+export function summarizeDelegatedTaskBackgroundWork(
+  child: Pick<OrchestrationV2ThreadProjection, "thread" | "providerThreads">,
+): NonNullable<OrchestrationV2Subagent["backgroundWork"]> {
+  return conversationBackgroundWork(child).map((task) => {
+    const name = (task.command?.trim() || task.description || task.taskId).replace(/\s+/g, " ");
+    const chars = Array.from(name);
+    return {
+      name: chars.length > 120 ? `${chars.slice(0, 119).join("")}…` : name,
+      startedAt: task.startedAt === undefined ? null : DateTime.formatIso(task.startedAt),
+    };
+  });
+}
 
 type TerminalTaskStatus = "completed" | "failed" | "cancelled" | "interrupted";
 export type DelegatedTaskStatus = TerminalTaskStatus | "queued" | "waiting" | "running";

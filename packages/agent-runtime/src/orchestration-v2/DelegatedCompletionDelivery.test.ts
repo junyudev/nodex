@@ -1363,7 +1363,7 @@ const seedRestartCancelledChild = (input: {
   readonly completionWake: "always" | "settled_only";
   readonly continuationPending: boolean;
   /** "completed" seeds a settled turn whose background work the restart cancelled. */
-  readonly runStatus?: "cancelled" | "completed";
+  readonly runStatus?: "cancelled" | "completed" | "running";
   readonly now: DateTime.Utc;
 }) =>
   Effect.gen(function* () {
@@ -1465,6 +1465,277 @@ const seedRestartCancelledChild = (input: {
     });
     return { taskId, childThreadId, childRunId };
   });
+
+const layerBackgroundTaskTest = Layer.mergeAll(
+  layerTest,
+  ProviderContinuationRequests.layer,
+  ProjectionStore.layer,
+).pipe(Layer.provide(SqlitePersistence.layerMemory));
+
+it.layer(layerBackgroundTaskTest)("background work in delegated children", (it) => {
+  it.effect.each(["live", "recovery"] as const)(
+    "settles a child that leaves background work via %s delivery",
+    (path) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+        const now = yield* DateTime.now;
+        const parentThreadId = ThreadId.make(`thread:background-parent-${path}`);
+        const projectId = ProjectId.make(`project:background-parent-${path}`);
+        const parentRunId = RunId.make(`run:background-parent-${path}`);
+        const rootNodeId = NodeId.make(`node:background-parent-${path}`);
+        const seedTaskId = NodeId.make(`node:background-parent-seed-${path}`);
+        yield* seedParentWithTerminalTask({
+          threadId: parentThreadId,
+          projectId,
+          runId: parentRunId,
+          rootNodeId,
+          taskId: seedTaskId,
+          deliveryState: "acknowledged",
+          now,
+        });
+        const { childThreadId, taskId, childRunId } = yield* seedRestartCancelledChild({
+          parentThreadId,
+          projectId,
+          parentRunId,
+          rootNodeId,
+          name: `background-child-${path}`,
+          completionWake: "always",
+          continuationPending: false,
+          runStatus: "running",
+          now,
+        });
+        const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+        const seedTask = parent.subagents.find((task) => task.id === seedTaskId)!;
+        const providerThreadId = parentProviderThreadId(childThreadId);
+        const server = "pnpm --dir web exec vite --port 5182";
+        const childRun = runEvent({
+          threadId: childThreadId,
+          runId: childRunId,
+          ordinal: 1,
+          status: "running",
+          now,
+          providerThreadId,
+        });
+        yield* sink.write({
+          events: [
+            { ...childRun, id: EventId.make(`event:background-child-run-provider-${path}`) },
+            {
+              type: "provider-thread.updated",
+              id: EventId.make(`event:background-child-roster-${path}`),
+              threadId: childThreadId,
+              occurredAt: now,
+              payload: {
+                ...parent.providerThreads[0]!,
+                id: providerThreadId,
+                appThreadId: childThreadId,
+                ownerNodeId: null,
+                nativeThreadRef: { driver, nativeId: "background-child", strength: "strong" },
+                pendingBackgroundTasks: [
+                  { kind: "command", taskId: "vite", command: server, startedAt: now },
+                  { kind: "subagent", taskId: "native-review", description: "Native review" },
+                ],
+              },
+            },
+            {
+              type: "subagent.updated",
+              id: EventId.make(`event:background-native-subagent-${path}`),
+              threadId: childThreadId,
+              runId: childRunId,
+              occurredAt: now,
+              payload: {
+                ...seedTask,
+                id: NodeId.make(`node:background-native-subagent-${path}`),
+                runId: childRunId,
+                threadId: childThreadId,
+                origin: "provider_native",
+                childThreadId: null,
+                status: "running",
+                result: null,
+                completedAt: null,
+              },
+            },
+          ],
+        });
+
+        const finish = (run: OrchestrationV2Run, reply: string, commandId: CommandId) =>
+          sink.write({
+            commandId,
+            events: [
+              {
+                type: "message.updated",
+                id: EventId.make(`event:background-reply:${run.id}`),
+                threadId: childThreadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: {
+                  id: MessageId.make(`message:background-reply:${run.id}`),
+                  threadId: childThreadId,
+                  runId: run.id,
+                  nodeId: null,
+                  role: "assistant",
+                  text: reply,
+                  attachments: [],
+                  streaming: false,
+                  createdBy: "agent",
+                  creationSource: "server",
+                  createdAt: now,
+                  updatedAt: now,
+                },
+              },
+              {
+                type: "run.updated",
+                id: EventId.make(`event:background-completed:${run.id}`),
+                threadId: childThreadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+              },
+            ],
+          });
+        const deliverWake = (expectedTaskId: NodeId) =>
+          Effect.gen(function* () {
+            const request = yield* requests.take;
+            assert.equal(request.threadId, parentThreadId);
+            const wake = request.delegatedCompletion!;
+            assert.equal(wake.parentRunId, parentRunId);
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`command:deliver-${wake.messageId}`),
+              threadId: parentThreadId,
+              messageId: wake.messageId,
+              text: "",
+              attachments: [],
+              createdBy: "agent",
+              creationSource: "server",
+              dispatchMode: { type: "queue_after_active" },
+              delegatedCompletion: { ...wake, taskIds: [expectedTaskId] },
+            });
+            const message = (yield* orchestrator.getThreadProjection(parentThreadId)).messages.find(
+              (row) => row.id === wake.messageId,
+            );
+            assert.deepEqual(message?.delegatedCompletion?.taskIds, [expectedTaskId]);
+            return message!;
+          });
+
+        const followupMessageId = MessageId.make("message:background-command-finished");
+        if (path === "live") {
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("command:background-command-finished"),
+            threadId: childThreadId,
+            messageId: followupMessageId,
+            text: "The build finished.",
+            attachments: [],
+            createdBy: "agent",
+            creationSource: "provider",
+            dispatchMode: { type: "queue_after_active" },
+            notification: {
+              source: { kind: "command" },
+              outcome: "completed",
+              summary: "Build completed",
+              detail: "The build exited successfully.",
+            },
+          });
+          const queued = (yield* orchestrator.getThreadProjection(childThreadId)).runs.find(
+            (run) => run.userMessageId === followupMessageId,
+          )!;
+          assert.equal(queued.status, "queued");
+          assert.isDefined(queued.delegatedTaskId);
+          const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+            (row) => row.id === queued.delegatedTaskId,
+          );
+          assert.equal(task?.runId, parentRunId);
+          assert.equal(task?.title, "background-child-live");
+          assert.equal(task?.prompt, "Build completed\nThe build exited successfully.");
+        }
+
+        const afterSequence = yield* sink.latestSequence();
+        const reply = "The development server is ready.";
+        yield* finish(
+          childRun.payload,
+          reply,
+          path === "recovery"
+            ? reconcileCommandId("background-child-completed")
+            : CommandId.make("command:background-child-completed"),
+        );
+        if (path === "recovery") {
+          const before = yield* orchestrator.getThreadProjection(parentThreadId);
+          assert.equal(before.subagents.find((task) => task.id === taskId)?.status, "running");
+          yield* orchestrator.recoverDelegatedTasks;
+        }
+        const delivery = yield* deliverWake(taskId);
+        assert.include(delivery.text, reply);
+        assert.include(
+          delivery.text,
+          `Still running: ${server} (started ${DateTime.formatIso(now)})`,
+        );
+        assert.include(delivery.text, "Still running: Native review");
+        assert.deepEqual(delivery.delegatedCompletion?.inlinedResults, [{ taskId, result: reply }]);
+        const getOriginal = orchestrator
+          .getThreadProjection(parentThreadId)
+          .pipe(
+            Effect.map((projection) => projection.subagents.find((task) => task.id === taskId)!),
+          );
+        const original = yield* getOriginal;
+        assert.equal(original.status, "completed");
+        assert.equal(original.result, reply);
+        assert.deepEqual(original.backgroundWork, [
+          { name: server, startedAt: DateTime.formatIso(now) },
+          { name: "Native review", startedAt: null },
+        ]);
+        const { terminal } = yield* store.getThreadSubagentOverview({
+          threadId: parentThreadId,
+          taskId,
+        });
+        if (path === "recovery") {
+          assert.equal(terminal.items[0]?.status, "completed");
+          const shell = yield* orchestrator.getThreadShell(childThreadId);
+          assert.isTrue(shell?.pendingBackgroundTasks?.some((item) => item.taskId === "vite"));
+          return;
+        }
+
+        yield* orchestrator.dispatch({
+          type: "delegated_task.completion-delivery.acknowledge",
+          commandId: CommandId.make("command:acknowledge-background-original"),
+          parentThreadId,
+          taskId,
+          observedByRunId: parentRunId,
+        });
+        const acknowledged = yield* getOriginal;
+        yield* sink
+          .stream({ afterSequence, threadId: childThreadId, eventType: "run.updated" })
+          .pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "run.updated" &&
+                event.payload.userMessageId === followupMessageId &&
+                event.payload.status === "starting",
+            ),
+            Stream.runHead,
+          );
+        const followup = (yield* orchestrator.getThreadProjection(childThreadId)).runs.find(
+          (run) => run.userMessageId === followupMessageId,
+        )!;
+        const followupTaskId = followup.delegatedTaskId!;
+        assert.notEqual(followupTaskId, taskId);
+        const laterReply = "The build succeeded.";
+        yield* finish(
+          followup,
+          laterReply,
+          CommandId.make("command:background-followup-completed"),
+        );
+        const secondDelivery = yield* deliverWake(followupTaskId);
+        assert.notEqual(secondDelivery.id, delivery.id);
+        assert.deepEqual(secondDelivery.delegatedCompletion?.inlinedResults, [
+          { taskId: followupTaskId, result: laterReply },
+        ]);
+        assert.deepEqual(yield* getOriginal, acknowledged);
+      }),
+  );
+});
 
 it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
   "subagent follow-ups",

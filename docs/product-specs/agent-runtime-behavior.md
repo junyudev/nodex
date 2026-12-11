@@ -250,11 +250,10 @@ Agent while a reply is recovering starts the next attempt at once with that inpu
 replacing the scheduled continuation. Archiving or deleting the chat ends recovery. A
 delegated task that is recovering stays running for its delegating Agent: its card and
 `task_status` say it is retrying, and the delegating Agent is woken only once the task
-finally succeeds or fails. That ending always reaches the delegating Agent: Nodex settles
-the task and offers its wake as soon as the task's reply ends, retries the handoff when a
-local read or write fails, and rechecks unsettled tasks every minute and whenever an Agent
-process stops, so a missed handoff is repaired while Nodex keeps running rather than at
-the next launch.
+finally succeeds or fails. Nodex delivers the task's reply when it ends and names the
+background work the subagent leaves running, with start times when available. It retries
+the handoff when a local read or write fails and rechecks unsettled tasks every minute and
+whenever an Agent process stops.
 
 Continue on the latest failed reply submits a new follow-up asking the Agent to
 continue from where it left off, with the existing conversation context. It does not
@@ -1146,9 +1145,10 @@ the named tasks through the conversation and Agent that own them: Claude Code st
 in its running process, and a task whose process has already exited leaves the list. Stop all
 sends exactly the listed tasks and never interrupts the Agent's reply or its subagents. The
 composer carries no background status; the sidebar's muted spinner and the summary action's
-dot show that work is live. A delegated task's Stop cancels it the way its delegating Agent
-would: its conversation stops, the tasks it delegated stop, and its pending result is no
-longer delivered.
+dot show that work is live after the reply ends. A subagent's task can finish while its
+conversation still has background work. A delegated task's Stop cancels it the way its
+delegating Agent would: its conversation stops, the tasks it delegated stop, and its pending
+result is no longer delivered.
 
 An image inspection is a `dynamic_tool` step with `viewedImagePath`. When Codex `view_image`,
 Claude Code `Read` or an ACP file read completes, Nodex keeps a copy of the supported image.
@@ -1321,9 +1321,11 @@ task owns returns no taskId. A Steer waiting for the provider Turn to start name
 receiving task. If the message starts a separate Run instead, that Run gets its own task and
 an exact retry returns that task. A restart keeps the interrupted Run's task, which carries
 the restarted Run. Each task also owns the Runs that wake its turn to read delegated results,
-including further wakes started by those Runs. The task settles after all of those Runs and the
-work they delegated have settled. The last of those Runs supplies the result. Later queued turns
-have their own results and can keep working independently.
+including further wakes started by those Runs. Once the task's Runs and the Nodex tasks they
+delegated have settled, the last reply is the task's result. The wake and `task_status` name any
+background work the subagent still had running at settlement. When a command, native subagent,
+or other background task later wakes the subagent, its new reply reports to the original
+delegator as a separate result. Monitor wakes stay in the subagent's conversation.
 
 `task_cancel` stops the subagent conversation identified by any of its task IDs. Its response
 reports the addressed task's status. A Stop authorized for one Run requires separate authority
@@ -1602,7 +1604,8 @@ pages rather than reading every child's control state.
 
 A conversation lists background tasks for as long as its live provider session reports them.
 The provider session updates the list as work starts and ends, including after the reply
-that started it has ended. The list clears when its provider session ends. Claude Code
+that started it has ended. This work remains visible and stoppable after a delegated task
+reports its result. The list clears when its provider session ends. Claude Code
 reports background shells, Monitors and workflows. Codex reports background terminals with
 their exact command text, up to 2,000 characters. Nodex checks the native terminal list
 when it resumes a Codex conversation and reconciles any reported background work when
