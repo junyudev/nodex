@@ -7,6 +7,7 @@ import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { render, settleAsyncRender } from "../../../../test/dom";
 import { installWindowApi } from "../../../../test/browser-globals";
 import { createTestQueryClient, TestQueryProvider } from "../../../../test/query";
+import * as imageAssets from "@/lib/content-image";
 import {
   ContentImageScopeProvider,
   THIS_COMPUTER_IMAGE_SCOPE,
@@ -14,7 +15,11 @@ import {
   type OpenUserAttachmentImagePreviewOptions,
 } from "@/lib/content-image";
 import { conversationImageScope } from "../conversation-markdown-source";
-import { UserAttachmentStrip } from "./user-message-attachments";
+import {
+  UserAttachmentStrip,
+  UserMessageImageGallery,
+  UserMessageImageReference,
+} from "./user-message-attachments";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -83,7 +88,7 @@ describe("UserAttachmentStrip", () => {
     view.unmount();
   });
 
-  test("resolves a mounted Runtime image's exact descriptor to display bytes", async () => {
+  test("opens a Runtime image without a separate original using its single copy read", async () => {
     const invoke = vi.fn(async () => ({
       contentsBase64: "aW1hZ2U=",
       mimeType: "image/png",
@@ -114,17 +119,100 @@ describe("UserAttachmentStrip", () => {
         </ContentImageScopeProvider>
       </TestQueryProvider>,
     );
-    await view.findByRole("button", { name: "Open image preview" });
+    const thumbnail = await view.findByRole("button", { name: "Open image preview" });
+    await act(async () => fireEvent.click(thumbnail));
+    expect(view.getByRole("dialog", { name: "Image preview" }).querySelector("img")?.src).toBe(
+      "data:image/png;base64,aW1hZ2U=",
+    );
     expect(resolveRuntimeAttachment).toHaveBeenCalledExactlyOnceWith(reference);
-    expect(invoke).toHaveBeenCalledExactlyOnceWith("read-file-binary", {
-      hostId: "local",
-      path: "/managed/runtime/attachments/image.png",
-    });
+    expect(imageReads(invoke)).toEqual([
+      ["read-file-binary", { hostId: "local", path: "/managed/runtime/attachments/image.png" }],
+    ]);
     expect(view.container.querySelector("img")?.getAttribute("src")).toBe(
       "data:image/png;base64,aW1hZ2U=",
     );
     view.unmount();
   });
+
+  test.each(["available", "removed"] as const)(
+    "reads a sent image once for its thumbnail and inline reference with its original %s",
+    async (availability) => {
+      const reference = { sourceThreadId: "fork-source", itemId: "message", attachmentId: "photo" };
+      const copySource = buildAgentRuntimeAttachmentSource(reference);
+      const originalSource = buildAgentRuntimeAttachmentSource({
+        ...reference,
+        variant: "original",
+      });
+      const copy = "data:image/jpeg;base64,Y29weQ==";
+      const original = "data:image/png;base64,b3JpZ2luYWw=";
+      const save = vi.spyOn(imageAssets, "downloadImageDataUrl").mockResolvedValue(undefined);
+      let finishOriginalRead!: (value: string) => void;
+      let failOriginalRead!: (error: Error) => void;
+      const originalRead = new Promise<string>((resolve, reject) => {
+        finishOriginalRead = resolve;
+        failOriginalRead = reject;
+      });
+      let finishDecoding!: () => void;
+      const decoded = new Promise<void>((resolve) => (finishDecoding = resolve));
+      vi.spyOn(globalThis, "Image").mockImplementation(function Image() {
+        return Object.assign(document.createElement("img"), { decode: () => decoded });
+      });
+      const resolveRuntimeAttachment = vi.fn(async ({ variant }: { variant?: string }) =>
+        variant === "original" ? originalRead : copy,
+      );
+      const attachments = buildCodexUserAttachmentsFromContent(
+        [{ type: "image", url: copySource }],
+        reference.itemId,
+        { [copySource]: originalSource },
+      );
+      const view = render(
+        <TestQueryProvider>
+          <ContentImageScopeProvider
+            scope={{ ...THIS_COMPUTER_IMAGE_SCOPE, resolveRuntimeAttachment }}
+          >
+            <UserMessageImageGallery attachments={attachments} text="[Image #1]">
+              <UserAttachmentStrip attachments={attachments} />
+              <UserMessageImageReference reference={{ number: 1, caption: "", path: null }} />
+            </UserMessageImageGallery>
+          </ContentImageScopeProvider>
+        </TestQueryProvider>,
+      );
+      const thumbnail = await view.findByRole("button", { name: "Open image preview" });
+      const inline = await view.findByRole("button", { name: "Open Image #1" });
+      expect(thumbnail.querySelector("img")?.getAttribute("src")).toBe(copy);
+      expect(inline.querySelector("img")?.getAttribute("src")).toBe(copy);
+      expect(resolveRuntimeAttachment).toHaveBeenCalledExactlyOnceWith(reference);
+
+      await act(async () => fireEvent.click(inline));
+      const dialog = view.getByRole("dialog", { name: "Image preview" });
+      const image = dialog.querySelector("img");
+      expect(image?.getAttribute("src")).toBe(copy);
+      expect(resolveRuntimeAttachment).toHaveBeenNthCalledWith(2, {
+        ...reference,
+        variant: "original",
+      });
+
+      await act(async () => fireEvent.click(view.getByRole("button", { name: "Download image" })));
+      expect(save).not.toHaveBeenCalled();
+      await act(async () => {
+        if (availability === "available") finishOriginalRead(original);
+        else failOriginalRead(new Error("Original file disappeared during the read"));
+      });
+      if (availability === "available") {
+        expect(save).toHaveBeenCalledExactlyOnceWith(original, expect.stringMatching(/\.png$/u));
+      } else {
+        expect(save).toHaveBeenCalledExactlyOnceWith(copy, expect.stringMatching(/\.jpg$/u));
+      }
+      expect(resolveRuntimeAttachment).toHaveBeenCalledTimes(2);
+      expect(image?.getAttribute("src")).toBe(copy);
+      await act(async () => finishDecoding());
+      expect(dialog.querySelector("img")).toBe(image);
+      expect(image?.getAttribute("src")).toBe(availability === "available" ? original : copy);
+      expect(thumbnail.querySelector("img")?.getAttribute("src")).toBe(copy);
+      view.unmount();
+    },
+  );
+
   test("resolves native file-ID images through the hosted-image boundary", async () => {
     const invoke = vi.fn(async () => ({
       ok: true,

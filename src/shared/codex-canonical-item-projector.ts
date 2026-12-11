@@ -565,6 +565,7 @@ function projectTurnParamsUserView(input: {
     input.params.input,
     input.params.attachments ?? [],
     itemId,
+    input.opening?.imageOriginals,
   );
   // Turn params carry only sendable input; missing imported pictures live on the opening item.
   const unavailableImages = input.opening?.unavailableImages ?? [];
@@ -1417,7 +1418,11 @@ function projectCanonicalItemViews(
       const markdownText = questionReplies
         ? formatCodexAsyncQuestionReplies(questionReplies)
         : automation.text;
-      const userAttachments = buildCodexUserAttachmentsFromContent(item.content, item.id);
+      const userAttachments = buildCodexUserAttachmentsFromContent(
+        item.content,
+        item.id,
+        item.imageOriginals,
+      );
       const deliveryStatus = runtimeInputDelivery(item.runtimeDelivery, context.turnStatus);
       const unavailableImages = item.unavailableImages ?? [];
       if (

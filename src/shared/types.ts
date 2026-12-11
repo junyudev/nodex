@@ -3240,6 +3240,8 @@ export interface CodexUserImageAttachment {
   type: "image";
   id: string;
   source: string;
+  /** Separate original for a fitted Runtime image. */
+  originalSource?: string;
   sourceKind: "inline-image" | "local-image" | "remote-pointer";
   caption?: string;
 }

@@ -1,9 +1,6 @@
 import { lstat } from "node:fs/promises";
 import { basename, isAbsolute } from "node:path";
-import {
-  getProviderAttachmentLimitError,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-} from "@nodex/agent-runtime/contracts";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@nodex/agent-runtime/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { lookup as lookupMimeType } from "mime-types";
@@ -21,9 +18,15 @@ import {
   HOSTED_CHAT_MAX_FILES,
   type HostedChatDeliverySchema,
 } from "../../shared/schemas/agent-runtime-api";
-import { NativePromptImages } from "../agent-backend/NativePromptImages";
+import {
+  AGENT_IMAGE_LIMITS,
+  imageCountRefusal,
+  unreadableImage,
+} from "../agent-backend/AgentImageFitting";
+import { imageExtensions, resolvePromptImage } from "../agent-backend/PromptImageSource";
 import { readLocalFile } from "../ipc/handlers/file-local-import";
 import { makeLibraryUploads, type LibraryUpload } from "../library-application/LibraryUploads";
+import { TemporaryAssets } from "../local-store/TemporaryAssets";
 
 /** Why a message cannot leave this computer for its Space's host, in words the person can act on. */
 export class HostedChatInputError extends Schema.TaggedError<HostedChatInputError>()(
@@ -32,10 +35,6 @@ export class HostedChatInputError extends Schema.TaggedError<HostedChatInputErro
 ) {}
 
 const refuse = (message: string) => new HostedChatInputError({ message });
-const causeMessage = (cause: unknown, fallback: string) => {
-  const reason = cause instanceof Error && "cause" in cause ? cause.cause : cause;
-  return reason instanceof Error ? reason.message : fallback;
-};
 /** A Library File name: the file's own name, without any folder or control character. */
 const fileName = (candidate: string | undefined, fallback: string) => {
   const name = basename(candidate ?? "")
@@ -43,12 +42,6 @@ const fileName = (candidate: string | undefined, fallback: string) => {
     .trim()
     .slice(0, 255);
   return name || fallback;
-};
-const IMAGE_EXTENSIONS: Record<string, string> = {
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "image/gif": "gif",
-  "image/webp": "webp",
 };
 
 const readUpload = (upload: AgentRuntimeMessageUpload) =>
@@ -82,50 +75,54 @@ const readUpload = (upload: AgentRuntimeMessageUpload) =>
  * Member; no path on this computer, and no byte outside the Library, follows the message.
  */
 export const makeHostedChatInput = Effect.gen(function* () {
-  const images = yield* NativePromptImages;
+  const assets = yield* TemporaryAssets;
   const uploads = yield* makeLibraryUploads;
+  const uploadRef = (upload: LibraryUpload) =>
+    uploads.save("chat-upload", upload).pipe(
+      Effect.map(fileSource),
+      Effect.mapError(() => refuse(`${upload.name} could not be uploaded to this Space.`)),
+    );
   const fileRefs = Effect.fn("HostedChatInput.fileRefs")(function* (message: AgentRuntimeMessage) {
     const attached = message.images ?? [];
     const files = message.uploads ?? [];
     if (attached.length + files.length === 0) return [];
     if (attached.length + files.length > HOSTED_CHAT_MAX_FILES)
       return yield* refuse(`Attach up to ${HOSTED_CHAT_MAX_FILES} files to one message.`);
-    // Images are fitted here exactly as for a chat on this computer, before anything uploads.
-    const pictures: LibraryUpload[] = attached.length
-      ? (yield* images
-          .prepare(attached)
-          .pipe(
-            Effect.mapError((cause) =>
-              refuse(causeMessage(cause, "An image can’t be read. Remove it or add it again.")),
-            ),
-          )).map((image, index) => ({
+    const localImageCount = files.filter((file) =>
+      (lookupMimeType(file.path) || "").startsWith("image/"),
+    ).length;
+    if (attached.length + localImageCount > AGENT_IMAGE_LIMITS.count)
+      return yield* refuse(imageCountRefusal);
+    // The host prepares chat-held copies from the original Library bytes.
+    const originals = yield* Effect.forEach(attached, ({ source }) =>
+      Effect.tryPromise({
+        try: () => resolvePromptImage(source, assets.resolveAssetPath),
+        catch: (cause) =>
+          refuse(cause instanceof Error ? cause.message : unreadableImage().message),
+      }),
+    );
+    const documents = yield* Effect.forEach(files, readUpload, { concurrency: 1 });
+    const pictures = yield* Effect.forEach(originals, (image, index) =>
+      Effect.gen(function* () {
+        const bytes = yield* Effect.tryPromise({
+          try: () =>
+            "path" in image
+              ? readLocalFile(image.path)
+              : Promise.resolve(Buffer.from(image.base64, "base64")),
+          catch: () => refuse(unreadableImage().message),
+        });
+        if (bytes.byteLength !== image.sizeBytes) return yield* refuse(unreadableImage().message);
+        return yield* uploadRef({
           name: fileName(
             attached[index]?.caption,
-            `Image ${index + 1}.${IMAGE_EXTENSIONS[image.mediaType] ?? "png"}`,
+            `Image ${index + 1}${imageExtensions[image.mimeType]}`,
           ),
-          mimeType: image.mediaType,
-          bytes: Buffer.from(image.data, "base64"),
-        }))
-      : [];
-    const documents = yield* Effect.forEach(files, readUpload, { concurrency: 1 });
-    const all = [...pictures, ...documents];
-    const limit = getProviderAttachmentLimitError(
-      all.map(({ mimeType, bytes }) => ({
-        type: mimeType.startsWith("image/") ? ("image" as const) : ("file" as const),
-        mimeType,
-        sizeBytes: bytes.byteLength,
-      })),
+          mimeType: image.mimeType,
+          bytes,
+        });
+      }),
     );
-    if (limit) return yield* refuse(limit);
-    return yield* Effect.forEach(
-      all,
-      (upload) =>
-        uploads.save("chat-upload", upload).pipe(
-          Effect.map(fileSource),
-          Effect.mapError(() => refuse(`${upload.name} could not be uploaded to this Space.`)),
-        ),
-      { concurrency: 1 },
-    );
+    return [...pictures, ...(yield* Effect.forEach(documents, uploadRef))];
   });
   const hostedMessage = Effect.fn("HostedChatInput.message")(function* (
     message: AgentRuntimeMessage,

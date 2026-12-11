@@ -1,7 +1,14 @@
+import type { AgentTurnItem } from "@nodex/agent-runtime/contracts";
+
+export const AGENT_RUNTIME_ATTACHMENT_VARIANTS = ["copy", "original"] as const;
+export type AgentRuntimeAttachmentVariant = (typeof AGENT_RUNTIME_ATTACHMENT_VARIANTS)[number];
+
 export interface AgentRuntimeAttachmentReference {
   readonly sourceThreadId: string;
   readonly itemId: string;
   readonly attachmentId: string;
+  /** Omitted variants read the stored copy. */
+  readonly variant?: AgentRuntimeAttachmentVariant;
 }
 
 const prefix = "nodex-runtime-image:";
@@ -15,16 +22,22 @@ const identity = (value: string) =>
 export const buildAgentRuntimeAttachmentSource = (
   reference: AgentRuntimeAttachmentReference,
 ): string =>
-  `${prefix}${[reference.sourceThreadId, reference.itemId, reference.attachmentId].map(encodeURIComponent).join("/")}`;
+  prefix +
+  [reference.sourceThreadId, reference.itemId, reference.attachmentId]
+    .map(encodeURIComponent)
+    .join("/") +
+  (reference.variant ? `/${reference.variant}` : "");
 
 export function parseAgentRuntimeAttachmentSource(
   source: string,
 ): AgentRuntimeAttachmentReference | null {
   if (!source.startsWith(prefix) || source.length > 16_000) return null;
   const parts = source.slice(prefix.length).split("/");
-  if (parts.length !== 3) return null;
+  const variant = parts[3];
+  if (parts.length < 3 || parts.length > 4) return null;
+  if (variant !== undefined && variant !== "copy" && variant !== "original") return null;
   try {
-    const [sourceThreadId, itemId, attachmentId] = parts.map(decodeURIComponent);
+    const [sourceThreadId, itemId, attachmentId] = parts.slice(0, 3).map(decodeURIComponent);
     if (
       !sourceThreadId ||
       !itemId ||
@@ -32,10 +45,33 @@ export function parseAgentRuntimeAttachmentSource(
       ![sourceThreadId, itemId, attachmentId].every(identity)
     )
       return null;
-    return { sourceThreadId, itemId, attachmentId };
+    return { sourceThreadId, itemId, attachmentId, ...(variant ? { variant } : {}) };
   } catch {
     return null;
   }
+}
+
+/** An unfitted copy already has the original's bytes, even when the person's file is recorded. */
+export function agentRuntimeImageOriginalVariant(
+  attachment: Extract<AgentTurnItem, { type: "user_message" }>["attachments"][number] | undefined,
+): "original" | undefined {
+  if (
+    attachment?.type !== "image" ||
+    !("original" in attachment) ||
+    !attachment.original ||
+    attachment.width === undefined ||
+    attachment.height === undefined
+  )
+    return;
+  return "original";
+}
+
+/** An original read falls back to the stored copy if the Runtime could not resolve it. */
+export function agentRuntimeAttachmentPath(
+  resource: { readonly path: string; readonly originalPath?: string },
+  variant: AgentRuntimeAttachmentVariant | undefined,
+): string {
+  return variant === "original" ? (resource.originalPath ?? resource.path) : resource.path;
 }
 
 /** The original result-content position is stable even when history omits the media bytes. */

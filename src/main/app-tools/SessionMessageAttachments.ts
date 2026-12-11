@@ -7,16 +7,15 @@ import { SessionMessageIntakeError } from "./SessionMessageIntakeError";
 import { CoreModules } from "../core-runtime/CoreModules";
 import { FileExportRuntime } from "../library-application/FileExportRuntime";
 import { AgentRuntimeApplication } from "../agent-runtime/AgentRuntimeApplication";
+import {
+  attachmentFileResource,
+  type MessageResources,
+} from "../agent-runtime/AgentRuntimeMessageResources";
 import type { SessionAttachmentReference } from "../../shared/nodex-app-tools/session-message-schema";
 import { runtimeSessionTarget } from "../../shared/nodex-app-tools/session-execution-target";
 
-export interface ResolvedSessionAttachment {
-  readonly name: string;
-  readonly mimeType: string;
-  readonly sizeBytes: number;
-  /** Obtained from an authorized resource owner, never accepted as a caller-supplied path. */
-  readonly source: string;
-}
+/** Obtained from an authorized resource owner, never accepted as a caller-supplied path. */
+export type ResolvedSessionAttachment = MessageResources[number];
 
 /** Resolve resources before intake; downstream owners materialize their normal durable input. */
 export const makeWithNative = (nativeAttachments: Effect.Success<typeof makeNativeAttachments>) =>
@@ -123,17 +122,7 @@ export const makeWithNative = (nativeAttachments: Effect.Success<typeof makeNati
               return yield* Effect.fail(
                 new SessionMessageIntakeError({ message: "Session attachment is unavailable" }),
               );
-            if (resource.attachment)
-              return {
-                name: resource.attachment.name,
-                mimeType: resource.attachment.mimeType,
-                sizeBytes: resource.attachment.sizeBytes,
-                source: "path" in resource ? resource.path : resource.dataUrl,
-              };
-            if (!("dataUrl" in resource))
-              return yield* Effect.fail(
-                new SessionMessageIntakeError({ message: "Attachment metadata is unavailable" }),
-              );
+            if ("path" in resource) return attachmentFileResource(resource);
             const parsed = parseBase64DataUrl(resource.dataUrl);
             if (!parsed?.mimeType.startsWith("image/"))
               return yield* Effect.fail(
@@ -142,7 +131,7 @@ export const makeWithNative = (nativeAttachments: Effect.Success<typeof makeNati
             return {
               name: "Generated image",
               mimeType: parsed.mimeType,
-              sizeBytes: Buffer.from(parsed.base64, "base64").byteLength,
+              sizeBytes: Buffer.byteLength(parsed.base64, "base64"),
               source: resource.dataUrl,
             };
           }),

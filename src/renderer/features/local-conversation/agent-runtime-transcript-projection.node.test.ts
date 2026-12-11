@@ -785,6 +785,39 @@ describe("Runtime imported images", () => {
     },
   );
 
+  test.each([true, false])(
+    "only addresses a separate original for a fitted opening image (%s)",
+    (fitted) => {
+      const item = message({
+        runId: null,
+        attachments: [
+          {
+            ...image,
+            ...(fitted ? { mimeType: "image/jpeg", sizeBytes: 12, width: 20, height: 10 } : {}),
+            original: {
+              kind: "file",
+              path: "/pictures/example.png",
+              mimeType: image.mimeType,
+              sizeBytes: image.sizeBytes,
+            },
+          },
+        ],
+      });
+      const reference = { sourceThreadId: item.threadId, itemId: item.id, attachmentId: image.id };
+      const [turn] = exportHistory([item]);
+      const [attachment] = turn?.items[0]?.userAttachments ?? [];
+      expect(attachment).toMatchObject({ source: buildAgentRuntimeAttachmentSource(reference) });
+      if (fitted) {
+        expect(attachment).toHaveProperty(
+          "originalSource",
+          buildAgentRuntimeAttachmentSource({ ...reference, variant: "original" }),
+        );
+      } else {
+        expect(attachment).not.toHaveProperty("originalSource");
+      }
+    },
+  );
+
   test.each([
     ["imageView", "copied"],
     ["imageView", "missing"],

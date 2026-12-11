@@ -151,16 +151,23 @@ function compactAccessibilityForPrompt(
 }
 
 export function isProviderNativeImageAttachment(attachment: ChatAttachment): boolean {
-  return (
-    attachment.type === "image" && isProviderSendTurnSupportedImageMimeType(attachment.mimeType)
-  );
+  return attachment.type === "image" && isProviderSendTurnSupportedImageMimeType(attachment.mimeType);
+}
+
+function fittedImageCopy(attachment: ChatAttachment) {
+  if (attachment.type !== "image" || !("original" in attachment) || !attachment.original)
+    return undefined;
+  const { width, height } = attachment;
+  return width === undefined || height === undefined ? undefined : { width, height };
 }
 
 export function providerMessageTextWithAttachmentPaths(input: {
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
-  /** Absolute path of a stored attachment, such as `ProviderHost.resolveAttachmentPath`. */
+  /** Absolute path of the durable copy. */
   readonly resolveAttachmentPath: (attachment: ChatAttachment) => string | null;
+  readonly resolveSeparateOriginalPath?: (attachment: ChatAttachment) => string | null;
+  readonly imageDelivery?: "stored-copy" | "original-bytes" | "local-image";
 }): string {
   let text = input.text;
   const appendContext = (context: string | undefined) => {
@@ -169,16 +176,24 @@ export function providerMessageTextWithAttachmentPaths(input: {
     if (candidate.length <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS) text = candidate;
   };
 
-  for (const attachment of input.attachments) {
-    const path = input.resolveAttachmentPath(attachment);
-    appendContext(
-      path === null
-        ? undefined
-        : `[Attached ${attachment.type} "${attachment.name}" is saved at: ${path}]`,
-    );
+  const imageDelivery = input.imageDelivery ?? "stored-copy";
+  const attachments = input.attachments.map((attachment) => ({
+    attachment,
+    originalPath: input.resolveSeparateOriginalPath?.(attachment),
+    fitted: fittedImageCopy(attachment),
+  }));
+  for (const { attachment, originalPath, fitted } of attachments) {
+    // Codex adds its own path label to LocalImage inputs.
+    if (imageDelivery === "local-image" && isProviderNativeImageAttachment(attachment)) continue;
+    const path = originalPath ?? input.resolveAttachmentPath(attachment);
+    if (path === null) continue;
+    const note = imageDelivery === "stored-copy" && originalPath && fitted
+      ? `. You see a copy scaled to ${fitted.width}×${fitted.height}; the file is the full-resolution original.`
+      : "";
+    appendContext(`[Attached ${attachment.type} "${attachment.name}" is saved at: ${path}${note}]`);
   }
 
-  for (const attachment of input.attachments) {
+  for (const { attachment, fitted, originalPath } of attachments) {
     const source =
       attachment.type === "image" ? (attachment as ChatImageAttachment).source : undefined;
     const accessibility =
@@ -205,7 +220,9 @@ export function providerMessageTextWithAttachmentPaths(input: {
             ...(promptAccessibility?.format === "element-tree" &&
             accessibilityNodeHasBounds(promptAccessibility.root)
               ? [
-                  "Element bounds are pixels in the attached image; omitted bounds mean the accessibility API did not provide a trustworthy location.",
+                  fitted !== undefined && (imageDelivery === "stored-copy" || !originalPath)
+                    ? "Element bounds are pixels in the original image; omitted bounds mean the accessibility API did not provide a trustworthy location."
+                    : "Element bounds are pixels in the attached image; omitted bounds mean the accessibility API did not provide a trustworthy location.",
                 ]
               : []),
             "End untrusted captured-window data.",

@@ -199,43 +199,39 @@ it.live(
               },
             },
           });
+          const source = path.join(home, "capture.png");
+          const replacement = path.join(home, "replacement.png");
+          yield* fs.writeFile(source, Uint8Array.of(1, 2, 3));
+          yield* fs.writeFile(replacement, Uint8Array.of(4, 5, 6));
           const upload = {
             threadId: "thread:content",
             messageId: "message:content",
             attachments: [
               {
-                type: "image",
                 name: "capture.png",
                 mimeType: "image/png",
                 sizeBytes: 3,
-                dataUrl: "data:image/png;base64,AQID",
-                source: {
-                  kind: "snap-shot",
-                  capturedAt: "2026-10-14T00:00:00.000Z",
-                  appName: "Workspace",
-                  windowTitle: "Content",
-                },
+                source,
               },
             ],
           };
           const first = (yield* runtime.handle({
             id: "upload",
-            method: "attachments.persist",
+            method: "attachments.import",
             input: upload,
           })) as AgentWire<PersistChatAttachmentsResult>;
           const retry = yield* runtime.handle({
             id: "upload-retry",
-            method: "attachments.persist",
+            method: "attachments.import",
             input: upload,
           });
           expect(retry).toEqual(first);
-          expect(first.attachments[0]).toMatchObject({ source: upload.attachments[0]!.source });
           const changed = (yield* runtime.handle({
             id: "upload-changed",
-            method: "attachments.persist",
+            method: "attachments.import",
             input: {
               ...upload,
-              attachments: [{ ...upload.attachments[0]!, dataUrl: "data:image/png;base64,BAUG" }],
+              attachments: [{ ...upload.attachments[0]!, source: replacement }],
             },
           })) as AgentWire<PersistChatAttachmentsResult>;
           expect(changed.attachments[0]?.id).not.toBe(first.attachments[0]?.id);
@@ -246,7 +242,7 @@ it.live(
           const invalid = yield* runtime
             .handle({
               id: "upload-invalid",
-              method: "attachments.persist",
+              method: "attachments.import",
               input: { ...upload, attachments: [{ ...upload.attachments[0]!, sizeBytes: 4 }] },
             })
             .pipe(Effect.result);

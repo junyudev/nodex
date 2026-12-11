@@ -57,6 +57,7 @@ const layer = Layer.mergeAll(
       attachmentsDir: "unused",
     },
     resolveAttachmentPath: () => null,
+    resolveSeparateOriginalPath: () => null,
     settings: {
       get: Effect.succeed(settings),
       withSnapshot: (use) => use(settings),

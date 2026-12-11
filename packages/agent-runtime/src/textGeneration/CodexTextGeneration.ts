@@ -17,7 +17,7 @@ import {
 } from "@nodex/runtime-contracts";
 import { resolveSpawnCommand } from "@nodex/runtime-shared/shell";
 
-import { resolveAttachmentPath } from "../attachmentStore.ts";
+import { resolveOriginalAttachmentPath } from "../attachmentStore.ts";
 import { inferImageExtension } from "../imageMime.ts";
 import * as ServerConfig from "../config.ts";
 import { expandHomePath } from "@nodex/provider-core/server/pathExpansion";
@@ -327,7 +327,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         continue;
       }
 
-      const resolvedPath = resolveAttachmentPath({
+      const resolvedPath = resolveOriginalAttachmentPath({
         attachmentsDir: serverConfig.attachmentsDir,
         attachment,
       });

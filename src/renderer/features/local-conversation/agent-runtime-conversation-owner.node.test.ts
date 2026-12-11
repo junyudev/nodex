@@ -1206,6 +1206,21 @@ describe("Agent Runtime keyed transcript reads", () => {
       { text: words(6), selectedTextAttachments: [selection] },
       vi.fn(),
     );
+    const image = {
+      type: "image" as const,
+      id: "queue-image",
+      name: "Queue.png",
+      mimeType: "image/jpeg",
+      sizeBytes: 10,
+      width: 20,
+      height: 10,
+      original: {
+        kind: "file" as const,
+        path: "/pictures/Queue.png",
+        mimeType: "image/png",
+        sizeBytes: 50,
+      },
+    };
     const messages = Array.from({ length: 30 }, (_, index) => ({
       id: `message:${index}`,
       threadId: target.threadId,
@@ -1213,18 +1228,7 @@ describe("Agent Runtime keyed transcript reads", () => {
       nodeId: null,
       role: "user" as const,
       ...(index === 6 ? edited : { text: words(index) }),
-      attachments:
-        index === 6
-          ? [
-              {
-                type: "image" as const,
-                id: "queue-image",
-                name: "Queue.png",
-                mimeType: "image/png",
-                sizeBytes: 10,
-              },
-            ]
-          : [],
+      attachments: index === 6 ? [image] : [],
       streaming: false,
       createdAt: at,
       updatedAt: at,
@@ -1284,7 +1288,12 @@ describe("Agent Runtime keyed transcript reads", () => {
           : null;
       },
     );
-    const attachment = vi.fn(async () => ({ path: "/managed/queue-image.png" }));
+    const attachment = vi.fn(
+      async (input: Parameters<AgentRuntimeReadTransport["attachment"]>[0]) => ({
+        path: input.variant === "original" ? image.original.path : "/managed/queue-image.jpg",
+        attachment: image,
+      }),
+    );
     const port = { ...wire.port, readQueuePage, readRunMessage, readQueuedPreview, attachment };
     const owner = new AgentRuntimeConversationOwner(target, port);
     const releaseControl = owner.retain();
@@ -1312,7 +1321,7 @@ describe("Agent Runtime keyed transcript reads", () => {
     ]);
     expect(await owner.readQueuedInput("queue:6")).toEqual({
       text: words(6),
-      images: [{ source: "/managed/queue-image.png", caption: "Queue.png" }],
+      images: [{ source: "/pictures/Queue.png", caption: "Queue.png" }],
       responseTextAnnotations: [],
       selectedTextAttachments: [selection],
     });
@@ -1321,6 +1330,7 @@ describe("Agent Runtime keyed transcript reads", () => {
       sourceThreadId: "thread",
       itemId: "queued-user:6",
       attachmentId: "queue-image",
+      variant: "original",
     });
     messages[6]!.text = "Edited queued preview";
     wire.emit({

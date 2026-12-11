@@ -2,7 +2,7 @@ import type { ThreadId, TurnItemId } from "@nodex/runtime-contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { ServerConfig } from "../config.ts";
-import { resolveAttachmentPath } from "../attachmentStore.ts";
+import { resolveAttachmentPath, resolveSeparateOriginalPath } from "../attachmentStore.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { toolResultMediaDataUrl } from "../orchestration-v2/toolResultMedia.ts";
 
@@ -34,7 +34,12 @@ export const make = Effect.gen(function* () {
         : undefined;
     if (attachment?.type === "image" || attachment?.type === "file") {
       const path = resolveAttachmentPath({ attachmentsDir: config.attachmentsDir, attachment });
-      return path !== null && (yield* fs.exists(path)) ? { path, attachment } : null;
+      if (path === null || !(yield* fs.exists(path))) return null;
+      const originalPath = resolveSeparateOriginalPath({
+        attachmentsDir: config.attachmentsDir,
+        attachment,
+      });
+      return { path, attachment, ...(originalPath === null ? {} : { originalPath }) };
     }
     if (item.type === "dynamic_tool") {
       const dataUrl = toolResultMediaDataUrl(item, input.attachmentId);

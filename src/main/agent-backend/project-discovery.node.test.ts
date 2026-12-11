@@ -1,8 +1,4 @@
-import {
-  describe,
-  expect as expectNativePromptImages,
-  it as itNativePromptImages,
-} from "vite-plus/test";
+import { describe, expect as expectPromptImages, it as itPromptImages } from "vite-plus/test";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { join, resolve, sep } from "node:path";
@@ -38,7 +34,8 @@ import type {
 import { make, type SessionFolders } from "./SessionFolders";
 import { fitPromptImages, type FitPromptImage } from "./AgentImageFitting";
 import { MAX_IMAGE_BYTES } from "../../shared/managed-assets";
-import { prepareNativePromptImages } from "./NativePromptImages";
+import { resolvePromptImage } from "./PromptImageSource";
+import { pathToFileURL } from "node:url";
 
 describe("project-discovery", () => {
   const describe = describeprojectdiscovery;
@@ -522,37 +519,34 @@ describe("SessionFolders", () => {
   );
 });
 
-describe("NativePromptImages", () => {
-  const expect = expectNativePromptImages;
-  const it = itNativePromptImages;
+describe("prompt image sources", () => {
+  const expect = expectPromptImages;
+  const it = itPromptImages;
   const MB = 1024 * 1024;
-  const unused: FitPromptImage = () => {
-    throw new Error("not called");
-  };
 
-  it("prepares explicitly attached owned media and local files without network reads", async () => {
-    const root = await mkdtemp(path.join(tmpdir(), "nodex-native-images-"));
+  it("keeps explicitly attached owned and local files on disk", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "nodex-prompt-images-"));
     try {
       const file = path.join(root, "image.png");
+      const managed = path.join(root, "owned.jpg");
       await writeFile(file, Buffer.from([137, 80, 78, 71]));
-      const result = await prepareNativePromptImages(
-        [{ source: file }, { source: "nodex://assets/owned.jpg" }],
-        () => ({ mimeType: "image/jpeg", bytes: Uint8Array.from([255, 216, 255]) }),
-        unused,
-      );
-      expect(result).toEqual([
-        { mediaType: "image/png", data: "iVBORw==" },
-        { mediaType: "image/jpeg", data: "/9j/" },
-      ]);
+      await writeFile(managed, Uint8Array.from([255, 216, 255]));
+      for (const source of [file, pathToFileURL(file).href])
+        await expect(resolvePromptImage(source)).resolves.toEqual({
+          path: file,
+          mimeType: "image/png",
+          sizeBytes: 4,
+        });
       await expect(
-        prepareNativePromptImages(
-          [{ source: "https://example.com/image.png" }],
-          () => {
-            throw new Error("not called");
-          },
-          unused,
-        ),
-      ).rejects.toThrow("local image");
+        resolvePromptImage("nodex://assets/owned.jpg", (name) => join(root, name)),
+      ).resolves.toEqual({
+        path: managed,
+        mimeType: "image/jpeg",
+        sizeBytes: 3,
+      });
+      await expect(resolvePromptImage("https://example.com/image.png")).rejects.toThrow(
+        "local image",
+      );
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -561,10 +555,10 @@ describe("NativePromptImages", () => {
   it("fits only the images over the smaller of the per-image cap and their share", async () => {
     const large = { mediaType: "image/png" as const, bytes: new Uint8Array(6 * MB) };
     const small = { mediaType: "image/webp" as const, bytes: Uint8Array.of(1, 2, 3) };
-    const trim: FitPromptImage = async (image, budget) => ({
-      mediaType: "image/jpeg",
-      bytes: image.bytes.subarray(0, budget),
-    });
+    const trim: FitPromptImage = async (source, budget) => {
+      if (typeof source === "string") throw new Error("Suggestion images are inline");
+      return { mediaType: "image/jpeg", bytes: source.subarray(0, budget), width: 1, height: 1 };
+    };
 
     const [single] = await fitPromptImages([large], trim);
     expect(single?.bytes.byteLength).toBe(5 * MB);
@@ -578,68 +572,33 @@ describe("NativePromptImages", () => {
 
   it("accepts an inline image at the source limit and refuses oversized inputs", async () => {
     const source = `data:image/webp;base64,${Buffer.alloc(MAX_IMAGE_BYTES).toString("base64")}`;
-    const read = () => ({ mimeType: "image/webp", bytes: new Uint8Array(MAX_IMAGE_BYTES + 1) });
-    const fit: FitPromptImage = async ({ bytes }) => ({
-      mediaType: "image/png",
-      bytes: bytes.byteLength === MAX_IMAGE_BYTES ? Uint8Array.of(1) : new Uint8Array(),
+    await expect(resolvePromptImage(source)).resolves.toMatchObject({
+      mimeType: "image/webp",
+      sizeBytes: MAX_IMAGE_BYTES,
     });
-    await expect(prepareNativePromptImages([{ source }], read, fit)).resolves.toEqual([
-      { mediaType: "image/png", data: "AQ==" },
-    ]);
 
     // Adding another decoded byte can use up a padding character without extending the URL.
-    for (const oversized of [
-      `${source}A`,
-      `${source.slice(0, -2)}A=`,
-      "nodex://assets/image.webp",
-    ]) {
-      await expect(
-        prepareNativePromptImages([{ source: oversized }], read, unused),
-      ).rejects.toThrow("Images can be up to 64 MB");
+    for (const oversized of [`${source}A`, `${source.slice(0, -2)}A=`]) {
+      await expect(resolvePromptImage(oversized)).rejects.toThrow("Images can be up to 64 MB");
     }
   });
 
   it("says an image can't be read in words a person can act on, keeping the system's error", async () => {
     const missing = path.join(tmpdir(), "nodex-native-images-missing", "gone.png");
-    const fromFile = prepareNativePromptImages(
-      [{ source: missing }],
-      () => {
-        throw new Error("not called");
-      },
-      unused,
-    );
+    const fromFile = resolvePromptImage(missing);
     await expect(fromFile).rejects.toThrow("An image can’t be read");
     await expect(fromFile).rejects.not.toThrow(missing);
     await expect(fromFile).rejects.toMatchObject({ cause: { code: "ENOENT" } });
     await expect(
-      prepareNativePromptImages(
-        [{ source: "nodex://assets/gone.png" }],
-        () => {
-          throw new Error("ENOENT: cache/media/gone.png");
-        },
-        unused,
-      ),
+      resolvePromptImage("nodex://assets/gone.png", () => {
+        throw new Error("ENOENT: cache/media/gone.png");
+      }),
     ).rejects.toThrow("An image can’t be read");
   });
 
-  it("rejects what cannot be sent as an image at all", async () => {
-    const read = () => ({ mimeType: "image/png", bytes: new Uint8Array(6 * MB) });
-    await expect(
-      prepareNativePromptImages([{ source: "data:image/svg+xml;base64,PHN2Zz4=" }], read, unused),
-    ).rejects.toThrow("valid PNG");
-    await expect(
-      prepareNativePromptImages(
-        Array.from({ length: 21 }, () => ({ source: "nodex://assets/image.png" })),
-        read,
-        unused,
-      ),
-    ).rejects.toThrow("at most 20 images");
-    await expect(
-      prepareNativePromptImages(
-        [{ source: "nodex://assets/image.png" }],
-        read,
-        async (image) => image,
-      ),
-    ).rejects.toThrow("too large to send");
+  it("refuses unsupported image types", async () => {
+    await expect(resolvePromptImage("data:image/svg+xml;base64,PHN2Zz4=")).rejects.toThrow(
+      "valid PNG",
+    );
   });
 });

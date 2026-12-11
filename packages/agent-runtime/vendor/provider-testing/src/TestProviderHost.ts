@@ -70,6 +70,7 @@ export const layer = (
         shouldRunBackgroundWork: () => Effect.succeed(options.runBackgroundWork ?? true),
         // Tests store attachments flat under the attachments directory by id.
         resolveAttachmentPath: (attachment) => path.join(attachmentsDir, attachment.id),
+        resolveSeparateOriginalPath: () => null,
         // Credentials live in memory for the layer's lifetime.
         credentials: (namespace, bindingId) =>
           Effect.sync(() => {

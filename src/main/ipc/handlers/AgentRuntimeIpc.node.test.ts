@@ -84,6 +84,26 @@ describe("AgentRuntimeIpc", () => {
     const application = {
       predictionChanges: Stream.never,
       catalogInvalidations: Stream.never,
+      attachment: ({ attachmentId }: { attachmentId: string }) =>
+        Effect.succeed({
+          path: `/runtime/${attachmentId}.png`,
+          attachment: {
+            type: "image",
+            id: attachmentId,
+            name: `${attachmentId}.jpg`,
+            mimeType: "image/png",
+            sizeBytes: 12,
+            width: 20,
+            height: 10,
+            original: {
+              kind: "file",
+              path: "/pictures/photo.jpg",
+              mimeType: "image/jpeg",
+              sizeBytes: 50,
+            },
+          },
+          ...(attachmentId === "photo" ? { originalPath: "/pictures/photo.jpg" } : {}),
+        }),
       deleteSideChat: (input: unknown) =>
         Effect.sync(() => {
           calls.push(input);
@@ -186,6 +206,28 @@ describe("AgentRuntimeIpc", () => {
       PubSub.publish(bus, { delivery: (delivery += gap ? 2 : 1), notification });
     return { handlers, received, releases, calls, event, send, backend: () => backendId };
   });
+
+  it.effect("selects the owned attachment file for the requested display variant", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const handler = fixture.handlers.get("agent-runtime:session:attachment")!;
+      const target = { sessionId: "session", itemId: "item", attachmentId: "photo" };
+      const event = fixture.event(1);
+      const path = (input: unknown) =>
+        handler(event, input).pipe(Effect.map((resource) => (resource as { path: string }).path));
+      assert.equal(yield* path(target), "/runtime/photo.png");
+      assert.equal(yield* path({ ...target, variant: "copy" }), "/runtime/photo.png");
+      assert.equal(yield* path({ ...target, variant: "original" }), "/pictures/photo.jpg");
+      assert.equal(
+        yield* path({
+          ...target,
+          attachmentId: "removed",
+          variant: "original",
+        }),
+        "/runtime/removed.png",
+      );
+    }).pipe(Effect.scoped),
+  );
 
   it.effect("deletes a side chat only through a trusted, validated Runtime command", () =>
     Effect.gen(function* () {

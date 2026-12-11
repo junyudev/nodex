@@ -3513,7 +3513,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         text: [message.text, skills].filter(Boolean).join("\n\n"),
         attachments: message.attachments,
         resolveAttachmentPath: host.resolveAttachmentPath,
+        resolveSeparateOriginalPath: host.resolveSeparateOriginalPath,
       }).trim();
+
+    const promptFiles = ({ message }: Pick<ProviderAdapter.ProviderAdapterV2TurnInput, "message">) => {
+      const files = OpenCodeRuntime.toOpenCodeImageFiles({
+        attachments: message.attachments,
+        resolveAttachmentPath: host.resolveAttachmentPath,
+      });
+      return files.length === 0 ? {} : { files };
+    };
 
     const removeMcp = (mcp: { readonly name: string; readonly directory: string }) =>
       Effect.suspend(() =>
@@ -3994,6 +4003,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           sessionID,
           id,
           text: promptText(turnInput, promptSkills.instructions),
+          ...promptFiles(turnInput),
           ...promptSkills.native,
         })
         .pipe(Effect.asVoid);
@@ -4349,6 +4359,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               sessionID: Session.ID.make(sessionId),
               id: inboxID,
               text: promptText(steerInput, promptSkills.instructions),
+              ...promptFiles(steerInput),
               ...promptSkills.native,
               delivery: "steer",
             })

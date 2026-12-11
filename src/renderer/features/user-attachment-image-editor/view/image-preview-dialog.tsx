@@ -1,5 +1,12 @@
 import { getIntl, useIntl } from "@/lib/i18n";
-import { useEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type PointerEvent,
+} from "react";
 import {
   BrowserBackIcon,
   ImageZoomMinusIcon,
@@ -38,8 +45,11 @@ export interface ImagePreviewDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   src: string;
+  /** Full-resolution bytes arriving after the visible preview. */
+  originalSrc?: string;
   downloadSrc?: string;
   downloadFileName?: string;
+  materializeDownload?: () => Promise<string>;
   /** Saves the image the way its owner does, instead of downloading what is displayed. */
   onDownload?: () => void | Promise<void>;
   alt?: string;
@@ -80,7 +90,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 async function downloadPreviewImage(
   materialize: () => Promise<string>,
-  source: string,
+  source: string | undefined,
   filename: string | undefined,
   isCurrent: (() => boolean) | undefined,
   publishPending: (pending: boolean) => void,
@@ -90,7 +100,7 @@ async function downloadPreviewImage(
   try {
     const dataUrl = await materialize();
     if (isCurrent?.() === false) return;
-    await downloadImageDataUrl(dataUrl, createImageDownloadFilename(source, filename));
+    await downloadImageDataUrl(dataUrl, createImageDownloadFilename(source ?? dataUrl, filename));
   } catch {
     if (isCurrent?.() !== false)
       toast.danger(
@@ -116,8 +126,10 @@ export function ImagePreviewDialog({
   open,
   onOpenChange,
   src,
+  originalSrc,
   downloadSrc = src,
   downloadFileName,
+  materializeDownload,
   onDownload,
   alt: imageAlt,
   title,
@@ -143,12 +155,17 @@ export function ImagePreviewDialog({
     });
   const previewAsset = useResolvedImageAsset(src, { allowLocalPath });
   const downloadAsset = useResolvedImageAsset(downloadSrc, { allowLocalPath });
-  const [manualZoomPercent, setManualZoomPercent] = useState<number | null>(null);
+  const [manualLayoutZoom, setManualLayoutZoom] = useState<number | null>(null);
   const [naturalImageSize, setNaturalImageSize] = useState<ImageSize | null>(null);
   const [viewportSize, setViewportSize] = useState<ImageSize | null>(null);
   const [viewportNode, setViewportNode] = useState<HTMLDivElement | null>(null);
   const [isDownloading, setIsDownloading] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [decodedOriginal, setDecodedOriginal] = useState<{
+    preview: string;
+    original: string;
+    width: number;
+  } | null>(null);
   const analyticsAvailableImageCount = analytics?.availableImageCount;
   const analyticsEntrypoint = analytics?.entrypoint;
   const analyticsImageSource = analytics?.imageSource;
@@ -160,11 +177,26 @@ export function ImagePreviewDialog({
     scrollTop: number;
   } | null>(null);
 
-  const displaySrc = previewAsset.previewSrc ?? src;
+  const showingOriginal =
+    decodedOriginal?.preview === src && decodedOriginal.original === originalSrc;
+  const displaySrc = showingOriginal ? originalSrc : (previewAsset.previewSrc ?? src);
   const hasNavigation = onPreviousImage !== undefined || onNextImage !== undefined;
-  const fitZoomPercent = computeFitZoomPercent({ naturalImageSize, viewportSize });
-  const zoomPercent = manualZoomPercent ?? fitZoomPercent ?? 100;
-  const imageSize = computeManualImageSize({ naturalImageSize, zoomPercent });
+  const fitLayoutZoom = computeFitZoomPercent({ naturalImageSize, viewportSize });
+  const layoutZoom = manualLayoutZoom ?? fitLayoutZoom ?? 100;
+  const imageSize = computeManualImageSize({ naturalImageSize, zoomPercent: layoutZoom });
+  // The preview reserves the box. Zoom is measured against the full-size pixels once available.
+  const originalScale =
+    showingOriginal && decodedOriginal.width > 0 && naturalImageSize
+      ? naturalImageSize.width / decodedOriginal.width
+      : 1;
+  const fitZoomPercent = fitLayoutZoom === null ? null : fitLayoutZoom * originalScale;
+  const zoomPercent = layoutZoom * originalScale;
+  const changeZoom = useCallback(
+    (direction: "in" | "out") => {
+      setManualLayoutZoom(nextZoom(zoomPercent, direction) / originalScale);
+    },
+    [originalScale, zoomPercent],
+  );
   const zoomRamp =
     fitZoomPercent === null || ZOOM_RAMP.some((value) => value === fitZoomPercent)
       ? ZOOM_RAMP
@@ -182,11 +214,32 @@ export function ImagePreviewDialog({
   if (previousTarget.open !== open || previousTarget.src !== src) {
     setPreviousTarget({ open, src });
     if (open) {
-      setManualZoomPercent(null);
+      setManualLayoutZoom(null);
       setNaturalImageSize(null);
       setLoadFailed(false);
+      setDecodedOriginal(null);
     }
   }
+
+  useEffect(() => {
+    if (!open || !originalSrc || originalSrc === src) return;
+    let current = true;
+    const image = new Image();
+    image.referrerPolicy = referrerPolicy;
+    image.src = originalSrc;
+    void image.decode().then(
+      () => {
+        if (!current) return;
+        setLoadFailed(false);
+        setDecodedOriginal({ preview: src, original: originalSrc, width: image.naturalWidth });
+      },
+      () => {}, // A preview remains usable if the original cannot be decoded.
+    );
+    return () => {
+      current = false;
+      image.removeAttribute("src");
+    };
+  }, [open, originalSrc, referrerPolicy, src]);
 
   useEffect(() => {
     if (
@@ -253,17 +306,17 @@ export function ImagePreviewDialog({
       if (!showZoomControls || event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.key === "+" || event.key === "=") {
         event.preventDefault();
-        setManualZoomPercent(nextZoom(zoomPercent, "in"));
+        changeZoom("in");
         return;
       }
       if (event.key === "-") {
         event.preventDefault();
-        setManualZoomPercent(nextZoom(zoomPercent, "out"));
+        changeZoom("out");
         return;
       }
       if (event.key === "0") {
         event.preventDefault();
-        setManualZoomPercent(null);
+        setManualLayoutZoom(null);
       }
     };
 
@@ -276,15 +329,15 @@ export function ImagePreviewDialog({
     onPreviousImage,
     open,
     showZoomControls,
-    zoomPercent,
+    changeZoom,
   ]);
 
   const handleDownload = () => {
     if (isDownloading || isCurrent?.() === false) return;
     if (onDownload) return onDownload();
     return downloadPreviewImage(
-      downloadAsset.materialize,
-      downloadSrc,
+      materializeDownload ?? downloadAsset.materialize,
+      materializeDownload ? undefined : downloadSrc,
       downloadFileName,
       isCurrent,
       setIsDownloading,
@@ -462,7 +515,7 @@ export function ImagePreviewDialog({
             className="flex min-h-0 w-full flex-1 items-start justify-start overflow-auto"
             onClick={handleDismiss}
           >
-            {loading || (previewAsset.isLoading && !unavailable) ? (
+            {loading || (!showingOriginal && previewAsset.isLoading && !unavailable) ? (
               <div className="m-auto flex items-center gap-2 text-sm text-white/70" role="status">
                 <LoadingIcon className="icon-xs animate-spin" aria-hidden="true" />
                 {intl.formatMessage({
@@ -470,7 +523,7 @@ export function ImagePreviewDialog({
                   defaultMessage: "Loading image…",
                 })}
               </div>
-            ) : unavailable || previewAsset.isError || loadFailed ? (
+            ) : unavailable || (!showingOriginal && previewAsset.isError) || loadFailed ? (
               <div
                 className="m-auto flex flex-col items-center gap-3 text-sm text-white/70"
                 role="alert"
@@ -519,7 +572,12 @@ export function ImagePreviewDialog({
                 onLoad={(event) => {
                   const { naturalHeight, naturalWidth } = event.currentTarget;
                   if (naturalHeight <= 0 || naturalWidth <= 0) return;
-                  setNaturalImageSize({ height: naturalHeight, width: naturalWidth });
+                  // Keep the same fitted box, scroll position and zoom when its pixels are upgraded.
+                  setNaturalImageSize((current) =>
+                    showingOriginal && current
+                      ? current
+                      : { height: naturalHeight, width: naturalWidth },
+                  );
                 }}
                 onPointerDown={handlePanStart}
                 onPointerMove={handlePanMove}
@@ -540,7 +598,7 @@ export function ImagePreviewDialog({
                   defaultMessage: "Zoom out image",
                 })}
                 disabled={!canZoomOut}
-                onClick={() => setManualZoomPercent(nextZoom(zoomPercent, "out"))}
+                onClick={() => changeZoom("out")}
               >
                 <ImageZoomMinusIcon />
               </button>
@@ -555,7 +613,7 @@ export function ImagePreviewDialog({
                   defaultMessage: "Zoom in image",
                 })}
                 disabled={!canZoomIn}
-                onClick={() => setManualZoomPercent(nextZoom(zoomPercent, "in"))}
+                onClick={() => changeZoom("in")}
               >
                 <PlusIcon className="icon-xs" aria-hidden="true" />
               </button>

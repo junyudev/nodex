@@ -428,7 +428,10 @@ export const queryKeys = {
         hostId,
         conversationId,
         sourceIdentity,
-        reference,
+        reference.sourceThreadId,
+        reference.itemId,
+        reference.attachmentId,
+        reference.variant ?? "copy",
       ] as const),
   },
 };

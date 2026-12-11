@@ -143,10 +143,9 @@ const runOnServer = (
         .remove({ sessionID: session.id })
         .pipe(Effect.timeout("5 seconds"), Effect.ignore({ log: true })),
     );
-    const images = (input.attachments ?? []).flatMap((attachment) => {
-      if (attachment.type !== "image") return [];
-      const path = resolveAttachmentPath(attachment);
-      return path === null ? [] : [{ uri: `file://${path}`, name: attachment.name }];
+    const images = OpenCodeRuntime.toOpenCodeImageFiles({
+      attachments: input.attachments,
+      resolveAttachmentPath,
     });
     yield* assertTextGenerationAdmission;
     yield* client.session.prompt({

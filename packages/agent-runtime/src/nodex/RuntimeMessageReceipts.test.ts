@@ -7,7 +7,7 @@ import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ServerConfig from "../config.ts";
-import { attachmentRelativePath } from "../attachmentStore.ts";
+import { attachmentRelativePath, resolveSeparateOriginalPath } from "../attachmentStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { make, type RuntimeMessageAdmission } from "./RuntimeMessageReceipts.ts";
 
@@ -136,6 +136,8 @@ it.effect(
       const config = yield* ServerConfig.ServerConfig;
       const source = path.join(config.attachmentsDir, "draft-source.txt");
       yield* fs.writeFileString(source, "original");
+      const copySource = path.join(config.attachmentsDir, "draft-copy.jpg");
+      yield* fs.writeFileString(copySource, "copy");
       const request = {
         ...input,
         launchId: "launch",
@@ -158,10 +160,21 @@ it.effect(
             },
           ],
         },
-        resources: [{ name: "evidence.txt", mimeType: "text/plain", sizeBytes: 8, source }],
+        resources: [
+          {
+            name: "evidence.png",
+            mimeType: "image/jpeg",
+            sizeBytes: 4,
+            source: copySource,
+            width: 20,
+            height: 10,
+            original: { kind: "kept" as const, source, mimeType: "image/png", sizeBytes: 8 },
+          },
+        ],
       };
       const staged = yield* owner.stage(request);
       yield* fs.remove(source);
+      yield* fs.remove(copySource);
       const recreated = yield* make;
       assert.deepEqual(yield* recreated.stage(request), staged);
       assert.equal(staged.interactionMode, "plan");
@@ -172,8 +185,13 @@ it.effect(
         yield* fs.readFileString(
           path.join(config.attachmentsDir, attachmentRelativePath(staged.message.attachments[0]!)!),
         ),
-        "original",
+        "copy",
       );
+      const originalPath = resolveSeparateOriginalPath({
+        attachmentsDir: config.attachmentsDir,
+        attachment: staged.message.attachments[0]!,
+      });
+      assert.equal(yield* fs.readFileString(originalPath!), "original");
       yield* accepted("turn_start");
       assert.isNull(
         yield* recreated.launch(input),

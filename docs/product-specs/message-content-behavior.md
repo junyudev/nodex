@@ -115,18 +115,35 @@ placeholders that name it out of the text, with their details, and moves later
 numbers up. Library File images are read before dispatch; a file path names a
 file on the conversation's execution host.
 
-Wherever Nodex sends an image's bytes to an Agent itself, rather than handing the
-Agent a local file, the image is fitted instead of being refused or left out,
-whichever way it came: a Composer, a Library File sent from a phone, Mini or a
-Space Member, or a message an Agent sends. Nodex takes any PNG, JPEG, GIF or WebP
-of up to 64 MB. One message carries at most 20 images; each may use 5 MB or an
-equal share of 20 MB, whichever is smaller, and an image within its share travels
-unchanged. An image over its share is turned upright, reduced to its first frame
-if it is animated, and has its longest edge stepped down from 2048px, staying PNG
-while that fits, so screenshots stay sharp, and otherwise becoming JPEG, with
-transparency on white. The original is unchanged where the message keeps it.
-Nodex refuses an image for its size only as it is added, never at Send, and a
-refusal names the image and the bound rather than a field or a byte count.
+Nodex takes any PNG, JPEG, GIF or WebP of up to 64 MB, whichever way it came: a
+Composer, a Library File sent from a phone, Mini or a Space Member, an Inbox
+handoff, or a message an Agent sends. It refuses an image for its size only as it
+is added, never at Send, and a refusal names the image and the bound rather than a
+field or a byte count.
+
+An image's original stays where it is when it is the person's own file: one
+dropped or picked from disk is named by its real path and never copied as the
+original. An image with no file of the person's, pasted, captured, taken from the
+Browser or sent as a Library File, is kept by the chat. Each chat also stores the
+image an Agent can take inline: the image itself, or, over its share, a copy
+fitted for reading. One message carries at most 20 images; each may use 5 MB or an
+equal share of 20 MB, whichever is smaller. A fitted copy is the image turned
+upright, reduced to its first frame if it is animated, with its longest edge
+stepped down from 2048px, staying PNG while that fits, so screenshots stay sharp,
+and otherwise becoming JPEG, with transparency on white.
+
+Each Agent receives an image the way it handles images itself. Codex is handed the
+original's path and fits the picture for its model. Claude Code is sent the
+original's pixels, fits them for its model, and its text names the original's
+path. Any other Agent is sent the stored image, and its text names the original's
+path and, when it sees a fitted copy, says the copy's size and that the file is the
+full-resolution original.
+
+A sent message's thumbnails show the stored image. Opening one in the viewer shows
+it at once and the original as soon as that has loaded; saving, copying, editing,
+rewriting and forwarding take the original. When a person's file has since moved
+or changed, the chat keeps showing and offering its stored image. A forwarded
+image is fitted again for the message it joins.
 
 ## Message bubbles
 

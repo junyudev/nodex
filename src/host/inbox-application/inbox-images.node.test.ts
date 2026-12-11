@@ -2,16 +2,11 @@ import { createHash } from "node:crypto";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { vi } from "vitest";
-import sharp from "sharp";
 import type { ReadFileBytesInput, LibraryFileVersion } from "../../shared/library-files";
 import type { LibraryModuleReadRequest } from "../../shared/library-module";
 import { AGENT_IMAGE_LIMITS } from "../../main/agent-backend/AgentImageFitting";
-import { live as imageFittingLayer } from "../../main/platform/node/ImageFitting";
-import {
-  NativePromptImages,
-  layer as nativePromptImagesLayer,
-} from "../../main/agent-backend/NativePromptImages";
-import { TemporaryAssets } from "../../main/local-store/TemporaryAssets";
+import { NativePromptImages } from "../../main/agent-backend/NativePromptImages";
+import { agentRuntimeError } from "../../main/agent-backend/AgentRuntimeError";
 import { LibraryModule } from "../../main/library-application/LibraryModule";
 import { makeInboxImageLoader } from "./inbox-images";
 import type { CoreInboxMessageImage } from "../../main/core-client/inbox-adapter";
@@ -28,7 +23,7 @@ const harness = (
       }
     >
   >,
-  native?: NativePromptImages["Service"],
+  validate?: NativePromptImages["Service"]["validate"],
   versions: Readonly<
     Record<string, readonly (readonly Pick<LibraryFileVersion, "version" | "blob_etag">[])[]>
   > = {},
@@ -86,9 +81,8 @@ const harness = (
         readFileBlob: read,
       } as unknown as LibraryModule["Service"]),
       Effect.provideService(NativePromptImages, {
-        validate: () => Effect.void,
+        validate: validate ?? (() => Effect.void),
         fit,
-        ...native,
       } as unknown as NativePromptImages["Service"]),
     );
   return { load, read, list, fit };
@@ -148,22 +142,23 @@ it.effect(
 
 it.effect("omits a corrupt small image and preserves the next image's bytes and marker", () =>
   Effect.gen(function* () {
-    const valid = yield* Effect.promise(() =>
-      sharp({ create: { width: 8, height: 8, channels: 3, background: "#123456" } })
-        .png()
-        .toBuffer(),
-    );
-    const native = yield* NativePromptImages.pipe(
-      Effect.provide(nativePromptImagesLayer),
-      Effect.provide(imageFittingLayer),
-      Effect.provideService(TemporaryAssets, {} as TemporaryAssets["Service"]),
-    );
+    const valid = Buffer.from([1, 2, 3, 4]);
     const { load } = harness(
       {
         corrupt: { mimeType: "image/png", bytes },
         valid: { mimeType: "image/png", bytes: valid },
       },
-      native,
+      (image) =>
+        image.bytes === bytes
+          ? Effect.fail(
+              agentRuntimeError({
+                operation: "validate",
+                reason: "request",
+                retryable: false,
+                cause: new Error("Invalid image"),
+              }),
+            )
+          : Effect.void,
     );
     const loaded = yield* load([
       { source: "nodex://files/corrupt", file_id: "corrupt", content_hash: hash },

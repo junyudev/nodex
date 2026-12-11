@@ -10,14 +10,17 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { showConversationImageMenu } from "@/components/conversation-media/conversation-image-menu";
 import { ImagePreviewDialog } from "@/features/user-attachment-image-editor";
 import {
   conversationMediaFilename,
+  createImageDownloadFilename,
   createConversationImageActions,
   downloadImageDataUrl,
   fetchImageSourceAsDataUrl,
   useContentImage,
+  readOriginalImageOrCopy,
   useContentImageScope,
   type ContentImage,
 } from "@/lib/content-image";
@@ -28,13 +31,19 @@ import { classifyImageSource } from "../../../../../shared/image-source";
  * `source` and shown from `url`; nothing shows until the image has loaded. A pending action ends
  * once the image shows other bytes, leaves, or its chat no longer shows this content.
  */
-export function useContentImageMenu(source: string, url: string | null, alt: string) {
+export function useContentImageMenu(
+  source: string,
+  url: string | null,
+  alt: string,
+  originalSource?: string,
+) {
   const scope = useContentImageScope();
+  const client = useQueryClient();
   const lifetime = useRef<AbortController | null>(null);
   useEffect(() => {
-    if (!url) return;
+    if (!url && !originalSource) return;
     return () => lifetime.current?.abort();
-  }, [url]);
+  }, [url, originalSource]);
   return (event: ReactMouseEvent<HTMLElement>) => {
     if (!url) return;
     lifetime.current?.abort();
@@ -45,6 +54,9 @@ export function useContentImageMenu(source: string, url: string | null, alt: str
     const isCurrent = () =>
       !controller.signal.aborted && (image?.isConnected ?? true) && scope.isCurrent();
     const filename = conversationMediaFilename(source);
+    const readOriginal = originalSource
+      ? () => readOriginalImageOrCopy(client, originalSource, scope, url)
+      : undefined;
     const actions = createConversationImageActions({
       url,
       image,
@@ -56,13 +68,20 @@ export function useContentImageMenu(source: string, url: string | null, alt: str
       composerTarget: scope.composerTarget ?? undefined,
       isCurrent,
       signal: controller.signal,
+      readOriginal,
       download: async () => {
-        const data = await fetchImageSourceAsDataUrl(url, undefined, {
-          signal: controller.signal,
-          isCurrent,
-          image,
-        });
-        if (isCurrent()) await downloadImageDataUrl(data, filename);
+        const data = readOriginal
+          ? await readOriginal()
+          : await fetchImageSourceAsDataUrl(url, undefined, {
+              signal: controller.signal,
+              isCurrent,
+              image,
+            });
+        if (isCurrent())
+          await downloadImageDataUrl(
+            data,
+            readOriginal ? createImageDownloadFilename(data) : filename,
+          );
       },
     });
     if (showConversationImageMenu(actions, { x: event.clientX, y: event.clientY }, isCurrent)) {

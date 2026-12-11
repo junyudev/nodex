@@ -5,17 +5,23 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import * as Effect from "effect/Effect";
+import { getThreadGoalAttachmentsRoot } from "../thread-goal-attachments";
+import { isPersonImageFile, resolvePromptImage } from "../agent-backend/PromptImageSource";
 import { CodexGateway } from "../codex-runtime/CodexGateway";
 import { ExecutionHostRuntime } from "../codex-application/ExecutionHostRuntime";
 import { TemporaryAssets } from "../local-store/TemporaryAssets";
 import { getMimeTypeForAssetFile } from "../local-store/assets";
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@nodex/agent-runtime/contracts";
-import { MAX_IMAGE_BYTES, MAX_IMAGE_SIZE_LABEL } from "../../shared/managed-assets";
+import {
+  MAX_IMAGE_BYTES,
+  MAX_IMAGE_DATA_URL_LENGTH,
+  MAX_IMAGE_SIZE_LABEL,
+} from "../../shared/managed-assets";
 import { makeNativeSessionHistory } from "./NativeSessionHistory";
 import { SessionMessageIntakeError } from "./SessionMessageIntakeError";
 import type { ResolvedSessionAttachment } from "./SessionMessageAttachments";
 
-/** Images reach an Agent fitted, so they take the bound Nodex takes any image at. */
+/** Runtime chats fit the source image against the receiving message’s budget. */
 const byteLimit = (mimeType: string) =>
   mimeType.startsWith("image/") ? MAX_IMAGE_BYTES : PROVIDER_SEND_TURN_MAX_FILE_BYTES;
 const TOO_LARGE = `Native attachment is too large: images can be up to ${MAX_IMAGE_SIZE_LABEL} and other files up to 50 MB`;
@@ -46,16 +52,7 @@ export const make = Effect.gen(function* () {
     const sourcePath = resource.source.startsWith("file:")
       ? fileURLToPath(resource.source)
       : resource.source;
-    if (
-      owner.hostId === gateway.localHostId &&
-      (path.posix.isAbsolute(sourcePath) || path.win32.isAbsolute(sourcePath))
-    ) {
-      const stored = yield* Effect.tryPromise(() => assets.materializeLocalResource(sourcePath));
-      const maximum = byteLimit(stored.mimeType);
-      if (!stored.bytes || stored.bytes > maximum)
-        return yield* new SessionMessageIntakeError({
-          message: TOO_LARGE,
-        });
+    const assertUnchanged = Effect.gen(function* () {
       const check = yield* owner.readItem(locator);
       if (
         JSON.stringify(nativeSessionAttachmentResource(check.entry.item, input.attachmentId)) !==
@@ -64,9 +61,52 @@ export const make = Effect.gen(function* () {
         return yield* new SessionMessageIntakeError({
           message: "Native attachment changed during export",
         });
+    });
+    if (owner.hostId === gateway.localHostId && path.isAbsolute(sourcePath)) {
+      const { item } = entry;
+      const imageInput =
+        item.type === "userMessage" && input.attachmentId.startsWith("input:")
+          ? item.content[Number(input.attachmentId.slice("input:".length))]
+          : undefined;
+      const personFile =
+        imageInput?.type === "localImage" &&
+        (yield* hosts
+          .resolve(owner.hostId)
+          .pipe(
+            Effect.flatMap(({ descriptor }) =>
+              Effect.tryPromise(() =>
+                isPersonImageFile(sourcePath, [
+                  descriptor.nodexHome,
+                  assets.rootPath,
+                  getThreadGoalAttachmentsRoot(descriptor.codexHome),
+                ]),
+              ),
+            ),
+          ));
+      if (personFile) {
+        const { mimeType, sizeBytes } = yield* Effect.tryPromise(() =>
+          resolvePromptImage(sourcePath),
+        );
+        yield* assertUnchanged;
+        return {
+          name: resource.name,
+          mimeType,
+          sizeBytes,
+          source: sourcePath,
+          original: { kind: "file", path: sourcePath, mimeType, sizeBytes },
+        } satisfies ResolvedSessionAttachment;
+      }
+      const stored = yield* Effect.tryPromise(() => assets.materializeLocalResource(sourcePath));
+      const mimeType = resource.mimeType ?? stored.mimeType;
+      const maximum = byteLimit(mimeType);
+      if (!stored.bytes || stored.bytes > maximum)
+        return yield* new SessionMessageIntakeError({
+          message: TOO_LARGE,
+        });
+      yield* assertUnchanged;
       return {
         name: resource.name,
-        mimeType: stored.mimeType,
+        mimeType,
         sizeBytes: stored.bytes,
         source: assets.resolveAssetPath(stored.fileName),
       } satisfies ResolvedSessionAttachment;
@@ -75,14 +115,16 @@ export const make = Effect.gen(function* () {
     let mimeType = resource.mimeType;
     if (resource.source.startsWith("data:")) {
       const parsed =
-        resource.source.length <= 70 * 1024 * 1024 + 1024
+        resource.source.length <= MAX_IMAGE_DATA_URL_LENGTH
           ? parseBase64DataUrl(resource.source)
           : null;
-      if (!parsed || parsed.base64.length > 70 * 1024 * 1024)
+      if (!parsed)
         return yield* new SessionMessageIntakeError({
           message: "Native attachment data is unavailable or too large",
         });
       mimeType ??= parsed.mimeType;
+      if (Buffer.byteLength(parsed.base64, "base64") > byteLimit(mimeType))
+        return yield* new SessionMessageIntakeError({ message: TOO_LARGE });
       bytes = Buffer.from(parsed.base64, "base64");
     } else {
       const source = resource.source.startsWith("file:")
@@ -132,14 +174,7 @@ export const make = Effect.gen(function* () {
       return yield* new SessionMessageIntakeError({
         message: TOO_LARGE,
       });
-    const check = yield* owner.readItem(locator);
-    if (
-      JSON.stringify(nativeSessionAttachmentResource(check.entry.item, input.attachmentId)) !==
-      JSON.stringify(resource)
-    )
-      return yield* new SessionMessageIntakeError({
-        message: "Native attachment changed during export",
-      });
+    yield* assertUnchanged;
     const stored = yield* Effect.tryPromise(() =>
       assets.saveUploadedResource({ name: resource.name, mimeType, bytes }),
     );

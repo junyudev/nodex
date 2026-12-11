@@ -12,6 +12,7 @@ import {
 
 export const PROVIDER_SEND_TURN_MAX_INPUT_CHARS = 120_000;
 export const PROVIDER_SEND_TURN_MAX_ATTACHMENTS = 100;
+export const CHAT_IMAGE_MAX_BYTES = 64 * 1024 * 1024;
 export const PROVIDER_SEND_TURN_MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const PROVIDER_SEND_TURN_MAX_TOTAL_IMAGE_BYTES = 80 * 1024 * 1024;
 export const PROVIDER_SEND_TURN_MAX_FILE_BYTES = 50 * 1024 * 1024;
@@ -146,13 +147,37 @@ export const SnapShotSource = Schema.Struct({
 });
 export type SnapShotSource = typeof SnapShotSource.Type;
 
+const ChatImageMimeType = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(100),
+  Schema.isPattern(/^image\//i),
+);
+
+export const ChatKeptImageOriginal = Schema.Struct({
+  kind: Schema.Literal("kept"),
+  mimeType: ChatImageMimeType,
+  sizeBytes: PositiveInt.check(Schema.isLessThanOrEqualTo(CHAT_IMAGE_MAX_BYTES)),
+});
+
+export const ChatFileImageOriginal = Schema.Struct({
+  ...ChatKeptImageOriginal.fields,
+  kind: Schema.Literal("file"),
+  // POSIX paths, Windows drive paths and UNC paths. Keep the person's spelling.
+  path: Schema.String.check(Schema.isPattern(/^(?:\/|[a-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/i)),
+});
+
+export const ChatImageOriginal = Schema.Union([ChatFileImageOriginal, ChatKeptImageOriginal]);
+export type ChatImageOriginal = typeof ChatImageOriginal.Type;
+
 export const ChatImageAttachment = Schema.Struct({
   type: Schema.Literal("image"),
   id: ChatAttachmentId,
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
-  mimeType: TrimmedNonEmptyString.check(Schema.isMaxLength(100), Schema.isPattern(/^image\//i)),
+  mimeType: ChatImageMimeType,
   sizeBytes: NonNegativeInt.check(Schema.isLessThanOrEqualTo(PROVIDER_SEND_TURN_MAX_IMAGE_BYTES)),
   source: Schema.optional(SnapShotSource),
+  width: Schema.optionalKey(PositiveInt),
+  height: Schema.optionalKey(PositiveInt),
+  original: Schema.optionalKey(ChatImageOriginal),
 });
 export type ChatImageAttachment = typeof ChatImageAttachment.Type;
 

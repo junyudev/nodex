@@ -29,7 +29,6 @@ import type {
   OrchestrationV2Run,
   OrchestrationV2ThreadShell,
   OrchestrationV2DomainEvent,
-  PersistChatAttachmentsInput,
   PersistChatAttachmentsResult,
   OrchestrationV2ConversationMessage,
   ChatImageAttachment,
@@ -671,10 +670,6 @@ export interface AgentRuntimeOperations
     readonly input: AgentWire<import("./RuntimeMessageReceipts.ts").RuntimeMessageLaunchStage>;
     readonly output: AgentWire<import("./RuntimeMessageReceipts.ts").RuntimeMessageLaunch>;
   };
-  readonly "attachments.persist": {
-    readonly input: AgentWire<PersistChatAttachmentsInput>;
-    readonly output: AgentWire<PersistChatAttachmentsResult>;
-  };
   readonly "thread.execution": {
     readonly input: {
       readonly threadId: string;
@@ -1019,9 +1014,12 @@ export interface AgentRuntimeOperations
       readonly attachmentId: string;
     };
     readonly output:
-      | (({ readonly path: string } | { readonly dataUrl: string }) & {
-          readonly attachment?: AgentWire<import("@nodex/runtime-contracts").ChatAttachment>;
-        })
+      | {
+          readonly path: string;
+          readonly attachment: AgentWire<import("@nodex/runtime-contracts").ChatAttachment>;
+          readonly originalPath?: string;
+        }
+      | { readonly dataUrl: string }
       | null;
   };
   readonly "thread.item.full": {

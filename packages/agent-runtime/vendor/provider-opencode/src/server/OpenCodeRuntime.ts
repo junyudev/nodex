@@ -501,7 +501,8 @@ export function toOpenCodeFileParts(input: {
     ) {
       continue;
     }
-    if (!isOpenCodeNativeFilePart(attachment)) {
+    const { mimeType, sizeBytes } = attachment;
+    if (!isOpenCodeNativeFilePart({ mimeType, sizeBytes })) {
       continue;
     }
     const attachmentPath = input.resolveAttachmentPath(attachment);
@@ -511,13 +512,23 @@ export function toOpenCodeFileParts(input: {
 
     parts.push({
       type: "file",
-      mime: attachment.mimeType,
+      mime: mimeType,
       filename: attachment.name,
       url: NodeURL.pathToFileURL(attachmentPath).href,
     });
   }
 
   return parts;
+}
+
+export function toOpenCodeImageFiles(input: Parameters<typeof toOpenCodeFileParts>[0]) {
+  return toOpenCodeFileParts({
+    ...input,
+    attachments: input.attachments?.filter((attachment) => attachment.type === "image"),
+  }).map(({ url, filename }) => ({
+    uri: url,
+    ...(filename === undefined ? {} : { name: filename }),
+  }));
 }
 
 export function toOpenCodePermissionReply(

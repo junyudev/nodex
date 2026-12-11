@@ -60,6 +60,7 @@ const hostWithoutDemand = Layer.succeed(
     },
     shouldRunBackgroundWork: () => Effect.succeed(false),
     resolveAttachmentPath: () => null,
+    resolveSeparateOriginalPath: () => null,
     credentials: () => Effect.die("unused"),
   }),
 );

@@ -17,6 +17,7 @@ import { access, mkdir, mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, normalize } from "node:path";
 import { promisify } from "node:util";
+import { pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
 import type { components } from "@nodex/core-protocol";
 import {
@@ -75,8 +76,6 @@ import {
   imageTooLargeToSend,
   unreadableImage,
 } from "../agent-backend/AgentImageFitting";
-import { agentRuntimeError } from "../agent-backend/AgentRuntimeError";
-import { prepareNativePromptImages } from "../agent-backend/NativePromptImages";
 import { IMAGE_SIZE_LIMIT_MESSAGE } from "../../shared/managed-assets";
 import { PageWorkspaceError } from "../agent-backend/PageWorkspaceApplication";
 import {
@@ -212,6 +211,48 @@ const setExecutionHold = (fixture: ReturnType<typeof setup>, threadId: string, h
     },
   });
 };
+
+const storedImage = {
+  path: "/managed/attachment.jpg",
+  originalPath: "/pictures/original.png",
+  attachment: {
+    type: "image",
+    id: "image",
+    name: "Original",
+    mimeType: "image/jpeg",
+    sizeBytes: 3,
+    width: 120,
+    height: 80,
+    original: {
+      kind: "file",
+      path: "/pictures/original.png",
+      mimeType: "image/png",
+      sizeBytes: 10,
+    },
+  },
+} as const satisfies AgentRuntimeOperations["thread.attachment"]["output"];
+
+const importedFixture = (
+  resources: AgentRuntimeOperations["attachments.import"]["input"]["attachments"],
+  prefix: string,
+) =>
+  resources.map(({ source: _path, original, width, height, ...attachment }, index) => {
+    const id = `${prefix}_${index}`;
+    if (!attachment.mimeType.startsWith("image/"))
+      return { ...attachment, type: "file" as const, id };
+    const metadata =
+      original?.kind === "kept"
+        ? { kind: original.kind, mimeType: original.mimeType, sizeBytes: original.sizeBytes }
+        : original;
+    return {
+      ...attachment,
+      type: "image" as const,
+      id,
+      ...(width === undefined ? {} : { width }),
+      ...(height === undefined ? {} : { height }),
+      ...(metadata ? { original: metadata } : {}),
+    };
+  });
 
 const setup = (
   options: Partial<import("./AgentRuntimeApplication").AgentRuntimeApplicationOptions> = {},
@@ -349,7 +390,7 @@ const setup = (
     generatedTitle: null as string | null,
     supersededTitle: false,
     supersededArchive: false,
-    rejectAttachmentPersistence: false,
+    rejectAttachmentImport: false,
     rollbackImmediate: true,
     rollbackFails: false,
     workLaunchPage: null as string | null,
@@ -752,16 +793,7 @@ const setup = (
             ...request.message,
             attachments: [
               ...request.message.attachments,
-              ...(imported?.attachments ??
-                resources.map((resource, index) => ({
-                  type: resource.mimeType.startsWith("image/")
-                    ? ("image" as const)
-                    : ("file" as const),
-                  id: `staged_${index}`,
-                  name: resource.name,
-                  mimeType: resource.mimeType,
-                  sizeBytes: resource.sizeBytes,
-                }))),
+              ...(imported?.attachments ?? importedFixture(resources, "staged")),
             ],
           },
         };
@@ -1322,14 +1354,9 @@ const setup = (
         const request = input as AgentRuntimeOperations["attachments.import"]["input"];
         if (importResources)
           return (yield* importResources(request)) as AgentRuntimeOperations[M]["output"];
+        if (state.rejectAttachmentImport) return yield* Effect.fail(new Error("Import failed"));
         return {
-          attachments: request.attachments.map((attachment, index) => ({
-            type: attachment.mimeType.startsWith("image/") ? "image" : "file",
-            id: `imported_${index}`,
-            name: attachment.name,
-            mimeType: attachment.mimeType,
-            sizeBytes: attachment.sizeBytes,
-          })),
+          attachments: importedFixture(request.attachments, "imported"),
         } as AgentRuntimeOperations[M]["output"];
       }
       if (method === "thread.send") {
@@ -1407,25 +1434,9 @@ const setup = (
           delivery: "queued",
         } as AgentRuntimeOperations[M]["output"];
       }
-      if (method === "attachments.persist") {
-        if (state.rejectAttachmentPersistence)
-          return yield* Effect.fail(new Error("Persistence failed"));
-        return {
-          attachments: (
-            input as AgentRuntimeOperations["attachments.persist"]["input"]
-          ).attachments.map((attachment, index) => ({
-            type: "image",
-            id: `asset_${index}`,
-            mimeType: attachment.mimeType,
-            name: attachment.name,
-            sizeBytes: attachment.sizeBytes,
-          })),
-        } as AgentRuntimeOperations[M]["output"];
-      }
       if (method === "thread.item" || method === "thread.item.full")
         return null as AgentRuntimeOperations[M]["output"];
-      if (method === "thread.attachment")
-        return { path: "/managed/attachment.png" } as AgentRuntimeOperations[M]["output"];
+      if (method === "thread.attachment") return storedImage as AgentRuntimeOperations[M]["output"];
       return { id: "project" } as AgentRuntimeOperations[M]["output"];
     });
   const connection = (): AgentRuntimeApplicationConnection => ({
@@ -4785,11 +4796,10 @@ it.effect(
       ]) {
         let materialized = 0;
         const fixture = setup({
-          prepareImages: () =>
-            Effect.sync(() => {
-              materialized += 1;
-              return [{ mediaType: "image/png", data: "aW1hZ2U=" }];
-            }),
+          resolveImageAsset: () => {
+            materialized += 1;
+            throw new Error("Image source must not be resolved");
+          },
         });
         const owner = yield* fixture.owner;
         const result = yield* owner
@@ -4799,7 +4809,7 @@ it.effect(
             message: {
               messageId: "refused-image",
               text: "Read it",
-              images: [{ source: "nodex-asset:private" }],
+              images: [{ source: "nodex://assets/private.png" }],
               ...message,
             },
           })
@@ -4816,14 +4826,7 @@ it.effect(
 
 it.effect("admits images when Agent config selects vision from a text-only default", () =>
   Effect.gen(function* () {
-    let materialized = 0;
-    const fixture = setup({
-      prepareImages: () =>
-        Effect.sync(() => {
-          materialized += 1;
-          return [{ mediaType: "image/png", data: "aW1hZ2U=" }];
-        }),
-    });
+    const fixture = setup();
     const owner = yield* fixture.owner;
     yield* owner.launch({
       ...launch,
@@ -4832,7 +4835,7 @@ it.effect("admits images when Agent config selects vision from a text-only defau
         messageId: "configured-vision",
         text: "Read it",
         agentConfigs: [{ model: "model-a" }],
-        images: [{ source: "nodex-asset:diagram" }],
+        images: [{ source: "data:image/png;base64,aW1hZ2U=" }],
       },
     });
     const dispatched = [...fixture.commands.values()].find(
@@ -4842,7 +4845,6 @@ it.effect("admits images when Agent config selects vision from a text-only defau
     if (dispatched?.type !== "message.dispatch") throw new Error("Expected admitted message");
     assert.equal(dispatched.modelSelection?.model, "model-a");
     assert.equal(dispatched.attachments[0]?.type, "image");
-    assert.equal(materialized, 1);
     assert.equal(fixture.bindings.size, 1);
   }),
 );
@@ -4853,11 +4855,10 @@ it.effect(
     Effect.gen(function* () {
       let materialized = 0;
       const fixture = setup({
-        prepareImages: () =>
-          Effect.sync(() => {
-            materialized += 1;
-            return [{ mediaType: "image/png", data: "aW1hZ2U=" }];
-          }),
+        resolveImageAsset: () => {
+          materialized += 1;
+          throw new Error("Image source must not be resolved");
+        },
       });
       const owner = yield* fixture.owner;
       const created = yield* owner.launch({
@@ -4866,7 +4867,7 @@ it.effect(
       });
       const initialCommands = fixture.commands.size;
       for (const attachment of [
-        { images: [{ source: "nodex-asset:private" }] },
+        { images: [{ source: "nodex://assets/private.png" }] },
         {
           attachments: [
             { type: "image", id: "owned", name: "Image", mimeType: "image/png", sizeBytes: 10 },
@@ -4888,7 +4889,7 @@ it.effect(
       }
       assert.equal(materialized, 0);
       assert.equal(fixture.commands.size, initialCommands);
-      assert.isFalse(fixture.calls.some((call) => call.method === "attachments.persist"));
+      assert.isFalse(fixture.calls.some((call) => call.method === "attachments.import"));
     }),
 );
 
@@ -4898,11 +4899,10 @@ it.effect(
     Effect.gen(function* () {
       let materialized = 0;
       const fixture = setup({
-        prepareImages: () =>
-          Effect.sync(() => {
-            materialized += 1;
-            return [{ mediaType: "image/png", data: "aW1hZ2U=" }];
-          }),
+        resolveImageAsset: () => {
+          materialized += 1;
+          throw new Error("Image source must not be resolved");
+        },
       });
       const owner = yield* fixture.owner;
       const created = yield* owner.launch({
@@ -5020,13 +5020,16 @@ it.effect(
   "owned images are persisted after Thread admission and scoped detail keeps its bound target",
   () =>
     Effect.gen(function* () {
-      const prepared: unknown[] = [];
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const originalPath = join(directory, "attached.png");
+      yield* fs.writeFileString(originalPath, "image");
+      const prepared: string[] = [];
       const fixture = setup({
-        prepareImages: (images) =>
-          Effect.sync(() => {
-            prepared.push(images);
-            return [{ mediaType: "image/png", data: "aW1hZ2U=" }];
-          }),
+        resolveImageAsset: (fileName) => {
+          prepared.push(fileName);
+          return originalPath;
+        },
       });
       const owner = yield* fixture.owner;
       const result = yield* owner.launch({
@@ -5035,10 +5038,10 @@ it.effect(
         message: {
           messageId: "image-message",
           text: "",
-          images: [{ source: "nodex-asset:attached", caption: "Diagram" }],
+          images: [{ source: "nodex://assets/attached.png", caption: "Diagram" }],
         },
       });
-      const persistIndex = fixture.calls.findIndex((call) => call.method === "attachments.persist");
+      const persistIndex = fixture.calls.findIndex((call) => call.method === "attachments.import");
       assert.isAbove(
         persistIndex,
         fixture.calls.findIndex((call) => call.method === "command.dispatch"),
@@ -5047,7 +5050,7 @@ it.effect(
         (command) => command.type === "message.dispatch",
       ) as Extract<AgentCommand, { type: "message.dispatch" }>;
       assert.deepEqual(dispatched.attachments, [
-        { type: "image", id: "asset_0", name: "Diagram", mimeType: "image/png", sizeBytes: 5 },
+        { type: "image", id: "imported_0", name: "Diagram", mimeType: "image/png", sizeBytes: 5 },
       ]);
       const before = prepared.length;
       fixture.snapshots.set("foreign", snapshot("foreign", "unrelated"));
@@ -5059,7 +5062,7 @@ it.effect(
             message: {
               messageId: "foreign-image",
               text: "",
-              images: [{ source: "/private/image" }],
+              images: [{ source: "nodex://assets/foreign.png" }],
             },
           })
           .pipe(Effect.result))._tag,
@@ -5151,7 +5154,7 @@ it.effect(
         sourceThreadId: "ancestor",
         attachmentId: "image",
       });
-      assert.deepEqual(image, { path: "/managed/attachment.png" });
+      assert.deepEqual(image, storedImage);
       assert.deepEqual(fixture.calls.at(-1), {
         method: "thread.attachment",
         input: {
@@ -5161,7 +5164,7 @@ it.effect(
           attachmentId: "image",
         },
       });
-    }),
+    }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect("Session forks bind a distinct root while inspection and overview remain body-free", () =>
@@ -6745,14 +6748,7 @@ it.effect(
   "stages prompt image sources through their canonical materializer before first-message delivery",
   () =>
     Effect.gen(function* () {
-      const sources: string[][] = [];
-      const fixture = setup({
-        prepareImages: (images) =>
-          Effect.sync(() => {
-            sources.push(images.map((image) => image.source));
-            return [{ mediaType: "image/png", data: "aW1hZ2U=" }];
-          }),
-      });
+      const fixture = setup();
       const owner = yield* fixture.owner;
       yield* owner.launch({
         ...launch,
@@ -6761,10 +6757,9 @@ it.effect(
         message: {
           messageId: "message:staged-image",
           text: "",
-          images: [{ source: "nodex-asset:private", caption: "Evidence" }],
+          images: [{ source: "data:image/png;base64,aW1hZ2U=", caption: "Evidence" }],
         },
       });
-      assert.deepEqual(sources, [["nodex-asset:private"]]);
       const stage = fixture.calls.find((call) => call.method === "thread.message-stage")!
         .input as AgentRuntimeOperations["thread.message-stage"]["input"];
       assert.deepEqual(
@@ -6784,27 +6779,149 @@ it.effect(
         (command) => command.type === "message.dispatch",
       )!;
       assert.equal(sent.type === "message.dispatch" ? sent.attachments[0]?.name : null, "Evidence");
-      assert.isFalse(fixture.calls.some((call) => call.method === "attachments.persist"));
+      assert.isFalse(fixture.calls.some((call) => call.method === "attachments.import"));
     }),
 );
 
-const prepareFixtureImages: NonNullable<AgentRuntimeApplicationOptions["prepareImages"]> = (
-  images,
-) =>
-  Effect.tryPromise(() =>
-    prepareNativePromptImages(
-      images,
-      () => {
-        throw new Error("Unexpected managed asset in fixture");
-      },
-      (image, budget) =>
-        Promise.resolve({ mediaType: "image/jpeg", bytes: image.bytes.subarray(0, budget) }),
-    ),
-  );
+const fittedBytes = Uint8Array.of(9, 8, 7);
+const fitFixtureImage: NonNullable<AgentRuntimeApplicationOptions["fitImage"]> = () =>
+  Promise.resolve({ mediaType: "image/jpeg", bytes: fittedBytes, width: 120, height: 80 });
 
-it.effect("fits and dispatches an image-only launch without first-message staging", () =>
+it.effect("preserves Composer file originals and keeps only oversized managed originals", () =>
   Effect.gen(function* () {
-    const fixture = setup({ prepareImages: prepareFixtureImages });
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped();
+    const profile = join(directory, "profile");
+    const media = join(directory, "media");
+    yield* fs.makeDirectory(profile);
+    yield* fs.makeDirectory(media);
+    const profileAlias = join(directory, "profile-alias");
+    yield* fs.symlink(profile, profileAlias);
+    const smallFile = join(directory, "picked.png");
+    const largeFile = join(directory, "dropped.png");
+    const profileFile = join(profile, "local.png");
+    const managedSmall = join(media, "small.png");
+    const managedLarge = join(media, "large.png");
+    const oversized = AGENT_IMAGE_LIMITS.imageBytes + 1;
+    const smallBytes = Uint8Array.of(1, 2, 3);
+    for (const path of [smallFile, profileFile, managedSmall])
+      yield* fs.writeFile(path, smallBytes);
+    for (const path of [largeFile, managedLarge])
+      yield* fs.writeFile(path, Buffer.alloc(oversized));
+
+    const fitted: Array<[string | Uint8Array, number]> = [];
+    const copies: string[] = [];
+    const mimeType = "image/png";
+    const smallOriginal = {
+      kind: "file" as const,
+      path: smallFile,
+      mimeType,
+      sizeBytes: smallBytes.length,
+    };
+    const largeOriginal = {
+      kind: "file" as const,
+      path: largeFile,
+      mimeType,
+      sizeBytes: oversized,
+    };
+    const keptOriginal = { kind: "kept" as const, mimeType, sizeBytes: oversized };
+    const copy = { mimeType: "image/jpeg", sizeBytes: fittedBytes.length, width: 120, height: 80 };
+    const fixture = setup(
+      {
+        ownedImageRoots: [profile, media],
+        resolveImageAsset: (name) => join(media, name),
+        fitImage: (source, budget) => {
+          fitted.push([source, budget]);
+          return fitFixtureImage(source, budget);
+        },
+      },
+      [],
+      ({ attachments }) =>
+        Effect.gen(function* () {
+          const [picked, dropped, pastedLarge, pastedSmall, profileImage] = attachments;
+          assert.deepEqual(picked, {
+            name: "Picked",
+            mimeType,
+            sizeBytes: smallBytes.length,
+            source: smallFile,
+            original: smallOriginal,
+          });
+          assert.deepEqual(yield* fs.readFile(picked!.source), smallBytes);
+          assert.deepEqual(dropped?.original, largeOriginal);
+          assert.deepEqual(pastedLarge?.original, { ...keptOriginal, source: managedLarge });
+          for (const image of [dropped!, pastedLarge!]) {
+            assert.deepEqual(yield* fs.readFile(image.source), fittedBytes);
+            copies.push(image.source);
+          }
+          assert.equal(pastedSmall?.source, managedSmall);
+          assert.isUndefined(pastedSmall?.original);
+          assert.equal(profileImage?.source, join(profileAlias, "local.png"));
+          assert.isUndefined(profileImage?.original);
+          return { attachments: importedFixture(attachments, "composer") };
+        }),
+    );
+    const owner = yield* fixture.owner;
+    yield* owner.launch({
+      ...launch,
+      modelSelection: { instanceId: "codex", model: "model-a" },
+      message: {
+        ...launch.message,
+        images: [
+          { caption: "Picked", source: pathToFileURL(smallFile).href },
+          { caption: "Dropped", source: largeFile },
+          { caption: "Pasted large", source: "nodex://assets/large.png" },
+          { caption: "Pasted small", source: "nodex://assets/small.png" },
+          { caption: "Profile image", source: join(profileAlias, "local.png") },
+        ],
+      },
+    });
+    const budget = AGENT_IMAGE_LIMITS.totalBytes / 5;
+    assert.deepEqual(fitted, [
+      [largeFile, budget],
+      [managedLarge, budget],
+    ]);
+    assert.lengthOf(
+      fixture.calls.filter(({ method }) => method === "attachments.import"),
+      1,
+    );
+    for (const path of copies) assert.isFalse(yield* fs.exists(path));
+    for (const path of [smallFile, largeFile, managedSmall, managedLarge, profileFile])
+      assert.isTrue(yield* fs.exists(path));
+    const sent = [...fixture.commands.values()].find(
+      (command) => command.type === "message.dispatch",
+    );
+    assert.deepEqual(sent?.attachments, [
+      {
+        type: "image",
+        id: "composer_0",
+        name: "Picked",
+        mimeType,
+        sizeBytes: smallBytes.length,
+        original: smallOriginal,
+      },
+      { type: "image", id: "composer_1", name: "Dropped", ...copy, original: largeOriginal },
+      { type: "image", id: "composer_2", name: "Pasted large", ...copy, original: keptOriginal },
+      {
+        type: "image",
+        id: "composer_3",
+        name: "Pasted small",
+        mimeType,
+        sizeBytes: smallBytes.length,
+      },
+      {
+        type: "image",
+        id: "composer_4",
+        name: "Profile image",
+        mimeType,
+        sizeBytes: smallBytes.length,
+      },
+    ]);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("dispatches an image-only launch without first-message staging", () =>
+  Effect.gen(function* () {
+    const fixture = setup();
     const owner = yield* fixture.owner;
     yield* owner.launch({
       ...launch,
@@ -6900,7 +7017,40 @@ it.effect(
         mimeType: "text/plain",
         sizeBytes: 5,
       };
-      const fixture = setup({ prepareImages: prepareFixtureImages });
+      const fitted: [string | Uint8Array, number][] = [];
+      const temporary: string[] = [];
+      const fixture = setup(
+        {
+          fitImage: (input, budget) => {
+            fitted.push([input, budget]);
+            return fitFixtureImage(input, budget);
+          },
+        },
+        [],
+        (input) =>
+          Effect.gen(function* () {
+            const [photo, , gif, uploaded, ...composer] = input.attachments;
+            assert.deepEqual(photo?.original, {
+              kind: "kept",
+              source,
+              mimeType: "image/png",
+              sizeBytes,
+            });
+            assert.equal(
+              resourceDigest(yield* fs.readFile(source)),
+              resourceDigest(Buffer.alloc(sizeBytes, 0xa5)),
+            );
+            assert.deepEqual(photo && (yield* fs.readFile(photo.source)), fittedBytes);
+            assert.deepEqual(gif && (yield* fs.readFile(gif.source)), Uint8Array.of(1, 2, 3));
+            for (const item of [gif!, uploaded!, ...composer]) {
+              assert.isUndefined(item.original);
+              assert.isTrue(yield* fs.exists(item.source));
+              temporary.push(item.source);
+            }
+            temporary.push(photo!.source);
+            return { attachments: importedFixture(input.attachments, "imported") };
+          }),
+      );
       const owner = yield* fixture.owner;
       yield* owner.launch({ ...launch, modelSelection: { instanceId: "codex", model: "model-a" } });
       const composer = Array.from({ length: 3 }, (_, index) => ({
@@ -6929,19 +7079,26 @@ it.effect(
         ],
       });
       assert.equal(sent.delivery, "queued");
-      const imported = fixture.calls.find((call) => call.method === "attachments.import")!
-        .input as AgentRuntimeOperations["attachments.import"]["input"];
-      assert.deepEqual(imported.attachments, [file]);
+      assert.deepEqual(fitted, [[source, AGENT_IMAGE_LIMITS.totalBytes / 5]]);
+      assert.lengthOf(
+        fixture.calls.filter((call) => call.method === "attachments.import"),
+        1,
+      );
+      for (const path of temporary) assert.isFalse(yield* fs.exists(path));
+      assert.isTrue(yield* fs.exists(source));
       const request = fixture.calls.find((call) => call.method === "thread.send")!
         .input as AgentRuntimeOperations["thread.send"]["input"];
       assert.deepEqual(
-        request.attachments.map(({ name, mimeType, sizeBytes }) => ({ name, mimeType, sizeBytes })),
+        request.attachments.map(({ type: _type, id: _id, ...attachment }) => attachment),
         [
           { name: "retained.png", mimeType: "image/png", sizeBytes: 3 },
           {
             name: "photo.png",
             mimeType: "image/jpeg",
-            sizeBytes: AGENT_IMAGE_LIMITS.totalBytes / 5,
+            sizeBytes: fittedBytes.length,
+            width: 120,
+            height: 80,
+            original: { kind: "kept", mimeType: "image/png", sizeBytes },
           },
           { name: "notes.txt", mimeType: "text/plain", sizeBytes: 5 },
           { name: "animation.gif", mimeType: "image/gif", sizeBytes: 3 },
@@ -6960,7 +7117,7 @@ it.effect(
 
 it.effect("counts Composer and resource images together before reading their sources", () =>
   Effect.gen(function* () {
-    const fixture = setup({ prepareImages: prepareFixtureImages });
+    const fixture = setup();
     const owner = yield* fixture.owner;
     yield* owner.launch({ ...launch, modelSelection: { instanceId: "codex", model: "model-a" } });
     const error = yield* owner
@@ -6992,24 +7149,24 @@ it.effect(
       const sources: string[] = [];
       const digests: string[] = [];
       let imports = 0;
-      const fixture = setup({ prepareImages: prepareFixtureImages }, [], (request) =>
+      const fixture = setup({ fitImage: fitFixtureImage }, [], (request) =>
         Effect.gen(function* () {
           imports += 1;
           assert.isBelow(Buffer.byteLength(JSON.stringify(request)), 16 * 1024 * 1024);
-          const attachments = [];
           for (const [index, resource] of request.attachments.entries()) {
             const bytes = yield* fs.readFile(resource.source);
             sources.push(resource.source);
-            digests.push(resourceDigest(bytes));
             yield* fs.copyFile(resource.source, join(owned, String(index)));
-            attachments.push({
-              type: "image" as const,
-              id: `owned_draft_${index}`,
-              name: resource.name,
-              mimeType: resource.mimeType,
-              sizeBytes: bytes.byteLength,
-            });
+            if (resource.original?.kind === "kept") {
+              assert.deepEqual(bytes, fittedBytes);
+              sources.push(resource.original.source);
+              digests.push(resourceDigest(yield* fs.readFile(resource.original.source)));
+              yield* fs.copyFile(resource.original.source, join(owned, `original-${index}`));
+            } else {
+              digests.push(resourceDigest(bytes));
+            }
           }
+          const attachments = importedFixture(request.attachments, "owned_draft");
           return { attachments };
         }),
       );
@@ -7027,7 +7184,7 @@ it.effect(
         },
       };
       assert.equal((yield* owner.launch(input).pipe(Effect.result))._tag, "Failure");
-      assert.lengthOf(sources, 3);
+      assert.lengthOf(sources, 5);
       for (const source of sources) assert.isFalse(yield* fs.exists(source));
       const resumed = yield* owner.resumeMessageLaunch({
         sessionId: launch.sessionId,
@@ -7039,14 +7196,14 @@ it.effect(
       assert.equal(resumed?.delivery, "started");
       assert.equal(imports, 1);
       const expected = [
-        ...resources.map(({ source }) =>
-          Buffer.from(source.split(",")[1]!, "base64").subarray(0, AGENT_IMAGE_LIMITS.imageBytes),
-        ),
+        ...resources.map(({ source }) => Buffer.from(source.split(",")[1]!, "base64")),
         Buffer.from([1, 2, 3]),
       ];
       assert.deepEqual(digests, expected.map(resourceDigest));
-      for (const [index, digest] of digests.entries())
-        assert.equal(resourceDigest(yield* fs.readFile(join(owned, String(index)))), digest);
+      for (const [index, digest] of digests.entries()) {
+        const file = index < resources.length ? `original-${index}` : String(index);
+        assert.equal(resourceDigest(yield* fs.readFile(join(owned, file))), digest);
+      }
       for (const call of fixture.calls)
         assert.isBelow(Buffer.byteLength(JSON.stringify(call)), 16 * 1024 * 1024);
       const sent = [...fixture.commands.values()].find(
@@ -7117,15 +7274,7 @@ it.effect("refuses unreadable and oversized resource images with a public reason
     const internal = Object.assign(new Error("private filesystem diagnostic"), { code: "EIO" });
     let codecFailure: Error = internal;
     const fixture = setup({
-      prepareImages: () =>
-        Effect.fail(
-          agentRuntimeError({
-            operation: "image input",
-            reason: "request",
-            retryable: true,
-            cause: codecFailure,
-          }),
-        ),
+      fitImage: () => Promise.reject(codecFailure),
     });
     const owner = yield* fixture.owner;
     yield* owner.launch({ ...launch, modelSelection: { instanceId: "codex", model: "model-a" } });
@@ -7150,7 +7299,6 @@ it.effect("refuses unreadable and oversized resource images with a public reason
       [{ sizeBytes: 2, source: "data:image/png;base64,AQID" }, unreadable],
       [{ sizeBytes: 3, source: "data:image/png;base64,A===" }, unreadable],
       [{ sizeBytes: 3, source: "data:image/jpeg;base64,AQID" }, unreadable],
-      [{ sizeBytes: 3, source: "data:image/png;base64,AQID" }, unreadable],
       [{ sizeBytes: 3, source: "/missing/image.png" }, unreadable],
       [
         { sizeBytes: AGENT_IMAGE_LIMITS.sourceBytes + 1, source: "data:image/png;base64,AQID" },
@@ -7160,14 +7308,16 @@ it.effect("refuses unreadable and oversized resource images with a public reason
       const error = yield* send({ ...resource, ...input });
       assert.equal(error.message, refusal);
     }
+    const large = largeImageResources()[0]!;
+    assert.equal((yield* send(large)).message, unreadable);
     codecFailure = unreadableImage(new Error("private decoder diagnostic"));
-    assert.equal((yield* send(resource)).message, unreadable);
+    assert.equal((yield* send(large)).message, unreadable);
     codecFailure = imageTooLargeToSend();
-    assert.equal((yield* send(resource)).message, codecFailure.message);
+    assert.equal((yield* send(large)).message, codecFailure.message);
     assert.isFalse(
       fixture.calls
         .slice(before)
-        .some((call) => call.method === "attachments.persist" || call.method === "thread.send"),
+        .some((call) => call.method === "attachments.import" || call.method === "thread.send"),
     );
   }),
 );
@@ -9336,13 +9486,8 @@ it.effect(
   "rewrites persist replacement images before rollback and leave history intact on preparation failure",
   () =>
     Effect.gen(function* () {
-      let rejectImages = false;
       const f = setup({
         subscribeExecutionChanges: Effect.succeed(Stream.succeed(undefined)),
-        prepareImages: () =>
-          rejectImages
-            ? Effect.fail(new Error("Image unreadable"))
-            : Effect.succeed([{ mediaType: "image/png", data: "aW1hZ2U=" }]),
       });
       const owner = yield* f.owner;
       const opened = yield* owner.launch({
@@ -9380,21 +9525,24 @@ it.effect(
           },
         ],
       };
-      rejectImages = true;
-      const failed = yield* owner.rewriteMessage(input).pipe(Effect.result);
+      const failed = yield* owner
+        .rewriteMessage({
+          ...input,
+          resources: [{ ...input.resources[0]!, source: "/missing/image.png" }],
+        })
+        .pipe(Effect.result);
       assert.strictEqual(failed._tag, "Failure");
       assert.isFalse(f.calls.some((call) => call.method === "thread.rollback"));
       assert.strictEqual(f.snapshots.get(opened.threadId), original);
-      rejectImages = false;
-      f.state.rejectAttachmentPersistence = true;
+      f.state.rejectAttachmentImport = true;
       assert.strictEqual((yield* owner.rewriteMessage(input).pipe(Effect.result))._tag, "Failure");
       assert.isFalse(f.calls.some((call) => call.method === "thread.rollback"));
       assert.strictEqual(f.snapshots.get(opened.threadId), original);
-      f.state.rejectAttachmentPersistence = false;
+      f.state.rejectAttachmentImport = false;
       const before = f.calls.length;
       yield* owner.rewriteMessage(input);
       const calls = f.calls.slice(before);
-      const persisted = calls.findIndex((call) => call.method === "attachments.persist");
+      const persisted = calls.findIndex((call) => call.method === "attachments.import");
       const rollback = calls.findIndex((call) => call.method === "thread.rollback");
       const dispatch = calls.findIndex((call) => call.method === "command.dispatch");
       assert.isAtLeast(persisted, 0);

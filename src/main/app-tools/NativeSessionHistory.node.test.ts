@@ -32,6 +32,9 @@ import type {
 } from "../../shared/nodex-app-tools/session-history";
 import { toolResultBytes } from "./app-tool-result";
 import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import * as FileSystem from "effect/FileSystem";
+import * as NodeServices from "../platform/node/NodeServices";
 import { TemporaryAssets } from "../local-store/TemporaryAssets";
 import { ExecutionHostRuntime } from "../codex-application/ExecutionHostRuntime";
 import { make, nativeSessionAttachmentResource } from "./NativeSessionMessageAttachments";
@@ -1018,6 +1021,66 @@ describe("NativeSessionMessageAttachments", () => {
       assert.equal(invalid._tag, "Failure");
       assert.equal(exports, 1, "An invalid reference never exports bytes");
     }),
+  );
+
+  it.effect("keeps a local Native user image at its path when forwarding it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const path = join(directory, "photo.png");
+      yield* fs.writeFile(path, Uint8Array.of(1, 2, 3));
+      const item: ThreadItem = {
+        type: "userMessage",
+        id: "item",
+        clientId: null,
+        content: [{ type: "localImage", path }],
+      };
+      const resolve = yield* make.pipe(
+        Effect.provideService(CodexNativeThreadLookup, {
+          resolve: () =>
+            Effect.succeed({
+              hostId: "local",
+              thread: { id: "native" },
+              manager: { generation: 7, assertCurrent: () => {} },
+            }),
+        } as never),
+        Effect.provideService(CodexGateway, {
+          localHostId: "local",
+          requestOnHost: () =>
+            Effect.succeed({
+              data: [{ item, turnId: "run", startedAtMs: null, completedAtMs: null }],
+            }),
+        } as never),
+        Effect.provideService(ExecutionHostRuntime, {
+          resolve: () =>
+            Effect.succeed({
+              descriptor: {
+                nodexHome: join(directory, "profile"),
+                codexHome: join(directory, "codex"),
+              },
+            }),
+        } as never),
+        Effect.provideService(TemporaryAssets, {
+          rootPath: join(directory, "media"),
+        } as never),
+      );
+      assert.deepEqual(
+        yield* resolve({
+          hostId: "local",
+          threadId: "native",
+          itemId: "item",
+          runId: "run",
+          attachmentId: "input:0",
+        }),
+        {
+          name: "photo.png",
+          mimeType: "image/png",
+          sizeBytes: 3,
+          source: path,
+          original: { kind: "file", path, mimeType: "image/png", sizeBytes: 3 },
+        },
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it("maps only producer-owned Native attachment coordinates", () => {

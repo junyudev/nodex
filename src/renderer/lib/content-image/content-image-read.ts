@@ -110,6 +110,21 @@ export async function readContentImage(
   return image;
 }
 
+/** A loaded copy stays usable if a separate original disappears or cannot be read. */
+export async function readOriginalImageOrCopy(
+  queryClient: QueryClient,
+  originalSource: string,
+  scope: ContentImageScope,
+  copyDataUrl: string,
+): Promise<string> {
+  try {
+    return await readContentImage(queryClient, originalSource, scope);
+  } catch {
+    admit(scope, "image");
+    return copyDataUrl;
+  }
+}
+
 async function readAdmittedContentImage(
   queryClient: QueryClient,
   rawSource: string,
@@ -118,9 +133,11 @@ async function readAdmittedContentImage(
 ): Promise<string> {
   let source = rawSource;
   const runtime = parseAgentRuntimeAttachmentSource(source);
+  // A referenced file can move or change while the stored copy and its cache stay valid.
+  const refresh = force || runtime?.variant === "original";
   const history = parseAgentHistoryImageSource(source);
   if (runtime) {
-    source = await resolveRuntimeAttachment(queryClient, runtime, context, force);
+    source = await resolveRuntimeAttachment(queryClient, runtime, context, refresh);
     const kind = classifyImageAssetSource(source).kind;
     if (kind !== "local" && !/^data:image\/(?:png|jpeg|gif|webp);base64,/iu.test(source))
       throw new Error("Invalid image attachment");
@@ -162,7 +179,7 @@ async function readAdmittedContentImage(
     queryFn: workspaceImageRead({ hostId: context.hostId, path }),
     meta: CONTENT_IMAGE_CACHE_META,
     retry: false,
-    staleTime: force ? 0 : Infinity,
+    staleTime: refresh ? 0 : Infinity,
     gcTime: CONTENT_IMAGE_GC_TIME_MS,
   });
 }

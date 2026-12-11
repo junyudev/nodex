@@ -9,12 +9,15 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Sparkles } from "@/components/shared/icons/generic-icons";
 import { ActivitySpinnerIcon, FileIcon, ImageIcon } from "@/components/shared/icons";
 import { InlineReferenceVisual } from "@/components/board/inline-reference-visual";
 import { NodexTooltip } from "@/components/ui/tooltip";
+import { toast } from "@/components/ui/toast";
 import {
   openUserAttachmentImagePreview,
+  readOriginalImageOrCopy,
   useContentImageScope,
   useContentImage,
 } from "@/lib/content-image";
@@ -231,6 +234,7 @@ export function ConversationImageThumbnail({
 interface ResolvedUserImagePreview {
   attachmentId: string;
   attachmentSource: string;
+  originalSource?: string;
   downloadSrc?: string;
   src: string;
 }
@@ -256,7 +260,40 @@ function useUserImageMenu(attachment: CodexUserImageAttachment, url: string | nu
       id: "conversation.userMessageAttachments.userAttachment",
       defaultMessage: "User attachment",
     }),
+    attachment.originalSource,
   );
+}
+
+/** Opens the message image for editing, using its original when available. */
+async function editUserImage(input: {
+  readonly image: ResolvedUserImagePreview;
+  readonly alt: string;
+  readonly readOriginal: (() => Promise<string>) | undefined;
+  readonly scope: ReturnType<typeof useContentImageScope>;
+  readonly unavailable: () => string;
+}): Promise<void> {
+  const { image, alt, readOriginal, scope } = input;
+  try {
+    const source = readOriginal ? await readOriginal() : image.src;
+    if (!scope.isCurrent()) return;
+    await openUserAttachmentImagePreview({
+      alt,
+      attachmentId: image.attachmentId,
+      attachmentSrc: image.attachmentSource,
+      composerTarget: scope.composerTarget ?? undefined,
+      downloadSrc: readOriginal ? source : (image.downloadSrc ?? source),
+      entrypoint: "lightbox_edit_button",
+      imageSource: "uploaded",
+      openInEditor: true,
+      policy: "edit_button",
+      previewSrc: source,
+      src: source,
+      threadId: scope.conversationId,
+      title: alt,
+    });
+  } catch {
+    if (scope.isCurrent()) toast.danger(input.unavailable());
+  }
 }
 
 /** One of the message's images: read, and in the message's viewer once it has been. */
@@ -270,10 +307,20 @@ function useUserMessageImage(attachment: CodexUserImageAttachment) {
     return register({
       attachmentId: attachment.id,
       attachmentSource: attachment.source,
+      originalSource: attachment.originalSource,
       downloadSrc: downloadSrc ?? undefined,
       src,
     });
-  }, [attachment.id, attachment.source, downloadSrc, isError, isLoading, register, src]);
+  }, [
+    attachment.id,
+    attachment.originalSource,
+    attachment.source,
+    downloadSrc,
+    isError,
+    isLoading,
+    register,
+    src,
+  ]);
 
   return { gallery, src, isLoading, isError };
 }
@@ -428,6 +475,77 @@ export function UserMessageEditImageRow({
   );
 }
 
+function UserMessageImagePreview({
+  image,
+  imageCount,
+  trigger,
+  onClose,
+  onPreviousImage,
+  onNextImage,
+  rewriting,
+}: {
+  image: ResolvedUserImagePreview;
+  imageCount: number;
+  trigger: HTMLElement;
+  onClose: () => void;
+  onPreviousImage?: () => void;
+  onNextImage?: () => void;
+  rewriting: boolean;
+}) {
+  const intl = useIntl();
+  const scope = useContentImageScope();
+  const client = useQueryClient();
+  const { originalSource } = image;
+  const original = useContentImage(originalSource ?? "");
+  const readOriginal = originalSource
+    ? async () =>
+        original.dataUrl ??
+        readOriginalImageOrCopy(client, originalSource, scope, image.downloadSrc ?? image.src)
+    : undefined;
+  const alt = intl.formatMessage({
+    id: "conversation.userMessageAttachments.userAttachment",
+    defaultMessage: "User attachment",
+  });
+  const edit = () =>
+    editUserImage({
+      image,
+      alt,
+      readOriginal,
+      scope,
+      unavailable: () =>
+        intl.formatMessage({
+          id: "imageEditor.imagePreviewDialog.unavailable",
+          defaultMessage: "Image unavailable",
+        }),
+    });
+  return (
+    <ImagePreviewDialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      finalFocus={() => {
+        trigger.focus();
+        return false;
+      }}
+      src={image.src}
+      originalSrc={original.previewSrc ?? undefined}
+      downloadSrc={originalSource ? undefined : image.downloadSrc}
+      materializeDownload={readOriginal}
+      isCurrent={scope.isCurrent}
+      alt={alt}
+      analytics={{
+        availableImageCount: imageCount,
+        entrypoint: "image_click",
+        imageSource: "uploaded",
+      }}
+      onPreviousImage={onPreviousImage}
+      onNextImage={onNextImage}
+      onEditImage={rewriting ? undefined : edit}
+    />
+  );
+}
+
 /**
  * One image viewer for a sent message: its attached images, and every placeholder in its text
  * that names one, navigate together. `text` is the message's text, whose placeholders number
@@ -445,8 +563,6 @@ export function UserMessageImageGallery({
   rewriting?: boolean;
   children: ReactNode;
 }) {
-  const intl = useIntl();
-  const { composerTarget, conversationId } = useContentImageScope();
   const [resolvedImages, setResolvedImages] = useState<
     ReadonlyMap<string, ResolvedUserImagePreview>
   >(() => new Map());
@@ -509,58 +625,17 @@ export function UserMessageImageGallery({
     <UserMessageImagesContext value={context}>
       {children}
       {activeImage && activePreview ? (
-        <ImagePreviewDialog
-          open
-          onOpenChange={(open) => {
-            if (!open) setActivePreview(null);
-          }}
-          finalFocus={() => {
-            activePreview.trigger.focus();
-            return false;
-          }}
-          src={activeImage.src}
-          downloadSrc={activeImage.downloadSrc}
-          alt={intl.formatMessage({
-            id: "conversation.userMessageAttachments.userAttachment",
-            defaultMessage: "User attachment",
-          })}
-          analytics={{
-            availableImageCount: images.length,
-            entrypoint: "image_click",
-            imageSource: "uploaded",
-          }}
+        <UserMessageImagePreview
+          image={activeImage}
+          imageCount={images.length}
+          trigger={activePreview.trigger}
+          rewriting={rewriting}
+          onClose={() => setActivePreview(null)}
           onPreviousImage={activeImageIndex > 0 ? () => showImage(activeImageIndex - 1) : undefined}
           onNextImage={
             activeImageIndex < orderedImages.length - 1
               ? () => showImage(activeImageIndex + 1)
               : undefined
-          }
-          onEditImage={
-            rewriting
-              ? undefined
-              : () => {
-                  void openUserAttachmentImagePreview({
-                    alt: intl.formatMessage({
-                      id: "conversation.userMessageAttachments.userAttachment",
-                      defaultMessage: "User attachment",
-                    }),
-                    attachmentId: activeImage.attachmentId,
-                    attachmentSrc: activeImage.attachmentSource,
-                    composerTarget: composerTarget ?? undefined,
-                    downloadSrc: activeImage.downloadSrc ?? activeImage.src,
-                    entrypoint: "lightbox_edit_button",
-                    imageSource: "uploaded",
-                    openInEditor: true,
-                    policy: "edit_button",
-                    previewSrc: activeImage.src,
-                    src: activeImage.src,
-                    threadId: conversationId,
-                    title: intl.formatMessage({
-                      id: "conversation.userMessageAttachments.userAttachment",
-                      defaultMessage: "User attachment",
-                    }),
-                  });
-                }
           }
         />
       ) : null}

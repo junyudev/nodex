@@ -2,6 +2,7 @@ import { ProjectSessionPlacementSchema } from "./session-order";
 import { CHAT_REPLY_PREVIEW_BATCH_LIMIT } from "../chat-reply-preview";
 import { PROMPT_TURN_READ_LIMIT } from "../prompt-turn";
 import { MAX_IMAGE_DATA_URL_LENGTH } from "../managed-assets";
+import { AGENT_RUNTIME_ATTACHMENT_VARIANTS } from "../agent-runtime-attachments";
 import { z } from "zod";
 import { RUNTIME_WORK_ID_PATTERN } from "../diagnostics/runtime-work";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@nodex/agent-runtime/contracts";
@@ -391,6 +392,7 @@ export const AgentRuntimeAttachmentSchema = AgentRuntimeTargetSchema.extend({
   itemId: id,
   attachmentId: id,
   sourceThreadId: id.optional(),
+  variant: z.enum(AGENT_RUNTIME_ATTACHMENT_VARIANTS).optional(),
 }).strict();
 /** The most bytes of a hosted chat's attachment that one read returns, before base64. */
 export const HOSTED_CHAT_ATTACHMENT_CHUNK_BYTES = 1024 * 1024;

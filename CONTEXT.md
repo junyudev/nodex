@@ -334,6 +334,16 @@ A Run is one admitted unit of Agent work in a Thread. Attempts may resume or ret
 that work without changing its identity. A delegated task can outlive its parent's
 foreground Turn; durable result delivery determines when the parent consumes its result.
 
+### Image attachment
+
+An image attachment is a picture a chat message carries. Its original is the person's own
+file where it lies, or, for a pasted, captured or Library image, a copy the chat keeps. The
+chat also stores the image an Agent can take inline: the image itself or a fitted copy.
+Agents that fit images themselves receive the original; others receive the stored image and
+the original's path. Bubbles show the stored image; opening, saving, copying, editing and
+forwarding use the original while it still resolves.
+_Avoid_: preview, for the stored image; thumbnail, for the stored image.
+
 ### Thought
 
 A Thought is one unit of an Agent's reasoning in a Turn: a reasoning summary section, a

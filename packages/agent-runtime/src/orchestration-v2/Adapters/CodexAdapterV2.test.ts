@@ -7,6 +7,9 @@ import {
 } from "./ProviderTextDeltaCoalescer.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  ChatAttachmentId,
+  ChatFileAttachment,
+  ChatImageAttachment,
   CommandId,
   CheckpointId,
   CodexSettings,
@@ -45,7 +48,7 @@ import * as Exit from "effect/Exit";
 import * as Predicate from "effect/Predicate";
 import * as FileSystem from "effect/FileSystem";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@nodex/runtime-shared/mcpApp";
-import { resolveAttachmentPathById } from "../../attachmentStore.ts";
+import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -4788,6 +4791,126 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
       ),
     ),
+  );
+
+  it.effect(
+    "sends a local image with no duplicate path note, then steers with the stored copy",
+    () =>
+      Effect.gen(function* () {
+        const nativeThreadId = "local-image-thread";
+        const nativeTurnId = "local-image-turn";
+        const scenario = "local-image-input";
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const serverConfig = yield* makeReplayServerConfig(scenario);
+        const { attachmentsDir } = serverConfig;
+        const originalPath = path.join(path.dirname(attachmentsDir), "person's design.png");
+        const image = ChatImageAttachment.make({
+          type: "image",
+          id: ChatAttachmentId.make("design"),
+          name: "design.png",
+          mimeType: "image/jpeg",
+          sizeBytes: 2,
+          width: 20,
+          height: 10,
+          original: { kind: "file", path: originalPath, mimeType: "image/png", sizeBytes: 3 },
+        });
+        const document = ChatFileAttachment.make({
+          type: "file",
+          id: ChatAttachmentId.make("notes"),
+          name: "notes.txt",
+          mimeType: "text/plain",
+          sizeBytes: 3,
+        });
+        const storedPath = resolveAttachmentPath({ attachmentsDir, attachment: image })!;
+        const documentPath = resolveAttachmentPath({ attachmentsDir, attachment: document })!;
+        yield* fs.writeFileString(originalPath, "raw");
+        yield* fs.writeFileString(storedPath, "cp");
+        const prompt = "Compare this image with the notes.";
+        const sentPrompt = `${prompt}\n\n[Attached file "notes.txt" is saved at: ${documentPath}]`;
+        const preamble = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt, sentPrompt });
+        const start = preamble[5]!;
+        if (start.type !== "expect_outbound") throw new Error("Expected a turn/start request");
+        const frame = start.frame as { params: { input: readonly unknown[] } };
+        const transcript = makeCodexReplayTranscript({
+          scenario,
+          entries: [
+            ...preamble.slice(0, 5),
+            {
+              ...start,
+              frame: {
+                ...frame,
+                params: {
+                  ...frame.params,
+                  input: [...frame.params.input, { type: "localImage", path: originalPath }],
+                },
+              },
+            },
+            ...preamble.slice(6),
+            {
+              type: "expect_outbound",
+              label: "turn/steer",
+              frame: {
+                id: 4,
+                method: "turn/steer",
+                params: {
+                  expectedTurnId: nativeTurnId,
+                  input: [{ type: "localImage", path: storedPath }],
+                  threadId: nativeThreadId,
+                  clientUserMessageId: "message-local-image-steer",
+                },
+              },
+            },
+            {
+              type: "emit_inbound",
+              label: "turn/steer",
+              frame: { id: 4, result: { turnId: nativeTurnId } },
+            },
+          ],
+        });
+        const harness = yield* makeCodexReplayHarness(
+          transcript,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          serverConfig,
+        );
+        const turnInput = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("local-image-attempt"),
+          text: prompt,
+        });
+        yield* harness.runtime.startTurn({
+          ...turnInput,
+          message: { ...turnInput.message, attachments: [image, document] },
+        });
+
+        yield* fs.writeFileString(originalPath, "changed size");
+        yield* harness.runtime.steerTurn({
+          delivery: "prompt",
+          threadId: harness.threadId,
+          runId: turnInput.runId,
+          providerThread: harness.providerThread,
+          providerTurnId: (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
+            driver: CodexAdapterV2.CODEX_DRIVER_KIND,
+            nativeTurnId,
+          }),
+          message: {
+            ...turnInput.message,
+            messageId: MessageId.make("message-local-image-steer"),
+            text: "",
+            attachments: [image],
+          },
+        });
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
+        ),
+      ),
   );
 
   it.effect("sends currency-sigil skill mentions to Codex as $ mentions", () =>

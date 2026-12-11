@@ -119,6 +119,7 @@ function layerProviderHost(input: {
       },
       shouldRunBackgroundWork: () => Effect.succeed(input.runBackgroundWork),
       resolveAttachmentPath: () => null,
+      resolveSeparateOriginalPath: () => null,
       credentials: () => Effect.die("unused"),
     }),
   );

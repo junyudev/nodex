@@ -22,7 +22,7 @@ import { DatabaseNotifierRuntime } from "../../main/host-runtime/DatabaseNotifie
 import { getLogger } from "../../main/logging/logger";
 import { ProjectWorkspace } from "../../main/project-application/ProjectWorkspace";
 import { InboxApplication } from "./InboxApplication";
-import { inboxPromptImages, makeInboxImageLoader } from "./inbox-images";
+import { inboxPromptImages, makeInboxImageLoader, makeInboxImageResources } from "./inbox-images";
 
 const OUTBOX_BATCH = 200;
 const SAFETY_POLL = "30 seconds";
@@ -76,17 +76,19 @@ export const make = Effect.gen(function* () {
   const runtime = yield* AgentRuntimeApplication;
   const workspace = yield* ProjectWorkspace;
   const skillInventory = yield* makeInboxSkills;
-  const loadImages = yield* makeInboxImageLoader;
+  const imageResources = yield* makeInboxImageResources;
+  // A remote native chat has no local file to act on, so it receives the fitted images only.
+  const loadRemoteImages = yield* makeInboxImageLoader;
   const remoteTurns = yield* Effect.serviceOption(NativeConversationDelivery);
   const logger = getLogger({ component: "inbox-dispatch-runtime" });
   const lane = yield* Semaphore.make(1);
 
-  const prepareMessage = Effect.fn("InboxDispatchRuntime.prepareMessage")(function* (
+  const prepareMessage = (
     work: CoreInboxDispatchWork,
     text: string,
-  ) {
-    const loaded = yield* loadImages(work.images);
-    const attached = new Set(loaded.attachedMarkers);
+    attachedMarkers: readonly number[],
+  ) => {
+    const attached = new Set(attachedMarkers);
     const unavailable = work.images
       .map((_, index) => index + 1)
       .filter((marker) => !attached.has(marker));
@@ -94,7 +96,7 @@ export const make = Effect.gen(function* () {
       logger.warn("Inbox handoff leaves images on their Pages", {
         proposalId: work.proposal_id,
         imageCount: work.images.length,
-        attachedImageCount: loaded.images.length,
+        attachedImageCount: attachedMarkers.length,
       });
     // Stable marker order and fixed wording keep the availability note deterministic on replay.
     const note = unavailable.map((marker) => `[Image #${marker}]`).join(", ");
@@ -103,8 +105,14 @@ export const make = Effect.gen(function* () {
       text: note ? `${text}\n\n${note} could not be attached.` : text,
       agentConfigs: [],
       ...(work.skill_invocations?.length ? { skillInvocations: work.skill_invocations } : {}),
-      images: inboxPromptImages(loaded),
     };
+  };
+  const prepareLocalMessage = Effect.fn("InboxDispatchRuntime.prepareLocalMessage")(function* (
+    work: CoreInboxDispatchWork,
+    text: string,
+  ) {
+    const { resources, attachedMarkers } = yield* imageResources(work.images);
+    return { message: prepareMessage(work, text, attachedMarkers), resources };
   });
 
   const reconcile = Effect.fn("InboxDispatchRuntime.reconcile")(function* (
@@ -245,7 +253,7 @@ export const make = Effect.gen(function* () {
     const unavailableSkills = frozenSkills
       .filter((_, index) => !matches[index])
       .map(({ name }) => name);
-    const message = yield* prepareMessage({ ...work, skill_invocations: skills }, work.final_text);
+    const preparedWork = { ...work, skill_invocations: skills };
     if (action.type === "new_chat") {
       if (session.projectId !== action.projectId)
         return yield* inbox.failDispatch(
@@ -266,6 +274,7 @@ export const make = Effect.gen(function* () {
           "rejected",
         );
       const selection = inboxExecutionSelectionFromCore(work.execution_selection);
+      const prepared = yield* prepareLocalMessage(preparedWork, work.final_text);
       const threadId = yield* deliverChatLaunch(runtime, {
         launchId: work.launch_id,
         messageFingerprint: inboxDispatchFingerprint(work),
@@ -280,7 +289,7 @@ export const make = Effect.gen(function* () {
         workPage: work.page_ids[0]
           ? { pageId: work.page_ids[0], joinsWorkspace: selection.worktree }
           : undefined,
-        message,
+        ...prepared,
       });
       return yield* inbox.completeDispatch(work, threadId, unavailableSkills);
     }
@@ -296,12 +305,13 @@ export const make = Effect.gen(function* () {
           "The chat's execution owner changed; review this decision",
           "rejected",
         );
+      const prepared = yield* prepareLocalMessage(preparedWork, work.final_text);
       yield* runtime.sendMessage({
         sessionId: work.session_id,
         threadId: runtimeThreadId,
         mode: "queue",
         messageFingerprint: inboxDispatchFingerprint(work),
-        message,
+        ...prepared,
       });
       return yield* inbox.completeDispatch(work, runtimeThreadId, unavailableSkills);
     }
@@ -326,13 +336,15 @@ export const make = Effect.gen(function* () {
         "The remote chat is busy; retry when it is idle",
         "unavailable",
       );
+    const loaded = yield* loadRemoteImages(work.images);
+    const message = prepareMessage(preparedWork, work.final_text, loaded.attachedMarkers);
     // Persist uncertainty before the external call. Restart must never repeat a possibly sent native request.
     yield* inbox.beginDispatch(work);
     const startedWork = { ...work, revision: work.revision + 1 };
     const result = yield* remoteTurns.value
       .start(thread.threadId, message.text, {
         clientUserMessageId: work.message_id,
-        promptInput: { text: message.text, agentConfigs: [], images: message.images },
+        promptInput: { text: message.text, agentConfigs: [], images: inboxPromptImages(loaded) },
       })
       .pipe(Effect.result);
     if (result._tag === "Failure" || !result.success) return;

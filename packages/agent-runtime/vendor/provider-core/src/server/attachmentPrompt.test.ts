@@ -117,6 +117,20 @@ describe("provider attachment prompts", () => {
     assert.include(text, "Element bounds are pixels in the attached image");
     assert.notInclude(text, "Save the window");
     assert.notInclude(text, '"role":"separator"');
+
+    const fitted = {
+      ...captured,
+      width: 400,
+      height: 300,
+      original: { kind: "kept", mimeType: "image/png", sizeBytes: 912 } as const,
+    };
+    const withFittedCopy = providerMessageTextWithAttachmentPaths({
+      text: "",
+      attachments: [fitted],
+      resolveAttachmentPath,
+      resolveSeparateOriginalPath: () => "/attachments/originals/window.png",
+    });
+    assert.include(withFittedCopy, "Element bounds are pixels in the original image");
   });
 
   it("keeps captured-window context within the provider input limit", () => {

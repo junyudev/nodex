@@ -2,6 +2,9 @@
 export {
   CodexPackageUnavailableReason,
   CodexSettings,
+  CHAT_IMAGE_MAX_BYTES,
+  ChatImageOriginal,
+  ChatImageAttachment,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,

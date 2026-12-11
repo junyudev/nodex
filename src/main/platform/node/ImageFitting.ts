@@ -4,8 +4,8 @@ import {
   AgentImageFitting,
   imageTooLargeToSend,
   unreadableImage,
+  type FittedPromptImage,
   type FitPromptImage,
-  type PromptImageBytes,
 } from "../../agent-backend/AgentImageFitting";
 
 // Takes a 48–50 MP phone photo and 8K UHD with room to spare, while bounding one unscaled 8-bit
@@ -17,19 +17,15 @@ const JPEG_QUALITIES = [85, 70] as const;
 
 let sharpModule: Promise<typeof import("sharp")> | undefined;
 
-async function fitWithSharp(
-  image: PromptImageBytes,
-  budgetBytes: number,
-): Promise<PromptImageBytes | undefined> {
-  const { default: sharp } = await (sharpModule ??= import("sharp").catch((cause: unknown) => {
+const loadSharp = () =>
+  (sharpModule ??= import("sharp").catch((cause: unknown) => {
     sharpModule = undefined;
     throw cause;
   }));
+
+const decode = (sharp: (typeof import("sharp"))["default"], source: string | Uint8Array) =>
   // Decode the first frame at the largest output size. Reuse those pixels for every encode.
-  const {
-    data,
-    info: { width, height, channels },
-  } = await sharp(image.bytes, {
+  sharp(source, {
     limitInputPixels: INPUT_PIXEL_LIMIT,
     pages: 1,
   })
@@ -42,33 +38,61 @@ async function fitWithSharp(
     })
     .raw()
     .toBuffer({ resolveWithObject: true });
-  // Direct calls can validate pixel readability without re-encoding an image.
-  if (image.bytes.byteLength <= budgetBytes) return image;
 
+const throwImageFailure = (cause: unknown): never => {
+  if (cause instanceof Error && /pixel limit/iu.test(cause.message)) throw imageTooLargeToSend();
+  throw unreadableImage(cause);
+};
+
+const fitWithSharp = async (
+  input: string | Uint8Array,
+  budgetBytes: number,
+): Promise<FittedPromptImage | undefined> => {
+  const { default: sharp } = await loadSharp();
+  const {
+    data,
+    info: { width, height, channels },
+  } = await decode(sharp, input);
   const longestEdge = Math.max(width, height);
   const edges = [longestEdge, ...SMALLER_EDGES.filter((edge) => edge < longestEdge)];
   const source = sharp(data, { raw: { width, height, channels } });
   for (const edge of edges) {
     const sized = source.clone().resize({ width: edge, height: edge, fit: "inside" });
-    const png = await sized.clone().png().toBuffer();
-    if (png.byteLength <= budgetBytes) return { mediaType: "image/png", bytes: png };
+    const png = await sized.clone().png().toBuffer({ resolveWithObject: true });
+    if (png.data.byteLength <= budgetBytes)
+      return {
+        mediaType: "image/png",
+        bytes: png.data,
+        width: png.info.width,
+        height: png.info.height,
+      };
 
     const opaque = sized.flatten({ background: "#ffffff" });
     for (const quality of JPEG_QUALITIES) {
-      const jpeg = await opaque.clone().jpeg({ quality }).toBuffer();
-      if (jpeg.byteLength <= budgetBytes) return { mediaType: "image/jpeg", bytes: jpeg };
+      const jpeg = await opaque.clone().jpeg({ quality }).toBuffer({ resolveWithObject: true });
+      if (jpeg.data.byteLength <= budgetBytes)
+        return {
+          mediaType: "image/jpeg",
+          bytes: jpeg.data,
+          width: jpeg.info.width,
+          height: jpeg.info.height,
+        };
     }
   }
-}
+};
 
-export const fitAgentImage: FitPromptImage = async (image, budgetBytes) => {
-  const fitted = await fitWithSharp(image, budgetBytes).catch((cause: unknown) => {
-    // sharp refuses an image over the pixel bound before decoding it: it is readable, just huge.
-    if (cause instanceof Error && /pixel limit/iu.test(cause.message)) throw imageTooLargeToSend();
-    throw unreadableImage(cause);
-  });
+export const fitAgentImage: FitPromptImage = async (source, budgetBytes) => {
+  const fitted = await fitWithSharp(source, budgetBytes).catch(throwImageFailure);
   if (!fitted) throw imageTooLargeToSend();
   return fitted;
 };
 
-export const live = Layer.succeed(AgentImageFitting, { fit: fitAgentImage });
+export const validateAgentImage = (bytes: Uint8Array) =>
+  loadSharp()
+    .then(({ default: sharp }) => decode(sharp, bytes))
+    .then(() => undefined, throwImageFailure);
+
+export const live = Layer.succeed(AgentImageFitting, {
+  fit: fitAgentImage,
+  validate: validateAgentImage,
+});

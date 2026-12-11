@@ -9513,7 +9513,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         ) {
           const blocks: Array<EffectAcpSchema.ContentBlock> = [];
           for (const attachment of attachments.filter(isProviderNativeImageAttachment)) {
-            const path = host.resolveAttachmentPath(attachment as ChatAttachment);
+            const path = host.resolveAttachmentPath(attachment);
             if (path === null) {
               return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                 driver,
@@ -9638,6 +9638,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             text: [turnInput.message.text, explicitSkills].filter(Boolean).join("\n\n"),
             attachments: turnInput.message.attachments,
             resolveAttachmentPath: host.resolveAttachmentPath,
+            resolveSeparateOriginalPath: host.resolveSeparateOriginalPath,
           });
           const promptInstructions = {
             prompt: messageText,
@@ -9701,44 +9702,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (text.length > 0) {
             prompt.push({ type: "text", text });
           }
-          if (flavor.buildAttachmentPrompt !== undefined) {
-            prompt.push(
-              ...(yield* promptAttachmentBlocks(messageText, turnInput.message.attachments)),
-            );
-          }
-          const imageAttachments = (
-            flavor.buildAttachmentPrompt === undefined ? turnInput.message.attachments : []
-          ).filter(isProviderNativeImageAttachment);
-          if (imageAttachments.length > 0 && !supportsImagePrompts) {
-            return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-              driver,
-              detail: "ACP driver did not negotiate image prompt support",
-            });
-          }
-          for (const attachment of imageAttachments) {
-            const path = host.resolveAttachmentPath(attachment as ChatAttachment);
-            if (path === null) {
-              return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                driver,
-                detail: `Invalid attachment id '${attachment.id}'`,
-              });
-            }
-            const bytes = yield* fileSystem.readFile(path).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new ProviderAdapter.ProviderAdapterProtocolError({
-                    driver,
-                    detail: `Failed to read attachment '${attachment.id}'`,
-                    payload: cause,
-                  }),
-              ),
-            );
-            prompt.push({
-              type: "image",
-              data: Buffer.from(bytes).toString("base64"),
-              mimeType: attachment.mimeType,
-            });
-          }
+          prompt.push(
+            ...(yield* promptAttachmentBlocks(messageText, turnInput.message.attachments)),
+          );
           if (prompt.length === 0) {
             return yield* new ProviderAdapter.ProviderAdapterProtocolError({
               driver,
@@ -10434,6 +10400,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             text: turnInput.message.text,
             attachments: turnInput.message.attachments,
             resolveAttachmentPath: host.resolveAttachmentPath,
+            resolveSeparateOriginalPath: host.resolveSeparateOriginalPath,
           });
           const attachmentBlocks = yield* promptAttachmentBlocks(
             text,
@@ -10873,6 +10840,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 text: turnInput.message.text,
                 attachments: turnInput.message.attachments,
                 resolveAttachmentPath: host.resolveAttachmentPath,
+                resolveSeparateOriginalPath: host.resolveSeparateOriginalPath,
               });
               const steerId = yield* steering.send(
                 runtime,

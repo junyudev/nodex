@@ -37,6 +37,7 @@ function normalizeRemotePointerSource(value: string): string {
 export function buildCodexUserAttachmentsFromContent(
   content: readonly unknown[],
   itemId: string,
+  imageOriginals?: Readonly<Record<string, string>>,
 ): CodexUserAttachment[] {
   const fileAttachments: CodexUserAttachment[] = [];
   const imageAttachments: CodexUserAttachment[] = [];
@@ -51,10 +52,12 @@ export function buildCodexUserAttachmentsFromContent(
       const source = getString(input, ["url", "source"]);
       const imageSource = source || fileId;
       if (!imageSource) return;
+      const originalSource = source ? imageOriginals?.[source] : undefined;
       imageAttachments.push({
         type: "image",
         id: buildUserAttachmentId(itemId, "image", index),
         source: source || normalizeRemotePointerSource(imageSource),
+        ...(typeof originalSource === "string" ? { originalSource } : {}),
         sourceKind:
           source && !parseAgentRuntimeAttachmentSource(source) ? "inline-image" : "remote-pointer",
         caption: getString(input, ["caption", "name"]),
@@ -157,8 +160,9 @@ export function buildCodexUserAttachmentsFromInput(
   content: readonly unknown[],
   attachments: unknown,
   itemId: string,
+  imageOriginals?: Readonly<Record<string, string>>,
 ): CodexUserAttachment[] {
-  const contentAttachments = buildCodexUserAttachmentsFromContent(content, itemId);
+  const contentAttachments = buildCodexUserAttachmentsFromContent(content, itemId, imageOriginals);
   const sidecarAttachments = buildSidecarUserAttachments(
     attachments,
     itemId,

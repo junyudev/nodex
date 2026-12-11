@@ -60,6 +60,7 @@ import type {
   CodexPromptInput,
 } from "../../../shared/types";
 import {
+  agentRuntimeImageOriginalVariant,
   buildAgentRuntimeAttachmentSource,
   parseAgentRuntimeAttachmentSource,
 } from "../../../shared/agent-runtime-attachments";
@@ -566,9 +567,14 @@ export class AgentRuntimeConversationOwner {
         images.push(image);
         continue;
       }
-      const source = await this.#transport.attachment({ ...this.#target, ...reference });
-      if (!source) throw new Error("An image in this message is no longer available");
       const attachment = message.attachments.find((entry) => entry.id === reference.attachmentId);
+      const variant = agentRuntimeImageOriginalVariant(attachment);
+      const source = await this.#transport.attachment({
+        ...this.#target,
+        ...reference,
+        ...(variant ? { variant } : {}),
+      });
+      if (!source) throw new Error("An image in this message is no longer available");
       images.push({
         source: "dataUrl" in source ? source.dataUrl : source.path,
         caption: attachment?.name ?? image.caption,
@@ -584,11 +590,13 @@ export class AgentRuntimeConversationOwner {
     const images: NonNullable<CodexPromptInput["images"]> = [];
     for (const attachment of message.attachments) {
       if (attachment.type !== "image") continue;
+      const variant = agentRuntimeImageOriginalVariant(attachment);
       const source = await this.#transport.attachment({
         ...this.#target,
         sourceThreadId,
         itemId,
         attachmentId: attachment.id,
+        ...(variant ? { variant } : {}),
       });
       if (!source) throw new Error("An image in this message is no longer available");
       images.push({
