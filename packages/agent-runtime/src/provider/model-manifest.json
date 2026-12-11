@@ -730,6 +730,15 @@
         { "range": ">=1.5.0 <2", "status": "supported" },
         { "range": "<1.5.0", "status": "broken" }
       ]
+    },
+    {
+      "driver": "claudeAgent",
+      "appRange": ">=0.3.0",
+      "recommendedVersion": "2.1.326",
+      "ranges": [
+        { "range": ">=2.1.326", "status": "supported" },
+        { "range": "<2.1.326", "status": "broken" }
+      ]
     }
   ]
 }

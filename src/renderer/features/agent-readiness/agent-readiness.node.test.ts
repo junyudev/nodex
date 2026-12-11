@@ -151,6 +151,26 @@ describe("Agent readiness from a provider check", () => {
       action: { kind: "settings" },
     });
   });
+
+  it("asks for the policy's version when this release cannot run the installed one", () => {
+    const advisory = {
+      status: "broken",
+      message: null,
+      recommendedVersion: null,
+      recommendedRange: ">=2.0.0",
+    } as const;
+    const broken = snapshot({
+      compatibilityAdvisory: { ...advisory, recommendedVersion: "2.0.0" },
+    });
+    expect(agentReadiness({ definition, provider: broken, model: "m" })).toMatchObject({
+      problem: { kind: "needs-update", version: "2.0.0" },
+      action: { kind: "settings" },
+      blocksSend: true,
+    });
+    // A range alone names no version to ask for; the Agent refuses at startup instead.
+    const ranged = snapshot({ compatibilityAdvisory: advisory });
+    expect(agentReadiness({ definition, provider: ranged, model: "m" })).toBeNull();
+  });
 });
 
 describe("Agent readiness from an installation source", () => {

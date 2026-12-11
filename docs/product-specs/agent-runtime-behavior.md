@@ -221,6 +221,8 @@ request retrying. Unknown provider errors do not establish a network failure, an
 retryability alone does not establish an active retry. A retry's message describes the
 failed attempt. Its HTTP status travels with the failure. When Claude reports an unknown
 error without a status, Nodex suggests checking connectivity and proxy settings.
+When Claude Code refuses to start, the reply ends with Claude Code's reason. Warnings
+such as an unavailable optional sandbox appear in the reply while it continues.
 
 When an Agent gives up on a reply for a transient reason, Nodex recovers it
 automatically inside the same reply. The failed attempt stays in the transcript as a
@@ -304,7 +306,9 @@ next prompt while background agents, shells and workflows keep running. A prompt
 not submitted until that synchronization succeeds. The Session's execution directory
 or managed worktree and its attachments remain available independently of Project
 Source membership. These directories govern shell working-directory persistence and form
-the workspace boundary of narrower permission modes.
+the workspace boundary of narrower permission modes. Desktop Tools follow the mode
+Claude Code applies to the running session. If Claude Code ends an Auto mode reply
+because its safety check could not run, Nodex shows the failed reply and its cause.
 
 Host preparation creates and binds the product Session before its first Run executes. Every
 application call carries exact runtime, Thread, native incarnation and connection

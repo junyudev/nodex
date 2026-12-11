@@ -85,10 +85,10 @@ files and emits only descriptive and invocation frontmatter. Package hooks,
 skill hooks, tool pre-approvals, commands, agents, and native MCP declarations
 stay outside Claude's projected capabilities.
 
-The adapter registers one lease per enabled server for each query through the
-SDK's `setMcpServers` control channel. The Host scopes each lease to the Project
-and verified Session, and Claude applies its normal per-Session tool permission
-policy. Closing the query releases its leases and projection. Before the next
+The adapter registers one lease per enabled server for each query. The SDK sends
+the server configurations over stdin during initialization. The Host scopes each
+lease to the Project and verified Session, and Claude applies its normal
+per-Session tool permission policy. Closing the query releases its leases and projection. Before the next
 prompt after an activation or generation change, the adapter releases the old
 query's leases and resumes the native conversation in a fresh query with the
 current set.
