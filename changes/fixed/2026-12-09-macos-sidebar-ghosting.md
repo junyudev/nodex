@@ -1,1 +1,0 @@
-Fixed faded copies of buttons and labels lingering in the sidebar on macOS after the pointer moved on. A window that opened large, or with Reduce transparency on, could leave them behind once its translucent material returned.

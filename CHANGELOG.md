@@ -2,6 +2,27 @@
 
 The notes of every Nodex release, newest first. Changes that have not been released yet are files in [`changes/`](changes/).
 
+## [0.6.4] - 2026-12-11
+
+Solo and mute Projects, faster updates
+
+### Added
+
+- Solo and mute Projects straight from Attention view, the way a mixer solos and mutes its tracks. Turn on **Solo and mute switches** in the Projects heading's options, then hover a Project and press **S** to show only it in Home or **M** to hide it. A lit switch stays in view and turns off with a click, and releasing a solo brings back the Projects you had muted rather than every Project; Shift-click **S** to solo several together. The switches appear when the sidebar has room for them. `Show only this project` and `Hide from Home` in a Project's menu now solo and mute it too, so a Project you hide stays hidden while new Projects still show up in Home.
+
+### Changed
+
+- App updates on Mac and Windows download much faster where GitHub is slow, because Nodex now fetches them from its own download host at Cloudflare's edge. Every update is still checked against its signature before it installs.
+
+### Removed
+
+- **View options** in Attention view no longer sets **Projects per row**. Projects always list one to a row, which leaves room for each Project's name, Inbox count and actions.
+
+### Fixed
+
+- Fixed faded copies of buttons and labels lingering in the sidebar on macOS after the pointer moved on. A window that opened large, or with Reduce transparency on, could leave them behind once its translucent material returned.
+- Fixed Agents being unable to delegate tasks after a chat switched to another Agent and back. The returning Agent keeps its own connection to Nodex's tools, Claude and Codex are no longer refused a tool call just because Nodex could not tell which reply made it, and an Agent that cannot delegate is told the real reason instead of being told delegation is allowed. Switching Agents also releases the previous Agent's session once it is idle, rather than keeping it running for the rest of the chat.
+
 ## [0.6.3] - 2026-12-08
 
 Antigravity chats reach every Nodex tool
