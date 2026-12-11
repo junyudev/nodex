@@ -340,8 +340,8 @@ function mountRuntime(
   {
     zoom = 1,
     height = 600,
-    responseSpaceEnabled = true,
-  }: { zoom?: number; height?: number; responseSpaceEnabled?: boolean } = {},
+    submitPlacementEnabled = true,
+  }: { zoom?: number; height?: number; submitPlacementEnabled?: boolean } = {},
 ) {
   const store = createMaitaiStore();
   let controller: LocalConversationThreadScrollControllerValue | null = null;
@@ -376,7 +376,7 @@ function mountRuntime(
           footer={<div data-test-footer-revision={footerRevision} style={{ height: 80 }} />}
         >
           <LocalConversationVirtualizedTurnList
-            responseSpaceEnabled={responseSpaceEnabled}
+            submitPlacementEnabled={submitPlacementEnabled}
             entries={[...projected.entries]}
             historyRows={projected.historyRows ?? undefined}
             conversationId={target.threadId}
@@ -438,7 +438,7 @@ function mountRuntime(
 describe("completed runtime response scroll intent", () => {
   test("a floating running transcript follows the bottom and holds history during streaming", async () => {
     const fixture = runtimeFixture();
-    const view = mountRuntime(fixture, { height: 420, responseSpaceEnabled: false });
+    const view = mountRuntime(fixture, { height: 420, submitPlacementEnabled: false });
     const answer = (paragraphs: number) =>
       Array.from(
         { length: paragraphs },
@@ -455,7 +455,6 @@ describe("completed runtime response scroll intent", () => {
       expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight + 500);
       expect(getThreadScrollDistanceFromBottomPx(viewport)).toBeLessThanOrEqual(1);
       expect(view.scroll().getScrollMode()).toBe("stickToBottom");
-      expect(view.scroll().responseSpacerState).toBeNull();
       await act(async () => {
         fixture.grow(answer(20));
         await frames(12);
@@ -485,7 +484,6 @@ describe("completed runtime response scroll intent", () => {
       expect(viewport.scrollHeight).toBeGreaterThan(height);
       expect(Math.abs(viewport.scrollTop - heldTop)).toBeLessThanOrEqual(1);
       expect(view.scroll().shouldFollowContentGrowth()).toBe(false);
-      expect(view.scroll().responseSpacerState).toBeNull();
 
       await act(async () => {
         view.scroll().scrollToBottom({ durationMs: 0 });
@@ -605,9 +603,7 @@ describe("completed runtime response scroll intent", () => {
     try {
       await view.settle();
       await act(async () => {
-        const follow = view.scroll().responseSpacerState;
-        expect(follow).not.toBeNull();
-        follow!.scrollToBottom();
+        view.scroll().catchUpToLatestTurn();
         await frames(4);
         fixture.complete();
         await frames(12);

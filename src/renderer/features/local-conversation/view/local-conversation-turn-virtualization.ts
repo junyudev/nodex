@@ -9,17 +9,15 @@ export type ThreadLatestTurnFollowMode =
 
 export const DEFAULT_VIRTUALIZED_TURN_HEIGHT_PX = 280;
 export const THREAD_NEAR_BOTTOM_THRESHOLD_PX = 24;
+export const THREAD_CATCH_UP_THRESHOLD_PX = 112;
 export const LATEST_TURN_SUBMIT_PLACEMENT_THRESHOLD_PX = 300;
 
-/** Measurement follows the physical bottom only after submit space has been consumed. */
 export function shouldFollowMeasuredTurnGrowth(input: {
   shouldFollowContentGrowth: boolean;
-  responseSpacerHeightPx: number;
   physicalDistanceFromBottomPx: number;
 }): boolean {
   return (
     input.shouldFollowContentGrowth &&
-    input.responseSpacerHeightPx === 0 &&
     input.physicalDistanceFromBottomPx <= THREAD_NEAR_BOTTOM_THRESHOLD_PX
   );
 }
@@ -129,7 +127,6 @@ export interface AnchorPreservedDistanceInput {
 
 export interface MeasuredVisibleAnchorInput {
   distanceFromBottomPx: number;
-  preferLatestVisibleRow?: boolean;
   layout: VirtualizedTurnLayout;
   measuredHeightsByKey: Readonly<Record<string, number>>;
   nextLayout: VirtualizedTurnLayout;
@@ -160,6 +157,7 @@ export type ThreadLatestTurnFollowEvent =
   | {
       type: "latest_turn_follow_content_changed";
       followContentOverflowPx: number;
+      heightDeltaPx: number;
       latestTurnPhase: ThreadLatestTurnPhase;
     }
   | {
@@ -193,6 +191,7 @@ export interface ThreadLatestTurnPhaseInput {
 
 export interface PendingLatestTurnSubmitPlacement {
   distanceFromBottomPx: number;
+  followFromBottom: boolean;
   scrollHeightPx: number | null;
   shouldPlaceLatestTurn: boolean;
 }
@@ -633,7 +632,6 @@ export function resolveAnchorPreservedDistanceFromBottom({
 
 export function resolveMeasuredVisibleAnchorKey({
   distanceFromBottomPx,
-  preferLatestVisibleRow = false,
   layout,
   measuredHeightsByKey,
   nextLayout,
@@ -663,10 +661,6 @@ export function resolveMeasuredVisibleAnchorKey({
       topDistanceFromBottomPx <= distanceFromBottomPx
     )
       continue;
-    if (preferLatestVisibleRow) {
-      anchorKey = turnKey;
-      continue;
-    }
     anchorKey ??= turnKey;
     if (topDistanceFromBottomPx <= viewportTopDistancePx) return turnKey;
   }
@@ -731,7 +725,7 @@ function withFollowMode(
   return state.followMode === followMode ? state : { ...state, followMode };
 }
 
-export function shouldAllowResponseSpacerGrowth(followMode: ThreadLatestTurnFollowMode): boolean {
+export function shouldPreserveLatestTurnHeight(followMode: ThreadLatestTurnFollowMode): boolean {
   return followMode === "static" || followMode === "prework_watch";
 }
 
@@ -743,7 +737,9 @@ export function resolveThreadLatestTurnFollowState(
     if (event.latestTurnPhase !== "prework" || state.followMode !== "prework_watch") {
       return state;
     }
-    return event.followContentOverflowPx > 0 ? withFollowMode(state, "prework_follow") : state;
+    return event.followContentOverflowPx > 0 && event.followContentOverflowPx <= event.heightDeltaPx
+      ? withFollowMode(state, "prework_follow")
+      : state;
   }
 
   if (event.type === "latest_turn_phase_changed") {
@@ -838,99 +834,24 @@ export function isRewindSurvivorLatestTurn(input: {
   );
 }
 
-/**
- * A submit from the bottom places its new Turn at the top of the viewport; a submit while reading
- * history keeps the reader's position. An edit always places its rebuilt Turn, because the
- * message the reader just rewrote becomes the newest Turn wherever they were reading.
- */
+/** An edit always reveals its replacement Turn, even when it started in older history. */
 export function buildPendingLatestTurnSubmitPlacement({
   distanceFromBottomPx,
-  responseSpacerHeightPx,
+  shouldFollowContentGrowth,
   scrollHeightPx,
   placeLatestTurn = false,
 }: {
   distanceFromBottomPx: number;
-  responseSpacerHeightPx: number;
+  shouldFollowContentGrowth: boolean;
   scrollHeightPx: number | null;
   placeLatestTurn?: boolean;
 }): PendingLatestTurnSubmitPlacement {
   return {
     distanceFromBottomPx,
+    followFromBottom:
+      scrollHeightPx !== null && distanceFromBottomPx <= 2 && shouldFollowContentGrowth,
     scrollHeightPx,
     shouldPlaceLatestTurn:
-      placeLatestTurn ||
-      distanceFromBottomPx - responseSpacerHeightPx <= LATEST_TURN_SUBMIT_PLACEMENT_THRESHOLD_PX,
+      placeLatestTurn || distanceFromBottomPx <= LATEST_TURN_SUBMIT_PLACEMENT_THRESHOLD_PX,
   };
-}
-
-export function resolveResponseSpacerBottomViewportOverflowPx({
-  distanceFromBottomPx,
-  responseSpacerHeightPx,
-  scrollPaddingBottomPx,
-}: {
-  distanceFromBottomPx: number;
-  responseSpacerHeightPx: number;
-  scrollPaddingBottomPx: number;
-}): number {
-  return Math.max(0, responseSpacerHeightPx - distanceFromBottomPx - scrollPaddingBottomPx);
-}
-
-export function resolveResponseSpacerHeightPx({
-  scrollPaddingBottomPx,
-  viewportHeightPx,
-}: {
-  scrollPaddingBottomPx: number;
-  viewportHeightPx: number;
-}): number {
-  const availableViewportHeightPx = Math.max(0, viewportHeightPx - scrollPaddingBottomPx);
-  return Math.max(
-    0,
-    Math.min((availableViewportHeightPx * 2) / 3, availableViewportHeightPx - 240),
-  );
-}
-
-export function resolveRestoredDistanceWithoutResponseSpacer({
-  distanceFromBottomPx,
-  responseSpacerHeightPx,
-  scrollPaddingBottomPx,
-  scrollState,
-}: {
-  distanceFromBottomPx: number;
-  latestTurnPhase: ThreadLatestTurnPhase;
-  responseSpacerHeightPx: number;
-  scrollPaddingBottomPx: number;
-  scrollState: ThreadLatestTurnFollowState;
-}): {
-  distanceFromBottomPx: number;
-  scrollState: ThreadLatestTurnFollowState;
-} {
-  return resolveResponseSpacerBottomViewportOverflowPx({
-    distanceFromBottomPx,
-    responseSpacerHeightPx,
-    scrollPaddingBottomPx,
-  }) > THREAD_NEAR_BOTTOM_THRESHOLD_PX
-    ? {
-        distanceFromBottomPx: 0,
-        scrollState,
-      }
-    : {
-        distanceFromBottomPx: Math.max(0, distanceFromBottomPx - responseSpacerHeightPx),
-        scrollState,
-      };
-}
-
-export function shouldShowThreadScrollToBottomControl({
-  isScrollToTopEnabled,
-  isScrolledFromBottom,
-  responseSpacerHeightPx,
-  scrollDistanceFromBottomPx,
-}: {
-  isScrollToTopEnabled: boolean;
-  isScrolledFromBottom: boolean;
-  responseSpacerHeightPx: number | null;
-  scrollDistanceFromBottomPx: number;
-}): boolean {
-  return !isScrollToTopEnabled || responseSpacerHeightPx == null
-    ? isScrolledFromBottom
-    : scrollDistanceFromBottomPx > responseSpacerHeightPx + THREAD_NEAR_BOTTOM_THRESHOLD_PX;
 }

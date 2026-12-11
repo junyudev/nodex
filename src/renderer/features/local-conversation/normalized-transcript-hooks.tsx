@@ -1,4 +1,5 @@
 import { useIntl } from "@/lib/i18n";
+import { readCanonicalClientUserMessageId } from "../conversation-launch/outgoing-message-owner";
 import {
   createContext,
   useCallback,
@@ -109,7 +110,9 @@ export function useCodexTranscriptGeneratedImages(owner: CodexTranscriptReadOwne
 export function useCodexTranscriptLatestTurnMetadata(entry: ConversationTurnListEntry | null): {
   readonly isInProgress: boolean;
   readonly phase: ThreadLatestTurnPhase;
+  readonly clientUserMessageId: string | null;
   readonly latestSteeringUserMessageKey: string | null;
+  readonly latestSteeringItemId: string | null;
 } | null {
   const owner = useContext(CodexTranscriptReadOwnerContext);
   const entityKey =
@@ -133,7 +136,9 @@ export function useCodexTranscriptLatestTurnMetadata(entry: ConversationTurnList
       return {
         isInProgress: turn.status === "inProgress",
         phase: resolveThreadLatestTurnPhase(turn),
+        clientUserMessageId: readCanonicalClientUserMessageId(turn),
         latestSteeringUserMessageKey: steering?.rawItemId ?? steering?.itemId ?? null,
+        latestSteeringItemId: steering?.rawItemId ?? steering?.itemId ?? null,
       };
     }
     const slice = isCodexTimelineTurnEntry(entry) ? entry.timelineSlice : undefined;
@@ -164,8 +169,12 @@ export function useCodexTranscriptLatestTurnMetadata(entry: ConversationTurnList
     return {
       isInProgress: entry.turnStatus === "inProgress",
       phase,
+      clientUserMessageId: details.params.clientUserMessageId ?? null,
       latestSteeringUserMessageKey:
-        steering?.type === "steeringUserMessage" ? (steering.restoreMessage.id ?? null) : null,
+        steering?.type === "steeringUserMessage"
+          ? (steering.restoreMessage.id ?? steering.id)
+          : null,
+      latestSteeringItemId: steering?.id ?? null,
     };
   }, [entityKey, entry, owner, version]);
 }

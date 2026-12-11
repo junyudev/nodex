@@ -332,10 +332,7 @@
     "nodex(no-real-time-wait-in-tests)": 1
   },
   "src/renderer/features/local-conversation/view/local-conversation-thread-scroll-controller.test.tsx": {
-    "nodex(no-real-time-wait-in-tests)": 2
-  },
-  "src/renderer/features/local-conversation/view/local-conversation-viewport-motion.browser.test.tsx": {
-    "nodex(no-real-time-wait-in-tests)": 3
+    "nodex(no-real-time-wait-in-tests)": 1
   },
   "src/renderer/features/local-conversation/view/shared/loading-motion-parity.stress.browser.test.tsx": {
     "nodex(no-real-time-wait-in-tests)": 1

@@ -186,7 +186,7 @@ test("small upward wheels retain the reading position through tool resize, compl
     await wheelThread(page, viewport, -8);
     const firstHold = await distanceFromBottom(viewport);
     const afterWheelTop = await viewport.evaluate((element) => element.scrollTop);
-    // Placement space decays with the wheel, so its physical bottom distance can stay at 1px.
+    // The wheel travels natively from the bottom and stays inside the near-bottom band.
     expect(afterWheelTop).toBeLessThan(beforeWheelTop - 1);
     expect(firstHold).toBeLessThan(24);
     const user = page

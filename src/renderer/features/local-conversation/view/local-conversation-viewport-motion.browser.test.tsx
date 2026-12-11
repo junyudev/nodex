@@ -1,14 +1,7 @@
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { useLayoutEffect, type ReactNode } from "react";
-import {
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  test,
-  vi,
-  type TestContext,
-} from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, test, type TestContext } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 import { NodexTooltipProvider } from "@/components/ui/tooltip";
 import { createMaitaiStore, disposeMaitaiStore, MaitaiProvider } from "@/lib/maitai";
 import { REDUCED_MOTION_STORAGE_KEY } from "@/lib/reduced-motion";
@@ -313,7 +306,6 @@ describe("transcript viewport motion in Chromium", () => {
         await settleFrames(3);
       });
       expect(view.readController().getScrollMode()).toBe("stickToBottom");
-      expect(view.readController().responseSpacerState?.getHeightPx() ?? 0).toBe(0);
       const clip = scroll.getBoundingClientRect();
       const anchor = [...view.container.querySelectorAll<HTMLElement>("[data-turn-key]")].find(
         (row) => {
@@ -530,94 +522,146 @@ describe("transcript viewport motion in Chromium", () => {
       view.dispose();
     }
   });
-  test("animates real viewport placement while both bubbles stay in the document flow", async (context) => {
-    const turns = Array.from({ length: 10 }, (_, index) => entry(index));
+  test.each([false, true])(
+    "sending from the bottom immediately follows the new turn and its reply (held: %s)",
+    async (held) => {
+      const turns = Array.from({ length: 10 }, (_, index) => entry(index));
+      const view = renderThread(turns, false);
+      try {
+        await act(async () => settleFrames(4));
+        const controller = view.readController();
+        const viewport = controller.getScrollElement()!;
+        const before = viewport.scrollTop;
+        if (held) controller.holdViewport();
+        const confirmed = entry(10, true);
+        const clientUserMessageId = "bottom-send";
+        const pending = {
+          ...confirmed,
+          turnId: null,
+          turnKey: "bottom-send-pending",
+          turn: { ...confirmed.turn, turnId: null, clientUserMessageId },
+        };
+        await act(async () => {
+          const placement = controller.prepareLatestTurnSubmitPlacement();
+          view.update([...turns, pending]);
+          controller.finishLatestTurnSubmitPlacement(placement);
+        });
+        expect(viewport.scrollTop).toBeGreaterThan(before);
+        expect(getThreadScrollDistanceFromBottomPx(viewport)).toBeLessThanOrEqual(0.5);
+        const thinkingDistances: number[] = [];
+        await act(async () => {
+          await settleFrames(1);
+          thinkingDistances.push(getThreadScrollDistanceFromBottomPx(viewport));
+          view.update([
+            ...turns,
+            { ...confirmed, turn: { ...confirmed.turn, clientUserMessageId } },
+          ]);
+        });
+        await act(async () => {
+          await settleFrames(1);
+          thinkingDistances.push(getThreadScrollDistanceFromBottomPx(viewport));
+        });
+        expect(thinkingDistances.every((distance) => distance <= 0.5)).toBe(true);
+        const submittedTop = viewport.scrollTop;
+
+        await act(async () => {
+          view.update([...turns, entry(10)]);
+          await settleFrames(6);
+        });
+        expect(viewport.scrollTop).toBeGreaterThan(submittedTop);
+        expect(getThreadScrollDistanceFromBottomPx(viewport)).toBeLessThanOrEqual(1);
+      } finally {
+        view.dispose();
+      }
+    },
+  );
+
+  test("an opening message that fits stays at the top of the new conversation", async () => {
+    const pending = entry(0, true);
+    pending.turnId = null;
+    pending.turn = { ...pending.turn, turnId: null, clientUserMessageId: "opening-message" };
+    const view = renderThread([pending], false);
+    try {
+      await act(async () => settleFrames(4));
+      const viewport = view.readController().getScrollElement()!;
+      expect(viewport.scrollHeight).toBe(viewport.clientHeight);
+      expect(viewport.scrollTop).toBe(0);
+      expect(view.readController().shouldFollowContentGrowth()).toBe(false);
+      const row = view.container.querySelector<HTMLElement>('[data-turn-key="viewport-turn-0"]')!;
+      expect(row.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+        viewport.getBoundingClientRect().top,
+      );
+    } finally {
+      view.dispose();
+    }
+  });
+
+  test("opening an already active conversation starts at the bottom", async () => {
+    const turns = Array.from({ length: 10 }, (_, index) => entry(index, index === 9));
     const view = renderThread(turns, false);
     try {
-      await waitFor(() => expect(view.readController().getScrollElement()?.clientHeight).toBe(600));
-      await act(async () => {
-        await settleFrames();
-      });
-      await act(async () => {
-        view.readController().prepareLatestTurnSubmitPlacement();
-        view.update([...turns, entry(10, true)]);
-      });
-      const scroll = view.readController().getScrollElement()!;
-      const initialDistance = getThreadScrollDistanceFromBottomPx(scroll);
-      const latest = view.container.querySelector<HTMLElement>(
-        '[data-turn-key="viewport-turn-10"]',
-      )!;
-      const initialTop = latest.getBoundingClientRect().top;
-      expect(initialDistance).toBeGreaterThan(50);
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 120));
-      });
-      expect(getThreadScrollDistanceFromBottomPx(scroll)).toBeLessThan(initialDistance);
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 650));
-      });
-      expect(getThreadScrollDistanceFromBottomPx(scroll)).toBeLessThanOrEqual(2);
-      expect(latest.getBoundingClientRect().top).toBeLessThan(initialTop - 50);
-      expect(latest.getBoundingClientRect().height).toBeGreaterThan(0);
-      await recordGeometry(context, "submit placement", {
-        initialDistance,
-        finalDistance: getThreadScrollDistanceFromBottomPx(scroll),
-        initialTop,
-        finalTop: latest.getBoundingClientRect().top,
-      });
+      await act(async () => settleFrames(4));
+      const controller = view.readController();
+      expect(controller.getScrollElement()!.scrollTop).toBeGreaterThan(0);
+      expect(controller.getScrollDistanceFromBottomPx()).toBeLessThanOrEqual(1);
+      expect(controller.shouldFollowContentGrowth()).toBe(true);
     } finally {
       view.dispose();
     }
   });
-  test("an animated upward scroll after submit keeps its full travel through response space", async (context) => {
-    const turns = Array.from({ length: 10 }, (_, index) => entry(index));
-    const view = renderThread(turns, true);
-    try {
-      await waitFor(() => expect(view.readController().getScrollElement()?.clientHeight).toBe(600));
-      await act(async () => {
-        await settleFrames();
-      });
-      await act(async () => {
-        view.readController().prepareLatestTurnSubmitPlacement();
-        view.update([...turns, entry(10, true)]);
-        await settleFrames(6);
-      });
-      const scroll = view.readController().getScrollElement()!;
-      const placedSpace = view.readController().responseSpacerState?.getHeightPx() ?? 0;
-      expect(placedSpace).toBeGreaterThan(150);
-      const latest = view.container.querySelector<HTMLElement>(
-        '[data-turn-key="viewport-turn-10"]',
-      )!;
-      const placedTop = latest.getBoundingClientRect().top;
-      const nativeWrites = vi.spyOn(scroll, "scrollTo");
-      await act(async () => {
-        // A mouse-wheel notch is an animated native scroll; any native write would cut it short.
-        fireEvent.wheel(scroll, { deltaY: -120 });
-        scroll.scrollBy({ top: -120, behavior: "smooth" });
-        let previousTop = scroll.scrollTop;
-        let stableFrames = 0;
-        for (let frame = 0; frame < 90 && stableFrames < 4; frame += 1) {
-          await settleFrames(1);
-          stableFrames = scroll.scrollTop === previousTop ? stableFrames + 1 : 0;
-          previousTop = scroll.scrollTop;
+
+  test.each([false, true])(
+    "nearby send reveals the submitted turn immediately (tall: %s)",
+    async (tall) => {
+      const turns = Array.from({ length: 10 }, (_, index) => entry(index));
+      const height = document.createElement("style");
+      if (tall) {
+        height.textContent = '[data-turn-key="viewport-turn-10"] { min-height: 900px }';
+        document.head.append(height);
+      }
+      const view = renderThread(turns, false);
+      try {
+        await act(async () => settleFrames(4));
+        const controller = view.readController();
+        const viewport = controller.getScrollElement()!;
+        await act(async () => {
+          controller.scrollToDistanceFromBottomPx(180, "instant");
+          await settleFrames();
+        });
+        const before = viewport.scrollTop;
+        const submitted = entry(10, !tall);
+        if (tall) submitted.turn.items[1]!.markdownText = "A long reply.\n\n".repeat(38);
+        await act(async () => {
+          const placement = controller.prepareLatestTurnSubmitPlacement();
+          view.update([...turns, submitted]);
+          controller.finishLatestTurnSubmitPlacement(placement);
+        });
+        const row = viewport.querySelector<HTMLElement>('[data-turn-key="viewport-turn-10"]')!;
+        const visible = viewport.getBoundingClientRect();
+        const padding = Number.parseFloat(
+          viewport.style.getPropertyValue("--thread-scroll-padding-bottom"),
+        );
+        const rowBounds = row.getBoundingClientRect();
+        expect(rowBounds.height > viewport.clientHeight).toBe(tall);
+        const placedTop = viewport.scrollTop;
+        expect(placedTop).toBeGreaterThan(before);
+        expect(rowBounds.top).toBeGreaterThanOrEqual(visible.top - 1);
+        if (tall) {
+          expect(rowBounds.top).toBeLessThanOrEqual(visible.top + 1);
+          expect(rowBounds.bottom).toBeGreaterThan(visible.bottom - padding);
+        } else {
+          expect(rowBounds.bottom).toBeLessThanOrEqual(visible.bottom - padding + 1);
         }
-      });
-      const travel = latest.getBoundingClientRect().top - placedTop;
-      const remainingSpace = view.readController().responseSpacerState?.getHeightPx() ?? 0;
-      expect(nativeWrites).not.toHaveBeenCalled();
-      expect(travel).toBeGreaterThan(118);
-      expect(remainingSpace).toBeLessThanOrEqual(placedSpace);
-      expect(view.readController().getScrollMode()).toBe("user");
-      await recordGeometry(context, "upward scroll through response space", {
-        placedSpace,
-        remainingSpace,
-        travel,
-      });
-    } finally {
-      view.dispose();
-    }
-  });
-  test("a newly placed response follows prework after it fills the available space", async () => {
+        await act(async () => settleFrames(5));
+        expect(viewport.scrollTop).toBeCloseTo(placedTop, 0);
+      } finally {
+        height.remove();
+        view.dispose();
+      }
+    },
+  );
+
+  test("a nearby submit follows when new prework first overflows the visible viewport", async () => {
     const turns = Array.from({ length: 10 }, (_, index) => entry(index));
     const view = renderThread(turns, true);
     const pending = entry(10, true);
@@ -637,104 +681,141 @@ describe("transcript viewport motion in Chromium", () => {
       },
     });
     try {
+      await act(async () => settleFrames(4));
+      const controller = view.readController();
       await act(async () => {
-        await settleFrames(4);
-        view.readController().prepareLatestTurnSubmitPlacement();
+        controller.scrollToDistanceFromBottomPx(180, "instant");
+        await settleFrames();
+        const placement = controller.prepareLatestTurnSubmitPlacement();
         view.update([...turns, pending]);
+        controller.finishLatestTurnSubmitPlacement(placement);
         await settleFrames(4);
       });
-      expect(view.readController().responseSpacerState?.getHeightPx()).toBeGreaterThan(24);
+      expect(controller.shouldFollowContentGrowth()).toBe(false);
+      const text = "Checking one part of the workspace.\n\n".repeat(17);
       await act(async () => {
-        view.update([...turns, withPrework("Checking the workspace.")]);
-        await settleFrames(4);
-      });
-      expect(view.readController().responseSpacerState?.getHeightPx()).toBeGreaterThan(24);
-      const expandedPrework = Array.from(
-        { length: 30 },
-        (_, index) => `Check ${index + 1}: The workspace is being verified before answering.`,
-      ).join("\n\n");
-      await act(async () => {
-        view.update([...turns, withPrework(expandedPrework)]);
-        await settleFrames(8);
-      });
-      expect(view.readController().responseSpacerState?.getHeightPx()).toBe(0);
-      expect(view.readController().getScrollMode()).toBe("stickToBottom");
-      expect(view.readController().getScrollDistanceFromBottomPx()).toBe(0);
-      await act(async () => {
-        view.update([...turns, withPrework(expandedPrework + "\n\nOne last check is running.")]);
+        view.update([...turns, withPrework(text)]);
         await settleFrames(6);
       });
-      expect(view.readController().getScrollDistanceFromBottomPx()).toBe(0);
+      expect(controller.shouldFollowContentGrowth()).toBe(true);
+      expect(controller.getScrollDistanceFromBottomPx()).toBeLessThanOrEqual(1);
+      await act(async () => {
+        view.update([...turns, withPrework(text + "Still checking.\n\n".repeat(8))]);
+        await settleFrames(6);
+      });
+      expect(controller.getScrollDistanceFromBottomPx()).toBeLessThanOrEqual(1);
     } finally {
       view.dispose();
     }
   });
-  test("peer append preserves an older reading position and does not create submit space", async (context) => {
+
+  test.each(["peer append", "local send"])("%s keeps an older reading position", async (source) => {
     const turns = Array.from({ length: 10 }, (_, index) => entry(index));
     const view = renderThread(turns, true);
     try {
+      await act(async () => settleFrames());
+      const controller = view.readController();
       await act(async () => {
-        await settleFrames();
-        view.readController().holdViewport();
-        view.readController().scrollToDistanceFromBottomPx(400, "instant");
+        controller.holdViewport();
+        controller.scrollToDistanceFromBottomPx(400, "instant");
         await settleFrames();
       });
-      const scroll = view.readController().getScrollElement()!;
-      const viewport = scroll.getBoundingClientRect();
-      const anchor = [...view.container.querySelectorAll<HTMLElement>("[data-turn-key]")].find(
-        (row) =>
-          row.getBoundingClientRect().top > viewport.top &&
-          row.getBoundingClientRect().bottom < viewport.bottom,
-      )!;
-      expect(anchor).toBeDefined();
-      const before = anchor.getBoundingClientRect().top;
+      const scroll = controller.getScrollElement()!;
+      const before = scroll.scrollTop;
+      const height = scroll.scrollHeight;
       await act(async () => {
+        const placement =
+          source === "local send" ? controller.prepareLatestTurnSubmitPlacement() : null;
         view.update([...turns, entry(10, true)]);
+        if (placement) controller.finishLatestTurnSubmitPlacement(placement);
         await settleFrames();
       });
-      expect(view.readController().responseSpacerState?.getHeightPx()).toBe(0);
-      expect(Math.abs(anchor.getBoundingClientRect().top - before)).toBeLessThanOrEqual(1);
-      await recordGeometry(context, "peer append", {
-        anchorBefore: before,
-        anchorAfter: anchor.getBoundingClientRect().top,
-        responseSpace: view.readController().responseSpacerState?.getHeightPx(),
-      });
+      expect(scroll.scrollHeight).toBeGreaterThan(height);
+      expect(scroll.scrollTop).toBeCloseTo(before, 0);
     } finally {
       view.dispose();
     }
   });
-  test("a content interaction stops placement without marking layout compensation as user scroll", async () => {
+
+  test("the canonical echo leaves another submission's placement pending", async () => {
     const turns = Array.from({ length: 10 }, (_, index) => entry(index));
     const view = renderThread(turns, false);
     try {
+      await act(async () => settleFrames(4));
+      const controller = view.readController();
+      const viewport = controller.getScrollElement()!;
+      const pending = entry(10, true);
+      pending.turnId = null;
+      pending.turnKey = "pending-message";
+      pending.turn = { ...pending.turn, turnId: null, clientUserMessageId: "message-10" };
       await act(async () => {
-        await settleFrames();
-        view.readController().prepareLatestTurnSubmitPlacement();
-        view.update([...turns, entry(10, true)]);
-        await settleFrames();
+        controller.scrollToDistanceFromBottomPx(160, "instant");
+        const first = controller.prepareLatestTurnSubmitPlacement();
+        view.update([...turns, pending]);
+        controller.finishLatestTurnSubmitPlacement(first);
+        await settleFrames(4);
       });
-      const userDeltas: number[] = [];
-      const release = view
-        .readController()
-        .addUserScrollListener((distance) => userDeltas.push(distance));
-      const latest = view.container.querySelector<HTMLElement>(
-        '[data-turn-key="viewport-turn-10"]',
-      )!;
+      const canonical = entry(10, true);
+      canonical.turn = { ...canonical.turn, clientUserMessageId: "message-10" };
+      const other = controller.prepareLatestTurnSubmitPlacement();
+      const before = viewport.scrollTop;
       await act(async () => {
-        fireEvent.pointerDown(latest, { pointerType: "mouse" });
-        await settleFrames();
+        view.update([...turns, canonical]);
+        await settleFrames(4);
       });
-      const stopped = view.readController().getScrollDistanceFromBottomPx();
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 600));
-      });
-      expect(view.readController().getScrollDistanceFromBottomPx()).toBeCloseTo(stopped, 0);
-      expect(userDeltas).toEqual([]);
-      release();
+      expect(viewport.scrollTop).toBeCloseTo(before, 0);
+      expect(controller.consumePendingLatestTurnSubmitPlacement()).toBe(other);
+      controller.finishLatestTurnSubmitPlacement(other);
     } finally {
       view.dispose();
     }
   });
+
+  test.each(["wheel", "PageUp"] as const)(
+    "%s interrupts a captured send and lets the reader scroll away",
+    async (input) => {
+      const turns = Array.from({ length: 10 }, (_, index) => entry(index));
+      const view = renderThread(turns, false);
+      try {
+        await act(async () => settleFrames(4));
+        const controller = view.readController();
+        const viewport = controller.getScrollElement()!;
+        const previousBottom = viewport.scrollTop;
+        const placement = controller.prepareLatestTurnSubmitPlacement();
+        await act(async () => {
+          if (input === "wheel") {
+            fireEvent.wheel(viewport, { deltaY: -120 });
+            viewport.scrollBy({ top: -120, behavior: "smooth" });
+          } else {
+            viewport.focus({ preventScroll: true });
+            await userEvent.keyboard("{PageUp}");
+          }
+          let stableFrames = 0;
+          let previous = previousBottom;
+          for (let frame = 0; frame < 90 && stableFrames < 4; frame += 1) {
+            await settleFrames(1);
+            const current = viewport.scrollTop;
+            stableFrames =
+              current < previousBottom - 100 && current === previous ? stableFrames + 1 : 0;
+            previous = current;
+          }
+        });
+        expect(viewport.scrollTop).toBeLessThan(previousBottom - 100);
+        expect(controller.getPendingLatestTurnSubmitPlacement()).toBeNull();
+        const held = viewport.scrollTop;
+        await act(async () => {
+          view.update([...turns, entry(10, true)]);
+          controller.finishLatestTurnSubmitPlacement(placement);
+          await settleFrames(6);
+        });
+        expect(viewport.scrollTop).toBeCloseTo(held, 0);
+        expect(controller.shouldFollowContentGrowth()).toBe(false);
+      } finally {
+        view.dispose();
+      }
+    },
+  );
+
   test("expanding completed tool work preserves an older visible anchor through every measured frame", async (context) => {
     const turns = Array.from({ length: 10 }, (_, index) => entry(index));
     const latest = turns.at(-2)!;
@@ -838,88 +919,74 @@ describe("transcript viewport motion in Chromium", () => {
       view.dispose();
     }
   });
-  test("local steering re-places the same Turn using its steering identity", async (context) => {
-    const turns = Array.from({ length: 10 }, (_, index) => entry(index));
+  test("a steering send reveals its own message inside the running turn", async () => {
+    const active = entry(9);
+    active.turn = { ...active.turn, status: "inProgress" };
+    active.turn.items[1]!.markdownText = "Work before steering.\n\n".repeat(35);
+    const turns = [...Array.from({ length: 9 }, (_, index) => entry(index)), active];
     const view = renderThread(turns, true);
     try {
-      await act(async () => {
-        await settleFrames(4);
-        view.readController().prepareLatestTurnSubmitPlacement();
-        view.update([...turns, entry(10, true)]);
-        await settleFrames(3);
-      });
-      const active = entry(10, true);
+      await act(async () => settleFrames(4));
+      const controller = view.readController();
+      const scroll = controller.getScrollElement()!;
       const steer: CodexConversationItem = {
-        threadId: "viewport-thread",
-        turnId: active.turnId,
+        ...active.turn.items[0]!,
         itemId: "native-steer",
         rawItemId: "native-steer",
         rawItemType: "steeringUserMessage",
         type: "steeringUserMessage",
-        kind: "userMessage",
-        semanticKind: "userMessage",
-        role: "user",
         markdownText: "A steering request in the same Turn",
         steeringStatus: "pending",
-        createdAt: 3,
-        updatedAt: 3,
       };
-      active.turn = {
-        ...active.turn,
-        items: [...active.turn.items, steer],
-        itemIds: [steer.itemId],
+      const trailing = {
+        ...active.turn.items[1]!,
+        itemId: "after-steering",
+        markdownText: "Work after steering.\n\n".repeat(18),
+      };
+      const steered = {
+        ...active,
+        turn: {
+          ...active.turn,
+          items: [...active.turn.items, steer, trailing],
+          itemIds: [...active.turn.itemIds, steer.itemId, trailing.itemId],
+        },
       };
       await act(async () => {
-        view.readController().prepareLatestTurnSubmitPlacement();
-        view.update([...turns, active]);
-        await settleFrames(3);
+        controller.scrollToDistanceFromBottomPx(290, "instant");
+        await settleFrames();
       });
-      const scroll = view.readController().getScrollElement()!;
-      const available =
-        scroll.clientHeight -
-        Number.parseFloat(scroll.style.getPropertyValue("--thread-scroll-padding-bottom"));
-      expect(view.readController().responseSpacerState?.getHeightPx()).toBe(
-        Math.max(0, Math.min((available * 2) / 3, available - 240)),
+      const before = scroll.scrollTop;
+      const placement = controller.prepareLatestTurnSubmitPlacement();
+      await act(async () => {
+        view.update([...turns.slice(0, -1), steered]);
+        controller.finishLatestTurnSubmitPlacement(placement);
+        await settleFrames(4);
+      });
+      const bounds = scroll.getBoundingClientRect();
+      const padding = Number.parseFloat(
+        scroll.style.getPropertyValue("--thread-scroll-padding-bottom"),
       );
-      expect(getThreadScrollDistanceFromBottomPx(scroll)).toBeLessThanOrEqual(2);
-      const latest = view.container.querySelector<HTMLElement>(
-        '[data-turn-key="viewport-turn-10"]',
-      )!;
-      const beforeGrowth = latest.getBoundingClientRect().height;
-      const placedSpace = view.readController().responseSpacerState!.getHeightPx();
-      const response: CodexConversationItem = {
-        ...entry(10).turn.items[1]!,
-        rawItemType: "agentMessage",
-        assistantPhase: "commentary",
-        markdownText: "Continuing after this steering request.",
-      };
-      active.turn = {
-        ...active.turn,
-        items: [...active.turn.items, response],
-        itemIds: [steer.itemId, response.itemId],
-      };
-      await act(async () => {
-        view.update([...turns, active]);
-        await settleFrames(3);
-      });
-      await act(async () => {
-        await settleFrames(3);
-      });
-      const measuredHeight = latest.getBoundingClientRect().height;
-      const scale = window.devicePixelRatio;
-      const growth =
-        Math.round(measuredHeight * scale) / scale - Math.round(beforeGrowth * scale) / scale;
-      expect(growth).toBeGreaterThan(0);
-      expect(view.readController().responseSpacerState?.getHeightPx()).toBe(
-        Math.max(0, placedSpace - growth),
-      );
-      await recordGeometry(context, "steering re-placement and subsequent response growth", {
-        placedSpace,
-        latestHeightBeforeGrowth: beforeGrowth,
-        latestHeightAfterGrowth: measuredHeight,
-        responseGrowth: growth,
-        responseSpaceAfterGrowth: view.readController().responseSpacerState?.getHeightPx(),
-      });
+      const message = view.getByText(steer.markdownText!);
+      const rect = message.getBoundingClientRect();
+      expect(
+        scroll.scrollTop,
+        JSON.stringify({
+          before,
+          after: scroll.scrollTop,
+          steering: rect.toJSON(),
+          viewport: bounds.toJSON(),
+          padding,
+          placement,
+          pending: controller.getPendingLatestTurnSubmitPlacement() !== null,
+          anchorKey: message
+            .closest("[data-conversation-item-key]")
+            ?.getAttribute("data-conversation-item-key"),
+          turnKey: message.closest("[data-turn-key]")?.getAttribute("data-turn-key"),
+        }),
+      ).toBeGreaterThan(before);
+      expect(rect.top).toBeGreaterThan(bounds.top);
+      expect(rect.bottom).toBeLessThanOrEqual(bounds.bottom - padding + 1);
+      expect(controller.getScrollDistanceFromBottomPx()).toBeGreaterThan(100);
     } finally {
       view.dispose();
     }

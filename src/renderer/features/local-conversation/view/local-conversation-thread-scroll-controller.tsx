@@ -58,11 +58,10 @@ export type ThreadUserScrollListener = (
   previousScrollDistanceFromBottomPx?: number,
 ) => void;
 
-export interface ThreadResponseSpacerState {
-  getHeightPx: () => number;
-  scrollToBottom: () => void;
-  holdViewport?: () => void;
-  resumeFollowing?: () => void;
+interface LatestTurnScrollActions {
+  holdViewport: () => void;
+  resumeFollowing: () => void;
+  catchUp: () => void;
 }
 
 export interface ThreadScrollToBottomOptions {
@@ -72,7 +71,6 @@ export interface ThreadScrollToBottomOptions {
 }
 
 export interface LocalConversationThreadScrollControllerValue {
-  isScrolledFromBottom: boolean;
   nativeFindTurnKey: string | null;
   scrollElement: HTMLDivElement | null;
   suppressAutoStickToBottom: () => void;
@@ -80,9 +78,12 @@ export interface LocalConversationThreadScrollControllerValue {
   getScrollMode: () => ThreadScrollMode;
   addScrollListener: (listener: ThreadScrollListener) => () => void;
   addUserScrollListener: (listener: ThreadUserScrollListener) => () => void;
-  clearPendingLatestTurnSubmitPlacement: () => void;
+  finishLatestTurnSubmitPlacement: (
+    placement: PendingLatestTurnSubmitPlacement,
+    discard?: boolean,
+  ) => void;
   consumePendingLatestTurnSubmitPlacement: () => PendingLatestTurnSubmitPlacement | null;
-  hasPendingLatestTurnSubmitPlacement: () => boolean;
+  getPendingLatestTurnSubmitPlacement: () => PendingLatestTurnSubmitPlacement | null;
   getLastScrollDistanceFromBottomPx: () => number;
   getRetainedScrollDistanceFromBottomPx: () => number;
   reconcilePendingUserScroll: () => void;
@@ -94,9 +95,9 @@ export interface LocalConversationThreadScrollControllerValue {
   shouldFollowContentGrowth: () => boolean;
   prepareLatestTurnSubmitPlacement: (options?: {
     readonly placeLatestTurn?: boolean;
-  }) => PendingLatestTurnSubmitPlacement | null;
-  registerResponseSpacerState: (state: ThreadResponseSpacerState | null) => void;
-  responseSpacerState: ThreadResponseSpacerState | null;
+  }) => PendingLatestTurnSubmitPlacement;
+  registerLatestTurnScrollActions: (actions: LatestTurnScrollActions) => () => void;
+  catchUpToLatestTurn: () => void;
   scrollToBottom: (options?: ThreadScrollToBottomOptions) => void;
   jumpToBottom: () => void;
   scrollElementIntoView: (
@@ -134,6 +135,7 @@ interface LocalConversationThreadScrollLayoutProps {
 
 interface LocalConversationThreadScrollControllerContextValue extends LocalConversationThreadScrollControllerValue {
   registerScrollElement: (element: HTMLDivElement | null) => void;
+  restoreInitialScrollPosition: (distance: number) => void;
   onViewportWheel: (event: ReactWheelEvent<HTMLDivElement>) => void;
   onViewportKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) => void;
 }
@@ -274,13 +276,10 @@ export function LocalConversationThreadScrollControllerProvider({
 }) {
   const reducedMotion = useResolvedReducedMotion();
   const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null);
-  const [isScrolledFromBottom, setIsScrolledFromBottom] = useState(false);
   const [nativeFindTurnKey, setNativeFindTurnKey] = useState<string | null>(null);
-  const [responseSpacerState, setResponseSpacerState] = useState<ThreadResponseSpacerState | null>(
-    null,
-  );
   const scrollElementRef = useRef<HTMLDivElement | null>(null);
-  const responseSpacerStateRef = useRef<ThreadResponseSpacerState | null>(null);
+  const positionedScrollElementRef = useRef<HTMLDivElement | null>(null);
+  const latestTurnScrollActionsRef = useRef<LatestTurnScrollActions | null>(null);
   const scrollModeRef = useRef<ThreadScrollMode>("stickToBottom");
   const lastScrollDistanceFromBottomPxRef = useRef(0);
   const lastObservedScrollTopRef = useRef(0);
@@ -301,6 +300,7 @@ export function LocalConversationThreadScrollControllerProvider({
   const scrollToBottomAnimationDurationExplicitRef = useRef(false);
   const scrollToBottomAnimationOnStopRef = useRef<(() => void) | undefined>(undefined);
   const pendingLatestTurnSubmitPlacementRef = useRef<PendingLatestTurnSubmitPlacement | null>(null);
+  const submittingPlacementRef = useRef<PendingLatestTurnSubmitPlacement | null>(null);
   const nativeFindScrollRef = useRef<LocalConversationNativeFindScroll | null>(null);
 
   const cancelNativeFindScroll = useCallback(() => {
@@ -313,7 +313,10 @@ export function LocalConversationThreadScrollControllerProvider({
 
   const registerScrollElement = useCallback(
     (element: HTMLDivElement | null) => {
-      if (scrollElementRef.current !== element) cancelNativeFindScroll();
+      if (scrollElementRef.current !== element) {
+        cancelNativeFindScroll();
+        positionedScrollElementRef.current = null;
+      }
       scrollElementRef.current = element;
       lastObservedScrollTopRef.current = element?.scrollTop ?? 0;
       roundedScrollRequestRef.current = null;
@@ -341,7 +344,6 @@ export function LocalConversationThreadScrollControllerProvider({
     lastObservedScrollTopRef.current = nativeTop;
     for (const listener of scrollListenersRef.current)
       listener(scrollDistanceFromBottomPx, nativeMovementPx);
-    setIsScrolledFromBottom(!isThreadScrollNearBottom({ scrollDistanceFromBottomPx }));
   }, []);
 
   const recordUserScrollDistance = useCallback((distance: number, previous: number) => {
@@ -407,7 +409,6 @@ export function LocalConversationThreadScrollControllerProvider({
           scrollDistanceFromBottomPx: getThreadScrollDistanceFromBottomPx(element),
         });
         scrollModeRef.current = isNearBottom ? "stickToBottom" : "user";
-        setIsScrolledFromBottom(!isNearBottom);
       }, PROGRAMMATIC_SCROLL_SETTLE_WINDOW_MS);
     },
     [cancelNativeFindScroll],
@@ -431,8 +432,15 @@ export function LocalConversationThreadScrollControllerProvider({
   const getRetainedScrollDistanceFromBottomPx = useCallback(() => {
     const element = scrollElementRef.current;
     const intent = readActiveUserScrollIntent();
-    const movement = element && intent ? element.scrollTop - lastObservedScrollTopRef.current : 0;
-    return Math.max(0, lastScrollDistanceFromBottomPxRef.current - movement);
+    const distance = lastScrollDistanceFromBottomPxRef.current;
+    if (!element || !intent) return distance;
+    const observedTop = Math.min(
+      lastObservedScrollTopRef.current,
+      Math.max(0, element.scrollHeight - element.clientHeight),
+    );
+    const delta = observedTop - Math.max(0, element.scrollTop);
+    const pending = intent.direction === "away" ? Math.max(0, delta) : Math.min(0, delta);
+    return Math.max(0, distance + pending);
   }, [readActiveUserScrollIntent]);
 
   const getScrollDistanceFromBottomPx = useCallback(() => {
@@ -448,14 +456,17 @@ export function LocalConversationThreadScrollControllerProvider({
   }, []);
 
   const shouldFollowContentGrowth = useCallback(
-    () => scrollModeRef.current === "stickToBottom",
-    [],
+    () =>
+      scrollModeRef.current === "stickToBottom" &&
+      readActiveUserScrollIntent()?.direction !== "away",
+    [readActiveUserScrollIntent],
   );
 
   const holdViewport = useCallback(() => {
+    positionedScrollElementRef.current = scrollElementRef.current;
     cancelScrollToBottomAnimation();
     setScrollMode("user");
-    responseSpacerStateRef.current?.holdViewport?.();
+    latestTurnScrollActionsRef.current?.holdViewport();
   }, [cancelScrollToBottomAnimation, setScrollMode]);
   const reconcilePendingUserScroll = useCallback(() => {
     const element = scrollElementRef.current;
@@ -477,7 +488,7 @@ export function LocalConversationThreadScrollControllerProvider({
       return;
     setScrollMode("stickToBottom");
     if (lastScrollDistanceFromBottomPxRef.current > THREAD_NEAR_BOTTOM_THRESHOLD_PX)
-      responseSpacerStateRef.current?.resumeFollowing?.();
+      latestTurnScrollActionsRef.current?.resumeFollowing();
   }, [
     getRetainedScrollDistanceFromBottomPx,
     holdViewport,
@@ -509,26 +520,48 @@ export function LocalConversationThreadScrollControllerProvider({
     };
   }, []);
 
-  const registerResponseSpacerState = useCallback((state: ThreadResponseSpacerState | null) => {
-    if (responseSpacerStateRef.current === state) return;
-    responseSpacerStateRef.current = state;
-    setResponseSpacerState(state);
+  const registerLatestTurnScrollActions = useCallback((actions: LatestTurnScrollActions) => {
+    latestTurnScrollActionsRef.current = actions;
+    return () => {
+      if (latestTurnScrollActionsRef.current === actions) latestTurnScrollActionsRef.current = null;
+    };
   }, []);
 
   const prepareLatestTurnSubmitPlacement = useCallback(
     (options?: { readonly placeLatestTurn?: boolean }) => {
       cancelNativeFindScroll();
       const element = scrollElementRef.current;
+      const following = scrollModeRef.current === "stickToBottom";
+      const scrollHeightPx = element?.scrollHeight ?? null;
+      // At the end of an overflowing transcript a send starts following, even if the
+      // viewport was held earlier. A fitting transcript has no such bottom position.
+      const canFollowFromBottom =
+        (following ||
+          (element !== null &&
+            element.scrollHeight > element.clientHeight &&
+            !options?.placeLatestTurn)) &&
+        readActiveUserScrollIntent()?.direction !== "away";
       const placement = buildPendingLatestTurnSubmitPlacement({
-        distanceFromBottomPx: getScrollDistanceFromBottomPx(),
-        responseSpacerHeightPx: responseSpacerStateRef.current?.getHeightPx() ?? 0,
-        scrollHeightPx: element?.scrollHeight ?? null,
+        distanceFromBottomPx: element ? getThreadScrollDistanceFromBottomPx(element) : 0,
+        shouldFollowContentGrowth: canFollowFromBottom,
+        scrollHeightPx,
         placeLatestTurn: options?.placeLatestTurn,
       });
       pendingLatestTurnSubmitPlacementRef.current = placement;
+      submittingPlacementRef.current = placement;
+      if (!placement.followFromBottom && following) holdViewport();
       return placement;
     },
-    [cancelNativeFindScroll, getScrollDistanceFromBottomPx],
+    [cancelNativeFindScroll, holdViewport, readActiveUserScrollIntent],
+  );
+
+  const finishLatestTurnSubmitPlacement = useCallback(
+    (placement: PendingLatestTurnSubmitPlacement, discard = false) => {
+      if (submittingPlacementRef.current === placement) submittingPlacementRef.current = null;
+      if (discard && pendingLatestTurnSubmitPlacementRef.current === placement)
+        pendingLatestTurnSubmitPlacementRef.current = null;
+    },
+    [],
   );
 
   const consumePendingLatestTurnSubmitPlacement = useCallback(() => {
@@ -537,13 +570,14 @@ export function LocalConversationThreadScrollControllerProvider({
     return placement;
   }, []);
 
-  const hasPendingLatestTurnSubmitPlacement = useCallback(
-    () => pendingLatestTurnSubmitPlacementRef.current !== null,
+  const getPendingLatestTurnSubmitPlacement = useCallback(
+    () => pendingLatestTurnSubmitPlacementRef.current,
     [],
   );
 
-  const clearPendingLatestTurnSubmitPlacement = useCallback(() => {
+  const interruptPendingSubmitPlacement = useCallback(() => {
     pendingLatestTurnSubmitPlacementRef.current = null;
+    submittingPlacementRef.current = null;
   }, []);
 
   const scrollToDistanceFromBottomPx = useCallback(
@@ -570,6 +604,17 @@ export function LocalConversationThreadScrollControllerProvider({
       setScrollMode,
       writeNativeScrollDistance,
     ],
+  );
+
+  const restoreInitialScrollPosition = useCallback(
+    (distance: number) => {
+      const element = scrollElementRef.current;
+      if (!element || positionedScrollElementRef.current === element) return;
+      positionedScrollElementRef.current = element;
+      scrollToDistanceFromBottomPx(distance, "auto");
+      setScrollMode(distance === 0 ? "stickToBottom" : "user");
+    },
+    [scrollToDistanceFromBottomPx, setScrollMode],
   );
 
   const scrollElementIntoView = useCallback(
@@ -606,7 +651,6 @@ export function LocalConversationThreadScrollControllerProvider({
               scrollDistanceFromBottomPx: getThreadScrollDistanceFromBottomPx(element),
             });
             setScrollMode(isNearBottom ? "stickToBottom" : "user");
-            setIsScrolledFromBottom(!isNearBottom);
           },
         });
         nativeFindScrollRef.current = navigation;
@@ -633,6 +677,7 @@ export function LocalConversationThreadScrollControllerProvider({
       footerHeightRef.current = { element, height };
       if (
         footerResizeViewportPreserveDisabledRef.current ||
+        submittingPlacementRef.current !== null ||
         scrollToBottomAnimationFrameRef.current !== null
       )
         return;
@@ -702,6 +747,12 @@ export function LocalConversationThreadScrollControllerProvider({
     ],
   );
 
+  const catchUpToLatestTurn = useCallback(() => {
+    const actions = latestTurnScrollActionsRef.current;
+    if (actions) actions.catchUp();
+    else scrollToBottom();
+  }, [scrollToBottom]);
+
   const jumpToBottom = useCallback(() => {
     setScrollMode("stickToBottom");
     scrollToDistanceFromBottomPx(0, "auto");
@@ -722,9 +773,10 @@ export function LocalConversationThreadScrollControllerProvider({
         direction === "away"
           ? element.scrollTop > 0
           : getThreadScrollDistanceFromBottomPx(element) > 0;
+      interruptPendingSubmitPlacement();
       userScrollIntentRef.current = canMove ? { direction, lastAtMs: performance.now() } : null;
     },
-    [cancelNativeFindScroll, cancelScrollToBottomAnimation],
+    [cancelNativeFindScroll, cancelScrollToBottomAnimation, interruptPendingSubmitPlacement],
   );
   const onViewportWheel = useCallback(
     (event: ReactWheelEvent<HTMLDivElement>) => {
@@ -744,9 +796,21 @@ export function LocalConversationThreadScrollControllerProvider({
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
       if (!event.nativeEvent.composedPath().includes(event.currentTarget)) return;
       const direction = resolveThreadScrollKeyDirection(event.nativeEvent, event.currentTarget);
-      if (direction) registerUserScrollIntent(direction);
+      if (!direction) return;
+      registerUserScrollIntent(direction);
+      if (
+        event.key === "End" &&
+        event.target === event.currentTarget &&
+        !event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.shiftKey
+      ) {
+        event.preventDefault();
+        catchUpToLatestTurn();
+      }
     },
-    [registerUserScrollIntent],
+    [catchUpToLatestTurn, registerUserScrollIntent],
   );
 
   useLayoutEffect(() => {
@@ -828,11 +892,13 @@ export function LocalConversationThreadScrollControllerProvider({
       const direction = distance > previous ? "away" : distance < previous ? "toward" : null;
       if (direction !== intent.direction) return;
       intent.lastAtMs = now;
+      interruptPendingSubmitPlacement();
       recordUserScrollDistance(distance, previous);
       if (isThreadScrollNearBottom({ scrollDistanceFromBottomPx: distance }))
         userScrollIntentRef.current = null;
     };
     const handlePointerDown = (event: PointerEvent) => {
+      if (event.button === 0) interruptPendingSubmitPlacement();
       userScrollIntentRef.current = null;
       scrollbarPointerStart = null;
       if (event.pointerType !== "mouse" || event.target !== scrollElement) return;
@@ -848,6 +914,7 @@ export function LocalConversationThreadScrollControllerProvider({
       scrollbarPointerStart = null;
     };
     const handleTouchStart = (event: TouchEvent) => {
+      interruptPendingSubmitPlacement();
       touch = event.touches.length === 1 ? (event.touches[0] ?? null) : null;
     };
     const handleTouchMove = (event: TouchEvent) => {
@@ -888,6 +955,7 @@ export function LocalConversationThreadScrollControllerProvider({
   }, [
     cancelNativeFindScroll,
     cancelScrollToBottomAnimation,
+    interruptPendingSubmitPlacement,
     recordScrollDistance,
     recordUserScrollDistance,
     registerUserScrollIntent,
@@ -913,24 +981,24 @@ export function LocalConversationThreadScrollControllerProvider({
       getUnroundedScrollDistanceFromBottomPx,
       holdViewport,
       shouldFollowContentGrowth,
-      clearPendingLatestTurnSubmitPlacement,
+      finishLatestTurnSubmitPlacement,
       consumePendingLatestTurnSubmitPlacement,
-      hasPendingLatestTurnSubmitPlacement,
+      getPendingLatestTurnSubmitPlacement,
       getLastScrollDistanceFromBottomPx,
       getRetainedScrollDistanceFromBottomPx,
       reconcilePendingUserScroll,
       getScrollDistanceFromBottomPx,
       getScrollElement,
       getScrollMode,
-      isScrolledFromBottom,
       nativeFindTurnKey,
       onViewportWheel,
       onViewportKeyDown,
       jumpToBottom,
       prepareLatestTurnSubmitPlacement,
       registerScrollElement,
-      registerResponseSpacerState,
-      responseSpacerState,
+      restoreInitialScrollPosition,
+      registerLatestTurnScrollActions,
+      catchUpToLatestTurn,
       scrollElementIntoView,
       scrollElement,
       scrollToBottom,
@@ -947,23 +1015,22 @@ export function LocalConversationThreadScrollControllerProvider({
       getUnroundedScrollDistanceFromBottomPx,
       holdViewport,
       shouldFollowContentGrowth,
-      clearPendingLatestTurnSubmitPlacement,
+      finishLatestTurnSubmitPlacement,
       consumePendingLatestTurnSubmitPlacement,
-      hasPendingLatestTurnSubmitPlacement,
+      getPendingLatestTurnSubmitPlacement,
       getLastScrollDistanceFromBottomPx,
       getRetainedScrollDistanceFromBottomPx,
       reconcilePendingUserScroll,
       getScrollDistanceFromBottomPx,
       getScrollElement,
       getScrollMode,
-      isScrolledFromBottom,
       nativeFindTurnKey,
       onViewportWheel,
       onViewportKeyDown,
       jumpToBottom,
       prepareLatestTurnSubmitPlacement,
-      registerResponseSpacerState,
-      responseSpacerState,
+      registerLatestTurnScrollActions,
+      catchUpToLatestTurn,
       scrollElementIntoView,
       scrollElement,
       scrollToBottom,
@@ -971,6 +1038,7 @@ export function LocalConversationThreadScrollControllerProvider({
       setFooterResizeViewportPreserveDisabled,
       setFooterHeightPx,
       registerScrollElement,
+      restoreInitialScrollPosition,
       setScrollMode,
       suppressAutoStickToBottom,
     ],
@@ -1021,16 +1089,13 @@ export const LocalConversationThreadScrollLayout = forwardRef<
   );
   const setFooterHeightPx = controller.setFooterHeightPx;
   const scrollElement = controller.scrollElement;
-  const restoredElementRef = useRef<HTMLDivElement | null>(null);
+  const restoreInitialScrollPosition = controller.restoreInitialScrollPosition;
   useLayoutEffect(() => {
-    if (!scrollElement || restoredElementRef.current === scrollElement) return;
-    restoredElementRef.current = scrollElement;
-    const distanceFromBottomPx = normalizeThreadRestoreDistanceFromBottomPx(
-      initialRestoreSnapshot?.distanceFromBottomPx ?? 0,
+    if (!scrollElement) return;
+    restoreInitialScrollPosition(
+      normalizeThreadRestoreDistanceFromBottomPx(initialRestoreSnapshot?.distanceFromBottomPx ?? 0),
     );
-    controller.scrollToDistanceFromBottomPx(distanceFromBottomPx, "auto");
-    controller.setScrollMode(distanceFromBottomPx === 0 ? "stickToBottom" : "user");
-  }, [controller, initialRestoreSnapshot, scrollElement]);
+  }, [initialRestoreSnapshot, restoreInitialScrollPosition, scrollElement]);
 
   useImperativeHandle(
     ref,

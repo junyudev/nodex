@@ -55,19 +55,19 @@ import type {
 import {
   buildVirtualizedTurnLayout,
   buildVirtualizedTurnListRestoreState,
+  buildPendingLatestTurnSubmitPlacement,
   isRewindSurvivorLatestTurn,
   resolveAnchorPreservedDistanceFromBottom,
   resolveInitialVirtualizedTurnViewportState,
   resolveMeasuredVisibleAnchorKey,
   resolveRetainedContentRange,
   resolveRenderedRangeForPendingScrollTarget,
-  resolveRestoredDistanceWithoutResponseSpacer,
   resolveTargetCenterDistanceFromBottom,
   resolveThreadLatestTurnFollowState,
   resolveTurnCenterDistanceFromBottom,
   resolveVirtualizedTurnViewportState,
   resolveVisibleTurnRangeFromBottomDistance,
-  shouldAllowResponseSpacerGrowth,
+  shouldPreserveLatestTurnHeight,
   shouldFollowMeasuredTurnGrowth,
   THREAD_NEAR_BOTTOM_THRESHOLD_PX,
   type ThreadLatestTurnFollowState,
@@ -80,11 +80,6 @@ import {
   useLocalConversationThreadScrollController,
   type LocalConversationThreadScrollControllerValue,
 } from "./local-conversation-thread-scroll-controller";
-import {
-  createThreadResponseSpaceController,
-  readThreadScrollPaddingBottomPx,
-} from "./local-conversation-response-space";
-import { LocalConversationResponseSpaceElement } from "./local-conversation-response-space-element";
 import { useCodexTranscriptLatestTurnMetadata } from "../normalized-transcript-hooks";
 import { LocalConversationTurnEntry } from "./local-conversation-turn-entry";
 import { LocalConversationRealtimeTranscript } from "./local-conversation-realtime-transcript";
@@ -93,6 +88,7 @@ import {
   resolveRealtimeTranscriptRestoreState,
 } from "./local-conversation-realtime-transcript-restore";
 import {
+  readContentLayoutTopPx,
   readConversationContentAnchors,
   resolveConversationContentAnchor,
   type ConversationContentAnchor,
@@ -161,18 +157,33 @@ function readPhysicalPixelScale(element: HTMLElement | null): number {
   return readCodexWindowZoom(element) * (Number.isFinite(ratio) && ratio > 0 ? ratio : 1);
 }
 
-function getBottomViewportOverflowPx(input: {
-  scrollElement: HTMLElement | null;
-  turnElement: HTMLElement | null;
-  fallbackBottomViewportOverflowPx: number;
-  windowZoom: number;
-}): number {
-  const { scrollElement, turnElement, fallbackBottomViewportOverflowPx, windowZoom } = input;
-  if (scrollElement === null || turnElement === null) return fallbackBottomViewportOverflowPx;
-  return (
-    (turnElement.getBoundingClientRect().bottom - scrollElement.getBoundingClientRect().bottom) /
-    windowZoom
+function readVisibleBottomOverflowPx(scrollElement: HTMLElement, targetBottomPx: number) {
+  const bounds = scrollElement.getBoundingClientRect();
+  const scale = bounds.height / (scrollElement.offsetHeight || 1) || 1;
+  const padding =
+    Number.parseFloat(scrollElement.style.getPropertyValue("--thread-scroll-padding-bottom")) || 0;
+  return (targetBottomPx - bounds.bottom) / scale + Math.max(scrollElement.clientTop, padding);
+}
+
+/** Reveal only as far as the bottom needs, stopping before the Turn's top leaves the viewport. */
+function revealSubmittedTurn(
+  scrollElement: HTMLElement,
+  target: HTMLElement,
+  scrollController: Pick<
+    LocalConversationThreadScrollControllerValue,
+    "getScrollDistanceFromBottomPx" | "compensateScrollToDistanceFromBottomPx"
+  >,
+) {
+  if (!scrollElement.contains(target)) return;
+  const top = readContentLayoutTopPx(target);
+  const delta = Math.min(
+    readVisibleBottomOverflowPx(scrollElement, top + target.getBoundingClientRect().height),
+    (top - scrollElement.getBoundingClientRect().top) / (scrollElement.currentCSSZoom || 1),
   );
+  if (delta > 0)
+    scrollController.compensateScrollToDistanceFromBottomPx(
+      Math.max(0, scrollController.getScrollDistanceFromBottomPx() - delta),
+    );
 }
 
 /**
@@ -196,15 +207,13 @@ function readCommittedScrollDistanceFromBottomPx(scrollElement: HTMLElement): nu
 function resolveListRootDistanceFromBottomPx(input: {
   readonly contentDistanceFromBottomPx: number;
   readonly listRoot: HTMLElement | null;
-  readonly responseSpaceHeightPx: number;
   readonly scrollElement: HTMLElement | null;
 }): number {
-  const { contentDistanceFromBottomPx, listRoot, responseSpaceHeightPx, scrollElement } = input;
+  const { contentDistanceFromBottomPx, listRoot, scrollElement } = input;
   const scrollContent = scrollElement?.firstElementChild;
   if (!scrollElement || !scrollContent || !listRoot) return contentDistanceFromBottomPx;
   return (
-    contentDistanceFromBottomPx +
-    responseSpaceHeightPx -
+    contentDistanceFromBottomPx -
     (scrollContent.getBoundingClientRect().bottom - listRoot.getBoundingClientRect().bottom) /
       readCodexWindowZoom(scrollElement)
   );
@@ -329,8 +338,8 @@ export interface LocalConversationVirtualizedTurnListApi {
 }
 
 interface LocalConversationVirtualizedTurnListProps {
-  /** Main viewports lift new Turns with response space; floating viewports only follow the bottom. */
-  responseSpaceEnabled?: boolean;
+  /** Only the main viewport owns local submit placement. */
+  submitPlacementEnabled?: boolean;
   entries: LocalConversationVirtualizedTurnListEntry[];
   pendingQuestionTurnIds?: ReadonlySet<string>;
   /** Keep interactive rows connected without mounting the interval between them and the viewport. */
@@ -398,14 +407,14 @@ interface LocalConversationVirtualizedTurnListProps {
 }
 
 interface LatestTurnHeightChange {
-  bottomViewportOverflowPx: number;
   followContentHeightPx: number | null;
   heightDeltaPx: number | null;
   heightPx: number | null;
   turnElement: HTMLElement | null;
 }
 
-type LatestTurnHeightChangeHandler = (change: LatestTurnHeightChange) => void;
+/** True when latest-turn following owns this measurement's scroll write. */
+type LatestTurnHeightChangeHandler = (change: LatestTurnHeightChange) => boolean;
 
 interface VirtualizedTurnViewportChange {
   distanceFromBottomPx: number;
@@ -443,39 +452,6 @@ interface PendingLayoutEffect {
   turnHeightsByKey: Record<string, number>;
 }
 
-/** A size report and its viewport compensation are one layout transaction. */
-export function applyLocalConversationTurnMeasurementEffect({
-  effect,
-  getResponseSpacerHeightPx,
-  onLatestTurnHeightChange,
-  restoreScrollDistanceFromBottomPx,
-  compensateScrollToDistanceFromBottomPx,
-}: {
-  readonly effect: Pick<
-    PendingLayoutEffect,
-    | "latestTurnHeightChange"
-    | "restoreScrollDistanceFromBottom"
-    | "nativeScrollDistanceFromBottomPx"
-  >;
-  readonly getResponseSpacerHeightPx: () => number;
-  readonly onLatestTurnHeightChange: LatestTurnHeightChangeHandler;
-  readonly restoreScrollDistanceFromBottomPx: () => void;
-  readonly compensateScrollToDistanceFromBottomPx: (distance: number) => void;
-}) {
-  const responseSpaceHeightBeforeCallbackPx = getResponseSpacerHeightPx();
-  if (effect.latestTurnHeightChange) onLatestTurnHeightChange(effect.latestTurnHeightChange);
-  if (effect.restoreScrollDistanceFromBottom) {
-    restoreScrollDistanceFromBottomPx();
-    return;
-  }
-  if (effect.nativeScrollDistanceFromBottomPx === null) return;
-  compensateScrollToDistanceFromBottomPx(
-    effect.nativeScrollDistanceFromBottomPx +
-      getResponseSpacerHeightPx() -
-      responseSpaceHeightBeforeCallbackPx,
-  );
-}
-
 interface ObservedElementMetadata {
   kind: "turn" | "latest-turn-follow-content";
   turnKey?: string;
@@ -503,7 +479,8 @@ interface CoreProps extends Omit<
   preserveMeasuredTurnViewport?: boolean;
   scrollController: LocalConversationThreadScrollControllerValue;
   getPendingRestoreScrollDistanceFromBottomPx: () => number | null;
-  getResponseSpacerHeightPx: () => number;
+  hasPendingLatestTurnSubmitPlacement: () => boolean;
+  onSubmitPlacementLayout: () => boolean;
   restoreScrollDistanceFromBottomPx: () => void;
 }
 
@@ -827,7 +804,8 @@ function LocalConversationVirtualizedTurnListCore({
   preserveMeasuredTurnViewport = false,
   scrollController,
   getPendingRestoreScrollDistanceFromBottomPx,
-  getResponseSpacerHeightPx,
+  hasPendingLatestTurnSubmitPlacement,
+  onSubmitPlacementLayout,
   restoreScrollDistanceFromBottomPx,
 }: CoreProps) {
   const {
@@ -939,7 +917,7 @@ function LocalConversationVirtualizedTurnListCore({
   const [virtualViewportState, setVirtualViewportState] = useState<VirtualizedTurnViewportState>(
     () =>
       resolveInitialVirtualizedTurnViewportState({
-        distanceFromBottomPx: Math.max(0, initialScrollOffset - getResponseSpacerHeightPx()),
+        distanceFromBottomPx: initialScrollOffset,
         initialRestoreState: resolvedInitialRestoreState,
         layout,
         viewportHeightPx: DEFAULT_VIEWPORT_HEIGHT_PX,
@@ -1169,7 +1147,6 @@ function LocalConversationVirtualizedTurnListCore({
     [emitViewportChange, publishViewportState],
   );
 
-  const hasPendingLatestTurnSubmitPlacement = scrollController.hasPendingLatestTurnSubmitPlacement;
   const canPreserveContentAnchor = useCallback(
     () =>
       preserveMeasuredTurnViewport &&
@@ -1207,7 +1184,7 @@ function LocalConversationVirtualizedTurnListCore({
       const rowRect = row.getBoundingClientRect();
       if (rowRect.bottom <= viewport.top || rowRect.top >= viewport.bottom) return;
       const currentTop =
-        (resolved.element.getBoundingClientRect().top - viewport.top) / readCodexWindowZoom(scroll);
+        (readContentLayoutTopPx(resolved.element) - viewport.top) / readCodexWindowZoom(scroll);
       if (Math.abs(currentTop - getIntendedContentAnchorTopPx(resolved.anchor)) < 0.01) return;
       // A Turn subscription can move content without changing its row height or list props.
       // Join the existing measured transaction before publishing a new virtual range.
@@ -1284,7 +1261,7 @@ function LocalConversationVirtualizedTurnListCore({
     const scrollElement = getScrollElement();
     if (!resolved || !scrollElement) return false;
     const currentTopWithinViewportPx =
-      (resolved.element.getBoundingClientRect().top - scrollElement.getBoundingClientRect().top) /
+      (readContentLayoutTopPx(resolved.element) - scrollElement.getBoundingClientRect().top) /
       readCodexWindowZoom(scrollElement);
     const intendedPrimaryTopPx = getIntendedContentAnchorTopPx(resolved.anchor);
     const distance =
@@ -1318,6 +1295,13 @@ function LocalConversationVirtualizedTurnListCore({
     readContentAnchor,
   ]);
 
+  const restoreInitialViewport = useCallback(() => {
+    restoreScrollDistanceFromBottomPx();
+    // The saved distance can leave the same rows mounted. Restore the saved leaf here
+    // so it can correct that distance even when no new list commit is needed.
+    if (restoringInitialContentAnchorRef.current) restoreContentAnchor();
+  }, [restoreContentAnchor, restoreScrollDistanceFromBottomPx]);
+
   const reportLatestTurnFollowContentHeight = useCallback(() => {
     let heightPx = 0;
     let lastElement: HTMLElement | null = null;
@@ -1331,31 +1315,26 @@ function LocalConversationVirtualizedTurnListCore({
       }
     }
     if (lastElement === null) return;
-    const scrollElement = getScrollElement();
     onLatestTurnHeightChange({
-      bottomViewportOverflowPx: getBottomViewportOverflowPx({
-        scrollElement,
-        turnElement: lastElement,
-        fallbackBottomViewportOverflowPx: 0,
-        windowZoom: readCodexWindowZoom(scrollElement),
-      }),
       followContentHeightPx: heightPx,
       heightDeltaPx: null,
       heightPx: null,
       turnElement: lastElement,
     });
-  }, [getScrollElement, onLatestTurnHeightChange]);
+  }, [onLatestTurnHeightChange]);
 
   const applyMeasurementEffects = useCallback(
     (effect: PendingLayoutEffect) => {
-      const hasContentAnchor = canPreserveContentAnchor() && readContentAnchor() !== null;
-      applyLocalConversationTurnMeasurementEffect({
-        effect: hasContentAnchor ? { ...effect, nativeScrollDistanceFromBottomPx: null } : effect,
-        getResponseSpacerHeightPx,
-        onLatestTurnHeightChange,
-        restoreScrollDistanceFromBottomPx,
-        compensateScrollToDistanceFromBottomPx,
-      });
+      if (effect.latestTurnHeightChange && onLatestTurnHeightChange(effect.latestTurnHeightChange))
+        return;
+      if (hasPendingLatestTurnSubmitPlacement()) return;
+      if (effect.restoreScrollDistanceFromBottom) restoreScrollDistanceFromBottomPx();
+      else if (
+        effect.nativeScrollDistanceFromBottomPx !== null &&
+        !(canPreserveContentAnchor() && readContentAnchor())
+      ) {
+        compensateScrollToDistanceFromBottomPx(effect.nativeScrollDistanceFromBottomPx);
+      }
       restoreContentAnchor();
     },
     [
@@ -1363,7 +1342,7 @@ function LocalConversationVirtualizedTurnListCore({
       readContentAnchor,
       restoreContentAnchor,
       compensateScrollToDistanceFromBottomPx,
-      getResponseSpacerHeightPx,
+      hasPendingLatestTurnSubmitPlacement,
       onLatestTurnHeightChange,
       restoreScrollDistanceFromBottomPx,
     ],
@@ -1384,15 +1363,10 @@ function LocalConversationVirtualizedTurnListCore({
       const currentLayout = layoutRef.current;
       const currentViewport = virtualViewportStateRef.current;
       const previousEffect = pendingLayoutEffectRef.current;
-      const responseSpaceHeightAtMeasurementPx = getResponseSpacerHeightPx();
       const measuredScrollDistanceFromBottomPx =
         source === "controller"
           ? getRetainedScrollDistanceFromBottomPx()
           : readMeasuredScrollDistanceFromBottomPx();
-      const contentDistanceFromBottomPx = Math.max(
-        0,
-        measuredScrollDistanceFromBottomPx - responseSpaceHeightAtMeasurementPx,
-      );
       let nextHeights = currentHeights;
       let layoutChanged = false;
       let measuredDistanceDeltaPx = 0;
@@ -1406,7 +1380,7 @@ function LocalConversationVirtualizedTurnListCore({
       // only growth before that row moves what the reader sees.
       let referenceBottomOffsetPx = previousEffect
         ? currentViewport.distanceFromBottomPx
-        : contentDistanceFromBottomPx;
+        : measuredScrollDistanceFromBottomPx;
       if (
         preserveMeasuredTurnViewport &&
         activePendingTargetRef.current === null &&
@@ -1425,12 +1399,10 @@ function LocalConversationVirtualizedTurnListCore({
             : measuredScrollDistanceFromBottomPx;
         let anchorKey = resolveMeasuredVisibleAnchorKey({
           distanceFromBottomPx: resolveListRootDistanceFromBottomPx({
-            contentDistanceFromBottomPx: anchorDistancePx - responseSpaceHeightAtMeasurementPx,
+            contentDistanceFromBottomPx: anchorDistancePx,
             listRoot: listRootRef.current,
-            responseSpaceHeightPx: responseSpaceHeightAtMeasurementPx,
             scrollElement,
           }),
-          preferLatestVisibleRow: anchorDistancePx < responseSpaceHeightAtMeasurementPx,
           layout: anchorLayout,
           measuredHeightsByKey: currentHeights,
           nextLayout: currentLayout,
@@ -1507,7 +1479,6 @@ function LocalConversationVirtualizedTurnListCore({
         preserveMeasuredTurnViewport &&
         shouldFollowMeasuredTurnGrowth({
           shouldFollowContentGrowth: shouldFollowContentGrowth(),
-          responseSpacerHeightPx: responseSpaceHeightAtMeasurementPx,
           physicalDistanceFromBottomPx: measuredScrollDistanceFromBottomPx,
         }) &&
         latestTurnElement?.querySelector("[data-preserve-turn-viewport]") == null;
@@ -1531,7 +1502,7 @@ function LocalConversationVirtualizedTurnListCore({
         ? (pendingRestoreDistanceFromBottomPx ?? currentViewport.distanceFromBottomPx)
         : scrollDistanceFromBottomPx === null
           ? currentViewport.distanceFromBottomPx
-          : Math.max(0, scrollDistanceFromBottomPx - responseSpaceHeightAtMeasurementPx);
+          : Math.max(0, scrollDistanceFromBottomPx);
 
       // Keep the reader's mounted content until its measured layout can restore the anchor.
       // Publishing a range from the old bottom distance can otherwise unmount it first.
@@ -1560,15 +1531,6 @@ function LocalConversationVirtualizedTurnListCore({
         latestTurnHeightChange:
           latestTurnElement !== null || previousEffect?.latestTurnHeightChange
             ? {
-                bottomViewportOverflowPx: getBottomViewportOverflowPx({
-                  scrollElement,
-                  turnElement:
-                    latestTurnElement ??
-                    previousEffect?.latestTurnHeightChange?.turnElement ??
-                    null,
-                  fallbackBottomViewportOverflowPx: 0,
-                  windowZoom: readCodexWindowZoom(scrollElement),
-                }),
                 followContentHeightPx: null,
                 heightDeltaPx:
                   latestTurnHeightDeltaPx +
@@ -1585,8 +1547,7 @@ function LocalConversationVirtualizedTurnListCore({
         nativeScrollDistanceFromBottomPx: scrollDistanceFromBottomPx,
         turnHeightsByKey: nextHeights,
       };
-      // A same-row submit places after child layout. Publish its already measured
-      // content before that placement, rather than consuming the new space later.
+      // A same-row submit reveals after child layout. Publish its measured content first.
       const publishLatestMeasurementImmediately =
         activePendingTargetRef.current === null &&
         measurements.size === 1 &&
@@ -1639,7 +1600,6 @@ function LocalConversationVirtualizedTurnListCore({
       getRetainedScrollDistanceFromBottomPx,
       reconcilePendingUserScroll,
       getPendingRestoreScrollDistanceFromBottomPx,
-      getResponseSpacerHeightPx,
       getScrollElement,
       getUnroundedScrollDistanceFromBottomPx,
       preserveMeasuredTurnViewport,
@@ -1814,15 +1774,9 @@ function LocalConversationVirtualizedTurnListCore({
     ) => {
       setPixelScale(readPhysicalPixelScale(scrollElement));
       updateViewportState(
-        Math.max(
-          0,
-          (distanceFromBottomPx ?? getLastScrollDistanceFromBottomPx()) -
-            getResponseSpacerHeightPx(),
-        ),
+        distanceFromBottomPx ?? getLastScrollDistanceFromBottomPx(),
         getViewportHeightPx(),
-        previousDistanceFromBottomPx === undefined
-          ? undefined
-          : Math.max(0, previousDistanceFromBottomPx - getResponseSpacerHeightPx()),
+        previousDistanceFromBottomPx,
         advanceViewportRevision,
       );
     };
@@ -1853,7 +1807,7 @@ function LocalConversationVirtualizedTurnListCore({
         ? null
         : new ResizeObserver(() => {
             syncViewportState(getLastScrollDistanceFromBottomPx(), undefined, true);
-            restoreScrollDistanceFromBottomPx();
+            restoreInitialViewport();
           });
     observer?.observe(scrollElement);
     return () => {
@@ -1868,10 +1822,9 @@ function LocalConversationVirtualizedTurnListCore({
     captureContentAnchors,
     canPreserveContentAnchor,
     getLastScrollDistanceFromBottomPx,
-    getResponseSpacerHeightPx,
     scrollController.scrollElement,
     readContentAnchor,
-    restoreScrollDistanceFromBottomPx,
+    restoreInitialViewport,
     updateViewportState,
   ]);
 
@@ -2032,17 +1985,12 @@ function LocalConversationVirtualizedTurnListCore({
       return;
     }
 
-    scrollToDistanceFromBottomPx(
-      targetDistanceFromBottomPx + getResponseSpacerHeightPx(),
-      "instant",
-      "user",
-    );
+    scrollToDistanceFromBottomPx(targetDistanceFromBottomPx, "instant", "user");
     updateViewportState(targetDistanceFromBottomPx, scrollElement.clientHeight);
     finishPendingScroll(pendingScrollTarget);
   }, [
     applyTurnMeasurements,
     finishPendingScroll,
-    getResponseSpacerHeightPx,
     getScrollElement,
     layout,
     pendingScrollTarget,
@@ -2108,42 +2056,35 @@ function LocalConversationVirtualizedTurnListCore({
       publishCurrentLayout();
       return;
     }
-    if (getPendingRestoreScrollDistanceFromBottomPx() !== null) {
+    if (
+      hasPendingLatestTurnSubmitPlacement() ||
+      getPendingRestoreScrollDistanceFromBottomPx() !== null
+    ) {
       publishCurrentLayout();
       return;
     }
     if (restoreContentAnchor()) {
-      updateViewportState(
-        Math.max(0, getScrollDistanceFromBottomPx() - getResponseSpacerHeightPx()),
-        current.viewportHeightPx,
-      );
+      updateViewportState(getScrollDistanceFromBottomPx(), current.viewportHeightPx);
       return;
     }
     // The committed layout already moved the live position; the recorded one predates it.
-    const previousNativeDistanceFromBottomPx = getRetainedScrollDistanceFromBottomPx();
-    const responseSpaceHeightPx = getResponseSpacerHeightPx();
-    const previousContentDistanceFromBottomPx =
-      previousNativeDistanceFromBottomPx - responseSpaceHeightPx;
+    const previousDistanceFromBottomPx = getRetainedScrollDistanceFromBottomPx();
     if (
       shouldFollowMeasuredTurnGrowth({
         shouldFollowContentGrowth: shouldFollowContentGrowth(),
-        responseSpacerHeightPx: responseSpaceHeightPx,
-        physicalDistanceFromBottomPx: previousNativeDistanceFromBottomPx,
+        physicalDistanceFromBottomPx: previousDistanceFromBottomPx,
       })
     ) {
       publishCurrentLayout();
       compensateScrollToDistanceFromBottomPx(0);
       return;
     }
-    const previousDistanceFromBottomPx = Math.max(0, previousContentDistanceFromBottomPx);
     const anchorKey = resolveMeasuredVisibleAnchorKey({
       distanceFromBottomPx: resolveListRootDistanceFromBottomPx({
-        contentDistanceFromBottomPx: previousContentDistanceFromBottomPx,
+        contentDistanceFromBottomPx: previousDistanceFromBottomPx,
         listRoot: listRootRef.current,
-        responseSpaceHeightPx,
         scrollElement: getScrollElement(),
       }),
-      preferLatestVisibleRow: previousContentDistanceFromBottomPx < 0,
       layout: previousLayout,
       measuredHeightsByKey: measuredHeightsRef.current,
       nextLayout: unmeasuredLayout,
@@ -2170,17 +2111,17 @@ function LocalConversationVirtualizedTurnListCore({
     }
     updateViewportState(preservedDistanceFromBottomPx, current.viewportHeightPx);
     compensateScrollToDistanceFromBottomPx(
-      getUnroundedScrollDistanceFromBottomPx(previousNativeDistanceFromBottomPx) +
+      getUnroundedScrollDistanceFromBottomPx(previousDistanceFromBottomPx) +
         preservedDistanceFromBottomPx -
         previousDistanceFromBottomPx,
     );
   }, [
     compensateScrollToDistanceFromBottomPx,
     getRetainedScrollDistanceFromBottomPx,
-    getResponseSpacerHeightPx,
     getScrollElement,
     getPendingRestoreScrollDistanceFromBottomPx,
     getUnroundedScrollDistanceFromBottomPx,
+    hasPendingLatestTurnSubmitPlacement,
     layout,
     pendingScrollTarget,
     preserveMeasuredTurnViewport,
@@ -2195,8 +2136,14 @@ function LocalConversationVirtualizedTurnListCore({
   /* eslint-enable react/exhaustive-effect-dependencies */
 
   useLayoutEffect(() => {
-    if (pendingLayoutEffectRef.current !== null || pendingTurnMeasurementsRef.current.size > 0)
+    if (pendingLayoutEffectRef.current !== null) return;
+    if (onSubmitPlacementLayout()) {
+      contentAnchorsRef.current = [];
+      restoringInitialContentAnchorRef.current = false;
+      captureContentAnchors();
       return;
+    }
+    if (pendingTurnMeasurementsRef.current.size > 0) return;
     if (!restoreContentAnchor()) captureContentAnchors();
   });
 
@@ -2206,7 +2153,7 @@ function LocalConversationVirtualizedTurnListCore({
     return scheduleAfterPaint(
       () => {
         visibleContentReadyRef.current = true;
-        restoreScrollDistanceFromBottomPx();
+        restoreInitialViewport();
         onVisibleContentReady();
       },
       { requireVisibleAtPaint: true },
@@ -2412,7 +2359,7 @@ function createHistoryRequestScope(conversationId: string, source: object | unde
 }
 
 export function LocalConversationVirtualizedTurnList({
-  responseSpaceEnabled = true,
+  submitPlacementEnabled = true,
   entries,
   retainedTurnKeys = NO_RETAINED_TURN_KEYS,
   historyRows,
@@ -2426,12 +2373,14 @@ export function LocalConversationVirtualizedTurnList({
   scrollElement: _scrollElement,
   ...coreProps
 }: LocalConversationVirtualizedTurnListProps) {
+  const [submitRevealTurnKey, setSubmitRevealTurnKey] = useState<string | null>(null);
   const editingTurnIds = useLocalConversationEditingTurnIds(coreProps.conversationId);
   const interactiveTurnKeys = useMemo(() => {
-    if (editingTurnIds.length === 0) return retainedTurnKeys;
+    if (editingTurnIds.length === 0 && submitRevealTurnKey === null) return retainedTurnKeys;
     const editingIds = new Set(editingTurnIds);
     return [
       ...retainedTurnKeys,
+      ...(submitRevealTurnKey === null ? [] : [submitRevealTurnKey]),
       ...entries.flatMap((entry) => {
         if (entry.turnId === null || !editingIds.has(entry.turnId)) return [];
         if (isCodexTimelineTurnEntry(entry))
@@ -2439,22 +2388,25 @@ export function LocalConversationVirtualizedTurnList({
         return isCodexRealtimeTimelineEntry(entry) ? [] : [entry.turnKey];
       }),
     ];
-  }, [editingTurnIds, entries, retainedTurnKeys]);
+  }, [editingTurnIds, entries, retainedTurnKeys, submitRevealTurnKey]);
   const baseScrollController = useLocalConversationThreadScrollController();
   const {
     setFooterResizeViewportPreserveDisabled,
     scrollToDistanceFromBottomPx,
     scrollToBottom,
-    registerResponseSpacerState,
+    registerLatestTurnScrollActions,
     addUserScrollListener,
+    holdViewport,
+    shouldFollowContentGrowth,
+    getScrollMode,
     getScrollElement,
     getScrollDistanceFromBottomPx,
     compensateScrollToDistanceFromBottomPx,
     getUnroundedScrollDistanceFromBottomPx,
     getLastScrollDistanceFromBottomPx,
+    getPendingLatestTurnSubmitPlacement,
     consumePendingLatestTurnSubmitPlacement,
   } = baseScrollController;
-  const [responseSpace] = useState(() => createThreadResponseSpaceController(baseScrollController));
   const [historyRequests, setHistoryRequests] = useState(() =>
     createHistoryRequestScope(coreProps.conversationId, historyRequestSource),
   );
@@ -2511,23 +2463,49 @@ export function LocalConversationVirtualizedTurnList({
   // Read by the placement effect before this commit's values replace them.
   const committedTurnKeysRef = useRef<ReadonlySet<string>>(nativeTurnKeys);
   const committedLatestTurnKeyRef = useRef(latestTurnKey);
+  const steeringItemId = latest?.latestSteeringItemId ?? null;
+  const steeringKey = latest?.latestSteeringUserMessageKey ?? null;
+  const steeringRow = useMemo(
+    () =>
+      steeringItemId === null
+        ? undefined
+        : entries.findLast(
+            (entry) =>
+              entry.turnId === latestTurnEntry?.turnId &&
+              isCodexTimelineTurnEntry(entry) &&
+              entry.timelineSlice.itemIds.includes(steeringItemId),
+          ),
+    [entries, latestTurnEntry?.turnId, steeringItemId],
+  );
+  const placementTurnKey = steeringRow?.turnKey ?? latestTurnKey;
   const placementKey =
-    latestTurnKey === null
-      ? null
-      : latest?.latestSteeringUserMessageKey == null
-        ? latestTurnKey
-        : latestTurnKey + ":" + latest.latestSteeringUserMessageKey;
+    steeringKey === null ? latestTurnKey : (placementTurnKey ?? "") + ":" + steeringKey;
+  const turnClientId = latest?.clientUserMessageId ?? null;
+  const pendingClientId = latestTurnEntry?.turnId === null ? turnClientId : null;
+  // A launch can mount a fresh viewport after leaving the home composer.
+  const isOpeningSubmission =
+    pendingClientId !== null && entries.length === 1 && (initialScrollOffset ?? 0) === 0;
+  const steeringMessageAnchorKey =
+    !steeringRow && steeringItemId !== null
+      ? JSON.stringify([
+          coreProps.conversationId,
+          latestTurnEntry?.turnId,
+          "native",
+          steeringItemId,
+        ])
+      : null;
   const latestTurnPhase = latest?.phase ?? "idle";
   const isLatestTurnInProgress = latest?.isInProgress ?? false;
   const initialRestore =
     initialLatestTurnRestoreState?.turnKey === latestTurnKey ? initialLatestTurnRestoreState : null;
-  const initialFollowMode = !responseSpaceEnabled
-    ? "static"
-    : isLatestTurnInProgress && (initialScrollOffset ?? 0) <= THREAD_NEAR_BOTTOM_THRESHOLD_PX
-      ? latestTurnPhase === "prework"
-        ? "prework_follow"
-        : "user_follow"
-      : (initialRestore?.followMode ?? "static");
+  const initialFollowMode =
+    !submitPlacementEnabled || isOpeningSubmission
+      ? "static"
+      : isLatestTurnInProgress && (initialScrollOffset ?? 0) <= THREAD_NEAR_BOTTOM_THRESHOLD_PX
+        ? latestTurnPhase === "prework"
+          ? "prework_follow"
+          : "user_follow"
+        : (initialRestore?.followMode ?? "static");
   const latestTurnFollowStateRef = useRef<ThreadLatestTurnFollowState>({
     followMode: initialFollowMode,
   });
@@ -2536,19 +2514,30 @@ export function LocalConversationVirtualizedTurnList({
   );
   const latestTurnHeightPxRef = useRef(initialRestore?.latestTurnHeightPx ?? null);
   const pendingExpectedLatestTurnHeightPxRef = useRef(
-    initialRestore && shouldAllowResponseSpacerGrowth(initialRestore.followMode)
+    initialRestore && shouldPreserveLatestTurnHeight(initialRestore.followMode)
       ? initialRestore.latestTurnHeightPx
       : null,
   );
   const initialScrollOffsetRef = useRef(initialScrollOffset);
   const hasRestoredInitialScrollRef = useRef(false);
-  const isInitialActivePlacement =
-    responseSpaceEnabled &&
-    isLatestTurnInProgress &&
-    initialScrollOffset === null &&
-    initialRestore === null;
-  const needsInitialActivePlacementRef = useRef(isInitialActivePlacement);
-  const placementKeyRef = useRef(isInitialActivePlacement ? null : placementKey);
+  const initialActiveTurn =
+    submitPlacementEnabled && isLatestTurnInProgress && initialRestore === null;
+  const openingPlacementRef = useRef(
+    initialActiveTurn && isOpeningSubmission
+      ? buildPendingLatestTurnSubmitPlacement({
+          distanceFromBottomPx: 0,
+          shouldFollowContentGrowth: false,
+          scrollHeightPx: null,
+        })
+      : null,
+  );
+  const hasPendingLatestTurnSubmitPlacement = useCallback(
+    () => openingPlacementRef.current !== null || getPendingLatestTurnSubmitPlacement() !== null,
+    [getPendingLatestTurnSubmitPlacement],
+  );
+  const needsInitialActivePlacementRef = useRef(initialActiveTurn);
+  const placementKeyRef = useRef(initialActiveTurn ? null : placementKey);
+  const pendingClientIdRef = useRef<string | null>(null);
   const latestTurnKeyRef = useRef(latestTurnKey);
   const latestTurnPhaseRef = useRef(initialRestore?.latestTurnPhase ?? latestTurnPhase);
   const isLatestTurnInProgressRef = useRef(isLatestTurnInProgress);
@@ -2579,86 +2568,62 @@ export function LocalConversationVirtualizedTurnList({
       latestTurnFollowStateRef.current = next;
       if (force || next.followMode !== previous.followMode) {
         setFooterResizeViewportPreserveDisabled(
-          responseSpaceEnabled &&
+          submitPlacementEnabled &&
             isLatestTurnInProgressRef.current &&
-            shouldAllowResponseSpacerGrowth(next.followMode),
+            shouldPreserveLatestTurnHeight(next.followMode),
         );
       }
       return next;
     },
-    [responseSpaceEnabled, setFooterResizeViewportPreserveDisabled],
+    [submitPlacementEnabled, setFooterResizeViewportPreserveDisabled],
   );
-  const holdLatestTurnViewport = useCallback(() => {
-    hasRestoredInitialScrollRef.current = true;
-    responseSpace.stop();
-    updateFollowState({ type: "hold_viewport" }, true);
-  }, [responseSpace, updateFollowState]);
   const resumeLatestTurnFollowing = useCallback(() => {
-    if (responseSpace.getHeightPx() > THREAD_NEAR_BOTTOM_THRESHOLD_PX) return;
     hasRestoredInitialScrollRef.current = true;
     updateFollowState({ type: "scroll_to_bottom" }, true);
-  }, [responseSpace, updateFollowState]);
-  const scrollResponseSpacerToBottom = useCallback(() => {
-    hasRestoredInitialScrollRef.current = true;
-    updateFollowState({ type: "scroll_to_bottom" }, true);
-    if (
-      isLatestTurnInProgressRef.current ||
-      (latestTurnPhaseRef.current === "idle" &&
-        responseSpace.getHeightPx() > THREAD_NEAR_BOTTOM_THRESHOLD_PX)
-    ) {
-      responseSpace.clear();
-      scrollToDistanceFromBottomPx(0, "instant");
-      return;
-    }
-    scrollToBottom();
-  }, [scrollToDistanceFromBottomPx, scrollToBottom, responseSpace, updateFollowState]);
-  const responseSpaceActionsRef = useRef({
-    holdLatestTurnViewport,
-    resumeLatestTurnFollowing,
-    scrollResponseSpacerToBottom,
-  });
-  useInsertionEffect(() => {
-    responseSpaceActionsRef.current = {
-      holdLatestTurnViewport,
-      resumeLatestTurnFollowing,
-      scrollResponseSpacerToBottom,
-    };
-  }, [holdLatestTurnViewport, resumeLatestTurnFollowing, scrollResponseSpacerToBottom]);
+  }, [updateFollowState]);
+  const catchUp = useCallback(() => {
+    resumeLatestTurnFollowing();
+    if (isLatestTurnInProgressRef.current) scrollToDistanceFromBottomPx(0, "instant");
+    else scrollToBottom();
+  }, [resumeLatestTurnFollowing, scrollToBottom, scrollToDistanceFromBottomPx]);
   useLayoutEffect(() => {
-    if (!responseSpaceEnabled) return;
-    registerResponseSpacerState(
-      placementKey === null
-        ? null
-        : {
-            getHeightPx: responseSpace.getHeightPx,
-            holdViewport: () => responseSpaceActionsRef.current.holdLatestTurnViewport(),
-            resumeFollowing: () => responseSpaceActionsRef.current.resumeLatestTurnFollowing(),
-            scrollToBottom: () => responseSpaceActionsRef.current.scrollResponseSpacerToBottom(),
-          },
-    );
-    return () => registerResponseSpacerState(null);
-  }, [placementKey, registerResponseSpacerState, responseSpace, responseSpaceEnabled]);
-  useLayoutEffect(
-    () =>
-      addUserScrollListener((distance, previous) => {
+    if (!submitPlacementEnabled) return;
+    return registerLatestTurnScrollActions({
+      holdViewport: () => {
         hasRestoredInitialScrollRef.current = true;
-        if (
-          distance <= THREAD_NEAR_BOTTOM_THRESHOLD_PX &&
-          responseSpace.getHeightPx() <= THREAD_NEAR_BOTTOM_THRESHOLD_PX &&
-          previous != null &&
-          previous > THREAD_NEAR_BOTTOM_THRESHOLD_PX
-        ) {
-          updateFollowState({ type: "scroll_to_bottom" }, true);
-          return;
-        }
-        updateFollowState({
-          type: "scroll_distance_changed",
-          distanceFromBottomPx: distance,
-          latestTurnPhase: latestTurnPhaseRef.current,
-        });
-      }),
-    [addUserScrollListener, responseSpace, updateFollowState],
-  );
+        updateFollowState({ type: "hold_viewport" }, true);
+      },
+      resumeFollowing: resumeLatestTurnFollowing,
+      catchUp,
+    });
+  }, [
+    catchUp,
+    registerLatestTurnScrollActions,
+    resumeLatestTurnFollowing,
+    submitPlacementEnabled,
+    updateFollowState,
+  ]);
+  useLayoutEffect(() => {
+    if (!submitPlacementEnabled) return;
+    return addUserScrollListener((distance) => {
+      hasRestoredInitialScrollRef.current = true;
+      if (shouldFollowContentGrowth()) {
+        resumeLatestTurnFollowing();
+        return;
+      }
+      updateFollowState({
+        type: "scroll_distance_changed",
+        distanceFromBottomPx: distance,
+        latestTurnPhase: latestTurnPhaseRef.current,
+      });
+    });
+  }, [
+    addUserScrollListener,
+    resumeLatestTurnFollowing,
+    shouldFollowContentGrowth,
+    submitPlacementEnabled,
+    updateFollowState,
+  ]);
 
   const getPendingRestoreScrollDistanceFromBottomPx = useCallback(() => {
     const distance = initialScrollOffsetRef.current;
@@ -2668,8 +2633,8 @@ export function LocalConversationVirtualizedTurnList({
       latestTurnFollowStateRef.current.followMode === "prework_follow"
     )
       return null;
-    return Math.max(0, distance - responseSpace.getHeightPx());
-  }, [responseSpace]);
+    return distance;
+  }, []);
   const restoreScrollDistanceFromBottomPx = useCallback(() => {
     if (hasRestoredInitialScrollRef.current) return;
     const distance = initialScrollOffsetRef.current;
@@ -2687,15 +2652,34 @@ export function LocalConversationVirtualizedTurnList({
     if (Math.abs(getScrollDistanceFromBottomPx() - distance) <= tolerancePx)
       hasRestoredInitialScrollRef.current = true;
   }, [getScrollElement, getScrollDistanceFromBottomPx, scrollToDistanceFromBottomPx]);
+  const applyLatestTurnPhaseChange = useCallback(
+    (previousPhase: typeof latestTurnPhase) => {
+      if (previousPhase === latestTurnPhase) return;
+      const previous = latestTurnFollowStateRef.current;
+      updateFollowState({
+        type: "latest_turn_phase_changed",
+        latestTurnPhase,
+        previousLatestTurnPhase: previousPhase,
+      });
+      if (
+        previousPhase === "prework" &&
+        latestTurnPhase === "final_answer" &&
+        previous.followMode === "prework_follow" &&
+        shouldFollowContentGrowth()
+      )
+        scrollToDistanceFromBottomPx(0, "instant");
+    },
+    [latestTurnPhase, scrollToDistanceFromBottomPx, shouldFollowContentGrowth, updateFollowState],
+  );
+
   const handleLatestTurnHeightChange = useCallback(
     ({
       heightDeltaPx,
       heightPx,
-      bottomViewportOverflowPx,
       turnElement,
       followContentHeightPx,
     }: LatestTurnHeightChange): ReturnType<LatestTurnHeightChangeHandler> => {
-      if (!responseSpaceEnabled) return;
+      if (!submitPlacementEnabled) return false;
       const expected = pendingExpectedLatestTurnHeightPxRef.current;
       if (heightPx !== null) {
         latestTurnHeightPxRef.current = heightPx;
@@ -2703,6 +2687,13 @@ export function LocalConversationVirtualizedTurnList({
       }
       if (followContentHeightPx !== null)
         latestTurnFollowContentHeightPxRef.current = followContentHeightPx;
+      if (hasPendingLatestTurnSubmitPlacement()) return false;
+      // A same-row phase change and its first growth can arrive in the same layout pass.
+      if (placementKeyRef.current === placementKey) {
+        const previousPhase = latestTurnPhaseRef.current;
+        latestTurnPhaseRef.current = latestTurnPhase;
+        applyLatestTurnPhaseChange(previousPhase);
+      }
       if (
         expected !== null &&
         heightPx !== null &&
@@ -2723,121 +2714,161 @@ export function LocalConversationVirtualizedTurnList({
       }
       const followMode = latestTurnFollowStateRef.current.followMode;
       if (
-        followMode === "user_follow" ||
-        (followMode === "prework_follow" && latestTurnPhaseRef.current === "prework")
+        shouldFollowContentGrowth() &&
+        (followMode === "user_follow" ||
+          (followMode === "prework_follow" && latestTurnPhaseRef.current === "prework"))
       ) {
         scrollToDistanceFromBottomPx(0, "instant");
-        return;
+        return true;
       }
-      const hadResponseSpace = responseSpace.getHeightPx() > THREAD_NEAR_BOTTOM_THRESHOLD_PX;
-      if (expected === null) responseSpace.consumeGrowth(heightDeltaPx ?? 0);
       const element = getScrollElement();
-      if (
-        followMode !== "prework_watch" ||
-        latestTurnPhaseRef.current !== "prework" ||
-        !hadResponseSpace ||
-        !element ||
-        !turnElement
-      )
-        return;
-      const overflow =
-        getBottomViewportOverflowPx({
-          scrollElement: element,
-          turnElement,
-          fallbackBottomViewportOverflowPx: bottomViewportOverflowPx,
-          windowZoom: readCodexWindowZoom(element),
-        }) + readThreadScrollPaddingBottomPx(element);
+      if (followMode !== "prework_watch" || !element || !turnElement || !heightDeltaPx)
+        return false;
       const state = updateFollowState({
         type: "latest_turn_follow_content_changed",
-        followContentOverflowPx: overflow,
+        followContentOverflowPx: readVisibleBottomOverflowPx(
+          element,
+          turnElement.getBoundingClientRect().bottom,
+        ),
+        heightDeltaPx,
         latestTurnPhase: latestTurnPhaseRef.current,
       });
-      if (state.followMode === "prework_follow") {
-        responseSpace.clear();
-        scrollToDistanceFromBottomPx(0, "instant");
-        return;
-      }
-      return;
+      if (state.followMode !== "prework_follow") return false;
+      scrollToDistanceFromBottomPx(0, "instant");
+      return true;
     },
     [
+      applyLatestTurnPhaseChange,
       getScrollElement,
       compensateScrollToDistanceFromBottomPx,
       getUnroundedScrollDistanceFromBottomPx,
       getLastScrollDistanceFromBottomPx,
+      hasPendingLatestTurnSubmitPlacement,
+      latestTurnPhase,
+      placementKey,
       scrollToDistanceFromBottomPx,
-      responseSpace,
-      responseSpaceEnabled,
+      shouldFollowContentGrowth,
+      submitPlacementEnabled,
       updateFollowState,
     ],
   );
-  useLayoutEffect(() => {
+  const handleSubmitPlacementLayout = useCallback(() => {
+    if (!submitPlacementEnabled) return false;
+    const element = getScrollElement();
+    if (!element) return false;
     const previousKey = placementKeyRef.current;
     const previousPhase = latestTurnPhaseRef.current;
+    const previousPendingClientId = pendingClientIdRef.current;
+    const acknowledgedOpening =
+      pendingClientId === null && turnClientId !== null && previousPendingClientId === turnClientId;
+    const changed = previousKey !== placementKey && !acknowledgedOpening;
+    const survivedRewind = isRewindSurvivorLatestTurn({
+      latestTurnKey,
+      previousLatestTurnKey: committedLatestTurnKeyRef.current,
+      previousTurnKeys: committedTurnKeysRef.current,
+    });
+    const placement =
+      changed && !survivedRewind
+        ? (getPendingLatestTurnSubmitPlacement() ?? openingPlacementRef.current)
+        : null;
+    let target: HTMLElement | null = null;
+    if (
+      placement &&
+      placement.shouldPlaceLatestTurn &&
+      !placement.followFromBottom &&
+      placementTurnKey
+    ) {
+      const row = element.querySelector<HTMLElement>(
+        `[data-turn-key="${CSS.escape(placementTurnKey)}"]`,
+      );
+      if (!row && submitRevealTurnKey !== placementTurnKey) {
+        setSubmitRevealTurnKey(placementTurnKey);
+        return false;
+      }
+      target =
+        steeringMessageAnchorKey === null
+          ? row
+          : (row?.querySelector<HTMLElement>(
+              `[data-conversation-item-key="${CSS.escape(steeringMessageAnchorKey)}"]`,
+            ) ?? null);
+    }
+    if (submitRevealTurnKey !== null) setSubmitRevealTurnKey(null);
+
     placementKeyRef.current = placementKey;
     latestTurnPhaseRef.current = latestTurnPhase;
-    if (!responseSpaceEnabled) return;
-    if (placementKey === null) {
-      if (previousKey !== null) updateFollowState({ type: "latest_turn_removed" }, true);
-      responseSpace.clear();
-      return;
-    }
-    const element = getScrollElement();
-    if (!element) return;
-    if (previousKey !== placementKey) {
-      const initialPlacement = needsInitialActivePlacementRef.current;
-      needsInitialActivePlacementRef.current = false;
-      if (
-        isRewindSurvivorLatestTurn({
-          latestTurnKey,
-          previousLatestTurnKey: committedLatestTurnKeyRef.current,
-          previousTurnKeys: committedTurnKeysRef.current,
-        })
-      )
-        return;
-      const placement = consumePendingLatestTurnSubmitPlacement();
-      // Peers and history hydration may append rows; only this window's submit owns placement.
-      if (placement === null && !initialPlacement) return;
-      if (placement && !placement.shouldPlaceLatestTurn) {
-        updateFollowState({ type: "latest_turn_placed" }, true);
-        responseSpace.clear();
-        const delta =
-          placement.scrollHeightPx === null ? 0 : element.scrollHeight - placement.scrollHeightPx;
-        scrollToDistanceFromBottomPx(placement.distanceFromBottomPx + delta, "instant");
-        return;
-      }
-      responseSpace.place();
-      // Placement temporarily holds the viewport; the new Turn can then follow its work.
-      updateFollowState({ type: "latest_turn_placed" }, true);
-    }
-    const previous = latestTurnFollowStateRef.current;
-    updateFollowState({
-      type: "latest_turn_phase_changed",
-      latestTurnPhase,
-      previousLatestTurnPhase: previousPhase,
-    });
-    if (
-      previousPhase === "prework" &&
-      latestTurnPhase === "final_answer" &&
-      previous.followMode === "prework_follow"
-    ) {
-      responseSpace.clear();
-      scrollToDistanceFromBottomPx(0, "instant");
-    }
-  }, [
-    getScrollElement,
-    consumePendingLatestTurnSubmitPlacement,
-    scrollToDistanceFromBottomPx,
-    latestTurnKey,
-    latestTurnPhase,
-    placementKey,
-    responseSpace,
-    responseSpaceEnabled,
-    updateFollowState,
-  ]);
-  useLayoutEffect(() => {
+    pendingClientIdRef.current = pendingClientId;
     committedTurnKeysRef.current = nativeTurnKeys;
     committedLatestTurnKeyRef.current = latestTurnKey;
-  }, [latestTurnKey, nativeTurnKeys]);
+    if (placementKey === null) {
+      if (previousKey !== null) updateFollowState({ type: "latest_turn_removed" }, true);
+      return false;
+    }
+    if (changed) {
+      const initialPlacement = needsInitialActivePlacementRef.current;
+      needsInitialActivePlacementRef.current = false;
+      if (survivedRewind) return false;
+      if (placement === null) {
+        if (
+          initialPlacement &&
+          shouldFollowContentGrowth() &&
+          (initialScrollOffsetRef.current ?? getLastScrollDistanceFromBottomPx()) <=
+            THREAD_NEAR_BOTTOM_THRESHOLD_PX
+        ) {
+          catchUp();
+          return true;
+        }
+        return false;
+      }
+      consumePendingLatestTurnSubmitPlacement();
+      openingPlacementRef.current = null;
+      if (placement.followFromBottom) {
+        if (getScrollMode() === "programmaticFind") return false;
+        resumeLatestTurnFollowing();
+        scrollToDistanceFromBottomPx(0, "instant");
+        return true;
+      }
+      holdViewport();
+      updateFollowState({ type: "latest_turn_placed" }, true);
+      if (!placement.shouldPlaceLatestTurn) {
+        const delta =
+          placement.scrollHeightPx === null ? 0 : element.scrollHeight - placement.scrollHeightPx;
+        compensateScrollToDistanceFromBottomPx(placement.distanceFromBottomPx + delta);
+        return true;
+      }
+      if (target)
+        revealSubmittedTurn(element, target, {
+          getScrollDistanceFromBottomPx,
+          compensateScrollToDistanceFromBottomPx,
+        });
+    }
+    applyLatestTurnPhaseChange(previousPhase);
+    return placement !== null;
+  }, [
+    applyLatestTurnPhaseChange,
+    catchUp,
+    compensateScrollToDistanceFromBottomPx,
+    consumePendingLatestTurnSubmitPlacement,
+    getLastScrollDistanceFromBottomPx,
+    getPendingLatestTurnSubmitPlacement,
+    getScrollDistanceFromBottomPx,
+    getScrollElement,
+    getScrollMode,
+    holdViewport,
+    latestTurnKey,
+    latestTurnPhase,
+    nativeTurnKeys,
+    pendingClientId,
+    placementKey,
+    placementTurnKey,
+    resumeLatestTurnFollowing,
+    scrollToDistanceFromBottomPx,
+    shouldFollowContentGrowth,
+    steeringMessageAnchorKey,
+    submitPlacementEnabled,
+    submitRevealTurnKey,
+    turnClientId,
+    updateFollowState,
+  ]);
   const handleViewportChange = useCallback(
     (change: VirtualizedTurnViewportChange) => {
       const readsAhead = change.distanceFromBottomPx > CODEX_HISTORY_VIEWPORT_FOLLOW_PX;
@@ -2908,11 +2939,11 @@ export function LocalConversationVirtualizedTurnList({
   }, [baseScrollController, onLatestTurnRestoreStateChange]);
   useLayoutEffect(() => {
     setFooterResizeViewportPreserveDisabled(
-      responseSpaceEnabled &&
+      submitPlacementEnabled &&
         isLatestTurnInProgress &&
-        shouldAllowResponseSpacerGrowth(latestTurnFollowStateRef.current.followMode),
+        shouldPreserveLatestTurnHeight(latestTurnFollowStateRef.current.followMode),
     );
-  }, [responseSpaceEnabled, isLatestTurnInProgress, setFooterResizeViewportPreserveDisabled]);
+  }, [submitPlacementEnabled, isLatestTurnInProgress, setFooterResizeViewportPreserveDisabled]);
 
   // Save only when this mounted list retires, not when its viewport presentation changes.
   useLayoutEffect(() => {
@@ -2923,61 +2954,46 @@ export function LocalConversationVirtualizedTurnList({
         element === null
           ? baseScrollController.getLastScrollDistanceFromBottomPx()
           : baseScrollController.getScrollDistanceFromBottomPx();
-      const restored = resolveRestoredDistanceWithoutResponseSpacer({
-        distanceFromBottomPx: distance,
-        latestTurnPhase: latestTurnPhaseRef.current,
-        responseSpacerHeightPx: responseSpace.getHeightPx(),
-        scrollPaddingBottomPx: element === null ? 0 : readThreadScrollPaddingBottomPx(element),
-        scrollState: latestTurnFollowStateRef.current,
-      });
       onLatestTurnRestoreStateChange?.(
         latestTurnKeyRef.current === null
           ? null
           : {
-              followMode: restored.scrollState.followMode,
+              followMode: latestTurnFollowStateRef.current.followMode,
               isLatestTurnInProgress: isLatestTurnInProgressRef.current,
               latestTurnFollowContentHeightPx: latestTurnFollowContentHeightPxRef.current,
-              latestTurnHeightPx: shouldAllowResponseSpacerGrowth(restored.scrollState.followMode)
+              latestTurnHeightPx: shouldPreserveLatestTurnHeight(
+                latestTurnFollowStateRef.current.followMode,
+              )
                 ? latestTurnHeightPxRef.current
                 : null,
               latestTurnPhase: latestTurnPhaseRef.current,
               turnKey: latestTurnKeyRef.current,
             },
-        restored.distanceFromBottomPx,
+        distance,
       );
       baseScrollController.setFooterResizeViewportPreserveDisabled(false);
     };
-  }, [responseSpace]);
-  const handleResponseSpaceReleased = useCallback(() => {
-    if (!isLatestTurnInProgressRef.current) registerResponseSpacerState(null);
-  }, [registerResponseSpacerState]);
+  }, []);
   return (
-    <>
-      <LocalConversationVirtualizedTurnListCore
-        {...coreProps}
-        entries={entries}
-        retainedTurnKeys={interactiveTurnKeys}
-        historyRows={historyRows}
-        initialScrollOffset={Math.max(0, initialScrollOffset ?? 0)}
-        onLatestTurnHeightChange={handleLatestTurnHeightChange}
-        onViewportChange={handleViewportChange}
-        historyGapState={historyGapState}
-        historyItemState={historyItemState}
-        historyItemRefs={historyTurnItemsRefs}
-        retryHistoryItems={retryHistoryItems}
-        retryHistoryBoundary={retryHistoryBoundary}
-        preserveMeasuredTurnViewport
-        scrollController={baseScrollController}
-        getPendingRestoreScrollDistanceFromBottomPx={getPendingRestoreScrollDistanceFromBottomPx}
-        getResponseSpacerHeightPx={responseSpace.getHeightPx}
-        restoreScrollDistanceFromBottomPx={restoreScrollDistanceFromBottomPx}
-      />
-      {responseSpaceEnabled ? (
-        <LocalConversationResponseSpaceElement
-          controller={responseSpace}
-          onReleased={handleResponseSpaceReleased}
-        />
-      ) : null}
-    </>
+    <LocalConversationVirtualizedTurnListCore
+      {...coreProps}
+      entries={entries}
+      retainedTurnKeys={interactiveTurnKeys}
+      historyRows={historyRows}
+      initialScrollOffset={Math.max(0, initialScrollOffset ?? 0)}
+      onLatestTurnHeightChange={handleLatestTurnHeightChange}
+      onViewportChange={handleViewportChange}
+      historyGapState={historyGapState}
+      historyItemState={historyItemState}
+      historyItemRefs={historyTurnItemsRefs}
+      retryHistoryItems={retryHistoryItems}
+      retryHistoryBoundary={retryHistoryBoundary}
+      preserveMeasuredTurnViewport
+      scrollController={baseScrollController}
+      getPendingRestoreScrollDistanceFromBottomPx={getPendingRestoreScrollDistanceFromBottomPx}
+      hasPendingLatestTurnSubmitPlacement={hasPendingLatestTurnSubmitPlacement}
+      onSubmitPlacementLayout={handleSubmitPlacementLayout}
+      restoreScrollDistanceFromBottomPx={restoreScrollDistanceFromBottomPx}
+    />
   );
 }
