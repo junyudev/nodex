@@ -641,7 +641,7 @@ function LocalConversationPresentedTurnList({
       <LocalConversationVirtualizedTurnList
         {...props}
         initialScrollOffset={0}
-        responseSpaceEnabled={false}
+        submitPlacementEnabled={false}
       />
     );
 
@@ -792,7 +792,7 @@ export function LocalConversationThreadBodyOwner({
     setScrollMode,
     scrollElementIntoView,
     prepareLatestTurnSubmitPlacement,
-    clearPendingLatestTurnSubmitPlacement,
+    finishLatestTurnSubmitPlacement,
   } = useLocalConversationThreadScrollController();
   const appHandle = useScopeHandle(appScope);
   const setupProgressLogRef = useRef<HTMLDivElement>(null);
@@ -1342,27 +1342,28 @@ export function LocalConversationThreadBodyOwner({
 
   const handleEditUserTurn = useCallback(
     async (input: UserTurnEdit) => {
-      if (presentation === "main") prepareLatestTurnSubmitPlacement({ placeLatestTurn: true });
-      try {
-        await actions.onEditUserTurn(input);
-      } catch (error) {
-        clearPendingLatestTurnSubmitPlacement();
-        toastFailure(
-          getIntl().formatMessage({
-            id: "conversation.threadBodyOwner.editFailed",
-            defaultMessage: "Couldn’t edit the message",
-          }),
-          error,
-        );
-        throw error;
-      }
+      const placement =
+        presentation === "main"
+          ? prepareLatestTurnSubmitPlacement({ placeLatestTurn: true })
+          : null;
+      await runWithCleanup(() => actions.onEditUserTurn(input), {
+        onError: (error) => {
+          if (placement) finishLatestTurnSubmitPlacement(placement, true);
+          toastFailure(
+            getIntl().formatMessage({
+              id: "conversation.threadBodyOwner.editFailed",
+              defaultMessage: "Couldn’t edit the message",
+            }),
+            error,
+          );
+          throw error;
+        },
+        cleanup: () => {
+          if (placement) finishLatestTurnSubmitPlacement(placement);
+        },
+      });
     },
-    [
-      actions,
-      clearPendingLatestTurnSubmitPlacement,
-      prepareLatestTurnSubmitPlacement,
-      presentation,
-    ],
+    [actions, finishLatestTurnSubmitPlacement, prepareLatestTurnSubmitPlacement, presentation],
   );
 
   const runForkChoice = useCallback(

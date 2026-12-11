@@ -1069,7 +1069,6 @@ describe("LocalConversationThreadBody", () => {
           expect(scroll.getScrollMode()).toBe(
             presentation === "floating" ? "stickToBottom" : "user",
           );
-          expect(scroll.responseSpacerState === null).toBe(presentation === "floating");
           await act(async () => {
             viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true }));
             viewport.scrollTop = 1_100;

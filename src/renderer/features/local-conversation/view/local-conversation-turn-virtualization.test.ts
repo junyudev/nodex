@@ -11,18 +11,13 @@ import {
   resolveMeasuredVisibleAnchorKey,
   resolveRenderedRangeForPendingScrollTarget,
   resolveRetainedContentRange,
-  resolveResponseSpacerBottomViewportOverflowPx,
-  resolveResponseSpacerHeightPx,
-  resolveRestoredDistanceWithoutResponseSpacer,
   resolveTargetCenterDistanceFromBottom,
   resolveThreadLatestTurnFollowState,
   resolveThreadLatestTurnPhase,
   resolveTurnCenterDistanceFromBottom,
   resolveVirtualizedTurnViewportState,
   resolveVisibleTurnRangeFromBottomDistance,
-  shouldShowThreadScrollToBottomControl,
   shouldFollowMeasuredTurnGrowth,
-  shouldAllowResponseSpacerGrowth,
 } from "./local-conversation-turn-virtualization";
 
 function buildLayout(heightsPx: number[]) {
@@ -64,31 +59,23 @@ describe("history row retention", () => {
 });
 
 describe("measured content bottom following", () => {
-  test("requires current follow intent, zero response space and the physical 24px boundary", () => {
-    const position = {
-      shouldFollowContentGrowth: true,
-      responseSpacerHeightPx: 0,
-      physicalDistanceFromBottomPx: 24,
-    };
-    expect(shouldFollowMeasuredTurnGrowth(position)).toBe(true);
-    expect(shouldFollowMeasuredTurnGrowth({ ...position, physicalDistanceFromBottomPx: 0 })).toBe(
-      true,
-    );
-    expect(
-      shouldFollowMeasuredTurnGrowth({ ...position, physicalDistanceFromBottomPx: 24.001 }),
-    ).toBe(false);
-    expect(shouldFollowMeasuredTurnGrowth({ ...position, responseSpacerHeightPx: 0.001 })).toBe(
-      false,
-    );
-    expect(shouldFollowMeasuredTurnGrowth({ ...position, shouldFollowContentGrowth: false })).toBe(
-      false,
-    );
-    // A virtual range can be at zero while submit space keeps the physical viewport elsewhere.
+  test("measurement follows only with current follow intent inside the physical bottom region", () => {
     expect(
       shouldFollowMeasuredTurnGrowth({
-        ...position,
-        responseSpacerHeightPx: 400,
-        physicalDistanceFromBottomPx: 1,
+        shouldFollowContentGrowth: true,
+        physicalDistanceFromBottomPx: 24,
+      }),
+    ).toBe(true);
+    expect(
+      shouldFollowMeasuredTurnGrowth({
+        shouldFollowContentGrowth: true,
+        physicalDistanceFromBottomPx: 24.001,
+      }),
+    ).toBe(false);
+    expect(
+      shouldFollowMeasuredTurnGrowth({
+        shouldFollowContentGrowth: false,
+        physicalDistanceFromBottomPx: 0,
       }),
     ).toBe(false);
   });
@@ -380,20 +367,6 @@ describe("measured visible anchor selection", () => {
     ).toBe("middle");
   });
 
-  test("can prefer the latest truly overlapping measured row", () => {
-    const layout = threeRows();
-    expect(
-      resolveMeasuredVisibleAnchorKey({
-        distanceFromBottomPx: 50,
-        layout,
-        nextLayout: layout,
-        measuredHeightsByKey: { older: 100, middle: 100, latest: 100 },
-        viewportHeightPx: 200,
-        preferLatestVisibleRow: true,
-      }),
-    ).toBe("latest");
-  });
-
   test("retains the first partial candidate when no top-contained row is measured", () => {
     const layout = threeRows();
     expect(
@@ -446,7 +419,7 @@ describe("measured visible anchor selection", () => {
     ).toBe("latest");
   });
 
-  test("negative distance clips the content viewport instead of admitting rows behind submit space", () => {
+  test("empty space below the list reduces its visible anchor region", () => {
     const layout = threeRows();
     expect(
       resolveMeasuredVisibleAnchorKey({
@@ -457,16 +430,6 @@ describe("measured visible anchor selection", () => {
         viewportHeightPx: 220,
       }),
     ).toBeNull();
-    expect(
-      resolveMeasuredVisibleAnchorKey({
-        distanceFromBottomPx: -80,
-        layout,
-        nextLayout: layout,
-        measuredHeightsByKey: { middle: 100, latest: 100 },
-        viewportHeightPx: 220,
-        preferLatestVisibleRow: true,
-      }),
-    ).toBe("latest");
   });
 
   test.each([
@@ -573,12 +536,22 @@ describe("latest turn follow helpers", () => {
         type: "latest_turn_follow_content_changed",
         latestTurnPhase: "prework",
         followContentOverflowPx: 0,
+        heightDeltaPx: 0,
+      }),
+    ).toBe(state);
+    expect(
+      resolveThreadLatestTurnFollowState(state, {
+        type: "latest_turn_follow_content_changed",
+        latestTurnPhase: "prework",
+        followContentOverflowPx: 11,
+        heightDeltaPx: 10,
       }),
     ).toBe(state);
     state = resolveThreadLatestTurnFollowState(state, {
       type: "latest_turn_follow_content_changed",
       latestTurnPhase: "prework",
       followContentOverflowPx: 10,
+      heightDeltaPx: 10,
     });
     expect(state.followMode).toBe("prework_follow");
     state = resolveThreadLatestTurnFollowState(state, {
@@ -638,12 +611,12 @@ describe("latest turn follow helpers", () => {
       { type: "hold_viewport" },
     );
     expect(held.followMode).toBe("static");
-    expect(shouldAllowResponseSpacerGrowth(held.followMode)).toBe(true);
     expect(
       resolveThreadLatestTurnFollowState(held, {
         type: "latest_turn_follow_content_changed",
         latestTurnPhase: "prework",
         followContentOverflowPx: 100,
+        heightDeltaPx: 100,
       }),
     ).toBe(held);
     expect(
@@ -679,57 +652,53 @@ describe("latest turn follow helpers", () => {
         type: "latest_turn_follow_content_changed",
         latestTurnPhase: "prework",
         followContentOverflowPx: 100,
+        heightDeltaPx: 100,
       });
       expect(state.followMode).toBe("prework_follow");
     },
   );
 
-  test("resolves response spacer restore and catch-up visibility", () => {
-    const placement = buildPendingLatestTurnSubmitPlacement({
-      distanceFromBottomPx: 250,
-      responseSpacerHeightPx: 20,
-      scrollHeightPx: 8_000,
-    });
-    expect(placement.shouldPlaceLatestTurn).toBe(true);
+  test.each([
+    [2, true, true],
+    [2.1, false, true],
+    [300, false, true],
+    [301, false, false],
+  ])(
+    "captures a submission %dpx from the bottom",
+    (distanceFromBottomPx, followFromBottom, shouldPlaceLatestTurn) => {
+      expect(
+        buildPendingLatestTurnSubmitPlacement({
+          distanceFromBottomPx,
+          shouldFollowContentGrowth: true,
+          scrollHeightPx: 8_000,
+        }),
+      ).toEqual({
+        distanceFromBottomPx,
+        followFromBottom,
+        scrollHeightPx: 8_000,
+        shouldPlaceLatestTurn,
+      });
+    },
+  );
 
+  test("seeds an opening submission for reveal and respects held follow intent", () => {
+    const position = { distanceFromBottomPx: 0, shouldFollowContentGrowth: true };
     expect(
-      resolveResponseSpacerBottomViewportOverflowPx({
-        distanceFromBottomPx: 40,
-        responseSpacerHeightPx: 120,
-        scrollPaddingBottomPx: 20,
-      }),
-    ).toBe(60);
-
+      buildPendingLatestTurnSubmitPlacement({ ...position, scrollHeightPx: null }),
+    ).toMatchObject({ followFromBottom: false, shouldPlaceLatestTurn: true });
     expect(
-      resolveResponseSpacerHeightPx({
-        scrollPaddingBottomPx: 80,
-        viewportHeightPx: 720,
+      buildPendingLatestTurnSubmitPlacement({
+        ...position,
+        shouldFollowContentGrowth: false,
+        scrollHeightPx: 800,
       }),
-    ).toBe(400);
-
-    const restored = resolveRestoredDistanceWithoutResponseSpacer({
-      distanceFromBottomPx: 40,
-      latestTurnPhase: "final_answer",
-      responseSpacerHeightPx: 120,
-      scrollPaddingBottomPx: 20,
-      scrollState: createThreadLatestTurnFollowState(),
-    });
-    expect(restored.distanceFromBottomPx).toBe(0);
-    expect(restored.scrollState.followMode).toBe("static");
-
-    expect(
-      shouldShowThreadScrollToBottomControl({
-        isScrollToTopEnabled: true,
-        isScrolledFromBottom: false,
-        responseSpacerHeightPx: 100,
-        scrollDistanceFromBottomPx: 130,
-      }),
-    ).toBe(true);
+    ).toMatchObject({ followFromBottom: false, shouldPlaceLatestTurn: true });
   });
+
   test("an edit places its rebuilt Turn even when submitted while reading history", () => {
     const reading = {
       distanceFromBottomPx: 4_000,
-      responseSpacerHeightPx: 0,
+      shouldFollowContentGrowth: false,
       scrollHeightPx: 9_000,
     };
     expect(buildPendingLatestTurnSubmitPlacement(reading).shouldPlaceLatestTurn).toBe(false);

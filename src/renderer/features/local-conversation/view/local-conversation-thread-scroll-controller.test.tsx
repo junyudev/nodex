@@ -277,67 +277,44 @@ describe("LocalConversationThreadScrollLayout", () => {
     }
   });
 
-  test("records pending latest-turn placement against response spacer height", async () => {
-    let controller: LocalConversationThreadScrollControllerValue | null = null;
-    const view = render(
-      <EnsureLocalConversationThreadScrollController>
-        <LocalConversationThreadScrollLayout>
-          <ControllerProbe
-            onController={(nextController) => {
-              controller = nextController;
-            }}
-          />
-          <div style={{ height: "1000px" }}>Thread content</div>
-        </LocalConversationThreadScrollLayout>
-      </EnsureLocalConversationThreadScrollController>,
-    );
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-
-    const scrollContainer = view.container.querySelector(
-      "[data-local-conversation-thread-body='true']",
-    ) as HTMLDivElement | null;
-    const activeController = controller as LocalConversationThreadScrollControllerValue | null;
-    expect(scrollContainer !== null).toBe(true);
-    if (!scrollContainer || activeController === null) return;
-
-    Object.defineProperty(scrollContainer, "scrollHeight", {
-      configurable: true,
-      value: 1000,
-    });
-    Object.defineProperty(scrollContainer, "clientHeight", {
-      configurable: true,
-      value: 500,
-    });
-    let scrollTopValue = 220;
-    Object.defineProperty(scrollContainer, "scrollTop", {
-      configurable: true,
-      get: () => scrollTopValue,
-      set: (value: number) => {
-        scrollTopValue = value;
-      },
-    });
-
-    await act(async () => {
-      activeController.registerResponseSpacerState({
-        getHeightPx: () => 100,
-        scrollToBottom: () => {},
+  test("captures native user movement before its scroll event and consumes placement once", async () => {
+    const { controller, viewport, dispose } = await renderNativeFindController();
+    try {
+      await act(async () => {
+        controller.jumpToBottom();
+        expect(controller.prepareLatestTurnSubmitPlacement().followFromBottom).toBe(true);
+        viewport.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -8 }));
+        viewport.scrollTop -= 8;
+        const placement = controller.prepareLatestTurnSubmitPlacement();
+        expect(placement).toEqual({
+          distanceFromBottomPx: 8,
+          followFromBottom: false,
+          scrollHeightPx: viewport.scrollHeight,
+          shouldPlaceLatestTurn: true,
+        });
+        expect(controller.getScrollMode()).toBe("user");
+        expect(controller.consumePendingLatestTurnSubmitPlacement()).toBe(placement);
+        expect(controller.consumePendingLatestTurnSubmitPlacement()).toBeNull();
+        controller.finishLatestTurnSubmitPlacement(placement);
       });
-      await Promise.resolve();
-    });
+    } finally {
+      await dispose();
+    }
+  });
 
-    expect(activeController.hasPendingLatestTurnSubmitPlacement()).toBe(false);
-    const placement = activeController.prepareLatestTurnSubmitPlacement();
-    expect(activeController.hasPendingLatestTurnSubmitPlacement()).toBe(true);
-    expect(placement?.distanceFromBottomPx ?? 0).toBe(280);
-    expect(placement?.scrollHeightPx ?? 0).toBe(1000);
-    expect(placement?.shouldPlaceLatestTurn ?? false).toBe(true);
-    expect(
-      activeController.consumePendingLatestTurnSubmitPlacement()?.distanceFromBottomPx ?? 0,
-    ).toBe(280);
-    expect(activeController.hasPendingLatestTurnSubmitPlacement()).toBe(false);
-    expect(activeController.consumePendingLatestTurnSubmitPlacement() === null).toBe(true);
+  test("finishing an older submission cannot discard a newer placement", async () => {
+    const { controller, dispose } = await renderNativeFindController();
+    try {
+      await act(async () => {
+        const older = controller.prepareLatestTurnSubmitPlacement();
+        const newer = controller.prepareLatestTurnSubmitPlacement();
+        controller.finishLatestTurnSubmitPlacement(older, true);
+        expect(controller.consumePendingLatestTurnSubmitPlacement()).toBe(newer);
+        controller.finishLatestTurnSubmitPlacement(newer);
+      });
+    } finally {
+      await dispose();
+    }
   });
 
   test.each([
@@ -356,9 +333,8 @@ describe("LocalConversationThreadScrollLayout", () => {
       try {
         await act(async () => {
           fixture.controller.scrollToDistanceFromBottomPx(distance, "instant", "user");
-          fixture.controller.registerResponseSpacerState({
-            getHeightPx: () => 0,
-            scrollToBottom: () => {},
+          fixture.controller.registerLatestTurnScrollActions({
+            catchUp: () => {},
             holdViewport,
             resumeFollowing,
           });

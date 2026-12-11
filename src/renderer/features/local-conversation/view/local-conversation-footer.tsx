@@ -16,6 +16,7 @@ import {
   requestComposerFocus,
   type ComposerFocusTransfer,
 } from "@/lib/composer-draft-intents";
+import { outgoingMessageOwner } from "../../conversation-launch/outgoing-message-owner";
 import { DownArrowIcon } from "@/components/shared/icons";
 import { AnimatePresence, motion } from "motion/react";
 import { selectTurnRenderModel } from "../projection/build-turn-render-model";
@@ -23,7 +24,7 @@ import { selectVisibleConversationTurnEntries } from "../selectors";
 import { useCodexTranscriptTurnFromOwner } from "../normalized-transcript-hooks";
 import type { ConversationLatestTurnPreview } from "../use-conversation-body-presentation";
 import type { ThreadFooterModel, ThreadStageActions } from "../thread-stage-types";
-import { shouldShowThreadScrollToBottomControl } from "./local-conversation-turn-virtualization";
+import { THREAD_CATCH_UP_THRESHOLD_PX } from "./local-conversation-turn-virtualization";
 import { LocalConversationComposerShell } from "./composer/local-conversation-composer-shell";
 import {
   LocalConversationAboveComposerPortalHost,
@@ -149,9 +150,7 @@ type LocalConversationFooterBranchProps = Omit<
 > & { captureUnmountedPromptFocus: (transfer: ComposerFocusTransfer) => void };
 
 /**
- * The composer floating over full-width content. It expands into its own view of the thread, so
- * it keeps no catch-up control and never lifts a sent prompt to the top of the hidden
- * Conversation.
+ * The composer floating over full-width content expands into its own view of the thread.
  */
 function FloatingLocalConversationFooter({
   model,
@@ -269,10 +268,6 @@ function FloatingLocalConversationFooter({
   );
 }
 
-/**
- * The composer below the Conversation; each sent prompt lifts its turn to the top. A started
- * chat always shows it: what holds sending is the model's send gate, said beside the composer.
- */
 function DockedLocalConversationFooter({
   model,
   actions,
@@ -282,82 +277,111 @@ function DockedLocalConversationFooter({
   const intl = useIntl();
   const {
     addScrollListener,
-    clearPendingLatestTurnSubmitPlacement,
+    finishLatestTurnSubmitPlacement,
     getLastScrollDistanceFromBottomPx,
     getScrollElement,
-    isScrolledFromBottom,
     prepareLatestTurnSubmitPlacement,
-    responseSpacerState,
-    scrollToBottom,
+    catchUpToLatestTurn,
   } = useLocalConversationThreadScrollController();
   const [scrollDistanceFromBottomPx, setScrollDistanceFromBottomPx] = useState(() =>
     getLastScrollDistanceFromBottomPx(),
   );
   useEffect(() => addScrollListener(setScrollDistanceFromBottomPx), [addScrollListener]);
 
-  const actionsWithSubmitPlacement = useMemo<ThreadStageActions>(() => {
-    const prepareExistingThreadPlacement = () => {
-      if (model.threadId === null || model.conversation === null) return false;
-      prepareLatestTurnSubmitPlacement();
-      return true;
+  const watchedClientId = useRef<string | null>(null);
+  const { composerChatKey, projectId, threadId } = model;
+  const originSessionId =
+    composerChatKey?.kind === "session" || composerChatKey?.kind === "session-thread"
+      ? composerChatKey.sessionId
+      : threadId;
+  useLayoutEffect(() => {
+    if (variant !== "thread" || threadId === null) return;
+    let previous = outgoingMessageOwner.getSnapshot();
+    let placement: ReturnType<typeof prepareLatestTurnSubmitPlacement> | null = null;
+    const releasePlacement = () => {
+      if (placement) finishLatestTurnSubmitPlacement(placement, true);
+      placement = null;
+      watchedClientId.current = null;
     };
+    // Capture at admission, before either the optimistic row or the collapsed Composer commits.
+    const unsubscribe = outgoingMessageOwner.subscribe(() => {
+      const snapshot = outgoingMessageOwner.getSnapshot();
+      const admitted = snapshot.submissions.findLast(
+        (candidate) =>
+          !candidate.launch &&
+          candidate.followUp !== "queue" &&
+          candidate.threadId === threadId &&
+          candidate.originSessionId === originSessionId &&
+          candidate.originProjectId === projectId,
+      );
+      const wasPresent = previous.submissions.some(
+        (candidate) => candidate.clientUserMessageId === admitted?.clientUserMessageId,
+      );
+      previous = snapshot;
+      const clientId =
+        admitted?.phase === "failed" ? null : (admitted?.clientUserMessageId ?? null);
+      if (clientId === watchedClientId.current) return;
+      releasePlacement();
+      if (clientId === null || wasPresent || !getScrollElement()?.clientHeight) return;
+      watchedClientId.current = clientId;
+      placement = prepareLatestTurnSubmitPlacement();
+    });
+    return () => {
+      unsubscribe();
+      releasePlacement();
+    };
+  }, [
+    finishLatestTurnSubmitPlacement,
+    getScrollElement,
+    originSessionId,
+    prepareLatestTurnSubmitPlacement,
+    projectId,
+    threadId,
+    variant,
+  ]);
 
-    // Accepted sends retain placement until the transcript commits; queue-only writes release it.
-    const runWithSubmitPlacement = async (
-      operation: () => Promise<unknown>,
-      clearAfter = false,
-    ) => {
-      const prepared = prepareExistingThreadPlacement();
+  const actionsWithSubmitPlacement = useMemo<ThreadStageActions>(() => {
+    const runWithSubmitPlacement = async (operation: () => Promise<unknown>, clientId?: string) => {
+      if (clientId && clientId === watchedClientId.current) {
+        await operation();
+        return;
+      }
+      const placement = prepareLatestTurnSubmitPlacement();
       await runWithCleanup(operation, {
         onError: (error) => {
-          if (prepared && !clearAfter) clearPendingLatestTurnSubmitPlacement();
+          finishLatestTurnSubmitPlacement(placement, true);
           throw error;
         },
-        cleanup: () => {
-          if (prepared && clearAfter) clearPendingLatestTurnSubmitPlacement();
-        },
+        cleanup: () => finishLatestTurnSubmitPlacement(placement),
       });
     };
     const resumeInterruptedTurn = actions.onResumeInterruptedTurn;
     return {
       ...actions,
-      onSendPrompt: (...args) => runWithSubmitPlacement(() => actions.onSendPrompt(...args)),
-      onSteerPrompt: (...args) => runWithSubmitPlacement(() => actions.onSteerPrompt(...args)),
+      onSendPrompt: (prompt, options) =>
+        runWithSubmitPlacement(
+          () => actions.onSendPrompt(prompt, options),
+          options?.submissionIdentity?.clientUserMessageId,
+        ),
+      onSteerPrompt: (input) =>
+        runWithSubmitPlacement(
+          () => actions.onSteerPrompt(input),
+          input.submissionIdentity?.clientUserMessageId,
+        ),
       ...(resumeInterruptedTurn
         ? {
             onResumeInterruptedTurn: () => runWithSubmitPlacement(resumeInterruptedTurn),
           }
         : {}),
-      onEnqueueQueuedFollowUp: (...args) =>
-        runWithSubmitPlacement(() => actions.onEnqueueQueuedFollowUp(...args), true),
       onSendQueuedFollowUpNow: (...args) =>
         runWithSubmitPlacement(() => actions.onSendQueuedFollowUpNow(...args)),
     };
-  }, [
-    actions,
-    clearPendingLatestTurnSubmitPlacement,
-    model.conversation,
-    model.threadId,
-    prepareLatestTurnSubmitPlacement,
-  ]);
+  }, [actions, finishLatestTurnSubmitPlacement, prepareLatestTurnSubmitPlacement]);
 
-  const responseSpacerHeightPx = responseSpacerState?.getHeightPx() ?? null;
   const showCatchUpControl =
     model.threadId !== null &&
     model.body.turnCount > 0 &&
-    shouldShowThreadScrollToBottomControl({
-      isScrollToTopEnabled: responseSpacerState !== null,
-      isScrolledFromBottom,
-      responseSpacerHeightPx,
-      scrollDistanceFromBottomPx,
-    });
-  const handleCatchUpClick = useCallback(() => {
-    if (responseSpacerState) {
-      responseSpacerState.scrollToBottom();
-      return;
-    }
-    scrollToBottom();
-  }, [responseSpacerState, scrollToBottom]);
+    scrollDistanceFromBottomPx > THREAD_CATCH_UP_THRESHOLD_PX;
   const releasePromptFocus = (editor: HTMLElement | null | undefined) =>
     focusThreadScrollRegion(
       getScrollElement() ?? editor?.closest<HTMLElement>("[data-new-thread-home-main]"),
@@ -379,7 +403,7 @@ function DockedLocalConversationFooter({
                 id: "conversation.footer.scrollToLatest",
                 defaultMessage: "Scroll to latest message",
               })}
-              onClick={handleCatchUpClick}
+              onClick={catchUpToLatestTurn}
               // Keep this floating surface opaque in every interaction state.
               className="pointer-events-auto inline-flex size-8 cursor-interaction items-center justify-center rounded-full border border-token-border bg-token-editor-background bg-clip-padding text-token-foreground"
             >

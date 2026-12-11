@@ -12,12 +12,10 @@ import {
   useLocalConversationThreadScrollController,
 } from "./local-conversation-thread-scroll-controller";
 import {
-  applyLocalConversationTurnMeasurementEffect,
   LocalConversationVirtualizedTurnList,
   type LocalConversationVirtualizedTurnListEntry,
   type LocalConversationVirtualizedTurnListApi,
 } from "./local-conversation-virtualized-turn-list";
-import { createThreadResponseSpaceController } from "./local-conversation-response-space";
 import type { VisibleConversationTurnEntry } from "../selectors";
 import type { CodexHistoryViewportBoundary } from "../../../../shared/codex-history-policy";
 import type {
@@ -291,91 +289,6 @@ function renderVirtualizedTurnList(input: {
       </EnsureLocalConversationThreadScrollController>
     </TooltipProvider>,
   );
-}
-
-describe("turn measurement compensation phases", () => {
-  test("applies the captured native anchor after the latest-turn follow callback", () => {
-    const fixture = createMeasurementResponseSpace();
-    applyLocalConversationTurnMeasurementEffect({
-      effect: {
-        latestTurnHeightChange: {
-          bottomViewportOverflowPx: 708,
-          followContentHeightPx: null,
-          heightDeltaPx: 1000,
-          heightPx: 1320,
-          turnElement: null,
-        },
-        nativeScrollDistanceFromBottomPx: 708,
-        restoreScrollDistanceFromBottom: false,
-      },
-      getResponseSpacerHeightPx: fixture.space.getHeightPx,
-      onLatestTurnHeightChange: () => {
-        fixture.compensate(0);
-      },
-      restoreScrollDistanceFromBottomPx: () => {
-        throw new Error("Following already owns native placement.");
-      },
-      compensateScrollToDistanceFromBottomPx: fixture.compensate,
-    });
-    expect(fixture.writes).toEqual([0, 708]);
-  });
-
-  test("restores through the history owner after the height callback without a second compensation", () => {
-    const fixture = createMeasurementResponseSpace();
-    fixture.space.place();
-    fixture.writes.length = 0;
-    applyLocalConversationTurnMeasurementEffect({
-      effect: {
-        latestTurnHeightChange: {
-          bottomViewportOverflowPx: 0,
-          followContentHeightPx: null,
-          heightDeltaPx: 32,
-          heightPx: 132,
-          turnElement: null,
-        },
-        nativeScrollDistanceFromBottomPx: 999,
-        restoreScrollDistanceFromBottom: true,
-      },
-      getResponseSpacerHeightPx: fixture.space.getHeightPx,
-      onLatestTurnHeightChange: ({ heightDeltaPx }) => {
-        fixture.space.consumeGrowth(heightDeltaPx ?? 0);
-      },
-      restoreScrollDistanceFromBottomPx: () => {
-        expect(fixture.space.getHeightPx()).toBe(328);
-        fixture.compensate(17);
-      },
-      compensateScrollToDistanceFromBottomPx: () => {
-        throw new Error("History restore already owns native placement.");
-      },
-    });
-    expect(fixture.writes).toEqual([17]);
-  });
-});
-
-function createMeasurementResponseSpace() {
-  const viewport = document.createElement("div");
-  Object.defineProperties(viewport, {
-    clientHeight: { value: 600 },
-    scrollHeight: { value: 2_000 },
-  });
-  const writes: number[] = [];
-  let nativeDistance = 0;
-  const compensate = (distance: number) => {
-    nativeDistance = distance;
-    writes.push(distance);
-  };
-  const scroll = {
-    getScrollElement: () => viewport,
-    getScrollDistanceFromBottomPx: () => nativeDistance,
-    getLastScrollDistanceFromBottomPx: () => nativeDistance,
-    getUnroundedScrollDistanceFromBottomPx: (fallback: number) => fallback,
-    compensateScrollToDistanceFromBottomPx: compensate,
-    scrollToDistanceFromBottomPx: compensate,
-    holdViewport: () => {},
-  };
-  const space = createThreadResponseSpaceController(scroll);
-  space.updateContext(scroll, true);
-  return { space, writes, compensate };
 }
 
 describe("LocalConversationVirtualizedTurnList", () => {

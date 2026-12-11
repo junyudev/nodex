@@ -223,7 +223,9 @@ test("latest-follow observes active native voice presentation rather than later 
     expect(report).toHaveBeenLastCalledWith({
       isInProgress: true,
       phase: "prework",
+      clientUserMessageId: null,
       latestSteeringUserMessageKey: null,
+      latestSteeringItemId: null,
     }),
   );
   expect(value.owner.readTurnDetails("turn:one")!.status).toBe("completed");
