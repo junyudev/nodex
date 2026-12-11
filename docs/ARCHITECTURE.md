@@ -407,8 +407,9 @@ Member Actor and attention audience from the invocation, while Agent Runs retain
 their captured requesting Member and shared producers use Service Actors.
 
 The Desktop supplies typed ports for native Agent tools, submission presentation,
-application tools, image fitting, projection broadcasts and notification
-presentation. Browser, Computer Use, windows, tray, dialogs, renderer IPC and
+application tools, projection broadcasts and notification presentation. Both
+embeddings fit images for Agents with the same codec, so an image behaves alike on
+a desktop and on a headless host. Browser, Computer Use, windows, tray, dialogs, renderer IPC and
 OS notifications remain Desktop resources. The Host owns the verified standalone Node
 execution runtime used by Agent Runtime, App Tools and workspace dependencies. Its
 resolution is independent of Agent packages. The Desktop resolves the Desktop Tools

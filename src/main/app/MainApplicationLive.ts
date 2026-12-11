@@ -100,7 +100,7 @@ import * as HostApplicationLive from "./HostApplicationLive";
 import * as ApplicationOperationsLive from "./ApplicationOperationsLive";
 import * as NodexAccountLive from "./NodexAccountLive";
 import * as HostDesktopToolsLive from "./HostDesktopToolsLive";
-import { live as imageFittingLayer } from "../platform/electron/ElectronImageFitting";
+import { live as imageFittingLayer } from "../platform/node/ImageFitting";
 import * as AgentRuntimeApplicationLive from "../../host/AgentRuntimeLive";
 import * as AppComponents from "../app-components/AppComponents";
 import * as AppComponentActivation from "../app-components/AppComponentActivationLive";

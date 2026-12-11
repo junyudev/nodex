@@ -2,6 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import * as path from "node:path";
 
 import type { ComposerPickedFile } from "../shared/ipc-api";
+import { MAX_IMAGE_BYTES } from "../shared/managed-assets";
 import {
   isSupportedComposerImageMimeType,
   resolveComposerImageMimeType,
@@ -11,8 +12,6 @@ export {
   COMPOSER_IMAGE_FILE_EXTENSIONS,
   isSupportedComposerImageMimeType,
 } from "../shared/composer-image-input";
-
-export const COMPOSER_PICKED_IMAGE_MAX_BYTES = 25 * 1024 * 1024;
 
 export function resolveComposerFileMimeType(filePath: string): string {
   return resolveComposerImageMimeType({ filename: filePath }) ?? "application/octet-stream";
@@ -34,9 +33,11 @@ export async function prepareComposerPickedFile(filePath: string): Promise<Compo
   if (!stats) {
     return pickedFile;
   }
-  if (!stats.isFile() || stats.size === 0 || stats.size > COMPOSER_PICKED_IMAGE_MAX_BYTES) {
+  if (!stats.isFile() || stats.size === 0) {
     return pickedFile;
   }
+  // An image over the bound keeps its size so the Composer can say why it was not added.
+  if (stats.size > MAX_IMAGE_BYTES) return { ...pickedFile, bytes: stats.size, mimeType };
 
   const buffer = await readFile(filePath).catch(() => null);
   if (!buffer) {

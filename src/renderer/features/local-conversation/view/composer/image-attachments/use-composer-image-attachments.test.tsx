@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, test, vi } from "vite-plus/test";
+import { MAX_IMAGE_BYTES } from "../../../../../../shared/managed-assets";
 import type { ComposerImageAttachmentMaterialization } from "./composer-image-attachment-model";
 import {
   readComposerImageFileAsDataUrl,
@@ -253,6 +254,50 @@ describe("useComposerImageAttachments", () => {
         origin: "picker",
         src: "data:image/png;base64,aW1hZ2U=",
       }),
+    ]);
+  });
+
+  test("refuses images over the bound as they are added and keeps the others", async () => {
+    const onError = vi.fn();
+    const materializeFile = vi.fn(async () => ({
+      hostId: "local",
+      managedSource: "nodex://assets/small.png",
+      localPath: "/managed/small.png",
+    }));
+    const hook = renderController({
+      readFileAsDataUrl: async () => "data:image/png;base64,aW1hZ2U=",
+      materializeFile,
+      onError,
+    });
+    const huge = new File(["image"], "huge.png", { type: "image/png" });
+    Object.defineProperty(huge, "size", { value: MAX_IMAGE_BYTES + 1 });
+
+    await act(async () => {
+      await hook.result.current.controller.addFiles(
+        [huge, new File(["image"], "small.png", { type: "image/png" })],
+        "drop",
+      );
+    });
+    act(() => {
+      hook.result.current.controller.addPickedFiles([
+        {
+          label: "panorama.png",
+          path: "/picked/panorama.png",
+          bytes: MAX_IMAGE_BYTES + 1,
+          mimeType: "image/png",
+        },
+        { label: "locked.png", path: "/picked/locked.png" },
+      ]);
+    });
+
+    expect(hook.result.current.attachments.map((attachment) => attachment.filename)).toEqual([
+      "small.png",
+    ]);
+    expect(materializeFile).toHaveBeenCalledTimes(1);
+    expect(onError.mock.calls).toEqual([
+      ["“huge.png” is too large. Images can be up to 64 MB."],
+      ["“panorama.png” is too large. Images can be up to 64 MB."],
+      ["Could not read locked.png"],
     ]);
   });
 

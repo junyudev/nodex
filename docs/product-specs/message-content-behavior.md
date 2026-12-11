@@ -116,11 +116,17 @@ numbers up. Library File images are read before dispatch; a file path names a
 file on the conversation's execution host.
 
 Wherever Nodex sends an image's bytes to an Agent itself, rather than handing the
-Agent a local file, the image is fitted instead of being refused or left out. One
-message carries at most 20 images; each may use 5 MB or an equal share of 20 MB,
-whichever is smaller. An image over its share has its longest edge stepped down
-from 2048px, staying PNG while that fits, so screenshots stay sharp, and
-otherwise becoming JPEG. The original is unchanged where the message keeps it.
+Agent a local file, the image is fitted instead of being refused or left out,
+whichever way it came: a Composer, a Library File sent from a phone, Mini or a
+Space Member, or a message an Agent sends. Nodex takes any PNG, JPEG, GIF or WebP
+of up to 64 MB. One message carries at most 20 images; each may use 5 MB or an
+equal share of 20 MB, whichever is smaller, and an image within its share travels
+unchanged. An image over its share is turned upright, reduced to its first frame
+if it is animated, and has its longest edge stepped down from 2048px, staying PNG
+while that fits, so screenshots stay sharp, and otherwise becoming JPEG, with
+transparency on white. The original is unchanged where the message keeps it.
+Nodex refuses an image for its size only as it is added, never at Send, and a
+refusal names the image and the bound rather than a field or a byte count.
 
 ## Message bubbles
 

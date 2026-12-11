@@ -4,6 +4,7 @@ import { toast } from "@/components/ui/toast";
 import { readAuthorizedImageFile, type FileReadAuthority } from "@/lib/library-file-resources";
 import type { ComposerPickedFile } from "../../../../../../shared/ipc-api";
 import { DEFAULT_CODEX_HOST_ID } from "../../../../../../shared/codex-host";
+import { MAX_IMAGE_BYTES, MAX_IMAGE_SIZE_LABEL } from "../../../../../../shared/managed-assets";
 import { fileSource } from "../../../../../../shared/file-resources";
 import type { CopiedLibraryImage } from "../../../../../../shared/markdown";
 import { uploadImageAsset } from "@/lib/assets";
@@ -27,6 +28,30 @@ export const COMPOSER_IMAGE_INPUT_UNSUPPORTED_MESSAGE = defineMessage({
   id: "conversation.useComposerImageAttachments.unsupportedModel",
   defaultMessage: "This model does not support image inputs. Try a different model.",
 });
+
+/**
+ * What a person reads when images are over the most Nodex takes. They are refused as they are
+ * added, so nothing that cannot be sent waits in the Composer.
+ */
+export function composerImagesTooLargeMessage(filenames: readonly string[]): string {
+  return getIntl().formatMessage(
+    {
+      id: "conversation.useComposerImageAttachments.imagesTooLarge",
+      defaultMessage:
+        "{count, plural, one {“{filename}” is} other {# images are}} too large. Images can be up to {limit}.",
+    },
+    { count: filenames.length, filename: filenames[0] ?? "", limit: MAX_IMAGE_SIZE_LABEL },
+  );
+}
+
+const readFileFailedMessage = (filename: string): string =>
+  getIntl().formatMessage(
+    {
+      id: "conversation.useComposerImageAttachments.readFileFailed",
+      defaultMessage: "Could not read {filename}",
+    },
+    { filename },
+  );
 
 export interface ComposerImageAttachmentAdapters {
   readonly createId: () => string;
@@ -238,8 +263,8 @@ export function useComposerImageAttachments(input: {
   };
 
   const addFiles = async (files: readonly File[], origin: "paste" | "drop"): Promise<void> => {
-    const supportedFiles = files.filter(isSupportedComposerImageFile);
-    if (supportedFiles.length === 0) return;
+    const imageFiles = files.filter(isSupportedComposerImageFile);
+    if (imageFiles.length === 0) return;
     if (!latestRef.current.enabled) {
       latestRef.current.onError(
         latestRef.current.unavailableReason ??
@@ -247,6 +272,15 @@ export function useComposerImageAttachments(input: {
       );
       return;
     }
+    const tooLarge = imageFiles.filter((file) => file.size > MAX_IMAGE_BYTES);
+    if (tooLarge.length > 0)
+      latestRef.current.onError(
+        composerImagesTooLargeMessage(
+          tooLarge.map((file) => resolveFileAttachmentName(file, origin)),
+        ),
+      );
+    const supportedFiles = imageFiles.filter((file) => file.size <= MAX_IMAGE_BYTES);
+    if (supportedFiles.length === 0) return;
 
     const generation = generationRef.current;
     const scopeKey = latestRef.current.scopeKey;
@@ -276,15 +310,7 @@ export function useComposerImageAttachments(input: {
         .then((src) => ({ filename, id, mimeType, src }))
         .catch((error: unknown) => {
           latestRef.current.onError(
-            error instanceof Error
-              ? error.message
-              : getIntl().formatMessage(
-                  {
-                    id: "conversation.useComposerImageAttachments.readFileFailed",
-                    defaultMessage: "Could not read {filename}",
-                  },
-                  { filename },
-                ),
+            error instanceof Error ? error.message : readFileFailedMessage(filename),
           );
           return null;
         });
@@ -348,6 +374,15 @@ export function useComposerImageAttachments(input: {
   };
 
   const addPickedFiles = (files: readonly ComposerPickedFile[]) => {
+    // Main reads a picked image only within the bound; one it could not read says why.
+    const unread = latestRef.current.enabled ? files.filter((file) => !file.imageDataUrl) : [];
+    const tooLarge = unread.filter((file) => (file.bytes ?? 0) > MAX_IMAGE_BYTES);
+    if (tooLarge.length > 0)
+      latestRef.current.onError(composerImagesTooLargeMessage(tooLarge.map(getPickedFilename)));
+    for (const file of unread) {
+      if (tooLarge.includes(file)) continue;
+      latestRef.current.onError(readFileFailedMessage(getPickedFilename(file)));
+    }
     const images = files.flatMap((file): ResolvedComposerImageInput[] => {
       if (!file.imageDataUrl) return [];
       return [

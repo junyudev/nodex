@@ -9,9 +9,16 @@ import { CodexGateway } from "../codex-runtime/CodexGateway";
 import { ExecutionHostRuntime } from "../codex-application/ExecutionHostRuntime";
 import { TemporaryAssets } from "../local-store/TemporaryAssets";
 import { getMimeTypeForAssetFile } from "../local-store/assets";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@nodex/agent-runtime/contracts";
+import { MAX_IMAGE_BYTES, MAX_IMAGE_SIZE_LABEL } from "../../shared/managed-assets";
 import { makeNativeSessionHistory } from "./NativeSessionHistory";
 import { SessionMessageIntakeError } from "./SessionMessageIntakeError";
 import type { ResolvedSessionAttachment } from "./SessionMessageAttachments";
+
+/** Images reach an Agent fitted, so they take the bound Nodex takes any image at. */
+const byteLimit = (mimeType: string) =>
+  mimeType.startsWith("image/") ? MAX_IMAGE_BYTES : PROVIDER_SEND_TURN_MAX_FILE_BYTES;
+const TOO_LARGE = `Native attachment is too large: images can be up to ${MAX_IMAGE_SIZE_LABEL} and other files up to 50 MB`;
 
 export { nativeSessionAttachmentResource } from "@nodex/agent-runtime/native-attachment-resource";
 
@@ -44,10 +51,10 @@ export const make = Effect.gen(function* () {
       (path.posix.isAbsolute(sourcePath) || path.win32.isAbsolute(sourcePath))
     ) {
       const stored = yield* Effect.tryPromise(() => assets.materializeLocalResource(sourcePath));
-      const maximum = stored.mimeType.startsWith("image/") ? 10 * 1024 * 1024 : 50 * 1024 * 1024;
+      const maximum = byteLimit(stored.mimeType);
       if (!stored.bytes || stored.bytes > maximum)
         return yield* new SessionMessageIntakeError({
-          message: "Native attachment exceeds its byte budget",
+          message: TOO_LARGE,
         });
       const check = yield* owner.readItem(locator);
       if (
@@ -93,10 +100,10 @@ export const make = Effect.gen(function* () {
         });
       const metadata = yield* transfer.describe(source);
       mimeType ??= getMimeTypeForAssetFile(source);
-      const maximum = mimeType.startsWith("image/") ? 10 * 1024 * 1024 : 50 * 1024 * 1024;
+      const maximum = byteLimit(mimeType);
       if (!Number.isSafeInteger(metadata.size) || metadata.size < 1 || metadata.size > maximum)
         return yield* new SessionMessageIntakeError({
-          message: "Native attachment exceeds its byte budget",
+          message: TOO_LARGE,
         });
       bytes = yield* Effect.scoped(
         Effect.gen(function* () {
@@ -120,10 +127,10 @@ export const make = Effect.gen(function* () {
       );
     }
     mimeType ??= "application/octet-stream";
-    const maximum = mimeType.startsWith("image/") ? 10 * 1024 * 1024 : 50 * 1024 * 1024;
+    const maximum = byteLimit(mimeType);
     if (bytes.byteLength === 0 || bytes.byteLength > maximum)
       return yield* new SessionMessageIntakeError({
-        message: "Native attachment exceeds its byte budget",
+        message: TOO_LARGE,
       });
     const check = yield* owner.readItem(locator);
     if (

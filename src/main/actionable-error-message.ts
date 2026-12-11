@@ -25,6 +25,8 @@ const readDeepestUsefulMessage = (
   if (typeof value === "string") return sanitizeMessage(value, maximumLength);
   const record = asRecord(value);
   if (!record) return null;
+  // A validation report names fields and bounds, not what a person can do; the log keeps it.
+  if (record.name === "ZodError" || record._tag === "SchemaError") return null;
   seen.add(value);
 
   const nested = readDeepestUsefulMessage(record.cause, seen, depth + 1, maximumLength);

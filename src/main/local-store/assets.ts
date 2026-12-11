@@ -5,7 +5,8 @@ import { createHash, randomUUID } from "node:crypto";
 
 import { getAssetSource, isSafeAssetFileName, parseAssetSource } from "../../shared/assets";
 import {
-  MAX_MANAGED_IMAGE_BYTES,
+  IMAGE_SIZE_LIMIT_MESSAGE,
+  MAX_IMAGE_BYTES,
   MAX_MANAGED_RESOURCE_BYTES,
   type ManagedAssetImageBytes,
   type ManagedAssetUploadInput,
@@ -16,7 +17,6 @@ import {
   type ManagedResourceSaveResult,
 } from "../../shared/managed-assets";
 
-export const MAX_IMAGE_UPLOAD_BYTES = MAX_MANAGED_IMAGE_BYTES;
 export const MAX_RESOURCE_UPLOAD_BYTES = MAX_MANAGED_RESOURCE_BYTES;
 
 const IMAGE_MIME_TO_EXTENSION: Record<string, string> = {
@@ -213,8 +213,8 @@ const materializeCanvasImageBytesAtRoot = (
   if (!isSupportedImageMimeType(mimeType)) {
     throw new Error(`Unsupported Canvas image type: ${mimeType}`);
   }
-  if (bytes.byteLength > MAX_IMAGE_UPLOAD_BYTES) {
-    throw new Error("Canvas image exceeds 10MB upload limit");
+  if (bytes.byteLength > MAX_IMAGE_BYTES) {
+    throw new Error(IMAGE_SIZE_LIMIT_MESSAGE);
   }
   const contentHash = createHash("sha256").update(bytes).digest("hex");
   const extension = IMAGE_MIME_TO_EXTENSION[mimeType] ?? "";
@@ -339,8 +339,8 @@ async function saveUploadedImageAtRoot(
     throw new Error(`Unsupported image type: ${upload.mimeType || "unknown"}`);
   }
 
-  if (upload.bytes.byteLength > MAX_IMAGE_UPLOAD_BYTES) {
-    throw new Error("Image exceeds 10MB upload limit");
+  if (upload.bytes.byteLength > MAX_IMAGE_BYTES) {
+    throw new Error(IMAGE_SIZE_LIMIT_MESSAGE);
   }
 
   const extension = IMAGE_MIME_TO_EXTENSION[upload.mimeType] ?? "";
@@ -459,9 +459,9 @@ function readManagedAssetImageAtRoot(
   const mimeType = getImageMimeTypeForAssetFile(fileName);
   if (!mimeType) throw new Error("Managed asset is not a supported image");
 
-  const bytes = readAssetFileBounded(assetsRootPath, fileName, MAX_MANAGED_IMAGE_BYTES);
-  if (bytes.byteLength > MAX_MANAGED_IMAGE_BYTES) {
-    throw new Error("Image exceeds 10MB upload limit");
+  const bytes = readAssetFileBounded(assetsRootPath, fileName, MAX_IMAGE_BYTES);
+  if (bytes.byteLength > MAX_IMAGE_BYTES) {
+    throw new Error(IMAGE_SIZE_LIMIT_MESSAGE);
   }
   return { mimeType, bytes };
 }

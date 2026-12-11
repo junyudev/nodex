@@ -24,7 +24,7 @@ import type {
   BrowserAnnotationAnchor,
 } from "../../shared/browser-annotation";
 import { computeBrowserAnnotationEvidenceCrop } from "./browser-annotation-evidence";
-import { MAX_MANAGED_IMAGE_BYTES } from "../../shared/managed-assets";
+import { MAX_IMAGE_BYTES } from "../../shared/managed-assets";
 import { fetchBrowserImage } from "./browser-image-attachment";
 import fs from "node:fs";
 import os from "node:os";
@@ -585,14 +585,14 @@ describe("browser-image-attachment", () => {
           fetch: async () =>
             new Response(new Uint8Array([1]), {
               headers: {
-                "content-length": String(MAX_MANAGED_IMAGE_BYTES + 1),
+                "content-length": String(MAX_IMAGE_BYTES + 1),
                 "content-type": "image/png",
               },
             }),
           pageUrl: "https://example.test",
           sourceUrl: "https://example.test/image.png",
         }),
-      ).rejects.toThrow("10MB");
+      ).rejects.toThrow("Images can be up to 64 MB");
     });
   });
 });

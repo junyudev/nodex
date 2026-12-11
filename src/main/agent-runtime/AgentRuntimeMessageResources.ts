@@ -4,16 +4,18 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type AgentRuntimeOperations,
 } from "@nodex/agent-runtime/contracts";
-import { parseBase64DataUrl } from "@nodex/agent-runtime/image-mime";
+import { inferImageExtension, parseBase64DataUrl } from "@nodex/agent-runtime/image-mime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { lookup as lookupMimeType } from "mime-types";
 import type { AgentRuntimeMessageUpload } from "../../shared/agent-runtime-api";
+import { IMAGE_SIZE_LIMIT_MESSAGE, MAX_IMAGE_DATA_URL_LENGTH } from "../../shared/managed-assets";
+import { AGENT_IMAGE_LIMITS, unreadableImage } from "../agent-backend/AgentImageFitting";
 import { readLocalFile } from "../ipc/handlers/file-local-import";
 
-type Resources = AgentRuntimeOperations["attachments.import"]["input"]["attachments"];
+export type MessageResources = AgentRuntimeOperations["attachments.import"]["input"]["attachments"];
 
 class MessageResourceError extends Schema.TaggedError<MessageResourceError>()(
   "MessageResourceError",
@@ -24,13 +26,65 @@ class MessageResourceError extends Schema.TaggedError<MessageResourceError>()(
 export const make = Effect.fn("AgentRuntimeMessageResources.make")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const unreadableResource = (cause?: unknown) =>
+    new MessageResourceError({ message: unreadableImage().message, cause });
+  const readImageSource = Effect.fn("AgentRuntimeMessageResources.readImageSource")(function* (
+    resource: MessageResources[number],
+  ) {
+    if (resource.sizeBytes > AGENT_IMAGE_LIMITS.sourceBytes)
+      return yield* new MessageResourceError({
+        message: IMAGE_SIZE_LIMIT_MESSAGE,
+      });
+    if (!Number.isSafeInteger(resource.sizeBytes) || resource.sizeBytes < 1)
+      return yield* unreadableResource();
+    if (resource.source.startsWith("data:")) {
+      if (resource.source.length > MAX_IMAGE_DATA_URL_LENGTH)
+        return yield* new MessageResourceError({
+          message: IMAGE_SIZE_LIMIT_MESSAGE,
+        });
+      const parsed = parseBase64DataUrl(resource.source);
+      if (
+        !parsed ||
+        parsed.mimeType !== resource.mimeType ||
+        Buffer.byteLength(parsed.base64, "base64") !== resource.sizeBytes
+      )
+        return yield* unreadableResource();
+      return Buffer.from(parsed.base64, "base64");
+    }
+    if (!path.isAbsolute(resource.source)) return yield* unreadableResource();
+    const bytes = yield* Effect.tryPromise({
+      try: () => readLocalFile(resource.source),
+      catch: unreadableResource,
+    });
+    if (bytes.byteLength !== resource.sizeBytes) return yield* unreadableResource();
+    return bytes;
+  });
   return {
+    /** Give the shared Composer fitter stable, privately scoped sources named for their MIME. */
+    imageSources: Effect.fn("AgentRuntimeMessageResources.imageSources")(function* (
+      images: MessageResources,
+    ) {
+      if (images.length === 0) return [];
+      const directory = yield* fs
+        .makeTempDirectoryScoped({ prefix: "nodex-message-images-" })
+        .pipe(Effect.mapError(unreadableResource));
+      return yield* Effect.forEach(images, (image, index) =>
+        Effect.gen(function* () {
+          const bytes = yield* readImageSource(image);
+          const source = path.join(directory, `${index}${inferImageExtension(image)}`);
+          yield* fs
+            .writeFile(source, bytes, { flag: "wx", mode: 0o400 })
+            .pipe(Effect.mapError(unreadableResource));
+          return { source };
+        }),
+      );
+    }),
     localFiles: Effect.fn("AgentRuntimeMessageResources.localFiles")(function* (
       uploads: readonly AgentRuntimeMessageUpload[],
     ) {
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "nodex-message-files-" });
       const unique = [...new Map(uploads.map((upload) => [upload.path, upload])).values()];
-      const resources: Resources[number][] = [];
+      const resources: MessageResources[number][] = [];
       for (const [index, upload] of unique.entries()) {
         if (!path.isAbsolute(upload.path)) continue;
         const mimeType = lookupMimeType(upload.path);
@@ -70,7 +124,7 @@ export const make = Effect.fn("AgentRuntimeMessageResources.make")(function* () 
       return resources;
     }),
     materialize: Effect.fn("AgentRuntimeMessageResources.materialize")(function* (
-      resources: Resources,
+      resources: MessageResources,
     ) {
       if (!resources.some((resource) => resource.source.startsWith("data:"))) return resources;
       const limit = getProviderAttachmentLimitError(

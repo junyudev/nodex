@@ -21,6 +21,7 @@ import { createHash } from "node:crypto";
 import type { components } from "@nodex/core-protocol";
 import {
   DEFAULT_RUNTIME_MODE,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type AgentCommand,
   type AgentRuntimeMethod,
   type AgentRuntimeOperations,
@@ -69,6 +70,14 @@ import {
   agentRuntimeRow,
   agentRuntimeSnapshotFixture,
 } from "../../shared/testing/agent-runtime-snapshot";
+import {
+  AGENT_IMAGE_LIMITS,
+  imageTooLargeToSend,
+  unreadableImage,
+} from "../agent-backend/AgentImageFitting";
+import { agentRuntimeError } from "../agent-backend/AgentRuntimeError";
+import { prepareNativePromptImages } from "../agent-backend/NativePromptImages";
+import { IMAGE_SIZE_LIMIT_MESSAGE } from "../../shared/managed-assets";
 import { PageWorkspaceError } from "../agent-backend/PageWorkspaceApplication";
 import {
   make,
@@ -77,6 +86,7 @@ import {
   type AgentRuntimeApplication,
   type AgentRuntimeLaunch,
   type AgentRuntimeApplicationConnection,
+  type AgentRuntimeApplicationOptions,
 } from "./AgentRuntimeApplication";
 import { make as makeProviderCatalog } from "./AgentRuntimeProviderCatalog";
 import {
@@ -4917,11 +4927,15 @@ it.effect(
         requestId: "image-edit",
         action: "edit" as const,
         runId: run.id,
-        message: {
-          messageId: run.userMessageId,
-          text: "Read it",
-          images: [{ source: "nodex-asset:private" }],
-        },
+        message: { messageId: run.userMessageId, text: "" },
+        resources: [
+          {
+            name: "queued.png",
+            mimeType: "image/png",
+            sizeBytes: 5,
+            source: "data:image/png;base64,aW1hZ2U=",
+          },
+        ],
       };
       assert.equal((yield* owner.queue(edit).pipe(Effect.result))._tag, "Failure");
       assert.equal(materialized, 0);
@@ -4940,7 +4954,13 @@ it.effect(
         },
       });
       yield* owner.queue({ ...edit, requestId: "image-edit-supported" });
-      assert.equal(materialized, 1);
+      const edited = [...fixture.commands.values()].findLast(
+        (command) => command.type === "queued-run.edit",
+      );
+      assert.deepEqual(
+        edited?.attachments?.map(({ name }) => name),
+        ["queued.png"],
+      );
     }),
 );
 
@@ -6768,31 +6788,46 @@ it.effect(
     }),
 );
 
-it.effect("promotes a resource-only draft through one launch and one first-message dispatch", () =>
+const prepareFixtureImages: NonNullable<AgentRuntimeApplicationOptions["prepareImages"]> = (
+  images,
+) =>
+  Effect.tryPromise(() =>
+    prepareNativePromptImages(
+      images,
+      () => {
+        throw new Error("Unexpected managed asset in fixture");
+      },
+      (image, budget) =>
+        Promise.resolve({ mediaType: "image/jpeg", bytes: image.bytes.subarray(0, budget) }),
+    ),
+  );
+
+it.effect("fits and dispatches an image-only launch without first-message staging", () =>
   Effect.gen(function* () {
-    const fixture = setup();
+    const fixture = setup({ prepareImages: prepareFixtureImages });
     const owner = yield* fixture.owner;
     yield* owner.launch({
       ...launch,
+      modelSelection: { instanceId: "codex", model: "model-a" },
       resources: [
         {
-          name: "draft.txt",
-          mimeType: "text/plain",
-          sizeBytes: 5,
-          source: "/authorized/draft.txt",
+          name: "draft.png",
+          mimeType: "image/png",
+          sizeBytes: 3,
+          source: "data:image/png;base64,AQID",
         },
       ],
       message: { messageId: "message:draft-resource", text: "" },
     });
-    const imports = fixture.calls.filter((call) => call.method === "attachments.import");
-    assert.equal(imports.length, 1);
-    const messages = [...fixture.commands.values()].filter(
-      (command) => command.type === "message.dispatch",
+    const message = [...fixture.commands.values()].find(
+      (command) =>
+        command.type === "message.dispatch" && command.messageId === "message:draft-resource",
     );
-    assert.equal(messages.length, 1);
-    const message = messages[0] as Extract<AgentCommand, { type: "message.dispatch" }>;
-    assert.equal(message.messageId, "message:draft-resource");
-    assert.equal(message.attachments[0]?.name, "draft.txt");
+    assert.deepEqual(
+      message?.type === "message.dispatch" &&
+        message.attachments.map(({ type, name }) => ({ type, name })),
+      [{ type: "image", name: "draft.png" }],
+    );
   }),
 );
 
@@ -6841,64 +6876,111 @@ const largeImageResources = () =>
   });
 const resourceDigest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
-it.effect("sends legal multi-image resources above one frame through scoped file references", () =>
+it.effect(
+  "fits a large Library image in the same budget as Composer images and preserves order",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "nodex-library-image-test-" });
+      const source = join(directory, "exported-file");
+      const sizeBytes = PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1024;
+      yield* fs.writeFile(source, Buffer.alloc(sizeBytes, 0xa5));
+      const upload = { path: join(directory, "upload.txt"), name: "upload.txt" };
+      yield* fs.writeFileString(upload.path, "local");
+      const retained = {
+        type: "image" as const,
+        id: "retained-image",
+        name: "retained.png",
+        mimeType: "image/png",
+        sizeBytes: 3,
+      };
+      const file = {
+        source: "/authorized/export/notes.txt",
+        name: "notes.txt",
+        mimeType: "text/plain",
+        sizeBytes: 5,
+      };
+      const fixture = setup({ prepareImages: prepareFixtureImages });
+      const owner = yield* fixture.owner;
+      yield* owner.launch({ ...launch, modelSelection: { instanceId: "codex", model: "model-a" } });
+      const composer = Array.from({ length: 3 }, (_, index) => ({
+        source: "data:image/png;base64,AQID",
+        caption: `Composer ${index + 1}`,
+      }));
+      const sent = yield* owner.sendMessage({
+        sessionId: launch.sessionId,
+        mode: "auto",
+        message: {
+          messageId: "message:large-images",
+          text: "Read the attachments",
+          images: composer,
+          attachments: [retained],
+          uploads: [upload],
+        },
+        resources: [
+          { source, name: "photo.png", mimeType: "image/png", sizeBytes },
+          file,
+          {
+            source: "data:image/gif;base64,AQID",
+            name: "animation.gif",
+            mimeType: "image/gif",
+            sizeBytes: 3,
+          },
+        ],
+      });
+      assert.equal(sent.delivery, "queued");
+      const imported = fixture.calls.find((call) => call.method === "attachments.import")!
+        .input as AgentRuntimeOperations["attachments.import"]["input"];
+      assert.deepEqual(imported.attachments, [file]);
+      const request = fixture.calls.find((call) => call.method === "thread.send")!
+        .input as AgentRuntimeOperations["thread.send"]["input"];
+      assert.deepEqual(
+        request.attachments.map(({ name, mimeType, sizeBytes }) => ({ name, mimeType, sizeBytes })),
+        [
+          { name: "retained.png", mimeType: "image/png", sizeBytes: 3 },
+          {
+            name: "photo.png",
+            mimeType: "image/jpeg",
+            sizeBytes: AGENT_IMAGE_LIMITS.totalBytes / 5,
+          },
+          { name: "notes.txt", mimeType: "text/plain", sizeBytes: 5 },
+          { name: "animation.gif", mimeType: "image/gif", sizeBytes: 3 },
+          { name: "upload.txt", mimeType: "text/plain", sizeBytes: 5 },
+          ...composer.map(({ caption }) => ({
+            name: caption,
+            mimeType: "image/png",
+            sizeBytes: 3,
+          })),
+        ],
+      );
+      for (const call of fixture.calls)
+        assert.isBelow(Buffer.byteLength(JSON.stringify(call)), 16 * 1024 * 1024);
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("counts Composer and resource images together before reading their sources", () =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const owned = yield* fs.makeTempDirectoryScoped({ prefix: "nodex-owned-images-test-" });
-    const sources: string[] = [];
-    const copies: string[] = [];
-    const resources = largeImageResources();
-    assert.isAbove(Buffer.byteLength(JSON.stringify(resources)), 16 * 1024 * 1024);
-    const fixture = setup({}, [], (request) =>
-      Effect.gen(function* () {
-        assert.isBelow(Buffer.byteLength(JSON.stringify(request)), 16 * 1024 * 1024);
-        const attachments = [];
-        for (const [index, resource] of request.attachments.entries()) {
-          assert.isFalse(resource.source.startsWith("data:"));
-          const bytes = yield* fs.readFile(resource.source);
-          assert.equal(
-            resourceDigest(bytes),
-            resourceDigest(Buffer.from(resources[index]!.source.split(",")[1]!, "base64")),
-          );
-          sources.push(resource.source);
-          const copy = join(owned, String(index));
-          yield* fs.copyFile(resource.source, copy);
-          copies.push(copy);
-          attachments.push({
-            type: "image" as const,
-            id: `owned_${index}`,
-            name: resource.name,
-            mimeType: resource.mimeType,
-            sizeBytes: bytes.byteLength,
-          });
-        }
-        return { attachments };
-      }),
-    );
+    const fixture = setup({ prepareImages: prepareFixtureImages });
     const owner = yield* fixture.owner;
-    yield* owner.launch({
-      ...launch,
-      modelSelection: { instanceId: "codex", model: "model-a" },
-    });
-    const sent = yield* owner.sendMessage({
-      sessionId: launch.sessionId,
-      message: { messageId: "message:large-images", text: "Read both images" },
-      mode: "auto",
-      resources,
-    });
-    assert.equal(sent.delivery, "queued");
-    assert.lengthOf(sources, 2);
-    for (const source of sources) assert.isFalse(yield* fs.exists(source));
-    for (const copy of copies) assert.equal(Number((yield* fs.stat(copy)).size), 9 * 1024 * 1024);
-    for (const call of fixture.calls)
-      assert.isBelow(Buffer.byteLength(JSON.stringify(call)), 16 * 1024 * 1024);
-    const request = fixture.calls.find((call) => call.method === "thread.send")!
-      .input as AgentRuntimeOperations["thread.send"]["input"];
-    assert.deepEqual(
-      request.attachments.map((attachment) => attachment.id),
-      ["owned_0", "owned_1"],
-    );
-  }).pipe(Effect.provide(NodeServices.layer)),
+    yield* owner.launch({ ...launch, modelSelection: { instanceId: "codex", model: "model-a" } });
+    const error = yield* owner
+      .sendMessage({
+        sessionId: launch.sessionId,
+        mode: "auto",
+        resources: [
+          { name: "extra.png", mimeType: "image/png", sizeBytes: 3, source: "/missing/extra.png" },
+        ],
+        message: {
+          messageId: "message:too-many-images",
+          text: "",
+          images: Array.from({ length: AGENT_IMAGE_LIMITS.count }, () => ({
+            source: "data:image/png;base64,AQID",
+          })),
+        },
+      })
+      .pipe(Effect.flip);
+    assert.equal(error.message, `Attach at most ${AGENT_IMAGE_LIMITS.count} images`);
+  }),
 );
 
 it.effect(
@@ -6910,7 +6992,7 @@ it.effect(
       const sources: string[] = [];
       const digests: string[] = [];
       let imports = 0;
-      const fixture = setup({}, [], (request) =>
+      const fixture = setup({ prepareImages: prepareFixtureImages }, [], (request) =>
         Effect.gen(function* () {
           imports += 1;
           assert.isBelow(Buffer.byteLength(JSON.stringify(request)), 16 * 1024 * 1024);
@@ -6939,9 +7021,13 @@ it.effect(
         modelSelection: { instanceId: "codex", model: "model-a" },
         messageFingerprint: "b".repeat(64),
         resources,
+        message: {
+          ...launch.message,
+          images: [{ source: "data:image/webp;base64,AQID", caption: "Composer" }],
+        },
       };
       assert.equal((yield* owner.launch(input).pipe(Effect.result))._tag, "Failure");
-      assert.lengthOf(sources, 2);
+      assert.lengthOf(sources, 3);
       for (const source of sources) assert.isFalse(yield* fs.exists(source));
       const resumed = yield* owner.resumeMessageLaunch({
         sessionId: launch.sessionId,
@@ -6952,6 +7038,13 @@ it.effect(
       });
       assert.equal(resumed?.delivery, "started");
       assert.equal(imports, 1);
+      const expected = [
+        ...resources.map(({ source }) =>
+          Buffer.from(source.split(",")[1]!, "base64").subarray(0, AGENT_IMAGE_LIMITS.imageBytes),
+        ),
+        Buffer.from([1, 2, 3]),
+      ];
+      assert.deepEqual(digests, expected.map(resourceDigest));
       for (const [index, digest] of digests.entries())
         assert.equal(resourceDigest(yield* fs.readFile(join(owned, String(index)))), digest);
       for (const call of fixture.calls)
@@ -6962,8 +7055,12 @@ it.effect(
       assert.equal(sent?.type, "message.dispatch");
       if (sent?.type !== "message.dispatch") throw new Error("Expected recovered dispatch");
       assert.deepEqual(
-        sent.attachments.map((attachment) => attachment.id),
-        ["owned_draft_0", "owned_draft_1"],
+        sent.attachments.map(({ id, name, mimeType }) => ({ id, name, mimeType })),
+        [
+          { id: "owned_draft_0", name: resources[0]!.name, mimeType: "image/jpeg" },
+          { id: "owned_draft_1", name: resources[1]!.name, mimeType: "image/jpeg" },
+          { id: "owned_draft_2", name: "Composer", mimeType: "image/webp" },
+        ],
       );
     }).pipe(Effect.provide(NodeServices.layer)),
 );
@@ -6996,10 +7093,10 @@ it.effect(
           mode: "auto",
           resources: [
             {
-              name: "image.png",
-              mimeType: "image/png",
+              name: "notes.txt",
+              mimeType: "text/plain",
               sizeBytes: 3,
-              source: "data:image/png;base64,AQID",
+              source: "data:text/plain;base64,AQID",
             },
           ],
         });
@@ -7015,37 +7112,64 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect(
-  "refuses changed, malformed and oversized inline images before sending resource references",
-  () =>
-    Effect.gen(function* () {
-      const fixture = setup();
-      const owner = yield* fixture.owner;
-      yield* owner.launch({ ...launch, modelSelection: { instanceId: "codex", model: "model-a" } });
-      const before = fixture.calls.length;
-      for (const resource of [
-        { sizeBytes: 2, source: "data:image/png;base64,AQID" },
-        { sizeBytes: 3, source: "data:image/png;base64,A===" },
-        { sizeBytes: 3, source: "data:image/jpeg;base64,AQID" },
-        { sizeBytes: 11 * 1024 * 1024, source: "data:image/png;base64,AQID" },
-      ])
-        assert.equal(
-          (yield* owner
-            .sendMessage({
-              sessionId: launch.sessionId,
-              message: { messageId: "message:invalid-image", text: "Read it" },
-              mode: "auto",
-              resources: [{ name: "image.png", mimeType: "image/png", ...resource }],
-            })
-            .pipe(Effect.result))._tag,
-          "Failure",
-        );
-      assert.isFalse(
-        fixture.calls
-          .slice(before)
-          .some((call) => call.method === "attachments.import" || call.method === "thread.send"),
-      );
-    }),
+it.effect("refuses unreadable and oversized resource images with a public reason", () =>
+  Effect.gen(function* () {
+    const internal = Object.assign(new Error("private filesystem diagnostic"), { code: "EIO" });
+    let codecFailure: Error = internal;
+    const fixture = setup({
+      prepareImages: () =>
+        Effect.fail(
+          agentRuntimeError({
+            operation: "image input",
+            reason: "request",
+            retryable: true,
+            cause: codecFailure,
+          }),
+        ),
+    });
+    const owner = yield* fixture.owner;
+    yield* owner.launch({ ...launch, modelSelection: { instanceId: "codex", model: "model-a" } });
+    const before = fixture.calls.length;
+    const unreadable = unreadableImage().message;
+    const resource = {
+      name: "image.png",
+      mimeType: "image/png",
+      sizeBytes: 3,
+      source: "data:image/png;base64,AQID",
+    };
+    const send = (image: typeof resource) =>
+      owner
+        .sendMessage({
+          sessionId: launch.sessionId,
+          message: { messageId: "message:invalid-image", text: "Read it" },
+          mode: "auto",
+          resources: [image],
+        })
+        .pipe(Effect.flip);
+    for (const [input, refusal] of [
+      [{ sizeBytes: 2, source: "data:image/png;base64,AQID" }, unreadable],
+      [{ sizeBytes: 3, source: "data:image/png;base64,A===" }, unreadable],
+      [{ sizeBytes: 3, source: "data:image/jpeg;base64,AQID" }, unreadable],
+      [{ sizeBytes: 3, source: "data:image/png;base64,AQID" }, unreadable],
+      [{ sizeBytes: 3, source: "/missing/image.png" }, unreadable],
+      [
+        { sizeBytes: AGENT_IMAGE_LIMITS.sourceBytes + 1, source: "data:image/png;base64,AQID" },
+        IMAGE_SIZE_LIMIT_MESSAGE,
+      ],
+    ] as const) {
+      const error = yield* send({ ...resource, ...input });
+      assert.equal(error.message, refusal);
+    }
+    codecFailure = unreadableImage(new Error("private decoder diagnostic"));
+    assert.equal((yield* send(resource)).message, unreadable);
+    codecFailure = imageTooLargeToSend();
+    assert.equal((yield* send(resource)).message, codecFailure.message);
+    assert.isFalse(
+      fixture.calls
+        .slice(before)
+        .some((call) => call.method === "attachments.persist" || call.method === "thread.send"),
+    );
+  }),
 );
 
 it.effect(
@@ -9246,7 +9370,15 @@ it.effect(
         sessionId: opened.sessionId,
         runId: "run:edit",
         requestId: "rewrite",
-        message: { messageId: "replacement", text: "", images: [{ source: "/new.png" }] },
+        message: { messageId: "replacement", text: "" },
+        resources: [
+          {
+            name: "replacement.png",
+            mimeType: "image/png",
+            sizeBytes: 5,
+            source: "data:image/png;base64,aW1hZ2U=",
+          },
+        ],
       };
       rejectImages = true;
       const failed = yield* owner.rewriteMessage(input).pipe(Effect.result);
@@ -9268,6 +9400,13 @@ it.effect(
       assert.isAtLeast(persisted, 0);
       assert.isAbove(rollback, persisted);
       assert.isAbove(dispatch, rollback);
+      const replacement = [...f.commands.values()].find(
+        (command) => command.type === "message.dispatch" && command.messageId === "replacement",
+      );
+      assert.deepEqual(
+        replacement?.type === "message.dispatch" && replacement.attachments.map(({ name }) => name),
+        ["replacement.png"],
+      );
     }),
 );
 
