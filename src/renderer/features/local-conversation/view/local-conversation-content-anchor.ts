@@ -8,6 +8,16 @@ export interface ConversationContentAnchor {
   readonly topWithinViewportPx: number;
 }
 
+/**
+ * Where content's top sits in layout, without its own transient translation. A message entering
+ * the transcript rises into place; reading its moving edge as layout would shift the reader.
+ */
+export function readContentLayoutTopPx(element: HTMLElement): number {
+  const top = element.getBoundingClientRect().top;
+  const transform = getComputedStyle(element).transform;
+  return transform && transform !== "none" ? top - new DOMMatrixReadOnly(transform).m42 : top;
+}
+
 /** Sample visible content without walking every message in a long Turn. */
 export function readConversationContentAnchors(input: {
   readonly scrollElement: HTMLElement;
@@ -40,7 +50,7 @@ export function readConversationContentAnchors(input: {
       element,
       attribute,
       key,
-      topWithinViewportPx: (rect.top - viewport.top) / windowZoom,
+      topWithinViewportPx: (readContentLayoutTopPx(element) - viewport.top) / windowZoom,
     });
   };
   sample(document.activeElement);

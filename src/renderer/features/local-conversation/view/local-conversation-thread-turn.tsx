@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type Ref,
   type RefCallback,
 } from "react";
 import { AutomaticApprovalReviewIcon, ChevronRightIcon } from "@/components/shared/icons";
@@ -41,6 +42,7 @@ import {
 } from "../projection/agent-body-collapse-presentation";
 import { CodexFirstResponseVisibilityMarker } from "../codex-turn-first-response-view";
 import { CodexTranscriptReasoningSummary } from "../normalized-transcript-hooks";
+import { outgoingMessageEntranceRef } from "../../conversation-launch/outgoing-message-entrance";
 
 const EMPTY_THREAD_LIVE_ACTIVITY: ThreadTurnModel["liveActivity"] = {
   global: {
@@ -374,6 +376,12 @@ function ThreadTurnBody({
   )?.unit;
   const reducedMotion = useResolvedReducedMotion();
   const agentBodyMotion = resolveCodexThreadAgentBodyMotion(reducedMotion);
+  // The thinking line that answers a message just sent fades in beneath it.
+  const thinkingEntranceRef = outgoingMessageEntranceRef(
+    turn.turn?.clientUserMessageId,
+    "thinking",
+    reducedMotion,
+  );
   const latestBodyUnit = agentBodyUnits.at(-1);
   const { line: thinkingLine, handoff: thinkingLineHandoff } = useThinkingLineHandoff(
     turn,
@@ -607,6 +615,7 @@ function ThreadTurnBody({
             <div ref={latestTurnFollowContentRef}>
               {thinkingLine ? (
                 <ThreadLiveActivityFallback
+                  ref={thinkingEntranceRef}
                   message={<ThreadThinkingLineText line={thinkingLine} />}
                 />
               ) : null}
@@ -619,10 +628,16 @@ function ThreadTurnBody({
 }
 
 /** The Turn's thinking status: always one line, truncated at the Thread's width. */
-export function ThreadLiveActivityFallback({ message }: { message?: ReactNode }) {
+export function ThreadLiveActivityFallback({
+  message,
+  ref,
+}: {
+  message?: ReactNode;
+  ref?: Ref<HTMLDivElement>;
+}) {
   const intl = useIntl();
   return (
-    <div className="min-w-0 py-0">
+    <div ref={ref} className="min-w-0 py-0">
       <CodexShimmerText className="block font-sans text-size-chat leading-[calc(var(--codex-chat-font-size)_+_8px)] truncate text-token-foreground/30">
         {message ??
           intl.formatMessage({
