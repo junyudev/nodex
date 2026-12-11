@@ -4856,6 +4856,7 @@ function HydratedThreadComposer({
           />
         ) : null}
         <div
+          data-composer-surface="true"
           className={cn(
             "relative flex flex-col",
             // A floating composer's frame draws the surface.

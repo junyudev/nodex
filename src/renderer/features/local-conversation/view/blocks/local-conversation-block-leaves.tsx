@@ -137,6 +137,8 @@ import type {
   UserTurnEdit,
 } from "../../thread-stage-types";
 import { THREAD_VISUAL_TOKENS } from "./local-conversation-visual-tokens";
+import { outgoingMessageEntranceRef } from "../../../conversation-launch/outgoing-message-entrance";
+import { useResolvedReducedMotion } from "@/lib/use-reduced-motion";
 import { formatThoughtLabel, sumThoughtDurations } from "../../thread-thought-label";
 import { useHookFeedbackSettingsNavigation } from "../hook-feedback-settings-navigation";
 import { useLocalConversationUserTurnEditDraft } from "../local-conversation-thread-view-state";
@@ -1213,6 +1215,13 @@ export function UserMessageBubble({
       : block.entry.rawItemId
         ? ["native", block.entry.rawItemId]
         : null;
+  const reducedMotion = useResolvedReducedMotion();
+  // A message just sent enters from the composer; a steer joins the running reply in place.
+  const entranceRef = outgoingMessageEntranceRef(
+    typeof clientUserMessageId === "string" ? clientUserMessageId : null,
+    block.entry.steeringStatus == null ? "rise" : "fade",
+    reducedMotion,
+  );
 
   const submitEdit = useCallback(
     async (edit: Pick<UserTurnEdit, "message" | "images">) => {
@@ -1253,6 +1262,7 @@ export function UserMessageBubble({
 
   return (
     <div
+      ref={entranceRef}
       className={cn(
         "flex flex-col items-end gap-2",
         isSearchMatch && THREAD_VISUAL_TOKENS.searchUnitMatched,

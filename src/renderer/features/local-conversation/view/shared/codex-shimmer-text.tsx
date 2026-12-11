@@ -12,7 +12,7 @@ import { cn } from "../../../../lib/utils";
 export const CODEX_SHIMMER_CADENCE_MS = {
   initialDelay: 600,
   activeDuration: 1_000,
-  interval: 4_000,
+  interval: 3_000,
 } as const;
 
 export const CODEX_SHIMMER_VARIANT = "cadenced" as const;

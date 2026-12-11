@@ -1,6 +1,7 @@
 import type { CodexConversationTurn, CodexPromptInput, CodexUserAttachment } from "../../lib/types";
 import { createUuidV7 } from "../../../shared/uuid-v7";
 import type { CodexTranscriptStructure } from "../local-conversation/normalized-transcript-read-owner";
+import { markOutgoingMessageEntrance } from "./outgoing-message-entrance";
 
 export type OutgoingMessagePhase =
   | "accepted"
@@ -454,6 +455,8 @@ export function createOutgoingMessageOwner(
         updatedAt: acceptedAt,
         failure: null,
       });
+      // Marked before it is published, so its first row already enters with motion.
+      markOutgoingMessageEntrance(clientUserMessageId);
       publish([...retained, submission]);
       return {
         launchId,
