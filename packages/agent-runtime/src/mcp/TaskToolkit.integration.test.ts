@@ -181,6 +181,9 @@ function makeDeterministicAdapter(input: {
   readonly terminalGate?: (
     turn: ProviderAdapter.ProviderAdapterV2TurnInput,
   ) => Deferred.Deferred<void> | undefined;
+  readonly backgroundCommand?: (
+    turn: ProviderAdapter.ProviderAdapterV2TurnInput,
+  ) => string | undefined;
   readonly response: (turn: ProviderAdapter.ProviderAdapterV2TurnInput) => string;
 }): ProviderAdapter.ProviderAdapterV2["Service"] {
   return {
@@ -290,6 +293,21 @@ function makeDeterministicAdapter(input: {
                 return;
               }
               const response = input.response(turnInput);
+              const command = input.backgroundCommand?.(turnInput);
+              if (command !== undefined) {
+                yield* publish([
+                  {
+                    type: "provider_thread.updated",
+                    driver: input.driver,
+                    providerThread: {
+                      ...turnInput.providerThread,
+                      pendingBackgroundTasks: [
+                        { kind: "command", taskId: "dev-server", command, startedAt: eventTime },
+                      ],
+                    },
+                  },
+                ]);
+              }
               yield* publish([
                 {
                   type: "provider_turn.updated",
@@ -508,6 +526,8 @@ describe("task tools", () => {
             capabilities: ClaudeProviderCapabilitiesV2,
             capturedTurns,
             shouldComplete: (turn) => turn.message.text !== cancellationPrompt,
+            backgroundCommand: (turn) =>
+              turn.message.text === delegatedPrompt ? "pnpm dev" : undefined,
             response: (turn) =>
               turn.message.text === delegatedPrompt
                 ? delegatedResult
@@ -815,10 +835,15 @@ describe("task tools", () => {
             status: "completed",
             workState: "result_available",
             summary: delegatedResult,
+            backgroundWork: [{ name: "pnpm dev", startedAt: expect.any(String) }],
             latestResult: { status: "completed", summary: delegatedResult },
             hasPendingFollowUps: false,
             waitTimedOut: false,
           });
+          const status = yield* decodeTaskView(
+            yield* call("task_status", { taskId: started.taskId }),
+          ).pipe(Effect.orDie);
+          expect(status.backgroundWork).toEqual(waited.backgroundWork);
           expect(yield* Ref.get(capturedTurns)).toEqual(
             expect.arrayContaining([
               expect.objectContaining({

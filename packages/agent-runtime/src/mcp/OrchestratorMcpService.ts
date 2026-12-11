@@ -17,6 +17,7 @@ import {
   delegatedTaskRun,
   endsTaskWait,
   isTerminalTaskStatus,
+  summarizeDelegatedTaskBackgroundWork,
   taskStatusForRun,
 } from "../orchestration-v2/DelegatedTaskState.ts";
 import { createHash } from "node:crypto";
@@ -1109,6 +1110,7 @@ export const make = Effect.gen(function* () {
       const pending = yield* runRecords({
         runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
         excludeHeldRuns: true,
+        excludeMonitorRuns: true,
         runOrder: "desc",
         runLimit: 1,
       });
@@ -1210,6 +1212,16 @@ export const make = Effect.gen(function* () {
       const resultTransfer = taskResultTransfer(parentWithTransfers, childProjection, task) ?? null;
       const terminalStatus = terminalRun === undefined ? null : taskStatusForRun(terminalRun);
       const recovery = (taskResultRun ?? childRun)?.recovery;
+      // A wait may observe the reply a moment before result delivery persists its snapshot.
+      const backgroundWork =
+        task.backgroundWork ??
+        (task.result === null && settledRun !== undefined
+          ? summarizeDelegatedTaskBackgroundWork(
+              yield* threadManagement
+                .getThreadRecords(task.childThreadId, ["providerThreads"])
+                .pipe(Effect.mapError(threadManagementFailure)),
+            )
+          : []);
       const response = {
         taskId: task.id,
         childThreadId: task.childThreadId,
@@ -1228,6 +1240,7 @@ export const make = Effect.gen(function* () {
                 failureMessage: recovery.failure.message,
               },
         hasPendingChildRuns: hasPendingChildRuns(childProjection, childRun),
+        ...(backgroundWork.length === 0 ? {} : { backgroundWork }),
         providerInstanceId: task.providerInstanceId,
         model: task.model,
         summary: derivedResult,

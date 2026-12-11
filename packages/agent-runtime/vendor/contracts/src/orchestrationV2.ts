@@ -1075,6 +1075,10 @@ export const OrchestrationV2RunRecoverySummaryJson = OrchestrationV2RunRecoveryS
   }),
 );
 
+export const OrchestrationV2DelegatedTaskBackgroundWork = Schema.Array(
+  Schema.Struct({ name: TrimmedNonEmptyString, startedAt: Schema.NullOr(IsoDateTime) }),
+).annotate({ description: "Background work still running in the subagent when this task settled." });
+
 export const OrchestrationV2Subagent = Schema.Struct({
   id: NodeId,
   threadId: ThreadId,
@@ -1123,6 +1127,7 @@ export const OrchestrationV2Subagent = Schema.Struct({
   /** Present only on a workflow coordinator task; absent on ordinary subagents. */
   workflow: Schema.optional(OrchestrationV2SubagentWorkflow),
   result: Schema.NullOr(Schema.String),
+  backgroundWork: Schema.optional(OrchestrationV2DelegatedTaskBackgroundWork),
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
   updatedAt: Schema.DateTimeUtc,
