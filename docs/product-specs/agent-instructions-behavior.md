@@ -50,6 +50,13 @@ Nodex writes them for that Agent and, for Codex, the representative Codex app th
 
 Settings › Chats keeps one row, **Your instructions**, that opens this page.
 
+A Page Ask adds request-specific context for its Discussion. Nodex guides the
+Agent to reply there, cite evidence for a Check, and use Suggested edits for
+changes outside its pending block or the requester's previous Ask output.
+A Commenter's Agent suggests every Page change. The bundled Nodex Skill
+describes how to reply and replace a pending block.
+See [Ask Nodex from a Page](page-ask-behavior.md).
+
 ## Your instructions
 
 Your instructions are a Profile setting for chats, Automations and delegated tasks. Nodex sends
