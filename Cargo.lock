@@ -1579,6 +1579,7 @@ dependencies = [
 name = "nodex-cli"
 version = "0.6.5"
 dependencies = [
+ "base64 0.23.1",
  "chrono",
  "chrono-tz",
  "clap",
@@ -1588,6 +1589,7 @@ dependencies = [
  "jsonschema",
  "nodex-core-contracts",
  "nodex-core-protocol",
+ "nodex-markdown",
  "nodex-platform",
  "nodex-profile",
  "serde",

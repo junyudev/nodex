@@ -564,6 +564,11 @@ const MIGRATION_STEPS: &[MigrationStep] = &[
         to_revision: INLINE_COLOR_PROJECTION_STORE_REVISION,
         apply: migrate_inline_color_projections,
     },
+    MigrationStep {
+        from_revision: INLINE_COLOR_PROJECTION_STORE_REVISION,
+        to_revision: 230,
+        apply: migrate_v229_to_v230,
+    },
 ];
 
 fn resolve_migration_path(
@@ -2958,6 +2963,21 @@ fn migrate_v219_to_v220(
     Ok(())
 }
 
+fn migrate_v229_to_v230(
+    connection: &Connection,
+    context: &MigrationContext,
+) -> Result<(), StoreError> {
+    connection.execute_batch(include_str!("../../schema/migrations/v229_to_v230.sql"))?;
+    connection.execute(
+        "INSERT INTO core_store_migration_history(source_revision,target_revision,source_schema_fingerprint,target_schema_fingerprint,backup_name,completed_at_unix_ms,evidence_json) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![context.source_revision, context.target_revision, context.source_schema_fingerprint,
+            context.target_schema_fingerprint, context.backup_name, context.completed_at_unix_ms,
+            r#"{"page_discussions":true}"#],
+    )?;
+    connection.pragma_update(None, "user_version", context.target_revision)?;
+    Ok(())
+}
+
 fn migrate_inline_color_projections(
     connection: &Connection,
     context: &MigrationContext,
@@ -4596,6 +4616,10 @@ fn prepare_current_inbox_capture_columns(connection: &Connection) -> Result<(), 
     let mut current = Connection::open_in_memory()?;
     install_current_schema(&mut current)?;
     for name in [
+        "page_discussions",
+        "page_discussion_comments",
+        "page_discussion_anchor_blocks",
+        "page_run_block_changes",
         "inbox_routing_deliveries",
         "inbox_start_requests",
         "page_active_chats",
@@ -4639,7 +4663,11 @@ fn finish_current_inbox_capture_columns(connection: &Connection) -> Result<(), S
         DROP TABLE inbox_note_saves;
         DROP TABLE inbox_answers;
         DROP TABLE problems;
-        DROP TABLE sources;",
+        DROP TABLE sources;
+        DROP TABLE page_run_block_changes;
+        DROP TABLE page_discussion_anchor_blocks;
+        DROP TABLE page_discussion_comments;
+        DROP TABLE page_discussions;",
     )?;
     finish_historical_actor_columns(connection)?;
     connection.execute_batch(
@@ -4671,7 +4699,30 @@ fn finish_current_inbox_capture_columns(connection: &Connection) -> Result<(), S
 }
 
 #[cfg(test)]
+fn rewind_page_discussions_to_v229(connection: &Connection) -> Result<(), StoreError> {
+    let present: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='page_discussions')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !present {
+        return Ok(());
+    }
+    let foreign_keys: bool =
+        connection.pragma_query_value(None, "foreign_keys", |row| row.get(0))?;
+    let legacy: bool =
+        connection.pragma_query_value(None, "legacy_alter_table", |row| row.get(0))?;
+    connection.pragma_update(None, "foreign_keys", false)?;
+    let result =
+        connection.execute_batch(include_str!("../../tests/fixtures/rewind-v230-to-v229.sql"));
+    connection.pragma_update(None, "legacy_alter_table", legacy)?;
+    connection.pragma_update(None, "foreign_keys", foreign_keys)?;
+    Ok(result?)
+}
+
+#[cfg(test)]
 fn rewind_optional_status_to_v227(connection: &Connection) -> Result<(), StoreError> {
+    rewind_page_discussions_to_v229(connection)?;
     // These fixtures use unchanged document content but must carry the predecessor derivation.
     connection.execute(
         "UPDATE document_materializations SET materialization_derivation_version=?1",
@@ -9716,6 +9767,51 @@ mod tests {
     }
 
     #[test]
+    fn discussion_migration_upgrades_published_v229_store() {
+        let profile = tempdir().expect("Profile");
+        let mut connection = open_writer(&profile.path().join("nodex.db")).expect("Store");
+        prepare_profile_store(&mut connection, profile.path()).expect("prepare fresh Store");
+        rewind_page_discussions_to_v229(&connection).expect("rewind Discussions schema");
+        connection.pragma_update(None, "user_version", 229).unwrap();
+        validate_schema_identity(&connection, 229).expect("published v229 Store");
+        const NOW: &str = "2026-11-27T00:00:00.000Z";
+        connection
+            .execute("INSERT INTO profiles VALUES ('profile',?1,?1)", [NOW])
+            .expect("existing Profile");
+        connection
+            .execute(
+                "INSERT INTO libraries(id,profile_id,created_at,updated_at)
+                 VALUES ('library','profile',?1,?1)",
+                [NOW],
+            )
+            .expect("existing Space");
+        let owner = |connection: &Connection| {
+            connection
+                .query_row(
+                    "SELECT member_id FROM local_profile_members WHERE library_id='library'",
+                    [],
+                    |row| row.get::<_, String>(0),
+                )
+                .expect("existing Space Owner")
+        };
+        let existing = owner(&connection);
+
+        let prepared =
+            prepare_profile_store(&mut connection, profile.path()).expect("upgrade Store");
+        assert_eq!(prepared.migrated_from_version, Some(229));
+        assert_eq!(prepared.schema_version, CURRENT_STORE_REVISION);
+        assert_eq!(owner(&connection), existing);
+        let history = connection
+            .query_row(
+                "SELECT source_revision, target_revision, evidence_json FROM core_store_migration_history",
+                [],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?)),
+            )
+            .unwrap();
+        assert_eq!(history, (229, 230, r#"{"page_discussions":true}"#.into()));
+    }
+
+    #[test]
     fn inbox_start_migration_upgrades_v223_through_each_published_revision() {
         let profile = tempdir().expect("Profile");
         let mut connection = open_writer(&profile.path().join("nodex.db")).expect("Store");
@@ -9744,7 +9840,8 @@ mod tests {
                 (225, 226),
                 (226, 227),
                 (227, 228),
-                (228, 229)
+                (228, 229),
+                (229, 230),
             ]
         );
     }

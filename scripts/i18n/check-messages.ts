@@ -162,6 +162,50 @@ export function extractMessages(
     messages.push({ id, defaultMessage, file: relative, line: lineOf(at) });
   };
 
+  // A local formatter can forward two literal arguments into the ordinary descriptor shape.
+  const forwardingScope = (node: Node): string[] => {
+    if (node.type !== "Program" && node.type !== "BlockStatement") return [];
+    return (node.body as Node[]).flatMap((statement) => {
+      if (statement.type !== "VariableDeclaration" || statement.kind !== "const") return [];
+      return (statement.declarations as Node[]).flatMap(({ id, init }) => {
+        if (
+          !isNode(id) ||
+          id.type !== "Identifier" ||
+          !isNode(init) ||
+          init.type !== "ArrowFunctionExpression"
+        )
+          return [];
+        const params = init.params as Node[];
+        const call = init.body;
+        if (
+          params.length !== 2 ||
+          !isNode(call) ||
+          call.type !== "CallExpression" ||
+          !isNode(call.callee) ||
+          call.callee.type !== "MemberExpression" ||
+          !isNode(call.callee.property) ||
+          call.callee.property.name !== "formatMessage"
+        )
+          return [];
+        const [descriptor] = call.arguments as Node[];
+        if (descriptor?.type !== "ObjectExpression") return [];
+        const properties = descriptor.properties as Node[];
+        const passesParameter = (property: string, index: number) => {
+          const value = properties.find((candidate) => propertyName(candidate) === property)?.value;
+          return (
+            isNode(value) &&
+            value.type === "Identifier" &&
+            params[index]?.type === "Identifier" &&
+            value.name === params[index].name
+          );
+        };
+        return passesParameter("id", 0) && passesParameter("defaultMessage", 1)
+          ? [id.name as string]
+          : [];
+      });
+    });
+  };
+
   function checkVisibleText(node: Node, parent: Node | undefined) {
     const attribute = node.type === "JSXAttribute" ? (node.name as Node).name : null;
     const visibleAttribute =
@@ -212,12 +256,25 @@ export function extractMessages(
       });
     }
   }
-  const visit = (node: unknown, parent?: Node): void => {
+  const visit = (node: unknown, inheritedFormatters: readonly string[], parent?: Node): void => {
     if (Array.isArray(node)) {
-      for (const child of node) visit(child, parent);
+      for (const child of node) visit(child, inheritedFormatters, parent);
       return;
     }
     if (!isNode(node)) return;
+    const localFormatters = forwardingScope(node);
+    const formatters = localFormatters.length
+      ? [...inheritedFormatters, ...localFormatters]
+      : inheritedFormatters;
+    if (
+      node.type === "CallExpression" &&
+      isNode(node.callee) &&
+      node.callee.type === "Identifier" &&
+      formatters.includes(node.callee.name as string)
+    ) {
+      const [id, message] = node.arguments as Node[];
+      record(id, message, node.start);
+    }
     if (checkUi) checkVisibleText(node, parent);
     if (node.type === "ObjectExpression") {
       const properties = (node.properties as Node[]).filter((p) => p.type === "Property");
@@ -242,11 +299,11 @@ export function extractMessages(
     }
     for (const [key, value] of Object.entries(node)) {
       if (key !== "type" && key !== "start" && key !== "end" && typeof value === "object") {
-        visit(value, node);
+        visit(value, formatters, node);
       }
     }
   };
-  visit(result.program);
+  visit(result.program, []);
   return { messages, problems };
 }
 

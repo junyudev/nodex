@@ -277,6 +277,71 @@ fn agent_credentials_freeze_the_run_requester_before_observation() {
 }
 
 #[test]
+fn page_ask_binds_its_requester_without_member_message_admission() {
+    let space = Space::new();
+    let requester = space
+        .membership
+        .enroll(enrollment(space.invite().code))
+        .unwrap()
+        .member_id;
+    let asker = requester.clone();
+    space.store.writer().call(move |c| {
+        c.execute_batch(
+            "INSERT INTO project_sessions(id,no_thread_fallback_title,created_at,updated_at,activity_at)
+                VALUES('chat','Work','today','today',0);
+             INSERT INTO session_requesting_members
+                SELECT 'chat','latest',member_id,'today' FROM local_profile_members WHERE library_id='space';
+             INSERT INTO blocks(id,library_id,type,created_at,updated_at)
+                VALUES('page','space','page','today','today');
+             INSERT INTO documents(id,library_id,schema_key,schema_version,created_at,updated_at)
+                VALUES('doc','space','nodex.page',3,'today','today');
+             INSERT INTO block_documents(block_id,document_id,library_id,created_at)
+                VALUES('page','doc','space','today');
+             INSERT INTO pages(block_id,library_id,document_id,parent_kind,parent_id,created_at,updated_at)
+                VALUES('page','space','doc','library','space','today','today');
+             INSERT INTO page_discussions(id,page_id,anchor_json,creation_hash,anchor_state,quote,created_by_json,created_at,last_activity_at)
+                VALUES('discussion','page','{}','hash','live','','{}','today','today');",
+        )?;
+        c.execute(
+            "INSERT INTO page_discussion_comments(id,discussion_id,author_json,created_at,body,mentions_json,ask_json,queued_at)
+             VALUES('ask','discussion','{}','today','What changed?','[]',
+                json_object('sessionId','chat','requesterId',?1,'dispatch',
+                    json_object('messageId','page-ask:message','stopRequested',json('false'))),'today')",
+            [asker],
+        )?;
+        Ok(())
+    }).unwrap();
+
+    space
+        .membership
+        .record_agent_run("chat", Some("run"), None, true, "codex", "Codex")
+        .unwrap();
+    space
+        .membership
+        .record_agent_run(
+            "chat",
+            Some("run"),
+            Some("page-ask:message"),
+            false,
+            "codex",
+            "Codex",
+        )
+        .unwrap();
+    let binding = space
+        .store
+        .writer()
+        .call(|c| {
+            Ok(c.query_row(
+                "SELECT member_id,message_id FROM session_run_members WHERE session_id='chat' AND run_id='run'",
+                [],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(binding, (requester, "page-ask:message".into()));
+}
+
+#[test]
 fn automation_messages_act_for_their_grant_owner_before_the_run_binds_its_chat() {
     use nodex_core_contracts::{Actor, AdapterKind, BoundAgentAttribution};
     let space = Space::new();
