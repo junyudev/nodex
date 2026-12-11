@@ -158,6 +158,9 @@ peerDependencyRules:
   allowedVersions:
     # OpenCode shares the workspace Effect patch with its protocol/schema packages.
     "@opencode/client@2.3.2>effect": 4.0.6
+    # The oxc WASI bindings that compile Visuals in the renderer ship and test with this emnapi prerelease.
+    "@napi-rs/wasm-runtime>@emnapi/core": 2.0.0-alpha.6
+    "@napi-rs/wasm-runtime>@emnapi/runtime": 2.0.0-alpha.6
   allowAny:
     # The Vite+ alias supplies Vite to peers across supported Vite majors.
     - vite
