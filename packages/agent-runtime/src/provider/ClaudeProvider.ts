@@ -281,9 +281,7 @@ export function buildClaudeCapabilitiesProbeQueryOptions(input: {
     // SessionStart hooks would run on every health check.
     settings: { disableAllHooks: true },
     allowedTools: [],
-    // Ignore MCP definitions from every filesystem setting source above. The
-    // SDK combines this empty explicit map with --strict-mcp-config.
-    mcpServers: {},
+    // Ignore MCP definitions from every filesystem setting source above.
     strictMcpConfig: true,
     env: HostProcess.mergeProcessEnvironments(
       input.platform ?? process.platform,

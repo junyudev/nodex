@@ -51,7 +51,16 @@ const js = (id: string, code: string, title: string, timeout_ms = 30_000) =>
   tool(id, "mcp__node_repl__js", { code, title, timeout_ms });
 const text = (value: unknown) => JSON.stringify(value);
 
-const backgroundTitleResponse = (request: AnthropicRequest) => {
+const backgroundClaudeResponse = (request: AnthropicRequest) => {
+  const content = request.messages.findLast((message) => message.role === "user")?.content;
+  const parts =
+    typeof content === "string"
+      ? [content]
+      : (content ?? []).flatMap((block) => (block.type === "text" ? [block.text ?? ""] : []));
+  // Claude can ask for a Composer prediction between tool turns.
+  if (parts.some((part) => part.startsWith("[SUGGESTION MODE:"))) {
+    return { type: "text" as const, text: "Check the Browser output." };
+  }
   if (
     !request.messages.some(
       (message) =>
@@ -267,7 +276,7 @@ test("Claude loads the Browser skill picked in the composer", async () => {
   const marker = "CLAUDE_COMPOSER_BROWSER_SKILL";
   const model = await startScriptedAnthropicServer(
     (request) =>
-      backgroundTitleResponse(request) ?? { type: "text", text: "Browser skill received." },
+      backgroundClaudeResponse(request) ?? { type: "text", text: "Browser skill received." },
   );
   const harness = await ElectronScenarioHarness.create({
     label: "claude-composer-browser-skill",
@@ -305,7 +314,7 @@ test("Claude loads the Browser skill picked in the composer", async () => {
     );
     const turn = model.requests.find(
       (request) =>
-        !backgroundTitleResponse(request) &&
+        !backgroundClaudeResponse(request) &&
         request.messages.some(
           (message) => message.role === "user" && JSON.stringify(message.content).includes(marker),
         ),
@@ -341,7 +350,7 @@ for (const mode of ["full-access", "approval-required"] as const) {
     let computerUseReady: boolean | undefined;
     const results: Record<string, unknown> = {};
     const server = await startScriptedAnthropicServer(async (request) => {
-      const background = backgroundTitleResponse(request);
+      const background = backgroundClaudeResponse(request);
       if (background) return background;
       const previousPhase = phase;
       try {
@@ -767,7 +776,12 @@ for (const mode of ["full-access", "approval-required"] as const) {
             { error: (value as { is_error?: boolean } | undefined)?.is_error ?? false },
           ]),
         ),
-        modelErrorCount: server.errors.length,
+        modelErrors: server.errors,
+        requests: server.requests.map((request) => ({
+          model: request.model,
+          stream: request.stream,
+          lastMessage: text(request.messages.at(-1)).slice(0, 1500),
+        })),
       });
       throw error;
     } finally {
@@ -899,7 +913,7 @@ test("measures real Claude CLI SDK MCP output persistence and tool metadata limi
 test("Claude completes a Turn when Desktop Tools are unavailable", async () => {
   test.setTimeout(90_000);
   const model = await startScriptedAnthropicServer((request) => {
-    const background = backgroundTitleResponse(request);
+    const background = backgroundClaudeResponse(request);
     if (background) return background;
     expect(request.tools.some((entry) => entry.name.startsWith("mcp__node_repl__"))).toBe(false);
     expect(text(request)).not.toContain("browser:control-browsers");
@@ -943,7 +957,7 @@ test("Claude completes a Turn when Desktop Tools are unavailable", async () => {
     await waitForRuntimeCompletedAgentTurn(page, target, 30_000);
     const conversation = await readRuntimeConversation(page, target);
     expect(text(conversation)).toContain("CLAUDE_WITHOUT_DESKTOP_TOOLS_DONE");
-    expect(model.requests.filter((request) => !backgroundTitleResponse(request))).toHaveLength(1);
+    expect(model.requests.filter((request) => !backgroundClaudeResponse(request))).toHaveLength(1);
     expect(model.errors).toEqual([]);
     saveEvidence("unavailable-runtime.json", {
       toolNames: model.requests[0]?.tools.map(({ name }) => name),
@@ -964,7 +978,7 @@ test("Claude and Runtime grants survive Stop and restart and end on a permission
   const results: Record<string, unknown> = {};
   const measurements: Record<string, unknown> = {};
   const server = await startScriptedAnthropicServer((request) => {
-    const background = backgroundTitleResponse(request);
+    const background = backgroundClaudeResponse(request);
     if (background) return background;
     const prompt = request.messages
       .filter((message) => message.role === "user")
@@ -1230,7 +1244,7 @@ test("Claude Browser PiP retires on turn end, archive, and Runtime exit", async 
     finishTurn = resolve;
   });
   const server = await startScriptedAnthropicServer(async (request) => {
-    const background = backgroundTitleResponse(request);
+    const background = backgroundClaudeResponse(request);
     if (background) return background;
     const turn = request.messages.findLast((message) => text(message).includes("CLAUDE_PIP_"));
     const marker = /CLAUDE_PIP_(complete|archive|kill)/u.exec(text(turn) ?? "")?.[1];

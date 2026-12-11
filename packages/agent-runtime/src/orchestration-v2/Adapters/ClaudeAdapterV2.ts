@@ -74,8 +74,10 @@ import type {
   Settings as ClaudeSdkSettings,
   SDKAssistantMessage,
   SDKAPIRetryMessage,
+  SDKInformationalMessage,
   SDKMessage,
   SDKRateLimitInfo,
+  SDKResultError,
   SDKResultMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
@@ -282,9 +284,7 @@ export const CLAUDE_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(CLAUDE_PROV
 const DEFAULT_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({});
 // Entry extensions the Claude SDK runs through node instead of executing.
 const CLAUDE_SCRIPT_EXTENSIONS = [".js", ".mjs", ".tsx", ".ts", ".jsx"];
-// The SDK puts no deadline on control requests. The CLI answers
-// mcp_set_servers once each server connected or hit its own 30 s timeout.
-const CLAUDE_MCP_REGISTRATION_TIMEOUT = "90 seconds";
+const CLAUDE_INITIALIZE_TIMEOUT = "90 seconds";
 
 export const ClaudeProviderCapabilitiesV2 = {
   sessions: {
@@ -456,7 +456,7 @@ export interface ClaudeAgentSdkQuerySession {
   >;
   readonly setPermissionMode: (
     mode: PermissionMode,
-  ) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
+  ) => Effect.Effect<PermissionMode, ClaudeAgentSdkQueryRunnerError>;
   readonly stopTask: (taskId: string) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   readonly getTaskOutput?: (taskId: string) => Effect.Effect<
     {
@@ -853,11 +853,9 @@ export const layerQueryRunner: Layer.Layer<
           ),
           Stream.toAsyncIterable,
         );
-        // The SDK would pass `mcpServers` as an inline `--mcp-config` argument,
-        // which every local user can read. They go over the CLI's stdin control
-        // channel instead, so header credentials stay out of its argv and out
-        // of the environment every command the agent runs inherits.
-        const { mcpServers, ...queryOptions } = input.options;
+        // The SDK sends MCP configuration in initialize over stdin. Credentials
+        // stay out of the CLI's argv and the environment inherited by tools.
+        const queryOptions = input.options;
         // The SDK spawns a native binary as `path ...executableArgs ...sdkArgs`,
         // which lets the agent scope wrapper go in front of the CLI while the
         // SDK keeps its own stderr capture and exit reporting. The SDK runs a
@@ -896,33 +894,23 @@ export const layerQueryRunner: Layer.Layer<
             Effect.tap((queryRuntime) =>
               restore(
                 Effect.gen(function* () {
-                  if (mcpServers !== undefined) {
-                    // A rejected request or a server that failed to connect
-                    // leaves the turn without those tools, as `--mcp-config`
-                    // did. Error texts and the CLI's mcp_status response can
-                    // echo the headers, so only server names are logged.
-                    const failed = yield* Effect.tryPromise(() =>
-                      queryRuntime.setMcpServers(mcpServers),
-                    ).pipe(
-                      Effect.map((result) => Object.keys(result.errors)),
-                      Effect.orElseSucceed(() => Object.keys(mcpServers)),
+                  if (queryOptions.mcpServers !== undefined) {
+                    // The SDK holds the first prompt for initialize. Bound that
+                    // wait here; if it rejects, the message stream owns the
+                    // native startup result and the process error.
+                    yield* Effect.tryPromise(() => queryRuntime.initializationResult()).pipe(
+                      Effect.ignore,
                       Effect.timeoutOrElse({
-                        duration: CLAUDE_MCP_REGISTRATION_TIMEOUT,
+                        duration: CLAUDE_INITIALIZE_TIMEOUT,
                         orElse: () =>
                           Effect.fail(
                             queryRunnerError(
-                              "Claude Code did not answer the MCP server registration.",
-                              "setMcpServers",
+                              "Claude Code did not answer initialize.",
+                              "initialize",
                             ),
                           ),
                       }),
                     );
-                    if (failed.length > 0) {
-                      yield* Effect.logWarning("orchestration-v2.claude-mcp-servers-unavailable", {
-                        threadId: input.threadId,
-                        servers: failed,
-                      });
-                    }
                   }
                   yield* logProtocolEvent({
                     direction: "outgoing",
@@ -1090,6 +1078,7 @@ export const layerQueryRunner: Layer.Layer<
               try: () => queryRuntime.setPermissionMode(mode),
               catch: (cause) => queryRunnerError(cause, "setPermissionMode"),
             }).pipe(
+              Effect.map((response) => response?.mode ?? mode),
               Effect.tap(() =>
                 logProtocolEvent({
                   direction: "outgoing",
@@ -2879,6 +2868,48 @@ function resultUserFacingError(result: SDKResultMessage): string | undefined {
   );
 }
 
+type ClaudeStartupFailure = SDKResultError & {
+  readonly startup_failure_reason: NonNullable<SDKResultError["startup_failure_reason"]>;
+};
+
+function isClaudeStartupFailure(message: SDKMessage): message is ClaudeStartupFailure {
+  return (
+    message.type === "result" &&
+    message.subtype !== "success" &&
+    message.startup_failure_reason !== undefined
+  );
+}
+
+class ClaudeStartupError extends Schema.TaggedError<ClaudeStartupError>()("ClaudeStartupError", {
+  code: Schema.String,
+  detail: Schema.String,
+}) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+function claudeStartupError(message: ClaudeStartupFailure): ClaudeStartupError {
+  return new ClaudeStartupError({
+    code: message.startup_failure_reason,
+    detail:
+      resultUserFacingError(message) ??
+      `Claude Code could not start (${message.startup_failure_reason}).`,
+  });
+}
+
+function claudeUncheckedActionsError(result: SDKResultMessage): string | undefined {
+  if (
+    result.subtype !== "success" ||
+    result.api_error_status != null ||
+    !result.is_error ||
+    !result.permission_denials?.some((denial) => denial.auto_mode_unchecked)
+  ) {
+    return undefined;
+  }
+  return "Claude Code could not check one or more tool calls in Auto mode and did not run them.";
+}
+
 function terminalResultError(
   reason: SDKResultMessage["terminal_reason"],
   failureHint?: string,
@@ -2922,6 +2953,9 @@ function terminalStatusFromResult(
   OrchestrationV2ProviderTurn["status"],
   "completed" | "interrupted" | "failed" | "cancelled"
 > {
+  if (isClaudeStartupFailure(message)) {
+    return "failed";
+  }
   // The CLI can label an abort as success with is_error=false. Its explicit
   // terminal reason takes precedence over that envelope.
   if (
@@ -2933,7 +2967,8 @@ function terminalStatusFromResult(
   if (message.subtype === "success") {
     // The SDK reports API-level failures (401 auth, 529 overloaded, …) as
     // subtype "success" with is_error set; the turn produced no real work.
-    return isOverloadedResult(message) ||
+    return claudeUncheckedActionsError(message) !== undefined ||
+      isOverloadedResult(message) ||
       message.api_error_status === 429 ||
       terminalResultError(message.terminal_reason, failureHint) !== undefined ||
       (message.is_error && failureHint !== undefined)
@@ -3055,6 +3090,20 @@ export function providerFailureFromResult(
   failureHint?: string,
   usageLimited = false,
 ): OrchestrationV2ProviderFailure | null {
+  if (isClaudeStartupFailure(message)) {
+    return makeProviderFailure({
+      class: "provider_error",
+      cause: claudeStartupError(message),
+    });
+  }
+  const uncheckedActionsError = claudeUncheckedActionsError(message);
+  if (uncheckedActionsError !== undefined) {
+    return makeProviderFailure({
+      class: "provider_error",
+      code: "auto_mode_unchecked",
+      message: uncheckedActionsError,
+    });
+  }
   // shortcut: accept 9router's wrapped 429 cooldown; prefer native reset metadata when available.
   const gatewayLimit =
     failureHint === undefined &&
@@ -3521,15 +3570,16 @@ interface ClaudeLiveQueryContext {
   >;
   // Retained for process-exit cleanup even when its last turn failed.
   lastTurn: ActiveClaudeTurnContext | null;
+  startupFailure?: ClaudeStartupError;
+  readonly startupWarnings: SDKInformationalMessage[];
   // Whether this CLI process echoes a prompt's uuid on the first frame of
   // the turn answering it ("early") or only on its result. Learned from the
   // first prompt turn. "acknowledged": the CLI confirmed it took a prompt's
   // uuid before any echo, so it echoes, but a resume's own turns can still
   // run ahead of that prompt.
   promptEchoMode: "unknown" | "acknowledged" | "early" | "result_only";
-  // Desired Session policy and the last native mode reported by init/status frames.
+  // Desired Session policy and the last mode reported by the native process.
   runtimeMode: ProviderAdapter.ProviderAdapterV2RuntimePolicy["runtimeMode"];
-  queryPolicy: ClaudeRuntimeQueryPolicy;
   permissionMode: PermissionMode;
   // Stop, rollback or fork is closing this process; its work is ending.
   stopping: boolean;
@@ -8493,6 +8543,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
 
           const message = input.message;
           if (message.type === "system" && message.subtype === "task_notification") {
+            // This notification closes a transcript entry without starting a wake turn.
+            if (message.reason === "unfinished_at_resume") return;
             const subagent = (yield* Ref.get(sessionSubagentsByTaskId)).get(message.task_id);
             const hasCurrentSubagent =
               subagent !== undefined && !liveQuery.subagentsFromEarlierProcesses.has(subagent);
@@ -8504,7 +8556,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   entry.subtype === "task_started" &&
                   entry.task_id === message.task_id,
               );
-            const isUnownedStoppedTask =
+            const isOrphanedTask =
               message.status === "stopped" &&
               !hasCurrentSubagent &&
               !hasBufferedStart &&
@@ -8512,11 +8564,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 liveQuery.nativeThreadId,
                 message.task_id,
               ));
-            liveQuery.orphanedTaskSummaryPending = isUnownedStoppedTask;
+            liveQuery.orphanedTaskSummaryPending = isOrphanedTask;
             // The process-scoped roster was reset on open. An unowned stopped
             // task cannot be live work; Claude reports its orphaned transcript
             // entry with init and an empty result, without invoking the model.
-            if (isUnownedStoppedTask) return;
+            if (isOrphanedTask) return;
           }
           if (message.type === "result") {
             const isOrphanedTaskSummary =
@@ -8641,6 +8693,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             (yield* Ref.get(activeTurn)) ??
             (yield* settledTurnForSubagentFrame(liveQuery.nativeThreadId, message));
           if (context === null) {
+            if (
+              liveQuery.lastTurn === null &&
+              message.type === "system" &&
+              message.subtype === "informational" &&
+              message.level === "warning"
+            ) {
+              BoundedQueue.pushSdkUnsafe(events, liveQuery.startupWarnings, message);
+              return;
+            }
             yield* scheduleClaudeWorkflowProgress(message);
             // task_notification must buffer wake evidence while still tracked
             // on the roster; clearing first would drop the wake pin.
@@ -8659,6 +8720,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               });
               yield* bufferWakeMessage({ nativeThreadId: liveQuery.nativeThreadId, message });
             }
+            return;
+          }
+          if (
+            message.type === "system" &&
+            message.subtype === "informational" &&
+            message.level === "warning"
+          ) {
+            yield* emitSystemNotice(context, message.uuid, message.content.slice(0, 8192));
             return;
           }
           yield* trackClaudeGoal({ nativeThreadId: liveQuery.nativeThreadId, context, message });
@@ -9968,8 +10037,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             (typeof command === "string" && command.trim() !== "" ? command : undefined) ??
             `${toolName}: ${jsonStringifyForTool(toolInput)}`;
           const presentation = claudeApprovalPresentation({
-            permissionMode:
-              (yield* Ref.get(queryContext))?.queryPolicy.permissionMode ?? "acceptEdits",
+            permissionMode: (yield* Ref.get(queryContext))?.permissionMode ?? "acceptEdits",
             prompt,
             callbackOptions,
           });
@@ -10604,11 +10672,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               existing.permissionMode !== queryPolicy.permissionMode ||
               existing.runtimeMode !== turnInput.runtimePolicy.runtimeMode
             ) {
-              yield* existing.query.setPermissionMode(queryPolicy.permissionMode);
-              existing.permissionMode = queryPolicy.permissionMode;
+              existing.permissionMode = yield* existing.query.setPermissionMode(
+                queryPolicy.permissionMode,
+              );
             }
             existing.runtimeMode = turnInput.runtimePolicy.runtimeMode;
-            existing.queryPolicy = queryPolicy;
             return {
               context: existing,
               nativeStart: existing.prewarmed ? "prewarmed" : "warm",
@@ -10827,10 +10895,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             verifyUltracode: compiledSelection.live.ultracode,
             closed,
             lastTurn: null,
+            startupWarnings: [],
             promptEchoMode: "unknown",
             boundarySteers: new Map(),
             runtimeMode: turnInput.runtimePolicy.runtimeMode,
-            queryPolicy,
             permissionMode: queryOptions.permissionMode,
             stopping: false,
             orphanedTaskSummaryPending: false,
@@ -10844,7 +10912,19 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           yield* querySession.messages.pipe(
             Stream.runForEach((message) =>
               sdkMessageLock.withPermits(1)(
-                Effect.suspend(() => {
+                Effect.gen(function* () {
+                  if (isClaudeStartupFailure(message)) {
+                    if ((yield* Ref.get(queryContext))?.query !== querySession) return;
+                    context.startupFailure = claudeStartupError(message);
+                    if (!shouldResume) {
+                      yield* Ref.update(openedNativeThreads, (current) => {
+                        const updated = new Set(current);
+                        updated.delete(nativeThreadId);
+                        return updated;
+                      });
+                    }
+                    if ((yield* Ref.get(activeTurn))?.nativeThreadId !== nativeThreadId) return;
+                  }
                   if (
                     message.type === "system" &&
                     (message.subtype === "init" || message.subtype === "status") &&
@@ -10852,9 +10932,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   ) {
                     context.permissionMode = message.permissionMode;
                   }
-                  if (message.type === "prompt_suggestion")
-                    return slot?.receive(message) ?? Effect.void;
-                  return handleSdkMessage({ query: querySession, message });
+                  if (message.type === "prompt_suggestion") {
+                    yield* slot?.receive(message) ?? Effect.void;
+                    return;
+                  }
+                  yield* handleSdkMessage({ query: querySession, message });
                 }),
               ),
             ),
@@ -11093,12 +11175,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               turnInput.providerTurnOrdinal === 1
                 ? withClaudeSideChatBoundary(prompt)
                 : prompt;
-            if (userMessage !== null)
-              yield* syncHostPermissions(
-                querySession,
-                turnInput.providerThread,
-                turnInput.hostSourceRoots,
-              );
             const attachTurn = Effect.gen(function* () {
               if (turnInput.prepareDesktopToolPolicy) {
                 const nativeMode = querySession.permissionMode;
@@ -11129,10 +11205,32 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   completedAt: null,
                 }),
               });
+              for (const warning of querySession.startupWarnings.splice(0)) {
+                yield* emitSystemNotice(context, warning.uuid, warning.content.slice(0, 8192));
+              }
             });
             if (userMessage !== null) {
-              const applied = yield* verifyPromptModel(querySession, selection.live);
-              yield* attachTurn;
+              const applied = yield* syncHostPermissions(
+                querySession,
+                turnInput.providerThread,
+                turnInput.hostSourceRoots,
+              ).pipe(
+                Effect.andThen(verifyPromptModel(querySession, selection.live)),
+                Effect.mapError((cause) => querySession.startupFailure ?? cause),
+              );
+              yield* sdkMessageLock.withPermits(1)(
+                Effect.gen(function* () {
+                  const failure = querySession.startupFailure;
+                  if (failure !== undefined) return yield* failure;
+                  if ((yield* Ref.get(queryContext))?.query !== querySession.query) {
+                    return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                      driver: CLAUDE_PROVIDER,
+                      detail: "Claude Code stopped before it could receive the prompt.",
+                    });
+                  }
+                  yield* attachTurn;
+                }),
+              );
               if (querySession.verifyUltracode && applied !== null && !applied.ultracode) {
                 yield* emitSystemNotice(
                   context,

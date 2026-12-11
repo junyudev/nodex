@@ -79,27 +79,6 @@ function scopedWindow(
   };
 }
 
-/**
- * `model_scoped` shipped in the CLI after the SDK typings we pin, so it is
- * read structurally until the `.d.ts` catches up.
- */
-interface ModelScopedWindow {
-  readonly display_name: string;
-  readonly utilization: number | null;
-  readonly resets_at: string | null;
-}
-
-function readModelScoped(rateLimits: object): ReadonlyArray<ModelScopedWindow> {
-  const raw = (rateLimits as { readonly model_scoped?: unknown }).model_scoped;
-  if (!Array.isArray(raw)) return [];
-  return raw.filter(
-    (entry): entry is ModelScopedWindow =>
-      typeof entry === "object" &&
-      entry !== null &&
-      typeof (entry as ModelScopedWindow).display_name === "string",
-  );
-}
-
 function isoFromEpochSeconds(value: number | undefined): string | undefined {
   if (value === undefined || !Number.isFinite(value) || value <= 0) return undefined;
   const dt = DateTime.make(value * 1000);
@@ -179,7 +158,7 @@ export function claudeUsageResponseToLimits(input: {
   // The CLI filters `model_scoped` to the overage-included allowlist, which
   // today holds one model; the first entry is the one the event refers to.
   let overageIncluded: string | undefined;
-  for (const entry of readModelScoped(response.rate_limits)) {
+  for (const entry of response.rate_limits.model_scoped ?? []) {
     if (typeof entry.utilization !== "number") continue;
     windows.push(
       scopedWindow(entry.display_name, entry.utilization, isoFromString(entry.resets_at)),

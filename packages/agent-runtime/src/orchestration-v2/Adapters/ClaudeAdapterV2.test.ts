@@ -1135,7 +1135,7 @@ describe("ClaudeAdapterV2 full execution access", () => {
                   applySelection: () => Effect.void,
                   setHostPermissions: () => Effect.void,
                   readAppliedSettings: Effect.succeed(appliedModel(input.options.model)),
-                  setPermissionMode: () => Effect.void,
+                  setPermissionMode: (mode) => Effect.succeed(mode),
                   stopTask: () => Effect.void,
                   interrupt: Effect.void,
                   close: Effect.void,
@@ -1266,7 +1266,7 @@ const captureSdkExecutablePaths = Effect.fn("captureSdkExecutablePaths")(functio
             applySelection: () => Effect.void,
             setHostPermissions: () => Effect.void,
             readAppliedSettings: Effect.succeed(appliedModel(input.options.model)),
-            setPermissionMode: () => Effect.void,
+            setPermissionMode: (mode) => Effect.succeed(mode),
             stopTask: () => Effect.void,
             interrupt: Effect.void,
             close: Effect.void,
@@ -1390,7 +1390,7 @@ describe("ClaudeAdapterV2 resume compaction", () => {
                   applySelection: () => Effect.void,
                   setHostPermissions: () => Effect.void,
                   readAppliedSettings: Effect.succeed(appliedModel(input.options.model)),
-                  setPermissionMode: () => Effect.void,
+                  setPermissionMode: (mode) => Effect.succeed(mode),
                   stopTask: () => Effect.void,
                   interrupt: Effect.void,
                   close: Effect.void,
@@ -1605,7 +1605,7 @@ describe("ClaudeAdapterV2 attachments", () => {
                 readAppliedSettings: Effect.succeed(
                   appliedModel(CLAUDE_TEST_MODEL_SELECTION.model),
                 ),
-                setPermissionMode: () => Effect.void,
+                setPermissionMode: (mode) => Effect.succeed(mode),
                 stopTask: () => Effect.void,
                 interrupt: Effect.void,
                 close: Effect.void,
@@ -1760,7 +1760,7 @@ describe("ClaudeAdapterV2 attachments", () => {
                   readAppliedSettings: Effect.succeed(
                     appliedModel(CLAUDE_TEST_MODEL_SELECTION.model),
                   ),
-                  setPermissionMode: () => Effect.void,
+                  setPermissionMode: (mode) => Effect.succeed(mode),
                   stopTask: () => Effect.void,
                   interrupt: Effect.void,
                   close: Effect.void,
@@ -1875,7 +1875,7 @@ describe("ClaudeAdapterV2 native fork", () => {
               Effect.sync(() => {
                 openedQueries.push(input);
                 return {
-                  messages: Stream.empty,
+                  messages: Stream.never,
                   offer: (message) =>
                     Effect.sync(() => {
                       offeredMessages.push(message);
@@ -1884,7 +1884,7 @@ describe("ClaudeAdapterV2 native fork", () => {
                   applySelection: () => Effect.void,
                   setHostPermissions: () => Effect.void,
                   readAppliedSettings: Effect.succeed(appliedModel(input.options.model)),
-                  setPermissionMode: () => Effect.void,
+                  setPermissionMode: (mode) => Effect.succeed(mode),
                   stopTask: () => Effect.void,
                   interrupt: Effect.void,
                   close: Effect.void,
@@ -2082,8 +2082,8 @@ describe("ClaudeAdapterV2 native fork", () => {
 });
 
 // Stands in for the Claude CLI behind the SDK's spawn hook: records how it was
-// started and answers stdin control requests, except mcp_set_servers if asked.
-function makeFakeClaudeCli(answerSetServers = true) {
+// started and answers stdin control requests, with optional initialize silence.
+function makeFakeClaudeCli(answerInitialize = true) {
   const spawns: Array<SpawnOptions> = [];
   const controlRequests: Array<object> = [];
   const stdins: Array<NodeStream.PassThrough> = [];
@@ -2111,12 +2111,12 @@ function makeFakeClaudeCli(answerSetServers = true) {
         pending = pending.slice(end + 1);
         if (frame.type !== "control_request") continue;
         controlRequests.push(frame.request);
-        const setServers = frame.request.subtype === "mcp_set_servers";
-        if (setServers && !answerSetServers) continue;
+        const initialize = frame.request.subtype === "initialize";
+        if (initialize && !answerInitialize) continue;
         const response = {
           subtype: "success",
           request_id: frame.request_id,
-          response: setServers ? { added: [], removed: [], errors: {} } : {},
+          response: initialize ? { mcp_servers_applied: true, claude_code_version: "2.1.341" } : {},
         };
         stdout.write(`${JSON.stringify({ type: "control_response", response })}\n`);
       }
@@ -2193,9 +2193,9 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
       const session = yield* openWith(cli);
       yield* session.close;
 
-      assert.deepInclude(cli.controlRequests, {
-        subtype: "mcp_set_servers",
-        servers: { nodex_app: nodexAppMcpServer },
+      assert.deepInclude(cli.controlRequests[0], {
+        subtype: "initialize",
+        mcpServers: { nodex_app: nodexAppMcpServer },
       });
       const spawned = JSON.stringify(cli.spawns);
       assert.notInclude(spawned, "--mcp-config");
@@ -2243,9 +2243,9 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
         const cli = makeFakeClaudeCli();
         const session = yield* openWith(cli, undefined, options);
         yield* session.close;
-        assert.deepInclude(cli.controlRequests, {
-          subtype: "mcp_set_servers",
-          servers: {
+        assert.deepInclude(cli.controlRequests[0], {
+          subtype: "initialize",
+          mcpServers: {
             ...base.mcpServers,
             ...(plugins === null
               ? {}
@@ -2355,7 +2355,7 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
     }),
   );
 
-  it.effect("closes the CLI when it never answers the MCP registration", () =>
+  it.effect("closes the CLI when it never answers MCP initialization", () =>
     Effect.gen(function* () {
       const cli = makeFakeClaudeCli(false);
       const opening = yield* openWith(cli).pipe(Effect.result, Effect.forkChild);
@@ -2393,13 +2393,13 @@ describe("ClaudeAdapterV2 native session identity", () => {
               Effect.sync(() => {
                 openedQueries.push(input);
                 return {
-                  messages: Stream.empty,
+                  messages: Stream.never,
                   offer: () => Effect.void,
 
                   applySelection: () => Effect.void,
                   setHostPermissions: () => Effect.void,
                   readAppliedSettings: Effect.succeed(appliedModel(input.options.model)),
-                  setPermissionMode: () => Effect.void,
+                  setPermissionMode: (mode) => Effect.succeed(mode),
                   stopTask: () => Effect.void,
                   interrupt: Effect.void,
                   close: Effect.void,
@@ -2570,6 +2570,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     readonly subtype?: string;
     readonly isError?: boolean;
     readonly errors?: ReadonlyArray<string>;
+    readonly permissionDenials?: SDKResultMessage["permission_denials"];
     readonly apiErrorStatus?: number;
     readonly startupFailureReason?: SDKStartupFailureReason;
     // null omits the field, as the CLI does on a zero-turn result.
@@ -2592,7 +2593,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         cache_read_input_tokens: 0,
       },
       modelUsage: {},
-      permission_denials: [],
+      permission_denials: input.permissionDenials ?? [],
       uuid: input.uuid,
       session_id: WAKE_NATIVE_SESSION,
       ...(input.origin === undefined ? {} : { origin: input.origin }),
@@ -2679,6 +2680,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     readonly refuseSourceRootsOnce?: boolean;
     readonly onHostPermissions?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["setHostPermissions"];
     readonly startupFrames?: ReadonlyArray<SDKMessage>;
+    readonly appliedPermissionMode?: Parameters<
+      ClaudeAdapterV2.ClaudeAgentSdkQuerySession["setPermissionMode"]
+    >[0];
     readonly onEventRecorded?: Effect.Effect<void>;
     readonly resolveSettings?: (typeof import("@anthropic-ai/claude-agent-sdk"))["resolveSettings"];
   }) =>
@@ -2831,7 +2835,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   messages: Stream.fromQueue(processMessages),
                   offer,
                   ...liveQuery,
-                  setPermissionMode: () => Effect.void,
+                  setPermissionMode: (mode) => Effect.succeed(mode),
                   stopTask: options?.stopTask ?? (() => Effect.void),
                   ...(options?.getTaskOutput === undefined
                     ? {}
@@ -2864,7 +2868,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 setPermissionMode: (mode) =>
                   Effect.sync(() => {
                     permissionModeChanges.push(mode);
-                    nativeMode = mode;
+                    const applied = options?.appliedPermissionMode ?? mode;
+                    nativeMode = applied;
+                    return applied;
                   }),
                 stopTask: options?.stopTask ?? (() => Effect.void),
                 ...(options?.getTaskOutput === undefined
@@ -4382,6 +4388,49 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
         ),
       ),
+  );
+
+  it.effect("uses Claude's applied permission mode for Desktop Tools on a warm query", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarnessWithOptions({ appliedPermissionMode: "default" });
+      const now = yield* DateTime.now;
+      const desktopModes: string[] = [];
+      for (const [index, runtimeMode] of (
+        ["approval-required", "full-access"] as const
+      ).entries()) {
+        yield* harness.runtime.startTurn({
+          ...makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now,
+            attemptId: RunAttemptId.make(`applied-mode-${index}`),
+            providerTurnOrdinal: index + 1,
+            text: "Continue.",
+            attachments: [],
+            runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+              ...CLAUDE_TEST_RUNTIME_POLICY,
+              runtimeMode,
+            }),
+          }),
+          prepareDesktopToolPolicy: (mode) =>
+            Effect.sync(() => {
+              desktopModes.push(mode);
+            }),
+        });
+        yield* Queue.offer(
+          harness.sdkMessages,
+          makeResultFrame({ uuid: `applied-mode-result-${index}`, result: "Done." }),
+        );
+        yield* Queue.take(harness.terminalReceipts);
+      }
+      assert.deepEqual(harness.permissionModeChanges, ["bypassPermissions"]);
+      assert.deepEqual(desktopModes, ["approval-required", "approval-required"]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
+      ),
+    ),
   );
 
   it.effect.each([
@@ -6076,12 +6125,17 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     "config_file_invalid",
     "managed_settings_not_delivered",
     "initialize_fields_not_delivered",
+    "sideload_flags_disabled",
+    "resume_target_not_found",
+    "consumer_terms_review_in_terminal",
+    "consumer_terms_accept_on_web",
+    "org_signin_ended",
   ] as const) {
     it.effect(`reports ${reason} before any model turn`, () =>
       Effect.gen(function* () {
         const harness = yield* makeWakeHarness;
         const now = yield* DateTime.now;
-        const message = "Claude Code requires a sandbox, but it is unavailable on this system.";
+        const message = "Claude Code could not start. Review the details before trying again.";
         yield* harness.runtime.startTurn(
           makeClaudeTestTurnInput({
             threadId: harness.threadId,
@@ -6115,7 +6169,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         if (terminal.status !== "failed") return;
         assert.equal(terminal.failure.message, message);
         assert.equal(terminal.failure.class, "provider_error");
-        assert.equal(terminal.failure.code, "error_during_execution");
+        assert.equal(terminal.failure.code, reason);
       }).pipe(
         Effect.provide(
           Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
@@ -6123,6 +6177,132 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
     );
   }
+
+  it.effect("reports a startup failure received while preparing the first prompt", () =>
+    Effect.gen(function* () {
+      const detail = "Your Claude organization sign-in has ended. Sign in again.";
+      const harness = yield* makeWakeHarnessWithOptions({
+        startupFrames: [
+          makeResultFrame({
+            uuid: "00000000-0000-4000-8000-000000000612",
+            result: "",
+            numTurns: 0,
+            subtype: "error_during_execution",
+            isError: true,
+            errors: [detail],
+            terminalReason: null,
+            startupFailureReason: "org_signin_ended",
+          }),
+        ],
+      });
+      const result = yield* Effect.result(
+        harness.runtime.startTurn({
+          ...makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("early-claude-startup-failure"),
+            text: "Continue.",
+            attachments: [],
+          }),
+          hostSourceRoots: ["/workspace"],
+        }),
+      );
+      assert.equal(result._tag, "Failure");
+      if (result._tag !== "Failure") return;
+      assert.include(String(result.failure.cause), detail);
+      const failure = makeProviderFailure({ cause: result.failure });
+      assert.equal(failure.message, detail);
+      assert.equal(failure.code, "org_signin_ended");
+      assert.lengthOf(harness.offeredMessages, 0);
+      assert.lengthOf(harness.continuationRequests, 0);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
+      ),
+    ),
+  );
+
+  it.effect("shows a startup warning without failing the reply", () =>
+    Effect.gen(function* () {
+      const warning = "Claude Code could not start the sandbox. Commands may require approval.";
+      const harness = yield* makeWakeHarnessWithOptions({
+        startupFrames: [
+          claudeSdkFrame({
+            type: "system",
+            subtype: "informational",
+            content: warning,
+            level: "warning",
+            uuid: "00000000-0000-4000-8000-000000000614",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        ],
+      });
+      yield* harness.runtime.startTurn({
+        ...makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("claude-startup-warning"),
+          text: "Continue.",
+          attachments: [],
+        }),
+        hostSourceRoots: ["/workspace"],
+      });
+      const { turnItem } = yield* Queue.take(harness.systemNoticeReceipts);
+      assert.equal(turnItem.type, "system_notice");
+      if (turnItem.type === "system_notice") assert.equal(turnItem.message, warning);
+      yield* Queue.offer(
+        harness.sdkMessages,
+        makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000615", result: "Done." }),
+      );
+      assert.equal((yield* Queue.take(harness.terminalReceipts)).status, "completed");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
+      ),
+    ),
+  );
+
+  it.effect("fails an Auto mode reply when Claude could not check a tool call", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("unchecked-claude-action"),
+          text: "Continue.",
+          attachments: [],
+        }),
+      );
+      yield* Queue.offer(
+        harness.sdkMessages,
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000613",
+          result: "I could not run the tool.",
+          isError: true,
+          permissionDenials: [
+            {
+              tool_name: "Bash",
+              tool_use_id: "unchecked-action",
+              tool_input: {},
+              auto_mode_unchecked: "no_check_in_session",
+            },
+          ],
+        }),
+      );
+      const terminal = yield* Queue.take(harness.terminalReceipts);
+      assert.equal(terminal.status, "failed");
+      if (terminal.status !== "failed") return;
+      assert.equal(terminal.failure.code, "auto_mode_unchecked");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, NodeServices.layer),
+      ),
+    ),
+  );
 
   it.effect("names an expired Claude login instead of the terminal API error", () =>
     Effect.gen(function* () {
@@ -8349,7 +8529,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   readAppliedSettings: Effect.succeed(
                     appliedModel(CLAUDE_TEST_MODEL_SELECTION.model),
                   ),
-                  setPermissionMode: () => Effect.void,
+                  setPermissionMode: (mode) => Effect.succeed(mode),
                   stopTask: () => Effect.void,
                   interrupt: Effect.void,
                   // The first CLI process keeps streaming until the test ends
@@ -8615,7 +8795,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                     applySelection: () => Effect.void,
                     setHostPermissions: () => Effect.void,
                     readAppliedSettings: Effect.succeed(appliedModel(openInput.options.model)),
-                    setPermissionMode: () => Effect.void,
+                    setPermissionMode: (mode) => Effect.succeed(mode),
                     stopTask: () => Effect.void,
                     interrupt: Effect.void,
                     close: Queue.shutdown(queue),
@@ -9471,6 +9651,15 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             entry.type === "emit_inbound"
               ? [claudeSdkFrame({ ...(entry.frame as object), session_id: WAKE_NATIVE_SESSION })]
               : [],
+          );
+          frames.push(
+            claudeSdkFrame({
+              ...wakeNotification,
+              task_id: "orphaned-workflow",
+              status: "failed",
+              reason: "unfinished_at_resume",
+              task_type: "local_workflow",
+            }),
           );
           // Source synchronization yields after openQuery starts reading the
           // CLI stream, before the first real turn attaches. This is where
@@ -13565,7 +13754,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   readAppliedSettings: Effect.succeed(
                     appliedModel(CLAUDE_TEST_MODEL_SELECTION.model),
                   ),
-                  setPermissionMode: () => Effect.void,
+                  setPermissionMode: (mode) => Effect.succeed(mode),
                   stopTask: () => Effect.void,
                   interrupt: Effect.void,
                   // End this process stream so openQuery can replace it.
@@ -13758,7 +13947,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                     readAppliedSettings: Effect.succeed(
                       appliedModel(CLAUDE_TEST_MODEL_SELECTION.model),
                     ),
-                    setPermissionMode: () => Effect.void,
+                    setPermissionMode: (mode) => Effect.succeed(mode),
                     stopTask: () => Effect.void,
                     interrupt: Effect.void,
                     close: Queue.shutdown(sdkMessages),
@@ -14003,7 +14192,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                     readAppliedSettings: Effect.succeed(
                       appliedModel(CLAUDE_TEST_MODEL_SELECTION.model),
                     ),
-                    setPermissionMode: () => Effect.void,
+                    setPermissionMode: (mode) => Effect.succeed(mode),
                     stopTask: () => Effect.void,
                     interrupt: Effect.void,
                     close: Queue.shutdown(sdkMessages),
@@ -14205,7 +14394,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   readAppliedSettings: Effect.succeed(
                     appliedModel(CLAUDE_TEST_MODEL_SELECTION.model),
                   ),
-                  setPermissionMode: () => Effect.void,
+                  setPermissionMode: (mode) => Effect.succeed(mode),
                   stopTask: () => Effect.void,
                   interrupt: Effect.void,
                   close: Queue.shutdown(sdkMessages),
@@ -14391,7 +14580,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                     readAppliedSettings: Effect.succeed(
                       appliedModel(CLAUDE_TEST_MODEL_SELECTION.model),
                     ),
-                    setPermissionMode: () => Effect.void,
+                    setPermissionMode: (mode) => Effect.succeed(mode),
                     stopTask: () => Effect.void,
                     interrupt: Effect.void,
                     close: Queue.shutdown(sdkMessages),
@@ -14533,7 +14722,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                     readAppliedSettings: Effect.succeed(
                       appliedModel(CLAUDE_TEST_MODEL_SELECTION.model),
                     ),
-                    setPermissionMode: () => Effect.void,
+                    setPermissionMode: (mode) => Effect.succeed(mode),
                     stopTask: () => Effect.void,
                     interrupt: Effect.void,
                     close: Queue.shutdown(sdkMessages),

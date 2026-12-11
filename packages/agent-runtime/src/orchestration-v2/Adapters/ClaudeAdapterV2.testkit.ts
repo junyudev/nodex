@@ -817,7 +817,7 @@ function makeReplayQueryRunner(
     return frame;
   };
 
-  const replayEffect = (tryEffect: () => void) =>
+  const replayEffect = <A>(tryEffect: () => A) =>
     Effect.try({
       try: tryEffect,
       catch: (cause) => replayQueryRunnerError(transcript, cause),
@@ -865,6 +865,7 @@ function makeReplayQueryRunner(
               type: "query.set_permission_mode",
               mode,
             });
+            return mode;
           }),
         getTaskOutput: () =>
           Effect.fail(

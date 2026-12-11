@@ -59,8 +59,9 @@ This exercises the CLI's SDK MCP handling, the signed Desktop Tool process chain
 and the Session Browser surface in a disposable Profile without provider charges.
 The Messages server never forwards traffic; unexpected requests fail closed.
 The test loads the Browser skill through the CLI and resolves its bootstrap path
-from the skill result. Title-generation requests share the Messages endpoint and
-must be handled separately from the first Session request. Browser verification
+from the skill result. Title generation and Composer predictions share the Messages
+endpoint. The smoke answers them independently of the Desktop Tool exchanges.
+Browser verification
 captures the actual page; synthetic images prove only image transport. Computer
 Use is checked only for capability advertisement;
 no desktop applications are controlled.

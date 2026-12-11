@@ -141,6 +141,7 @@ export const deriveClaudeTurnOutcome = (
     Boolean(hints.authenticationFailure) ||
     startup === "gateway_signin_required" ||
     startup === "org_verify_failed" ||
+    startup === "org_signin_ended" ||
     startup === "org_pin_api_key_conflict";
   return {
     status: "failed",

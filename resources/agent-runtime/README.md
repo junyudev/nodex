@@ -190,7 +190,8 @@ executable on demand as a Component for API key and Nodex credit connections.
 The app carries the Agent SDK and fetches the SDK's matching native package from
 npm when those connections need it. The Profile keeps the verified executable
 and its upstream license. A regular Claude connection runs the person's
-configured Claude Code.
+configured Claude Code. Nodex supplies its MCP servers through SDK initialization,
+which requires Claude Code 2.1.326 or newer.
 
 [The Claude Code lock](claude-code.lock.json) pins the SDK version, registry
 archive, and executable. After updating the Agent SDK, run

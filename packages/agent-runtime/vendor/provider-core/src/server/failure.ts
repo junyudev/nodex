@@ -144,6 +144,11 @@ function knownCause(cause: unknown): KnownCause {
             message: stringField(cause, "message"),
             code: NODEX_FAILURE_CODES.backgroundWorkBlocks,
           };
+        case "ClaudeStartupError":
+          return {
+            message: stringField(cause, "message"),
+            code: stringField(cause, "code"),
+          };
         case "ClaudeModelNotAppliedError":
           return { message: stringField(cause, "message"), code: NODEX_FAILURE_CODES.modelNotApplied };
         case "ContextHandoffDeliveryUncertainError":

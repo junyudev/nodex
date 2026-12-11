@@ -90,7 +90,9 @@ apply; the last lineup stays in effect until a later report replaces it. Nodex d
 The selected executable and any explicit PATH remain authoritative. For automatic discovery,
 Nodex checks the Desktop PATH, recovered login-shell PATH and common installation directories.
 Claude keeps the account and credential settings of the selected instance. Nodex's Agent SDK
-and the selected Claude Code executable are updated independently.
+and the selected Claude Code executable are updated independently. Claude Code receives Nodex's
+tools when it starts, which needs Claude Code 2.1.326 or newer; an older selected executable shows
+that it needs an update before a chat can start.
 
 OpenCode discovery selects the native HTTP metadata protocol for OpenCode 1.x or 2.x. It offers
 models from connected providers and preserves exact provider/model identifiers,

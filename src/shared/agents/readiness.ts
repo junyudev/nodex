@@ -75,6 +75,10 @@ function providerProblem({
   if (provider.issue === "account-unavailable") return { kind: "no-connection" };
   if (provider.issue === "unresponsive") return { kind: "not-responding" };
   if (provider.status === "error") return { kind: "could-not-start" };
+  // A version this Nodex release cannot run asks for the version its policy names.
+  const compatibility = provider.compatibilityAdvisory;
+  if (compatibility?.status === "broken" && compatibility.recommendedVersion)
+    return { kind: "needs-update", version: compatibility.recommendedVersion };
   if (definition.setup?.models === "discover" && provider.discovery?.status !== "ready")
     return {
       kind: provider.discovery?.status === "failed" ? "connection-failed" : "not-connected",
