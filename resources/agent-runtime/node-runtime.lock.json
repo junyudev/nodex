@@ -1,24 +1,24 @@
 {
   "schemaVersion": 1,
-  "version": "24.22.3",
-  "licenseSha256": "5888dbb9a1d2b18f2c3e6c5f6af1b39de658372b402a0577b002777f14c62ace",
+  "version": "24.24.0",
+  "licenseSha256": "0d3371e921ea91519c5fb046f169eb2fb3ac3a9cee53d06a7e87604425dc491b",
   "builds": {
     "darwin-arm64": {
-      "sha256": "ba7073582822078d8c90bca3facacc46690bc5366fab4b815aeef9148cd6e854",
-      "size": 122586000,
+      "sha256": "83f766c7d54f39f0f8f99bf6ae4364c1db505399c2fb270155d3d975d2789c37",
+      "size": 122846176,
       "archive": {
-        "name": "node-v24.22.3-darwin-arm64.tar.gz",
-        "sha256": "ff6e17d4874b76d272212b908cc020d6e815fba5a6c7eaaa06add725840307fd",
-        "size": 53084299
+        "name": "node-v24.24.0-darwin-arm64.tar.gz",
+        "sha256": "a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14",
+        "size": 53188409
       }
     },
     "win32-arm64": {
-      "sha256": "172e320db179ce416fc012b96b9917dacfb442beb081de57c4deaed7b5a24644",
-      "size": 82173768
+      "sha256": "d195496fd982b3eb399836039a4e94a110c887aa500d33ac3e4c0a4f347de096",
+      "size": 80497992
     },
     "win32-x64": {
-      "sha256": "86fc4785327db5f5c7558dc6156c543b433c313e813a222e088086222ab4afa6",
-      "size": 93944648
+      "sha256": "48d1892809ac34d21aed7b21b3fbf6d6a4273b34a6637215e02f2d8fcefcb38e",
+      "size": 91081032
     }
   }
 }
