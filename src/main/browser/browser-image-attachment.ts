@@ -1,6 +1,8 @@
 import path from "node:path";
-import { MAX_MANAGED_IMAGE_BYTES } from "../../shared/managed-assets";
+import { IMAGE_SIZE_LIMIT_MESSAGE, MAX_IMAGE_BYTES } from "../../shared/managed-assets";
 import { isSupportedImageMimeType } from "../local-store/assets";
+
+const tooLarge = () => new Error(IMAGE_SIZE_LIMIT_MESSAGE);
 
 const ALLOWED_BROWSER_IMAGE_PROTOCOLS = new Set(["blob:", "data:", "http:", "https:"]);
 
@@ -48,15 +50,15 @@ function imageName(url: URL, mimeType: string): string {
 
 async function readBoundedResponseBody(response: Response): Promise<Uint8Array> {
   const declaredLength = Number.parseInt(response.headers.get("content-length") ?? "", 10);
-  if (Number.isFinite(declaredLength) && declaredLength > MAX_MANAGED_IMAGE_BYTES) {
-    throw new Error("Image exceeds 10MB attachment limit");
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_IMAGE_BYTES) {
+    throw tooLarge();
   }
 
   const reader = response.body?.getReader();
   if (!reader) {
     const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.byteLength > MAX_MANAGED_IMAGE_BYTES) {
-      throw new Error("Image exceeds 10MB attachment limit");
+    if (bytes.byteLength > MAX_IMAGE_BYTES) {
+      throw tooLarge();
     }
     return bytes;
   }
@@ -67,9 +69,9 @@ async function readBoundedResponseBody(response: Response): Promise<Uint8Array> 
     const result = await reader.read();
     if (result.done) break;
     totalBytes += result.value.byteLength;
-    if (totalBytes > MAX_MANAGED_IMAGE_BYTES) {
+    if (totalBytes > MAX_IMAGE_BYTES) {
       await reader.cancel("Image exceeds attachment limit");
-      throw new Error("Image exceeds 10MB attachment limit");
+      throw tooLarge();
     }
     chunks.push(result.value);
   }

@@ -22,6 +22,7 @@ import { AgentRuntimeSessionActivity } from "../../agent-runtime/AgentRuntimeSes
 import { testLayer } from "../../app/MainConfig";
 import { layer as callbacks, ScopedCallbackRuntime } from "../../app/ScopedCallbackRuntime";
 import { ElectronIpc } from "../../platform/electron/ElectronIpc";
+import { toElectronIpcRendererError } from "../../platform/electron/electron-ipc-error";
 import { makeTestElectronIpc } from "../../platform/electron/ElectronIpc.test-support";
 import { WindowRuntime } from "../../window-runtime/WindowRuntime";
 import { live } from "./AgentRuntimeIpc";
@@ -469,7 +470,16 @@ describe("AgentRuntimeIpc", () => {
       const event = f.event(1);
       const result = yield* handler(event, input);
       assert.deepEqual(result, { sequence: 17 });
-      assert.deepEqual(f.calls, [input]);
+      // A pasted screenshot travels inline at full size; the Host fits it, admission never refuses it.
+      const screenshot = {
+        ...input,
+        message: {
+          ...input.message,
+          images: [{ source: `data:image/png;base64,${"A".repeat(16_000_000)}` }],
+        },
+      };
+      assert.deepEqual(yield* handler(event, screenshot), { sequence: 17 });
+      assert.deepEqual(f.calls, [input, screenshot]);
       const rejected = yield* handler(event, {
         ...input,
         message: {
@@ -477,8 +487,13 @@ describe("AgentRuntimeIpc", () => {
           images: Array.from({ length: 21 }, () => ({ source: "/new.png" })),
         },
       }).pipe(Effect.result);
-      assert.strictEqual(rejected._tag, "Failure");
-      assert.deepEqual(f.calls, [input]);
+      if (rejected._tag !== "Failure") throw new Error("Expected admission to refuse 21 images");
+      // A validation report never reaches the person as their message.
+      assert.strictEqual(
+        toElectronIpcRendererError(rejected.failure).message,
+        "The requested operation could not be completed",
+      );
+      assert.deepEqual(f.calls, [input, screenshot]);
     }),
   );
 });

@@ -1,6 +1,7 @@
 import { ProjectSessionPlacementSchema } from "./session-order";
 import { CHAT_REPLY_PREVIEW_BATCH_LIMIT } from "../chat-reply-preview";
 import { PROMPT_TURN_READ_LIMIT } from "../prompt-turn";
+import { MAX_IMAGE_DATA_URL_LENGTH } from "../managed-assets";
 import { z } from "zod";
 import { RUNTIME_WORK_ID_PATTERN } from "../diagnostics/runtime-work";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@nodex/agent-runtime/contracts";
@@ -89,7 +90,8 @@ export const AgentRuntimeMessageSchema = z
       .array(
         z
           .object({
-            source: z.string().min(1).max(7_400_000),
+            // Inline images reach the Host's fitter at the size it takes, never refused earlier.
+            source: z.string().min(1).max(MAX_IMAGE_DATA_URL_LENGTH),
             caption: z.string().max(2_000).optional(),
           })
           .strict(),

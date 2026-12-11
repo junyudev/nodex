@@ -27,7 +27,7 @@ import { AgentRuntimeSessionActivity } from "../main/agent-runtime/AgentRuntimeS
 import { AgentsMap } from "../main/agent-runtime/AgentsMap";
 import { ChatSearch, live as chatSearch } from "../main/chat-search/ChatSearch";
 import { live as backendRegistry } from "../main/agent-backend/AgentBackendRegistry";
-import { live as imageFitting } from "../main/platform/node/HostImageFitting";
+import { live as imageFitting } from "../main/platform/node/ImageFitting";
 import { CodexGitProbe, make as makeGitProbe } from "../main/codex-application/CodexGitProbe";
 import { live as chatWorktrees } from "../main/codex-application/AgentChatWorktrees";
 import {

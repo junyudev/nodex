@@ -7,6 +7,7 @@ import {
   rm,
   stat,
   symlink,
+  truncate,
   utimes,
   writeFile,
 } from "node:fs/promises";
@@ -57,10 +58,8 @@ import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { NodeFileWatchHost, type NativeFileWatchFactory } from "./file-watch-host";
-import {
-  COMPOSER_PICKED_IMAGE_MAX_BYTES,
-  prepareComposerPickedFile,
-} from "./composer-picked-files";
+import { prepareComposerPickedFile } from "./composer-picked-files";
+import { MAX_IMAGE_BYTES } from "../shared/managed-assets";
 
 describe("workspace-files-service", () => {
   describe("workspace-files-service", () => {
@@ -1074,16 +1073,20 @@ describe("composer-picked-files", () => {
       expect("imageDataUrl" in pickedFile).toBe(false);
     });
 
-    test("does not embed bytes for oversized images", async () => {
+    test("reports the size of an image over the bound instead of embedding it", async () => {
       const dir = await createTempDir();
       const imagePath = path.join(dir, "huge.png");
-      await writeFile(imagePath, Buffer.alloc(COMPOSER_PICKED_IMAGE_MAX_BYTES + 1));
+      await writeFile(imagePath, "");
+      await truncate(imagePath, MAX_IMAGE_BYTES + 1);
 
       const pickedFile = await prepareComposerPickedFile(imagePath);
 
-      expect(pickedFile.label).toBe("huge.png");
-      expect("bytes" in pickedFile).toBe(false);
-      expect("imageDataUrl" in pickedFile).toBe(false);
+      expect(pickedFile).toEqual({
+        label: "huge.png",
+        path: imagePath,
+        bytes: MAX_IMAGE_BYTES + 1,
+        mimeType: "image/png",
+      });
     });
 
     test("does not embed bytes for directories with image-like names", async () => {

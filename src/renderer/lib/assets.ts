@@ -1,7 +1,8 @@
 import { LruCache } from "./lru-cache";
 import { getIntl } from "@/lib/i18n";
 import {
-  MAX_MANAGED_IMAGE_BYTES,
+  MAX_IMAGE_BYTES,
+  MAX_IMAGE_SIZE_LABEL,
   MAX_MANAGED_RESOURCE_BYTES,
   type ManagedResourceSaveResult,
 } from "../../shared/managed-assets";
@@ -81,12 +82,12 @@ function fileToUploadInput(file: File, bytes: Uint8Array) {
 }
 
 export async function uploadImageAsset(file: File): Promise<string> {
-  if (file.size > MAX_MANAGED_IMAGE_BYTES) {
+  if (file.size > MAX_IMAGE_BYTES) {
     throw new Error(
-      getIntl().formatMessage({
-        id: "lib.assets.imageLimit",
-        defaultMessage: "Image exceeds 10MB upload limit",
-      }),
+      getIntl().formatMessage(
+        { id: "lib.assets.imageLimit", defaultMessage: "Images can be up to {limit}" },
+        { limit: MAX_IMAGE_SIZE_LABEL },
+      ),
     );
   }
   const result = await invokePlainCommand(

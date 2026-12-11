@@ -2,14 +2,11 @@ import { createHash } from "node:crypto";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { vi } from "vitest";
+import sharp from "sharp";
 import type { ReadFileBytesInput, LibraryFileVersion } from "../../shared/library-files";
 import type { LibraryModuleReadRequest } from "../../shared/library-module";
-import {
-  AgentImageFitting,
-  fitWithImageCodec,
-  type EncodableImage,
-  AGENT_IMAGE_LIMITS,
-} from "../../main/agent-backend/AgentImageFitting";
+import { AGENT_IMAGE_LIMITS } from "../../main/agent-backend/AgentImageFitting";
+import { live as imageFittingLayer } from "../../main/platform/node/ImageFitting";
 import {
   NativePromptImages,
   layer as nativePromptImagesLayer,
@@ -149,62 +146,36 @@ it.effect(
     }),
 );
 
-it.effect.each(["empty", "zero-width", "zero-height"] as const)(
-  "decodes small images and omits an %s image without dropping the next marker",
-  (failure) =>
-    Effect.gen(function* () {
-      const valid = new Uint8Array(
-        Buffer.from(
-          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==",
-          "base64",
-        ),
-      );
-      const encode = vi.fn(() => {
-        throw new Error("Small images must retain their bytes");
-      });
-      const decode = vi.fn((input: Uint8Array): EncodableImage => {
-        const corrupt = input.byteLength === bytes.byteLength;
-        return {
-          isEmpty: () => corrupt && failure === "empty",
-          getSize: () => ({
-            width: corrupt && failure === "zero-width" ? 0 : 1,
-            height: corrupt && failure === "zero-height" ? 0 : 1,
-          }),
-          resize: encode,
-          toPNG: encode,
-          toJPEG: encode,
-        };
-      });
-      const native = yield* NativePromptImages.pipe(
-        Effect.provide(nativePromptImagesLayer),
-        Effect.provideService(AgentImageFitting, { fit: fitWithImageCodec(decode) }),
-        Effect.provideService(TemporaryAssets, {} as TemporaryAssets["Service"]),
-      );
-      const { load } = harness(
-        {
-          corrupt: { mimeType: "image/png", bytes },
-          valid: { mimeType: "image/png", bytes: valid },
-        },
-        native,
-      );
-      const loaded = yield* load([
-        { source: "nodex://files/corrupt", file_id: "corrupt", content_hash: hash },
-        {
-          source: "nodex://files/valid",
-          file_id: "valid",
-          content_hash: createHash("sha256").update(valid).digest("hex"),
-        },
-      ]);
-      assert.deepEqual(loaded.attachedMarkers, [2]);
-      assert.deepEqual(loaded.images, [
-        { mediaType: "image/png", data: Buffer.from(valid).toString("base64") },
-      ]);
-      assert.deepEqual(
-        decode.mock.calls.map(([input]) => input.byteLength),
-        [bytes.byteLength, valid.byteLength],
-      );
-      assert.strictEqual(encode.mock.calls.length, 0);
-    }),
+it.effect("omits a corrupt small image and preserves the next image's bytes and marker", () =>
+  Effect.gen(function* () {
+    const valid = yield* Effect.promise(() =>
+      sharp({ create: { width: 8, height: 8, channels: 3, background: "#123456" } })
+        .png()
+        .toBuffer(),
+    );
+    const native = yield* NativePromptImages.pipe(
+      Effect.provide(nativePromptImagesLayer),
+      Effect.provide(imageFittingLayer),
+      Effect.provideService(TemporaryAssets, {} as TemporaryAssets["Service"]),
+    );
+    const { load } = harness(
+      {
+        corrupt: { mimeType: "image/png", bytes },
+        valid: { mimeType: "image/png", bytes: valid },
+      },
+      native,
+    );
+    const loaded = yield* load([
+      { source: "nodex://files/corrupt", file_id: "corrupt", content_hash: hash },
+      {
+        source: "nodex://files/valid",
+        file_id: "valid",
+        content_hash: createHash("sha256").update(valid).digest("hex"),
+      },
+    ]);
+    assert.deepEqual(loaded.attachedMarkers, [2]);
+    assert.deepEqual(loaded.images, [{ mediaType: "image/png", data: valid.toString("base64") }]);
+  }),
 );
 
 it.effect("finds reviewed bytes beyond the first version page after a File replacement", () =>

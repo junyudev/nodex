@@ -3,7 +3,6 @@ import { createHash, randomUUID } from "node:crypto";
 import { link, mkdir, mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import {
-  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   getProviderAttachmentLimitError,
 } from "@nodex/agent-runtime/contracts";
@@ -20,6 +19,7 @@ import type {
   CodexThreadGoalMaterializedDraft,
   CodexThreadGoalPastedTextAttachmentInput,
 } from "../../shared/types";
+import { MAX_IMAGE_BYTES } from "../../shared/managed-assets";
 import { ScopedCallbackRuntime } from "../app/ScopedCallbackRuntime";
 import { CodexGateway } from "../codex-runtime/CodexGateway";
 import {
@@ -52,8 +52,9 @@ const missingFile = (error: unknown): boolean => {
 };
 
 const readResource = async (resource: CodexAttachmentResource): Promise<Buffer> => {
+  // A Codex Thread fits an image it reads, so it takes any image Nodex takes.
   const maximum = resource.mimeType.startsWith("image/")
-    ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+    ? MAX_IMAGE_BYTES
     : PROVIDER_SEND_TURN_MAX_FILE_BYTES;
   if (
     !Number.isSafeInteger(resource.sizeBytes) ||

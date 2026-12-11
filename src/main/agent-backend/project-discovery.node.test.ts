@@ -2,7 +2,6 @@ import {
   describe,
   expect as expectNativePromptImages,
   it as itNativePromptImages,
-  vi,
 } from "vite-plus/test";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -37,7 +36,8 @@ import type {
   ProjectWorkspaceReadSnapshot,
 } from "../core-client/types";
 import { make, type SessionFolders } from "./SessionFolders";
-import { fitWithImageCodec, type EncodableImage, type FitPromptImage } from "./AgentImageFitting";
+import { fitPromptImages, type FitPromptImage } from "./AgentImageFitting";
+import { MAX_IMAGE_BYTES } from "../../shared/managed-assets";
 import { prepareNativePromptImages } from "./NativePromptImages";
 
 describe("project-discovery", () => {
@@ -558,30 +558,45 @@ describe("NativePromptImages", () => {
     }
   });
 
-  it("fits only the images over their share of what one message carries", async () => {
-    const read = () => ({ mimeType: "image/png", bytes: new Uint8Array(5 * MB) });
-    const fit = vi.fn<FitPromptImage>(async () => ({
+  it("fits only the images over the smaller of the per-image cap and their share", async () => {
+    const large = { mediaType: "image/png" as const, bytes: new Uint8Array(6 * MB) };
+    const small = { mediaType: "image/webp" as const, bytes: Uint8Array.of(1, 2, 3) };
+    const trim: FitPromptImage = async (image, budget) => ({
       mediaType: "image/jpeg",
-      bytes: new Uint8Array(3 * MB),
-    }));
-    // Five full-size screenshots share 20 MB, so each one is fitted to 4 MB.
-    const shared = await prepareNativePromptImages(
-      Array.from({ length: 5 }, () => ({ source: "nodex://assets/image.png" })),
-      read,
-      fit,
-    );
-    expect(shared.map((image) => image.mediaType)).toEqual(Array(5).fill("image/jpeg"));
-    expect(fit.mock.calls.map(([, budget]) => budget)).toEqual(Array(5).fill(4 * MB));
+      bytes: image.bytes.subarray(0, budget),
+    });
 
-    fit.mockClear();
-    // One screenshot within its own share is sent as it is.
-    const single = await prepareNativePromptImages(
-      [{ source: "nodex://assets/image.png" }],
-      () => ({ mimeType: "image/png", bytes: new Uint8Array(4 * MB) }),
-      fit,
+    const [single] = await fitPromptImages([large], trim);
+    expect(single?.bytes.byteLength).toBe(5 * MB);
+
+    const shared = await fitPromptImages([small, large, large, large, large, large], trim);
+    expect(shared[0]).toBe(small);
+    expect(shared.slice(1).map((image) => image.bytes.byteLength)).toEqual(
+      Array(5).fill(3_495_253),
     );
-    expect(single[0]?.mediaType).toBe("image/png");
-    expect(fit).not.toHaveBeenCalled();
+  });
+
+  it("accepts an inline image at the source limit and refuses oversized inputs", async () => {
+    const source = `data:image/webp;base64,${Buffer.alloc(MAX_IMAGE_BYTES).toString("base64")}`;
+    const read = () => ({ mimeType: "image/webp", bytes: new Uint8Array(MAX_IMAGE_BYTES + 1) });
+    const fit: FitPromptImage = async ({ bytes }) => ({
+      mediaType: "image/png",
+      bytes: bytes.byteLength === MAX_IMAGE_BYTES ? Uint8Array.of(1) : new Uint8Array(),
+    });
+    await expect(prepareNativePromptImages([{ source }], read, fit)).resolves.toEqual([
+      { mediaType: "image/png", data: "AQ==" },
+    ]);
+
+    // Adding another decoded byte can use up a padding character without extending the URL.
+    for (const oversized of [
+      `${source}A`,
+      `${source.slice(0, -2)}A=`,
+      "nodex://assets/image.webp",
+    ]) {
+      await expect(
+        prepareNativePromptImages([{ source: oversized }], read, unused),
+      ).rejects.toThrow("Images can be up to 64 MB");
+    }
   });
 
   it("says an image can't be read in words a person can act on, keeping the system's error", async () => {
@@ -626,47 +641,5 @@ describe("NativePromptImages", () => {
         async (image) => image,
       ),
     ).rejects.toThrow("too large to send");
-  });
-
-  /** A decoded image whose encodings grow with its pixel count, as real ones roughly do. */
-  const image = (width: number, height: number, bytesPerPixel: { png: number; jpeg: number }) => {
-    const encoded = (perPixel: number) => new Uint8Array(Math.round(width * height * perPixel));
-    const decoded: EncodableImage = {
-      isEmpty: () => false,
-      getSize: () => ({ width, height }),
-      resize: (size) => image(size.width, size.height, bytesPerPixel),
-      toPNG: () => encoded(bytesPerPixel.png),
-      toJPEG: (quality) => encoded((bytesPerPixel.jpeg * quality) / 85),
-    };
-    return decoded;
-  };
-
-  it("keeps a screenshot PNG while it fits, and steps its size down before giving up", async () => {
-    const source = { mediaType: "image/png" as const, bytes: new Uint8Array(6 * MB) };
-    // A Retina screenshot: too large as it is, a sharp PNG once its longest edge is 2048px.
-    const screenshot = await fitWithImageCodec(() => image(5120, 2880, { png: 0.5, jpeg: 0.3 }))(
-      source,
-      5 * MB,
-    );
-    expect(screenshot.mediaType).toBe("image/png");
-    expect(screenshot.bytes.byteLength).toBeLessThanOrEqual(5 * MB);
-
-    // A photo that never fits as PNG becomes JPEG.
-    const photo = await fitWithImageCodec(() => image(4000, 3000, { png: 3, jpeg: 0.5 }))(
-      source,
-      4 * MB,
-    );
-    expect(photo.mediaType).toBe("image/jpeg");
-    expect(photo.bytes.byteLength).toBeLessThanOrEqual(4 * MB);
-
-    await expect(
-      fitWithImageCodec(() => image(4000, 3000, { png: 30, jpeg: 30 }))(source, 1 * MB),
-    ).rejects.toThrow("too large to send");
-    await expect(
-      fitWithImageCodec(() => ({ ...image(1, 1, { png: 1, jpeg: 1 }), isEmpty: () => true }))(
-        source,
-        MB,
-      ),
-    ).rejects.toThrow("could not be read");
   });
 });

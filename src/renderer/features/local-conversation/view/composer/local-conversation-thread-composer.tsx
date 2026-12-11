@@ -1588,7 +1588,7 @@ async function pickAndAddComposerFiles({
         continue;
       }
 
-      if (pickedFile.imageDataUrl) nextImageFiles.push(pickedFile);
+      nextImageFiles.push(pickedFile);
     }
 
     if (attachmentGenerationRef.current !== generation) {

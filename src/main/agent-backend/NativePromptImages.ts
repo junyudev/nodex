@@ -7,19 +7,22 @@ import * as Layer from "effect/Layer";
 import type { AgentPromptImage } from "../../shared/agent-conversation";
 import type { CodexPromptImageInput } from "../../shared/types";
 import { parseAssetSource } from "../../shared/assets";
+import {
+  IMAGE_SIZE_LIMIT_MESSAGE,
+  MAX_IMAGE_BYTES,
+  MAX_IMAGE_DATA_URL_LENGTH,
+} from "../../shared/managed-assets";
 import { TemporaryAssets } from "../local-store/TemporaryAssets";
 import {
   AGENT_IMAGE_LIMITS,
   AgentImageFitting,
   fitPromptImages,
+  unreadableImage,
   type FitPromptImage,
   type PromptImageBytes,
 } from "./AgentImageFitting";
 import { agentRuntimeError } from "./AgentRuntimeError";
 import type { AgentRuntimeError } from "./AgentRuntimeError";
-
-const MAX_IMAGE_BYTES = AGENT_IMAGE_LIMITS.imageBytes;
-const MAX_SOURCE_BYTES = AGENT_IMAGE_LIMITS.sourceBytes;
 
 const types = new Map<string, AgentPromptImage["mediaType"]>([
   [".png", "image/png"],
@@ -31,10 +34,6 @@ const types = new Map<string, AgentPromptImage["mediaType"]>([
 
 export const isNativePromptImageType = (mimeType: string): boolean =>
   [...types.values()].some((type) => type === mimeType);
-
-/** What a person can act on; the path and the system's error stay in the cause. */
-const unreadableImage = (cause: unknown): Error =>
-  new Error("An image can’t be read. Remove it or add it again.", { cause });
 
 const toPromptImage = ({ mediaType, bytes }: PromptImageBytes): AgentPromptImage => ({
   mediaType,
@@ -60,14 +59,15 @@ export async function prepareNativePromptImages(
       try {
         asset = readManaged(source);
       } catch (cause) {
+        if (cause instanceof Error && cause.message === IMAGE_SIZE_LIMIT_MESSAGE) throw cause;
         throw unreadableImage(cause);
       }
       bytes = asset.bytes;
       mediaType = [...types.values()].find((type) => type === asset.mimeType);
     } else if (source.startsWith("data:")) {
+      if (source.length > MAX_IMAGE_DATA_URL_LENGTH) throw new Error(IMAGE_SIZE_LIMIT_MESSAGE);
       const match = /^data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/=]+)$/u.exec(source);
-      if (!match || source.length > MAX_SOURCE_BYTES * 1.4)
-        throw new Error("Attach a valid PNG, JPEG, GIF or WebP image");
+      if (!match) throw new Error("Attach a valid PNG, JPEG, GIF or WebP image");
       mediaType = match[1] as AgentPromptImage["mediaType"];
       bytes = Buffer.from(match[2]!, "base64");
     } else {
@@ -78,16 +78,21 @@ export async function prepareNativePromptImages(
         throw unreadableImage(cause);
       });
       try {
-        const stat = await file.stat();
-        if (!stat.isFile() || stat.size > MAX_SOURCE_BYTES)
-          throw new Error("Each image must be at most 64 MB");
-        bytes = await file.readFile();
+        const stat = await file.stat().catch((cause: unknown) => {
+          throw unreadableImage(cause);
+        });
+        if (!stat.isFile()) throw unreadableImage();
+        if (stat.size > MAX_IMAGE_BYTES) throw new Error(IMAGE_SIZE_LIMIT_MESSAGE);
+        bytes = await file.readFile().catch((cause: unknown) => {
+          throw unreadableImage(cause);
+        });
       } finally {
         await file.close();
       }
     }
-    if (!mediaType || !bytes.byteLength || bytes.byteLength > MAX_SOURCE_BYTES)
-      throw new Error("Attach a supported image of at most 64 MB");
+    if (bytes.byteLength > MAX_IMAGE_BYTES) throw new Error(IMAGE_SIZE_LIMIT_MESSAGE);
+    if (!mediaType) throw new Error("Attach a valid PNG, JPEG, GIF or WebP image");
+    if (!bytes.byteLength) throw unreadableImage();
     prepared.push({ mediaType, bytes });
   }
   return (await fitPromptImages(prepared, fit)).map(toPromptImage);
@@ -125,12 +130,12 @@ export const layer = Layer.effect(
       materialize: (image) =>
         Effect.tryPromise({
           try: async () => {
-            if (image.data.length > MAX_IMAGE_BYTES * 1.4)
+            if (image.data.length > AGENT_IMAGE_LIMITS.imageBytes * 1.4)
               throw new Error("The native image exceeds its size limit");
             const bytes = Buffer.from(image.data, "base64");
             if (
               !bytes.byteLength ||
-              bytes.byteLength > MAX_IMAGE_BYTES ||
+              bytes.byteLength > AGENT_IMAGE_LIMITS.imageBytes ||
               ![...types.values()].includes(image.mediaType)
             )
               throw new Error("The native image is invalid");
@@ -156,7 +161,7 @@ export const layer = Layer.effect(
         }),
       validate: (image) =>
         Effect.tryPromise({
-          try: () => fit(image, MAX_SOURCE_BYTES),
+          try: () => fit(image, MAX_IMAGE_BYTES),
           catch: failure,
         }).pipe(Effect.asVoid),
       fit: (images) =>
