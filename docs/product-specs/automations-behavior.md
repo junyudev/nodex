@@ -113,17 +113,21 @@ bots and CI, supply evidence only; they never grant work or change Automations.
 
 The editor's When selector switches between On a schedule and When something
 happens on GitHub; switching back restores the trigger edited before. Event Automations
-begin in Dry run. Recent decisions show matched and unmatched judgements and
+begin in Dry run. Their Runs show matched and unmatched judgements and
 their reasons, so the person can review them before choosing Run. In Inbox Activity,
 an assessment offers `How Nodex decided` to open its decision run.
 
 ## Clock Triggers and decisions
 
 Each observed due time produces one immutable clock Trigger with semantic key
-`clock:<automation>:<schedule revision>:<due instant>`. A decision records Trigger
-references, inputs, reason, frozen action and authority, state and proposal,
-Page and dispatch links. States are held, admitted, completed, failed, skipped
-and withdrawn. Execution attempts retain their own leases and run identities.
+`clock:<automation>:<schedule revision>:<due instant>`. A decision is one occurrence:
+it exists from the moment its trigger fires, whether or not a chat ever starts. It records
+how it began (its schedule, Run now, its Ask first message, or a matched event), Trigger
+references, inputs, frozen action and authority, state and proposal, Page and dispatch
+links, and, when it failed, its failure. States are held, admitted, completed, failed,
+skipped and withdrawn. Execution attempts retain their own leases and run identities.
+An event assessment also records its written judgement; other occurrences carry no reason
+text.
 
 Only the outstanding overdue occurrence is materialized after missed time; the
 clock then advances beyond now. It does not replay every interval missed offline.
@@ -211,7 +215,8 @@ starts once the chat is free. A person-admitted heartbeat still waits for a busy
 chat, but bypasses its foreground requirement.
 
 Run now creates a durable manual dispatch and uses the same execution path as a
-clock occurrence. Committed Automation changes wake the Host without waiting for its
+clock occurrence. Its row appears in the Automation's history at once and shows Starting,
+then Running with its chat. Committed Automation changes wake the Host without waiting for its
 safety poll. Before native dispatch, the Host rechecks the exact Run, decision
 and live lease after workspace preparation; a withdrawn preparation cannot start. Dry run still records only. Stable run, launch, Session and
 message identities exist before preparation; a crash can retry unfinished
@@ -220,18 +225,73 @@ starts a hidden replacement. Terminal failures and timeout or interruption
 cancel only the exact accepted Turn. Automated Turns do not wait for interactive
 questions or approvals.
 
+### Failures
+
+Every failure, on every path, is recorded the same way on its occurrence: the stage where it
+stopped (before start, preparing its workspace, or in its chat), a stable code with the values
+its sentence names, the original error as bounded detail, and one fix. Scheduled runs, Run
+now, Ask first and event-matched work record the identical structure, so readers show the
+reason in their own language. A failure never hides its run: Nodex archives nothing, and only
+a person can archive a run from its history.
+
+| Stage        | Codes                                                                                                             | Fix                 |
+| ------------ | ----------------------------------------------------------------------------------------------------------------- | ------------------- |
+| Before start | Model off or unavailable                                                                                          | Choose model        |
+| Before start | Agent unavailable                                                                                                 | Open Agent settings |
+| Before start | No folder, folder missing, Project unavailable, runbook deleted, chat unavailable or on another Agent, owner left | Edit Automation     |
+| Before start | Automation changed before the run started                                                                         | Run again           |
+| Preparing    | Workspace could not be prepared                                                                                   | Run again           |
+| In the chat  | Run ended with an error, stopped at a question or approval, ran past its time limit                               | Open chat           |
+| In the chat  | Usage limit reached, Nodex stopped before it finished                                                             | Run again           |
+
+Before Nodex creates a run's work Page or chat, it checks the same conditions it reports
+before start. A run that fails anyway before its chat begins removes the work Page it created
+when nobody has touched it. A failed run's work Page raises no failed Inbox Turn of its own;
+its Automation's Problem speaks for it.
+
+### Readiness
+
+Readiness is whether an Automation can start right now, from exactly the checks a run makes
+before it starts. Saving an Automation whose model is off is refused with that reason. An
+active Automation that could not start shows `Can't run · <reason>` on its sidebar row and a
+banner on its page with the fix, and its Run now waits for the fix. Readiness is a prediction:
+it changes as Settings, Agents, runbooks, Projects and folders change, and it never opens a
+Problem. Turning off a model in Settings › Agents names the active Automations that use it,
+offers to move them to another model of the same Agent, and shows `Used by N automations`
+beside each model they name. An Automation that names no model follows its Agent's default and
+is never stopped by a model turning off.
+
+### Problems
+
+When an occurrence fails, its Owner's Inbox shows one Problem for that Automation:
+`“<Automation>” couldn't run`, the reason, how many times in a row, and the fix. A later
+failure updates the same Problem; desktop notification happens once, when it opens. The
+Problem resolves when an occurrence of that Automation completes, or when the person edits,
+pauses or deletes it; Activity records the resolution. A run Nodex interrupted, or a person
+stopped, opens none. Each failed occurrence also keeps its own `Could not run` line in
+Activity.
+
+### Reports and quiet runs
+
+Nodex tells the Owner whether a run happened; the run's Agent decides whether it found
+something worth their attention. A run that finds something, or cannot do its job, calls
+`report_work` with ready, blocked or failed and a short summary: its work Page takes that
+Status, the Inbox shows it as a Turn, and the run reads as reported and unread. A run that
+finishes without reporting closes quietly and its work Page becomes Done. Run chats never send
+Inbox messages for results. A heartbeat's `NOTIFY` reports and `DONT_NOTIFY` closes quietly.
+
+The notification preference offers **When it has something to report**, the default, and
+**Every run**, under which a run that finishes without a report still reports with its final
+reply. Failures reach the Owner through the Problem under either. The preference applies to
+the Turn the Automation started, including Run now. A person's follow-up in the same chat uses
+the ordinary notification rules.
+
 Each new chat receives the Automation name and ID, previous run time and action text.
 Heartbeats continue their existing Session. There is no implicit cross-run
 memory file. A runbook is a live Library Page read at execution time, with its
 title and key; each chat links to it and may update its instructions for later
 runs. A missing or deleted runbook fails visibly until another Page or None is
 selected. Runbook content cannot edit Automation authority.
-
-With **Failed runs only**, successful and interrupted cron runs and heartbeats
-finish quietly. With the default preference, a heartbeat can ask to finish
-quietly. Failed Turns follow the ordinary attention rules. The preference
-applies to the Turn the Automation started, including Run now. A person's
-follow-up in the same chat uses the ordinary notification rules.
 
 A quiet run starts read. It appears dimmed in run history and stays out of unread
 counts and indicators. Finishing quietly leaves the chat's unread state alone
@@ -249,8 +309,8 @@ and event Automations surface their work through Pages.
 An imported Automation can start paused and retains its source Agent, home and
 Automation ID. Importing the same source again returns the existing Automation.
 Imported run history keeps the source times, title and folder and opens the
-existing chat in the Automation's Project. Those runs enter history as accepted
-and read, without starting work, creating a decision or sending a notification.
+existing chat in the Automation's Project. Those runs enter history read, as quiet or
+reported runs, without starting work, creating a decision or sending a notification.
 
 ## Automations surface
 
@@ -258,14 +318,22 @@ The rail, command palette and Page Automations property open `/automations`. The
 shows Automations, Search and New automation. Active Automations sort by next run, then paused
 Automations, then name; Active and Paused filters, search, loading and error recovery
 retain the existing behavior. Rows show name, mode, schedule, next run or paused
-state, waiting Inbox attention, running state and unread runs. Their actions are
+state, `Can't run · <reason>` when readiness fails, waiting Inbox attention, running state,
+a failing Automation's warning and unread runs. Their actions are
 Pause or Resume, Run now, Edit and Delete. Pause and Resume are optimistic and
 roll back with an error toast on failure.
 
-The selected Automation shows its condition, action, schedule, target and recent
-decisions with reasons. Cron runs can expand beneath it, newest first; a held
-decision opens its Inbox. Runs open only after Session binding and can be
-archived. A heartbeat opens its continued chat while retaining the Automations
+The selected Automation shows its condition, action, schedule, target, its readiness banner
+and its Runs: one row per occurrence, newest first, with time, how it began, its outcome and a
+line saying why it failed, what it reported, or what it did. Outcomes are waiting, starting,
+running, reported, quiet, stopped, didn't start, failed, skipped, withdrawn, not matched and
+dry run. A failed row opens in place with its stage, whether a chat began, attempts, the
+original error and the fix, plus Run again; the newest failure starts open. A scheduled run
+Nodex only reached after its time says it caught up. Streaks of quiet runs or unmatched events
+fold into one row, except the newest run. All, Reported and Failed filter the list. Cron runs
+also expand beneath the sidebar row from the same history; a run with a chat opens it, a run
+that never reached one opens the Automation, and a held decision opens its Inbox. Runs can be
+archived by a person. A heartbeat opens its continued chat while retaining the Automations
 sidebar. An unread run is read once its chat is shown in a focused window,
 however that chat was reached. A heartbeat's chat reads every beat it holds, and shows each
 beat's instructions and reply. Quiet beats collapse into expandable rows and consecutive quiet

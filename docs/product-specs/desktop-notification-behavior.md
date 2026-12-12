@@ -32,6 +32,11 @@ Nodex has these task notification families:
   says the Session needs approval and the body names the requested action. It has its own public
   identity but shares the question preference, open-only action and persistent lifecycle; it
   never answers the approval itself.
+- `automation-problem`: an Automation's Problem opened because one of its occurrences failed.
+  The title reads `“<Automation>” couldn't run` and the body is the failure's reason in the
+  display language. It is sent once per opened Problem, never again for later failures while
+  it stays open or when it resolves. It follows the Turn preference as a failed Turn does, and
+  clicking it opens the Automation in the current window.
 
 For native conversations, MCP elicitation, plan-implementation confirmation, setup context selection,
 and unsupported private requests do not produce desktop notifications.
@@ -201,9 +206,10 @@ Pending continuation is exact to the terminal state:
 - a pending steer does not suppress on its own.
 
 An Automation's saved notification preference takes precedence over the
-heartbeat decision. A quiet completion produces no desktop notification or
-phone push and leaves the chat's unread state alone. Failed Turns still enter
-the ordinary notification policy even if the heartbeat asked to stay quiet.
+heartbeat decision: **Every run** reports every finished run, and **When it has
+something to report** lets the run decide. A quiet completion produces no desktop
+notification or phone push and leaves the chat's unread state alone. A failed
+Automation run notifies through its Automation's Problem instead.
 Questions and approvals still ask for attention as soon as the chat needs them.
 
 The title is the normalized task title, falling back to `Turn complete`. The

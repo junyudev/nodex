@@ -1511,6 +1511,8 @@ attempts cannot mint a second execution for the same decision.
 Clock Automations own an optional Project identity; Core validates selected sources
 against that Project, and execution places the new Session in the same Project.
 Projectless runs receive independent workspaces.
+Every occurrence's outcome, including a structured failure on every path, is Core state;
+system code never archives a run, and failure attention is the Automation's Problem.
 A complete cursor-paginated background read, including archived runs, atomically
 rebuilds that projection. A newer committed mutation fences a stale read and
 forces a new canonical rebuild; successful definition/run mutations apply their
@@ -1520,8 +1522,8 @@ lookup capability; neither owns a parallel Map or synchronization policy. Core
 recovery triggers an immediate projection rebuild and
 clock Automation pass, while Main Scope closure interrupts every schedule and returns
 admitted leases. `AutomationExecution` owns provider-profile normalization,
-run-now admission, Cron and Heartbeat execution, worktree and projectless launch,
-run lifecycle projection, and archive-message capture. The scheduler and Automation
+readiness, run-now admission, Cron and Heartbeat execution, worktree and projectless launch,
+and report-based run settlement. The scheduler and Automation
 IPC compose that Effect capability directly through the Session application and
 scoped workspace owner. Agent Runtime admits and executes the exact message and
 Run; native provider callbacks do not independently mutate Automation results.

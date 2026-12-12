@@ -251,6 +251,9 @@ intent; it is not a resolution by itself.
 | `channel_failing`     | Three consecutive failed sends                            | Retry; Reconnect for permanent failure |
 | `credential_invalid`  | The selected GitHub credential or account is invalid      | Reconnect                              |
 
+Automations use the same lifecycle for `automation_failing`, scoped to one Automation and opened
+by its first failed occurrence; see [Automations Behavior](automations-behavior.md#problems).
+
 Open problems appear in the same Inbox projection and actionable badge as other
 waiting work. Reconnect opens GitHub settings. Open card opens the affected work
 so the person can start or select a chat. Selecting the first destination through

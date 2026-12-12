@@ -159,8 +159,9 @@ from the work chat's discussion with reviewers.
 ### Problem
 
 A Problem is a durable condition that needs a person's action: repeated Source,
-Delivery or Channel failures, an unresolved Delivery, or an invalid credential.
-It has one fix and remains open until its scope succeeds.
+Delivery or Channel failures, an unresolved Delivery, an invalid credential, or an
+Automation that failed. It has one fix and remains open until its scope succeeds; a
+failing Automation's Problem also closes when its Owner edits, pauses or deletes it.
 
 ### Activity
 

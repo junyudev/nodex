@@ -146,6 +146,11 @@ in; balance and account status reads keep working. Enabling Nodex restores decla
 for the current account. A Runtime that cannot confirm retirement within the bounded
 retirement period is stopped.
 
+Turning off a model that an active Automation names asks first: the confirmation names
+those Automations, offers to move them to another model of the same Agent that stays on, and
+otherwise lets them show `Can't run` until they use another model. Each model row says how
+many Automations name it. See [Automations Behavior](automations-behavior.md#readiness).
+
 Turning off a Nodex model cancels affected queued work and stops active work. Claude
 captures managed restrictions per native process, so tightening its Nodex policy also
 retires the existing managed Claude sessions, including allowed-model sessions on that
