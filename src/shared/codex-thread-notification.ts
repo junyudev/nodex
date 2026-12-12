@@ -183,8 +183,8 @@ export function quietAutomationTurnReason(
     "status" | "automationNotificationDecision" | "heartbeatAssistantMessage"
   >,
 ): "automation-dont-notify" | "heartbeat-dont-notify" | null {
-  if (event.status === "failed") return null;
   if (event.automationNotificationDecision === "DONT_NOTIFY") return "automation-dont-notify";
+  if (event.status === "failed") return null;
   if (
     event.automationNotificationDecision === null &&
     event.heartbeatAssistantMessage?.decision === "DONT_NOTIFY"
@@ -225,6 +225,15 @@ export function decideCodexTurnNotification(
 ): CodexNotificationDecision {
   const occurrence = decideCodexTurnOccurrence(event, policy);
   if (occurrence.type === "suppress") return occurrence;
+  return decideTurnNotificationPreference(policy);
+}
+
+export function decideTurnNotificationPreference(
+  policy: Pick<
+    CodexTurnNotificationPolicyFacts,
+    "turnMode" | "isAppForegrounded" | "isConversationSeen"
+  >,
+): CodexNotificationDecision {
   if (policy.turnMode === "off") {
     return { type: "suppress", reason: "setting-disabled" };
   }

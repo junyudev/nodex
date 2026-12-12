@@ -257,7 +257,7 @@ describe("codex-thread-notification-handler", () => {
       expect(background.shown[0]?.body).toBe("Approve the requested action to proceed.");
     });
 
-    test("muted automations notify on failure while respecting global notification settings", () => {
+    test("quiet and failed Automations leave Turn notifications to reports", () => {
       const runtime = setup();
       const emit = (target: ReturnType<typeof setup>, status: "completed" | "failed") =>
         target.source.eventListener?.({
@@ -272,16 +272,13 @@ describe("codex-thread-notification-handler", () => {
             visibleText: null,
             notificationMessage: null,
           },
-          automationNotificationDecision: automationNotificationDecision(
-            "failed_runs_only",
-            status,
-          ),
+          automationNotificationDecision: automationNotificationDecision("when_reported", status),
           hasPendingContinuation: false,
         });
       emit(runtime, "completed");
       expect(runtime.shown).toHaveLength(0);
       emit(runtime, "failed");
-      expect(runtime.shown).toHaveLength(1);
+      expect(runtime.shown).toHaveLength(0);
       const disabled = setup({ turnMode: "off", questionsEnabled: true, readbackEnabled: true });
       emit(disabled, "failed");
       expect(disabled.shown).toHaveLength(0);

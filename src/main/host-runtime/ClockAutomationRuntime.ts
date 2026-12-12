@@ -20,11 +20,15 @@ import {
   type InboxApplicationError,
 } from "../../host/inbox-application/InboxApplication";
 import type { AutomationApplicationError } from "../../host/automation-application/AutomationApplication";
-import type { AutomationExecutionError } from "../../host/automation-application/AutomationExecution";
+import {
+  AutomationExecutionError,
+  fail,
+} from "../../host/automation-application/AutomationExecutionError";
+import type { AutomationFailure } from "../../shared/automation-failure";
 import { CodexApplicationEventHub } from "../codex-application/CodexApplicationEventHub";
 import { CoreAuthority } from "../core-runtime/CoreAuthority";
 import { getLogger } from "../logging/logger";
-import { readActionableErrorMessage } from "../actionable-error-message";
+
 import {
   CLOCK_AUTOMATION_INTERVAL_MS,
   CLOCK_AUTOMATION_LEASE_DURATION_MS,
@@ -99,7 +103,7 @@ export const live = (
         automation.runs.settleInterrupted.pipe(
           Effect.tap((settled) =>
             Effect.sync(() => {
-              if (settled.archivedPendingCount > 0 || settled.pendingReviewCount > 0) {
+              if (settled > 0) {
                 events.publish({
                   kind: "codex",
                   value: {
@@ -125,15 +129,22 @@ export const live = (
       );
 
       const failClaim = (
-        leaseId: string,
+        claim: AutomationClaim,
         retryDelayMs: number | null,
-        reasonCode: string,
+        failure: AutomationFailure,
       ): Effect.Effect<void> =>
-        automation.automations.failLease(leaseId, retryDelayMs, reasonCode).pipe(
+        automation.automations.failLease(claim.leaseId, retryDelayMs, failure).pipe(
+          Effect.map((opened) => {
+            if (!opened) return;
+            events.publish({
+              kind: "automationProblemOpened",
+              value: { automationId: opened.automation_id, name: claim.definition.name, failure },
+            });
+          }),
           Effect.catch((error) =>
             Effect.sync(() => {
               logger.warn("Clock Automation lease settlement failed", {
-                leaseId,
+                leaseId: claim.leaseId,
                 error: operationCause(error),
               });
             }),
@@ -147,7 +158,7 @@ export const live = (
       ): Effect.Effect<void> =>
         Effect.gen(function* () {
           if (!(yield* authorityReady)) {
-            return yield* failClaim(claim.leaseId, intervalMs, "core_authority_unavailable");
+            return yield* failClaim(claim, intervalMs, fail("interrupted").failure);
           }
           const claimedRun: Effect.Effect<
             void,
@@ -180,19 +191,14 @@ export const live = (
           const failure = Option.getOrNull(Cause.findErrorOption(result.cause));
           const cause = failure?.cause;
           const retry = cause instanceof AutomationRetryError ? cause : null;
-          const failureReason = readActionableErrorMessage(failure, {
-            fallback: claim.purpose === "hold" ? "hold_failed" : "execution_failed",
-            maximumLength: 2_000,
-          });
-          let reasonCode =
-            retry?.reasonCode ??
-            (claim.purpose === "hold" || claim.admission ? failureReason : "execution_failed");
-          // Core bounds this field by UTF-8 bytes, including model names in localized failures.
-          while (Buffer.byteLength(reasonCode, "utf8") > 128) reasonCode = reasonCode.slice(0, -1);
+          const reason =
+            failure instanceof AutomationExecutionError
+              ? failure.failure
+              : fail("unknown", {}, failure ?? Cause.squash(result.cause), "admission").failure;
           yield* failClaim(
-            claim.leaseId,
+            claim,
             retry?.retryDelayMs ?? (claim.purpose === "hold" ? intervalMs : null),
-            reasonCode,
+            reason,
           );
           yield* Effect.sync(() => {
             if (retry?.reasonCode === "heartbeat_disabled") {
@@ -204,12 +210,11 @@ export const live = (
             logger.warn("Clock Automation run failed", {
               automationId: claim.definition.id,
               purpose: claim.purpose,
-              reason: failureReason,
-              error: cause ?? result.cause,
+              reason: reason.detail ?? reason.code,
             });
           });
         }).pipe(
-          Effect.onInterrupt(() => failClaim(claim.leaseId, intervalMs, "scheduler_stopped")),
+          Effect.onInterrupt(() => failClaim(claim, intervalMs, fail("interrupted").failure)),
         );
 
       const tick: Effect.Effect<void> = lock
@@ -229,7 +234,7 @@ export const live = (
             if (!(yield* authorityReady)) {
               yield* Effect.forEach(
                 claims,
-                (claim) => failClaim(claim.leaseId, intervalMs, "core_authority_unavailable"),
+                (claim) => failClaim(claim, intervalMs, fail("interrupted").failure),
                 { concurrency: "unbounded", discard: true },
               );
               return;

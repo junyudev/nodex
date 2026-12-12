@@ -15,6 +15,7 @@ export const SpaceNotificationActionSchema = z
     navigationPath: z.string().nullable(),
     activateTabId: z.string().nullable(),
     requestId: z.union([z.string(), z.number()]).nullable(),
+    automationId: z.string().min(1).optional(),
     inboxEntry: z
       .object({ pageId: z.string(), scope: InboxScopeSchema, turnEpisode: z.string().optional() })
       .optional(),

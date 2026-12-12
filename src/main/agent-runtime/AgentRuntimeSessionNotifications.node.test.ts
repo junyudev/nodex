@@ -41,7 +41,7 @@ const harness = (options: {
   readonly outcomeUnavailable?: boolean;
   readonly sideChatSource?: AgentRuntimeNotificationSession["sideChatSource"];
   readonly unreadableSessionId?: string;
-  readonly automationPolicy?: "failed_runs_only";
+  readonly automationPolicy?: "when_reported";
 }) => {
   const requests: string[] = [];
   const outcomeInputs: unknown[] = [];
@@ -124,7 +124,9 @@ const harness = (options: {
         }),
       readAutomationNotificationPolicy: (messageId) =>
         Effect.succeed(
-          messageId === "message:automation" ? (options.automationPolicy ?? null) : null,
+          messageId === "message:automation" && options.automationPolicy
+            ? { policy: options.automationPolicy, report: null, heartbeat: false }
+            : null,
         ),
       publish: (event) => {
         if (event.type === "turn-completed") unreadAtCompletion.push([...unread]);
@@ -363,7 +365,7 @@ it.effect(
 
 it.effect("a question revealed at a quiet Automation's turn end still marks it unread", () =>
   Effect.gen(function* () {
-    const h = harness({ automationPolicy: "failed_runs_only" });
+    const h = harness({ automationPolicy: "when_reported" });
     yield* h.deliver([
       transition(activity("running"), activity("running")),
       transition(activity("running"), activity("waiting", { activeRunId: null }), {
@@ -599,19 +601,16 @@ it.effect.each(["completed", "interrupted", "failed"] as const)(
   "Automation notification policy binds only the exact %s Turn",
   (status) =>
     Effect.gen(function* () {
-      const h = harness({ runStatus: status, automationPolicy: "failed_runs_only" });
+      const h = harness({ runStatus: status, automationPolicy: "when_reported" });
       yield* h.deliver([
         transition(activity("running"), null, { runId: "run:automation", status }),
         transition(activity("running"), null, { runId: "run:person", status }),
       ]);
       assert.deepEqual(
         h.shown.map((notice) => notice.id),
-        status === "failed" ? ["turn-run:automation", "turn-run:person"] : ["turn-run:person"],
+        ["turn-run:person"],
       );
-      assert.deepEqual(
-        h.unreadAtCompletion,
-        status === "failed" ? [["session:a"], ["session:a", "session:a"]] : [[], ["session:a"]],
-      );
+      assert.deepEqual(h.unreadAtCompletion, [[], ["session:a"]]);
     }),
 );
 

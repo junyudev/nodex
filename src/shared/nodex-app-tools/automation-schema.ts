@@ -79,10 +79,11 @@ const definitionFields = {
     "Self-contained task instructions; schedule and settings go in their own fields.",
   ),
   notificationPolicy: z
-    .literal("failed_runs_only")
-    .nullable()
+    .enum(["when_reported", "every_run"])
     .optional()
-    .describe("failed_runs_only silences other completion notifications; null restores them."),
+    .describe(
+      "Notify when there is something to report (when_reported) or after every successful run (every_run).",
+    ),
   ...operationFields,
 };
 const cronFields = {

@@ -77,7 +77,7 @@ const codexCron = {
   folders: ["/workspace/project", "/workspace/project"],
   model: "model-id",
   reasoningEffort: "high",
-  notificationPolicy: "failed_runs_only",
+  notificationPolicy: "when_reported",
   memory: "A prior checkpoint.",
   runs: [],
 } as const satisfies NativeAutomationCandidate;
@@ -112,7 +112,7 @@ describe("native Automation drafts", () => {
         project_id: "project",
         model: "model-id",
         reasoning_effort: "high",
-        notification_policy: { kind: "set", value: "failed_runs_only" },
+        notification_policy: "when_reported",
       },
       issues: [],
     });

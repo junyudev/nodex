@@ -1,3 +1,8 @@
+import { AutomationRunNowError } from "../../platform/electron/electron-ipc-error";
+import { AutomationExecutionError } from "../../../host/automation-application/AutomationExecutionError";
+import * as Stream from "effect/Stream";
+import { ApplicationSettings } from "../../settings/ApplicationSettings";
+import { AgentRuntimeProviderConfiguration } from "../../agent-runtime/AgentRuntimeProviderConfiguration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -14,7 +19,6 @@ import { MainConfig } from "../../app/MainConfig";
 import { AutomationApplication } from "../../../host/automation-application/AutomationApplication";
 import { AutomationExecution } from "../../../host/automation-application/AutomationExecution";
 import { AgentRuntimeApplication } from "../../agent-runtime/AgentRuntimeApplication";
-import { createBoundedOperationId } from "../../../shared/operation-identity";
 import {
   AutomationClockTriggerInputSchema,
   AutomationTriggerInputSchema,
@@ -160,6 +164,8 @@ export const live: Layer.Layer<
   | AutomationApplication
   | AutomationExecution
   | AgentRuntimeApplication
+  | ApplicationSettings
+  | AgentRuntimeProviderConfiguration
   | ElectronIpc
   | MainConfig
   | RendererClientRuntime
@@ -187,7 +193,13 @@ export const live: Layer.Layer<
         catch: (cause) => new AutomationIpcError({ operation: "authorize-renderer", cause }),
       });
     const run = <A, E>(operation: string, task: Effect.Effect<A, E>) =>
-      task.pipe(Effect.mapError((cause) => new AutomationIpcError({ operation, cause })));
+      task.pipe(
+        Effect.mapError((cause) =>
+          operation === "automations:run-now" && cause instanceof AutomationExecutionError
+            ? new AutomationRunNowError(cause.message, cause.failure)
+            : new AutomationIpcError({ operation, cause }),
+        ),
+      );
     const { handleControl, handlePlainCommand, handleQuery } = mapElectronIpcHandlers(
       ipc,
       (channel, handler) =>
@@ -225,7 +237,7 @@ export const live: Layer.Layer<
     ) =>
       Effect.sync(() => {
         safeBroadcastToPersonalWindows(windows.all(), "automations:changed", [
-          { automationId, targetSessionId, reason },
+          { automationId, sessionId: targetSessionId, reason },
         ]);
       });
     const broadcastRunsUpdated = (event: AutomationRunsUpdatedEvent) =>
@@ -241,14 +253,34 @@ export const live: Layer.Layer<
         ),
       );
 
+    const settings = yield* ApplicationSettings;
+    const providers = yield* AgentRuntimeProviderConfiguration;
+    yield* sessions.catalogChanges.pipe(
+      Stream.merge(settings.modelPolicyChanges),
+      Stream.merge(providers.catalogChanges ?? Stream.never),
+      Stream.debounce("100 millis"),
+      Stream.runForEach(() =>
+        automation.automations.list().pipe(
+          Effect.flatMap((items) =>
+            Effect.forEach(
+              items,
+              (item) => broadcastDefinitionChanged(item.id, item.targetSessionId, "upsert"),
+              { discard: true },
+            ),
+          ),
+          Effect.ignore,
+        ),
+      ),
+      Effect.forkScoped({ startImmediately: true }),
+    );
     yield* handleQuery("automations:list", () =>
-      automation.automations.list().pipe(Effect.map((items) => ({ items: [...items] }))),
+      automation.automations.list().pipe(
+        Effect.flatMap(execution.withReadiness),
+        Effect.map((items) => ({ items })),
+      ),
     );
-    yield* handleQuery("automations:decisions:list", (_, input) =>
-      automation.automations
-        .decisions(input.automationId, input.limit)
-        .pipe(Effect.map((items) => ({ items: [...items] }))),
-    );
+    yield* handleQuery("automations:history", (_, input) => automation.automations.history(input));
+    yield* handleQuery("automations:attention", () => automation.automations.attention);
     yield* handlePlainCommand("automations:create", (_, input) =>
       validateTaskOptions(input).pipe(
         Effect.andThen(execution.prepareDefinition(input)),
@@ -306,9 +338,7 @@ export const live: Layer.Layer<
       ),
     );
     yield* handlePlainCommand("automations:run-now", (event, input) =>
-      execution
-        .runNow(input, rendererClients.ensureClient(event.sender).clientId)
-        .pipe(Effect.as({ success: true })),
+      execution.runNow(input, rendererClients.ensureClient(event.sender).clientId),
     );
     yield* handleControl("automations:heartbeat-enabled-changed", (_, input) =>
       clockAutomations
@@ -323,57 +353,18 @@ export const live: Layer.Layer<
         })
         .pipe(Effect.as({ success: true })),
     );
-    yield* handlePlainCommand("automations:runs:archive", (_, input) =>
-      automation.runs.get(input.runId).pipe(
-        Effect.flatMap((item) =>
-          Effect.gen(function* () {
-            const messages =
-              input.archivedAssistantMessage != null || input.archivedUserMessage != null
-                ? {
-                    archivedAssistantMessage: input.archivedAssistantMessage ?? null,
-                    archivedUserMessage: input.archivedUserMessage ?? null,
-                  }
-                : item?.sessionId
-                  ? yield* execution.resolveArchiveMessages(item.sessionId)
-                  : { archivedAssistantMessage: null, archivedUserMessage: null };
-            const success = yield* automation.runs.archive({ ...input, ...messages });
-            if (success && item)
-              yield* broadcastRunChanged({
-                automationId: item.automationId,
-                runId: input.runId,
-                reason: "archive",
-              });
-            return { success };
-          }),
-        ),
-      ),
+    const setArchived = (dispatchId: string, archived: boolean) =>
+      automation.automations
+        .setArchived(dispatchId, archived)
+        .pipe(Effect.map((success) => ({ success })));
+    yield* handlePlainCommand("automations:occurrences:archive", (_, input) =>
+      setArchived(input.dispatchId, true),
     );
-    yield* handlePlainCommand("automations:runs:unarchive", (_, input) =>
-      automation.runs.get(input.runId).pipe(
-        Effect.flatMap((item) =>
-          Effect.gen(function* () {
-            if (item?.sessionId)
-              yield* sessions.unarchiveSession({
-                operationId: createBoundedOperationId("session.unarchive"),
-                payload: { sessionId: item.sessionId },
-              });
-            const success = yield* automation.runs.unarchive(input.runId);
-            if (success && item)
-              yield* broadcastRunChanged({
-                automationId: item.automationId,
-                runId: input.runId,
-                reason: "unarchive",
-              });
-            return { success };
-          }),
-        ),
-      ),
-    );
-    yield* handleQuery("automations:runs:inbox-items", (_, limit) =>
-      automation.inbox.read(limit ?? 200),
+    yield* handlePlainCommand("automations:occurrences:unarchive", (_, input) =>
+      setArchived(input.dispatchId, false),
     );
     yield* handlePlainCommand("automations:runs:set-read-state", (_, input) =>
-      automation.inbox.setReadState(input).pipe(
+      automation.runs.setReadState(input).pipe(
         Effect.tap((item) =>
           item
             ? broadcastRunChanged({

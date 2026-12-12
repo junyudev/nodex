@@ -75,17 +75,18 @@ describe("Automations CLI over the clock and Inbox owners", () => {
           expect(replay.duplicate).toBe(true);
           expect(replay.item).toEqual(first.item);
           const decisions = await context.client.automationRead({
-            kind: "automation_decisions",
+            kind: "automation_history",
+            include_archived: true,
             automation_id: automation.id,
             window: { first: 10 },
           });
-          expect(decisions.value.kind).toBe("automation_decisions");
-          if (decisions.value.kind !== "automation_decisions")
+          expect(decisions.value.kind).toBe("automation_history");
+          if (decisions.value.kind !== "automation_history")
             throw new Error("Invalid decisions response");
           expect(decisions.value.window.items).toHaveLength(1);
           expect(decisions.value.window.items[0]).toMatchObject({
             dispatch_id: automation.heldDecision.dispatchId,
-            status: "admitted",
+            outcome: "starting",
           });
         }
         const due = await context.client.automationRead({ kind: "due_work", lane: "automations" });

@@ -62,7 +62,7 @@ it.effect("uses committed Codex data, links runs, and respects scope and legacy 
           sourceStatus: "active",
           executionEnvironment: "worktree",
           localEnvironmentConfigPath: "/work/environment.toml",
-          notificationPolicy: "failed_runs_only",
+          notificationPolicy: "when_reported",
           folders: ["/work/project"],
           conversationSource: { backendKind: "codex", nativeHome: home },
           memory: fixture("memory.md"),

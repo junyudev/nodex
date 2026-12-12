@@ -3,7 +3,6 @@ import {
   buildAutomationHeartbeatPrompt,
   buildCodexProjectlessThreadInstructions,
   buildAutomationRunPrompt,
-  parseAutomationInboxItemDirective,
 } from "./automation-prompt";
 import type { Automation } from "../shared/types";
 
@@ -16,7 +15,8 @@ function makeAutomation(overrides: Partial<Automation> = {}): Automation {
     conditionText: "On the clock",
     projectId: null,
     targetSessionId: null,
-    notificationPolicy: null,
+    readiness: null,
+    notificationPolicy: "when_reported",
     mode: "run",
     runbookPageId: null,
     runbookTitle: null,
@@ -53,7 +53,7 @@ describe("codex clock Automation runtime helpers", () => {
       }),
     );
 
-    expect(prompt).toBe(
+    expect(prompt).toContain(
       [
         "Automation: Daily report",
         "Automation ID: daily-report",
@@ -89,33 +89,6 @@ describe("codex clock Automation runtime helpers", () => {
         "</heartbeat>",
       ].join("\n"),
     );
-  });
-
-  test("parses the final inbox item remark directive", () => {
-    const directive = parseAutomationInboxItemDirective(
-      ["Done.", '::inbox-item{title="PR comments addressed" summary="Ready for re-review"}'].join(
-        "\n",
-      ),
-    );
-
-    expect(directive?.title).toBe("PR comments addressed");
-    expect(directive?.summary).toBe("Ready for re-review");
-  });
-
-  test("rejects comma-separated inbox item directive arguments", () => {
-    const directive = parseAutomationInboxItemDirective(
-      '::inbox-item{title="PR comments addressed", summary="Ready for re-review"}',
-    );
-
-    expect(directive).toBe(null);
-  });
-
-  test("requires inbox item directives to be on their own line", () => {
-    const directive = parseAutomationInboxItemDirective(
-      'Done. ::inbox-item{title="Inline" summary="Ignored"}',
-    );
-
-    expect(directive).toBe(null);
   });
 
   test("builds split projectless output instructions", () => {

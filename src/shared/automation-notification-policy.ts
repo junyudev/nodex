@@ -2,11 +2,13 @@ import type { Turn } from "@nodex/codex-app-server-protocol/v2";
 import type { CodexHeartbeatDecision } from "./codex-turn-notification";
 import type { AutomationNotificationPolicy } from "./types";
 
-/** A saved notification preference overrides model-authored heartbeat decisions. */
+/** Only a completed Turn can report. Operational failures reach the Owner through its Problem. */
 export const automationNotificationDecision = (
   policy: AutomationNotificationPolicy | null | undefined,
   status: Turn["status"],
+  reported = false,
 ): CodexHeartbeatDecision | null => {
-  if (policy !== "failed_runs_only" || status === "inProgress") return null;
-  return status === "failed" ? "NOTIFY" : "DONT_NOTIFY";
+  if (!policy || status === "inProgress") return null;
+  if (status !== "completed") return "DONT_NOTIFY";
+  return policy === "every_run" || reported ? "NOTIFY" : "DONT_NOTIFY";
 };

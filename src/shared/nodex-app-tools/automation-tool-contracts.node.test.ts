@@ -20,7 +20,7 @@ describe("automation projection", () => {
     prompt: "Check progress",
     trigger: { kind: "clock", rrule: "FREQ=DAILY" },
     targetSessionId: "session:resolved",
-    notificationPolicy: null,
+    notificationPolicy: "when_reported",
     mode: "run",
     runbookPageId: "runbook-page",
   } as const;
@@ -282,11 +282,16 @@ describe("automation schema", () => {
 
     it("accepts independent Cron runs and Session Heartbeats with explicit notification preferences", () => {
       expect(
-        automationSchema.parse({ ...cron, projectId: null, cwds: [], notificationPolicy: null }),
-      ).toMatchObject({ projectId: null, notificationPolicy: null });
+        automationSchema.parse({
+          ...cron,
+          projectId: null,
+          cwds: [],
+          notificationPolicy: "when_reported",
+        }),
+      ).toMatchObject({ projectId: null, notificationPolicy: "when_reported" });
       expect(
-        automationSchema.parse({ ...heartbeat, notificationPolicy: "failed_runs_only" }),
-      ).toMatchObject({ kind: "heartbeat", notificationPolicy: "failed_runs_only" });
+        automationSchema.parse({ ...heartbeat, notificationPolicy: "every_run" }),
+      ).toMatchObject({ kind: "heartbeat", notificationPolicy: "every_run" });
       expect(automationSchema.parse({ ...heartbeat, targetSessionId: "session-1" })).toMatchObject({
         targetSessionId: "session-1",
       });

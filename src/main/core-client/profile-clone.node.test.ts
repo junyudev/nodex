@@ -542,12 +542,13 @@ test("starts a clone with copied standing grants paused and dispatch queues sett
         expect(
           (
             await core.automationRead({
-              kind: "automation_decisions",
+              kind: "automation_history",
+              include_archived: true,
               automation_id: clockId,
               window: { first: 20 },
             })
           ).value,
-        ).toMatchObject({ window: { items: [{ status: "withdrawn" }] } });
+        ).toMatchObject({ window: { items: [{ outcome: "withdrawn" }] } });
 
         const read = async (input: Parameters<typeof core.workspaceRead>[0]) =>
           (await core.workspaceRead(input)).value;

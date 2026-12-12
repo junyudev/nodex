@@ -12,7 +12,7 @@ import type {
 } from "../../shared/codex-thread-notification";
 import { parseCodexHeartbeatAssistantMessage } from "../../shared/codex-turn-notification";
 import { automationNotificationDecision } from "../../shared/automation-notification-policy";
-import type { AutomationNotificationPolicy } from "../../shared/types";
+import type { AutomationTurnPolicy } from "../../host/automation-application/AutomationTurnPolicy";
 import type { AgentRuntimeSessionActivity } from "../../shared/agent-runtime-api";
 import type { AgentRuntimeActivityTransition } from "./AgentRuntimeSessionActivity";
 
@@ -47,7 +47,9 @@ export interface AgentRuntimeSessionNotificationOptions {
   ) => Effect.Effect<void, unknown>;
   readonly readAutomationNotificationPolicy?: (
     messageId: string,
-  ) => Effect.Effect<AutomationNotificationPolicy | null, unknown>;
+    sessionId: string,
+    startedAt: string | null,
+  ) => Effect.Effect<AutomationTurnPolicy | null, unknown>;
   /** Desktop notifications and phone pushes each apply their own settings and presence. */
   readonly publish: (event: CodexThreadNotificationEvent) => void;
 }
@@ -129,8 +131,7 @@ export const run = Effect.fn("AgentRuntimeSessionNotifications.run")(function* (
           ...(beforeFamily === "approval" ? { family: "approval" } : {}),
         });
       const turnCompleted = status && endedRun && after?.status !== "waiting";
-      const asks = attentionStarted || status === "failed";
-      if (!turnCompleted && !asks) return;
+      if (!turnCompleted && !attentionStarted && status !== "failed") return;
       const session = yield* options.readSession(sessionId);
       if (!session) return;
       const sideChatSource = session.sideChatSource;
@@ -156,18 +157,24 @@ export const run = Effect.fn("AgentRuntimeSessionNotifications.run")(function* (
             : outcome
           : null;
       let completion: CodexTurnCompletedNotificationEvent | null = null;
+      const policy =
+        settledOutcome?.userMessageId && options.readAutomationNotificationPolicy
+          ? yield* options
+              .readAutomationNotificationPolicy(
+                settledOutcome.userMessageId,
+                sessionId,
+                settledOutcome.startedAt,
+              )
+              .pipe(Effect.catchCause(() => Effect.succeed(null)))
+          : null;
+      const asks = attentionStarted || (status === "failed" && !policy);
       if (turnCompleted) {
-        const policy =
-          settledOutcome?.userMessageId && options.readAutomationNotificationPolicy
-            ? yield* options
-                .readAutomationNotificationPolicy(settledOutcome.userMessageId)
-                .pipe(Effect.catchCause(() => Effect.succeed(null)))
-            : null;
         // Delegated work that will wake the root, or a queued follow-up, continues this turn.
         const hasPendingContinuation =
           after?.status === "background" ||
           (after?.status === "running" && status !== "interrupted");
         const reply = yield* finalReply(transition, settledOutcome);
+        const heartbeatAssistantMessage = parseCodexHeartbeatAssistantMessage(reply);
         completion = {
           type: "turn-completed",
           hostId: DEFAULT_CODEX_HOST_ID,
@@ -175,8 +182,14 @@ export const run = Effect.fn("AgentRuntimeSessionNotifications.run")(function* (
           turnId: endedRun.runId,
           status,
           lastAgentMessage: hasPendingContinuation ? null : reply,
-          heartbeatAssistantMessage: parseCodexHeartbeatAssistantMessage(reply),
-          automationNotificationDecision: automationNotificationDecision(policy, status),
+          heartbeatAssistantMessage,
+          automationNotificationDecision: automationNotificationDecision(
+            policy?.policy,
+            status,
+            policy?.heartbeat
+              ? heartbeatAssistantMessage?.decision === "NOTIFY"
+              : policy?.report != null,
+          ),
           hasPendingContinuation,
         };
       }

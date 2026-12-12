@@ -589,7 +589,8 @@ const supervisor = Layer.effectContext(
       transitions: activity.transitions,
       isSeen: ({ rootThreadId, sessionId }) =>
         presence.isSeen({ conversationId: rootThreadId, sessionId }),
-      readAutomationNotificationPolicy: (messageId) => readAutomationTurnPolicy(modules, messageId),
+      readAutomationNotificationPolicy: (messageId, sessionId, startedAt) =>
+        readAutomationTurnPolicy(modules, messageId, sessionId, startedAt),
       readSession,
       recordAttention: projects.recordProjectSessionAttention,
       publish: (event) => {
@@ -1199,7 +1200,11 @@ const supervisor = Layer.effectContext(
       // Changed Agent settings can add, remove, or change subscription accounts.
       Context.add(AgentRuntimeProviderConfiguration, {
         catalogChanges: Stream.fromEffect(Deferred.await(codexCatalogReady)),
-        refresh: refreshProviders.pipe(Effect.ensuring(subscriptionUsage.reread)),
+        // An idle Runtime may never publish provider changes after a settings edit.
+        refresh: refreshProviders.pipe(
+          Effect.ensuring(keptProviderCatalog.invalidate),
+          Effect.ensuring(subscriptionUsage.reread),
+        ),
       }),
       Context.add(AgentRuntimeSubscriptionUsage, subscriptionUsage),
       Context.add(AgentRuntimeApplication, product),

@@ -309,13 +309,10 @@ import type {
   CodexConversationThreadSettingsPatch,
   CodexPersonality,
   CodexEvent,
-  AutomationRunsInboxResponse,
-  AutomationRunArchiveInput,
+  AutomationOccurrenceArchiveInput,
   AutomationRunsUpdatedEvent,
-  AutomationRunUnarchiveInput,
-  AutomationRunMutationResponse,
   AutomationRunReadStateInput,
-  AutomationInboxItem,
+  AutomationOccurrenceRun,
   CodexHeartbeatAutomationThreadStateChangedInput,
   CodexHeartbeatAutomationsEnabledChangedInput,
   AutomationChangedEvent,
@@ -2646,9 +2643,9 @@ export interface IpcApi
     args: [];
     result: AutomationListResponse;
   };
-  "automations:decisions:list": {
-    args: [input: import("./types").AutomationDecisionsInput];
-    result: import("./types").AutomationDecisionsResponse;
+  "automations:history": {
+    args: [input: import("./types").AutomationHistoryInput];
+    result: import("./types").AutomationHistoryResponse;
   };
   "automations:create": {
     args: [input: AutomationCreateInput];
@@ -2674,21 +2671,21 @@ export interface IpcApi
     args: [input: CodexHeartbeatAutomationThreadStateChangedInput];
     result: { success: boolean };
   };
-  "automations:runs:archive": {
-    args: [input: AutomationRunArchiveInput];
-    result: AutomationRunMutationResponse;
+  "automations:occurrences:archive": {
+    args: [input: AutomationOccurrenceArchiveInput];
+    result: { success: boolean };
   };
-  "automations:runs:unarchive": {
-    args: [input: AutomationRunUnarchiveInput];
-    result: AutomationRunMutationResponse;
+  "automations:occurrences:unarchive": {
+    args: [input: AutomationOccurrenceArchiveInput];
+    result: { success: boolean };
   };
-  "automations:runs:inbox-items": {
-    args: [limit?: number];
-    result: AutomationRunsInboxResponse;
+  "automations:attention": {
+    args: [];
+    result: import("./types").AutomationAttentionResponse;
   };
   "automations:runs:set-read-state": {
     args: [input: AutomationRunReadStateInput];
-    result: AutomationInboxItem | null;
+    result: AutomationOccurrenceRun | null;
   };
   "codex:composer-plugins:activate": {
     args: [input: CodexComposerPluginActivateInput];
