@@ -21773,6 +21773,7 @@
           "session_fork",
           "session_side_chat_create",
           "session_side_chat_delete",
+          "session_side_chat_promote",
           "session_merge_back",
           "session_rewrite_message",
           "session_compact",
@@ -37539,6 +37540,37 @@
               },
               {
                 "type": "object",
+                "description": "Detaches an idle Runtime side chat while keeping its current execution binding.",
+                "required": [
+                  "session_id",
+                  "runtime_id",
+                  "runtime_thread_id",
+                  "request_id",
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "promote_side_chat"
+                    ]
+                  },
+                  "request_id": {
+                    "type": "string"
+                  },
+                  "runtime_id": {
+                    "type": "string"
+                  },
+                  "runtime_thread_id": {
+                    "type": "string"
+                  },
+                  "session_id": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
                 "description": "The Host confirmed that execution stopped while retaining the decision transcript.",
                 "required": [
                   "session_id",
@@ -52847,6 +52879,37 @@
                 ]
               },
               "title": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Detaches an idle Runtime side chat while keeping its current execution binding.",
+            "required": [
+              "session_id",
+              "runtime_id",
+              "runtime_thread_id",
+              "request_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "promote_side_chat"
+                ]
+              },
+              "request_id": {
+                "type": "string"
+              },
+              "runtime_id": {
+                "type": "string"
+              },
+              "runtime_thread_id": {
+                "type": "string"
+              },
+              "session_id": {
                 "type": "string"
               }
             }

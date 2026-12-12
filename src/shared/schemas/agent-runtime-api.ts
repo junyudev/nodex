@@ -358,6 +358,9 @@ export const AgentRuntimeSideChatCreateSchema = z
   })
   .strict();
 export const AgentRuntimeSideChatDeleteSchema = z.object({ sessionId: id, requestId: id }).strict();
+export const AgentRuntimeSideChatPromoteSchema = z
+  .object({ sessionId: id, requestId: id })
+  .strict();
 export const AgentRuntimeForkSchema = z
   .object({
     source: AgentRuntimeTargetSchema,

@@ -654,6 +654,7 @@ type PlainResultCommandEndpointPolicy =
   | "agent-runtime:session:queue"
   | "agent-runtime:session:create-side-chat"
   | "agent-runtime:session:delete-side-chat"
+  | "agent-runtime:session:promote-side-chat"
   | "agent-runtime:session:fork"
   | "agent-runtime:session:merge-back"
   | "agent-runtime:session:stop"

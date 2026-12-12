@@ -376,6 +376,28 @@ export function useWorkbenchPanelProjection({
           }),
     });
 
+  // The side chat becomes an ordinary chat in place; its tab gives way to the chat itself.
+  const openSideChatAsChat = async (tabId: string, sideChatSessionId: string) => {
+    try {
+      await agentRuntimeRuntime.promoteSideChat({
+        sessionId: sideChatSessionId,
+        requestId: createUuidV7(),
+      });
+      await closeTab(tabId);
+      await openProjectSessionById(sideChatSessionId);
+    } catch (cause) {
+      toast.danger(
+        cause instanceof Error && cause.message
+          ? cause.message
+          : getIntl().formatMessage({
+              id: "workbench.useWorkbenchPanelProjection.openSideChatAsChatFailed",
+              defaultMessage: "Couldn’t open the side chat as a chat",
+            }),
+        { id: `side-chat-promote:${sideChatSessionId}` },
+      );
+    }
+  };
+
   const deleteSideChat = async (tabId: string, sideChatSessionId: string) => {
     try {
       await agentRuntimeRuntime.deleteSideChat({
@@ -597,6 +619,15 @@ export function useWorkbenchPanelProjection({
                             }),
                             iconKey: "rename" as const,
                             onSelect: () => renameSideChat(tab.id, tab.config.sessionId, title),
+                          },
+                          {
+                            id: "side-chat-open-as-chat",
+                            label: intl.formatMessage({
+                              id: "workbench.useWorkbenchPanelProjection.openSideChatAsChat",
+                              defaultMessage: "Open as chat",
+                            }),
+                            iconKey: "openIn" as const,
+                            onSelect: () => void openSideChatAsChat(tab.id, tab.config.sessionId),
                           },
                         ]
                       : []),

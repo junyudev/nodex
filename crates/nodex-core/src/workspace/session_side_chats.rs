@@ -4,6 +4,7 @@ use crate::infrastructure::{
     sqlite::{StoreError, StoreErrorCode},
 };
 use nodex_core_contracts::{
+    BoundModuleContext,
     collection::{CollectionWindow, CollectionWindowAuthority, CollectionWindowRequest},
     workspace::ProjectWorkspaceSessionSideChatSummary,
 };
@@ -122,6 +123,76 @@ pub(super) fn read_window(
                 coordinate.clone(),
             )
         },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn promote(
+    connection: &Connection,
+    library: &str,
+    context: &BoundModuleContext,
+    store_epoch: &str,
+    operation_id: &str,
+    request_hash: &str,
+    session_id: &str,
+    runtime_id: &str,
+    runtime_thread_id: &str,
+    request_id: &str,
+) -> Result<super::ProjectWorkspaceApplyOutcome, StoreError> {
+    use super::mutation::{finish_no_op, project_session_scope};
+
+    validate_id("request_id", request_id)?;
+    if let Some(principal) = &context.principal {
+        super::host_chat::authorize(
+            connection,
+            library,
+            principal,
+            super::HostChatAction::PromoteSideChat {
+                session: session_id,
+            },
+        )?;
+    }
+    let binding =
+        super::agent_runtime_binding::read_binding(connection, context, library, session_id)?
+            .filter(|binding| {
+                binding.runtime_id == runtime_id && binding.runtime_thread_id == runtime_thread_id
+            })
+            .ok_or_else(|| invalid("This chat's Agent Runtime execution is unavailable"))?;
+    super::decision_run::require_chat(connection, session_id)?;
+    let now = super::session_mutation::sqlite_now(connection)?;
+    let kind = "promote_side_chat";
+    let Some(source_id) = binding.side_chat_source_session_id else {
+        return finish_no_op(
+            connection,
+            context,
+            store_epoch,
+            operation_id,
+            request_hash,
+            kind,
+            binding.project_id.into_iter().collect(),
+            vec![session_id.to_owned()],
+            &now,
+        );
+    };
+    connection.execute(
+        "DELETE FROM project_session_side_chats WHERE session_id = ?1",
+        [session_id],
+    )?;
+    super::session_lifecycle::finish_lifecycle_mutation(
+        connection,
+        library,
+        context,
+        store_epoch,
+        operation_id,
+        request_hash,
+        kind,
+        binding.project_id.clone().into_iter().collect(),
+        vec![session_id.to_owned(), source_id],
+        vec![],
+        vec![project_session_scope(binding.project_id.as_deref())],
+        binding.project_id.as_deref(),
+        &[],
+        now,
     )
 }
 
@@ -299,6 +370,108 @@ mod tests {
             .unwrap();
         assert_eq!(replay.committed.commit_seq, outcome.committed.commit_seq);
         assert_eq!(counts(&workspace), (1, 0, 4));
+    }
+
+    #[test]
+    fn promotion_keeps_the_binding_and_own_children_when_the_source_moves_and_is_deleted() {
+        let workspace = seeded_workspace();
+        tree(&workspace);
+        let binding = || {
+            let ProjectWorkspaceReadValue::AgentRuntimeSessionBinding { binding } =
+                test_support::read(
+                    &workspace.module,
+                    ProjectWorkspaceRead::AgentRuntimeSessionBinding {
+                        session_id: "child".into(),
+                    },
+                )
+            else {
+                panic!("Runtime binding expected")
+            };
+            binding.unwrap()
+        };
+        let catalog = || {
+            let ProjectWorkspaceReadValue::SessionWindow { sessions, .. } = test_support::read(
+                &workspace.module,
+                ProjectWorkspaceRead::SessionWindow {
+                    provenance: None,
+                    archived: false,
+                    order: None,
+                    projectless_only: None,
+                    exclude_drafts: Some(true),
+                    chat_list_only: Some(true),
+                    project_id: None,
+                    query: None,
+                    native_only: None,
+                    execution_refs: None,
+                    session_ids: None,
+                    window: CollectionWindowRequest::default(),
+                },
+            ) else {
+                panic!("Session catalog expected")
+            };
+            sessions
+                .items
+                .into_iter()
+                .map(|item| item.task.session.id)
+                .collect::<Vec<_>>()
+        };
+        let before = binding();
+        assert_eq!(
+            before.side_chat_source_session_id.as_deref(),
+            Some("source")
+        );
+        assert!(!catalog().contains(&"child".to_owned()));
+        let promote = ProjectWorkspaceIntent::PromoteSideChat {
+            session_id: "child".into(),
+            runtime_id: before.runtime_id.clone(),
+            runtime_thread_id: before.runtime_thread_id.clone(),
+            request_id: "request:promote".into(),
+        };
+        let committed = workspace
+            .module
+            .apply(&context(), request("promote:child", promote.clone()))
+            .unwrap();
+        assert_eq!(
+            committed.committed.value.affected_session_ids,
+            ["child", "source"]
+        );
+        let replay = workspace
+            .module
+            .apply(&context(), request("promote:child", promote))
+            .unwrap();
+        assert!(replay.committed.receipt.mutation.duplicate);
+        assert_eq!(
+            binding(),
+            nodex_core_contracts::workspace::ProjectWorkspaceAgentRuntimeSessionBinding {
+                side_chat_source_session_id: None,
+                ..before
+            }
+        );
+        assert!(catalog().contains(&"child".to_owned()));
+        assert!(!catalog().contains(&"grandchild".to_owned()));
+        assert_eq!(
+            list(&workspace, "source", None, 50).items[0].session_id,
+            "sibling"
+        );
+        apply(
+            &workspace.module,
+            "move:former-source",
+            ProjectWorkspaceIntent::MoveSession {
+                session_id: "source".into(),
+                project_id: None,
+                placement: None,
+            },
+        );
+        assert_eq!(binding().project_id.as_deref(), Some("project:default"));
+        archive(&workspace, "source");
+        assert!(catalog().contains(&"child".to_owned()));
+        apply(&workspace.module, "delete:former-source", delete("source"));
+        assert_eq!(counts(&workspace), (3, 1, 2));
+        assert_eq!(
+            list(&workspace, "child", None, 50).items[0].session_id,
+            "grandchild"
+        );
+        assert!(catalog().contains(&"child".to_owned()));
     }
 
     #[test]

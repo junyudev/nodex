@@ -23,7 +23,7 @@ import {
 } from "@nodex/runtime-shared/orchestrationV2Rewind";
 import { delegatedResultReceipts } from "./DelegatedResultReceipt.ts";
 import { summarizeDelegatedTaskBackgroundWork } from "./DelegatedTaskState.ts";
-import { SIDE_CHAT_BOUNDARY_TEXT } from "../nodex/SideChat.ts";
+import { capturedSideChatForHandoff, SIDE_CHAT_BOUNDARY_TEXT } from "../nodex/SideChat.ts";
 import {
   selectAsyncQuestionReplyBatch,
   type AsyncQuestionReply,
@@ -212,6 +212,12 @@ export class OrchestratorDispatchError extends Schema.TaggedError<OrchestratorDi
     return `Failed to dispatch orchestration command ${this.commandType} (${this.commandId}).`;
   }
 }
+
+/** Commit the product Session while this Thread's dispatch lane is held. */
+export const CommitSideChatPromotion = Context.Reference<Effect.Effect<void, Error> | undefined>(
+  "@nodex/agent-runtime/CommitSideChatPromotion",
+  { defaultValue: () => undefined },
+);
 
 export class OrchestratorCommandRejectedError extends Schema.TaggedError<OrchestratorCommandRejectedError>()(
   "OrchestratorCommandRejectedError",
@@ -591,6 +597,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "delegated_task.question-handoff":
     case "thread.stop":
     case "thread.clear_context":
+    case "thread.promote_side_chat":
     case "provider.switch":
       return command.threadId;
     case "delegated_task.request":
@@ -4584,6 +4591,97 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
+  const dispatchPromoteSideChat = Effect.fn("orchestrationV2.dispatch.promoteSideChat")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "thread.promote_side_chat" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const { thread, runs, runtimeRequests, providerThreads, subagents, contextTransfers } =
+      yield* loadProjectionForCommand(
+        command,
+        ["runs", "runtimeRequests", "providerThreads", "subagents", "contextTransfers"],
+        {
+          runStatuses: ["preparing", "queued", "starting", "running", "waiting"],
+          runLimit: 1,
+          pendingRequests: true,
+          contextTransferTypes: ["fork"],
+          contextTransferStatuses: ["pending"],
+          contextTransferTargetThreadId: command.threadId,
+        },
+      );
+    if (thread.deletedAt !== null)
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "The side chat no longer exists.",
+      });
+    if (thread.sideChat === undefined) return;
+    const refuse = (cause: string) =>
+      new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause,
+      });
+    if (runs.length > 0 || runtimeRequests.length > 0)
+      return yield* refuse(
+        "Finish the reply, queued messages and pending requests before opening this side chat as a chat.",
+      );
+    const shell = yield* projectionStore.getThreadShell(thread.id).pipe(mapDispatchError(command));
+    if (
+      (shell?.pendingBackgroundTasks?.length ?? 0) > 0 ||
+      providerThreads.some((provider) => (provider.pendingBackgroundTasks?.length ?? 0) > 0) ||
+      subagents.some(
+        (task) =>
+          isOrchestrationV2WorkActive(task.status) ||
+          task.completionDelivery?.state === "pending" ||
+          task.completionDelivery?.state === "claimed",
+      )
+    )
+      return yield* refuse(
+        "Finish background and delegated work before opening this side chat as a chat.",
+      );
+
+    const now = yield* DateTime.now;
+    const emitEvent = emit(events, command);
+    for (const provider of providerThreads) {
+      if (
+        provider.appThreadId !== thread.id ||
+        provider.ownerNodeId !== null ||
+        provider.status === "closed"
+      )
+        continue;
+      // Native conversations can retain launch-time instructions. Continue with portable history.
+      yield* emitEvent({
+        type: "provider-thread.updated",
+        threadId: thread.id,
+        driver: provider.driver,
+        providerInstanceId: provider.providerInstanceId,
+        occurredAt: now,
+        payload: { ...provider, status: "closed", updatedAt: now },
+      });
+    }
+    for (const fork of contextTransfers)
+      yield* emitEvent({
+        type: "context-transfer.updated",
+        threadId: thread.id,
+        occurredAt: now,
+        payload: { ...fork, status: "superseded", error: null, updatedAt: now },
+      });
+    const { sideChat, ...ordinary } = thread;
+    const promoted = {
+      type: "thread.metadata-updated",
+      threadId: thread.id,
+      occurredAt: now,
+      previousSideChatSourceThreadId: sideChat.sourceThreadId,
+      payload: {
+        ...ordinary,
+        activeProviderThreadId: null,
+        promotedSideChatContext: sideChat.contextCleared ? "cleared" : "retained",
+        updatedAt: now,
+      },
+    } as const;
+    yield* emitEvent(promoted);
+  });
+
   /**
    * Ends the conversation's context after its latest settled Run. The marker belongs to that Run,
    * so rewinding it restores the earlier context; every native conversation that has seen the
@@ -6928,22 +7026,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const runId = idAllocator.derive.run({ threadId: command.threadId, ordinal });
       const latestCompletedRun = projection.runs.findLast((run) => run.status === "completed");
       const latestHandoffRun = projection.runs.findLast(isHandoffSourceRun);
-      const legacyImportHistory =
+      const promoted = projection.thread.promotedSideChatContext !== undefined;
+      const needsCapturedPrefix =
         projection.thread.capturedContext &&
         activeProviderThread === undefined &&
-        pendingForkTransfer === undefined
-          ? yield* projectionStore
+        pendingForkTransfer === undefined &&
+        (!promoted || latestHandoffRun === undefined);
+      const legacyImportHistory = needsCapturedPrefix
+        ? capturedSideChatForHandoff(
+            yield* projectionStore
               .getSideChatContext(command.threadId)
-              .pipe(mapDispatchError(command))
-          : hasImportedThreadHistory(projection.thread.historyOrigin) &&
-              latestCompletedRun === undefined
-            ? yield* readHandoffHistory(command.threadId, {
-                scope: "local",
-                runIds: [],
-                includeImported: true,
-                includeConversationSummary: true,
-              })
-            : null;
+              .pipe(mapDispatchError(command)),
+            promoted,
+          )
+        : hasImportedThreadHistory(projection.thread.historyOrigin) &&
+            latestCompletedRun === undefined
+          ? yield* readHandoffHistory(command.threadId, {
+              scope: "local",
+              runIds: [],
+              includeImported: true,
+              includeConversationSummary: true,
+            })
+          : null;
       // Account overlays share native history. Selection commands may already
       // have updated the app thread, so classify against the native thread's owner.
       const switchPlan = isProviderSwitch
@@ -14498,6 +14602,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.clear_context":
         yield* dispatchThreadClearContext(command, events);
         break;
+      case "thread.promote_side_chat":
+        yield* dispatchPromoteSideChat(command, events);
+        break;
       case "delegated_task.request":
         yield* dispatchDelegatedTaskRequest(command, events, effects);
         break;
@@ -14910,6 +15017,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         "thread.fork",
         "thread.merge_back",
         "thread.clear_context",
+        "thread.promote_side_chat",
         "thread.runtime-mode.set",
         "thread.interaction-mode.set",
       ].includes(command.type)
@@ -14945,6 +15053,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.type === "run.interrupt" ||
         command.type === "thread.execution-pause" ||
         command.type === "thread.clear_context" ||
+        command.type === "thread.promote_side_chat" ||
         command.type === "runtime-request.respond" ||
         command.type === "subagent.stop" ||
         command.type === "background.stop" ||
@@ -15011,8 +15120,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         storedEvents: [],
       };
 
+    const commitPromotion = yield* CommitSideChatPromotion;
     const acceptedAt = plan.events.at(-1)?.occurredAt ?? (yield* DateTime.now);
-    const committed = yield* eventSink
+    const commit = eventSink
       .commitCommand({
         commandId: command.commandId,
         threadId: commandThreadId(command),
@@ -15038,6 +15148,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
 
+    // Once the host detaches the Session, finish the Runtime change even if the request disconnects.
+    const committed = yield* command.type === "thread.promote_side_chat" &&
+    commitPromotion &&
+    plan.events.length > 0
+      ? commitPromotion.pipe(
+          Effect.mapError(
+            (cause) =>
+              new OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause: cause.message,
+              }),
+          ),
+          Effect.andThen(commit),
+          Effect.uninterruptible,
+        )
+      : commit;
     if (committed.receipt.status === "rejected") {
       return yield* new OrchestratorCommandPreviouslyRejectedError({
         commandId: command.commandId,

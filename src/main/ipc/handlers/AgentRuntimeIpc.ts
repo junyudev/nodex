@@ -231,6 +231,9 @@ export const live = Layer.effectDiscard(
     yield* ipc.handlePlainCommand("agent-runtime:session:delete-side-chat", (event, value) =>
       handle(event, Inputs.AgentRuntimeSideChatDeleteSchema, value, application.deleteSideChat),
     );
+    yield* ipc.handlePlainCommand("agent-runtime:session:promote-side-chat", (event, value) =>
+      handle(event, Inputs.AgentRuntimeSideChatPromoteSchema, value, application.promoteSideChat),
+    );
     yield* ipc.handlePlainCommand("agent-runtime:session:fork", (event, value) =>
       handle(event, Inputs.AgentRuntimeForkSchema, value, application.fork),
     );

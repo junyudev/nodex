@@ -5768,7 +5768,7 @@ it.effect("awaits admission of the exact host Turn before native execution", () 
   }),
 );
 
-it.effect.each(["lead", "side", "subagent", "withheld"] as const)(
+it.effect.each(["lead", "side", "promoted", "subagent", "withheld"] as const)(
   "ProviderSessionManagerV2 supplies one side policy and each Thread's own guidance, %s",
   (kind) =>
     Effect.gen(function* () {
@@ -5804,6 +5804,9 @@ it.effect.each(["lead", "side", "subagent", "withheld"] as const)(
               }
             : {}),
           ...(kind === "withheld" ? { mayDelegate: false } : {}),
+          ...(kind === "promoted"
+            ? ({ capturedContext: true, promotedSideChatContext: "retained" } as const)
+            : {}),
         };
         yield* sink.write({ events: [{ ...created, payload: appThread }] });
         const providerSessionId = yield* ids.allocate.providerSession({

@@ -351,6 +351,27 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
         ),
       );
 
+  const promoteSideChat = Effect.fn("AgentRuntimeHost.promoteSideChat")(function* (
+    request: Extract<AgentHostRequest, { operation: "session.promote-side-chat" }>,
+  ) {
+    if (!isCurrentLease(request.identity)) return yield* unavailable(request.operation);
+    const { sessionId, requestId, operationId, memberProof } = request.promotion;
+    yield* core.workspace.apply(
+      {
+        operationId,
+        intent: {
+          kind: "promote_side_chat",
+          session_id: sessionId,
+          request_id: requestId,
+          runtime_id: runtimeId,
+          runtime_thread_id: request.threadId,
+        },
+      },
+      memberProof === undefined ? undefined : { hostInvocation: memberProof },
+    );
+    return {};
+  });
+
   const admitMessage = Effect.fn("AgentRuntimeHost.admitMessage")(function* (
     request: Extract<AgentHostRequest, { operation: "message.admit" }>,
   ) {
@@ -736,6 +757,7 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
             ),
         };
       }
+      if (request.operation === "session.promote-side-chat") return yield* promoteSideChat(request);
       if (request.operation === "message.admit") return yield* admitMessage(request);
       if (request.operation === "turn.prepare") return yield* prepare(request.identity);
       if (request.operation === "turn.confirm")
@@ -933,7 +955,14 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
                   operation: request.operation,
                   message: "Nodex could not record who sent this message. Retry the send.",
                 })
-              : failed(request.operation);
+              : request.operation === "session.promote-side-chat"
+                ? new AgentRuntimeHostError({
+                    operation: request.operation,
+                    message:
+                      evidence?.message ??
+                      "Nodex could not open this side chat as a chat. Retry to finish opening it.",
+                  })
+                : failed(request.operation);
           return Effect.logWarning("Agent Runtime host request failed", Cause.fail(error)).pipe(
             Effect.annotateLogs({
               ...(evidence === undefined

@@ -1000,6 +1000,24 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     return binding;
   });
 
+  const settleSideChatPromotion = Effect.fn("AgentRuntimeApplication.settleSideChatPromotion")(
+    function* (
+      connection: AgentRuntimeApplicationConnection,
+      binding: Binding,
+      thread: NonNullable<AgentRuntimeOperations["thread.read"]["output"]>,
+    ) {
+      if (binding.side_chat_source_session_id || !thread.sideChat) return;
+      // Core already detached the chat. Repair a Runtime write interrupted by shutdown.
+      yield* connection.request("command.dispatch", {
+        command: {
+          type: "thread.promote_side_chat",
+          threadId: thread.id,
+          commandId: createOperationId("agent-runtime.settle-side-chat-promotion"),
+        },
+      });
+    },
+  );
+
   /**
    * Core owns Session placement and archive. The engine keeps them only as execution gates
    * (working Project, and no wakes for archived chats); this repairs both from Core without
@@ -1021,6 +1039,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
         thread.deletedAt !== null
       )
         return yield* failure("placement", "Session execution is unavailable");
+      yield* settleSideChatPromotion(connection, binding, thread);
       const projectId = binding.project_id ?? null;
       const session = yield* host(readSession(binding.session_id, projectId));
       if (session.value.kind !== "session")
@@ -1224,7 +1243,10 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     const binding = yield* readBinding(connection, target.sessionId, requireActive);
     const threadId = target.threadId ?? binding.runtime_thread_id;
     if (!validId(threadId)) return yield* failure("thread", "Thread identity is invalid");
-    if (threadId === binding.runtime_thread_id) yield* ensureRootThread(connection, binding);
+    if (threadId === binding.runtime_thread_id) {
+      const root = yield* ensureRootThread(connection, binding);
+      if (root) yield* settleSideChatPromotion(connection, binding, root);
+    }
     const snapshot = yield* connection.request("thread.snapshot", { threadId });
     const thread = snapshot.projection.thread;
     if (
@@ -1267,6 +1289,12 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     const stale = (current: NonNullable<typeof thread>) =>
       current.projectId !== engineProjectId(binding.project_id ?? null) ||
       (isRoot && current.archivedAt !== null);
+    if (isRoot && !binding.side_chat_source_session_id && thread.sideChat) {
+      yield* settleSideChatPromotion(connection, binding, thread);
+      thread = yield* read;
+      if (!thread || thread.sideChat)
+        return yield* failure("promote-side-chat", "The side chat is still opening as a chat");
+    }
     if (requireActive && stale(thread)) {
       yield* reconcileExecution(connection, binding);
       binding = yield* readAuthorizedBinding(connection, target.sessionId);
@@ -3491,6 +3519,71 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     return { cleared: true } as const;
   });
 
+  const promoteSideChat = Effect.fn("AgentRuntimeApplication.promoteSideChat")(function* (
+    input: import("../../shared/agent-runtime-api").AgentRuntimeSideChatPromoteInput,
+  ) {
+    const operation = "promote-side-chat";
+    if (!validId(input.sessionId) || !validId(input.requestId))
+      return yield* failure(operation, "Session and request identities are required");
+    yield* validateCaller();
+    const result = yield* host(
+      core.workspace.read({
+        kind: "agent_runtime_session_binding",
+        session_id: input.sessionId,
+      }),
+    ).pipe(Effect.mapError((cause) => failure(operation, "This chat is unavailable", cause)));
+    if (result.value.kind !== "agent_runtime_session_binding")
+      return yield* failure(operation, "This chat is unavailable");
+    yield* assertWritableChat(input.sessionId, operation);
+    const binding = result.value.binding;
+    if (!binding) return { promoted: false };
+    if (!binding.side_chat_source_session_id) {
+      const settle = Effect.gen(function* () {
+        const connection = yield* options.connect;
+        if (binding.runtime_id !== connection.identity.runtimeId) return;
+        const thread = yield* connection.request("thread.read", {
+          threadId: binding.runtime_thread_id,
+        });
+        if (thread) yield* settleSideChatPromotion(connection, binding, thread);
+      });
+      if (options.whileRunning) yield* options.whileRunning(settle);
+      else if (!options.runtimeExists || (yield* options.runtimeExists)) yield* settle;
+      return { promoted: false };
+    }
+    const connection = yield* options.connect;
+    if (binding.runtime_id !== connection.identity.runtimeId)
+      return yield* failure(operation, "This side chat belongs to another Agent Runtime");
+    const thread = yield* connection.request("thread.read", {
+      threadId: binding.runtime_thread_id,
+    });
+    if (!thread?.sideChat || thread.deletedAt !== null)
+      return yield* failure(operation, "The captured side conversation is unavailable");
+    const memberProof = yield* HostInvocation;
+    const operationId = createOperationId("agent-runtime.promote-side-chat");
+    yield* connection
+      .request("command.dispatch", {
+        command: {
+          type: "thread.promote_side_chat",
+          threadId: thread.id,
+          commandId: operationId,
+        },
+        sideChatPromotion: {
+          ...input,
+          operationId,
+          ...(memberProof ? { memberProof } : {}),
+        },
+      })
+      .pipe(
+        Effect.mapError((cause) =>
+          Schema.is(AgentRuntimeProcessError)(cause) &&
+          cause.engineTag === "OrchestratorDispatchError"
+            ? failure(operation, cause.message, cause)
+            : cause,
+        ),
+      );
+    return { promoted: true };
+  });
+
   /** Core keeps the first admitted request's label independently of provider replies or history. */
   const titleSideChatRequest = Effect.fn("AgentRuntimeApplication.titleSideChatRequest")(
     function* (
@@ -5339,6 +5432,8 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
           }),
         ),
       ),
+    promoteSideChat: (input: Parameters<typeof promoteSideChat>[0]) =>
+      withSessionLane(input.sessionId, ownedWrite("promote-side-chat", promoteSideChat(input))),
     fork: (input: Parameters<typeof fork>[0]) =>
       ownedWrite("fork", fork(input).pipe(Effect.scoped)),
     read: (target: AgentRuntimeSessionTarget) =>

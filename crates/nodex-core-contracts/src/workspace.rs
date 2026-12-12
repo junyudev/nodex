@@ -2519,6 +2519,13 @@ pub enum ProjectWorkspaceIntent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         side_chat_source_session_id: Option<String>,
     },
+    /// Detaches an idle Runtime side chat while keeping its current execution binding.
+    PromoteSideChat {
+        session_id: String,
+        runtime_id: String,
+        runtime_thread_id: String,
+        request_id: String,
+    },
     /// The Host confirmed that execution stopped while retaining the decision transcript.
     AcknowledgeDecisionRunStopped {
         session_id: String,

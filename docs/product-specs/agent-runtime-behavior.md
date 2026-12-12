@@ -498,11 +498,18 @@ carry them, Nodex sends the command as an ordinary guarded request.
 Selected text appends to the side composer without replacing prose or sending. An explicit
 side-chat prompt sends immediately in the captured conversation. Opening and retrying never
 starts the source task; retries retain the same child identity and context capture. Side
-Sessions are persistent children of their source and stay out of ordinary chat catalogs.
-Closing a tab only removes its placement; it does not confirm, stop or discard the side chat.
+Sessions stay attached to their source and out of ordinary chat catalogs until promoted.
+Closing a tab keeps the side chat and its work.
 Quitting and restarting retain its Session, frozen capture, transcript and provider history.
 Opening it again reads the existing binding, and a new Turn resumes its persistent provider
 thread or uses the captured portable context when native recovery is unavailable.
+
+**Open as chat** detaches an idle side chat and lists it as a chat in its current Project.
+It keeps its Session, conversation, transcript and captured context. Its next message starts a
+fresh provider conversation with that context and ordinary chat instructions, and it can
+delegate work. Further questions and notifications belong to the chat itself. Finish active
+and queued replies, pending requests and background or delegated work before opening it as a chat.
+Side chats of the promoted chat stay attached to it.
 
 Deleting a side chat retires its execution and deletes its own side chats.
 The Agent Runtime owner commits ordinary Session deletion and cleans up native history where

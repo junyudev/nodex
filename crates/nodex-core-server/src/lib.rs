@@ -1971,6 +1971,24 @@ async fn workspace_apply(
             )))));
         }
     }
+    if context.principal.is_some()
+        && let nodex_core_contracts::workspace::ProjectWorkspaceIntent::PromoteSideChat {
+            session_id,
+            request_id,
+            ..
+        } = &request.intent
+    {
+        let proof = optional_header(&headers, host_bridge::INVOCATION_HEADER, "Host invocation");
+        if !proof.ok().flatten().is_some_and(|token| {
+            state
+                .host_bridge
+                .authorizes_side_chat_promotion(&token, session_id, request_id)
+        }) {
+            return Ok(Json(ProjectWorkspaceApplyResponse(response_envelope(Err(
+                unauthorized("Open a side chat as a chat through the Space host"),
+            )))));
+        }
+    }
     // A Member deletes their own side chat through the Space host, which retires its execution.
     if context.principal.is_some()
         && let nodex_core_contracts::workspace::ProjectWorkspaceIntent::DeleteSession { session_id } =

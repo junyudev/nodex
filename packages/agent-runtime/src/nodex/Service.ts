@@ -594,6 +594,14 @@ const AgentRequest = Schema.Union([
     "command.dispatch",
     Schema.Struct({
       command: OrchestrationV2Command,
+      sideChatPromotion: Schema.optional(
+        Schema.Struct({
+          sessionId: Schema.NonEmptyString,
+          requestId: Schema.NonEmptyString,
+          operationId: Schema.NonEmptyString,
+          memberProof: Schema.optionalKey(Schema.NonEmptyString),
+        }),
+      ),
       messageInvocation: Schema.optional(ExecutionHost.RuntimeMessageInvocation),
       modeLimit: Schema.optional(DispatchModeLimitSchema),
     }),
@@ -998,7 +1006,7 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
   const providerSessions = yield* ProviderSessionManagerV2;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const sql = yield* SqlClient.SqlClient;
-  // Execution ancestry and captured side-chat sources never change.
+  // A single activity root and direct delegation ancestry are stable.
   const roots = new Map<string, readonly string[]>();
   const observationRootsOf = Effect.fnUntraced(function* (
     threadId: ThreadId,
@@ -1010,8 +1018,11 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
     const affected = yield* readActivityRootIds(threadId, scope).pipe(
       Effect.provideService(SqlClient.SqlClient, sql),
     );
-    if (roots.size >= 4096) roots.delete(roots.keys().next().value!);
-    roots.set(key, affected);
+    // Side-chat source chains can shrink when a chat is detached. Re-read them on demand.
+    if (scope === "delegation" || affected.length === 1) {
+      if (roots.size >= 4096) roots.delete(roots.keys().next().value!);
+      roots.set(key, affected);
+    }
     return affected;
   });
   const projects = yield* Projects.ProjectService;
@@ -2018,9 +2029,15 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
       case "shutdown":
         return { stopped: true };
       case "command.dispatch": {
+        const { command, sideChatPromotion } = input.input;
+        const commitPromotion =
+          command.type === "thread.promote_side_chat" && sideChatPromotion
+            ? host.promoteSideChat(command.threadId, sideChatPromotion)
+            : undefined;
         const result = yield* threads
-          .dispatch(input.input.command)
+          .dispatch(command)
           .pipe(
+            Effect.provideService(Orchestrator.CommitSideChatPromotion, commitPromotion),
             Effect.provideService(DispatchModeLimit, input.input.modeLimit),
             Effect.provideService(
               ExecutionHost.MessageInvocation,
@@ -2438,6 +2455,14 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
                 });
               for (const root of yield* observationRootsOf(event.event.threadId))
                 changedRoots.set(root, event.sequence);
+              if (
+                event.event.type === "thread.metadata-updated" &&
+                event.event.previousSideChatSourceThreadId
+              )
+                for (const root of yield* observationRootsOf(
+                  event.event.previousSideChatSourceThreadId,
+                ))
+                  changedRoots.set(root, event.sequence);
             }
             // One compact change per root and burst; readers point-read the root's activity.
             for (const [rootThreadId, sequence] of changedRoots)
