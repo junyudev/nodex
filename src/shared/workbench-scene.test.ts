@@ -12,7 +12,6 @@ import {
   WORKBENCH_SCENE_MAX_PANEL_SURFACES,
   WORKBENCH_SCENE_VERSION,
   activateWorkbenchSceneSurface,
-  applyForkBrowserTransferToWorkbenchScene,
   cloneWorkbenchSceneLayoutForNewWindow,
   collectWorkbenchScenePresentedPageIds,
   createWorkbenchSceneSurface,
@@ -724,23 +723,6 @@ describe("WorkbenchScene", () => {
       expect(hidden.panels.right).toMatchObject({ collapsed: true, size: { fullWidth: false } });
     },
   );
-
-  test("imports a Browser fork with Chat selected in full view", () => {
-    const initial = materializeInitialWorkbenchScene({ kind: "session", sessionId: "fork" });
-    const restored = applyForkBrowserTransferToWorkbenchScene(initial, {
-      bottomPanelOpen: false,
-      focusArea: "main",
-      rightPanelFullWidth: true,
-      rightPanelOpen: false,
-      sourceBrowserConversationId: "source",
-      sourceBrowserViewScopeId: "source-window",
-      targetBrowserConversationId: "fork",
-      targetBrowserViewScopeId: "fork-window",
-      tabs: [],
-    });
-    expect(restored.panels.right).toMatchObject({ collapsed: true, size: { fullWidth: true } });
-    expect(WorkbenchSceneSnapshotSchema.parse(restored)).toEqual(restored);
-  });
 
   test("keeps a Project right surface stack open and full width", () => {
     const project = projectScene();

@@ -245,7 +245,6 @@ interface WorkbenchSessionCommandsInput {
   readonly setSettingsPath: (path: string | null) => void;
   readonly setAutomationsPath: (path: string | null) => void;
   readonly onOpenProjectSessionInNewWindow?: (session: ProjectSession) => Promise<void>;
-  readonly windowSessionId: string;
   readonly commandKeymapState?: CommandKeymapState | null;
   readonly setCommandPaletteOpen: Dispatch<SetStateAction<boolean>>;
   readonly setCommandPaletteOpenRequest: Dispatch<
@@ -431,7 +430,6 @@ export function useWorkbenchSessionCommands({
   setSettingsPath,
   setAutomationsPath,
   onOpenProjectSessionInNewWindow,
-  windowSessionId,
   commandKeymapState,
   setCommandPaletteOpen,
   setCommandPaletteOpenRequest,
@@ -1738,7 +1736,6 @@ export function useWorkbenchSessionCommands({
         turnId: input.turnId,
         message: input.message,
         collaborationMode: input.collaborationMode,
-        browserViewScopeId: windowSessionId,
       });
       if ("pendingWorktreeId" in result) {
         if (!isSourceCurrent()) return;
@@ -1767,7 +1764,6 @@ export function useWorkbenchSessionCommands({
       sessionCatalog,
       sessionsByProject,
       setPendingWorktreeClientThreadId,
-      windowSessionId,
       workbenchCodexControl,
     ],
   );
@@ -1808,7 +1804,6 @@ export function useWorkbenchSessionCommands({
         sourceThreadId: input.threadId,
         turnId: input.targetTurnId,
         localEnvironmentConfigPath,
-        browserViewScopeId: windowSessionId,
       });
       if (!isSourceCurrent()) return;
       if ("pendingWorktreeId" in result) {
@@ -1828,7 +1823,6 @@ export function useWorkbenchSessionCommands({
       sessionsByProject,
       setPendingWorktreeClientThreadId,
       selectSession,
-      windowSessionId,
     ],
   );
 

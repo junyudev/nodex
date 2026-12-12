@@ -7,13 +7,11 @@ import { requireCodexWorktreeEnvironmentConfigPath } from "../../../shared/codex
 
 import { MainConfig } from "../../app/MainConfig";
 import { CodexClientThreadIdentity } from "../../codex-application/CodexClientThreadIdentity";
-import { CodexForkSidePanelTransfer } from "../../codex-application/CodexForkSidePanelTransferRuntime";
 import { CodexPendingWorktreeRuntime } from "../../codex-application/CodexPendingWorktreeRuntime";
 import { executionWorkspacePathKey } from "../../../shared/execution-workspace-path";
 import { allocateCodexPendingWorktreeRequest } from "../../codex/codex-pending-worktree-request";
 import { ElectronIpc, mapElectronIpcHandlers } from "../../platform/electron/ElectronIpc";
 import { requireTrustedAppRendererSender } from "../../platform/electron/TrustedRendererSender";
-import { ProjectWorkspace } from "../../project-application/ProjectWorkspace";
 import { WindowRuntime } from "../../window-runtime/WindowRuntime";
 
 export class CodexPendingWorktreeIpcError extends Schema.TaggedError<CodexPendingWorktreeIpcError>()(
@@ -82,21 +80,13 @@ const requireCreateInput = (
 export const live: Layer.Layer<
   never,
   never,
-  | CodexClientThreadIdentity
-  | CodexForkSidePanelTransfer
-  | CodexPendingWorktreeRuntime
-  | ElectronIpc
-  | MainConfig
-  | ProjectWorkspace
-  | WindowRuntime
+  CodexClientThreadIdentity | CodexPendingWorktreeRuntime | ElectronIpc | MainConfig | WindowRuntime
 > = Layer.effectDiscard(
   Effect.gen(function* () {
     const clientIdentity = yield* CodexClientThreadIdentity;
     const config = yield* MainConfig;
-    const forkTransfers = yield* CodexForkSidePanelTransfer;
     const ipc = yield* ElectronIpc;
     const pending = yield* CodexPendingWorktreeRuntime;
-    const projects = yield* ProjectWorkspace;
     const windows = yield* WindowRuntime;
     const fail = (operation: string, cause: unknown) =>
       new CodexPendingWorktreeIpcError({ operation, cause });
@@ -112,7 +102,7 @@ export const live: Layer.Layer<
       });
     const validate = <A>(operation: string, evaluate: () => A) =>
       Effect.try({ try: evaluate, catch: (cause) => fail(operation, cause) });
-    const { handleControl, handlePlainCommand, handleQuery } = mapElectronIpcHandlers(
+    const { handlePlainCommand, handleQuery } = mapElectronIpcHandlers(
       ipc,
       (channel, handler) =>
         (event, ...args) =>
@@ -211,31 +201,6 @@ export const live: Layer.Layer<
             );
         }),
       ),
-    );
-    yield* handleControl(
-      "codex:pending-worktree:discard-fork-side-panel-transfer",
-      (_, pendingWorktreeId) =>
-        validate("discard-fork-side-panel-transfer", () =>
-          requireIdentifier(pendingWorktreeId, "Pending worktree id"),
-        ).pipe(Effect.flatMap(forkTransfers.discardPending)),
-    );
-    yield* handleControl("codex:fork-side-panel-transfer:consume", (event, input) =>
-      Effect.gen(function* () {
-        if (windows.resolveSessionId(event.sender.id) !== input.targetBrowserViewScopeId) {
-          return yield* fail(
-            "consume-fork-side-panel-transfer",
-            new Error("Browser view scope does not belong to the requesting window"),
-          );
-        }
-        const session = yield* projects.getProjectSession(input.targetProjectSessionId);
-        if (!session || session.thread?.threadId !== input.targetConversationId) {
-          return yield* fail(
-            "consume-fork-side-panel-transfer",
-            new Error("Target project session does not own the conversation"),
-          );
-        }
-        return yield* forkTransfers.consumeTarget(input);
-      }),
     );
   }),
 );

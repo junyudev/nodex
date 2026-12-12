@@ -33,7 +33,6 @@ import { CodexClientThreadIdentity } from "./CodexClientThreadIdentity";
 import { CodexConversationFork } from "./CodexConversationFork";
 import { CodexGitProbe } from "./CodexGitProbe";
 import { materializeCodexThreadRequestSettings } from "./CodexThreadRequestSettings";
-import { CodexForkSidePanelTransfer } from "./CodexForkSidePanelTransferRuntime";
 import { CodexSidebarSyncRuntime } from "./CodexSidebarSyncRuntime";
 import { CodexThreadDirectory } from "./CodexThreadDirectory";
 import { CodexThreadGoalRuntime } from "./CodexThreadGoalRuntime";
@@ -99,7 +98,6 @@ export const make: Effect.Effect<
   | CodexClientThreadIdentity
   | CodexConversationFork
   | CodexGitProbe
-  | CodexForkSidePanelTransfer
   | CodexAppServerCapabilities
   | CodexGateway
   | CodexThreadDirectory
@@ -121,7 +119,6 @@ export const make: Effect.Effect<
   const clientIdentity = yield* CodexClientThreadIdentity;
   const conversationFork = yield* CodexConversationFork;
   const gitProbe = yield* CodexGitProbe;
-  const forkTransfers = yield* CodexForkSidePanelTransfer;
   const capabilities = yield* CodexAppServerCapabilities;
   const gateway = yield* CodexGateway;
   const applicationSettings = yield* ApplicationSettings;
@@ -144,23 +141,12 @@ export const make: Effect.Effect<
   const finishWorktree = Effect.fn("CodexConversationCreation.finishWorktree")(function* (
     entry: CodexPendingWorktreeEntry,
     threadId: string,
-    workspaceRoot: string,
     includeWorktreeInit: boolean,
-    promoteTransfer: boolean,
   ) {
     const warn = (operation: string) => (cause: unknown) =>
       Effect.logWarning("Pending worktree metadata projection failed").pipe(
         Effect.annotateLogs({ operation, pendingWorktreeId: entry.id, threadId, cause }),
       );
-    if (promoteTransfer) {
-      yield* forkTransfers
-        .promotePending({
-          pendingWorktreeId: entry.id,
-          targetConversationId: threadId,
-          targetWorkspaceRoot: workspaceRoot,
-        })
-        .pipe(Effect.catchCause(warn("promote-side-panel")));
-    }
     if (entry.isPinned) {
       yield* sidebar.ensureSession(threadId).pipe(
         Effect.flatMap((session) =>
@@ -229,7 +215,6 @@ export const make: Effect.Effect<
           managedWorktreePath: includeWorktreeInit ? entry.worktreeGitRoot : null,
           runtimeWorkspaceRoots: roots,
         },
-        pendingWorktreeId: entry.id,
         ...(worktreeInit ? { worktreeInit } : {}),
         titleOverride: {
           childTitle: (entry.labelEdited ? entry.label : entry.initialThreadTitle)?.trim() || null,
@@ -248,7 +233,7 @@ export const make: Effect.Effect<
         .remember(forked.threadId, entry.clientThreadId, linked.executionHostId)
         .pipe(Effect.mapError((cause) => fail("remember-client-thread", entry, cause)));
     }
-    yield* finishWorktree(entry, forked.threadId, workspaceRoot, includeWorktreeInit, false);
+    yield* finishWorktree(entry, forked.threadId, includeWorktreeInit);
     return { threadId: forked.threadId };
   });
 
@@ -478,10 +463,7 @@ export const make: Effect.Effect<
           entry.threadStartHostId ?? entry.hostId,
         ),
       );
-      yield* bestEffort(
-        "finish-worktree",
-        finishWorktree(entry, threadId, workspaceRoot, includeWorktreeInit, true),
-      );
+      yield* bestEffort("finish-worktree", finishWorktree(entry, threadId, includeWorktreeInit));
       // Publishing this mapping is the pending route's launch-ready signal. Keep it as the
       // final required commit so renderer ownership cannot race first-Turn or worktree metadata.
       if (entry.clientThreadId) {

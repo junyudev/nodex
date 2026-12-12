@@ -13,12 +13,6 @@ import {
   type BrowserSidebarTabSnapshot,
   type BrowserUsePresentationRequest,
 } from "../../shared/browser-sidebar";
-import {
-  activateWorkbenchSceneSurface,
-  createWorkbenchSceneSurface,
-  materializeInitialWorkbenchScene,
-  patchWorkbenchScenePanel,
-} from "../../shared/workbench-scene";
 import type { BrowserPageRuntime, BrowserSerializedPage } from "../browser/browser-page-store";
 import type { BrowserSidebarEvent } from "../browser/BrowserSidebarEventHub";
 import { makeBrowserRuntimeRegistry } from "../browser/browser-runtime-registry";
@@ -26,7 +20,6 @@ import { makeBrowserPageEmulationRuntimeUnsafe } from "../browser/browser-page-e
 import { makeBrowserEarlyPageRestoreRuntime } from "../browser/BrowserEarlyPageRestoreRuntime";
 import { makeBrowserWebContentsListenerRuntime } from "../browser/BrowserWebContentsListenerRuntime";
 import type { BrowserWebContentsLike } from "../platform/electron/BrowserElectronPlatform";
-import { BrowserForkTransferError, makeBrowserForkTransfer } from "./BrowserForkTransfer";
 import { BrowserState } from "./BrowserState";
 import { BROWSER_PAGE_DIALOG_MESSAGE_LIMIT } from "../browser/BrowserPageDialogs";
 import { makeWebContentsDestructionSubscriptions } from "../platform/electron/WebContentsDestructionSubscriptions";
@@ -276,34 +269,6 @@ const hostCreated = (state: BrowserState, ownerWebContentsId?: number) =>
     },
     ownerWebContentsId,
   );
-
-function sourceScene() {
-  const empty = materializeInitialWorkbenchScene(
-    { kind: "session", sessionId: identity.browserConversationId },
-    {
-      touchedAt: "2026-07-23T00:00:00.000Z",
-      identityFactory: { createId: (kind) => `${kind}:seed` },
-    },
-  );
-  const withTab = createWorkbenchSceneSurface(empty, {
-    panelId: "right",
-    surface: {
-      id: "view-browser",
-      kind: "browser",
-      titleSnapshot: "Docs",
-      config: { browserTabId: identity.browserTabId, url: "https://example.com/fallback" },
-      stateKey: 0,
-      state: null,
-    },
-  });
-  const visible = patchWorkbenchScenePanel(withTab, "right", { collapsed: false });
-  return activateWorkbenchSceneSurface(
-    visible,
-    "right",
-    visible.panels.right.layout.activeLeafId,
-    "view-browser",
-  );
-}
 
 describe("BrowserState semantic capability", () => {
   it.effect("binds durable history to one storage identity and admits direct navigation", () =>
@@ -798,86 +763,6 @@ describe("BrowserState semantic capability", () => {
 
       assert.strictEqual(fixture.contents.listenerCount("destroyed"), 0);
       assert.strictEqual(fixture.contents.listenerCount("did-start-loading"), 0);
-    }),
-  );
-
-  it.effect("captures the initiating scene and remints Browser identities for a fork", () =>
-    Effect.gen(function* () {
-      const { state } = yield* makeFixture();
-      yield* registerTab(state);
-      const transfer = makeBrowserForkTransfer(state);
-      const captured = yield* transfer.capture(identity.browserConversationId, {
-        browserViewScopeId: identity.browserViewScopeId,
-        scene: sourceScene(),
-      });
-      const rebased = yield* transfer.rebase(captured, "session-target");
-      const applied = yield* transfer.apply(rebased, {
-        targetBrowserConversationId: "session-target",
-        targetBrowserViewScopeId: "window-target",
-        targetProjectSession: { id: "session-target", projectId: "project-target" },
-      });
-
-      expect(captured.tabs).toMatchObject([
-        {
-          active: true,
-          browserTabId: identity.browserTabId,
-          panel: "right",
-          tabId: "view-browser",
-        },
-      ]);
-      assert.notEqual(applied.tabs[0]?.browserTabId, identity.browserTabId);
-      assert.notEqual(applied.tabs[0]?.tabId, "view-browser");
-      expect(state.getStateSnapshot().tabs).toContainEqual(
-        expect.objectContaining({
-          browserConversationId: "session-target",
-          browserViewScopeId: "window-target",
-          browserTabId: applied.tabs[0]?.browserTabId,
-          projectId: "project-target",
-        }),
-      );
-    }),
-  );
-
-  it.effect(
-    "retains full view with Chat selected while capturing and applying a Browser fork",
-    () =>
-      Effect.gen(function* () {
-        const { state } = yield* makeFixture();
-        const transfer = makeBrowserForkTransfer(state);
-        const captured = yield* transfer.capture(identity.browserConversationId, {
-          browserViewScopeId: identity.browserViewScopeId,
-          scene: patchWorkbenchScenePanel(sourceScene(), "right", {
-            collapsed: true,
-            size: { fullWidth: true },
-          }),
-        });
-        const rebased = yield* transfer.rebase(captured, "session-target");
-        const applied = yield* transfer.apply(rebased, {
-          targetBrowserConversationId: "session-target",
-          targetBrowserViewScopeId: "window-target",
-          targetProjectSession: { id: "session-target", projectId: "project-target" },
-        });
-        expect(captured).toMatchObject({ rightPanelOpen: false, rightPanelFullWidth: true });
-        expect(applied).toMatchObject({ rightPanelOpen: false, rightPanelFullWidth: true });
-      }),
-  );
-
-  it.effect("rejects a fork whose resolved Browser and Project Session identities diverge", () =>
-    Effect.gen(function* () {
-      const { state } = yield* makeFixture();
-      const transfer = makeBrowserForkTransfer(state);
-      const captured = yield* transfer.capture(identity.browserConversationId);
-      const error = yield* Effect.flip(
-        transfer.apply(captured, {
-          targetBrowserConversationId: "session-target",
-          targetBrowserViewScopeId: "window-target",
-          targetProjectSession: { id: "session-target", projectId: "project-target" },
-        }),
-      );
-
-      assert.instanceOf(error, BrowserForkTransferError);
-      assert.strictEqual(error.targetBrowserConversationId, identity.browserConversationId);
-      assert.strictEqual(error.targetProjectSessionId, "session-target");
     }),
   );
 });

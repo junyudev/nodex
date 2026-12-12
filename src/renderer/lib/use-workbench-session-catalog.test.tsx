@@ -550,7 +550,6 @@ describe("useWorkbenchSessionCatalog", () => {
           turnId: "source-run",
           sourceThreadId: "child",
           localEnvironmentConfigPath: "environment.json",
-          browserViewScopeId: "window",
           message: "Draft continuation",
         });
       });
@@ -593,9 +592,9 @@ describe("useWorkbenchSessionCatalog", () => {
       expect(hook.result.current.collectionsByProject.alpha.state.kind).toBe("ready"),
     );
     await act(async () => {
-      await expect(
-        hook.result.current.fork(source, { target: "local", browserViewScopeId: "window" }),
-      ).rejects.toThrow("no execution owner");
+      await expect(hook.result.current.fork(source, { target: "local" })).rejects.toThrow(
+        "no execution owner",
+      );
     });
     expect(invokeMock.mock.calls.some(([channel]) => channel === "project-sessions:fork")).toBe(
       false,

@@ -95,10 +95,6 @@ export function makeBrowserSidebarTabKey(identity: BrowserSidebarTabIdentity): s
   return `${makeBrowserSidebarConversationScopeKey(identity)}\0${identity.browserTabId}`;
 }
 
-export function makeDefaultBrowserSidebarTabId(browserConversationId: string): string {
-  return `${browserConversationId}:legacy`;
-}
-
 export interface BrowserSidebarPhysicalHostIdentity extends BrowserSidebarTabIdentity {
   rendererInstanceId: string;
   hostGeneration: number;
@@ -328,13 +324,6 @@ export interface BrowserSidebarTabSnapshot extends BrowserSidebarTabIdentity {
 
 export interface BrowserSidebarStateSnapshot {
   tabs: BrowserSidebarTabSnapshot[];
-}
-
-export interface BrowserSidebarClonedTabInput extends BrowserSidebarTabIdentity {
-  browserStorageId?: string;
-  projectId: string | null;
-  initialUrl?: string;
-  deviceToolbarState: BrowserSidebarDeviceToolbarState;
 }
 
 export interface BrowserSidebarLocalServerRoute {

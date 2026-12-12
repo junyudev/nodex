@@ -134,7 +134,6 @@ interface WorkbenchSidebarControllerInput {
   readonly projects: Project[];
   readonly knownSessions: readonly ProjectSession[];
   readonly activeSessionId: string | null;
-  readonly browserViewScopeId: string;
   readonly activeSessions: readonly ProjectSession[];
   readonly pendingWorktreeClientThreadId: string | null;
   readonly catalog: WorkbenchSessionCatalog;
@@ -207,7 +206,6 @@ export function useWorkbenchSidebarController({
   projects,
   knownSessions,
   activeSessionId,
-  browserViewScopeId,
   activeSessions,
   pendingWorktreeClientThreadId,
   catalog,
@@ -1192,7 +1190,6 @@ export function useWorkbenchSidebarController({
       const result = await catalog.fork(session, {
         target: input.target,
         sourceThreadId,
-        browserViewScopeId,
         ...(input.target === "newWorktree" ? { localEnvironmentConfigPath } : {}),
       });
       if (!isSourceCurrent()) return;
@@ -1204,7 +1201,6 @@ export function useWorkbenchSidebarController({
       selectSession(result.session);
     },
     [
-      browserViewScopeId,
       catalog,
       closePendingWorktreeRoute,
       holdPlace,

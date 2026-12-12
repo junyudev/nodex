@@ -55,7 +55,6 @@ import { make as makeCodexConversationCreation } from "./CodexConversationCreati
 import { CodexConversationFork } from "./CodexConversationFork";
 import { CodexGitProbe } from "./CodexGitProbe";
 import { makeTestCodexGitProbe } from "./CodexGitProbe.test-support";
-import { CodexForkSidePanelTransfer } from "./CodexForkSidePanelTransferRuntime";
 import { CodexSidebarSyncRuntime } from "./CodexSidebarSyncRuntime";
 import { CodexThreadGoalRuntime } from "./CodexThreadGoalRuntime";
 import { CodexThreadLaunchCompletion } from "./CodexThreadLaunchCompletion";
@@ -977,10 +976,6 @@ describe("CodexConversationCreation", () => {
             Effect.provideService(
               CodexConversationFork,
               CodexConversationFork.of({ fork: unsupported } as never),
-            ),
-            Effect.provideService(
-              CodexForkSidePanelTransfer,
-              CodexForkSidePanelTransfer.of({ promotePending: unsupported } as never),
             ),
             Effect.provideService(CodexGateway, gateway),
             Effect.provideService(

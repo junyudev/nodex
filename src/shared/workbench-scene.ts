@@ -9,10 +9,8 @@ import { gitHubThreadKey, type GitHubThreadSurfaceConfig } from "./github-thread
 import type { AgentsMapScope } from "./agents-map";
 import { pluginAppBindingKey, type PluginAppBinding } from "./agent-plugins/app-entrypoints";
 import type { WorkbenchSkillSurfaceConfig } from "./schemas/workbench-skill";
-import { resolveBrowserTabTitle } from "./browser-url";
 import { workbenchFilesResourceKey } from "./workbench-resource-identity";
 import type { BrowserSidebarDeviceToolbarState } from "./browser-sidebar";
-import type { CodexForkBrowserSidePanelSnapshot } from "./codex-fork-browser-transfer";
 import { createSecureRuntimeId } from "./secure-runtime-id";
 import { areStructurallyEqual } from "./structural-equality";
 import { contentRoutingContextKey, type ContentRoutingContext } from "./content-routing-context";
@@ -1645,51 +1643,4 @@ export function getWorkbenchSurfaceReuseKey(
     case "side_chat":
       return `side_chat:${surface.config.sessionId}`;
   }
-}
-
-export function applyForkBrowserTransferToWorkbenchScene(
-  scene: WorkbenchSceneSnapshot,
-  snapshot: CodexForkBrowserSidePanelSnapshot,
-): WorkbenchSceneSnapshot {
-  let next = scene;
-  for (const descriptor of snapshot.tabs) {
-    const targetLeafId = getWorkbenchPanelActiveLeaf(next.panels[descriptor.panel].layout).id;
-    next = createWorkbenchSceneSurface(next, {
-      panelId: descriptor.panel,
-      targetLeafId,
-      surface: {
-        id: descriptor.tabId,
-        kind: "browser",
-        titleSnapshot: resolveBrowserTabTitle(descriptor.initialUrl, undefined),
-        config: {
-          browserTabId: descriptor.browserTabId,
-          browserStorageId: createSecureRuntimeId("browser"),
-          ...(descriptor.initialUrl ? { url: descriptor.initialUrl } : {}),
-          deviceToolbarVisible: descriptor.deviceToolbarState.toolbarState.isEnabled,
-          deviceToolbarState: descriptor.deviceToolbarState,
-        },
-        stateKey: 0,
-        state: null,
-      },
-    });
-    if (!descriptor.active) continue;
-    next = activateWorkbenchSceneSurface(next, descriptor.panel, targetLeafId, descriptor.tabId);
-  }
-
-  next = patchWorkbenchScenePanel(next, "right", {
-    collapsed: !snapshot.rightPanelOpen,
-    size: { fullWidth: snapshot.rightPanelFullWidth },
-  });
-  next = patchWorkbenchScenePanel(next, "bottom", {
-    collapsed: !snapshot.bottomPanelOpen,
-  });
-  return {
-    ...next,
-    lastFocusedPanelId:
-      snapshot.focusArea === "right-panel"
-        ? "right"
-        : snapshot.focusArea === "bottom-panel"
-          ? "bottom"
-          : null,
-  };
 }

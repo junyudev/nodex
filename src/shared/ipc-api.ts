@@ -252,11 +252,6 @@ import type {
   RemovePastedTextAttachmentInput,
 } from "./pasted-text-attachments";
 import type {
-  CodexForkBrowserSidePanelSnapshot,
-  CodexForkBrowserTransferConsumeInput,
-  CodexForkBrowserSceneContext,
-} from "./codex-fork-browser-transfer";
-import type {
   CodexUserInputAutoResolutionChange,
   CodexUserInputAutoResolutionEntry,
   CodexUserInputAutoResolutionTarget,
@@ -1438,11 +1433,7 @@ export interface IpcApi
     result: CoreLocalCommitResult<null>;
   };
   "project-sessions:fork": {
-    args: [
-      sessionId: string,
-      input: ProjectSessionForkInput,
-      sourceSceneContext?: CodexForkBrowserSceneContext,
-    ];
+    args: [sessionId: string, input: ProjectSessionForkInput];
     result: ProjectSessionForkResult;
   };
   "project-session-threads:attach": {
@@ -3114,17 +3105,9 @@ export interface IpcApi
     args: [hostId: string, pendingWorktreeId: string];
     result: void;
   };
-  "codex:pending-worktree:discard-fork-side-panel-transfer": {
-    args: [pendingWorktreeId: string];
-    result: void;
-  };
   "codex:pending-worktree:resolve-thread": {
     args: [clientThreadId: string];
     result: CodexPendingWorktreeThreadResolution | null;
-  };
-  "codex:fork-side-panel-transfer:consume": {
-    args: [input: CodexForkBrowserTransferConsumeInput];
-    result: CodexForkBrowserSidePanelSnapshot | null;
   };
   "codex:thread:snapshot:request": {
     args: [threadId: string];

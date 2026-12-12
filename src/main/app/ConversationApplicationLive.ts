@@ -168,10 +168,6 @@ import {
   make as makeCodexClientThreadIdentity,
 } from "../codex-application/CodexClientThreadIdentity";
 import {
-  CodexForkSidePanelTransfer,
-  make as makeCodexForkSidePanelTransfer,
-} from "../codex-application/CodexForkSidePanelTransferRuntime";
-import {
   CodexForkTitlePolicy,
   make as makeCodexForkTitlePolicy,
 } from "../codex-application/CodexForkTitlePolicy";
@@ -442,12 +438,8 @@ const clientThreadIdentity = Layer.unwrap(
     return Layer.effect(CodexClientThreadIdentity, makeCodexClientThreadIdentity(persistedAtoms));
   }),
 ).pipe(Layer.provideMerge(sidebarSectionSync));
-const forkSidePanelTransfer = Layer.effect(
-  CodexForkSidePanelTransfer,
-  makeCodexForkSidePanelTransfer,
-).pipe(Layer.provideMerge(clientThreadIdentity));
 const forkTitlePolicy = Layer.effect(CodexForkTitlePolicy, makeCodexForkTitlePolicy).pipe(
-  Layer.provideMerge(forkSidePanelTransfer),
+  Layer.provideMerge(clientThreadIdentity),
 );
 const conversationFork = Layer.effect(CodexConversationFork, makeCodexConversationFork).pipe(
   Layer.provideMerge(Layer.merge(forkTitlePolicy, mainConversationResume)),
