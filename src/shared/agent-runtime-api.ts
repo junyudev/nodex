@@ -505,6 +505,10 @@ export interface AgentRuntimeIpcApi {
     args: [target: AgentRuntimeSessionTarget];
     result: AgentRuntimeInspection;
   };
+  "agent-runtime:thread:latest-activity": {
+    args: [input: AgentRuntimeOperations["thread.latest-activity"]["input"]];
+    result: AgentRuntimeOperations["thread.latest-activity"]["output"];
+  };
   "agent-runtime:thread:identity": {
     args: [input: { readonly threadId: string }];
     result: import("./conversation-identity").ConversationIdentity | null;

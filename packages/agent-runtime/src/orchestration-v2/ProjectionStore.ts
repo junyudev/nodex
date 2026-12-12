@@ -1,6 +1,10 @@
 import { capturedSideChatForHandoff } from "../nodex/SideChat.ts";
 import { summarizeWorkflowRun } from "./workflowRunPresentation.ts";
-import { SUBAGENT_OVERVIEW_BATCH_LIMIT } from "../nodex/ActivityLimits.ts";
+import {
+  SUBAGENT_OVERVIEW_BATCH_LIMIT,
+  SUBAGENT_OVERVIEW_DEFAULT_LIMITS,
+  type SubagentOverviewLimits,
+} from "../nodex/ActivityLimits.ts";
 import { currentSubagentTurn } from "../nodex/SubagentTurns.ts";
 import { projectRunReadback, recordRunReadback } from "./RunReadback.ts";
 import * as ExecutionPauseState from "./ExecutionPauseState.ts";
@@ -674,6 +678,8 @@ export interface ProjectionSubagentOverview {
   readonly terminal: ProjectionSubagentOverviewPage;
 }
 export interface ProjectionSubagentOverviewBatchInput {
+  readonly order?: "delegated" | undefined;
+  readonly limits?: SubagentOverviewLimits | undefined;
   readonly threadIds: readonly ThreadId[];
   readonly countsOnlyThreadIds?: readonly ThreadId[] | undefined;
 }
@@ -684,6 +690,7 @@ export interface ProjectionSubagentOverviewBatchEntry {
   readonly overview: ProjectionSubagentOverview | null;
 }
 export interface ProjectionSubagentOverviewInput {
+  readonly limits?: SubagentOverviewLimits | undefined;
   readonly threadId: ThreadId;
   /** Restrict the overview to the subagent that owns this task, which may be any of its turns. */
   readonly taskId?: NodeId;
@@ -7867,6 +7874,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
     ) =>
       sql.withTransaction(
         Effect.gen(function* () {
+          const limits = batch.limits ?? SUBAGENT_OVERVIEW_DEFAULT_LIMITS;
           const full = new Set(batch.threadIds);
           const threadIds = [...new Set([...full, ...(batch.countsOnlyThreadIds ?? [])])];
           if (threadIds.length > SUBAGENT_OVERVIEW_BATCH_LIMIT)
@@ -7954,9 +7962,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             | { identity_id: NodeId; task_id: NodeId; updated_at: string; position: number }
             | { identity_id: null; task_id: null; updated_at: null; position: null }
           );
-          const pageRows = yield* sql<PageRow>`
+          const delegated = batch.order === "delegated";
+          const pageOrder = delegated
+            ? sql`delegated_at, identity_id`
+            : sql`updated_at DESC, identity_id DESC`;
+          const candidates = sql`
             ${scope},
-            candidates AS MATERIALIZED (
+            candidates AS (
                 SELECT owner.root_id, task.thread_id, COALESCE(task.child_thread_id, task.subagent_id) AS subagent_key,
                   task.subagent_id, task.started_at, task.completed_at, task.updated_at,
                   (SELECT json_extract(child.payload_json, '$.forkedFrom.nodeId')
@@ -7977,11 +7989,36 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                     AND spawn.child_thread_id = task_owner.thread_id
                 WHERE json_extract(task_owner.payload_json, '$.workflowRun') IS NOT TRUE
                   AND json_type(spawn.payload_json, '$.workflow') IS NOT 'object'
-              ),
+              )`;
+          if (full.size === 0) {
+            // The best turn rank alone determines the section. Skip identity and page
+            // windows (and the spawn lookup) when only allocating slots.
+            const rows = yield* sql<{
+              root_id: ThreadId;
+              activeCount: number;
+              terminalCount: number;
+            }>`
+              ${candidates},
+              current AS (
+                SELECT root_id, MIN(rank) AS best FROM candidates
+                GROUP BY root_id, thread_id, subagent_key
+              )
+              SELECT root_id, SUM(best <> 2) AS activeCount, SUM(best = 2) AS terminalCount
+              FROM current GROUP BY root_id`;
+            const counts = new Map(rows.map((row) => [row.root_id, row]));
+            return threadIds.map((threadId) => ({
+              threadId,
+              activeCount: counts.get(threadId)?.activeCount ?? 0,
+              terminalCount: counts.get(threadId)?.terminalCount ?? 0,
+              overview: null,
+            }));
+          }
+          const pageRows = yield* sql<PageRow>`
+              ${candidates},
               ranked AS (
                 SELECT root_id, subagent_id AS task_id, rank,
-                  FIRST_VALUE(subagent_id) OVER (subagents ORDER BY
-                    (subagent_id IS spawn_id) DESC, started_at, subagent_id) AS identity_id,
+                  FIRST_VALUE(subagent_id) OVER delegation AS identity_id,
+                  FIRST_VALUE(started_at) OVER delegation AS delegated_at,
                   MAX(updated_at) OVER subagents AS updated_at,
                   ROW_NUMBER() OVER (subagents ORDER BY rank,
                     CASE WHEN rank = 0 THEN started_at END DESC,
@@ -7990,10 +8027,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                     CASE WHEN rank = 2 THEN started_at END DESC,
                     subagent_id DESC) AS turn_position
                 FROM candidates
-                WINDOW subagents AS (PARTITION BY root_id, thread_id, subagent_key)
+                WINDOW subagents AS (PARTITION BY root_id, thread_id, subagent_key),
+                  delegation AS (subagents ORDER BY (subagent_id IS spawn_id) DESC, started_at, subagent_id)
               ),
               subagents AS MATERIALIZED (
-                SELECT root_id, task_id, identity_id, updated_at,
+                SELECT root_id, task_id, identity_id, delegated_at, updated_at,
                   CASE WHEN rank = 2 THEN 'terminal' ELSE 'active' END AS phase
                 FROM ranked WHERE turn_position = 1
               ),
@@ -8002,19 +8040,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               ),
               ranked_page AS (
                 SELECT *, ROW_NUMBER() OVER (PARTITION BY root_id, phase
-                  ORDER BY updated_at DESC, identity_id DESC) AS position
+                  ORDER BY ${pageOrder}) AS position
                 FROM subagents
                 WHERE root_id IN (SELECT value FROM json_each(${JSON.stringify([...full])}))
                   AND ((phase = 'active' ${afterAnchor(activeAnchor)})
                     OR (phase = 'terminal' ${afterAnchor(terminalAnchor)}))
               ),
-              page AS (SELECT * FROM ranked_page WHERE position <= CASE phase WHEN 'active' THEN 5 ELSE 11 END)
+              page AS (SELECT * FROM ranked_page WHERE position <=
+                CASE phase WHEN 'active' THEN ${limits.active + 1} ELSE ${limits.terminal + 1} END)
               SELECT totals.*, page.identity_id, page.task_id, page.updated_at, page.position
               FROM totals LEFT JOIN page USING (root_id, phase)
               ORDER BY totals.root_id, totals.phase, page.position`;
-          const pageLimit = (phase: SubagentOverviewPhase) => (phase === "active" ? 4 : 10);
           const admitted = pageRows.filter(
-            (row) => row.position !== null && row.position <= pageLimit(row.phase),
+            (row) => row.position !== null && row.position <= limits[row.phase],
           );
           const payloads =
             admitted.length === 0
@@ -8099,7 +8137,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               rows.find((row) => row.phase === phase)?.total_count ?? 0;
             const page = (phase: SubagentOverviewPhase): ProjectionSubagentOverviewPage => {
               const candidates = rows.filter((row) => row.phase === phase && row.task_id !== null);
-              const visible = candidates.slice(0, pageLimit(phase));
+              const visible = candidates.slice(0, limits[phase]);
               const last = visible.at(-1);
               const hasMore = candidates.length > visible.length;
               return {
@@ -8107,7 +8145,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 totalCount: total(phase),
                 hasMore,
                 nextCursor:
-                  hasMore && last?.identity_id != null
+                  !delegated && hasMore && last?.identity_id != null
                     ? encodeSubagentOverviewCursor(
                         detail ?? { threadId },
                         phase,
@@ -8132,7 +8170,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
     const getThreadSubagentOverview: ProjectionStoreV2Shape["getThreadSubagentOverview"] = (
       input,
     ) =>
-      readSubagentOverviews({ threadIds: [input.threadId] }, input).pipe(
+      readSubagentOverviews({ threadIds: [input.threadId], limits: input.limits }, input).pipe(
         Effect.map((rows) => rows[0]!.overview!),
         Effect.mapError(controlReadError(input.threadId)),
       );
@@ -10792,6 +10830,266 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
     const sequence = yield* Ref.make(0);
 
     const sideChatContexts = new Map<ThreadId, ProjectionHandoffHistory>();
+    const compareDelegation = (left: OrchestrationV2Subagent, right: OrchestrationV2Subagent) =>
+      (left.startedAt === null ? -Infinity : DateTime.toEpochMillis(left.startedAt)) -
+        (right.startedAt === null ? -Infinity : DateTime.toEpochMillis(right.startedAt)) ||
+      compareSubagentOverviewIds(left.id, right.id);
+    const readSubagentOverview = (
+      input: ProjectionSubagentOverviewInput,
+      order?: ProjectionSubagentOverviewBatchInput["order"],
+    ) =>
+      Effect.gen(function* () {
+        const projections = (yield* Ref.get(replayState)).projections;
+        const state = projections.get(input.threadId);
+        if (!state)
+          return yield* new ProjectionStoreThreadNotFoundError({ threadId: input.threadId });
+        const childrenByParent = new Map<ThreadId, ThreadId[]>();
+        for (const { thread } of projections.values()) {
+          const { parentThreadId, relationshipToParent, rootThreadId } = thread.lineage;
+          if (
+            relationshipToParent !== "subagent" ||
+            parentThreadId === null ||
+            rootThreadId !== state.thread.lineage.rootThreadId
+          )
+            continue;
+          const children = childrenByParent.get(parentThreadId) ?? [];
+          children.push(thread.id);
+          childrenByParent.set(parentThreadId, children);
+        }
+        const threads = new Set([input.threadId]);
+        for (const threadId of threads) {
+          for (const child of childrenByParent.get(threadId) ?? []) threads.add(child);
+        }
+        const tasks = [...threads].flatMap((threadId) => {
+          const { thread, subagents } = projections.get(threadId)!;
+          if (thread.workflowRun === true) return [];
+          const origin = thread.forkedFrom;
+          const parentThreadId = thread.lineage.parentThreadId;
+          const workflowOwner =
+            parentThreadId !== null &&
+            origin?.type === "node" &&
+            projections
+              .get(parentThreadId)
+              ?.subagents.some(
+                (task) =>
+                  task.id === origin.nodeId &&
+                  task.childThreadId === thread.id &&
+                  task.workflow !== undefined,
+              );
+          return workflowOwner ? [] : subagents;
+        });
+        const tasksById = new Map(tasks.map((task) => [task.id, task]));
+        const parentOf = (task: OrchestrationV2Subagent) => {
+          const local = tasksById.get(task.parentNodeId);
+          if (local?.threadId === task.threadId) return local;
+          if (task.threadId === input.threadId) return undefined;
+          const owner = projections.get(task.threadId)!;
+          const delegatedTaskId = owner.runs.find((run) => run.id === task.runId)?.delegatedTaskId;
+          const spawnId =
+            delegatedTaskId ??
+            (owner.thread.forkedFrom?.type === "node" ? owner.thread.forkedFrom.nodeId : null);
+          const parentThreadId = owner.thread.lineage.parentThreadId;
+          if (parentThreadId === null) return undefined;
+          const isParent = (candidate: OrchestrationV2Subagent | undefined) =>
+            candidate?.threadId === parentThreadId && candidate.childThreadId === task.threadId;
+          if (spawnId !== null) {
+            const candidate = tasksById.get(spawnId);
+            return isParent(candidate) ? candidate : undefined;
+          }
+          // A Thread link can still identify a native spawn without a Run or origin node.
+          return projections
+            .get(parentThreadId)
+            ?.subagents.filter(isParent)
+            .toSorted((left, right) => compareSubagentOverviewIds(left.id, right.id))[0];
+        };
+        const addressed = input.taskId === undefined ? undefined : tasksById.get(input.taskId);
+        const groupsByOwner = new Map<ThreadId, Map<string, OrchestrationV2Subagent[]>>();
+        for (const task of tasks) {
+          const key = task.childThreadId ?? task.id;
+          if (
+            input.taskId !== undefined &&
+            (addressed === undefined ||
+              task.threadId !== addressed.threadId ||
+              key !== (addressed.childThreadId ?? addressed.id))
+          )
+            continue;
+          const groups =
+            groupsByOwner.get(task.threadId) ?? new Map<string, OrchestrationV2Subagent[]>();
+          const turns = groups.get(key) ?? [];
+          turns.push(task);
+          groups.set(key, turns);
+          groupsByOwner.set(task.threadId, groups);
+        }
+        const optionalIso = (time: DateTime.Utc | null) =>
+          time === null ? null : DateTime.formatIso(time);
+        const subagents = [...groupsByOwner.values()].flatMap((groups) =>
+          [...groups.values()].map((tasks) => {
+            const childId =
+              tasks.find((task) => task.childThreadId !== null)?.childThreadId ?? null;
+            const child = childId === null ? undefined : projections.get(childId);
+            const spawn = child?.thread.forkedFrom;
+            const identity =
+              (spawn?.type === "node"
+                ? tasks.find((task) => task.childThreadId !== null && task.id === spawn.nodeId)
+                : undefined) ?? tasks.toSorted(compareDelegation)[0]!;
+            const runs = child?.runs.toSorted((a, b) => a.ordinal - b.ordinal) ?? [];
+            const runsByTask = new Map(
+              runs.flatMap((run) =>
+                run.delegatedTaskId === undefined ? [] : [[run.delegatedTaskId, run] as const],
+              ),
+            );
+            // Matches HELD_SUBAGENT_TASK_PREDICATE: a follow-up whose carrying Run is held.
+            const { turn, phase } = currentSubagentTurn(
+              tasks.map((task) => {
+                const run = runsByTask.get(task.id);
+                return {
+                  task,
+                  id: task.id,
+                  status: task.status,
+                  startedAt: optionalIso(task.startedAt),
+                  completedAt: optionalIso(task.completedAt),
+                  held:
+                    task.status === "pending" &&
+                    task.origin === "app_owned" &&
+                    run?.status === "queued" &&
+                    run.queueHeld === true,
+                };
+              }),
+            )!;
+            const newest = tasks.reduce((latest, item) =>
+              DateTime.toEpochMillis(item.updatedAt) > DateTime.toEpochMillis(latest.updatedAt)
+                ? item
+                : latest,
+            );
+            return { identity, task: turn.task, phase, updatedAt: newest.updatedAt };
+          }),
+        );
+        const page = (phase: SubagentOverviewPhase, cursor: string | undefined, limit: number) =>
+          Effect.gen(function* () {
+            const anchor =
+              cursor === undefined ? null : decodeSubagentOverviewCursor(cursor, input, phase);
+            if (cursor !== undefined && anchor === null)
+              return yield* new ProjectionStoreReadError({
+                threadId: input.threadId,
+                cause: new Error("Invalid subagent overview cursor"),
+              });
+            const inPhase = subagents.filter((subagent) => subagent.phase === phase);
+            const candidates = inPhase
+              .filter(({ identity, updatedAt }) => {
+                const timestamp = DateTime.formatIso(updatedAt);
+                return (
+                  anchor === null ||
+                  timestamp < anchor.updatedAt ||
+                  (timestamp === anchor.updatedAt &&
+                    compareSubagentOverviewIds(identity.id, anchor.id) < 0)
+                );
+              })
+              .toSorted(
+                order === "delegated"
+                  ? (left, right) => compareDelegation(left.identity, right.identity)
+                  : (left, right) =>
+                      DateTime.toEpochMillis(right.updatedAt) -
+                        DateTime.toEpochMillis(left.updatedAt) ||
+                      compareSubagentOverviewIds(right.identity.id, left.identity.id),
+              );
+            const admitted = candidates.slice(0, limit);
+            const items = admitted.map(
+              ({ identity, task, updatedAt }): ProjectionSubagentOverviewItem => {
+                const parent = parentOf(identity);
+                const title = identity.title ?? task.title;
+                return {
+                  id: identity.id,
+                  taskId: task.id,
+                  delegatedAt: identity.startedAt,
+                  threadId: identity.threadId,
+                  runId: task.runId,
+                  origin: identity.origin,
+                  driver: task.driver,
+                  providerInstanceId: task.providerInstanceId,
+                  providerThreadId: task.providerThreadId,
+                  childThreadId: identity.childThreadId,
+                  parentTaskId: parent?.id ?? null,
+                  parentTaskChildThreadId: parent?.childThreadId ?? null,
+                  title: title === null ? null : Array.from(title).slice(0, 512).join(""),
+                  model: task.model === null ? null : Array.from(task.model).slice(0, 256).join(""),
+                  ...(task.modelSelection === undefined
+                    ? {}
+                    : {
+                        modelSelection: {
+                          instanceId: task.modelSelection.instanceId,
+                          model: Array.from(task.modelSelection.model).slice(0, 256).join(""),
+                          // The effort a task was given is part of who runs it.
+                          ...(task.modelSelection.options === undefined
+                            ? {}
+                            : { options: task.modelSelection.options }),
+                        },
+                      }),
+                  recovery: task.recovery ?? null,
+                  ...(task.workflow === undefined
+                    ? {}
+                    : { workflow: summarizeWorkflowRun(task.workflow) }),
+                  status: task.status,
+                  startedAt: task.startedAt,
+                  completedAt: task.completedAt,
+                  updatedAt,
+                  attention: (() => {
+                    const child = projections.get(task.childThreadId ?? task.threadId);
+                    const requests =
+                      child?.runtimeRequests.filter(
+                        (request) =>
+                          request.status === "pending" &&
+                          !["dynamic_tool_call", "auth_refresh"].includes(request.kind) &&
+                          request.responseCapability.type !== "not_resumable" &&
+                          child.nodes.some((node) => {
+                            if (node.id !== request.nodeId) return false;
+                            if (task.childThreadId === null)
+                              return (
+                                task.providerThreadId !== null &&
+                                node.providerThreadId === task.providerThreadId
+                              );
+                            const run = child.runs.find((run) => run.id === node.runId);
+                            if (run === undefined) return false;
+                            const owner =
+                              run.delegatedTaskId ??
+                              (child.thread.forkedFrom?.type === "node"
+                                ? child.thread.forkedFrom.nodeId
+                                : undefined);
+                            return owner === task.id;
+                          }),
+                      ) ?? [];
+                    if (requests.some((request) => request.kind !== "user_input"))
+                      return "approval";
+                    if (requests.some((request) => request.questionHandoff !== undefined))
+                      return "question_person";
+                    return requests.length > 0 ? "question_agent" : null;
+                  })(),
+                };
+              },
+            );
+            const last = admitted.at(-1);
+            const hasMore = candidates.length > limit;
+            return {
+              items,
+              hasMore,
+              totalCount: inPhase.length,
+              nextCursor:
+                order !== "delegated" && hasMore && last
+                  ? encodeSubagentOverviewCursor(
+                      input,
+                      phase,
+                      DateTime.formatIso(last.updatedAt),
+                      last.identity.id,
+                    )
+                  : null,
+            };
+          });
+        const limits = input.limits ?? SUBAGENT_OVERVIEW_DEFAULT_LIMITS;
+        return {
+          active: yield* page("active", input.activeCursor, limits.active),
+          terminal: yield* page("terminal", input.terminalCursor, limits.terminal),
+        };
+      });
+
     const service: ProjectionStoreV2Shape = {
       getSideChatContext: (threadId) =>
         Ref.get(replayState).pipe(
@@ -12498,266 +12796,7 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
             };
           }),
         ),
-      getThreadSubagentOverview: (input) =>
-        Effect.gen(function* () {
-          const projections = (yield* Ref.get(replayState)).projections;
-          const state = projections.get(input.threadId);
-          if (!state)
-            return yield* new ProjectionStoreThreadNotFoundError({ threadId: input.threadId });
-          const childrenByParent = new Map<ThreadId, ThreadId[]>();
-          for (const { thread } of projections.values()) {
-            const { parentThreadId, relationshipToParent, rootThreadId } = thread.lineage;
-            if (
-              relationshipToParent !== "subagent" ||
-              parentThreadId === null ||
-              rootThreadId !== state.thread.lineage.rootThreadId
-            )
-              continue;
-            const children = childrenByParent.get(parentThreadId) ?? [];
-            children.push(thread.id);
-            childrenByParent.set(parentThreadId, children);
-          }
-          const threads = new Set([input.threadId]);
-          for (const threadId of threads) {
-            for (const child of childrenByParent.get(threadId) ?? []) threads.add(child);
-          }
-          const tasks = [...threads].flatMap((threadId) => {
-            const { thread, subagents } = projections.get(threadId)!;
-            if (thread.workflowRun === true) return [];
-            const origin = thread.forkedFrom;
-            const parentThreadId = thread.lineage.parentThreadId;
-            const workflowOwner =
-              parentThreadId !== null &&
-              origin?.type === "node" &&
-              projections
-                .get(parentThreadId)
-                ?.subagents.some(
-                  (task) =>
-                    task.id === origin.nodeId &&
-                    task.childThreadId === thread.id &&
-                    task.workflow !== undefined,
-                );
-            return workflowOwner ? [] : subagents;
-          });
-          const tasksById = new Map(tasks.map((task) => [task.id, task]));
-          const parentOf = (task: OrchestrationV2Subagent) => {
-            const local = tasksById.get(task.parentNodeId);
-            if (local?.threadId === task.threadId) return local;
-            if (task.threadId === input.threadId) return undefined;
-            const owner = projections.get(task.threadId)!;
-            const delegatedTaskId = owner.runs.find(
-              (run) => run.id === task.runId,
-            )?.delegatedTaskId;
-            const spawnId =
-              delegatedTaskId ??
-              (owner.thread.forkedFrom?.type === "node" ? owner.thread.forkedFrom.nodeId : null);
-            const parentThreadId = owner.thread.lineage.parentThreadId;
-            if (parentThreadId === null) return undefined;
-            const isParent = (candidate: OrchestrationV2Subagent | undefined) =>
-              candidate?.threadId === parentThreadId && candidate.childThreadId === task.threadId;
-            if (spawnId !== null) {
-              const candidate = tasksById.get(spawnId);
-              return isParent(candidate) ? candidate : undefined;
-            }
-            // A Thread link can still identify a native spawn without a Run or origin node.
-            return projections
-              .get(parentThreadId)
-              ?.subagents.filter(isParent)
-              .toSorted((left, right) => compareSubagentOverviewIds(left.id, right.id))[0];
-          };
-          const addressed = input.taskId === undefined ? undefined : tasksById.get(input.taskId);
-          const groupsByOwner = new Map<ThreadId, Map<string, OrchestrationV2Subagent[]>>();
-          for (const task of tasks) {
-            const key = task.childThreadId ?? task.id;
-            if (
-              input.taskId !== undefined &&
-              (addressed === undefined ||
-                task.threadId !== addressed.threadId ||
-                key !== (addressed.childThreadId ?? addressed.id))
-            )
-              continue;
-            const groups =
-              groupsByOwner.get(task.threadId) ?? new Map<string, OrchestrationV2Subagent[]>();
-            const turns = groups.get(key) ?? [];
-            turns.push(task);
-            groups.set(key, turns);
-            groupsByOwner.set(task.threadId, groups);
-          }
-          const optionalIso = (time: DateTime.Utc | null) =>
-            time === null ? null : DateTime.formatIso(time);
-          const subagents = [...groupsByOwner.values()].flatMap((groups) =>
-            [...groups.values()].map((tasks) => {
-              const childId =
-                tasks.find((task) => task.childThreadId !== null)?.childThreadId ?? null;
-              const child = childId === null ? undefined : projections.get(childId);
-              const spawn = child?.thread.forkedFrom;
-              const identity =
-                (spawn?.type === "node"
-                  ? tasks.find((task) => task.childThreadId !== null && task.id === spawn.nodeId)
-                  : undefined) ??
-                tasks.toSorted(
-                  (left, right) =>
-                    (left.startedAt === null ? -Infinity : DateTime.toEpochMillis(left.startedAt)) -
-                      (right.startedAt === null
-                        ? -Infinity
-                        : DateTime.toEpochMillis(right.startedAt)) ||
-                    compareSubagentOverviewIds(left.id, right.id),
-                )[0]!;
-              const runs = child?.runs.toSorted((a, b) => a.ordinal - b.ordinal) ?? [];
-              const runsByTask = new Map(
-                runs.flatMap((run) =>
-                  run.delegatedTaskId === undefined ? [] : [[run.delegatedTaskId, run] as const],
-                ),
-              );
-              // Matches HELD_SUBAGENT_TASK_PREDICATE: a follow-up whose carrying Run is held.
-              const { turn, phase } = currentSubagentTurn(
-                tasks.map((task) => {
-                  const run = runsByTask.get(task.id);
-                  return {
-                    task,
-                    id: task.id,
-                    status: task.status,
-                    startedAt: optionalIso(task.startedAt),
-                    completedAt: optionalIso(task.completedAt),
-                    held:
-                      task.status === "pending" &&
-                      task.origin === "app_owned" &&
-                      run?.status === "queued" &&
-                      run.queueHeld === true,
-                  };
-                }),
-              )!;
-              const newest = tasks.reduce((latest, item) =>
-                DateTime.toEpochMillis(item.updatedAt) > DateTime.toEpochMillis(latest.updatedAt)
-                  ? item
-                  : latest,
-              );
-              return { identity, task: turn.task, phase, updatedAt: newest.updatedAt };
-            }),
-          );
-          const page = (phase: SubagentOverviewPhase, cursor: string | undefined, limit: number) =>
-            Effect.gen(function* () {
-              const anchor =
-                cursor === undefined ? null : decodeSubagentOverviewCursor(cursor, input, phase);
-              if (cursor !== undefined && anchor === null)
-                return yield* new ProjectionStoreReadError({
-                  threadId: input.threadId,
-                  cause: new Error("Invalid subagent overview cursor"),
-                });
-              const inPhase = subagents.filter((subagent) => subagent.phase === phase);
-              const candidates = inPhase
-                .filter(({ identity, updatedAt }) => {
-                  const timestamp = DateTime.formatIso(updatedAt);
-                  return (
-                    anchor === null ||
-                    timestamp < anchor.updatedAt ||
-                    (timestamp === anchor.updatedAt &&
-                      compareSubagentOverviewIds(identity.id, anchor.id) < 0)
-                  );
-                })
-                .toSorted(
-                  (left, right) =>
-                    DateTime.toEpochMillis(right.updatedAt) -
-                      DateTime.toEpochMillis(left.updatedAt) ||
-                    compareSubagentOverviewIds(right.identity.id, left.identity.id),
-                );
-              const admitted = candidates.slice(0, limit);
-              const items = admitted.map(
-                ({ identity, task, updatedAt }): ProjectionSubagentOverviewItem => {
-                  const parent = parentOf(identity);
-                  const title = identity.title ?? task.title;
-                  return {
-                    id: identity.id,
-                    taskId: task.id,
-                    delegatedAt: identity.startedAt,
-                    threadId: identity.threadId,
-                    runId: task.runId,
-                    origin: identity.origin,
-                    driver: task.driver,
-                    providerInstanceId: task.providerInstanceId,
-                    providerThreadId: task.providerThreadId,
-                    childThreadId: identity.childThreadId,
-                    parentTaskId: parent?.id ?? null,
-                    parentTaskChildThreadId: parent?.childThreadId ?? null,
-                    title: title === null ? null : Array.from(title).slice(0, 512).join(""),
-                    model:
-                      task.model === null ? null : Array.from(task.model).slice(0, 256).join(""),
-                    ...(task.modelSelection === undefined
-                      ? {}
-                      : {
-                          modelSelection: {
-                            instanceId: task.modelSelection.instanceId,
-                            model: Array.from(task.modelSelection.model).slice(0, 256).join(""),
-                            // The effort a task was given is part of who runs it.
-                            ...(task.modelSelection.options === undefined
-                              ? {}
-                              : { options: task.modelSelection.options }),
-                          },
-                        }),
-                    recovery: task.recovery ?? null,
-                    ...(task.workflow === undefined
-                      ? {}
-                      : { workflow: summarizeWorkflowRun(task.workflow) }),
-                    status: task.status,
-                    startedAt: task.startedAt,
-                    completedAt: task.completedAt,
-                    updatedAt,
-                    attention: (() => {
-                      const child = projections.get(task.childThreadId ?? task.threadId);
-                      const requests =
-                        child?.runtimeRequests.filter(
-                          (request) =>
-                            request.status === "pending" &&
-                            !["dynamic_tool_call", "auth_refresh"].includes(request.kind) &&
-                            request.responseCapability.type !== "not_resumable" &&
-                            child.nodes.some((node) => {
-                              if (node.id !== request.nodeId) return false;
-                              if (task.childThreadId === null)
-                                return (
-                                  task.providerThreadId !== null &&
-                                  node.providerThreadId === task.providerThreadId
-                                );
-                              const run = child.runs.find((run) => run.id === node.runId);
-                              if (run === undefined) return false;
-                              const owner =
-                                run.delegatedTaskId ??
-                                (child.thread.forkedFrom?.type === "node"
-                                  ? child.thread.forkedFrom.nodeId
-                                  : undefined);
-                              return owner === task.id;
-                            }),
-                        ) ?? [];
-                      if (requests.some((request) => request.kind !== "user_input"))
-                        return "approval";
-                      if (requests.some((request) => request.questionHandoff !== undefined))
-                        return "question_person";
-                      return requests.length > 0 ? "question_agent" : null;
-                    })(),
-                  };
-                },
-              );
-              const last = admitted.at(-1);
-              const hasMore = candidates.length > limit;
-              return {
-                items,
-                hasMore,
-                totalCount: inPhase.length,
-                nextCursor:
-                  hasMore && last
-                    ? encodeSubagentOverviewCursor(
-                        input,
-                        phase,
-                        DateTime.formatIso(last.updatedAt),
-                        last.identity.id,
-                      )
-                    : null,
-              };
-            });
-          return {
-            active: yield* page("active", input.activeCursor, 4),
-            terminal: yield* page("terminal", input.terminalCursor, 10),
-          };
-        }),
+      getThreadSubagentOverview: (input) => readSubagentOverview(input),
       getThreadSubagentOverviews: (input) => {
         const full = new Set(input.threadIds);
         const ids = [...new Set([...full, ...(input.countsOnlyThreadIds ?? [])])];
@@ -12769,7 +12808,13 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
             }),
           );
         return Effect.forEach(ids, (threadId) =>
-          service.getThreadSubagentOverview({ threadId }).pipe(
+          readSubagentOverview(
+            {
+              threadId,
+              limits: full.has(threadId) ? input.limits : { active: 0, terminal: 0 },
+            },
+            input.order,
+          ).pipe(
             Effect.catchTag("ProjectionStoreThreadNotFoundError", () => {
               const empty = { items: [], nextCursor: null, hasMore: false, totalCount: 0 };
               return Effect.succeed({ active: empty, terminal: empty });

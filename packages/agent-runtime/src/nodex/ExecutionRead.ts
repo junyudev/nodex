@@ -9,7 +9,11 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { readOnly } from "@nodex/runtime-shared/nodeSqliteClient";
 import { EffectOutboxV2 } from "../orchestration-v2/EffectOutbox.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
-import type { AgentThreadExecution } from "./Interface.ts";
+import type {
+  AgentThreadActivityAction,
+  AgentThreadExecution,
+  AgentThreadLatestActivity,
+} from "./Interface.ts";
 import { readSessionAttention } from "../orchestration-v2/SessionAttention.ts";
 
 export class ExecutionReadError extends Schema.TaggedError<ExecutionReadError>()(
@@ -196,6 +200,130 @@ export const readExecutionItemIds = Effect.fn("Runtime.readExecutionItemIds")(fu
       WHERE thread_id = ${threadId} AND run_id = ${runId} AND type NOT IN ('user_message','assistant_message','reasoning')
       ORDER BY ordinal DESC LIMIT 1`;
         return { replyId: reply[0]?.turn_item_id ?? null, activity: activity[0] ?? null };
+      }),
+    ),
+  );
+});
+
+const LINE_LENGTH = 140;
+const REPLY_WINDOW = 512;
+
+type ActivityRow = Pick<AgentThreadLatestActivity, "kind" | "status" | "updatedAt"> & {
+  readonly itemId: string;
+  readonly textLength: number | null;
+  readonly subject: string | null;
+  readonly readPath: string | null;
+};
+
+/**
+ * What an activity row says, as an action and the bounded subject it acted on. Readers phrase it
+ * in their own language; a thread's words never cross this boundary beyond the excerpt.
+ */
+export function activitySummary({
+  kind,
+  subject,
+  readPath,
+  truncated = false,
+}: Pick<ActivityRow, "kind" | "subject" | "readPath"> & { truncated?: boolean }): Pick<
+  AgentThreadLatestActivity,
+  "action" | "detail"
+> | null {
+  const reading = kind === "command_execution" && readPath;
+  const detail = (reading || subject)?.trim().replace(/\s+/gu, " ");
+  if (!detail) return null;
+  const action: AgentThreadActivityAction =
+    kind === "assistant_message"
+      ? "reply"
+      : reading
+        ? "read"
+        : kind === "command_execution"
+          ? "run"
+          : kind === "file_change"
+            ? "edit"
+            : kind === "dynamic_tool"
+              ? "call"
+              : "search";
+  const chars = Array.from(detail);
+  if (action === "reply" && (truncated || chars.length > LINE_LENGTH))
+    return { action, detail: "…" + chars.slice(1 - LINE_LENGTH).join("") };
+  return {
+    action,
+    detail: chars.length > LINE_LENGTH ? chars.slice(0, LINE_LENGTH - 1).join("") + "…" : detail,
+  };
+}
+
+/** One thread's own work, without inherited history, command output, tool arguments or diffs. */
+export const readLatestActivity = Effect.fn("Runtime.readLatestActivity")(function* (
+  threadId: ThreadId,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const latest = Effect.fnUntraced(function* (replyOnly: boolean) {
+    const [row] = yield* sql<ActivityRow>`
+    SELECT item.type AS kind, item.status, item.updated_at AS updatedAt,
+      item.turn_item_id AS itemId, item.text_length AS textLength,
+      CASE WHEN item.type = 'command_execution'
+        AND json_array_length(item.payload_json, '$.commandActions') = 1
+        AND json_extract(item.payload_json, '$.commandActions[0].type') = 'read'
+        THEN substr(json_extract(item.payload_json, '$.commandActions[0].path'), 1, 256) END AS readPath,
+      substr(CASE item.type
+        WHEN 'command_execution' THEN json_extract(item.payload_json, '$.input')
+        WHEN 'file_change' THEN COALESCE(json_extract(item.payload_json, '$.changes[0].path'),
+          json_extract(item.payload_json, '$.fileName'))
+        WHEN 'dynamic_tool' THEN COALESCE(
+          json_extract(item.payload_json, '$.mcpToolCall.server') || '.' || json_extract(item.payload_json, '$.mcpToolCall.tool'),
+          json_extract(item.payload_json, '$.toolName'))
+        WHEN 'file_search' THEN COALESCE(json_extract(item.payload_json, '$.pattern'), json_extract(item.payload_json, '$.directory'))
+        WHEN 'web_search' THEN COALESCE(json_extract(item.payload_json, '$.action.query'),
+          json_extract(item.payload_json, '$.action.queries[0]'), json_extract(item.payload_json, '$.patterns[0]'))
+        WHEN 'assistant_message' THEN CASE WHEN item.text_length IS NULL
+          THEN substr(json_extract(item.payload_json, '$.text'), ${-REPLY_WINDOW}) END
+      END, 1, 512) AS subject
+    FROM orchestration_v2_projection_turn_items item
+    LEFT JOIN orchestration_v2_projection_runs run ON run.run_id = item.run_id AND run.thread_id = item.thread_id
+    WHERE item.thread_id = ${threadId} AND run.status IS NOT 'rolled_back'
+      AND ${replyOnly ? sql`item.type = 'assistant_message'` : sql`item.type NOT IN ('user_message','reasoning')`}
+    ORDER BY item.ordinal DESC, item.turn_item_id DESC LIMIT 1`;
+    if (!row) return null;
+    if (row.kind !== "assistant_message" || !row.textLength)
+      return { row, summary: activitySummary(row) };
+
+    // Read backward on the chunk primary key. Keep short chunks escaped until JS can
+    // join split surrogate pairs, and bound even a large initial streaming snapshot.
+    const chunks = yield* sql<{ quoted: string }>`
+      SELECT CASE WHEN octet_length(text_json) > ${REPLY_WINDOW}
+        THEN json_quote(substr(json_extract('"' || text_json || '"', '$'), ${-REPLY_WINDOW}))
+        ELSE '"' || text_json || '"' END AS quoted
+      FROM orchestration_v2_projection_turn_item_text_chunks
+      WHERE thread_id = ${threadId} AND item_id = ${row.itemId}
+      ORDER BY revision DESC LIMIT ${LINE_LENGTH + 1}`;
+    let subject = "";
+    for (const { quoted } of chunks) {
+      subject = (JSON.parse(quoted) as string) + subject;
+      if (subject.length >= REPLY_WINDOW) break;
+    }
+    const summary = activitySummary({
+      ...row,
+      subject,
+      truncated: subject.length < row.textLength,
+    });
+    return { row, summary };
+  });
+  return yield* readOnly(
+    sql.withTransaction(
+      Effect.gen(function* () {
+        // An activity with nothing to name falls back to the thread's latest reply.
+        const found = (yield* latest(false)) ?? null;
+        const chosen =
+          found && !found.summary && found.row.kind !== "assistant_message"
+            ? ((yield* latest(true)) ?? found)
+            : found;
+        if (!chosen?.summary) return null;
+        return {
+          kind: chosen.row.kind,
+          status: chosen.row.status,
+          updatedAt: chosen.row.updatedAt,
+          ...chosen.summary,
+        } satisfies AgentThreadLatestActivity;
       }),
     ),
   );

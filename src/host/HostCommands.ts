@@ -78,6 +78,10 @@ export const executeHostCommand = (
         return yield* sessions.identify(
           Inputs.AgentRuntimeThreadIdentitySchema.parse(input).threadId,
         );
+      case "thread_latest_activity":
+        return yield* sessions.latestActivity(
+          Inputs.AgentRuntimeThreadIdentitySchema.parse(input).threadId,
+        );
       case "session_workflow_run":
         return yield* sessions.workflowRun(Inputs.AgentRuntimeWorkflowRunSchema.parse(input));
       case "session_native_child_work":

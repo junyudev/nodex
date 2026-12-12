@@ -110,6 +110,18 @@ export interface AgentThreadExecution {
   readonly revision: string;
 }
 
+/** What a thread did last, for the reader to phrase in its own language. */
+export type AgentThreadActivityAction = "read" | "run" | "edit" | "call" | "search" | "reply";
+
+export interface AgentThreadLatestActivity {
+  readonly kind: AgentTurnItem["type"];
+  readonly status: AgentTurnItem["status"];
+  readonly updatedAt: string;
+  readonly action: AgentThreadActivityAction;
+  /** The command, path, tool, query or reply excerpt, at most 140 characters; never a body. */
+  readonly detail: string;
+}
+
 export interface AgentThreadProgress {
   readonly latestReply: AgentItemContentSlice | null;
   readonly latestActivity: {
@@ -573,6 +585,9 @@ export interface AgentRuntimeOperations
     readonly input: {
       readonly threadIds: readonly string[];
       readonly countsOnlyThreadIds?: readonly string[];
+      /** A stable prefix per section without update-based continuation cursors. */
+      readonly order?: "delegated";
+      readonly limits?: import("./ActivityLimits.ts").SubagentOverviewLimits;
     };
     readonly output: readonly {
       readonly threadId: string;
@@ -980,6 +995,10 @@ export interface AgentRuntimeOperations
       readonly items: readonly import("./history-contracts.ts").ThreadReadEvidence[];
     };
     readonly output: { readonly acknowledged: number };
+  };
+  readonly "thread.latest-activity": {
+    readonly input: { readonly threadId: string };
+    readonly output: AgentThreadLatestActivity | null;
   };
   readonly "thread.progress": {
     readonly input: { readonly threadId: string; readonly runId?: string };

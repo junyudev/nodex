@@ -1552,8 +1552,10 @@ working Project, and no wakes for an archived chat). Main repairs both from Core
 each change, whenever an operation touches the Session, and for every live root when the
 engine starts, so a missed update cannot leave an archived chat waking. Runtime status and
 child metadata come from bounded engine readers. A task overview includes tasks delegated by
-the conversation and by its descendants at every depth. It shows four active and ten
-terminal tasks initially, with independent continuation cursors and totals across the work tree.
+the conversation and by its descendants at every depth. A chat's Subagents tab starts with
+four active and ten terminal tasks, with independent continuation cursors and totals across
+the work tree, most recently updated first. A batched overview can request 0 to 64 tasks per
+section for each chat and show the earliest delegations first without continuation cursors.
 Each task carries its direct parent reference even when the parent's row is on a different page,
 and the model and options it was given, so a reader can name its effort.
 The overview omits prompts, results, item bodies and native workflow payloads.
@@ -1633,6 +1635,13 @@ background does not change. Only requests that make the Session wait count
 in its pending request count. Each activity names the root Thread, active Run, provider, model,
 and up to 25 live background tasks with their owning conversation, name, command and start time.
 Core never stores these facts.
+
+For one selected chat or subagent, Aerial view reads its latest activity separately. The read
+returns what the thread did (read, ran, edited, called, searched or replied), how that item stands,
+and up to 140 characters of its command, path, tool name, search query or the end of its reply.
+When the latest item names nothing, the read falls back to the end of the latest reply. A leading
+ellipsis marks a shortened reply. The reader phrases the line in its own
+language. It excludes tool arguments, output, diffs and inherited conversation history.
 
 The bounded subagent overview carries `attention` directly from live pending requests:
 `approval`, then `question_person`, then `question_agent`, otherwise null. Attention is

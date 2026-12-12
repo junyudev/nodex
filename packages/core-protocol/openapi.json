@@ -21749,6 +21749,7 @@
           "session_control",
           "session_inspect",
           "thread_identity",
+          "thread_latest_activity",
           "session_history",
           "session_native_child_work",
           "session_workflow_run",

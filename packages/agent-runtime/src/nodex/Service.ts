@@ -1,6 +1,9 @@
 import { canSteerWithCapabilities } from "../orchestration-v2/CommandPolicy.ts";
 import { requiresRuntimeMessageAdmission } from "@nodex/runtime-contracts";
-import { SUBAGENT_OVERVIEW_BATCH_LIMIT } from "./ActivityLimits.ts";
+import {
+  SUBAGENT_OVERVIEW_BATCH_LIMIT,
+  SUBAGENT_OVERVIEW_MAX_PAGE_SIZE,
+} from "./ActivityLimits.ts";
 import * as ProviderInstallationManagement from "./ProviderInstallationManagement.ts";
 import { GIT_DRAFT_LIMITS, prepareGitDraftGeneration } from "../textGeneration/GitDraft.ts";
 import { GitDraftError } from "../textGeneration/GitDraftError.ts";
@@ -97,7 +100,12 @@ import {
 } from "../orchestration-v2/ProjectionStore.ts";
 import * as Projects from "../project/ProjectService.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
-import { readExecution, waitExecution, readExecutionItemIds } from "./ExecutionRead.ts";
+import {
+  readExecution,
+  waitExecution,
+  readExecutionItemIds,
+  readLatestActivity,
+} from "./ExecutionRead.ts";
 import { EffectOutboxV2 } from "../orchestration-v2/EffectOutbox.ts";
 import { readDesktopToolSkills } from "../desktopTools/Skills.ts";
 import { HostBridge } from "./HostBridge.ts";
@@ -209,6 +217,9 @@ const GitDraftEvidence = {
   ),
 };
 
+const OverviewPageSize = Schema.Int.check(
+  Schema.isBetween({ minimum: 0, maximum: SUBAGENT_OVERVIEW_MAX_PAGE_SIZE }),
+);
 const AgentRequest = Schema.Union([
   ...AcpManagement.Request.members,
   ...ProviderManagement.Request.members,
@@ -411,6 +422,10 @@ const AgentRequest = Schema.Union([
     "tasks.overviews",
     Schema.Struct({
       threadIds: Schema.Array(ThreadId).check(Schema.isMaxLength(SUBAGENT_OVERVIEW_BATCH_LIMIT)),
+      order: Schema.optional(Schema.Literal("delegated")),
+      limits: Schema.optional(
+        Schema.Struct({ active: OverviewPageSize, terminal: OverviewPageSize }),
+      ),
       countsOnlyThreadIds: Schema.optional(
         Schema.Array(ThreadId).check(Schema.isMaxLength(SUBAGENT_OVERVIEW_BATCH_LIMIT)),
       ),
@@ -695,6 +710,7 @@ const AgentRequest = Schema.Union([
       ).check(Schema.isMaxLength(100)),
     }),
   ),
+  request("thread.latest-activity", Schema.Struct({ threadId: ThreadId })),
   request("thread.progress", Schema.Struct({ threadId: ThreadId, runId: Schema.optional(RunId) })),
   request(
     "thread.read-details",
@@ -2171,6 +2187,10 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
           Effect.provideService(SqlClient.SqlClient, sql),
           Effect.provideService(Orchestrator.OrchestratorV2, orchestrator),
           Effect.provideService(EffectOutboxV2, effectOutbox),
+        );
+      case "thread.latest-activity":
+        return yield* readLatestActivity(input.input.threadId).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
         );
       case "thread.progress": {
         const scoped =

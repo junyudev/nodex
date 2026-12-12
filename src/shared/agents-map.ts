@@ -50,8 +50,9 @@ export interface AgentsMapChat {
   /** How many subagents the chat's work tree holds, and how many of them are live. */
   readonly subagentCount: { readonly total: number; readonly live: number };
   /**
-   * The chat's work tree, bounded as the Subagents overview bounds it. Live chats carry it;
-   * settled chats carry only their counts.
+   * Live chats share AGENTS_MAP_SUBAGENT_BUDGET across their work trees, live subagents
+   * first. Each section retains its full total and flags omitted rows with hasMore.
+   * Settled chats carry counts alone.
    */
   readonly subagents: AgentSubagentOverview | null;
 }
@@ -76,6 +77,7 @@ export interface AgentsMapSnapshot {
   readonly complete: boolean;
 }
 
+export const AGENTS_MAP_SUBAGENT_BUDGET = 600;
 export const AGENTS_MAP_RECENT_PAGE = 10;
 export const AGENTS_MAP_MAX_RECENT_LIMIT = 500;
 export const AGENTS_MAP_RECENT_WINDOW_MS = 24 * 60 * 60 * 1000;

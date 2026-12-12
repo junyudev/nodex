@@ -17,6 +17,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Application from "./Application.ts";
+import { SUBAGENT_OVERVIEW_MAX_PAGE_SIZE } from "./ActivityLimits.ts";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Environment from "../environment/ServerEnvironment.ts";
@@ -70,6 +71,17 @@ it.live("serves each task overview section with its total", () =>
             },
           }).pipe(Effect.result))._tag,
         ).toBe("Failure");
+        const batch = (active: number, terminal: number) =>
+          request("tasks.overviews", {
+            threadIds: ["thread:overview"],
+            order: "delegated",
+            limits: { active, terminal },
+          });
+        yield* batch(0, SUBAGENT_OVERVIEW_MAX_PAGE_SIZE);
+        for (const invalid of [-1, 1.5, SUBAGENT_OVERVIEW_MAX_PAGE_SIZE + 1]) {
+          expect((yield* batch(invalid, 1).pipe(Effect.result))._tag).toBe("Failure");
+          expect((yield* batch(1, invalid).pipe(Effect.result))._tag).toBe("Failure");
+        }
         const empty = { items: [], nextCursor: null, hasMore: false, totalCount: 0 };
         expect(
           yield* request("background.output", { threadId: "thread:overview", taskId: "missing" }),
