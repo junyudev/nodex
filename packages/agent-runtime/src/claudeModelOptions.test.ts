@@ -14,31 +14,23 @@ const selection = (
 });
 
 describe("compileClaudeModelSelection", () => {
-  it("compiles context, effort, and settings together", () => {
+  it("compiles context and effort together", () => {
     expect(
       compileClaudeModelSelection(
         selection("claude-opus-4-6", [
           { id: "contextWindow", value: "1m" },
           { id: "effort", value: "max" },
-          { id: "fastMode", value: true },
         ]),
       ),
-    ).toMatchObject({
-      apiModelId: "claude-opus-4-6[1m]",
-      effort: "max",
-      settings: { fastMode: true },
-    });
+    ).toMatchObject({ apiModelId: "claude-opus-4-6[1m]", effort: "max" });
   });
 
   it("compiles fast mode only for models that expose it", () => {
-    expect(
-      compileClaudeModelSelection(selection("claude-opus-4-6", [{ id: "fastMode", value: true }]))
-        .settings,
-    ).toEqual({ fastMode: true });
-    expect(
-      compileClaudeModelSelection(selection("claude-opus-4-6", [{ id: "fastMode", value: false }]))
-        .settings,
-    ).toEqual({ fastMode: false });
+    const fast = (model: string, value: boolean) =>
+      compileClaudeModelSelection(selection(model, [{ id: "fastMode", value }])).settings;
+    expect(fast("claude-opus-5-5", true)).toMatchObject({ fastMode: true });
+    expect(fast("claude-opus-5-5", false)).toMatchObject({ fastMode: false });
+    expect(fast("claude-opus-4-6", true)).not.toHaveProperty("fastMode");
   });
 
   it("compiles Ultracode at the selected effort for models that support it", () => {

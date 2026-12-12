@@ -1,0 +1,1 @@
+Claude Fable 5.2 now offers Fast, and older Claude models no longer show a Fast toggle they can't use. Each Claude model's Fast toggle and effort levels now follow what your Claude Code reports for your account and platform, so Fast appears wherever Claude Code can run it.

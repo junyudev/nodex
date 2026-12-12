@@ -338,6 +338,24 @@ describe("Claude Code model lineup", () => {
     );
   });
 
+  it("takes a described model's effort levels and Fast from Claude Code", () => {
+    const optionIds = (catalog: ClaudeModelCatalog, slug: string) =>
+      catalog.models
+        .find(({ model }) => model.slug === slug)
+        ?.model.capabilities?.optionDescriptors?.map(({ id }) => id) ?? [];
+    const narrowed = discovered([
+      { value: "fable", resolvedModel: "claude-fable-5-2", supportedEffortLevels: ["low", "max"] },
+    ]);
+    assert.deepEqual(optionIds(narrowed, "claude-fable-5-2"), ["effort", "ultracode"]);
+    assert.equal(resolveClaudeCatalogEffort(narrowed, "fable", "medium"), "low");
+    assert.equal(normalizeClaudeCatalogEffort(narrowed, "xhigh", "fable"), "max");
+
+    const fastOnly = discovered([{ value: "claude-fable-5-1", supportsFastMode: true }]);
+    assert.deepEqual(optionIds(fastOnly, "claude-fable-5-1"), ["fastMode"]);
+    // A model Claude Code does not list keeps its bundled description.
+    assert.include(optionIds(fastOnly, "claude-fable-5-2"), "fastMode");
+  });
+
   it("omits inherited effort when Claude Code explicitly disables it", () => {
     const catalog = discovered([
       {

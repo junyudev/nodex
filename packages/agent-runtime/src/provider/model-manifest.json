@@ -108,6 +108,37 @@
             }
           }
         },
+        "fable-5-2": {
+          "capabilities": {
+            "inputModalities": ["text", "image"],
+            "optionDescriptors": [
+              {
+                "id": "effort",
+                "label": "Reasoning",
+                "type": "select",
+                "options": [
+                  { "id": "low", "label": "Low" },
+                  { "id": "medium", "label": "Medium", "isDefault": true },
+                  { "id": "high", "label": "High" },
+                  { "id": "xhigh", "label": "Extra High" },
+                  { "id": "max", "label": "Max" }
+                ]
+              },
+              {
+                "id": "ultracode",
+                "label": "Ultracode",
+                "type": "boolean",
+                "description": "Plan and run a multi-agent workflow for every task"
+              },
+              { "id": "fastMode", "label": "Fast Mode", "type": "boolean" }
+            ]
+          },
+          "adapter": {
+            "claudeCode": {
+              "fixedContextWindowTokens": 1000000
+            }
+          }
+        },
         "opus-5-5": {
           "capabilities": {
             "inputModalities": ["text", "image"],
@@ -227,11 +258,6 @@
                 "label": "Ultracode",
                 "type": "boolean",
                 "description": "Plan and run a multi-agent workflow for every task"
-              },
-              {
-                "id": "fastMode",
-                "label": "Fast Mode",
-                "type": "boolean"
               }
             ]
           },
@@ -272,11 +298,6 @@
                     "label": "Max"
                   }
                 ]
-              },
-              {
-                "id": "fastMode",
-                "label": "Fast Mode",
-                "type": "boolean"
               }
             ]
           },
@@ -314,11 +335,6 @@
                     "label": "Max"
                   }
                 ]
-              },
-              {
-                "id": "fastMode",
-                "label": "Fast Mode",
-                "type": "boolean"
               },
               {
                 "id": "contextWindow",
@@ -379,11 +395,6 @@
                     "label": "Max"
                   }
                 ]
-              },
-              {
-                "id": "fastMode",
-                "label": "Fast Mode",
-                "type": "boolean"
               }
             ]
           },
@@ -566,7 +577,7 @@
           "name": "Claude Fable 5.2",
           "aliases": ["fable", "fable-5.2", "claude-fable-5.2"],
           "status": "current",
-          "profile": "fable-5",
+          "profile": "fable-5-2",
           "adapter": { "claudeCode": { "minVersion": "2.1.321" } }
         },
         {

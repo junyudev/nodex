@@ -80,8 +80,9 @@ separate catalogs.
 Claude's models follow the lineup the selected Claude Code reports for its account when it
 initializes, so a model newer than the Nodex release is listed as soon as Claude Code offers
 it. Nodex's bundled model descriptions supply names and choices; a model they do not describe
-takes the choices of the newest described model in its family, narrowed to the effort levels
-and Fast support Claude Code reports. A family name such as `fable`, and the default when it
+takes the choices of the newest described model in its family. Every model in the lineup offers
+exactly the effort levels and Fast that Claude Code reports for it, because both depend on the
+Claude Code version, account and platform. A family name such as `fable`, and the default when it
 belongs to that family, resolve to the family's model in the lineup, so chats, subagents,
 titles and model restrictions name the model Claude Code runs. Models outside the lineup stay
 listed. A described model the installed Claude Code is too old for is withheld and named with

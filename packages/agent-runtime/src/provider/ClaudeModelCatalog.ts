@@ -140,11 +140,23 @@ export function parseClaudeModelLineup(input: unknown): ReadonlyArray<ClaudeMode
   return [...entries.values()];
 }
 
-function discoveredCapabilities(
+const FAST_MODE_OPTION: ProviderOptionDescriptor = {
+  id: "fastMode",
+  label: "Fast Mode",
+  type: "boolean",
+};
+
+/**
+ * For a model Claude Code lists, its report decides the effort levels and whether Fast is offered,
+ * since both depend on its version, account and platform. The base description (the model's own,
+ * or its newest family sibling's for a model Nodex does not describe) keeps labels, defaults,
+ * runtime mappings and every other choice.
+ */
+function reportedCapabilities(
   row: ClaudeModelLineupEntry,
-  sibling: ClaudeCatalogModel | undefined,
+  base: ClaudeCatalogModel | undefined,
 ): ModelCapabilities {
-  const inherited = sibling?.model.capabilities;
+  const inherited = base?.model.capabilities;
   const standardEffort = BUNDLED_CLAUDE_MODEL_CATALOG.models
     .flatMap(({ model }) => model.capabilities?.optionDescriptors ?? [])
     .find(
@@ -154,15 +166,16 @@ function discoveredCapabilities(
         option.options.some(({ id }) => id === "xhigh"),
     );
   const inheritedOptions = inherited?.optionDescriptors ?? [];
-  const effort = inheritedOptions.find((option) => option.id === "effort") ?? standardEffort;
+  const inheritedEffort = inheritedOptions.find((option) => option.id === "effort");
+  const effort = inheritedEffort ?? standardEffort;
   const offeredEffort =
     row.supportsEffort !== false &&
     effort?.type === "select" &&
-    (row.supportedEffortLevels !== undefined || sibling || row.supportsEffort)
+    (row.supportedEffortLevels !== undefined || row.supportsEffort || inheritedEffort)
       ? effort.options.filter(
           ({ id }) =>
             row.supportedEffortLevels === undefined ||
-            row.supportedEffortLevels.includes(sibling?.runtime.effortMap?.[id] ?? id),
+            row.supportedEffortLevels.includes(base?.runtime.effortMap?.[id] ?? id),
         )
       : [];
   const defaultEffort =
@@ -181,13 +194,7 @@ function discoveredCapabilities(
       })),
     });
   if (row.supportsFastMode)
-    descriptors.push(
-      inheritedOptions.find(({ id }) => id === "fastMode") ?? {
-        id: "fastMode",
-        label: "Fast Mode",
-        type: "boolean",
-      },
-    );
+    descriptors.push(inheritedOptions.find(({ id }) => id === "fastMode") ?? FAST_MODE_OPTION);
   return {
     ...inherited,
     inputModalities: inherited?.inputModalities ?? ["text", "image"],
@@ -195,7 +202,7 @@ function discoveredCapabilities(
   };
 }
 
-/** Overlay live model identity on the manifest without removing explicit older model ids. */
+/** Overlay the live lineup on the manifest without removing explicit older model ids. */
 export function applyClaudeModelLineup(
   catalog: ClaudeModelCatalog,
   lineup: ReadonlyArray<ClaudeModelLineupEntry> | undefined,
@@ -215,11 +222,20 @@ export function applyClaudeModelLineup(
     if (family && (!familyOwners.has(family) || row.aliases.includes(family)))
       familyOwners.set(family, row.slug);
   }
-  const models = catalog.models.map((entry) =>
-    reported.has(entry.model.slug)
-      ? { ...entry, reported: true, model: { ...entry.model, isLegacy: false } }
-      : entry,
-  );
+  const models = catalog.models.map((entry) => {
+    const row = reported.get(entry.model.slug);
+    return row
+      ? {
+          ...entry,
+          reported: true,
+          model: {
+            ...entry.model,
+            isLegacy: false,
+            capabilities: reportedCapabilities(row, entry),
+          },
+        }
+      : entry;
+  });
   const additions = [...reported.values()].filter(
     ({ slug }) => !models.some(({ model }) => model.slug === slug),
   );
@@ -235,7 +251,7 @@ export function applyClaudeModelLineup(
         slug: row.slug,
         name: `Claude ${family[0]!.toUpperCase()}${family.slice(1)} ${version}`,
         aliases: [`${family}-${version}`, `claude-${family}-${version}`],
-        capabilities: discoveredCapabilities(row, siblings[0]),
+        capabilities: reportedCapabilities(row, siblings[0]),
         isLegacy: false,
         isCustom: false,
       },
