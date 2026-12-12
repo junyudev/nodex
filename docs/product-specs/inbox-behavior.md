@@ -3,7 +3,9 @@
 ## Intent and authority
 
 The Inbox shows Pages whose current Turn needs you, Nodex's answers to your
-Inbox questions, and open Problems. Intake Pages that need routing show as messages. The Library Inbox includes
+Inbox questions, and open Problems. Intake Pages that need routing show as messages.
+Nodex advises what to do with each row when asked, and its mark in the composer opens what
+it can handle across the whole Inbox; see [Tidying up](#tidying-up). The Library Inbox includes
 all Projects and messages without a Project; each Project Inbox filters the same
 set. Captured messages remain ordinary Pages and keep today's routing, suggestion
 and dispatch rules.
@@ -121,6 +123,11 @@ as its Page holds it now, the full reason, who decided, the Page key, and icon b
 Each line records its decision as it was made; its buttons act on the message as it stands now.
 Deleting a message erases its lines, and a message whose Page is no longer in use leaves
 Activity. An empty filter reads `Nothing here yet` and says what collects under it.
+
+A move taken on a Turn from the Inbox is a fact too: `Replied to “<chat>”`, `Answered “<chat>”`
+or `Accepted “<Page>”`, by the reader, by Nodex under what the reader lets it decide, or by a chat
+acting for them. It appears under All, and under Nodex & automations when the reader did not take
+it themselves. A move that confirmed Nodex's advice keeps its reason and `How Nodex decided`.
 
 Automation decisions appear under Nodex & automations and All. Dry run says `Would have started
 “<Automation>”`, Ask first says `Proposed “<Automation>”`, and Run says `Started “<Automation>”`. Skipped,
@@ -533,6 +540,9 @@ An Agent may take any of these actions on a Turn of the Member it acts for, and 
 another Member's Turn; its instructions limit it to what the person told it to answer or
 asked it to handle. Execution approvals stay with the person's chosen permission mode.
 
+When the reader asks, Nodex advises a Turn as it advises a message; see
+[Advice on Turns](#advice-on-turns).
+
 Reply sends the person's unchanged words to the Page's active chat through the
 durable person-dispatch outbox. Its single pending question is answered directly
 when the reply is a valid choice or custom answer. No active chat, ambiguity,
@@ -732,6 +742,9 @@ one exact action:
 
 - **Add to Todo:** hold work without a time.
 - **Save to Notes:** save a reference under the Notes Page or an existing section.
+- **Mark done:** finish a message that needs nothing more, such as a report or notice
+  the person's words or preferences say to finish. It never finishes the person's own
+  request for work.
 - **New chat:** start a chat in a Project or without one, with a prompt. While
   suggestions choose models, a new chat may also name what it runs on: an
   Agent, model and effort. When another model clearly suits part of the work,
@@ -886,6 +899,39 @@ editor shows what it runs on beside `Start chat`, as the composer shows its
 model beside Send, followed by `Worktree` or `Local` for a chat with a place to
 choose, and opens the same model menu with the same `Use a worktree` switch.
 
+## Advice on Turns
+
+A Turn is advised only when the reader asks: from Nodex's line, by telling Nodex how to
+handle the Inbox, from the selection bar, or with `Suggest` on the row. Nodex never wakes on its own to advise a Turn. The advice
+names one of the moves the Turn already offers, or none:
+
+- **Reply:** words for the Page's active chat. On a review they ask for changes; on a
+  question they are the answer, one of its options whenever it has some.
+- **Accept:** for a review, or for a chat that finished and only waits for the reader to
+  call it done.
+- **Start:** for ready work.
+- **Snooze:** until a time the reader's words give.
+- **None:** the move is the reader's. Nodex says in one line what they need to decide,
+  such as what to look at before accepting. Approval Turns are never advised: execution
+  approvals stay with the reader's permission mode.
+
+Advice belongs to the Turn's episode. A new episode retires it, so the row never shows
+advice about a move that has changed. Snoozing keeps the episode, so advice comes back
+with the row. Nodex reads the Turn as its row shows it and, when that is not enough, a
+little of its chat; it writes the reply in the reader's language and never invents
+facts the chat did not report.
+
+The advice sits inside the Turn's card, beneath what the Turn says, as a message's
+suggestion does: a reply reads like the message it will send, and any other advice is
+one line. Its move ends the row as the solid decision: `Send reply` or `Send answer`,
+the advised option itself, `Accept`, `Mark done`, `Start`, or `Snooze · <time>` with its
+menu half. The Turn's other moves step back to outlined buttons, and Open chat becomes
+an icon. `Reply` opens the composer with the advised words, ready to change. Hovering the
+decision shows Nodex's reason and the Agent that wrote it. While advice is written the
+row shows the spinner that stops it; a failure says so in the card and ends the row with
+`Retry`. Confirming takes the Turn's own move with its episode fence, so advice about a
+move that has since changed is refused rather than applied.
+
 ## How the Inbox plans
 
 An empty Inbox, cleared or not yet used, shows how it will plan the next
@@ -957,15 +1003,28 @@ reading the Agent catalog makes a routed start wait for another attempt. The
 person can review a suggestion, ask again while suggestions are available, or
 use the dispatch editor to choose what happens next.
 
-With `Let Nodex start chats for me` on, Nodex confirms a new suggestion on the user's behalf
-only when it is a new chat or a send to a chat, every message it covers is the
-user's own, Nodex marked it as the user's clear request for work now, and the
-message still reads as it did when Nodex wrote the suggestion. Core checks all
-of this when it records the confirmation. Such a start sends the prompt without
-any of the suggestion's optional additions, and its decision records that Nodex
-made it. Add to Todo, Save to Notes, filing, plans and scheduled runs always wait for the user. A
-retried start reuses the same chat and decision. Turning the preference on never
-starts a suggestion written before it.
+### What Nodex decides without asking
+
+Each kind of decision waits for the reader unless they let Nodex make it, under
+`Nodex may, without asking` in `Settings → Inbox`. Every kind is off by default:
+
+- **Start what I clearly ask for:** a new chat or a send to a chat, when every message
+  it covers is the reader's own, Nodex marked it as their clear request for work now,
+  and the message still reads as it did when Nodex wrote the suggestion.
+- **Return follow-ups to their chats:** a send back to, or a fork of, the chat that
+  left the follow-up, when every message it covers came from that chat and none was
+  sent back from it.
+- **File messages:** Add to Todo, Save to Notes, filing in a Project, and Mark done,
+  whoever sent the message.
+- **Answer chats waiting on me:** the reply or answer Nodex advised for a chat waiting on
+  the reader, as [Advice on Turns](#advice-on-turns) describes.
+
+Accepting work, starting ready work, Snooze, plans and scheduled runs always wait for
+the reader. Core checks the kind, its conditions and the reader's current choice when it
+records the confirmation. A start or reply Nodex makes this way sends the prompt or reply
+without any optional additions or skills, and its decision records that Nodex made it,
+with its reason; Activity shows it under Nodex & automations. A retried start reuses the
+same chat and decision. Turning a kind on never acts on advice written before it.
 
 Every confirmation, including an edited action, checks the message the user
 reviewed. It freezes the complete original message, final prompt and
@@ -1121,24 +1180,76 @@ then collects its remaining storage first, regardless of trash retention, and
 the request wakes the Block maintenance lane instead of waiting for its idle
 interval. Existing backups are not rewritten.
 
-## Selecting several messages
+## Selecting several rows
 
-Each message is selected with the checkbox beside it, shown on hover or focus,
-just outside an important message's star.
+Each message, and each Turn, is selected with the checkbox beside it, shown on hover or
+focus, just outside an important message's star.
 Selecting messages rings them on their own border, never clipped by the stream,
 and floats a compact bar
 above the composer. Selecting never resizes or shifts the stream: the scroll
 gutters stay reserved. The bar's actions are icon buttons:
 
-- **Suggest together:** asks for one grouped suggestion.
+- **Suggest together:** asks for one grouped suggestion. With Turns selected it reads
+  `Suggest` and asks for advice on each row instead.
+- **Tell Nodex how to handle these:** turns the composer to Nodex for the selected rows, as
+  [Tidying up](#tidying-up) describes.
 - **Handle manually:** opens the dispatch editor for the whole selection.
+- **Snooze**
 - **Add to Todo**
 - **Save to Notes**
 - **Mark done**
 - **Delete**
+- **Confirm:** carries out the advice of every selected row that has advice the reader
+  can confirm as it reads, as described in [Tidying up](#tidying-up).
 - **Clear selection**
 
-Grouped suggestions and dispatches accept at most 16 messages.
+A selection with Turns offers only what applies to every row in it: Suggest, Tell Nodex,
+Snooze and Confirm. Grouped suggestions and dispatches accept at most 16 messages.
+
+## Tidying up
+
+Nodex's mark sits in every Inbox composer, beside `Add photos`, while suggestions are not
+Off. It reads `<count> ready` when the Inbox's advice holds moves the reader can confirm as
+they stand, and is the mark alone otherwise. It never floats over the stream, and it does not
+count rows Nodex has not advised: a Turn waits there with its own `Suggest`.
+
+Choosing the mark opens Nodex's line above the composer. The line says what confirming would
+do, one phrase per kind of move such as `Start 2 chats · Reply to a chat · Mark one done`:
+three kinds, then `+<count>` naming the rest on hover. Resting on a phrase lights its rows in
+the stream; choosing it selects them, choosing `+<count>` selects every move, and the earliest
+selected row is brought into view. `Ask about <count> more` asks Nodex about every row it has not
+advised, and `Confirm <count>` carries out every move at once. Its `⋯` offers `Choose which to
+confirm` and `Tell Nodex how to handle the Inbox…`. With nothing to confirm or ask about, the
+line says Nodex has nothing to confirm and the rest needs the reader. While the line shows, the
+stream keeps room for it above the newest row. It closes on a pointer or `Escape` elsewhere, and
+when the reader confirms, chooses or starts telling Nodex.
+
+Telling Nodex turns the composer to Nodex: above the text it reads `Telling Nodex how to handle
+the Inbox`, or the selected rows when told from the selection bar's `Tell Nodex how to handle
+these`, with a way back to the Inbox. It takes one sentence in the reader's words, such as `send
+CI follow-ups back to their chats and mark reports done`, and no images or model. Sending it
+captures nothing: Nodex advises those rows again under it, above the standing routing preferences
+and its own guidance and within everything a suggestion may do.
+
+Asking advises every row the reader can decide in that Inbox, or the rows named: messages waiting
+in Triage and advisable Turns, but not what is snoozed, being delivered, an Automation's waiting
+run or Nodex's own post. Asking about the rest leaves current advice in place; an instruction or
+named rows are advised again. Rows are advised in requests of at most 16 rows from one Inbox each,
+which run as suggestions do, up to `Suggestions at once`; each row's spinner shows while its
+advice is written. Messages are advised as always, and may be grouped; each Turn on its own. The
+line opens by itself, in place of what it offered, as `Nodex is going through the Inbox` with how
+many rows are through and `Stop`, which ends it as stopping a suggestion does and keeps advice
+already written. What the reader lets Nodex decide without asking happens as advice arrives, and
+those rows leave with their outcome. When every row is through, the line shows what Nodex can now
+handle and stays until the reader acts or looks away. Advice that arrives on its own never opens
+it.
+
+`Confirm`, from the line or the selection bar, carries out each row's advice as its row shows it,
+the model, place and additions chosen there included, each fenced by what the reader reviewed. A
+row that changed in the meantime fails on its own, says why and stays selected; the others go
+ahead. One toast reports how many were handled, with one `Undo` that takes back everything that
+can be: filing, notes, Todo and done through their Undo, snoozes by waking them, and accepts while
+their six seconds last. Chats already started and replies already sent stay where they went.
 
 ## Agent and command-line drop-in
 
@@ -1166,6 +1277,15 @@ Both paths accept an optional title, which is final. Without one, the message
 gets a provisional title like any other message. Both paths also accept an
 idempotency key. A retry with the same key returns the original receipt, never
 creates a second message, and does not count against the Agent budget again.
+
+An Agent acting for the reader can also go through their Inbox when asked, with the
+`inbox_read` and `inbox_decide` application tools or `nodex inbox list` and
+`nodex inbox decide`. They read the rows the reader sees, with each row's advice and the
+fence a decision needs, and take the same decisions the Inbox offers, through the same
+checks, Activity facts and Undo; Activity names the chat that decided. An Agent decides
+only what the person asked it to, never accepts work unless told to, and cannot change
+what Nodex may decide without asking. [Agent Interface Behavior](agent-interface-behavior.md)
+and the [CLI](../CLI.md) describe both.
 
 ## Follow-ups in the chat that raised them
 
@@ -1242,7 +1362,8 @@ became of it, and the person can hand it back without leaving the chat.
   - `Inbox settings`, a panel that changes in place what routes and how new
     chats start. Each section shows its model, with the composer's model menu,
     then its switches: under `Nodex`, when suggestions run beside its title,
-    what Nodex runs on, and `Let Nodex start chats for me`; under `New chats`,
+    what Nodex runs on, and `Without asking`, which opens the kinds of decision Nodex may
+    make on its own; under `New chats`,
     the model they otherwise run on, whether suggestions choose each one's
     models, then `Use a worktree` and `Open beside their message`, which also
     hold for chats started by hand and so stay available while suggestions
@@ -1262,12 +1383,14 @@ became of it, and the person can hand it back without leaving the chat.
 
 - `Settings → Inbox` holds these Profile preferences:
   - under `Nodex`:
-    - when suggestions run (automatically, when the user asks, or never), `Let Nodex
-      start chats for me` (off by default), and `Nodex runs on` (the Agent, model,
-      effort and speed selected in the model menu);
+    - when suggestions run (automatically, when the user asks, or never) and `Nodex runs
+      on` (the Agent, model, effort and speed selected in the model menu);
     - `Suggestions at once`, the limit for concurrent routing decision runs, five by default;
     - free-text routing preferences, the user's standing instructions to Nodex, which
       take priority over its defaults;
+  - under `Nodex may, without asking`, one switch for each kind of decision in
+    [What Nodex decides without asking](#what-nodex-decides-without-asking), all off by
+    default and unavailable while suggestions are off;
   - under `New chats`:
     - whether suggestions choose each new chat's models, which is on by default;
     - what chats the Inbox starts run on otherwise, chosen with the composer's
@@ -1320,6 +1443,8 @@ became of it, and the person can hand it back without leaving the chat.
   running Turn.
 - Messages are named only when suggestions run. With no advice asked for, or
   failing, a message keeps its provisional title until the user renames it.
+- The phone shows Turn rows without their advice, and a connected team Space shows no Nodex
+  mark in its composer: advice runs on the desktop that owns the Profile.
 
 ### Remote Member admission
 

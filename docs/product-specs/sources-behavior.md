@@ -191,7 +191,8 @@ GitHub glyph, `owner/repo #n` and the author, linking to the thread.
 
 The entry retains GitHub provenance: actor login, repository, number, title, URL
 and external-thread identity. It never becomes the person's own words.
-`explicit_request` must be false, and **Let Nodex start chats for me** cannot authorize it.
+`explicit_request` must be false, so Nodex never starts work for it without the person; only filing
+it can happen without asking, when the person lets Nodex file messages.
 The person confirms dispatch through the ordinary Inbox flow. New-chat dispatch
 reuses the intake Page as its work card and follows its origin atomically.
 

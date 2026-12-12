@@ -231,7 +231,7 @@ Desktop producer or execution Runtime.
 
 Core owns each Member's View preferences, collapsed occurrences, Session unread, chat
 pins and their order, chat snoozes,
-“Let Nodex start chats for me” consent, notification reads and claims, and retained recovery
+the decisions they let Nodex make without asking, notification reads and claims, and retained recovery
 drafts. The same Member sees this state on every enrolled device. Core derives
 the Member from the authenticated principal; clients cannot select another person.
 Viewport positions, window and Workbench layouts, and local journals of unsent
@@ -437,9 +437,9 @@ Questions address the Member whose accepted message started that Run, falling
 back to the Page Owner. Notification intents and claims belong to that recipient.
 Accepting or replying to another Member's Turn is refused.
 
-“Let Nodex start chats for me” is a Member's consent. Automatic routing requires the author
-of every request in the proposal to have granted it; one person's setting cannot
-authorize another person's request. Automatic proposals carry one Member's grant;
+What Nodex may decide without asking is each Member's own consent. Starting a request
+automatically requires the author of every request in the proposal to have granted it; one
+person's setting cannot authorize another person's request. Automatic proposals carry one Member's grant;
 a proposal combining authors requires confirmation. Source and Agent origins do not gain consent
 merely by arriving through the same channel as a person's message.
 

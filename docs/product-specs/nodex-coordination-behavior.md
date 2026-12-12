@@ -72,18 +72,25 @@ most thirty words. Nodex marks each such suggestion that answers a request the p
 clearly made, and those carry no additions; Nodex corrects an overlong note, or additions on a
 marked suggestion, before the suggestion can be recorded.
 
-### Let Nodex start chats for me
+### Decisions Nodex makes without asking
 
-`Let Nodex start chats for me`, beside Nodex's other settings in the Inbox panel and in Settings, decides
-what happens to Nodex's advice. It is off by default, so every suggestion waits for the person.
-When it is on, a new-chat or send-to-chat suggestion that Nodex marked as the person's own clear
-request, for a message the person wrote and has not changed since, starts at once, without its
-optional additions. The card says where the work went, such as `Nodex is starting a chat in
-Nodex`, and Activity says `Sent “<message>” to a new chat on your request`. Every other suggestion — notes, filing, plans,
-anything an Agent, the command line or an Automation sent — still waits. While suggestions
-are off the switch is unavailable.
+`Nodex may, without asking`, in Settings and as `Without asking` in the Inbox panel, decides
+what happens to Nodex's advice. Every kind is off by default, so every suggestion waits for the
+person. Each kind the person turns on lets one kind of advice take effect at once:
 
-Turning it on never starts messages sent before it.
+- **Start what I clearly ask for:** a new-chat or send-to-chat suggestion that Nodex marked as the
+  person's own clear request, for a message the person wrote and has not changed since, starts
+  without its optional additions. The card says where the work went, such as `Nodex is starting a
+  chat in Nodex`, and Activity says `Sent “<message>” to a new chat on your request`.
+- **Return follow-ups to their chats:** a follow-up an Agent left goes back to that chat, or a fork
+  of it, as Nodex advised.
+- **File messages:** Add to Todo, Save to Notes, filing in a Project and Mark done.
+- **Answer chats waiting on me:** the reply or answer Nodex advised for a chat waiting on the
+  person, when they asked for Turn advice.
+
+Plans, Snooze, accepting work and starting ready work always wait. While suggestions are off the
+switches are unavailable. Turning a kind on never acts on advice written before it.
+[Inbox Behavior](inbox-behavior.md#what-nodex-decides-without-asking) owns the exact conditions.
 
 Nodex proposes Later when the message asks the work to wait until a resolvable time.
 The routing request supplies the current time and time zone so Nodex can propose a future
@@ -377,8 +384,8 @@ When one message asks for several distinct pieces of work that must happen in or
 different Projects, Nodex may propose a plan instead of one chat. Its strip lists each step: the
 Project, title, Agent and what it waits for. Confirming the plan creates each step as a Page in its
 Project's Database, with its Agent Assignee, Start automatically granted by the confirming person and Waits for edges, and
-starts the steps that wait for nothing; the rest wait until their Prerequisites are Done. A plan never
-starts on the `Let Nodex start chats for me` consent.
+starts the steps that wait for nothing; the rest wait until their Prerequisites are Done. A plan always
+waits for the person.
 
 A plan has 2–8 steps with unique local keys. Every prerequisite names another step and the
 complete graph must be acyclic. A Project Inbox plans only in its own Project; the Library
@@ -423,7 +430,7 @@ with the person’s original words and delivery identity.
 For Nodex, a returned message is a new routing decision, never new start consent.
 It carries the previous chat and reason. Nodex sets `explicit_request: false` and
 chooses another destination unless the person insists on the prior chat. A returned message
-never starts on `Let Nodex start chats for me`, so that suggestion waits for the person.
+is never something Nodex starts without asking, so that suggestion waits for the person.
 
 For triage advice, Save to Notes fits references and fragments with no task.
 Nodex may choose an existing destination from the Inbox’s bounded Notes title
