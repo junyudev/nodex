@@ -41,6 +41,21 @@ describe("resolveReasoningEffortForModelChange", () => {
   it("offers the standard Codex levels for a model the list does not describe", () => {
     expect(next("unlisted", "medium")).toBe("medium");
   });
+
+  it("leaves Persistent for the highest level a model without it offers", () => {
+    const persistentModels = [
+      withEfforts("persistent", ["medium", "ultra", "persistent"], "medium"),
+      withEfforts("top-ultra", ["low", "medium", "ultra"], "medium"),
+    ];
+    const switchTo = (nextModelId: string) =>
+      resolveReasoningEffortForModelChange({
+        currentReasoningEffort: "persistent",
+        nextModelId,
+        models: persistentModels,
+      });
+    expect(switchTo("persistent")).toBe("persistent");
+    expect(switchTo("top-ultra")).toBe("ultra");
+  });
 });
 
 describe("listedModelCatalog", () => {

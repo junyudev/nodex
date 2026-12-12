@@ -1,6 +1,11 @@
 import type { AgentDefinition } from "./definition.ts";
 
-/** Named request levels available for an explicit Codex reasoning override. */
+/**
+ * Named request levels available for an explicit Codex reasoning override. Persistent is the
+ * top of the scale on models that offer it: Codex keeps the Turn going until its work is done.
+ */
+export const CODEX_PERSISTENT_EFFORT = "persistent";
+
 export const CODEX_REQUEST_EFFORTS = [
   "none",
   "minimal",
@@ -10,7 +15,13 @@ export const CODEX_REQUEST_EFFORTS = [
   "xhigh",
   "max",
   "ultra",
+  CODEX_PERSISTENT_EFFORT,
 ] as const;
+
+export type CodexRequestEffort = (typeof CODEX_REQUEST_EFFORTS)[number];
+
+export const isCodexRequestEffort = (value: unknown): value is CodexRequestEffort =>
+  CODEX_REQUEST_EFFORTS.some((effort) => effort === value);
 
 export const CODEX_BINDING = { driver: "codex", instanceId: "codex" } as const;
 

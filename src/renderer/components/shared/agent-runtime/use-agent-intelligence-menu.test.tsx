@@ -161,6 +161,61 @@ test("uses Codex's default slider position and applies effort and speed to the s
   ]);
 });
 
+test("offers Codex's Persistent as the track's endpoint and returns to the level it left", async () => {
+  const model = {
+    ...catalogModel("gpt-6.3-astra"),
+    supportedReasoningEfforts: [
+      { reasoningEffort: "medium", description: "Everyday tasks" },
+      { reasoningEffort: "ultra", description: "Maximum reasoning with automatic task delegation" },
+      { reasoningEffort: "persistent", description: "Keep working on long-running tasks" },
+    ],
+    defaultReasoningEffort: "medium",
+  };
+  const onSelectionChange = vi.fn();
+  const selection = {
+    kind: "codex",
+    model: model.id,
+    reasoningEffort: "medium",
+    serviceTier: null,
+  } as const;
+  const { result, rerender } = renderHook(
+    ({ reasoningEffort }: { reasoningEffort: string }) => {
+      const props = {
+        models: [model],
+        selection: { ...selection, reasoningEffort },
+        onSelectionChange,
+      } satisfies AgentIntelligenceDropdownProps;
+      return useAgentIntelligenceMenu({ ...props, catalog: useAgentModelCatalog(props) });
+    },
+    { initialProps: { reasoningEffort: "medium" } },
+  );
+  expect(result.current.effortSlider?.stops.map((stop) => stop.value)).toEqual(["medium", "ultra"]);
+  expect(result.current.effortSlider?.persistent).toMatchObject({
+    stop: {
+      value: "persistent",
+      label: "Persistent",
+      description: "Keep working on long-running tasks",
+    },
+    active: false,
+  });
+
+  await act(async () => {
+    await result.current.effortSlider!.persistent!.toggle();
+  });
+  rerender({ reasoningEffort: "persistent" });
+  expect(result.current.effortSlider?.persistent?.active).toBe(true);
+  expect(result.current.reasoningLabel).toBe("Persistent");
+  expect(result.current.indicators).toEqual([]);
+
+  await act(async () => {
+    await result.current.effortSlider!.persistent!.toggle();
+  });
+  expect(onSelectionChange.mock.calls).toEqual([
+    [{ ...selection, reasoningEffort: "persistent" }, "reasoningEffort"],
+    [{ ...selection, reasoningEffort: "medium" }, "reasoningEffort"],
+  ]);
+});
+
 test.each([OPENCODE, { driver: "antigravity", instanceId: "work" } as const])(
   "puts %o's effort levels on the shared track and lists only its other options",
   async (binding) => {

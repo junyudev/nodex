@@ -1,12 +1,16 @@
 import type { AgentIntelligenceSelection } from "@/components/shared/agent-runtime/agent-intelligence-dropdown";
 import type { AgentModelCatalogPresentation } from "@/components/shared/agent-runtime/agent-model-picker";
 import type { AgentBackendBinding } from "../../shared/agent-backend";
+import { CODEX_PERSISTENT_EFFORT } from "../../shared/agents/codex";
 import { fitCodexServiceTierSelection } from "../../shared/codex-service-tier";
 import type { CodexExecutionProfileChange } from "../../shared/codex-execution-profile";
 import type { AgentModelOption, CodexReasoningEffort } from "../../shared/types";
 import { formatCodexModelLabel, resolveCodexReasoningEffortOptions } from "./codex-thread-settings";
 
-/** A Codex model change keeps an effort the next model offers, else its default, High, then its first. */
+/**
+ * A Codex model change keeps an effort the next model offers, else its default, High, then its
+ * first. Persistent asks for the most a model can do, so a model without it takes its highest level.
+ */
 export function resolveReasoningEffortForModelChange(input: {
   currentReasoningEffort: CodexReasoningEffort;
   nextModelId: string;
@@ -18,6 +22,10 @@ export function resolveReasoningEffortForModelChange(input: {
   const supportedOptions = resolveCodexReasoningEffortOptions(input.nextModelId, input.models);
   const supportedEfforts = new Set(supportedOptions.map((option) => option.reasoningEffort));
   if (supportedEfforts.has(input.currentReasoningEffort)) return input.currentReasoningEffort;
+  if (input.currentReasoningEffort === CODEX_PERSISTENT_EFFORT) {
+    const highest = supportedOptions.at(-1)?.reasoningEffort;
+    if (highest) return highest;
+  }
 
   const preferredEfforts: Array<CodexReasoningEffort | null | undefined> = [
     nextModel?.defaultReasoningEffort,

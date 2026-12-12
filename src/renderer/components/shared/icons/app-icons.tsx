@@ -1821,6 +1821,32 @@ export function UltracodeIcon({ className, filled = true }: ModeIconProps) {
   );
 }
 
+/**
+ * An endless loop: Codex's Persistent effort, which keeps one task going until it is done. Its
+ * line thickens while Persistent is in force, the way the other mode glyphs fill.
+ */
+export function PersistentModeIcon({ className, filled = true }: ModeIconProps) {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      className={cn(className ?? "icon-2xs shrink-0")}
+      fill="none"
+      stroke="currentColor"
+      strokeLinecap="round"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      <path
+        d="M8 8C6.5 6.35 5.55 5.15 3.6 5.15A2.85 2.85 0 1 0 3.6 10.85C5.55 10.85 6.5 9.65 8 8S10.45 5.15 12.4 5.15A2.85 2.85 0 1 1 12.4 10.85C10.45 10.85 9.5 9.65 8 8Z"
+        strokeWidth={filled ? 1.9 : 1.4}
+        className={MODE_GLYPH_TRANSITION}
+      />
+    </svg>
+  );
+}
+
 export function SlashCodeReviewIcon({ className }: IconProps) {
   return (
     <svg

@@ -18,3 +18,32 @@
     transform: translateX(0);
   }
 }
+
+/* Persistent: bubbles circle inside the joined pill. Two half-out-of-step swings, one across
+   and one up and down, trace each bubble's ellipse; a slow twinkle keeps the field alive. */
+@keyframes nodex-intelligence-orbit-x {
+  from {
+    translate: calc(var(--orbit-rx) * -1) 0;
+  }
+  to {
+    translate: var(--orbit-rx) 0;
+  }
+}
+
+@keyframes nodex-intelligence-orbit-y {
+  from {
+    translate: 0 calc(var(--orbit-ry) * -1);
+  }
+  to {
+    translate: 0 var(--orbit-ry);
+  }
+}
+
+@keyframes nodex-intelligence-orbit-twinkle {
+  from {
+    scale: 0.7;
+  }
+  to {
+    scale: 1.15;
+  }
+}

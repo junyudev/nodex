@@ -13,6 +13,7 @@ import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import { isCodexRequestEffort } from "../../shared/agents/codex";
 import type { CodexReasoningEffort } from "../../shared/types";
 import {
   CODEX_APP_TOOL_NAMESPACE,
@@ -115,16 +116,7 @@ const stringArrayArg = (value: unknown): readonly string[] | null => {
 };
 
 const reasoningEffort = (value: unknown): CodexReasoningEffort | undefined =>
-  value === "none" ||
-  value === "minimal" ||
-  value === "low" ||
-  value === "medium" ||
-  value === "high" ||
-  value === "xhigh" ||
-  value === "max" ||
-  value === "ultra"
-    ? value
-    : undefined;
+  isCodexRequestEffort(value) ? value : undefined;
 
 const textSuccess = (text: string): DynamicToolCallResponse => ({
   success: true,
