@@ -22,6 +22,7 @@ export const AGENT_RUNTIME_WATCHED_READS: ReadonlySet<AgentRuntimeMethod> =
     "thread.item",
     "thread.item.full",
     "thread.item.content",
+    "thread.latest-activity",
     "thread.attachment",
     "tasks.overview",
     "tasks.overviews",

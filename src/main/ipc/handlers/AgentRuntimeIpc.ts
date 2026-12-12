@@ -202,6 +202,11 @@ export const live = Layer.effectDiscard(
     yield* ipc.handleQuery("agent-runtime:session:inspect", (event, value) =>
       handle(event, Inputs.AgentRuntimeTargetSchema, value, application.inspect),
     );
+    yield* ipc.handleQuery("agent-runtime:thread:latest-activity", (event, value) =>
+      handle(event, Inputs.AgentRuntimeThreadIdentitySchema, value, (input) =>
+        application.latestActivity(input.threadId),
+      ),
+    );
     yield* ipc.handleQuery("agent-runtime:thread:identity", (event, value) =>
       handle(event, Inputs.AgentRuntimeThreadIdentitySchema, value, (input) =>
         application.identify(input.threadId),
