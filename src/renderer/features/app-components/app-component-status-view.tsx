@@ -35,7 +35,8 @@ const failures = defineMessages({
   },
 });
 
-function statusText(intl: IntlShape, status: AppComponentStatus): string {
+/** What is true of a component now, as the Add-ons row says it. */
+export function appComponentStatusText(intl: IntlShape, status: AppComponentStatus): string {
   switch (status.kind) {
     case "installed":
       return formatBytes(status.bytes);
@@ -99,7 +100,7 @@ export function AppComponentStatusLine({ status }: { status: AppComponentStatus 
         status.kind === "failed" ? "text-danger" : "text-token-text-secondary",
       )}
     >
-      {statusText(intl, status)}
+      {appComponentStatusText(intl, status)}
     </span>
   );
 }

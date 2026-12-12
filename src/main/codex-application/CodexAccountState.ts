@@ -1,3 +1,4 @@
+import type { CodexComponentUnavailableReason } from "../../shared/app-components";
 import type {
   CodexAccountIdentity,
   CodexAccountSnapshot,
@@ -7,17 +8,22 @@ import type {
 } from "../../shared/types";
 
 /** The account before the native endpoint has answered. */
-export const loadingAccountSnapshot = (): CodexAccountSnapshot => ({
+export const loadingAccountSnapshot = (
+  componentUnavailableReason?: CodexComponentUnavailableReason,
+): CodexAccountSnapshot => ({
   status: "loading",
   account: null,
   requiresOpenAiAuth: false,
+  ...(componentUnavailableReason === undefined ? {} : { componentUnavailableReason }),
   pendingLogin: null,
   ...emptyAccountRateLimitState(),
 });
 
 /** A known signed-out account: after logout, or when the host requires login. */
-export const signedOutAccountSnapshot = (): CodexAccountSnapshot => ({
-  ...loadingAccountSnapshot(),
+export const signedOutAccountSnapshot = (
+  componentUnavailableReason?: CodexComponentUnavailableReason,
+): CodexAccountSnapshot => ({
+  ...loadingAccountSnapshot(componentUnavailableReason),
   status: "ready",
   requiresOpenAiAuth: true,
 });

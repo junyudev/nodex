@@ -100,7 +100,11 @@ import {
 import { codexRuntimeError } from "../codex-runtime/CodexRuntimeError";
 
 import { AppComponents } from "../app-components/AppComponents";
-import { admitCodexPackage, ensureCodexComponent } from "../app-components/CodexComponent";
+import {
+  admitCodexPackage,
+  ensureCodexComponent,
+  makeCodexComponentRequirement,
+} from "../app-components/CodexComponent";
 
 const requestInbox = Layer.effect(CodexApplicationRequestInbox, makeCodexApplicationRequestInbox);
 
@@ -253,6 +257,7 @@ const account = Layer.unwrap(
     const components = yield* AppComponents;
     const codex = yield* CodexPlatform;
     return codexAccountLive({
+      componentRequirement: yield* makeCodexComponentRequirement,
       prepareSignIn: codex.usesExternalExecutable
         ? admitCodexPackage(components, codex.ordinaryPackageAfterStartupCheck).pipe(Effect.asVoid)
         : ensureCodexComponent(components),

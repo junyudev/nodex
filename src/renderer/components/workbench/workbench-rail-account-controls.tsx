@@ -1,6 +1,13 @@
-import { useAppComponent } from "@/features/app-components/use-app-components";
+import {
+  runAppComponentChange,
+  useAppComponent,
+  useAppComponents,
+} from "@/features/app-components/use-app-components";
 import { providerComponentSetup } from "@/features/app-components/provider-component-setup";
+import { appComponentProgress } from "@/features/app-components/app-component-status";
+import { appComponentStatusText } from "@/features/app-components/app-component-status-view";
 import { getIntl, useIntl } from "@/lib/i18n";
+import { CODEX_BINDING } from "../../../shared/agents/codex";
 import { isRemoteSpace } from "@/lib/renderer-space";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { useUsageMeterSettings } from "@/features/usage-meters/usage-meter-settings";
@@ -20,7 +27,10 @@ import {
   signInToCodexMessage,
 } from "@/features/local-conversation/view/shared/auth-controls";
 import { QuotaResetTooltipSection } from "@/features/local-conversation/view/shared/auth-rate-limits";
-import { resolveRailAccountState } from "@/features/local-conversation/view/shared/rail-account-state";
+import {
+  resolveRailAccountState,
+  type RailCodexInstallStatus,
+} from "@/features/local-conversation/view/shared/rail-account-state";
 import { cn } from "@/lib/utils";
 import { useSubscriptionUsage, type SubscriptionUsage } from "@/lib/use-subscription-usage";
 import {
@@ -45,6 +55,8 @@ type CodexLoginStartResult = IpcApi["codex:account:login:start"]["result"];
 export interface WorkbenchRailAccountControlsProps {
   onOpenSettings: () => void;
   onOpenAccountSettings: () => void;
+  /** Opens Settings at Add-ons, where Components install and retry. */
+  onOpenAddOns?: () => void;
   settingsShortcutLabel?: string;
   account?: CodexAccountSnapshot | null;
   connection?: CodexConnectionState;
@@ -147,6 +159,97 @@ function RailUsagePlaceholder({
             track="dotted"
             pulse={loading || retrying}
             alert={!loading}
+          />
+        </span>
+      </NodexButton>
+    </NodexTooltip>
+  );
+}
+
+/**
+ * Holds the Codex slot while Codex itself is on its way, so an account that cannot be read yet is
+ * never taken for one that is signed out. The ring traces the download and breathes while Codex
+ * waits its turn or is unpacked; a dot marks an install that stopped. A click on a stopped install
+ * tries again, as the other placeholders do; otherwise it opens Add-ons.
+ */
+function RailCodexInstall({
+  status,
+  title,
+  onOpenAddOns,
+}: {
+  readonly status: RailCodexInstallStatus;
+  /** The install in the words the composer uses for it, such as `Installing Codex… 76%`. */
+  readonly title: string;
+  readonly onOpenAddOns?: () => void;
+}) {
+  const intl = useIntl();
+  const { retry } = useAppComponents();
+  const [retrying, setRetrying] = useState(false);
+  const stopped = status.kind === "retrying" || status.kind === "failed";
+  const progress = appComponentProgress(status);
+  const detail =
+    status.kind === "failed"
+      ? [
+          appComponentStatusText(intl, status),
+          intl.formatMessage({
+            id: "workbench.workbenchRailAccountControls.codexInstallRetryHint",
+            defaultMessage: "Click to try again.",
+          }),
+        ]
+      : [
+          status.kind === "retrying"
+            ? intl.formatMessage({
+                id: "workbench.workbenchRailAccountControls.retryHint",
+                defaultMessage: "Retrying automatically. Click to try now.",
+              })
+            : intl.formatMessage({
+                id: "workbench.workbenchRailAccountControls.codexInstallingDetail",
+                defaultMessage: "Your account shows here once it’s ready.",
+              }),
+        ];
+  const activate = () => {
+    if (!stopped) return onOpenAddOns?.();
+    if (retrying) return;
+    void runAppComponentChange(CODEX_BINDING.driver, setRetrying, () =>
+      retry(CODEX_BINDING.driver),
+    );
+  };
+  return (
+    <NodexTooltip
+      side="right"
+      tooltipContent={
+        <span className="flex flex-col gap-0.5">
+          <span>{title}</span>
+          <span className="text-token-description-foreground">
+            {detail.map((line) => (
+              <span key={line} className="block">
+                {line}
+              </span>
+            ))}
+          </span>
+        </span>
+      }
+    >
+      <NodexButton
+        variant="ghostSecondary"
+        size="icon"
+        aria-label={title}
+        aria-busy={!stopped || retrying}
+        data-rail-account-state="installing"
+        className={WORKBENCH_RAIL_BUTTON_CLASS}
+        onClick={activate}
+      >
+        <span className="inline-flex text-(--sidebar-foreground-tertiary)">
+          <UsageRingGlyph
+            provider={CODEX_BINDING.driver}
+            track="dotted"
+            arc={
+              progress === null
+                ? null
+                : { percent: progress * 100, severity: "normal", faded: false }
+            }
+            pulse={status.kind === "queued" || status.kind === "installing" || retrying}
+            alert={stopped}
           />
         </span>
       </NodexButton>
@@ -325,7 +428,8 @@ function ProviderKeyUsageMeters({
  * App-wide controls at the foot of the navigation rail, read from the bottom up: the account
  * menu, which shows the current Space and the Nodex Account, the Nodex credit meter while signed
  * in, then the Codex account control (its usage meter when signed in, an open Codex
- * ring that signs in when signed out, an unread Codex meter while the account is unknown), then
+ * ring that signs in when signed out, the install while Codex itself is on its way, an unread
+ * Codex meter while the account is unknown, and nothing while Codex is turned off), then
  * one usage meter per subscription account (an unread Claude meter until Main has read
  * any), then one per API key connection that reports its usage. The slots that always exist sit
  * lowest, so meters coming and going never move them.
@@ -333,6 +437,7 @@ function ProviderKeyUsageMeters({
 export function WorkbenchRailAccountControls({
   onOpenSettings,
   onOpenAccountSettings,
+  onOpenAddOns,
   settingsShortcutLabel,
   account,
   connection,
@@ -350,15 +455,16 @@ export function WorkbenchRailAccountControls({
   // A team window never reads this desktop's own Codex account; its Agents run on its host.
   const codexMeter = meters.codex && !isRemoteSpace();
   const [loginBusy, setLoginBusy] = useState(false);
-  const codexComponent = useAppComponent("codex");
+  const codexComponent = useAppComponent(CODEX_BINDING.driver);
   const codexSetup = providerComponentSetup(undefined, codexComponent, intl);
-  const accountState = resolveRailAccountState(account ?? null, connection);
+  const accountState = resolveRailAccountState(account ?? null, connection, codexComponent);
   const showUsageMeter = Boolean(
     codexMeter && accountState.kind === "signedIn" && connection && onRefreshAccount && onLogout,
   );
+  // A sign-in that installs Codex keeps its popover, which follows the install until it opens.
   const showSignIn = Boolean(
     codexMeter &&
-    (accountState.kind === "signedOut" || Boolean(codexComponent?.enabled && !account?.account)) &&
+    (accountState.kind === "signedOut" || (loginBusy && accountState.kind === "installing")) &&
     onStartChatGptLogin &&
     onStartApiKeyLogin &&
     onCancelLogin,
@@ -531,17 +637,23 @@ export function WorkbenchRailAccountControls({
                 data-rail-account-state="signedOut"
                 className={WORKBENCH_RAIL_BUTTON_CLASS}
               >
-                <UsageRingGlyph provider="codex" track="open" />
+                <UsageRingGlyph provider={CODEX_BINDING.driver} track="open" />
               </NodexButton>
             }
             onChatGptLogin={() => void handleChatGptLogin()}
             onApiKeyLogin={(apiKey) => void handleApiKeyLogin(apiKey)}
             onCancelLogin={(loginId) => void handleCancelLogin(loginId)}
           />
+        ) : codexMeter && accountState.kind === "installing" && codexSetup ? (
+          <RailCodexInstall
+            status={accountState.status}
+            title={codexSetup.title}
+            onOpenAddOns={onOpenAddOns}
+          />
         ) : codexMeter &&
           (accountState.kind === "loading" || accountState.kind === "unavailable") ? (
           <RailUsagePlaceholder
-            provider="codex"
+            provider={CODEX_BINDING.driver}
             subject={intl.formatMessage({
               id: "workbench.workbenchRailAccountControls.codexAccount",
               defaultMessage: "Codex account",

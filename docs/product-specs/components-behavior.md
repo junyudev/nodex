@@ -76,7 +76,11 @@ the Agent has taken up its installed Component, the Agent's own check says wheth
 - **Codex.** An existing sign-in or Codex Session, access to Codex models with Nodex credits,
   choosing a Codex model, or starting sign-in requests Codex. Sign-in waits for installation
   before it opens the browser or uses the API key. The composer keeps Codex selected while its
-  installation is in progress and holds sending until it is ready. Without a reason to install
+  installation is in progress and holds sending until it is ready, and a started Codex chat
+  shows the installation in place of reconnecting. Until Codex can read the account, the rail's
+  Codex slot shows the installation rather than a sign-in, as
+  [Workbench shell](workbench-shell.md) describes, and reads the account as soon as Codex is
+  ready. Without a reason to install
   Codex, a new chat starts with another available Agent or asks the person to connect one.
   An executable chosen in **Settings → Agents → Codex** supplies ordinary Codex chats.
   Nodex credits still use the Component.

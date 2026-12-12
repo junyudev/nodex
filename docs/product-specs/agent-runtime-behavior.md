@@ -885,7 +885,10 @@ with the reason. The same notice names the condition and its fix, before any oth
 
 Reconnecting does not hold sending: a message sent while the chat reconnects leaves the
 composer as usual and goes once the chat connects, or comes back with the reason if the
-connection fails. After three seconds the composer says `Reconnecting to this chat…`. A failed
+connection fails. After three seconds the composer says `Reconnecting to this chat…`.
+When the chat's own Agent is still installing, its install notice, such as
+`Installing Codex… 76%`, takes that place and holds sending, because the install is what the
+chat waits for; a failed or contested connection still comes first. A failed
 connection is tried again each time the chat is shown and when the app reconnects, never in
 a loop while the chat stays open. An empty transcript that already says the chat could not
 be restored carries the failure and its `Retry` itself.

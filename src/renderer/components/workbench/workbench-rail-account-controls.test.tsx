@@ -9,11 +9,21 @@ import { nodexAccountQueryKey } from "@/lib/nodex-account-runtime";
 import { installWindowApi } from "@/test/browser-globals";
 import { textContent } from "@/test/dom";
 import type { SubscriptionUsageSnapshot } from "../../../shared/agent-runtime-api";
-import { EMPTY_APP_COMPONENTS_STATE } from "../../../shared/app-components";
+import {
+  EMPTY_APP_COMPONENTS_STATE,
+  type AppComponentInstallation,
+  type AppComponentsState,
+} from "../../../shared/app-components";
 import type { NodexAccountSnapshot } from "../../../shared/nodex-account";
 import { WorkbenchRailAccountControls } from "./workbench-rail-account-controls";
 
-function renderRail(ui: ReactElement) {
+function renderRail(
+  ui: ReactElement,
+  components: {
+    readonly read: () => AppComponentsState;
+    readonly retry?: () => AppComponentsState;
+  } = { read: () => EMPTY_APP_COMPONENTS_STATE },
+) {
   const snapshot: NodexAccountSnapshot = {
     revision: 0,
     configured: false,
@@ -30,8 +40,10 @@ function renderRail(ui: ReactElement) {
         : channel === "spaces:list"
           ? []
           : channel === "app-components:read"
-            ? EMPTY_APP_COMPONENTS_STATE
-            : snapshot,
+            ? components.read()
+            : channel === "app-components:retry" && components.retry
+              ? components.retry()
+              : snapshot,
     on: () => () => undefined,
   });
   const client = new QueryClient({
@@ -731,5 +743,81 @@ describe("WorkbenchRailAccountControls", () => {
     view.rerender(controls(readUsage([])));
     expect(view.queryByRole("button", { name: /Claude usage/ })).toBe(null);
     expect(view.container.querySelector('[data-usage-meter="claude"]')).toBe(null);
+  });
+  // Last in the file: the Components owner keeps the newest snapshot it has admitted.
+  test("holds the Codex slot for Codex's own install and never offers a sign-in it can't check", async () => {
+    const codex = (
+      revision: number,
+      installation: AppComponentInstallation,
+    ): AppComponentsState => ({
+      revision,
+      components: [
+        {
+          id: "codex",
+          enabled: true,
+          downloadBytes: 163_000_000,
+          installation,
+          removalPending: false,
+        },
+      ],
+    });
+    let retries = 0;
+    let addOnsOpened = 0;
+    const view = renderRail(
+      <NodexTooltipProvider>
+        <WorkbenchRailAccountControls
+          onOpenSettings={() => undefined}
+          onOpenAccountSettings={() => undefined}
+          onOpenAddOns={() => {
+            addOnsOpened += 1;
+          }}
+          account={{
+            status: "loading",
+            account: null,
+            requiresOpenAiAuth: false,
+            componentUnavailableReason: "invalid",
+          }}
+          connection={{ status: "disconnected", retries: 0 }}
+          onRefreshAccount={async () => signedOutAccount}
+          onStartChatGptLogin={async () => ({ type: "apiKey" })}
+          onStartApiKeyLogin={async () => ({ type: "apiKey" })}
+          onCancelLogin={async () => ({ status: "canceled" })}
+          onLogout={async () => undefined}
+        />
+      </NodexTooltipProvider>,
+      {
+        read: () =>
+          codex(1_000, {
+            status: "failed",
+            reason: "integrity",
+            message: "Damaged",
+            retryAt: null,
+          }),
+        retry: () => {
+          retries += 1;
+          return codex(1_001, { status: "downloading", receivedBytes: 76, totalBytes: 100 });
+        },
+      },
+    );
+
+    // A stopped install says so and tries again from the rail, as other placeholders do.
+    const stopped = await view.findByRole("button", { name: "Couldn’t install Codex" });
+    expect(stopped.getAttribute("data-rail-account-state")).toBe("installing");
+    expect(view.queryByRole("button", { name: "Sign in to Codex" })).toBe(null);
+    await act(async () => {
+      fireEvent.click(stopped);
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(retries).toBe(1));
+
+    // A running install traces its download and opens Add-ons for the details.
+    const downloading = await view.findByRole("button", { name: "Installing Codex… 76%" });
+    expect(view.queryByRole("button", { name: "Sign in to Codex" })).toBe(null);
+    await act(async () => {
+      fireEvent.click(downloading);
+      await Promise.resolve();
+    });
+    expect(addOnsOpened).toBe(1);
+    expect(retries).toBe(1);
   });
 });

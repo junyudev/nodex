@@ -22,7 +22,11 @@ import {
 } from "../conversation-image-input";
 import { supportsConversationProviderControl } from "../conversation-provider-controls";
 import { isLocalConversationWriterConflict } from "../conversation-attachment-state";
-import { CHAT_RECONNECTING_NOTICE_DELAY_MS, chatConnectionSendGate } from "../composer-send-gate";
+import {
+  CHAT_RECONNECTING_NOTICE_DELAY_MS,
+  chatConnectionSendGate,
+  startedChatSendGate,
+} from "../composer-send-gate";
 import { resolveWorkspaceSearchContext } from "@/lib/workspace-search-context";
 import { DEFAULT_CODEX_HOST_ID } from "../../../../shared/codex-host";
 import {
@@ -1007,20 +1011,20 @@ export function ConnectedThreadStageFooter({
   const reconnectingLong = useElapsed(reconnecting, CHAT_RECONNECTING_NOTICE_DELAY_MS);
   const failureShownInTranscript = body.emptyState.type === "threadAttachmentFailed";
   const sendGate = useMemo<ComposerSendGate | null>(() => {
-    if (activeThreadId === null || input.isNewThreadTab) return input.provider?.sendGate ?? null;
-    return (
-      worktreeSendGate ??
-      chatConnectionSendGate({
+    const agent = input.provider?.sendGate ?? null;
+    if (activeThreadId === null || input.isNewThreadTab) return agent;
+    return startedChatSendGate({
+      worktree: worktreeSendGate,
+      connection: chatConnectionSendGate({
         resumeState,
         attachmentState,
         reconnectingLong,
         failureShownInTranscript,
         executionBusy: connection.busy === true,
         retry: () => runtime.resume(activeThreadId),
-      }) ??
-      input.provider?.sendGate ??
-      null
-    );
+      }),
+      agent,
+    });
   }, [
     activeThreadId,
     attachmentState,

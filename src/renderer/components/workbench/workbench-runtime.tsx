@@ -29,6 +29,7 @@ import type { FileReferenceRouterPort } from "@/lib/file-reference-router";
 import { useRegisterFileLocationNavigator } from "@/lib/file-location-navigation";
 import { useApplicationPending, useApplicationReady } from "@/bootstrap/application-surface";
 import { useFirstRunPresentation } from "@/features/first-run/first-run-state";
+import { APP_COMPONENTS_SETTINGS_ANCHOR } from "@/features/app-components/app-components-settings-section";
 import { DictationRecordingNavigationContext } from "@/features/dictation/dictation-recording-navigation";
 import { subscribeDictationRecordingNavigation } from "@/lib/global-dictation-commands";
 import {
@@ -7272,6 +7273,9 @@ export function WorkbenchRuntime({
                               <WorkbenchRailFoot
                                 onOpenSettings={openSettings}
                                 onOpenAccountSettings={() => openSettingsAt("account")}
+                                onOpenAddOns={() =>
+                                  openSettingsAt("general-settings", APP_COMPONENTS_SETTINGS_ANCHOR)
+                                }
                                 settingsShortcutLabel={formatCommandShortcutLabel(
                                   commandKeymapState ??
                                     createCommandKeymapState(

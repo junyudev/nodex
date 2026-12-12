@@ -10770,6 +10770,8 @@
   "workbench.workbenchProcessManagerDialog.unknownCommand": "未知命令",
   "workbench.workbenchRailAccountControls.cancelLoginFailed": "无法取消登录",
   "workbench.workbenchRailAccountControls.codexAccount": "Codex 账户",
+  "workbench.workbenchRailAccountControls.codexInstallRetryHint": "点击重试。",
+  "workbench.workbenchRailAccountControls.codexInstallingDetail": "就绪后，你的账号会显示在这里。",
   "workbench.workbenchRailAccountControls.loadingSubject": "正在加载 {subject}…",
   "workbench.workbenchRailAccountControls.loadingSubjectLabel": "正在加载 {subject}",
   "workbench.workbenchRailAccountControls.loginFailed": "无法登录",
