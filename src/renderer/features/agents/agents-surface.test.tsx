@@ -1,7 +1,7 @@
 import type { AgentSubagentOverviewItem } from "@nodex/agent-runtime/contracts";
 import { act } from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { queryKeys } from "@/lib/query-keys";
 import { createTestQueryClient, TestQueryProvider } from "@/test/query";
 import {
@@ -25,6 +25,8 @@ vi.mock("./agents-map-source", () => ({
   },
   useAgentsMapPulse: () => "idle",
 }));
+
+vi.mock("@/lib/use-thread-latest-activity", () => ({ useThreadLatestActivityText: () => null }));
 
 vi.mock("@/lib/use-projects", () => ({
   useProjects: () => ({
@@ -133,9 +135,15 @@ describe("Aerial view", () => {
   beforeEach(() => {
     vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
     source.reads = [];
+    // The board fits its tab; give it a roomy one so every card speaks in full.
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1600);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(1000);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
-  test("draws each chat with its work tree, in the order its work started", () => {
+  test("draws each chat with its work tree in start order; a click selects, opening is explicit", async () => {
     const { view, onOpenChat, onOpenThread } = renderSurface({
       scope: { projectId: null },
       revision: 1,
@@ -163,27 +171,73 @@ describe("Aerial view", () => {
       ],
     });
 
-    const bands = [...view.container.querySelectorAll<HTMLElement>("[data-agents-chat]")];
-    expect(bands.map((band) => band.dataset.agentsChat)).toEqual(["a", "b"]);
-
-    const lead = screen.getByRole("button", { name: "Open Chat a" });
+    const formations = [...view.container.querySelectorAll<HTMLElement>("[data-agents-chat]")];
+    expect(formations.map((formation) => formation.dataset.agentsChat)).toEqual(["a", "b"]);
+    const lead = view.container.querySelector<HTMLElement>("[data-agents-chat-lead='a']")!;
     expect(within(lead).getByText("14m")).toBeTruthy();
     expect(within(lead).getByText("Tracing the Inbox header tabs")).toBeTruthy();
     expect(within(lead).getByText("1/2 back")).toBeTruthy();
-    expect(within(bands[0]!).getByText("NODEX-912")).toBeTruthy();
-    expect(within(bands[0]!).getByText("nodex")).toBeTruthy();
+    expect(within(formations[0]!).getByText("NODEX-912")).toBeTruthy();
+    expect(within(formations[0]!).getByText("nodex")).toBeTruthy();
+    // A chat waiting on its person carries the board's one flag, and the readout counts it.
+    expect(within(formations[1]!).getByText("Needs approval")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /1 needs you/ })).toBeTruthy();
 
-    const waiting = screen.getByRole("button", { name: "Open Chat b" });
-    expect(within(waiting).getByText("Needs approval")).toBeTruthy();
-
-    fireEvent.click(lead);
+    await act(async () => {
+      fireEvent.click(lead);
+      await Promise.resolve();
+    });
+    expect(onOpenChat).not.toHaveBeenCalled();
+    const bar = screen.getByRole("region", { name: "Selection" });
+    await act(async () => {
+      fireEvent.click(within(bar).getByRole("button", { name: /Open chat/ }));
+      await Promise.resolve();
+    });
     expect(onOpenChat).toHaveBeenCalledWith({ sessionId: "a", rootThreadId: "root-a" });
-    fireEvent.click(screen.getByRole("button", { name: "Open subagent inventory" }));
+
+    await act(async () => {
+      fireEvent.doubleClick(screen.getByRole("button", { name: /^inventory, / }));
+      await Promise.resolve();
+    });
     expect(onOpenThread).toHaveBeenCalledWith("child-inventory", { runtimeSessionId: "a" });
     view.unmount();
   });
 
-  test("lists chats that finished lately and brings in more on request", async () => {
+  test("Space goes to the chat that needs its person, and Enter opens it to answer there", async () => {
+    const { view, onOpenChat } = renderSurface({
+      scope: { projectId: null },
+      revision: 1,
+      complete: true,
+      hasMoreRecent: false,
+      recent: [],
+      active: [
+        chat("a"),
+        chat("b", {
+          state: "waiting",
+          attention: "question",
+          line: "Which layout?",
+          startedAt: "2026-11-25T09:52:00Z",
+        }),
+      ],
+    });
+    const board = screen.getByRole("application");
+    await act(async () => {
+      board.focus();
+      fireEvent.keyDown(board, { key: " " });
+      await Promise.resolve();
+    });
+    const bar = screen.getByRole("region", { name: "Selection" });
+    expect(within(bar).getByText("Chat b")).toBeTruthy();
+    expect(within(bar).getByRole("button", { name: /Answer in chat/ })).toBeTruthy();
+    await act(async () => {
+      fireEvent.keyDown(board, { key: "Enter" });
+      await Promise.resolve();
+    });
+    expect(onOpenChat).toHaveBeenCalledWith({ sessionId: "b", rootThreadId: "root-b" });
+    view.unmount();
+  });
+
+  test("lines the board with chats that finished lately and brings in more on request", async () => {
     const { view, onOpenChat } = renderSurface({
       scope: { projectId: null },
       revision: 1,
@@ -202,12 +256,16 @@ describe("Aerial view", () => {
     });
 
     expect(screen.getByText("No Agent is working right now.")).toBeTruthy();
-    const row = view.container.querySelector<HTMLElement>("[data-agents-recent-chat='done']")!;
-    expect(within(row).getByText("4 subagents")).toBeTruthy();
-    expect(within(row).getByText("Failed · 2h")).toBeTruthy();
-    fireEvent.click(row);
+    const mark = view.container.querySelector<HTMLElement>("[data-agents-recent-chat='done']")!;
+    fireEvent.click(mark);
     expect(onOpenChat).toHaveBeenCalledWith({ sessionId: "done", rootThreadId: "root-done" });
 
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+      await Promise.resolve();
+    });
+    expect(screen.getByText("4 subagents")).toBeTruthy();
+    expect(screen.getByText("Failed · 2h")).toBeTruthy();
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Show more" }));
       await Promise.resolve();
@@ -216,7 +274,7 @@ describe("Aerial view", () => {
     view.unmount();
   });
 
-  test("stops offering more once the view holds as many finished chats as it can", () => {
+  test("stops offering more once the view holds as many finished chats as it can", async () => {
     const { view } = renderSurface({
       scope: { projectId: null },
       revision: 1,
@@ -225,9 +283,16 @@ describe("Aerial view", () => {
       active: [],
       recent: [chat("done", { state: "settled", settledAt: "2026-11-25T08:00:00Z" })],
     });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+      await Promise.resolve();
+    });
     const showMore = () => screen.queryByRole("button", { name: "Show more" });
     for (let page = 1; page < AGENTS_MAP_MAX_RECENT_LIMIT / AGENTS_MAP_RECENT_PAGE; page += 1)
-      fireEvent.click(showMore()!);
+      await act(async () => {
+        fireEvent.click(showMore()!);
+        await Promise.resolve();
+      });
     expect(source.reads.at(-1)?.recentLimit).toBe(AGENTS_MAP_MAX_RECENT_LIMIT);
     expect(showMore()).toBeNull();
     view.unmount();

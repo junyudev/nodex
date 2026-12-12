@@ -1757,14 +1757,21 @@ it.effect.each(storageCases)(
             },
           }),
           task("codex-nested", codexChild, { childThreadId: codexGrandchild }),
-          task("codex-deep", codexGrandchild, { updatedAt: DateTime.add(now, { seconds: 1 }) }),
+          task("codex-deep", codexGrandchild, {
+            startedAt: DateTime.subtract(now, { seconds: 1 }),
+            updatedAt: DateTime.add(now, { seconds: 1 }),
+          }),
           task("fork-task", fork),
           ...Array.from({ length: 10 }, (_, i) => {
             const identity = "z-done-" + i;
             const childId = ThreadId.make("done-child-" + i);
             return [
               child(childId, threadId, identity),
-              task(identity, threadId, { childThreadId: childId, status: "completed" }),
+              task(identity, threadId, {
+                childThreadId: childId,
+                status: "completed",
+                startedAt: DateTime.subtract(now, { seconds: 10 - i }),
+              }),
               task("turn:" + identity, threadId, {
                 childThreadId: childId,
                 status: "completed",
@@ -1848,8 +1855,56 @@ it.effect.each(storageCases)(
         ["original", "claude"],
       );
       assert.deepEqual([next.active.totalCount, done.terminal.totalCount], [5, 12]);
+      const [expanded] = yield* store.getThreadSubagentOverviews({
+        threadIds: [threadId],
+        limits: { active: 5, terminal: 11 },
+      });
+      assert.deepEqual(expanded?.overview?.active.items, [
+        ...first.active.items,
+        ...next.active.items,
+      ]);
+      assert.isFalse(expanded?.overview?.active.hasMore);
+      assert.isTrue(expanded?.overview?.terminal.hasMore);
+      assert.equal(expanded?.overview?.terminal.totalCount, 12);
       const paged = [...first.terminal.items, ...done.terminal.items];
+      assert.deepEqual(expanded?.overview?.terminal.items, paged.slice(0, 11));
       assert.equal(new Set(paged.map(({ id }) => id)).size, done.terminal.totalCount);
+
+      const counts = yield* store.getThreadSubagentOverviews({
+        threadIds: [],
+        countsOnlyThreadIds: [threadId, appChild, ThreadId.make("missing")],
+      });
+      assert.deepEqual(counts, [
+        { threadId, overview: null, activeCount: 5, terminalCount: 12 },
+        childCounts,
+        { threadId: "missing", overview: null, activeCount: 0, terminalCount: 0 },
+      ]);
+
+      const board = (terminal: number) =>
+        store.getThreadSubagentOverviews({
+          threadIds: [threadId],
+          order: "delegated",
+          limits: { active: 2, terminal },
+        });
+      const [formation] = yield* board(2);
+      const tree = formation!.overview!;
+      assert.deepEqual(
+        tree.active.items.map(({ id }) => id),
+        ["codex-deep", "app-nested"],
+      );
+      assert.deepEqual(
+        tree.terminal.items.map(({ id }) => id),
+        ["z-done-0", "z-done-1"],
+      );
+      assert.include(tree.active, { totalCount: 5, hasMore: true, nextCursor: null });
+      assert.include(tree.terminal, { totalCount: 12, hasMore: true, nextCursor: null });
+      const [liveOnly] = yield* board(0);
+      assert.deepEqual(liveOnly?.overview?.terminal, {
+        items: [],
+        totalCount: 12,
+        hasMore: true,
+        nextCursor: null,
+      });
 
       const addressed = yield* store.getThreadSubagentOverview({
         threadId,

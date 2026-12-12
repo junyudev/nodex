@@ -27,9 +27,16 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { encodeTextChunk } from "../orchestration-v2/turnItemStorage.ts";
 import * as Outbox from "../orchestration-v2/EffectOutbox.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
-import { readExecution, readExecutionItemIds, waitExecution } from "./ExecutionRead.ts";
+import {
+  activitySummary,
+  readExecution,
+  readExecutionItemIds,
+  readLatestActivity,
+  waitExecution,
+} from "./ExecutionRead.ts";
 import { readSessionDetails } from "../orchestration-v2/SessionReadDetails.ts";
 import { readSessionMetadata } from "../orchestration-v2/SessionMetadata.ts";
 import { readSessionCatalog } from "../orchestration-v2/SessionCatalog.ts";
@@ -289,6 +296,106 @@ it.effect(
       yield* Fiber.join(second);
       yield* outbox.awaitSettled("effect:already-pruned");
     }).pipe(Effect.provide(layer)),
+);
+
+it("names an activity's action and bounds its subject without splitting Unicode characters", () => {
+  const command = {
+    kind: "command_execution",
+    subject: " vp   run\ntypecheck ",
+    readPath: null,
+  } as const;
+  assert.deepEqual(activitySummary(command), { action: "run", detail: "vp run typecheck" });
+  assert.deepEqual(activitySummary({ ...command, readPath: "docs/README.md" }), {
+    action: "read",
+    detail: "docs/README.md",
+  });
+  assert.isNull(activitySummary({ ...command, subject: "  " }));
+  assert.deepEqual(
+    activitySummary({ ...command, kind: "assistant_message", subject: "🌳".repeat(141) }),
+    {
+      action: "reply",
+      detail: "…" + "🌳".repeat(139),
+    },
+  );
+});
+
+it.effect(
+  "reads only the selected thread's latest display fields and falls back to its reply",
+  () =>
+    Effect.gen(function* () {
+      const { put } = yield* setup;
+      yield* put("run:live", 1, "running");
+      const sql = yield* SqlClient.SqlClient;
+      const insert = (ordinal: number, type: string, payload: object) =>
+        sql`INSERT INTO orchestration_v2_projection_turn_items(turn_item_id,thread_id,run_id,ordinal,type,status,updated_at,payload_json)
+        VALUES(${"item:" + ordinal},${threadId},'run:live',${ordinal},${type},'completed','2026-10-27',${JSON.stringify(payload)})`;
+      yield* insert(1, "assistant_message", { text: "Checking the build" });
+      yield* insert(2, "file_change", { changes: [{ path: "src/foo.ts", diff: "private" }] });
+      assert.deepInclude(yield* readLatestActivity(threadId), {
+        action: "edit",
+        detail: "src/foo.ts",
+      });
+      yield* insert(3, "dynamic_tool", {
+        mcpToolCall: { server: "files", tool: "list", arguments: "private" },
+        output: "private",
+      });
+      assert.deepEqual(yield* readLatestActivity(threadId), {
+        kind: "dynamic_tool",
+        status: "completed",
+        updatedAt: "2026-10-27",
+        action: "call",
+        detail: "files.list",
+      });
+      yield* insert(4, "web_search", { action: { query: "SQLite" } });
+      yield* insert(5, "reasoning", { text: "private" });
+      assert.deepInclude(yield* readLatestActivity(threadId), {
+        action: "search",
+        detail: "SQLite",
+      });
+      yield* insert(6, "dynamic_tool", { input: "private", output: "private" });
+      assert.deepEqual(yield* readLatestActivity(threadId), {
+        kind: "assistant_message",
+        status: "completed",
+        updatedAt: "2026-10-27",
+        action: "reply",
+        detail: "Checking the build",
+      });
+      assert.isNull(yield* readLatestActivity(ThreadId.make("thread:other")));
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect("shows the latest words across streamed chunks and after the reply settles", () =>
+  Effect.gen(function* () {
+    const { put } = yield* setup;
+    yield* put("run:live", 1, "running");
+    const sql = yield* SqlClient.SqlClient;
+    const chunks = [
+      "opening ".repeat(1000),
+      ...Array<string>(150).fill("🌳"),
+      '\n"done" ',
+      "\ud83c",
+      "\udf33",
+    ];
+    const reply = chunks.join("");
+    yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+      (turn_item_id,thread_id,run_id,ordinal,type,status,updated_at,payload_json,text_length)
+      VALUES ('reply',${threadId},'run:live',1,'assistant_message','running','2026-10-27','{"text":""}',${reply.length})`;
+    yield* sql`INSERT INTO orchestration_v2_projection_turn_item_text_chunks
+      SELECT ${threadId}, 'reply', key, value FROM json_each(${JSON.stringify(chunks.map(encodeTextChunk))})`;
+    // A revision outside the tail must never be decoded.
+    yield* sql`UPDATE orchestration_v2_projection_turn_item_text_chunks
+      SET text_json = ${'"'.repeat(1000)} WHERE item_id = 'reply' AND revision = 0`;
+    const expected = { action: "reply", detail: "…" + "🌳".repeat(130) + ' "done" 🌳' };
+    assert.deepInclude(yield* readLatestActivity(threadId), expected);
+    yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+      (turn_item_id,thread_id,run_id,ordinal,type,status,updated_at,payload_json)
+      VALUES ('tool',${threadId},'run:live',2,'dynamic_tool','running','2026-10-27','{}')`;
+    assert.deepInclude(yield* readLatestActivity(threadId), expected);
+    yield* sql`UPDATE orchestration_v2_projection_turn_items
+      SET status = 'completed', text_length = NULL, payload_json = ${JSON.stringify({ text: reply })}
+      WHERE turn_item_id = 'reply'`;
+    assert.deepInclude(yield* readLatestActivity(threadId), { ...expected, status: "completed" });
+  }).pipe(Effect.provide(layer)),
 );
 
 it.effect("keeps attention and compact progress scoped to the selected Run", () =>

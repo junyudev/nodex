@@ -43,6 +43,7 @@ export type * from "./Interface.ts";
 export {
   EXECUTION_ACTIVITY_MAX_POINT_READS,
   SUBAGENT_OVERVIEW_BATCH_LIMIT,
+  SUBAGENT_OVERVIEW_MAX_PAGE_SIZE,
 } from "./ActivityLimits.ts";
 export type { AgentRuntimeBootstrap } from "./Bootstrap.ts";
 export {

@@ -89,6 +89,21 @@ Find uses one bar for Pages, chats, diffs and the Browser. `Enter` / `Shift+Ente
 | `Space` / `Enter`, then arrow keys | Reorder a custom Section    | Starts keyboard drag from the focused Section heading; `Escape` cancels and `Space` / `Enter` drops.                                                                                                     |
 | `Space` / `Enter`, then arrow keys | Move a Project or chat      | Uses the same sidebar drag model as pointer input. Project ownership is unchanged when moving into a custom Section; moving a chat to a Project keeps the existing ownership-move confirmation boundary. |
 
+## Aerial View
+
+These keys work while the Aerial view board has focus. See [Aerial view](product-specs/aerial-view-behavior.md#acting-from-it).
+
+| Shortcut                | Action                   | Notes                                                                                    |
+| ----------------------- | ------------------------ | ---------------------------------------------------------------------------------------- |
+| `Space`                 | Next chat that needs you | Selects the next chat waiting on its person, in board order                              |
+| `Enter`                 | Open the selection       | Opens a chat (in a Project's Agent Dock), or a subagent beside its chat; confirms a Stop |
+| `Z`                     | Focus                    | Glides to the selected formation at full detail; again to return                         |
+| `F`                     | Show all                 | Returns to the fitted board                                                              |
+| `S`                     | Stop                     | Stops the selected live subagent; asks once more first                                   |
+| `Escape`                | Back                     | Cancels a pending Stop, then leaves Focus, then clears the selection                     |
+| Arrow keys              | Move the selection       | Left and right within a formation, up and down between formations                        |
+| `⌘/Ctrl` + wheel, pinch | Look closer              | Zooms around the pointer; dragging pans while looking closer                             |
+
 ## Panel Shortcuts
 
 | Shortcut         | Action              | Notes                                                                                                                                                                                                                                                            |

@@ -5766,6 +5766,17 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
           return identity;
         }),
       ),
+    latestActivity: (threadId: string) =>
+      owned(
+        "latest-activity",
+        Effect.gen(function* () {
+          if (!validId(threadId)) return null;
+          yield* validateCaller();
+          const bound = yield* boundThread(threadId, true);
+          if (!bound) return null;
+          return yield* bound.connection.request("thread.latest-activity", { threadId });
+        }),
+      ),
     inspect: (target: AgentRuntimeSessionTarget) =>
       owned(
         "inspect",

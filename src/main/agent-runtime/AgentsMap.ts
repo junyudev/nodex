@@ -1,7 +1,11 @@
-import { SUBAGENT_OVERVIEW_BATCH_LIMIT } from "@nodex/agent-runtime/contracts";
+import {
+  SUBAGENT_OVERVIEW_BATCH_LIMIT,
+  SUBAGENT_OVERVIEW_MAX_PAGE_SIZE,
+} from "@nodex/agent-runtime/contracts";
 import type {
   AgentExecutionAgentSelection,
   AgentRuntimeOperations,
+  AgentSubagentOverviewPage,
 } from "@nodex/agent-runtime/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -15,6 +19,7 @@ import { readAgentRuntimeEffort } from "../../shared/agent-runtime-provider";
 import type { AgentRuntimeSessionActivity } from "../../shared/agent-runtime-api";
 import {
   AGENTS_MAP_RECENT_WINDOW_MS,
+  AGENTS_MAP_SUBAGENT_BUDGET,
   type AgentsMapChat,
   type AgentsMapReadInput,
   type AgentsMapSnapshot,
@@ -84,12 +89,57 @@ function subagentCount(subagents: SubagentEntry | undefined) {
   return { live, total: live + (subagents?.terminalCount ?? 0) };
 }
 
+/** One slot per chat per round, in stable chat start order, live work first. */
+function overviewBatches(entries: readonly SubagentEntry[]) {
+  const allocations = entries.map(({ threadId, activeCount, terminalCount }) => ({
+    threadId,
+    total: { active: activeCount, terminal: terminalCount },
+    limits: { active: 0, terminal: 0 },
+  }));
+  let remaining = AGENTS_MAP_SUBAGENT_BUDGET;
+  const allocate = (section: "active" | "terminal") => {
+    for (let rank = 0; rank < SUBAGENT_OVERVIEW_MAX_PAGE_SIZE; rank++) {
+      const before = remaining;
+      for (const { total, limits } of allocations) {
+        if (!remaining) return;
+        if (rank >= total[section]) continue;
+        limits[section]++;
+        remaining--;
+      }
+      if (remaining === before) return;
+    }
+  };
+  allocate("active");
+  allocate("terminal");
+
+  // A batch shares its limits. No payload read is needed for a counts-only formation.
+  const groups = new Map<
+    string,
+    { threadIds: string[]; limits: (typeof allocations)[number]["limits"] }
+  >();
+  for (const { threadId, limits } of allocations) {
+    if (!limits.active && !limits.terminal) continue;
+    const key = `${limits.active}/${limits.terminal}`;
+    const group = groups.get(key);
+    if (group) group.threadIds.push(threadId);
+    else groups.set(key, { threadIds: [threadId], limits });
+  }
+  return groups.values();
+}
+
+function unloadedPage(totalCount: number): AgentSubagentOverviewPage {
+  return { items: [], totalCount, hasMore: totalCount > 0, nextCursor: null };
+}
+
 function activeChat(
   activity: AgentRuntimeSessionActivity,
   placement: SessionSidebarPlacement,
   tasks: SubagentEntry | undefined,
 ): AgentsMapChat {
-  const subagents = tasks?.overview ?? null;
+  const subagents = tasks?.overview ?? {
+    active: unloadedPage(tasks?.activeCount ?? 0),
+    terminal: unloadedPage(tasks?.terminalCount ?? 0),
+  };
   const state = activity.status === "running" ? "working" : activity.status;
   const attention =
     state !== "waiting"
@@ -109,7 +159,7 @@ function activeChat(
       activity.readback?.text,
       background?.description,
       background?.threadTitle,
-      state === "background" ? subagents?.active.items[0]?.title : null,
+      state === "background" ? subagents.active.items[0]?.title : null,
     ),
     queuePosition: state === "queued" ? (activity.queuePosition ?? null) : null,
     startedAt: activity.startedAt ?? activity.updatedAt,
@@ -244,20 +294,22 @@ export const make = Effect.fn("AgentsMap.make")(function* (sources: Sources) {
       const at = Date.parse(earliest) + AGENTS_MAP_RECENT_WINDOW_MS + 1;
       yield* SubscriptionRef.update(nextExpiry, (previous) => Math.min(at, previous ?? at));
     }
-    const overviews = yield* Effect.forEach(
-      [
-        ...batches(visible, SUBAGENT_OVERVIEW_BATCH_LIMIT).map((items) => ({
-          threadIds: items.map((item) => item.threadId),
-        })),
-        ...batches(recent, SUBAGENT_OVERVIEW_BATCH_LIMIT).map((items) => ({
-          threadIds: [],
-          countsOnlyThreadIds: items.map(({ run }) => run.rootThreadId),
-        })),
-      ],
-      (input) => connection.request("tasks.overviews", input),
+    const counts = yield* Effect.forEach(
+      batches(
+        [...visible.map((item) => item.threadId), ...recent.map(({ run }) => run.rootThreadId)],
+        SUBAGENT_OVERVIEW_BATCH_LIMIT,
+      ),
+      (countsOnlyThreadIds) =>
+        connection.request("tasks.overviews", { threadIds: [], countsOnlyThreadIds }),
       { concurrency: 2 },
     );
-    const tasks = new Map(overviews.flat().map((entry) => [entry.threadId, entry]));
+    const tasks = new Map(counts.flat().map((entry) => [entry.threadId, entry]));
+    const overviews = yield* Effect.forEach(
+      overviewBatches(visible.map(({ threadId }) => tasks.get(threadId)!)),
+      (batch) => connection.request("tasks.overviews", { ...batch, order: "delegated" }),
+      { concurrency: 2 },
+    );
+    for (const entry of overviews.flat()) tasks.set(entry.threadId, entry);
     return {
       scope,
       revision: observedRevision,

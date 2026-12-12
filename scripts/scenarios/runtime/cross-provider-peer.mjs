@@ -88,9 +88,28 @@ const plan = () =>
     : {};
 const passkeys = () => plan().scenario === "passkeys";
 const workflow = () => plan().scenario === "workflow";
-const opusFixture = () => passkeys() || workflow();
+const fleet = () => plan().scenario === "fleet";
+const fleetRuns = new Map();
+const opusFixture = () => passkeys() || workflow() || fleet();
 const docsWorkflow = path.basename(process.argv[1]) === "claude-docs";
 let workflowRun;
+if (
+  fleet() &&
+  (kind === "claude" ? argument("--output-format") === "json" : process.argv.includes("exec"))
+) {
+  let prompt = "";
+  for await (const chunk of process.stdin) prompt += chunk;
+  const chat = plan().chats.find(({ title }) => prompt.includes(title));
+  if (!chat) process.exit(1);
+  const result = { title: chat.title };
+  if (kind === "claude")
+    emit([
+      { type: "system", subtype: "init", model: argument("--model") },
+      { type: "result", structured_output: result },
+    ]);
+  else fs.writeFileSync(argument("--output-last-message"), JSON.stringify(result));
+  process.exit(0);
+}
 if (kind === "claude" && opusFixture() && argument("--output-format") === "json") {
   // The title generator uses Claude's one-shot JSON contract, not stream-json.
   for await (const _chunk of process.stdin) {
@@ -175,7 +194,7 @@ const nativeTurn = (id, status = "inProgress", items = []) => ({
 
 const threadResponse = (thread, selectedModel) => ({
   thread,
-  model: selectedModel ?? (passkeys() ? "gpt-6.1-sol" : "gpt-5.5"),
+  model: selectedModel ?? (passkeys() || fleet() ? "gpt-6.1-sol" : "gpt-5.5"),
   modelProvider: "openai",
   serviceTier: null,
   cwd: thread.cwd,
@@ -924,6 +943,58 @@ function claudeResult(text, interrupted = false) {
   });
 }
 
+async function fleetTurn(prompt, server, native) {
+  const { runFleetTurn } = await import(path.join(home, "agents-fleet-peer.mjs"));
+  await runFleetTurn(plan(), prompt, {
+    home,
+    configDir: process.env.CLAUDE_CONFIG_DIR,
+    sessionId: nativeSessionId,
+    native,
+    emit,
+    assistant: claudeAssistant,
+    toolResult: claudeToolResult,
+    record,
+    runs: fleetRuns,
+    call: (name, args) => callTool(server, name, args, native),
+    say: (text) =>
+      native
+        ? codexActivity(native, {
+            type: "agentMessage",
+            id: randomUUID(),
+            text,
+            phase: "commentary",
+            delivery: null,
+            memoryCitation: null,
+            questions: null,
+          })
+        : say(text),
+    finish: (text) =>
+      native ? finishCodex(native.threadId, native.turnId, "completed", text) : claudeResult(text),
+    approval: () => {
+      const id = randomUUID();
+      hostQuestions.set(id, () =>
+        finishCodex(native.threadId, native.turnId, "completed", "Index rebuild request resolved."),
+      );
+      emit({
+        id,
+        method: "item/commandExecution/requestApproval",
+        params: {
+          ...native,
+          kind: "command",
+          itemId: randomUUID(),
+          startedAtMs: Date.now(),
+          environmentId: "local",
+          command: "pnpm index:rebuild --target staging",
+          cwd: process.cwd(),
+          reason: "Rebuild the staging search index from the latest snapshot?",
+          commandActions: [],
+          availableDecisions: ["accept", "decline", "cancel"],
+        },
+      });
+    },
+  });
+}
+
 async function handleCodex(message) {
   const { id, method } = message;
   const params = message.params ?? {};
@@ -984,9 +1055,9 @@ async function handleCodex(message) {
       reply({
         data: [
           {
-            id: passkeys() ? "gpt-6.1-sol" : "gpt-5.5",
-            model: passkeys() ? "gpt-6.1-sol" : "gpt-5.5",
-            displayName: passkeys() ? "GPT-6.1 Sol" : "GPT-5.5",
+            id: passkeys() || fleet() ? "gpt-6.1-sol" : "gpt-5.5",
+            model: passkeys() || fleet() ? "gpt-6.1-sol" : "gpt-5.5",
+            displayName: passkeys() || fleet() ? "GPT-6.1 Sol" : "GPT-5.5",
             description: "Native fixture",
             hidden: false,
             upgrade: null,
@@ -1212,6 +1283,7 @@ async function handleCodex(message) {
         return;
       }
       const native = { threadId: params.threadId, turnId };
+      if (fleet()) return fleetTurn(prompt, servers.get(params.threadId), native);
       const texts = [await answer(prompt, servers.get(params.threadId), native)];
       // Like Codex, the turn answers what was steered into it before it finishes.
       for (
@@ -1310,6 +1382,8 @@ async function handleClaude(message) {
     const response =
       request.subtype === "initialize"
         ? {
+            hooks_applied: true,
+            mcp_servers_applied: true,
             agents: [],
             commands: [],
             models: [
@@ -1340,12 +1414,16 @@ async function handleClaude(message) {
                   behaviors: null,
                 }
               : {};
-    if (request.subtype === "initialize") claudeHooks = request.hooks ?? {};
+    if (request.subtype === "initialize") {
+      claudeHooks = request.hooks ?? {};
+      claudeServer = request.mcpServers?.nodex_app;
+    }
     if (request.subtype === "mcp_set_servers") claudeServer = request.servers?.nodex_app;
     emit({
       type: "control_response",
       response: { subtype: "success", request_id: message.request_id, response },
     });
+    if (request.subtype === "stop_task") fleetRuns.get(request.task_id)?.stop();
     if (request.subtype === "stop_task" && request.task_id === workflowRun?.taskId) {
       workflowRun.stop();
     }
@@ -1381,6 +1459,7 @@ async function handleClaude(message) {
     output_style: "default",
     fast_mode_state: "off",
   });
+  if (fleet()) return fleetTurn(prompt, claudeServer);
   if (workflow()) {
     // The coordinator can continue after the lead's result and receive stop_task on the same stream.
     if (workflowRun || argument("--resume") !== undefined) {

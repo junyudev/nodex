@@ -77,6 +77,7 @@ pub enum HostOperation {
     SessionInspect,
     /// The chat or subagent a transcript names, such as the sender of a message.
     ThreadIdentity,
+    ThreadLatestActivity,
     SessionHistory,
     SessionNativeChildWork,
     SessionWorkflowRun,
