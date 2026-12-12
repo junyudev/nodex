@@ -52,7 +52,8 @@ export function createWorkbenchAgentCommands(
       const sessionPresentation =
         parsed.data.command.kind === "activate_surface" ||
         parsed.data.command.kind === "open_surface" ||
-        parsed.data.command.kind === "navigate_session";
+        parsed.data.command.kind === "navigate_session" ||
+        parsed.data.command.kind === "inherit_fork_scene";
       const digestInput = sessionPresentation
         ? { ...parsed.data, expectedPresentationRevision: undefined }
         : parsed.data;

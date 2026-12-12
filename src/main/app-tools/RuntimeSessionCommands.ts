@@ -22,6 +22,7 @@ import { sessionForkSchema } from "../../shared/nodex-app-tools/session-fork-sch
 import { sessionMergeSchema } from "../../shared/nodex-app-tools/session-merge-schema";
 import { sessionMessageSchema } from "../../shared/nodex-app-tools/session-message-schema";
 import { readHostedAppToolSessionContext, type AppToolAuthorityCapture } from "./AppToolCaller";
+import type { ForkScenePresentation } from "./ForkScenePresentation";
 import type { AppToolInvocation } from "./AppToolInvocationInbox";
 import { deriveSessionDispatchIdentity } from "./session-dispatch-identity";
 import type { SessionMessageIntake } from "./SessionMessageIntake";
@@ -32,6 +33,7 @@ export const makeWithCapture = (
   capture: AppToolAuthorityCapture,
   intake: SessionMessageIntake,
   questions: SessionQuestionIntake,
+  presentFork: ForkScenePresentation = () => Effect.logDebug("No Workbench for fork presentation"),
 ) =>
   Effect.gen(function* () {
     const admitOperation = yield* makeAppToolOperation;
@@ -162,6 +164,14 @@ export const makeWithCapture = (
             acceptedAt: acceptedAtMs,
             environment: request.environment.type,
           });
+          yield* presentFork(
+            result,
+            operationId,
+            hosted ?? {
+              threadId: input.caller.threadId,
+              runId: input.caller.turnId,
+            },
+          );
           return toolSuccess(withSessionUrl({ ...result, operationId, forkState: "attached" }));
         }
         if (input.name === "merge_session_back") {

@@ -1,4 +1,7 @@
-import { WorkbenchSurfaceIdSchema } from "../workbench-resource-identity";
+import {
+  WorkbenchAbsoluteFilePathSchema,
+  WorkbenchSurfaceIdSchema,
+} from "../workbench-resource-identity";
 import { z } from "zod";
 import { WorkbenchSurfaceRevealSchema } from "./workbench-reveal";
 import type { WorkbenchSurfaceDescriptor } from "../workbench-scene";
@@ -24,6 +27,14 @@ export const WorkbenchOpenSurfaceSchema = z.discriminatedUnion("kind", [
 export const WorkbenchCommandSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("activate_surface"), tabId: WorkbenchSurfaceIdSchema }),
   z.strictObject({ kind: z.literal("navigate_session"), projectId: identity.nullable() }),
+  // Seeds a fork's Scene from its source chat's Scene in the same window.
+  z.strictObject({
+    kind: z.literal("inherit_fork_scene"),
+    sourceSessionId: identity,
+    relocation: z
+      .strictObject({ from: WorkbenchAbsoluteFilePathSchema, to: WorkbenchAbsoluteFilePathSchema })
+      .nullable(),
+  }),
   z.strictObject({
     kind: z.literal("open_surface"),
     panelId,

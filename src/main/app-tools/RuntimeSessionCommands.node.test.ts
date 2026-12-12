@@ -25,6 +25,13 @@ import { CodexTurnAuthority } from "../codex-application/CodexTurnAuthority";
 import { CoreAuthority } from "../core-runtime/CoreAuthority";
 import { CoreApplicationAgent } from "../core-runtime/CoreApplicationAgent";
 import type { NodexAgentTurnContext } from "../../shared/nodex-agent-authority";
+import { CodexTurnPresentation } from "../../host/TurnPresentation";
+import type {
+  WorkbenchAgentRequestBody,
+  WorkbenchWindowReference,
+} from "../../shared/nodex-app-tools/workbench";
+import type { WorkbenchCommandEnvelope } from "../../shared/nodex-app-tools/workbench-commands";
+import { WorkbenchAgentBridge, WorkbenchAgentBridgeError } from "./WorkbenchAgentBridge";
 import { createHostedAppToolCaller } from "./AppToolCaller";
 import {
   makeCommands as make,
@@ -248,12 +255,14 @@ describe("RuntimeSessionCommands", () => {
           status: "queued",
         }),
         mergeBack: method("merge", { sessionId: "source", projectId: "project", threadId: "root" }),
-        fork: method("fork", {
-          sourceSessionId: "session:root",
-          sessionId: "fork",
-          projectId: "project",
-          threadId: "fork-root",
-        }),
+        fork: (input: { source: { sessionId: string }; environment: string }) =>
+          method("fork", {
+            sourceSessionId: input.source.sessionId,
+            sessionId: "fork",
+            projectId: "project",
+            threadId: "fork-root",
+            relocation: input.environment === "worktree" ? { from: "/repo", to: "/fork" } : null,
+          })(input),
       } as never),
     );
     return {
@@ -349,6 +358,78 @@ describe("RuntimeSessionCommands", () => {
         assert.notEqual((call.input as { sessionId: string }).sessionId, "session:root");
       }),
   );
+  it.effect.each(["anchored", "restarted", "timeout"] as const)(
+    "keeps a successful fork when presenting its Scene (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const f = fixture();
+        const submission = { windowSessionId: "submission", rendererGeneration: "current" };
+        const source = { windowSessionId: "source", rendererGeneration: "current" };
+        const commands: { window: WorkbenchWindowReference; envelope: WorkbenchCommandEnvelope }[] =
+          [];
+        let revision = 10;
+        const execute = yield* f.execute.pipe(
+          Effect.provideService(CodexTurnPresentation, {
+            read: (threadId: string, runId: string) =>
+              threadId === "child" && runId === "run"
+                ? {
+                    ...submission,
+                    rendererGeneration: scenario === "restarted" ? "old" : "current",
+                  }
+                : null,
+          } as never),
+          Effect.provideService(WorkbenchAgentBridge, {
+            registered: () => [submission, source],
+            lastFocused: () => submission,
+            request: (window: WorkbenchWindowReference, body: WorkbenchAgentRequestBody) => {
+              if (body.kind === "observe")
+                return Effect.succeed({ kind: "observe", observation: null });
+              if (body.kind === "discover")
+                return Effect.succeed({
+                  kind: "discover",
+                  presentationRevision: revision,
+                  selectedSceneOwner:
+                    window === source ? { kind: "session", sessionId: "other" } : null,
+                  sceneOwners: [],
+                });
+              if (body.kind !== "command") return Effect.die("Unexpected presentation request");
+              commands.push({ window, envelope: body.envelope });
+              if (scenario === "timeout")
+                return Effect.fail(new WorkbenchAgentBridgeError({ reason: "timeout" }));
+              const stale = scenario === "anchored" && revision === 10;
+              revision++;
+              return Effect.succeed({
+                kind: "command",
+                receipt: { applied: !stale, error: stale ? "stale_presentation" : null },
+              });
+            },
+          } as never),
+        );
+        const result = yield* execute({
+          caller: f.caller,
+          name: "fork_session",
+          arguments: { sessionId: "other", environment: { type: "worktree" } },
+        });
+        assert.isFalse(result.isError ?? false);
+        assert.equal(result.structuredContent?.forkState, "attached");
+        assert.equal(result.structuredContent?.url, "nodex://sessions/fork");
+        assert.deepEqual(
+          commands.map(({ envelope }) => envelope.expectedPresentationRevision),
+          scenario === "anchored" ? [10, 11] : [10],
+        );
+        for (const { window, envelope } of commands) {
+          assert.deepEqual(window, scenario === "restarted" ? source : submission);
+          assert.equal(envelope.operationId, commands[0]!.envelope.operationId);
+          assert.deepEqual(envelope.sceneOwner, { kind: "session", sessionId: "fork" });
+          assert.deepEqual(envelope.command, {
+            kind: "inherit_fork_scene",
+            sourceSessionId: "other",
+            relocation: { from: "/repo", to: "/fork" },
+          });
+        }
+      }),
+  );
+
   it.effect(
     "launches and messages through canonical product owners with stable retry identities",
     () =>

@@ -51,6 +51,7 @@ import {
 import type { PanelId } from "../../shared/types";
 import type { WorkbenchSceneLocation } from "../../shared/workbench-layout";
 import { readWorkbenchAgentContext } from "./workbench-agent-context";
+import { inheritForkedWorkbenchScene } from "./workbench-scene-fork";
 import {
   makeWorkbenchSurfaceReveal,
   reduceWorkbenchEphemeralPanelState,
@@ -373,7 +374,8 @@ export function prepareWorkbenchSceneCommand(
 ): PreparedCommand {
   const initialScene = state.windowState.scenesByOwnerKey[makeWorkbenchSceneKey(sceneOwner)];
   if (!initialScene) return reject("scene_not_found");
-  if (command.kind === "navigate_session") {
+  // Both arrive with their Scene already prepared: a fork's inherited Scene, or the Session's own.
+  if (command.kind === "navigate_session" || command.kind === "inherit_fork_scene") {
     if (sceneOwner.kind !== "session") return reject("invalid_placement");
     return {
       scene: initialScene,
@@ -854,12 +856,32 @@ export function createWorkbenchSceneCommands(
         const sessionPresentation =
           input.command.kind === "activate_surface" ||
           input.command.kind === "open_surface" ||
-          input.command.kind === "navigate_session";
+          input.command.kind === "navigate_session" ||
+          input.command.kind === "inherit_fork_scene";
         if (sessionPresentation && input.sceneOwner.kind !== "session")
           return receipt({ error: "invalid_placement" });
+        const existingScene =
+          state.windowState.scenesByOwnerKey[makeWorkbenchSceneKey(input.sceneOwner)];
+        const inheritedScene =
+          input.command.kind === "inherit_fork_scene" && input.sceneOwner.kind === "session"
+            ? inheritForkedWorkbenchScene(
+                state.windowState.scenesByOwnerKey[
+                  makeWorkbenchSceneKey({
+                    kind: "session",
+                    sessionId: input.command.sourceSessionId,
+                  })
+                ],
+                existingScene,
+                {
+                  targetSessionId: input.sceneOwner.sessionId,
+                  relocation: input.command.relocation,
+                },
+              )
+            : null;
+        // A fork with tabs of its own, or a source this window does not show, leaves this window as is.
+        if (input.command.kind === "inherit_fork_scene" && !inheritedScene) return receipt();
         const presentationScene = sessionPresentation
-          ? (state.windowState.scenesByOwnerKey[makeWorkbenchSceneKey(input.sceneOwner)] ??
-            materializeInitialWorkbenchScene(input.sceneOwner))
+          ? (inheritedScene ?? existingScene ?? materializeInitialWorkbenchScene(input.sceneOwner))
           : undefined;
         const executionOptions = {
           ...options,
