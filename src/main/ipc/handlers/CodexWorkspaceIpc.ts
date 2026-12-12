@@ -1866,6 +1866,7 @@ export const live = Layer.effectDiscard(
             threadId,
             prompt,
             presentationTicket,
+            clientUserMessageId: opts?.clientUserMessageId,
             untrustedAppMessage: opts?.untrustedAppMessage,
             collaborationMode: opts?.collaborationMode,
             serviceTier: opts?.serviceTier,

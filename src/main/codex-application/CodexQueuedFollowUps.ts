@@ -88,6 +88,7 @@ export class CodexQueuedFollowUpsError extends Schema.TaggedError<CodexQueuedFol
 ) {}
 
 export interface CodexQueuedFollowUpEnqueueInput {
+  readonly clientUserMessageId?: string;
   readonly untrustedAppMessage?: import("../../shared/codex-untrusted-app-input").CodexUntrustedAppMessage;
   readonly presentationTicket?: CodexTurnPresentationTicket;
   readonly threadId: string;
@@ -523,7 +524,7 @@ export const make = Effect.gen(function* () {
   );
   const prepareMessage = (input: CodexQueuedFollowUpEnqueueInput) =>
     Effect.gen(function* () {
-      const id = randomUUID();
+      const id = input.clientUserMessageId ?? randomUUID();
       const hostId = yield* hosts.resolve(input.threadId);
       const prompt = yield* assets.retainCaptured(
         input.threadId,

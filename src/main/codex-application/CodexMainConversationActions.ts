@@ -28,6 +28,11 @@ import {
 } from "@nodex/effect-codex-app-server/rpc";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as RcMap from "effect/RcMap";
+import * as Semaphore from "effect/Semaphore";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
+import { latestConversationTurn } from "../../shared/codex-conversation-state/codex-turn-selectors";
 import type { RequestId } from "@nodex/codex-app-server-protocol";
 import {
   CodexMainConversationManagers,
@@ -57,6 +62,52 @@ export const install = Effect.gen(function* () {
   const edits = yield* CodexMainConversationEdit;
   const compaction = yield* CodexManualCompactionRuntime;
   const responses = yield* CodexServerRequestResponses;
+  const startLanes = yield* RcMap.make({ lookup: (_threadId: string) => Semaphore.make(1) });
+  const admit = <A, E>(
+    threadId: string,
+    operation: (onAdmitted: () => void) => Effect.Effect<A, E>,
+  ) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const lane = yield* RcMap.get(startLanes, threadId);
+        const delivery = yield* lane.withPermit(
+          Effect.gen(function* () {
+            const admitted = yield* Deferred.make<void>();
+            // Canonical mutations arrive on a synchronous callback; it re-enters through the
+            // scoped callback runtime so admission keeps Effect lifecycle and interruption.
+            const onAdmitted = () => {
+              callbacks.fork(Deferred.succeed(admitted, undefined));
+            };
+            const delivery = yield* Effect.suspend(() => operation(onAdmitted)).pipe(
+              Effect.ensuring(Deferred.succeed(admitted, undefined)),
+              Effect.forkScoped,
+            );
+            yield* Deferred.await(admitted);
+            return delivery;
+          }),
+        );
+        return yield* Fiber.join(delivery);
+      }),
+    );
+  const admitStart = <A, E>(
+    threadId: string,
+    clientUserMessageId: string | null | undefined,
+    operation: Effect.Effect<A, E>,
+  ) =>
+    admit(threadId, (onAdmitted) =>
+      Effect.gen(function* () {
+        using _observation = entities.subscribeCanonicalMutations((event) => {
+          if (
+            event.threadId === threadId &&
+            clientUserMessageId &&
+            latestConversationTurn(entities.current(threadId)?.readCanonicalState())?.params
+              .clientUserMessageId === clientUserMessageId
+          )
+            onAdmitted();
+        });
+        return yield* operation;
+      }),
+    );
   const subscription = managers.registerFollowerHandler((hostId, request) =>
     Effect.gen(function* () {
       const params = record(request.params);
@@ -80,7 +131,7 @@ export const install = Effect.gen(function* () {
       switch (request.method) {
         case "thread-follower-session-queue": {
           const queue = yield* Effect.try(() => queueOwnerRequestSchema.parse(params));
-          return yield* controlQueue(hostId, threadId, queue.input).pipe(
+          return yield* admit(threadId, () => controlQueue(hostId, threadId, queue.input)).pipe(
             Effect.map((value) => ({ value })),
             Effect.catch((cause) =>
               cause instanceof SessionQueueError
@@ -130,7 +181,7 @@ export const install = Effect.gen(function* () {
         }
         case "thread-follower-set-queued-follow-ups-state": {
           const state = yield* Effect.try(() => parseCodexQueuedMessageState(params.state));
-          yield* queued.acceptFromFollower(threadId, state[threadId] ?? []);
+          yield* admit(threadId, () => queued.acceptFromFollower(threadId, state[threadId] ?? []));
           return { ok: true };
         }
         case "thread-follower-remove-queued-message": {
@@ -213,6 +264,14 @@ export const install = Effect.gen(function* () {
                     };
                   },
                   createId: randomUUID,
+                  admitFallback: (start) =>
+                    callbacks.runPromise(
+                      admitStart(
+                        threadId,
+                        clientUserMessageId,
+                        Effect.tryPromise({ try: () => start(), catch: (cause) => cause }),
+                      ),
+                    ),
                   sendNative: (native, options) => {
                     assertOwner();
                     return callbacks
@@ -255,6 +314,29 @@ export const install = Effect.gen(function* () {
                   },
                 },
                 prepared,
+                prepared.freshTurnFallback &&
+                  (async (_onAdmitted, beforeStart) => {
+                    const captured = prepared.restoreMessage.queueRow;
+                    if (!captured) throw new Error("Steer fallback input is unavailable");
+                    assertOwner();
+                    const turn = await callbacks.runPromise(
+                      turns.start(
+                        threadId,
+                        captured.prompt,
+                        {
+                          clientUserMessageId,
+                          promptInput: captured.promptInput,
+                          collaborationMode: captured.collaborationMode ?? undefined,
+                          serviceTier: captured.serviceTier ?? undefined,
+                          summary: captured.summary,
+                          expectedExecution: { hostId, generation: nativeGeneration },
+                        },
+                        beforeStart,
+                      ),
+                    );
+                    if (!turn?.turnId) throw new Error("Steer fallback could not start");
+                    return { turnId: turn.turnId };
+                  }),
               ),
             catch: (cause) => new MainConversationManagerError({ hostId, cause }),
           });
@@ -277,7 +359,9 @@ export const install = Effect.gen(function* () {
               ? undefined
               : yield* Schema.decodeUnknownEffect(Schema.String)(params.expectedTurnId);
           return {
-            ...(yield* interrupts.interrupt(hostId, threadId, mode, expectedTurnId)),
+            ...(yield* admit(threadId, (onAdmitted) =>
+              interrupts.interrupt(hostId, threadId, mode, expectedTurnId, onAdmitted),
+            )),
             ok: true,
           };
         }
@@ -325,11 +409,20 @@ export const install = Effect.gen(function* () {
             context: record(params.turnStart)
               ?.context as import("../../shared/codex-thread-follower-request").ConversationFollowerTurnStart["context"],
           };
-          const prepared = yield* turns.inspectPreparedNativeStart(operation);
-          const result = yield* turns.executePreparedNativeStart(
-            prepared.request,
-            undefined,
-            expectedFailedTurnId,
+          const result = yield* admitStart(
+            threadId,
+            native.clientUserMessageId,
+            turns
+              .inspectPreparedNativeStart(operation)
+              .pipe(
+                Effect.flatMap((prepared) =>
+                  turns.executePreparedNativeStart(
+                    prepared.request,
+                    undefined,
+                    expectedFailedTurnId,
+                  ),
+                ),
+              ),
           );
           if (operation.context?.serverQueuedSubmission)
             yield* queued

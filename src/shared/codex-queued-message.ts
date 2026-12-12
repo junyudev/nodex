@@ -44,6 +44,7 @@ export interface CodexQueuedNativePreparationContext {
 /** Queue capture accepts the ordinary Turn options plus queue-only frozen execution intent. */
 export type CodexQueuedMessagePrepareOptions = CodexTurnStartOptions & {
   readonly workspaceRoots?: readonly string[];
+  readonly clientUserMessageId?: string;
 };
 
 /** The persisted queue contains whole captured submissions, independently of transcript residency. */

@@ -17492,7 +17492,11 @@ describe("local-conversation-store", () => {
             ]);
             expect(manager.getStreamRole("thread-1")?.role).toBe("owner");
           } else {
-            await expect(steering).rejects.toThrow(failure);
+            if (failure === "timeout")
+              await expect(steering).rejects.toMatchObject({
+                delivery: { method: "thread-follower-steer-turn", stage: "outcome-unknown" },
+              });
+            else await expect(steering).rejects.toThrow(failure);
             expect(requests).toEqual([]);
             expect(manager.getStreamRole("thread-1")?.role).toBe("follower");
           }
@@ -17507,7 +17511,7 @@ describe("local-conversation-store", () => {
   }
 
   for (const mismatch of [false, true]) {
-    test(`native steering selects the latest Turn and preserves identity across mismatch=${mismatch}`, async () => {
+    test(`native steering keeps the submitted Turn and allows its wrapped wire ID, mismatch=${mismatch}`, async () => {
       invokeCalls = [];
       invokeRecords = [];
       hostMessageListener = null;
@@ -17526,7 +17530,7 @@ describe("local-conversation-store", () => {
           },
           {
             threadId: "thread-1",
-            turnId: "turn-actual",
+            turnId: mismatch ? "turn-actual-berry-display-1" : "turn-actual",
             status: "inProgress",
             itemIds: [],
             items: [],
@@ -17557,20 +17561,20 @@ describe("local-conversation-store", () => {
           requests.push(params as (typeof requests)[number]);
           if (mismatch && requests.length === 1)
             throw new Error(
-              'ExpectedTurnMismatch { expected: "turn-actual", actual: "turn-corrected" }',
+              'ExpectedTurnMismatch { expected: "turn-actual-berry-display-1", actual: "turn-actual" }',
             );
-          return { turnId: mismatch ? "turn-corrected" : "turn-actual" };
+          return { turnId: "turn-actual" };
         };
 
         const result = await manager.steerTurn({
           threadId: "thread-1",
-          expectedTurnId: "turn-stale",
+          expectedTurnId: mismatch ? "turn-actual-berry-display-1" : "turn-actual",
           prompt: "same prepared steer",
         });
 
-        expect(result?.turnId).toBe(mismatch ? "turn-corrected" : "turn-actual");
+        expect(result?.turnId).toBe("turn-actual");
         expect(requests.map((request) => request.expectedTurnId)).toEqual(
-          mismatch ? ["turn-actual", "turn-corrected"] : ["turn-actual"],
+          mismatch ? ["turn-actual-berry-display-1", "turn-actual"] : ["turn-actual"],
         );
         expect(requests[0]).toMatchObject({
           input: [{ type: "text", text: "same prepared steer" }],
@@ -17584,7 +17588,7 @@ describe("local-conversation-store", () => {
           canonicalTurns[1]?.items.find((item) => item.type === "steeringUserMessage"),
         ).toMatchObject({
           clientUserMessageId: nativeSteerFixture?.clientUserMessageId,
-          targetTurnId: mismatch ? "turn-corrected" : "turn-actual",
+          targetTurnId: mismatch ? "turn-actual-berry-display-1" : "turn-actual",
         });
       } finally {
         ownerTurnSteerHandler = null;
@@ -17824,6 +17828,7 @@ describe("local-conversation-store", () => {
           threadId: "thread-1",
           expectedTurnId: "turn-active",
           prompt: "Delayed answer",
+          freshTurnFallback: {},
         })
         .finally(() => {
           settled = true;
@@ -17869,7 +17874,10 @@ describe("local-conversation-store", () => {
         clientUserMessageId: pending.clientUserMessageId,
       });
       resolveSteer({ turnId: "turn-active" });
-      await expect(steering).resolves.toEqual({ turnId: "turn-active" });
+      await steering;
+      expect(invokeRecords.some((record) => record.channel === "codex:turn:native:prepare")).toBe(
+        false,
+      );
     } finally {
       vi.useRealTimers();
       ownerTurnSteerHandler = null;

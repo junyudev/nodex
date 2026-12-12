@@ -1,4 +1,5 @@
 import { expect, test } from "vite-plus/test";
+import { uncertainCodexPeerDelivery } from "./codex-native-request-outcome";
 import { CodexTurnDeliveryError } from "./codex-conversation-state/codex-turn-delivery";
 import {
   encodeCodexNativeRequestFailure,
@@ -79,3 +80,14 @@ test.each(["not-sent", "outcome-unknown"] as const)(
     }
   },
 );
+
+test("keeps an admitted steer unconfirmed when its peer reply times out", () => {
+  const method = "thread-follower-steer-turn";
+  const id = "steered-message";
+  expect(uncertainCodexPeerDelivery(new Error("request-timeout"), method, id)?.delivery).toEqual({
+    requestId: id,
+    method,
+    stage: "outcome-unknown",
+  });
+  expect(uncertainCodexPeerDelivery(new Error("no-client-found"), method, id)).toBeNull();
+});

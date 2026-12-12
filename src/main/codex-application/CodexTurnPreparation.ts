@@ -823,8 +823,8 @@ export const make: Effect.Effect<
       if (prepared.agentConfigs.length > 0) {
         return yield* fail(new Error("Agent config cannot be steered into a running turn"));
       }
-      if (!prepared.promptText.trim())
-        return yield* fail(new Error("Turn steer requires a non-empty prompt"));
+      if (prepared.inputItems.length === 0 && prepared.additionalContext == null)
+        return yield* fail(new Error("Turn steer requires a message or attachment"));
       if (
         input.recoveryRow.threadId !== threadId ||
         input.recoveryRow.prompt !== input.command.prompt ||
@@ -868,10 +868,18 @@ export const make: Effect.Effect<
         prepared,
         (yield* hosts.resolve(threadId)) === CODEX_APP_LOCAL_HOST_ID,
       );
-      // The executing owner selects the active Turn after routing and waits for its native ID.
       return {
         conversationId: threadId,
+        ...(input.command.expectedTurnId !== undefined
+          ? { expectedTurnId: input.command.expectedTurnId }
+          : {}),
+        ...(input.command.expectedOpeningMessageId !== undefined
+          ? { expectedOpeningMessageId: input.command.expectedOpeningMessageId }
+          : {}),
         clientUserMessageId: input.recoveryRow.clientUserMessageId,
+        ...(input.command.freshTurnFallback
+          ? { freshTurnFallback: input.command.freshTurnFallback }
+          : {}),
         input: prepared.inputItems,
         ...(prepared.additionalContext ? { additionalContext: prepared.additionalContext } : {}),
         ...(input.command.serviceTier !== undefined

@@ -101,6 +101,38 @@ export function createCodexNativeRequestError(failure: CodexNativeRequestFailure
     : error;
 }
 
+/** A missing peer reply never proves whether the selected owner dispatched the message. */
+export function uncertainCodexPeerDelivery(
+  cause: unknown,
+  method: "thread-follower-start-turn" | "thread-follower-steer-turn",
+  clientUserMessageId: string,
+): CodexTurnDeliveryError | null {
+  const failure = encodeCodexNativeRequestFailure(cause);
+  if (failure.delivery?.stage === "outcome-unknown")
+    return cause instanceof CodexTurnDeliveryError
+      ? cause
+      : new CodexTurnDeliveryError(failure.message, failure.delivery, { cause });
+  if (failure.delivery || failure.code !== null) return null;
+  if (
+    ![
+      "timeout",
+      "request-timeout",
+      "client-disconnected",
+      "connection-closed",
+      "server-closed",
+      "disposed",
+      "connection-reset",
+      "thread-follower-response-method-mismatch",
+    ].includes(failure.message)
+  )
+    return null;
+  return new CodexTurnDeliveryError(
+    "Message delivery is still being confirmed",
+    { requestId: clientUserMessageId, method, stage: "outcome-unknown" },
+    { cause },
+  );
+}
+
 export function isCodexNativeMethodUnsupported(error: unknown, method: string): boolean {
   const failure = encodeCodexNativeRequestFailure(error);
   const message = failure.message.toLowerCase();

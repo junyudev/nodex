@@ -1947,7 +1947,7 @@ for (const mismatchMessage of [
   "expected active turn id `question-turn` but found `corrected-turn`",
   'ExpectedTurnMismatch { expected: "question-turn", actual: "corrected-turn" }',
 ])
-  it.effect(`retries a question reply once after ${mismatchMessage}`, () =>
+  it.effect(`does not redirect a question reply after ${mismatchMessage}`, () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
         request: () => Effect.succeed(response()),
@@ -1969,26 +1969,19 @@ for (const mismatchMessage of [
                 }),
               ),
       });
-      assert.deepEqual(
-        yield* harness.commands.steer({
+      const result = yield* harness.commands
+        .steer({
           threadId: "thread-a",
           expectedTurnId: "question-turn",
           prompt: "answer",
-        }),
-        { turnId: "corrected-turn" },
-      );
+        })
+        .pipe(Effect.result);
+      assert.equal(result._tag, "Failure");
       assert.strictEqual(harness.requests(), 0);
-      assert.deepEqual(harness.events, ["steer:question-turn", "steer:corrected-turn"]);
+      assert.deepEqual(harness.events, ["steer:question-turn"]);
       const turn = residentConversationTurns(harness.aggregate.readCanonicalState())[0]!;
-      assert.strictEqual(turn.turnId, "corrected-turn");
-      assert.strictEqual(turn.items.length, 1);
-      const item = turn.items[0]!;
-      assert.strictEqual(item.type, "steeringUserMessage");
-      if (item.type === "steeringUserMessage") {
-        assert.strictEqual(item.targetTurnId, "corrected-turn");
-        // A remote owner confirms the steer through its own item echo.
-        assert.strictEqual(item.status, "pending");
-      }
+      assert.strictEqual(turn.turnId, "question-turn");
+      assert.strictEqual(turn.items.length, 0);
       yield* Scope.close(harness.scope, Exit.void);
     }),
   );
