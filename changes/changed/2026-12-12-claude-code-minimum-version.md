@@ -1,1 +1,0 @@
-Claude chats need Claude Code 2.1.326 or newer. When the Claude Code you selected is older, the composer and **Settings** name the version to update to before a chat starts, instead of the chat failing to open.

@@ -2,6 +2,26 @@
 
 The notes of every Nodex release, newest first. Changes that have not been released yet are files in [`changes/`](changes/).
 
+## [0.6.5] - 2026-12-12
+
+GPT-6.3 Astra and Persistent Codex chats
+
+### Added
+
+- Codex chats can choose Persistent, which keeps Codex working on a long-running task until it is done. On models that offer it, such as GPT-6.3 Astra, it waits past the effort track as a loop of its own; choosing it again returns to the level you had.
+- Codex chats can use GPT-6.3 Astra, OpenAI's newest Astra model, and new Codex chats start on it when your account offers it. A Codex executable you chose in **Settings → Agents → Codex** needs 0.177.1 or newer to list it; older ones show which update unlocks it.
+
+### Changed
+
+- Claude chats need Claude Code 2.1.326 or newer. When the Claude Code you selected is older, the composer and **Settings** name the version to update to before a chat starts, instead of the chat failing to open.
+- Sending a message now feels immediate and keeps you with the reply. Your message rises into the conversation from just above the composer as it fades in, its Thinking line fades in beneath it, and a conversation you were following stays at its newest content as the reply streams in, rather than lifting your message to the top of the window. Sending while you read a little way up reveals just your new message, and sending from further back in the history leaves your place untouched.
+
+### Fixed
+
+- Large images now reach your Agent instead of stopping the message with a size error. A full-screen screenshot, a big GIF or a photo of up to 64 MB attaches the same way whether you paste, drop or pick it, or send it from your phone or Mini. Your Agent works with your original: an image you drop from disk is handed over by its real path, Codex and Claude Code fit the picture for their own models, and other Agents see a fitted copy and are told where the original is. An image over 64 MB is turned away as you add it, with its name and the limit, rather than failing when you press Send.
+- Claude Code replies show why Claude could not start, including an expired organization sign-in or a conversation that could not be reopened. If Claude cannot check a tool call in Auto mode and ends the reply, Nodex shows the failure and its cause.
+- Delegated tasks now finish when their reply ends, even if they leave a dev server or another process running. The result lists the background work the subagent left running, and a later reply prompted by that work arrives as a new result.
+
 ## [0.6.4] - 2026-12-11
 
 Solo and mute Projects, faster updates

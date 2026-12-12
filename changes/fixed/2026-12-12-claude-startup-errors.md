@@ -1,1 +1,0 @@
-Claude Code replies show why Claude could not start, including an expired organization sign-in or a conversation that could not be reopened. If Claude cannot check a tool call in Auto mode and ends the reply, Nodex shows the failure and its cause.

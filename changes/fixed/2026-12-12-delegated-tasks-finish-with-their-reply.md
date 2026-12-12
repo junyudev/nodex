@@ -1,1 +1,0 @@
-Delegated tasks now finish when their reply ends, even if they leave a dev server or another process running. The result lists the background work the subagent left running, and a later reply prompted by that work arrives as a new result.
