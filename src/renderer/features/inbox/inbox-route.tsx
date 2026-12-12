@@ -10,11 +10,8 @@ import {
 import { useInboxClock } from "./use-inbox-clock";
 import { consumeInboxEntryOpen, useInboxEntryOpen } from "../../lib/inbox-entry-navigation";
 import { InboxTurnRow } from "./inbox-turn-row";
-import { createBoundedOperationId } from "../../../shared/operation-identity";
-import { createUuidV7 } from "../../../shared/uuid-v7";
-import { acceptReviewWithUndo, reviewKey, useAcceptedReviews } from "@/lib/page-accept-undo";
-import { startWork } from "../../lib/work-graph-runtime";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { reviewKey, useAcceptedReviews } from "@/lib/page-accept-undo";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   inboxNewChatAction,
@@ -92,9 +89,26 @@ import {
   inboxRowProject,
   inboxTimestampSeparators,
   INBOX_HOLD_LABELS,
+  inboxRowAction,
   type InboxOutcomeTarget,
+  type InboxRowEdit,
   type InboxRowOffers,
 } from "./inbox-presentation";
+import {
+  describeInboxMoveBreakdown,
+  inboxConfirmableMoves,
+  inboxUnadvisedRows,
+  type InboxConfirmableMove,
+  type InboxMoveVerb,
+} from "./inbox-tidy";
+import {
+  InboxNodexBar,
+  InboxNodexProgress,
+  InboxNodexTrigger,
+  INBOX_FLOATING_BAR_CLASS,
+  NodexMarkGlyph,
+} from "./inbox-nodex-bar";
+import { useInboxTidy } from "./use-inbox-tidy";
 import { useInboxAgents, type InboxAgents } from "./inbox-agent-picker";
 import { InboxAgentsPopover } from "./inbox-agents-popover";
 import { InboxPlanningSummary } from "./inbox-planning-summary";
@@ -452,6 +466,16 @@ function EmptyState({
 }
 
 /** Groups share one suggestion; it renders on the newest message in the group. */
+/** The Inbox's row edits with one row's replaced, or dropped when it has none. */
+function withRowEdit(
+  edits: Readonly<Record<string, InboxRowEdit>>,
+  pageId: string,
+  edit: InboxRowEdit | null,
+): Readonly<Record<string, InboxRowEdit>> {
+  const next = Object.fromEntries(Object.entries(edits).filter(([key]) => key !== pageId));
+  return edit ? { ...next, [pageId]: edit } : next;
+}
+
 function groupAnchors(items: readonly InboxItem[]): ReadonlyMap<string, string> {
   const anchorByProposal = new Map<string, string>();
   for (const item of items) {
@@ -514,6 +538,16 @@ export function InboxRoute({
     {},
   );
   const [bulkDraft, setBulkDraft] = useState<InboxDispatchDraft | null>(null);
+  // What the reader changed on a suggestion before deciding, by row, so confirming several rows
+  // together sends each as its row shows it.
+  const [rowEdits, setRowEdits] = useState<Readonly<Record<string, InboxRowEdit>>>({});
+  // The kind of move whose rows are lit while the pointer rests on it in Nodex's line.
+  const [highlightVerb, setHighlightVerb] = useState<InboxMoveVerb | null>(null);
+  // Set while the composer addresses Nodex: an instruction for these rows, or the whole Inbox.
+  const [instructing, setInstructing] = useState<{
+    readonly pageIds: readonly string[] | null;
+    readonly rows: string;
+  } | null>(null);
   const [deleteRequest, setDeleteRequest] = useState<InboxDeleteRequest | null>(null);
   // An external navigation request changes the view before rendering it. A handled message is
   // found among the messages Activity holds.
@@ -559,6 +593,7 @@ export function InboxRoute({
     {
       // A saved note opens where Core put it, beside this Inbox like any message's Page.
       onOpenNotes: onOpenPage,
+      onOpenChat: onOpenSession,
       onDecided: (pageIds, decision) => {
         if (
           decision.kind === "chat" &&
@@ -605,8 +640,118 @@ export function InboxRoute({
     ]),
   );
   const selectedItems = inboxItems.filter(
-    (item) => item.rowKind === "intake" && selected.has(item.pageId),
+    (item) =>
+      (item.rowKind === "intake" || item.rowKind === "turn") && selected.has(inboxRowKey(item)),
   );
+  // Messages can be filed, kept and deleted together; a selection with Turns can only be
+  // confirmed, set aside or advised.
+  const selectedMessages = selectedItems.filter((item) => item.rowKind === "intake");
+  const selectionIsMessages = selectedMessages.length === selectedItems.length;
+  const selectedMoves = inboxConfirmableMoves(selectedItems, nowMs);
+  // What Nodex's line offers: every move the Inbox's advice holds, and the rows it has not seen.
+  const inboxMoves = inboxConfirmableMoves(inboxItems, nowMs);
+  const unadvisedCount = suggestionsOffered ? inboxUnadvisedRows(inboxItems).length : 0;
+  const rowKeysOf = (moves: readonly InboxConfirmableMove[]) =>
+    moves.flatMap((move) =>
+      move.kind === "proposal"
+        ? move.proposal.pageIds.map((pageId) => `intake:${pageId}`)
+        : [inboxRowKey(move.item)],
+    );
+  const highlighted: ReadonlySet<string> = new Set(
+    highlightVerb ? rowKeysOf(inboxMoves.filter((move) => move.verb === highlightVerb)) : [],
+  );
+  const chooseMoves = (verb: InboxMoveVerb | null) => {
+    setHighlightVerb(null);
+    setLineOpen(false);
+    const chosen = inboxMoves.filter((move) => !verb || move.verb === verb);
+    setSelected(new Set(rowKeysOf(chosen)));
+    // What was chosen may be out of view; the earliest of it is brought into view.
+    const first = chosen[0];
+    if (first)
+      jump.jump(
+        first.kind === "proposal"
+          ? (first.proposal.pageIds[0] ?? first.item.pageId)
+          : first.item.pageId,
+      );
+  };
+  // When a tidy settles, the rows Nodex can handle are selected for one confirmation.
+  const tidy = useInboxTidy({
+    items: stream.items,
+    updatedAt: stream.updatedAt,
+  });
+  // Nodex's line opens from its mark in the composer, or by itself after the reader asked Nodex.
+  const [lineOpen, setLineOpen] = useState(false);
+  const nodexLineShown = view === "inbox" && !instructing && (tidy.active || lineOpen);
+  // Opening the line at the newest rows keeps them in view above it, as new content would.
+  const openLine = () => {
+    const scroller = scrollRef.current;
+    if (
+      scroller &&
+      scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < INBOX_STICK_TO_BOTTOM_PX
+    )
+      stickToBottomRef.current = true;
+    setLineOpen(true);
+  };
+  // A pointer or Escape elsewhere puts the line away, as a menu would be.
+  useEffect(() => {
+    if (!lineOpen || tidy.active) return;
+    const away = (event: PointerEvent) => {
+      if (event.target instanceof Element && event.target.closest("[data-inbox-nodex-surface]"))
+        return;
+      setLineOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setLineOpen(false);
+    };
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", away);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [lineOpen, tidy.active, setLineOpen]);
+  const startTidy = async (instruction: string | null, pageIds: readonly string[] | null) => {
+    const tidied = await actions.requestTidy(instruction, pageIds);
+    if (!tidied) return false;
+    stickToBottomRef.current = true;
+    tidy.begin(tidied.pageIds);
+    // The reader asked, so what Nodex makes of it stays in view until they act or look away.
+    setLineOpen(true);
+    return true;
+  };
+  const stopTidy = () => {
+    for (const pageId of tidy.advisingPageIds) void actions.stopSuggestion(pageId);
+    tidy.end();
+  };
+  const rowEditFor = (pageIds: readonly string[], proposalId: string) => {
+    for (const pageId of pageIds) {
+      const edit = rowEdits[pageId];
+      if (edit?.proposalId === proposalId) return edit;
+    }
+    return null;
+  };
+  const confirm = async (moves: readonly InboxConfirmableMove[]) => {
+    setHighlightVerb(null);
+    setLineOpen(false);
+    const { failed } = await actions.confirmMoves(moves, (proposal) => {
+      const edit = rowEditFor(proposal.pageIds, proposal.proposalId);
+      return edit && edit.revision === proposal.revision
+        ? {
+            action: inboxRowAction(proposal.action, edit),
+            droppedSkillNames: edit.droppedSkillNames ?? [],
+          }
+        : null;
+    });
+    // Rows that could not be handled stay selected beside their reason, ready to try again.
+    const decided = new Set<string>();
+    for (const move of moves) {
+      if (failed.includes(move)) continue;
+      decided.add(inboxRowKey(move.item));
+      if (move.kind === "proposal")
+        for (const pageId of move.proposal.pageIds) decided.add(`intake:${pageId}`);
+    }
+    setSelected((current) => new Set([...current].filter((key) => !decided.has(key))));
+  };
 
   const viewport = useInboxViewport({
     scopeKey,
@@ -677,11 +822,11 @@ export function InboxRoute({
     viewport.followLatest("activity", next);
     setActivityFilter(next);
   };
-  const toggleSelected = (pageId: string) =>
+  const toggleSelected = (rowKey: string) =>
     setSelected((current) => {
       const next = new Set(current);
-      if (next.has(pageId)) next.delete(pageId);
-      else next.add(pageId);
+      if (next.has(rowKey)) next.delete(rowKey);
+      else next.add(rowKey);
       return next;
     });
   const clearSelection = () => {
@@ -703,9 +848,11 @@ export function InboxRoute({
     onSend: send,
   });
   const [replyFocusToken, setReplyFocusToken] = useState(0);
-  const replyTo = (item: InboxItem) => {
+  const replyTo = (item: InboxItem, text?: string) => {
     capture.changeDraft((draft) => ({
       ...draft,
+      // Advised words start the reply only when the reader has not begun one.
+      ...(text && !draft.text.trim() ? { text } : {}),
       replyTo: {
         pageId: item.pageId,
         label: item.title,
@@ -713,6 +860,36 @@ export function InboxRoute({
       },
     }));
     setReplyFocusToken((token) => token + 1);
+  };
+  // The composer can address Nodex instead of the Inbox: one sentence on how to handle the whole
+  // Inbox or the selected rows, which Nodex follows when it advises them again.
+  const tellNodex = (pageIds: readonly string[] | null) => {
+    setLineOpen(false);
+    setInstructing({
+      pageIds,
+      rows: pageIds
+        ? intl.formatMessage(
+            {
+              id: "inbox.inboxRoute.instructingSelected",
+              defaultMessage: "{count, plural, one {the selected row} other {# selected rows}}",
+            },
+            { count: pageIds.length },
+          )
+        : intl.formatMessage({
+            id: "inbox.inboxRoute.instructingInbox",
+            defaultMessage: "the Inbox",
+          }),
+    });
+    setReplyFocusToken((token) => token + 1);
+  };
+  const sendInstruction = async () => {
+    if (!instructing) return;
+    const text = capture.draft.text.trim();
+    if (!text) return;
+    if (!(await startTidy(text, instructing.pageIds))) return;
+    capture.changeDraft((draft) => ({ ...draft, text: "" }));
+    setInstructing(null);
+    if (instructing.pageIds) clearSelection();
   };
   const setManualDraft = (pageId: string, draft: InboxDispatchDraft | null) =>
     setManualDrafts((current) => {
@@ -752,33 +929,24 @@ export function InboxRoute({
       );
     if (item.rowKind === "turn" && item.turn) {
       const data = item.turn;
-      const reply = (body: string) =>
-        actions.send({
-          operationId: createBoundedOperationId("inbox.turn-reply"),
-          pageId: createUuidV7(),
-          documentId: createUuidV7(),
-          issuedAt: Date.now(),
-          storeEpoch: summary.data?.storeEpoch ?? "",
-          scope,
-          replyToPageId: item.pageId,
-          turnEpisode: data.turn.episode,
-          body,
-        });
+      const rowKey = inboxRowKey(item);
       return (
         <InboxTurnRow
           item={item}
           project={projectLabel(item)}
+          selected={selected.has(rowKey)}
+          highlighted={highlighted.has(rowKey)}
+          selectionActive={selected.size > 0}
+          suggestionsOffered={suggestionsOffered}
+          onToggleSelected={() => toggleSelected(rowKey)}
           onOpenPage={() => onOpenPage(item.pageId)}
           onOpenChat={() =>
             data.active_chat ? onOpenSession(data.active_chat.session_id) : onOpenPage(item.pageId)
           }
-          onReply={() => replyTo(item)}
-          onAnswer={reply}
-          onAccept={async () => acceptReviewWithUndo(data.turn)}
-          onStart={() =>
-            startWork({ pageId: item.pageId, again: false, turnEpisode: data.turn.episode })
-          }
-          onSnooze={(until) => void actions.snooze([item.pageId], until)}
+          onReply={(text) => replyTo(item, text)}
+          onDecide={(decision, adviceId) => actions.decideTurn(item, decision, adviceId)}
+          onSuggest={() => void actions.requestTidy(null, [item.pageId])}
+          onStopSuggestion={() => void actions.stopSuggestion(item.pageId)}
         />
       );
     }
@@ -849,13 +1017,20 @@ export function InboxRoute({
         onOpenAutomation={onOpenAutomation}
         onManualDraftChange={(draft) => setManualDraft(item.pageId, draft)}
         onReply={item.source.kind === "nodex" ? () => replyTo(item) : undefined}
+        rowEdit={rowEdits[item.pageId] ?? null}
+        onRowEditChange={(update) =>
+          setRowEdits((current) =>
+            withRowEdit(current, item.pageId, update(current[item.pageId] ?? null)),
+          )
+        }
       >
         {(triage) => (
           <InboxMessage
             item={item}
-            selected={selected.has(item.pageId)}
+            selected={selected.has(inboxRowKey(item))}
+            highlighted={highlighted.has(inboxRowKey(item))}
             selectionActive={selected.size > 0}
-            onToggleSelected={() => toggleSelected(item.pageId)}
+            onToggleSelected={() => toggleSelected(inboxRowKey(item))}
             linkedChats={triage.opensChat ? null : (linkedChats.get(item.pageId) ?? null)}
             onOpenChat={onOpenSession}
             onOpenAutomation={onOpenAutomation}
@@ -1061,6 +1236,9 @@ export function InboxRoute({
                   ),
                 )}
               </AnimatePresence>
+              {/* Room for Nodex's line while it shows, so it never covers the newest row. It is
+                  content, so a reader following the newest rows follows it too. */}
+              {nodexLineShown ? <div aria-hidden="true" className="h-11 shrink-0" /> : null}
             </div>
           )}
         </div>
@@ -1072,9 +1250,22 @@ export function InboxRoute({
           view !== "inbox" && "hidden",
         )}
       >
-        {/* Selection tools float over the stream, so selecting never resizes or shifts it. */}
+        {/* Selection tools, and a tidy under way, float over the stream, so neither ever resizes
+            or shifts it. */}
         <AnimatePresence>
-          {selectedItems.length > 0 ? (
+          {tidy.active ? (
+            <motion.div
+              key="nodex-advising"
+              data-inbox-nodex-surface
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 6 }}
+              transition={{ duration: 0.18, ease: INBOX_EASE_OUT }}
+              className="absolute bottom-full left-1/2 z-10 mb-2 -translate-x-1/2"
+            >
+              <InboxNodexProgress total={tidy.total} remaining={tidy.remaining} onStop={stopTidy} />
+            </motion.div>
+          ) : selectedItems.length > 0 ? (
             <motion.div
               key={bulkDraft ? "bulk-editor" : "bulk-bar"}
               initial={{ opacity: 0, y: 6 }}
@@ -1083,7 +1274,7 @@ export function InboxRoute({
               transition={{ duration: 0.18, ease: INBOX_EASE_OUT }}
               className={cn(
                 "absolute bottom-full z-10 mb-2",
-                bulkDraft ? "inset-x-toolbar" : "left-1/2 -translate-x-1/2",
+                bulkDraft ? "inset-x-toolbar" : "left-1/2 max-w-full -translate-x-1/2",
               )}
             >
               {bulkDraft ? (
@@ -1113,53 +1304,95 @@ export function InboxRoute({
                   />
                 </div>
               ) : (
-                <div
-                  data-testid="inbox-bulk-bar"
-                  className="flex items-center gap-0.5 rounded-full border border-token-border bg-token-main-surface-primary py-1 pr-1 pl-3 shadow-lg"
-                >
-                  <span className="mr-1.5 text-sm text-token-foreground tabular-nums">
-                    {intl.formatMessage(
+                <div data-testid="inbox-bulk-bar" className={INBOX_FLOATING_BAR_CLASS}>
+                  {/* What confirming would do, when Nodex has advised any of the rows. */}
+                  <NodexTooltip
+                    side="top"
+                    tooltipContent={intl.formatMessage(
                       { id: "inbox.inboxRoute.selectedCount", defaultMessage: "{count} selected" },
                       { count: selectedItems.length },
                     )}
-                  </span>
+                    disabled={selectedMoves.length === 0}
+                  >
+                    <span
+                      data-testid="inbox-bulk-summary"
+                      className="mr-1.5 min-w-0 truncate text-sm whitespace-nowrap text-token-foreground tabular-nums"
+                    >
+                      {selectedMoves.length > 0
+                        ? describeInboxMoveBreakdown(selectedMoves, intl).join(" · ")
+                        : intl.formatMessage(
+                            {
+                              id: "inbox.inboxRoute.selectedCount",
+                              defaultMessage: "{count} selected",
+                            },
+                            { count: selectedItems.length },
+                          )}
+                    </span>
+                  </NodexTooltip>
+                  {suggestionsOffered ? (
+                    selectionIsMessages ? (
+                      <InboxIconAction
+                        label={intl.formatMessage({
+                          id: "inbox.inboxRoute.suggestTogether",
+                          defaultMessage: "Suggest together",
+                        })}
+                        icon={RefreshIcon}
+                        disabled={selectedItems.length > 16}
+                        onClick={() =>
+                          void actions
+                            .requestSuggestion(
+                              selectedPageIds,
+                              selectedItems.map((item) => item.basis),
+                            )
+                            .then((done) => {
+                              if (done) clearSelection();
+                            })
+                        }
+                      />
+                    ) : (
+                      <InboxIconAction
+                        label={intl.formatMessage({
+                          id: "inbox.inboxTriage.suggest",
+                          defaultMessage: "Suggest",
+                        })}
+                        icon={RefreshIcon}
+                        onClick={() =>
+                          void startTidy(null, selectedPageIds).then((asked) => {
+                            if (asked) clearSelection();
+                          })
+                        }
+                      />
+                    )
+                  ) : null}
                   {suggestionsOffered ? (
                     <InboxIconAction
                       label={intl.formatMessage({
-                        id: "inbox.inboxRoute.suggestTogether",
-                        defaultMessage: "Suggest together",
+                        id: "inbox.inboxRoute.tellNodexAboutSelection",
+                        defaultMessage: "Tell Nodex how to handle these",
                       })}
-                      icon={RefreshIcon}
+                      icon={NodexMarkGlyph}
+                      onClick={() => tellNodex(selectedPageIds)}
+                    />
+                  ) : null}
+                  {selectionIsMessages ? (
+                    <InboxIconAction
+                      label={intl.formatMessage({
+                        id: "inbox.inboxRoute.handleManually",
+                        defaultMessage: "Handle manually",
+                      })}
+                      icon={DispatchIcon}
                       disabled={selectedItems.length > 16}
                       onClick={() =>
-                        void actions
-                          .requestSuggestion(
-                            selectedPageIds,
-                            selectedItems.map((item) => item.basis),
-                          )
-                          .then((done) => {
-                            if (done) clearSelection();
-                          })
+                        setBulkDraft({
+                          ...draftFromAction(
+                            inboxNewChatAction(selectionProjectId, combinedText),
+                            combinedText,
+                          ),
+                          basis: selectedItems.map((item) => item.basis),
+                        })
                       }
                     />
                   ) : null}
-                  <InboxIconAction
-                    label={intl.formatMessage({
-                      id: "inbox.inboxRoute.handleManually",
-                      defaultMessage: "Handle manually",
-                    })}
-                    icon={DispatchIcon}
-                    disabled={selectedItems.length > 16}
-                    onClick={() =>
-                      setBulkDraft({
-                        ...draftFromAction(
-                          inboxNewChatAction(selectionProjectId, combinedText),
-                          combinedText,
-                        ),
-                        basis: selectedItems.map((item) => item.basis),
-                      })
-                    }
-                  />
                   <SnoozeMenu
                     align="start"
                     onChoose={(snoozedUntil) =>
@@ -1168,51 +1401,70 @@ export function InboxRoute({
                       })
                     }
                   />
-                  <InboxIconAction
-                    label={intl.formatMessage(INBOX_HOLD_LABELS.todo)}
-                    icon={TodoIcon}
-                    onClick={() =>
-                      void actions.keep(selectedPageIds).then((done) => {
-                        if (done) clearSelection();
-                      })
-                    }
-                  />
-                  <InboxIconAction
-                    label={intl.formatMessage(INBOX_HOLD_LABELS.notes)}
-                    icon={NoteIcon}
-                    onClick={() =>
-                      void actions
-                        .saveToNotes(
-                          selectedPageIds,
-                          selectedItems.map((item) => item.basis),
-                        )
-                        .then((done) => {
-                          if (done) clearSelection();
-                        })
-                    }
-                  />
-                  <InboxIconAction
-                    label={intl.formatMessage({
-                      id: "inbox.inboxRoute.markDone",
-                      defaultMessage: "Mark done",
-                    })}
-                    icon={CheckmarkIcon}
-                    onClick={() =>
-                      void actions.setState(selectedPageIds, "done").then((done) => {
-                        if (done) clearSelection();
-                      })
-                    }
-                  />
-                  <InboxIconAction
-                    label={intl.formatMessage({
-                      id: "inbox.inboxRoute.delete",
-                      defaultMessage: "Delete",
-                    })}
-                    icon={DeleteIcon}
-                    tone="danger"
-                    onClick={() => requestDelete(selectedItems)}
-                  />
-                  <span aria-hidden="true" className="mx-1 h-4 w-px bg-token-border" />
+                  {selectionIsMessages ? (
+                    <>
+                      <InboxIconAction
+                        label={intl.formatMessage(INBOX_HOLD_LABELS.todo)}
+                        icon={TodoIcon}
+                        onClick={() =>
+                          void actions.keep(selectedPageIds).then((done) => {
+                            if (done) clearSelection();
+                          })
+                        }
+                      />
+                      <InboxIconAction
+                        label={intl.formatMessage(INBOX_HOLD_LABELS.notes)}
+                        icon={NoteIcon}
+                        onClick={() =>
+                          void actions
+                            .saveToNotes(
+                              selectedPageIds,
+                              selectedItems.map((item) => item.basis),
+                            )
+                            .then((done) => {
+                              if (done) clearSelection();
+                            })
+                        }
+                      />
+                      <InboxIconAction
+                        label={intl.formatMessage({
+                          id: "inbox.inboxRoute.markDone",
+                          defaultMessage: "Mark done",
+                        })}
+                        icon={CheckmarkIcon}
+                        onClick={() =>
+                          void actions.setState(selectedPageIds, "done").then((done) => {
+                            if (done) clearSelection();
+                          })
+                        }
+                      />
+                      <InboxIconAction
+                        label={intl.formatMessage({
+                          id: "inbox.inboxRoute.delete",
+                          defaultMessage: "Delete",
+                        })}
+                        icon={DeleteIcon}
+                        tone="danger"
+                        onClick={() => requestDelete(selectedItems)}
+                      />
+                    </>
+                  ) : null}
+                  <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-token-border" />
+                  {selectedMoves.length > 0 ? (
+                    <NodexButton
+                      size="xs"
+                      variant="primary"
+                      data-testid="inbox-confirm-selected"
+                      className="shrink-0 rounded-full"
+                      onClick={() => void confirm(selectedMoves)}
+                    >
+                      <FormattedMessage
+                        id="inbox.inboxRoute.confirmSelected"
+                        defaultMessage="Confirm {count}"
+                        values={{ count: selectedMoves.length }}
+                      />
+                    </NodexButton>
+                  ) : null}
                   <InboxIconAction
                     label={intl.formatMessage({
                       id: "inbox.inboxRoute.clearSelection",
@@ -1223,6 +1475,28 @@ export function InboxRoute({
                   />
                 </div>
               )}
+            </motion.div>
+          ) : nodexLineShown ? (
+            <motion.div
+              key="nodex-line"
+              data-inbox-nodex-surface
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 6 }}
+              transition={{ duration: 0.18, ease: INBOX_EASE_OUT }}
+              // As wide as the composer at most, centred above it.
+              className="pointer-events-none absolute inset-x-toolbar bottom-full z-10 mb-2 flex justify-center [&>*]:pointer-events-auto"
+            >
+              <InboxNodexBar
+                moves={inboxMoves}
+                unadvised={unadvisedCount}
+                askOffered={suggestionsOffered}
+                onConfirm={() => void confirm(inboxMoves)}
+                onAsk={() => void startTidy(null, null)}
+                onTell={() => tellNodex(null)}
+                onChoose={chooseMoves}
+                onHighlight={setHighlightVerb}
+              />
             </motion.div>
           ) : null}
         </AnimatePresence>
@@ -1311,7 +1585,7 @@ export function InboxRoute({
           images={imageAccess}
           disabled={!capture.ready || capture.savingDraft}
           readOnly={!capture.canEdit || capture.savingDraft}
-          onSend={capture.submit}
+          onSend={instructing ? sendInstruction : capture.submit}
           alternate={{
             label: captureStartLabel(projectName, intl),
             icon: NewChatIcon,
@@ -1320,6 +1594,20 @@ export function InboxRoute({
           // A team Space's host runs its Inbox with its own Agents.
           agentChoice={isRemoteSpace() ? undefined : { agents, sends: "capture" }}
           focusToken={replyFocusToken}
+          leadingAccessory={
+            !instructing && !isRemoteSpace() ? (
+              <span data-inbox-nodex-surface className="flex">
+                <InboxNodexTrigger
+                  count={inboxMoves.length}
+                  open={nodexLineShown}
+                  onToggle={() => (lineOpen ? setLineOpen(false) : openLine())}
+                />
+              </span>
+            ) : null
+          }
+          instructing={
+            instructing ? { rows: instructing.rows, onStop: () => setInstructing(null) } : undefined
+          }
           placeholder={
             projectName
               ? intl.formatMessage(
@@ -1343,7 +1631,7 @@ export function InboxRoute({
             setDeleteRequest(null);
             setSelected((current) => {
               const next = new Set(current);
-              for (const pageId of deleteRequest.pageIds) next.delete(pageId);
+              for (const pageId of deleteRequest.pageIds) next.delete(`intake:${pageId}`);
               return next;
             });
           }}

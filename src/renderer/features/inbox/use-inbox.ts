@@ -120,6 +120,8 @@ export function useInboxStream(scope: InboxScope) {
   );
   return {
     items,
+    /** When the window last arrived from Core, so a tidy knows it reads the Inbox after asking. */
+    updatedAt: query.dataUpdatedAt,
     error: query.error,
     retry: query.refetch,
     isPending: query.isPending,

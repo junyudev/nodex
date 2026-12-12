@@ -3,6 +3,10 @@ import type { FindRequest } from "../../shared/find";
 import type { ActivityWindowInput, RetryProblemInput } from "../../shared/inbox";
 import type {
   InboxConfirmInput,
+  InboxDecideTurnInput,
+  InboxDecideTurnResult,
+  InboxTidyInput,
+  InboxTidyResult,
   InboxConfirmationDraft,
   InboxSuggestionRequestInput,
   InboxSuggestionStopInput,
@@ -59,6 +63,8 @@ type InboxCommandChannel =
   | "inbox:return"
   | "inbox:set-kind"
   | "inbox:set-important"
+  | "inbox:request-tidy"
+  | "inbox:decide-turn"
   | "inbox:request-suggestion"
   | "inbox:stop-suggestion"
   | "inbox:retry-dispatch"
@@ -78,6 +84,8 @@ const markDoneCommand = inboxCommand("inbox.mark-done", "inbox:mark-done");
 const returnMessagesCommand = inboxCommand("inbox.return", "inbox:return");
 const setKindCommand = inboxCommand("inbox.set-kind", "inbox:set-kind");
 const setImportantCommand = inboxCommand("inbox.set-important", "inbox:set-important");
+const requestTidyCommand = inboxCommand("inbox.request-tidy", "inbox:request-tidy");
+const decideTurnCommand = inboxCommand("inbox.decide-turn", "inbox:decide-turn");
 const requestSuggestionCommand = inboxCommand(
   "inbox.request-suggestion",
   "inbox:request-suggestion",
@@ -134,6 +142,14 @@ export const setInboxEntryKind = (input: InboxSetKindInput) =>
   invokeLocalCommitCommand(setKindCommand, input);
 export const setInboxEntryImportant = (input: InboxSetImportantInput) =>
   invokeLocalCommitCommand(setImportantCommand, input);
+export async function requestInboxTidy(input: InboxTidyInput): Promise<InboxTidyResult> {
+  const { value } = await invokeLocalCommitCommand(requestTidyCommand, input);
+  return value;
+}
+export async function decideInboxTurn(input: InboxDecideTurnInput): Promise<InboxDecideTurnResult> {
+  const { value } = await invokeLocalCommitCommand(decideTurnCommand, input);
+  return value;
+}
 export const requestInboxSuggestion = (input: InboxSuggestionRequestInput) =>
   invokeLocalCommitCommand(requestSuggestionCommand, input);
 export const stopInboxSuggestion = (input: InboxSuggestionStopInput) =>

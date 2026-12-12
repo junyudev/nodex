@@ -915,6 +915,17 @@ export function describeInboxAction(
           defaultMessage: "Add to Todo",
         }),
       };
+    case "mark_done":
+      return {
+        verb: intl.formatMessage({
+          id: "inbox.inboxPresentation.markDone",
+          defaultMessage: "Mark done",
+        }),
+        target: intl.formatMessage({
+          id: "inbox.inboxPresentation.markDone",
+          defaultMessage: "Mark done",
+        }),
+      };
     case "save_to_notes":
       return {
         verb: intl.formatMessage({

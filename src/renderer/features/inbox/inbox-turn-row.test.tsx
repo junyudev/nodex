@@ -27,13 +27,11 @@ test.each([
     await Promise.resolve();
   });
   await waitFor(() =>
-    expect(
-      action === "Accept"
-        ? handlers.onAccept
-        : action === "Start"
-          ? handlers.onStart
-          : handlers.onOpenChat,
-    ).toHaveBeenCalledOnce(),
+    action === "Accept"
+      ? expect(handlers.onDecide).toHaveBeenCalledWith({ type: "accept" }, null)
+      : action === "Start"
+        ? expect(handlers.onDecide).toHaveBeenCalledWith({ type: "start" }, null)
+        : expect(handlers.onOpenChat).toHaveBeenCalledOnce(),
   );
 });
 test("answers exact labels and puts only extra options in More", async () => {
@@ -49,13 +47,17 @@ test("answers exact labels and puts only extra options in More", async () => {
     fireEvent.click(screen.getByRole("button", { name: "Second" }));
     await Promise.resolve();
   });
-  await waitFor(() => expect(handlers.onAnswer).toHaveBeenCalledWith("Second"));
+  await waitFor(() =>
+    expect(handlers.onDecide).toHaveBeenCalledWith({ type: "reply", body: "Second" }, null),
+  );
   await openNodexMenu(screen.getByRole("button", { name: "More…" }));
   await act(async () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Fifth" }));
     await Promise.resolve();
   });
-  await waitFor(() => expect(handlers.onAnswer).toHaveBeenCalledWith("Fifth"));
+  await waitFor(() =>
+    expect(handlers.onDecide).toHaveBeenCalledWith({ type: "reply", body: "Fifth" }, null),
+  );
 });
 test.each(["review", "failed", "reply"] as const)(
   "explains undeliverable %s replies beside the fact",
@@ -130,8 +132,9 @@ test("a move that can wait is set aside until a chosen time", async () => {
     fireEvent.click(option);
     await Promise.resolve();
   });
-  const [until] = handlers.onSnooze.mock.calls[0]!;
-  expect(Date.parse(until)).toBeGreaterThan(Date.now());
+  const [decision] = handlers.onDecide.mock.calls[0]!;
+  expect(decision.type).toBe("snooze");
+  expect(Date.parse(decision.until)).toBeGreaterThan(Date.now());
 });
 test("a move that came back from Snooze says when it was set aside", () => {
   const past = new Date(Date.now() - 60_000).toISOString();
@@ -139,4 +142,99 @@ test("a move that came back from Snooze says when it was set aside", () => {
     <InboxTurnRow item={{ ...row("review"), snooze: { setAt: past, until: past } }} {...props()} />,
   );
   expect(screen.getByTestId("inbox-back-from-snooze").textContent).toMatch(/^Back from snooze/u);
+});
+
+const advised = (
+  item: ReturnType<typeof row>,
+  action: NonNullable<NonNullable<ReturnType<typeof row>["turn"]>["advice"]>["action"],
+  summary = "What Nodex makes of it",
+): ReturnType<typeof row> => ({
+  ...item,
+  suggestionState: "settled",
+  turn: {
+    ...item.turn!,
+    advice: {
+      advice_id: "advice",
+      episode: item.turn!.turn.episode,
+      action,
+      summary,
+      rationale: null,
+      produced_by: null,
+      decision_session_id: null,
+      created_at: "2026-11-05T00:00:00Z",
+    },
+  },
+});
+
+test("advice to reply shows the words it sends and ends the row with sending them", async () => {
+  const handlers = props();
+  renderWithAppMaitai(
+    <InboxTurnRow
+      item={advised(row("review"), { type: "reply", body: "Please also update the docs." })}
+      {...handlers}
+    />,
+  );
+  const card = within(screen.getByRole("article"));
+  expect(card.getByText("Please also update the docs.")).toBeTruthy();
+  const send = card.getByRole("button", { name: "Send reply" });
+  // The advised step ends the row; Accept steps back beside it.
+  expect(card.getAllByRole("button").at(-1)).toBe(send);
+  await act(async () => {
+    fireEvent.click(send);
+    await Promise.resolve();
+  });
+  await waitFor(() =>
+    expect(handlers.onDecide).toHaveBeenCalledWith(
+      { type: "reply", body: "Please also update the docs." },
+      "advice",
+    ),
+  );
+  // Replying by hand starts from the advised words.
+  await act(async () => {
+    fireEvent.click(card.getByRole("button", { name: "Reply" }));
+    await Promise.resolve();
+  });
+  expect(handlers.onReply).toHaveBeenCalledWith("Please also update the docs.");
+});
+
+test("an advised answer is the question's own option, moved to the end", async () => {
+  const handlers = props();
+  renderWithAppMaitai(
+    <InboxTurnRow
+      item={advised(row("question", ["Yes", "No"]), { type: "reply", body: "no" })}
+      {...handlers}
+    />,
+  );
+  const card = within(screen.getByRole("article"));
+  expect(card.getAllByRole("button").at(-1)).toBe(card.getByRole("button", { name: "No" }));
+  await act(async () => {
+    fireEvent.click(card.getByRole("button", { name: "No" }));
+    await Promise.resolve();
+  });
+  await waitFor(() =>
+    expect(handlers.onDecide).toHaveBeenCalledWith({ type: "reply", body: "No" }, "advice"),
+  );
+});
+
+test("advice the reader must act on says what to decide and adds no step", () => {
+  renderWithAppMaitai(
+    <InboxTurnRow
+      item={advised(row("review"), null, "Check the new spacing before merging")}
+      {...props()}
+    />,
+  );
+  const card = within(screen.getByRole("article"));
+  expect(card.getByText("Check the new spacing before merging")).toBeTruthy();
+  expect(card.getAllByRole("button").at(-1)).toBe(card.getByRole("button", { name: "Accept" }));
+});
+
+test("advice for an earlier episode is not shown", () => {
+  const item = advised(row("review"), { type: "accept" });
+  renderWithAppMaitai(
+    <InboxTurnRow
+      item={{ ...item, turn: { ...item.turn!, turn: { ...item.turn!.turn, episode: "next" } } }}
+      {...props()}
+    />,
+  );
+  expect(screen.queryByText("What Nodex makes of it")).toBeNull();
 });

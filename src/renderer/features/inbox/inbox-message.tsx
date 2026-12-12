@@ -270,6 +270,7 @@ function InboxPageStatusMark({ status }: { readonly status: InboxPageStatus }) {
 export function InboxMessage({
   item,
   selected,
+  highlighted = false,
   selectionActive,
   onToggleSelected,
   linkedChats,
@@ -286,6 +287,8 @@ export function InboxMessage({
 }: {
   readonly item: InboxItem;
   readonly selected: boolean;
+  /** Lit while the reader points at the kind of move this row's advice is, in Nodex's line. */
+  readonly highlighted?: boolean;
   /** While any message is selected, every row shows its checkbox. */
   readonly selectionActive: boolean;
   readonly onToggleSelected: () => void;
@@ -537,7 +540,9 @@ export function InboxMessage({
             className={cn(
               "relative flex flex-col overflow-hidden rounded-(--inbox-card-radius) border",
               fromUser ? "border-background-user-message" : "border-token-border",
-              selected && "outline-2 -outline-offset-1 outline-token-focus-border",
+              selected
+                ? "outline-2 -outline-offset-1 outline-token-focus-border"
+                : highlighted && "outline-2 -outline-offset-1 outline-token-focus-border/40",
             )}
           >
             <div

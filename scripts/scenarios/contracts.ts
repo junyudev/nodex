@@ -177,6 +177,14 @@ export interface ScenarioRoutingSuggestionSeed {
   readonly automaticDispatch?: boolean;
 }
 
+/** Nodex's advice for one Turn, settled as a tidy's decision run would settle it. */
+export interface ScenarioTurnAdviceSeed {
+  readonly pageId: string;
+  readonly action: import("../../src/shared/inbox").InboxTurnAdviceAction | null;
+  readonly summary: string;
+  readonly rationale: string | null;
+}
+
 export interface ScenarioInboxDispatchSeed {
   readonly pageIds: readonly string[];
   readonly action: InboxDispatchAction;
@@ -255,6 +263,8 @@ export interface ScenarioSeedPort {
   }): Promise<{ readonly pageId: string }>;
   /** Begins Host routing and settles the same request as inbox_suggest. */
   settleRoutingSuggestion(input: ScenarioRoutingSuggestionSeed): Promise<string>;
+  /** Asks Nodex to advise one Turn and settles that tidy request with the given advice. */
+  settleTurnAdvice(input: ScenarioTurnAdviceSeed): Promise<string>;
   setInboxRoutingConsent(startMyRequests: boolean): Promise<void>;
   confirmInboxRequestByNodex(proposalId: string, selection: AgentSelection): Promise<void>;
   /** Runs a real import to completion before Electron starts. Core seeding only. */

@@ -41,6 +41,10 @@ const ACTION_LABELS: Readonly<Record<ActionType, MessageDescriptor>> = {
   plan: defineMessage({ id: "inbox.inboxDispatchEditor.plan", defaultMessage: "Plan" }),
   execute_decision: defineMessage({ id: "inbox.inboxDispatchEditor.run", defaultMessage: "Run" }),
   keep: defineMessage({ id: "inbox.inboxDispatchEditor.addToTodo", defaultMessage: "Add to Todo" }),
+  mark_done: defineMessage({
+    id: "inbox.inboxDispatchEditor.markDone",
+    defaultMessage: "Mark done",
+  }),
   save_to_notes: defineMessage({
     id: "inbox.inboxDispatchEditor.saveToNotes",
     defaultMessage: "Save to Notes",
@@ -65,6 +69,10 @@ const CONFIRM_LABELS: Readonly<Record<ActionType, MessageDescriptor>> = {
   plan: defineMessage({ id: "inbox.inboxDispatchEditor.startPlan", defaultMessage: "Start plan" }),
   execute_decision: defineMessage({ id: "inbox.inboxDispatchEditor.run", defaultMessage: "Run" }),
   keep: defineMessage({ id: "inbox.inboxDispatchEditor.addToTodo", defaultMessage: "Add to Todo" }),
+  mark_done: defineMessage({
+    id: "inbox.inboxDispatchEditor.markDone",
+    defaultMessage: "Mark done",
+  }),
   save_to_notes: defineMessage({
     id: "inbox.inboxDispatchEditor.saveToNotes",
     defaultMessage: "Save to Notes",
@@ -101,8 +109,10 @@ const actionTypesFor = (
 ): readonly ActionType[] =>
   (Object.keys(ACTION_LABELS) as ActionType[]).filter(
     (type) =>
+      // Plans, snoozes and finishing a message come from a suggestion or the row itself.
       type !== "plan" &&
       type !== "snooze" &&
+      type !== "mark_done" &&
       (type !== "fork_chat" || forkable) &&
       (decisionId ? type !== "keep" && type !== "save_to_notes" : type !== "execute_decision"),
   );
@@ -166,7 +176,8 @@ export function draftFromAction(
         prompt: fallbackPrompt,
       };
     case "keep":
-      return { type: "keep", projectId: null, sessionId: null, prompt: fallbackPrompt };
+    case "mark_done":
+      return { type: action.type, projectId: null, sessionId: null, prompt: fallbackPrompt };
     // The editor writes plain text: the additions kept on the row become paragraphs of it.
     case "new_chat":
       return {
@@ -253,6 +264,8 @@ export function actionFromDraft(draft: InboxDispatchDraft): InboxDispatchAction 
       return { type: "save_to_notes", parentPageId: draft.parentPageId ?? null };
     case "keep":
       return { type: "keep" };
+    case "mark_done":
+      return { type: "mark_done" };
     case "new_chat":
       return prompt
         ? {

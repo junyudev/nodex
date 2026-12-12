@@ -17,6 +17,7 @@ import {
 } from "./inbox-agent-picker";
 import { InboxSuggestionModePicker } from "./inbox-suggestion-mode-picker";
 import { USE_A_WORKTREE } from "./inbox-chat-location";
+import { InboxAutoHandleMenu } from "./inbox-auto-handle";
 import { useAgentInstructions } from "@/features/instructions/use-agent-instructions";
 
 const SUGGESTION_HINTS = {
@@ -193,20 +194,10 @@ export function InboxAgentsPopover({
               trigger="field"
               disabled={!suggestions || !ready}
             />
-            <SwitchRow
-              label={intl.formatMessage({
-                id: "inbox.inboxAgentsPopover.startChats",
-                defaultMessage: "Let Nodex start chats for me",
-              })}
-              hint={intl.formatMessage({
-                id: "inbox.inboxAgentsPopover.whatYouClearlyAskFor",
-                defaultMessage: "What you clearly ask for starts without a click.",
-              })}
-              checked={agents.settings.dispatchMode === "act_on_requests"}
+            <InboxAutoHandleMenu
+              value={agents.settings.autoHandle}
               disabled={!suggestions}
-              onCheckedChange={(start) =>
-                void agents.save({ dispatchMode: start ? "act_on_requests" : "suggest" })
-              }
+              onChange={(autoHandle) => void agents.save({ autoHandle })}
             />
           </Section>
           <Section

@@ -548,13 +548,62 @@ export class CoreClientSeedAdapter implements ScenarioSeedPort {
     );
   }
 
+  async settleTurnAdvice(input: Parameters<ScenarioSeedPort["settleTurnAdvice"]>[0]) {
+    const client = this.#runtime.rootClient;
+    return runScenarioInbox(
+      this.#runtime,
+      Effect.fn("Scenario.settleTurnAdvice")(function* (inbox) {
+        const tidied = yield* inbox.requestTidy({
+          requestId: createUuidV7(),
+          scope: LIBRARY_INBOX,
+          instruction: null,
+          pageIds: [input.pageId],
+        });
+        const requestId = tidied.value.requestIds[0];
+        if (!requestId) throw new Error("Scenario Turn was not eligible for advice");
+        const request = yield* inbox.suggestionRequest(requestId);
+        const turn = request?.turns?.[0];
+        if (!request || !turn) throw new Error("Scenario tidy request has no Turn");
+        const sessionId = yield* Effect.promise(() =>
+          seedDecisionRun(
+            client,
+            { kind: "routing", request_id: requestId, generation: request.generation },
+            "Nodex · Tidy",
+          ),
+        );
+        yield* inbox.beginRouting(request, sessionId);
+        const adviceId = createUuidV7();
+        yield* inbox.settleSuggestion({
+          request_id: requestId,
+          generation: request.generation,
+          decision_session_id: sessionId,
+          titles: [],
+          suggestions: [],
+          turn_advice: [
+            {
+              advice_id: adviceId,
+              page_id: turn.page_id,
+              episode: turn.episode,
+              action: input.action,
+              summary: input.summary,
+              rationale: input.rationale,
+            },
+          ],
+          produced_by: "Nodex",
+          error: null,
+          automatic_dispatch: false,
+        });
+        return adviceId;
+      }),
+    );
+  }
+
   async setInboxRoutingConsent(startMyRequests: boolean) {
     await this.#runtime.rootClient.workspaceApply({
       operationId: createBoundedOperationId("scenario.inbox-consent"),
       intent: {
         kind: "set_inbox_routing_consent",
-        start_my_requests: startMyRequests,
-        initialize_only: false,
+        auto_handle: startMyRequests ? ["start_my_requests"] : [],
       },
     });
   }
@@ -583,7 +632,7 @@ export class CoreClientSeedAdapter implements ScenarioSeedPort {
         const { kind: _kind, ...confirmation } = prepared;
         yield* inbox.confirm(confirmation, "nodex");
       }),
-      { ...DEFAULT_INBOX_SETTINGS, dispatchMode: "act_on_requests" },
+      DEFAULT_INBOX_SETTINGS,
       [
         {
           instanceId: selection.instanceId,

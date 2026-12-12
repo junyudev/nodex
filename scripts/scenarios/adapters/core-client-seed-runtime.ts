@@ -14,6 +14,7 @@ import {
   InboxApplication,
   live as inboxApplicationLive,
 } from "../../../src/host/inbox-application/InboxApplication";
+import { live as workLive } from "../../../src/host/work-application/WorkApplication";
 import { AgentRuntimeApplication } from "../../../src/main/agent-runtime/AgentRuntimeApplication";
 import { ApplicationSettings } from "../../../src/main/settings/ApplicationSettings";
 import { DEFAULT_INBOX_SETTINGS, type InboxSettings } from "../../../src/shared/inbox";
@@ -128,6 +129,7 @@ export const runScenarioInbox = <A, E>(
       const coreLayer = Layer.succeed(CoreModules, core);
       const inboxContext = yield* Layer.build(
         inboxApplicationLive.pipe(
+          Layer.provide(workLive),
           Layer.provide(storeAdministrationLive.pipe(Layer.provideMerge(coreLayer))),
           // Scenario content setup has no execution process; confirmation never launches an Agent.
           Layer.provide(

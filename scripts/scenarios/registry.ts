@@ -30,6 +30,7 @@ import { libraryImportScenario } from "./scenarios/library-import";
 import { libraryLocationsScenario } from "./scenarios/library-locations";
 import { pageFileProvenanceScenario } from "./scenarios/page-file-provenance";
 import { inboxTriageScenario } from "./scenarios/inbox-triage";
+import { inboxTidyScenario } from "./scenarios/inbox-tidy";
 import { inboxSuggestionSpendScenario } from "./scenarios/inbox-suggestion-spend";
 import { automationsAskInInboxScenario } from "./scenarios/automations-ask-in-inbox";
 import { spaceContentScenario } from "./scenarios/space-content";
@@ -68,6 +69,7 @@ const scenarios = new Map<string, ScenarioDomainRecipe>([
   [libraryLocationsScenario.id, libraryLocationsScenario],
   [pageFileProvenanceScenario.id, pageFileProvenanceScenario],
   [inboxTriageScenario.id, inboxTriageScenario],
+  [inboxTidyScenario.id, inboxTidyScenario],
   [automationsAskInInboxScenario.id, automationsAskInInboxScenario],
   [inboxSuggestionSpendScenario.id, inboxSuggestionSpendScenario],
   [spaceContentScenario.id, spaceContentScenario],

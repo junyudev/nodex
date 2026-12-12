@@ -1,4 +1,5 @@
 import { act, screen, fireEvent, waitFor } from "@testing-library/react";
+import { InboxTriageWithRowEdits } from "./inbox-triage.test-support";
 import { renderWithAppMaitai } from "@/test/app-maitai";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AnimatePresence } from "motion/react";
@@ -19,7 +20,6 @@ import { InboxMessage } from "./inbox-message";
 import { formatInboxTime, type InboxOutcome, inboxBuriedImportant } from "./inbox-presentation";
 import { InboxStreamItem } from "./inbox-stream-item";
 import { inboxAgentsFixture } from "./inbox-agents.test-support";
-import { InboxTriage } from "./inbox-triage";
 import type { InboxActions } from "./use-inbox-actions";
 import { InboxImportantBar } from "./inbox-important";
 import { useInboxJump, useInboxMessagesInView } from "./use-inbox-important";
@@ -78,7 +78,7 @@ describe("inbox message", () => {
   }) {
     return (
       <InboxStreamItem>
-        <InboxTriage
+        <InboxTriageWithRowEdits
           item={item}
           projects={[]}
           agents={inboxAgentsFixture()}
@@ -107,7 +107,7 @@ describe("inbox message", () => {
               actions={triage.actions}
             />
           )}
-        </InboxTriage>
+        </InboxTriageWithRowEdits>
       </InboxStreamItem>
     );
   }

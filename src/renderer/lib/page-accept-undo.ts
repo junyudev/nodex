@@ -2,6 +2,8 @@ import { useSyncExternalStore } from "react";
 import { toast } from "@/components/ui/toast";
 import { getIntl } from "@/lib/i18n";
 import { acceptPageWork } from "./page-turn-runtime";
+import { decideInboxTurn } from "./inbox-runtime";
+import { createBoundedOperationId } from "../../shared/operation-identity";
 
 /**
  * How long an accept waits before it commits. Accepting finishes the Page, which can start the
@@ -57,6 +59,8 @@ export function scheduleAccept(
    * fences only a review that asks the reader, so another Member's review is accepted unfenced.
    */
   fenced = true,
+  /** The Inbox advice this accept confirms, which the accept then records. */
+  adviceId: string | null = null,
 ): { readonly undo: () => boolean; readonly commit: () => void } {
   const key = reviewKey(turn);
   const existing = waiting.get(key);
@@ -68,7 +72,17 @@ export function scheduleAccept(
     waiting.delete(key);
     sending.add(key);
     publish();
-    void acceptPageWork(turn.page_id, fenced ? turn.episode : undefined)
+    void (
+      adviceId
+        ? decideInboxTurn({
+            operationId: createBoundedOperationId("inbox.turn-accept"),
+            pageId: turn.page_id,
+            episode: turn.episode,
+            adviceId,
+            decision: { type: "accept" },
+          })
+        : acceptPageWork(turn.page_id, fenced ? turn.episode : undefined)
+    )
       .then(
         () => onSent({ ok: true }),
         (error: unknown) => onSent({ ok: false, error }),
@@ -128,7 +142,10 @@ export function useAcceptedReviews(): ReadonlySet<string> {
  */
 export function acceptReviewWithUndo(
   turn: ReviewTurn,
-  { fenced = true }: { readonly fenced?: boolean } = {},
+  {
+    fenced = true,
+    adviceId = null,
+  }: { readonly fenced?: boolean; readonly adviceId?: string | null } = {},
 ): void {
   const intl = getIntl();
   const accept = scheduleAccept(
@@ -143,6 +160,7 @@ export function acceptReviewWithUndo(
       );
     },
     fenced,
+    adviceId,
   );
   const confirmation = toast.success(
     intl.formatMessage({ id: "lib.pageAcceptUndo.accepted", defaultMessage: "Accepted" }),
