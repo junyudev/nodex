@@ -5,7 +5,6 @@ import {
 import {
   ChatAttachment,
   OrchestrationMessageContext,
-  DEFAULT_MODEL,
   EventId,
   MessageId,
   ModelSelection,
@@ -135,6 +134,9 @@ function parseJson(json: string): unknown {
   }
 }
 
+/** A legacy chat that recorded no model ran on the Codex default of its time. */
+const LEGACY_CODEX_MODEL = "gpt-6-astra";
+
 function modelSelectionFor(row: LegacyThreadRow) {
   const decoded =
     row.model_selection_json === null
@@ -142,7 +144,7 @@ function modelSelectionFor(row: LegacyThreadRow) {
       : decodeModelSelection(parseJson(row.model_selection_json));
   return Option.getOrElse(decoded, () => ({
     instanceId: ProviderInstanceId.make("codex"),
-    model: DEFAULT_MODEL,
+    model: LEGACY_CODEX_MODEL,
   }));
 }
 
