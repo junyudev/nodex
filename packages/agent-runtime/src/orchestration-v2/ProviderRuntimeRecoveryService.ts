@@ -333,10 +333,61 @@ export const make = Effect.gen(function* () {
           cancelledBackgroundNativeIds.add(item.nativeItemRef.nativeId);
         }
       };
-      // Queued runs have not started provider work. Preserve their execution
-      // identities and order, but require explicit consent before draining them.
+      // The person may resume queued messages. A steer that was still waiting
+      // for its target's provider Turn never left this process.
       for (const run of projection.runs) {
-        if (run.status !== "queued" || run.queueHeld === true) continue;
+        if (run.status !== "queued") continue;
+        if (run.steerTargetRunId !== undefined) {
+          events.push(
+            {
+              id: yield* allocateEventId(),
+              type: "run.updated",
+              threadId: run.threadId,
+              runId: run.id,
+              providerInstanceId: run.providerInstanceId,
+              occurredAt: now,
+              payload: {
+                ...run,
+                status: "cancelled",
+                queueHeld: false,
+                queuePosition: null,
+                completedAt: now,
+              },
+            },
+            {
+              id: yield* allocateEventId(),
+              type: "message.delivery.updated",
+              threadId: run.threadId,
+              runId: run.steerTargetRunId,
+              occurredAt: now,
+              payload: { messageId: run.userMessageId, delivery: "not_sent" },
+            },
+          );
+          const attempt = projection.attempts.find(
+            (candidate) => candidate.id === run.activeAttemptId,
+          );
+          if (attempt)
+            events.push({
+              id: yield* allocateEventId(),
+              type: "run-attempt.updated",
+              threadId: run.threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...attempt, status: "cancelled", completedAt: now },
+            });
+          const node = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
+          if (node)
+            events.push({
+              id: yield* allocateEventId(),
+              type: "node.updated",
+              threadId: run.threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...node, status: "cancelled", completedAt: now },
+            });
+          continue;
+        }
+        if (run.queueHeld === true) continue;
         events.push({
           id: yield* allocateEventId(),
           type: "run.updated",
@@ -780,6 +831,43 @@ export const make = Effect.gen(function* () {
           (cause) => new ProviderRuntimeRecoveryError({ operation: "drain-outbox", cause }),
         ),
       );
+      for (const { threadId, messageId, delivery } of outboxReconciliation.steerDeliveries ?? []) {
+        const commandId = CommandId.make(`command:reconcile-steer:${messageId}`);
+        yield* Effect.gen(function* () {
+          const occurredAt = yield* DateTime.now;
+          const id = yield* ids.allocate.event({ threadId, commandId });
+          // Resume already wakes the queue. An older wake behind the pause fence
+          // would occupy the lane that detach still needs.
+          const paused = yield* projections.isExecutionPaused(threadId);
+          yield* eventSink.writeWithEffects({
+            commandId,
+            effects: paused
+              ? []
+              : [
+                  {
+                    id: `effect:${commandId}:queue.wake`,
+                    commandId,
+                    threadId,
+                    request: { type: "queue.wake" },
+                  },
+                ],
+            events: [
+              {
+                id,
+                type: "message.delivery.updated",
+                threadId,
+                occurredAt,
+                payload: { messageId, delivery },
+              },
+            ],
+          });
+        }).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProviderRuntimeRecoveryError({ operation: "drain-outbox", threadId, cause }),
+          ),
+        );
+      }
       return {
         terminalizedRuns,
         stoppedSessions,

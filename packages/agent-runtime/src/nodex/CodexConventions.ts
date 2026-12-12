@@ -69,7 +69,7 @@ export function codexErrorMessages(error: unknown): string[] {
 
 /**
  * Codex refuses a steer whose expected Turn is no longer the active one and names the Turn
- * that is; the caller may retry once against it. Transport wrappers are looked through.
+ * that is. A corrected wire ID may be retried only for the same logical Turn.
  */
 export function parseSteerTurnMismatchActualTurnId(error: unknown): string | null {
   const message = codexErrorMessages(error).at(-1) ?? String(error);
@@ -77,5 +77,14 @@ export function parseSteerTurnMismatchActualTurnId(error: unknown): string | nul
     message.match(/expected active turn id `?[^`\s]+`? but found `?([^`\s]+)`?/)?.[1] ??
     message.match(/ExpectedTurnMismatch\s*\{[^}]*actual:\s*"([^"]+)"/)?.[1] ??
     null
+  );
+}
+
+/** Definite inactive-turn responses to a native steering request. */
+export function isCodexSteerTargetEnded(error: unknown): boolean {
+  return codexErrorMessages(error).some((message) =>
+    /no active turn to steer|\bNoActiveTurn\b|\bturn (?:(?:is |was )?not active|already ended)\b/i.test(
+      message,
+    ),
   );
 }

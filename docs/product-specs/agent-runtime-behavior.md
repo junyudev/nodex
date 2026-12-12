@@ -421,11 +421,17 @@ resulting answer batch follows the same admission rule.
 Sending never waits on the computer. A message the person sends leaves the composer at once,
 with its focus kept, and stands where it will live, in the person's own words, until the chat's own
 row for the same message appears. A message that starts a reply adds a turn with `Thinking` right
-away, and that status stays visible while its Agent starts. A queued or steering follow-up waits
-muted beside the composer until the chat's queue or reply holds it. A follow-up shows early only
-where the chat admits it under the composer's identity for it. A chat delivers the person's
-messages, follow-ups and Stop in the order made: a follow-up sent while the reply is still
-starting queues behind it, and Stop applies to what was sent before it.
+away, and that status stays visible while its Agent starts. A steer appears at the end
+of the running Turn as an ordinary user bubble with a short fade, even while the opening
+message is still waiting for its Turn ID. Its client message identity carries it into the
+confirmed transcript. An explicitly queued follow-up appears in the queue above the Composer.
+Queued messages appear after 250 ms, measured from submission. Older messages already in the
+queue and failed rows appear immediately. Image thumbnails start loading at submission. The
+decoded preview stays in place until the saved thumbnail is ready. The controls keep their
+appearance and become interactive once the saved row is available. If the queue cannot refresh,
+the submitted row stays visible with the load error. A confirmed page can retire it when the
+saved row is on another page. Stop reaches the reply after its send is admitted, even while a
+follow-up is still waiting for delivery.
 A message that cannot be delivered goes back into an empty composer with `Message not sent` and
 the reason; when the person has written a newer draft meanwhile, the draft keeps its place and the
 message stays where it was shown, marked `Not sent`. A new chat's first message leaves the
@@ -677,15 +683,24 @@ Run completes. Application messages bind their original request fingerprint befo
 dispatch. An authorized retry recovers the original message, Run and delivery before
 checking current execution holds or reading model settings and attachment sources.
 The identity is bound to the original arguments. Run status is read from that exact Run.
-A steer sent before its Run's Turn is live waits in the queue for that Run
-and joins the Turn when it goes live, in queue order; it stays an ordinary queued
-message if the Run ends first or the Turn cannot take it. A steer sent during context
-compaction or sign-out, or to a Provider that cannot steer, waits as the next message,
-as does one the Provider refuses while its Turn keeps running. Compaction, sign-out and
-goal commands sent with automatic or steer delivery wait for a Turn of their own.
-Explicit restart and promotion of a queued message into a steer still require content
-that can join the active Turn. Codex steering that
-names a continued Turn is retried once against it. A draft's first message retains its prepared model, mode, context and
+A steer first targets the reply the person saw when they submitted it. If its opening
+message is still starting, the steer waits up to 30 seconds from submission for that
+reply's Turn, using a binding already available at the deadline. If the target has ended
+when delivery is attempted, including when the Agent reports that it already ended,
+the steer joins a live Agent Turn or starts a fresh Turn ahead of ordinary queued messages.
+A queued Run or a Run without a live Agent Turn does not receive the redirected steer.
+The bubble moves to the delivered Turn with its original client message identity.
+A failed opening or Stop settles a steer still waiting to be dispatched as Not sent.
+Once dispatch has begun, the provider result settles it. An unconfirmed result stays
+in the transcript until confirmed. If the connection is lost while a paused chat has
+an outstanding steer, the message stays unconfirmed and chat execution can resume. Not sent messages are excluded from provider
+handoff context. Queue holds and execution pauses still apply to the work they cover.
+Send Now on an idle chat starts the selected queued message.
+Drafts that need their own Turn offer Queue up front, including standalone compaction, sign-out
+and goal commands, image edits, app context, Agent configuration, an interaction mode change and
+drafts a provider cannot steer. Explicit restart and promotion of a queued message into a steer require content that can
+join the active Turn. Codex can retry a corrected provider ID when it still identifies the same
+Run and attempt. A draft's first message retains its prepared model, mode, context and
 owned attachment bytes before Core binds the Session; execution still starts only after
 Core admission. An interrupted launch resumes that retained intent under the current
 caller's permission ceiling. Receipt queries never create a missing Thread from defaults,
@@ -1135,8 +1150,9 @@ batch counts as back with its lead, is listed under Done, and reports only its o
 Input the user did not type names its sender: Sent by, then the sending conversation's mark
 and title, so a delegated task names the chat that sent it. Answers another Agent gave to a
 question read Answered by the same way, and a fork names the chat it was forked from.
-Messages Nodex sends itself say so. Queued input waits in the queue above the Composer; once
-delivered it appears, like steering, as an ordinary user message without a delivery label.
+Messages Nodex sends itself say so. Queued input waits above the Composer and opens its
+own Turn on delivery. A steer appears as an ordinary user message in the running Turn from
+submission.
 Subagents reporting back read like the row that started them: the same avatars and names
 with the same details on hover, then how they ended — finished, failed or stopped — and each
 name opens its own subagent. A workflow report shows the run's name, outcome and final phase

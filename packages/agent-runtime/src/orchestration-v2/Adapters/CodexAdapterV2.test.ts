@@ -4979,13 +4979,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
-  it.effect(
-    "steers once more into the Turn Codex names when it continued under a new identity",
-    () =>
+  it.effect.each([true, false])(
+    "retries a Codex steer mismatch only for a wrapped ID (wrapped=%s)",
+    (wrapped) =>
       Effect.gen(function* () {
         const nativeThreadId = "continued-turn-thread";
-        const nativeTurnId = "continued-turn-original";
         const continuedTurnId = "continued-turn-current";
+        const nativeTurnId = wrapped ? `${continuedTurnId}-berry-display-1` : "different-turn";
         const input = [{ type: "text", text: "Use the release branch." }];
         const transcript = makeCodexReplayTranscript({
           scenario: "steer-expected-turn-corrected",
@@ -5020,25 +5020,29 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 },
               },
             },
-            {
-              type: "expect_outbound",
-              label: "turn/steer/corrected",
-              frame: {
-                id: 5,
-                method: "turn/steer",
-                params: {
-                  expectedTurnId: continuedTurnId,
-                  input,
-                  threadId: nativeThreadId,
-                  clientUserMessageId: "message-continued-turn-steer",
-                },
-              },
-            },
-            {
-              type: "emit_inbound",
-              label: "turn/steer/corrected",
-              frame: { id: 5, result: { turnId: continuedTurnId } },
-            },
+            ...(wrapped
+              ? ([
+                  {
+                    type: "expect_outbound",
+                    label: "turn/steer/corrected",
+                    frame: {
+                      id: 5,
+                      method: "turn/steer",
+                      params: {
+                        expectedTurnId: continuedTurnId,
+                        input,
+                        threadId: nativeThreadId,
+                        clientUserMessageId: "message-continued-turn-steer",
+                      },
+                    },
+                  },
+                  {
+                    type: "emit_inbound",
+                    label: "turn/steer/corrected",
+                    frame: { id: 5, result: { turnId: continuedTurnId } },
+                  },
+                ] as const)
+              : []),
           ],
         });
         const harness = yield* makeCodexReplayHarness(transcript);
@@ -5050,7 +5054,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           text: "Prepare the release.",
         });
         yield* harness.runtime.startTurn(turnInput);
-        yield* harness.runtime.steerTurn({
+        const steer = harness.runtime.steerTurn({
           delivery: "prompt",
           threadId: harness.threadId,
           runId: turnInput.runId,
@@ -5065,6 +5069,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             text: "Use the release branch.",
           },
         });
+        if (wrapped) yield* steer;
+        else
+          assert.include(yield* Effect.flip(steer), {
+            _tag: "ProviderAdapterSteerRunError",
+            delivery: "rejected",
+          });
       }).pipe(
         Effect.scoped,
         Effect.provide(
@@ -5190,6 +5200,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             "Steering failures must preserve their delivery classification.",
           );
         assert.equal(error.delivery, delivery);
+        assert.equal(error.targetEnded, delivery === "unknown" ? undefined : true);
         const receipts = () =>
           harness.events.filter((event) => event.type === "message.delivery.updated");
         assert.isEmpty(receipts());

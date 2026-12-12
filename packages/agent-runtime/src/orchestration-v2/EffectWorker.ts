@@ -72,6 +72,7 @@ export interface OrchestrationEffectExecutorV2Shape {
    * Runs one claimed effect. `willRetry` is true when the worker will retry a
    * failure, so a step can fail and try again instead of settling the run.
    */
+  readonly settleFailedSteer?: (effect: EffectOutbox.OrchestrationEffectV2) => Effect.Effect<void>;
   readonly execute: (
     effect: EffectOutbox.OrchestrationEffectV2,
     options?: { readonly willRetry: boolean; readonly claimedAt?: bigint },
@@ -107,6 +108,25 @@ export const layerExecutor: Layer.Layer<
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const settings = yield* ServerSettings.ServerSettingsService;
     return OrchestrationEffectExecutorV2.of({
+      settleFailedSteer: (effect) =>
+        Effect.gen(function* () {
+          if (effect.request.type !== "provider-turn.steer") return;
+          const { messageId } = effect.request;
+          const { messages } = yield* threads.getThreadRecords(effect.threadId, ["messages"], {
+            messageIds: [messageId],
+          });
+          const message = messages[0];
+          if (message?.delivery !== "pending") return;
+          yield* threads.dispatch({
+            type: "message.delivery.update",
+            commandId: CommandId.make(`command:steer-terminal:${effect.id}`),
+            threadId: effect.threadId,
+            messageId,
+            delivery: message.steerDispatchStarted ? "unknown" : "not_sent",
+          });
+        }).pipe(
+          Effect.catchCause((cause) => Effect.logWarning("Could not settle terminal steer", cause)),
+        ),
       execute: (effect, options) => {
         const willRetry = options?.willRetry ?? false;
         switch (effect.request.type) {
@@ -282,9 +302,46 @@ export const layerExecutor: Layer.Layer<
                 ),
               );
           }
+          case "queue.wake":
+            return threads
+              .dispatch({
+                type: "queue.wake",
+                commandId: CommandId.make(`command:${effect.id}`),
+                threadId: effect.threadId,
+              })
+              .pipe(
+                Effect.asVoid,
+                Effect.mapError(
+                  (cause) =>
+                    new OrchestrationEffectExecutionError({
+                      effectId: effect.id,
+                      effectType: effect.request.type,
+                      cause,
+                    }),
+                ),
+              );
+          case "pending-steer.expire":
+            return threads
+              .dispatch({
+                type: "pending-steer.expire",
+                commandId: CommandId.make(`command:expire-steer:${effect.request.runId}`),
+                threadId: effect.threadId,
+                runId: effect.request.runId,
+              })
+              .pipe(
+                Effect.asVoid,
+                Effect.mapError(
+                  (cause) =>
+                    new OrchestrationEffectExecutionError({
+                      effectId: effect.id,
+                      effectType: effect.request.type,
+                      cause,
+                    }),
+                ),
+              );
           case "provider-turn.steer": {
             const steerRequest = effect.request;
-            const recordDelivery = (delivery: "accepted" | "unknown") =>
+            const recordDelivery = (delivery: "accepted" | "unknown" | "not_sent") =>
               threads
                 .dispatch({
                   type: "message.delivery.update",
@@ -314,6 +371,16 @@ export const layerExecutor: Layer.Layer<
                 providerThreadId: steerRequest.providerThreadId,
                 providerTurnId: steerRequest.providerTurnId,
                 messageId: steerRequest.messageId,
+                beginDispatch: (runId) =>
+                  threads
+                    .dispatch({
+                      type: "message.steer-dispatch.begin",
+                      commandId: CommandId.make(`command:steer-dispatch:${effect.id}`),
+                      threadId: effect.threadId,
+                      messageId: steerRequest.messageId,
+                      runId,
+                    })
+                    .pipe(Effect.asVoid),
                 ...(options?.claimedAt === undefined ? {} : { claimedAt: options.claimedAt }),
               })
               .pipe(
@@ -352,24 +419,24 @@ export const layerExecutor: Layer.Layer<
                 Effect.catch((error) =>
                   Effect.gen(function* () {
                     if (Schema.is(OrchestrationEffectExecutionError)(error)) return yield* error;
-                    if (readModelPolicyFailure(error))
+                    if (readModelPolicyFailure(error)) {
+                      yield* recordDelivery("not_sent");
                       return yield* new OrchestrationEffectExecutionError({
                         effectId: effect.id,
                         effectType: effect.request.type,
                         retryable: false,
                         cause: error,
                       });
+                    }
                     if (error.delivery === "unknown") return yield* recordDelivery("unknown");
-                    // A steer that missed its Turn starts the next one; one the provider
-                    // refused while its Turn keeps running waits for that Turn to end.
+                    // A definite miss admits this same message against the chat's current reply.
                     const turnCompleted = "turnCompleted" in error && error.turnCompleted === true;
                     const turnRunning = "turnRunning" in error && error.turnRunning === true;
                     if (
                       (!turnCompleted && !turnRunning) ||
                       effect.request.type !== "provider-turn.steer"
-                    ) {
-                      return yield* error;
-                    }
+                    )
+                      return yield* recordDelivery("not_sent");
                     const messageId = effect.request.messageId;
                     const { messages } = yield* threads.getThreadRecords(
                       effect.threadId,
@@ -384,7 +451,12 @@ export const layerExecutor: Layer.Layer<
                         : (yield* threads.getThreadRecords(effect.threadId, ["runs"], {
                             runIds: [message.runId],
                           })).runs[0];
-                    if (message === undefined || run === undefined) return yield* error;
+                    if (message?.delivery === "not_sent" || message?.delivery === "accepted")
+                      return;
+                    if (message === undefined || run === undefined)
+                      return yield* recordDelivery("not_sent");
+                    if (!turnCompleted && message.createdBy === "user")
+                      return yield* recordDelivery("not_sent");
                     // Reuse the message identity and a stable command receipt so an outbox
                     // retry cannot append a duplicate message or start a second follow-up.
                     yield* threads
@@ -392,6 +464,18 @@ export const layerExecutor: Layer.Layer<
                         type: "message.dispatch",
                         commandId: CommandId.make(`command:steer-follow-up:${effect.id}`),
                         continuationOfRunId: run.id,
+                        ...(message.delegatedCompletion === undefined &&
+                        message.notification === undefined &&
+                        turnCompleted
+                          ? {
+                              steerMiss: {
+                                runId: run.id,
+                                providerTurnId: steerRequest.providerTurnId,
+                              },
+                              deliveryIntent: "steer" as const,
+                              steerTarget: { type: "run" as const, runId: run.id },
+                            }
+                          : {}),
                         threadId: effect.threadId,
                         messageId: message.id,
                         text: message.text,
@@ -443,23 +527,26 @@ export const layerExecutor: Layer.Layer<
                           RetainedModelPolicyOrigin,
                           effect.request.modelPolicyOrigin ?? "automatic",
                         ),
-                        // The turn that just completed leaves no further retry
-                        // target once the instance is off: the completed turn
-                        // stands as the thread's result instead of going
-                        // through the outbox's bounded retry on a refusal that
-                        // retrying cannot change.
-                        Effect.catchTags({
-                          ThreadManagementProviderInstanceDisabledError: (disabledError) =>
-                            Effect.logInfo(
-                              "orchestration-v2.effect-worker.steer-follow-up-disabled",
-                              {
-                                threadId: effect.threadId,
-                                messageId: message.id,
-                                projectId: disabledError.projectId,
-                                instanceId: disabledError.instanceId,
-                              },
+                        Effect.catch((cause) =>
+                          recordDelivery("not_sent").pipe(
+                            Effect.andThen(
+                              readModelPolicyFailure(cause)
+                                ? Effect.fail(
+                                    new OrchestrationEffectExecutionError({
+                                      effectId: effect.id,
+                                      effectType: effect.request.type,
+                                      retryable: false,
+                                      cause,
+                                    }),
+                                  )
+                                : Effect.logWarning("Steer could not be readmitted", {
+                                    threadId: effect.threadId,
+                                    messageId: message.id,
+                                    cause,
+                                  }),
                             ),
-                        }),
+                          ),
+                        ),
                       );
                   }),
                 ),
@@ -780,10 +867,17 @@ export const layerWithOptions = (
           .pipe(
             Effect.flatMap((failed) =>
               failed
-                ? Effect.logError("Terminalized process-bound effect after settlement failure", {
-                    effectId: effect.id,
-                    effectType: effect.request.type,
-                  })
+                ? (executor.settleFailedSteer?.(effect) ?? Effect.void).pipe(
+                    Effect.andThen(
+                      Effect.logError(
+                        "Terminalized process-bound effect after settlement failure",
+                        {
+                          effectId: effect.id,
+                          effectType: effect.request.type,
+                        },
+                      ),
+                    ),
+                  )
                 : Effect.logWarning(
                     "Could not terminalize process-bound effect after worker lost its lease",
                     {
@@ -934,6 +1028,8 @@ export const layerWithOptions = (
               cause: "The worker no longer owns the effect lease.",
             });
           }
+          if (nonRetryable || !retryable || effect.attemptCount >= maxAttempts)
+            yield* executor.settleFailedSteer?.(effect) ?? Effect.void;
           return true;
         }).pipe(
           Effect.mapError((cause) =>

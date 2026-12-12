@@ -162,9 +162,19 @@ export const AgentRuntimePrewarmInputSchema = AgentRuntimeTargetSchema.extend({
 export const AgentRuntimeMessageInputSchema = AgentRuntimeTargetSchema.extend({
   message: AgentRuntimeMessageSchema,
   intent: z.enum(["auto", "steer", "restart"]).optional(),
+  steerSubmittedAtMs: z.number().int().nonnegative().optional(),
+  steerTarget: z
+    .discriminatedUnion("type", [
+      z.object({ type: z.literal("run"), runId: id }),
+      z.object({ type: z.literal("opening_message"), messageId: id }),
+    ])
+    .optional(),
   presentationTicket: CodexTurnPresentationTicketSchema.optional(),
 });
-export const AgentRuntimeStopSchema = AgentRuntimeTargetSchema.extend({ runId: id });
+export const AgentRuntimeStopSchema = z.union([
+  AgentRuntimeTargetSchema.extend({ runId: id }),
+  AgentRuntimeTargetSchema.extend({ openingMessageId: id }),
+]);
 export const AgentRuntimeMergeBackSchema = AgentRuntimeTargetSchema.extend({ requestId: id });
 export const AgentRuntimeResponseSchema = AgentRuntimeTargetSchema.extend({
   runId: id.nullable(),

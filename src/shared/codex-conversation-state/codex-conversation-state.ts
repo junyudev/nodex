@@ -489,13 +489,13 @@ export type CodexUserMessageOrigin =
   | { readonly kind: "nodex" };
 
 /** How input entered execution when it did not start an ordinary Turn. */
-export type CodexUserMessageInputIntent = "queued" | "steer" | "promotedToSteer";
+export type CodexUserMessageInputIntent = "queued" | "pendingSteer" | "steer" | "promotedToSteer";
 
 /** App-side delivery context carried beside a generated user message. */
 export type CodexCanonicalUserMessageItem = Extract<ThreadItem, { type: "userMessage" }> & {
   readonly origin?: CodexUserMessageOrigin;
   readonly respondedBy?: CodexQuestionResponder;
-  readonly runtimeDelivery?: "pending" | "unknown" | "accepted";
+  readonly runtimeDelivery?: "pending" | "unknown" | "accepted" | "not_sent";
   readonly inputIntent?: CodexUserMessageInputIntent;
   readonly textSelections?: import("../thread-text-selection").ThreadTextSelectionContext;
   readonly pageReferences?: readonly import("../page-reference").PageReference[];

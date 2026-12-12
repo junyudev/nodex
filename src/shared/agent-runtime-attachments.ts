@@ -105,3 +105,15 @@ export const parseReplyPictureAttachmentId = (attachmentId: string): string | nu
   attachmentId.startsWith(REPLY_PICTURE) && attachmentId.length > REPLY_PICTURE.length
     ? attachmentId.slice(REPLY_PICTURE.length)
     : null;
+
+/** Queued input can own attachments before a user-message item exists in the transcript. */
+const queuedMessagePrefix = "queued-message:";
+export function queuedMessageAttachmentAddress(messageId: string): string {
+  return queuedMessagePrefix + messageId;
+}
+
+export function readQueuedMessageAttachmentAddress(itemId: string): string | null {
+  if (!itemId.startsWith(queuedMessagePrefix)) return null;
+  const messageId = itemId.slice(queuedMessagePrefix.length);
+  return identity(messageId) ? messageId : null;
+}

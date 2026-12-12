@@ -102,13 +102,14 @@ export const make = Effect.gen(function* () {
     SELECT run.run_id, json_extract(run.payload_json,'$.userMessageId') AS message_id,
       substr(json_extract(message.payload_json,'$.text'),1,${chars}) AS text,
       length(json_extract(message.payload_json,'$.text')) AS total_chars,
-      ${queuedRunPrioritySql(sql, sql`message.payload_json`)} AS priority,
+      ${queuedRunPrioritySql(sql, sql`run.payload_json`, sql`message.payload_json`)} AS priority,
       COALESCE(json_extract(run.payload_json,'$.queuePosition'),run.ordinal) AS position, run.ordinal,
       COALESCE(json_extract(run.payload_json,'$.queueHeld'),0) AS held,
       ${queuedMessageKindSql(sql, sql`message.payload_json`)} AS kind
     FROM orchestration_v2_projection_runs run JOIN orchestration_v2_projection_messages message
       ON message.thread_id=run.thread_id AND message.message_id=json_extract(run.payload_json,'$.userMessageId')
-    WHERE run.thread_id=${threadId} AND run.status='queued' AND (${queuedId ?? null} IS NULL OR run.run_id=${queuedId ?? null})
+    WHERE run.thread_id=${threadId} AND run.status='queued'
+      AND json_extract(run.payload_json, '$.steerTargetRunId') IS NULL AND (${queuedId ?? null} IS NULL OR run.run_id=${queuedId ?? null})
     ) WHERE (${anchor === null ? 1 : 0}=1 OR (priority,position,ordinal,run_id)>(${anchor?.[1] ?? 0},${anchor?.[2] ?? 0},${anchor?.[3] ?? 0},${anchor?.[4] ?? ""}))
     ORDER BY priority,position,ordinal,run_id LIMIT ${limit}`;
   return Effect.fn("SessionQueue.execute")(function* (input: SessionQueueInput) {

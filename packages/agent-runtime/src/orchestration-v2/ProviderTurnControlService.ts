@@ -9,6 +9,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
+  type RunId,
   ThreadId,
 } from "@nodex/runtime-contracts";
 import * as Clock from "effect/Clock";
@@ -76,6 +77,7 @@ export interface ProviderTurnControlServiceV2Shape {
   }) => Effect.Effect<void, ProviderTurnControlError>;
   readonly steer: (input: {
     readonly claimedAt?: bigint;
+    readonly beginDispatch?: (runId: RunId) => Effect.Effect<void, unknown>;
     readonly delivery: "prompt" | "boundary";
     readonly threadId: ThreadId;
     readonly providerSessionId: ProviderSessionId;
@@ -121,6 +123,27 @@ export const layer: Layer.Layer<
       Effect.gen(function* () {
         const context = yield* projections.getProviderControlContext(input.threadId, input);
         const { providerThread, providerTurn } = context;
+        if (input.operation === "steer" && context.message?.delivery === "not_sent")
+          return yield* new ProviderTurnControlError({
+            threadId: input.threadId,
+            operation: "steer",
+            providerTurnId: input.providerTurnId,
+            delivery: "not_dispatched",
+            cause: "The steer was cancelled.",
+          });
+        if (
+          input.operation === "steer" &&
+          providerTurn?.providerThreadId === input.providerThreadId &&
+          providerTurn.status !== "running"
+        )
+          return yield* new ProviderTurnControlError({
+            threadId: input.threadId,
+            operation: "steer",
+            providerTurnId: input.providerTurnId,
+            turnCompleted: true,
+            delivery: "not_dispatched",
+            cause: "The provider turn ended before the steering message was delivered.",
+          });
         const targetsRecordedSession =
           providerThread?.providerSessionId === input.providerSessionId;
         const targetsCommittedReplacement =
@@ -149,16 +172,6 @@ export const layer: Layer.Layer<
           ? providerThread
           : { ...providerThread, providerSessionId: input.providerSessionId };
         if (providerTurn.status !== "running") {
-          if (input.operation === "steer") {
-            return yield* new ProviderTurnControlError({
-              threadId: input.threadId,
-              operation: "steer",
-              providerTurnId: input.providerTurnId,
-              turnCompleted: providerTurn.status === "completed",
-              delivery: "not_dispatched",
-              cause: "The provider turn ended before the steering message was delivered.",
-            });
-          }
           return {
             context,
             providerThread: interruptProviderThread,
@@ -387,6 +400,7 @@ export const layer: Layer.Layer<
           const loaded = yield* load({ ...input, operation: "steer" });
           if (Option.isNone(loaded.session)) return;
           const { message, run } = loaded.context;
+          if (message?.delivery === "accepted") return;
           if (message === undefined || run === undefined) {
             return yield* new ProviderTurnControlError({
               threadId: input.threadId,
@@ -402,6 +416,20 @@ export const layer: Layer.Layer<
               ? undefined
               : timing?.attempt(input.threadId, input.messageId, input.claimedAt);
           yield* timeline?.markEntered ?? Effect.void;
+          yield* (
+            input.beginDispatch?.(run.id).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderTurnControlError({
+                    threadId: input.threadId,
+                    operation: "steer",
+                    providerTurnId: input.providerTurnId,
+                    delivery: "not_dispatched",
+                    cause,
+                  }),
+              ),
+            ) ?? Effect.void
+          );
           yield* loaded.session.value
             .steerTurn({
               delivery: input.delivery,
@@ -450,7 +478,11 @@ export const layer: Layer.Layer<
                     threadId: input.threadId,
                     operation: "steer",
                     providerTurnId: input.providerTurnId,
-                    turnCompleted: current.providerTurn?.status === "completed",
+                    turnCompleted:
+                      (Schema.is(ProviderAdapterSteerRunError)(cause) &&
+                        cause.targetEnded === true) ||
+                      (current.providerTurn !== undefined &&
+                        current.providerTurn.status !== "running"),
                     turnRunning: current.providerTurn?.status === "running",
                     delivery: Schema.is(ProviderAdapterSteerRunError)(cause)
                       ? (cause.delivery ?? "unknown")

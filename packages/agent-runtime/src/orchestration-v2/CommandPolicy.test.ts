@@ -64,6 +64,7 @@ function dispatchProjection(
               runAttemptId: activeAttemptId,
               nodeId: rootNodeId,
               ordinal: 1,
+              startedAt: DateTime.makeUnsafe(0),
               status: "running",
             },
           ],
@@ -146,6 +147,32 @@ it.each(["preparing", "starting"] as const)(
   },
 );
 
+it("redirects a late steer to the already running reply", () => {
+  const projection = dispatchProjection(baseCapabilities);
+  const live = projection.runs[0]!;
+  const ended = {
+    ...live,
+    id: RunId.make("ended"),
+    userMessageId: MessageId.make("ended-opening"),
+    status: "completed" as const,
+  };
+  const runs = [ended, live];
+  const target = CommandPolicy.findSteerTarget(runs, {
+    type: "opening_message",
+    messageId: ended.userMessageId,
+  });
+  assert.equal(target, ended);
+  assert.deepEqual(
+    CommandPolicy.resolveMessageDispatchIntent(
+      { ...projection, runs },
+      { type: "start_immediately" },
+      "steer",
+      target,
+    ),
+    { type: "steer_active", targetRunId: live.id },
+  );
+});
+
 it("starts or steers explicitly and preserves explicit restart", () => {
   const projection = dispatchProjection(baseCapabilities);
   assert.deepEqual(
@@ -204,7 +231,29 @@ it("starts a new Run when an explicit steer misses a completed provider Turn", (
   );
 });
 
-it.each(["/compact", "/logout"])("queues ordinary work during a %s Turn", (text) => {
+it("a definite provider miss never binds to a newer Run that is only starting", () => {
+  const projection = dispatchProjection(baseCapabilities);
+  const original = projection.runs[0]!;
+  const newer = {
+    ...original,
+    id: RunId.make("newer-run"),
+    ordinal: original.ordinal + 1,
+    status: "starting" as const,
+    activeAttemptId: null,
+  };
+  assert.deepEqual(
+    CommandPolicy.resolveMessageDispatchIntent(
+      { ...projection, runs: [original, newer] },
+      { type: "start_immediately" },
+      "steer",
+      original,
+      projection.providerTurns[0]!.id,
+    ),
+    { type: "start_immediately" },
+  );
+});
+
+it.each(["/compact", "/logout"])("defers a steer during a %s Turn", (text) => {
   const projection = dispatchProjection(baseCapabilities);
   assert.deepEqual(
     CommandPolicy.resolveMessageDispatchIntent(
@@ -212,7 +261,7 @@ it.each(["/compact", "/logout"])("queues ordinary work during a %s Turn", (text)
       { type: "start_immediately" },
       "steer",
     ),
-    { type: "queue_after_active" },
+    { type: "queue_after_active", steerTargetRunId: activeRunId },
   );
 });
 
@@ -238,7 +287,7 @@ it.each([true, false])(
       ),
       supportsInterrupt
         ? { type: "steer_active", targetRunId: activeRunId }
-        : { type: "queue_after_active" },
+        : { type: "queue_after_active", steerTargetRunId: activeRunId },
     );
   },
 );

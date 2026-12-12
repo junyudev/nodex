@@ -3,6 +3,7 @@ import {
   latestProviderTurnForAttempt,
   ModelSelection,
   type OrchestrationV2Command,
+  type OrchestrationV2ProviderTurn,
   OrchestrationV2ProviderCapabilities,
   type OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
@@ -12,6 +13,7 @@ import {
   ThreadId,
 } from "@nodex/runtime-contracts";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -126,6 +128,7 @@ export function inspectRunSteering(
     "attempts" | "messages" | "providerThreads" | "providerTurns"
   >,
   run: OrchestrationV2Run,
+  missedTurnId?: OrchestrationV2ProviderTurn["id"],
 ) {
   const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
   if (message !== undefined && isNativeMaintenanceCommand(message)) {
@@ -140,7 +143,11 @@ export function inspectRunSteering(
     projection.providerTurns.filter((candidate) => candidate.nodeId === run.rootNodeId),
     run.activeAttemptId,
   );
+  if (missedTurnId !== undefined && latestTurn?.id === missedTurnId)
+    return { type: "completed", reason: `The provider turn for run ${run.id} ended.` } as const;
   const turn = latestTurn?.status === "running" ? latestTurn : undefined;
+  if (latestTurn !== undefined && turn === undefined && run.recovery === undefined)
+    return { type: "completed", reason: `The provider turn for run ${run.id} ended.` } as const;
   const waitingRecovery =
     run.recovery !== undefined &&
     turn === undefined &&
@@ -149,20 +156,26 @@ export function inspectRunSteering(
         attempt.id === run.activeAttemptId &&
         (attempt.status === "failed" || attempt.status === "pending"),
     );
-  if (!waitingRecovery && (run.status === "preparing" || run.status === "starting")) {
+  if (
+    !waitingRecovery &&
+    turn === undefined &&
+    (run.status === "preparing" || run.status === "starting")
+  ) {
     return { type: "awaiting_turn", reason: `Run ${run.id} is ${run.status}.` } as const;
   }
   const canObserveTurn = run.status === "running" || run.status === "waiting";
-  if (!waitingRecovery && canObserveTurn && latestTurn?.status === "completed") {
-    return { type: "completed", reason: `The provider turn for run ${run.id} completed.` } as const;
-  }
   if (!waitingRecovery && canObserveTurn && turn === undefined) {
     return {
       type: "awaiting_turn",
       reason: `No running provider turn found for active run ${run.id}.`,
     } as const;
   }
-  if ((run.status !== "running" && !waitingRecovery) || run.rootNodeId === null) {
+  if (
+    (run.status !== "running" &&
+      !(run.status === "starting" && turn !== undefined) &&
+      !waitingRecovery) ||
+    run.rootNodeId === null
+  ) {
     return {
       type: "blocked",
       reason: `Target run ${run.id} is ${run.status} and cannot be steered.`,
@@ -204,23 +217,65 @@ export function canSteerWithCapabilities(
   return steeringExecution(turns, forceRestart) !== undefined;
 }
 
+export function findSteerTarget(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  target: NonNullable<Extract<OrchestrationV2Command, { type: "message.dispatch" }>["steerTarget"]>,
+) {
+  return runs.find((run) =>
+    target.type === "run" ? run.id === target.runId : run.userMessageId === target.messageId,
+  );
+}
+
+function isActiveReply(run: OrchestrationV2Run) {
+  return (
+    run.status === "preparing" ||
+    run.status === "starting" ||
+    run.status === "running" ||
+    run.status === "waiting"
+  );
+}
+
+/** A missed steer can join a reply only after its provider Turn is live. */
+export function findLiveSteerReply(
+  projection: OrchestrationV2ThreadProjection,
+  missedTurnId?: OrchestrationV2ProviderTurn["id"],
+) {
+  let live: { run: OrchestrationV2Run; startedAt: number } | undefined;
+  for (const run of projection.runs) {
+    if (run.status !== "running") continue;
+    const steering = inspectRunSteering(projection, run, missedTurnId);
+    if (steering.type !== "ready" || !steering.providerTurn) continue;
+    const time = steering.providerTurn.startedAt ?? run.startedAt;
+    const startedAt = time === null ? 0 : DateTime.toEpochMillis(time);
+    if (!live || startedAt > live.startedAt) live = { run, startedAt };
+  }
+  return live?.run;
+}
+
 /** Resolve client intent from the state serialized by the thread dispatch lock. */
 export function resolveMessageDispatchIntent(
   projection: OrchestrationV2ThreadProjection,
   requestedMode: MessageDispatchMode,
   deliveryIntent?: "auto" | "steer" | "restart",
+  steerTarget?: OrchestrationV2Run,
+  missedTurnId?: OrchestrationV2ProviderTurn["id"],
 ): MessageDispatchMode & { readonly steerTargetRunId?: RunId } {
   // A Run deferred for its workspace waits for it; how a message is delivered never cancels that.
   if (requestedMode.type === "defer_start" || requestedMode.type === "queue_after_active")
     return requestedMode;
 
-  const activeRun = projection.runs.findLast(
-    (run) =>
-      run.status === "preparing" ||
-      run.status === "starting" ||
-      run.status === "running" ||
-      run.status === "waiting",
-  );
+  const submitted =
+    steerTarget ??
+    (missedTurnId === undefined ? projection.runs.findLast(isActiveReply) : undefined);
+  const activeRun =
+    deliveryIntent !== "steer"
+      ? projection.runs.findLast(isActiveReply)
+      : submitted &&
+          missedTurnId === undefined &&
+          isActiveReply(submitted) &&
+          inspectRunSteering(projection, submitted).type !== "completed"
+        ? submitted
+        : findLiveSteerReply(projection, missedTurnId);
   if (activeRun?.recovery !== undefined && deliveryIntent !== "steer")
     return { type: "restart_active", targetRunId: activeRun.id };
   if (deliveryIntent === undefined) return requestedMode;
@@ -239,16 +294,14 @@ export function resolveMessageDispatchIntent(
         );
   const capabilities = providerSession?.capabilities.turns;
   if (deliveryIntent === "steer") {
-    const steering = inspectRunSteering(projection, activeRun);
+    const steering = inspectRunSteering(projection, activeRun, missedTurnId);
+    const deferred = { type: "queue_after_active", steerTargetRunId: activeRun.id } as const;
     switch (steering.type) {
       case "awaiting_turn":
-        return capabilities === undefined || canSteerWithCapabilities(capabilities)
-          ? { type: "queue_after_active", steerTargetRunId: activeRun.id }
-          : { type: "queue_after_active" };
+      case "blocked":
+        return deferred;
       case "completed":
         return { type: "start_immediately" };
-      case "blocked":
-        return { type: "queue_after_active" };
       case "ready":
         if (
           steering.waitingRecovery ||
@@ -259,7 +312,7 @@ export function resolveMessageDispatchIntent(
           return { type: "restart_active", targetRunId: activeRun.id };
         return capabilities !== undefined && canSteerWithCapabilities(capabilities)
           ? { type: "steer_active", targetRunId: activeRun.id }
-          : { type: "queue_after_active" };
+          : deferred;
     }
   }
   if (activeRun.status === "preparing" || activeRun.status === "starting") {

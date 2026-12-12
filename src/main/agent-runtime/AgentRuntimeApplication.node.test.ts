@@ -4162,7 +4162,7 @@ it.effect("Stop targets the selected Run and never substitutes a newer foregroun
         ...current.projection,
         runs: [
           { id: "old", threadId: result.threadId, status: "completed" },
-          { id: "new", threadId: result.threadId, status: "running" },
+          { id: "new", threadId: result.threadId, status: "starting", userMessageId: "opening" },
         ] as never,
       },
     });
@@ -4172,7 +4172,18 @@ it.effect("Stop targets the selected Run and never substitutes a newer foregroun
     assert.deepEqual(yield* owner.stop({ sessionId: launch.sessionId, runId: "foreign" }), {
       stopped: false,
     });
-    yield* owner.stop({ sessionId: launch.sessionId, runId: "new" });
+    assert.deepEqual(
+      yield* owner.stop({ sessionId: launch.sessionId, openingMessageId: "another-message" }),
+      {
+        stopped: false,
+      },
+    );
+    assert.deepEqual(
+      yield* owner.stop({ sessionId: launch.sessionId, openingMessageId: "opening" }),
+      {
+        stopped: true,
+      },
+    );
     yield* owner.stop({ sessionId: launch.sessionId, runId: "new" });
     const stops = [...fixture.commands.values()].filter(
       (command) => command.type === "run.interrupt",
@@ -5898,14 +5909,22 @@ it.effect(
         ...launch,
         modelSelection: { instanceId: "codex", model: "model-a" },
       });
-      yield* owner.message({
+      const markdown = {
         sessionId: created.sessionId,
-        intent: "steer",
         message: {
           messageId: "message:markdown",
           text: ':agent-config{mode="plan" reasoning="high" speed="standard"}\nNext task',
         },
-      });
+      };
+      const invalid = yield* owner.message({ ...markdown, intent: "steer" }).pipe(Effect.result);
+      assert.equal(invalid._tag, "Failure");
+      assert.isFalse(
+        [...fixture.commands.values()].some(
+          (command) =>
+            command.type === "message.dispatch" && command.messageId === markdown.message.messageId,
+        ),
+      );
+      yield* owner.message(markdown);
       const command = [...fixture.commands.values()].find(
         (value) => value.type === "message.dispatch" && value.messageId === "message:markdown",
       )!;
