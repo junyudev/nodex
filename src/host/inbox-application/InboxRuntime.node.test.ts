@@ -422,6 +422,7 @@ it.effect(
           }
           return Effect.succeed({
             sourceSessionId: input.source.sessionId,
+            relocation: null,
             sessionId: input.sessionId,
             projectId: "project:one",
             threadId: existing,

@@ -5224,11 +5224,14 @@ it.effect("Session forks bind a distinct root while inspection and overview rema
       prepareWorkspace: (input) =>
         Effect.sync(() => {
           prepared.push(input);
+          const root =
+            input.runInTarget === "newWorktree" ? "/worktrees/fork" : "/worktrees/source";
+          const cwd = `${root}/packages/app`;
           return {
             location: {
-              cwd: "/worktrees/fork/packages/app",
-              workspaceRoots: ["/worktrees/fork/packages/app"],
-              managedWorktreePath: "/worktrees/fork",
+              cwd,
+              workspaceRoots: [cwd],
+              managedWorktreePath: root,
               projectlessOutputDirectory: null,
               projectlessWorkspaceBrowserRoot: null,
             },
@@ -5268,6 +5271,7 @@ it.effect("Session forks bind a distinct root while inspection and overview rema
       environment: "same-directory",
       sourceRunId: "run:source",
     });
+    assert.isNull(result.relocation);
     const command = [...fixture.commands.values()].find(
       (command) => command.type === "thread.fork",
     )!;
@@ -5289,24 +5293,27 @@ it.effect("Session forks bind a distinct root while inspection and overview rema
       environment: "same-directory",
       sourceRunId: "run:source",
     });
-    assert.equal(retry.threadId, result.threadId);
+    assert.deepEqual(retry, result);
     assert.equal(
       [...fixture.commands.values()].filter((command) => command.type === "thread.fork").length,
       1,
     );
     const preparedBeforeFork = prepared.length;
-    const worktree = yield* owner.fork({
+    const worktreeInput = {
       source: { sessionId: source.sessionId },
       sessionId: "session:worktree-fork",
       requestId: "fork:worktree-request",
       acceptedAt: launch.acceptedAt,
-      environment: "worktree",
+      environment: "worktree" as const,
       sourceRunId: "run:source",
       runInEnvironmentPath: "environment.toml",
-    });
+    };
+    const worktree = yield* owner.fork(worktreeInput);
+    assert.deepEqual(worktree.relocation, { from: "/worktrees/source", to: "/worktrees/fork" });
+    assert.deepEqual(yield* owner.fork(worktreeInput), worktree);
     assert.equal(prepared.length, preparedBeforeFork + 1);
     assert.equal(prepared.at(-1)!.localEnvironmentConfigPath, "environment.toml");
-    assert.equal(prepared.at(-1)!.sourceCwd, "/worktrees/fork/packages/app");
+    assert.equal(prepared.at(-1)!.sourceCwd, "/worktrees/source/packages/app");
     assert.equal(
       (yield* owner.inspect({ sessionId: worktree.sessionId })).thread.worktreePath,
       "/worktrees/fork/packages/app",
@@ -5488,6 +5495,7 @@ it.effect(
           inbox: { newWorktree: null },
         };
         const isolated = yield* owner.fork(withGit);
+        assert.deepEqual(isolated.relocation, { from: directory, to: worktreePath });
         assert.strictEqual(
           fixture.snapshots.get(isolated.threadId)?.projection.thread.worktreePath,
           worktreePath,
@@ -7613,6 +7621,7 @@ it.effect(
         acceptedAt: launch.acceptedAt,
       };
       const side = yield* owner.createSideChat(input);
+      assert.isNull(side.relocation);
       assert.equal(f.bindings.get(side.sessionId)?.side_chat_source_session_id, source.sessionId);
       const fork = [...f.commands.values()].find((c) => c.type === "thread.fork");
       assert.isTrue(fork?.type === "thread.fork" && fork.sideChat);

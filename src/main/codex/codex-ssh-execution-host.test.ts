@@ -13,7 +13,7 @@ import {
   isExecutionWorkspacePathWithinRoot,
   rewriteExecutionWorkspacePath,
   rewriteExecutionWorkspaceRoots,
-} from "./codex-execution-workspace-roots";
+} from "../../shared/execution-workspace-path";
 import { resolveCodexForkWorkspaceInheritance } from "./codex-fork-workspace-inheritance";
 import { CodexLocalExecutionHostFileTransfer } from "./codex-execution-host-file-transfer";
 
@@ -130,8 +130,8 @@ describe("codex-ssh-execution-host", () => {
   });
 });
 
-describe("codex-execution-workspace-roots", () => {
-  describe("codex-execution-workspace-roots", () => {
+describe("execution-workspace-path", () => {
+  describe("execution-workspace-path", () => {
     describe("execution workspace root rewriting", () => {
       test("replaces only the primary root and preserves additional root order", () => {
         expect(

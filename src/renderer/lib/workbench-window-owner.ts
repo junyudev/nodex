@@ -1,5 +1,6 @@
 import { homeScopeShowsAll, sameHomeScope, type HomeScope } from "../../shared/home-scope";
 import { createSecureRuntimeId } from "../../shared/secure-runtime-id";
+import type { WorkspaceRelocation } from "../../shared/execution-workspace-path";
 import type { ChatSearchReveal } from "./chat-search-reveal";
 import type { WorkbenchPendingSurfaceReveal } from "./workbench-surface-reveal";
 import { resolveAutomationsRouteState } from "./workbench-automations-routes";
@@ -59,6 +60,7 @@ import {
   getWorkbenchPanelActiveLeaf,
 } from "../../shared/workbench-panel-layout";
 import { projectWorkbenchScenePreviews } from "./workbench-scene-preview";
+import { inheritForkedWorkbenchScene } from "./workbench-scene-fork";
 import {
   beginWorkbenchFocus,
   createWorkbenchFocusLanding,
@@ -517,6 +519,27 @@ function createWorkbenchWindowOwner(scope: ScopeHandle, initialSnapshot?: Workbe
       navigateWindow((state) =>
         updateWorkbenchSceneAndNavigate(state, owner, update, location, options),
       ),
+    /**
+     * Starts a fork with its source chat's side panel as this window shows it. A fork that already
+     * has tabs of its own here keeps them.
+     */
+    inheritForkedScene: (input: {
+      readonly sourceSessionId: string;
+      readonly targetSessionId: string;
+      readonly relocation: WorkspaceRelocation | null;
+    }) => {
+      const target = { kind: "session", sessionId: input.targetSessionId } as const;
+      updateWindow((state) => {
+        const scene = inheritForkedWorkbenchScene(
+          state.scenesByOwnerKey[
+            makeWorkbenchSceneKey({ kind: "session", sessionId: input.sourceSessionId })
+          ],
+          state.scenesByOwnerKey[makeWorkbenchSceneKey(target)],
+          { targetSessionId: input.targetSessionId, relocation: input.relocation },
+        );
+        return scene ? updateWorkbenchScene(state, target, scene, { recordHistory: false }) : state;
+      });
+    },
     removeScene: (owner: WorkbenchSceneOwner) =>
       updateWindow((state) => removeWorkbenchScene(state, owner)),
     reconcileMissingSession: (sessionId: string) =>

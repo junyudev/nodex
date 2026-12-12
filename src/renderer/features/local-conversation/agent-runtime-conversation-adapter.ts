@@ -537,7 +537,7 @@ export function createAgentRuntimeStageActions(input: {
    * once the fork exists.
    */
   readonly openFork?: () => (
-    result: import("../../../shared/agent-runtime-api").AgentRuntimeLaunchResult,
+    result: import("../../../shared/agent-runtime-api").AgentRuntimeForkResult,
   ) => Promise<void>;
   /** The Agent and model the person chose for the chat's next message, when it changes them. */
   readonly nextSelection?: () => AgentRuntimeMessage["modelSelection"] | null;
@@ -2104,6 +2104,12 @@ export function useAgentRuntimeConversationAdapter(input: {
       openFork: () => {
         const isSourceCurrent = workbenchOwner.holdPlace();
         return async (result) => {
+          // The fork starts with this chat's side panel, even when it waits in the sidebar.
+          workbenchOwner.inheritForkedScene({
+            sourceSessionId: result.sourceSessionId,
+            targetSessionId: result.sessionId,
+            relocation: result.relocation,
+          });
           await input.onRefresh(result.projectId);
           // A fork opens for someone still where they asked for it; otherwise it waits in the sidebar.
           if (!isSourceCurrent()) return;

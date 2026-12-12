@@ -127,6 +127,7 @@ function makeWindowPort(
     presentAutomationSession: vi.fn(),
     selectProject: vi.fn(),
     reconcileMissingSession: vi.fn(),
+    inheritForkedScene: vi.fn(),
   };
 }
 
@@ -534,8 +535,10 @@ describe("useWorkbenchSessionCatalog", () => {
       projectId: "alpha",
       threadId: "fork-root",
       sourceSessionId: source.id,
+      relocation: { from: "/repo", to: "/worktrees/fork/repo" },
     });
-    const { hook } = createHarness(makeWindowPort({ kind: "project", projectId: "alpha" }));
+    const window = makeWindowPort({ kind: "project", projectId: "alpha" });
+    const { hook } = createHarness(window);
     try {
       await waitFor(() =>
         expect(hook.result.current.collectionsByProject.alpha.state.kind).toBe("ready"),
@@ -563,6 +566,12 @@ describe("useWorkbenchSessionCatalog", () => {
         session: { id: forked.id, thread: null, executionRef: forked.executionRef },
         threadId: "fork-root",
         composerIntent: { prompt: "Draft continuation" },
+      });
+      // The fork starts with the source's side panel, moved to its own worktree.
+      expect(window.inheritForkedScene).toHaveBeenCalledWith({
+        sourceSessionId: source.id,
+        targetSessionId: forked.id,
+        relocation: { from: "/repo", to: "/worktrees/fork/repo" },
       });
       expect(
         invokeMock.mock.calls.filter(([channel]) =>

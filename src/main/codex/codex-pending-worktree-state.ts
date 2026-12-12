@@ -5,7 +5,7 @@ import type {
 } from "../../shared/codex-pending-worktree";
 import { appendTextTail } from "../../shared/bounded-text";
 import { WORKTREE_OUTPUT_TAIL_MAX_CHARS } from "../../shared/worktree-output";
-import { rewriteExecutionWorkspaceRoots } from "./codex-execution-workspace-roots";
+import { rewriteExecutionWorkspaceRoots } from "../../shared/execution-workspace-path";
 
 export type {
   CodexPendingForkConversationRequest,

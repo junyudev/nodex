@@ -30,6 +30,7 @@ import type {
 import { CODEX_CLIENT_THREAD_ID_PREFIX } from "../../shared/codex-client-thread";
 import { useAgentRuntimeSessionLaunch } from "./use-agent-runtime-session-launch";
 import { useWorkbenchWindowOwner } from "./use-workbench-window-state";
+import type { WorkbenchWindowOwner } from "./workbench-window-owner";
 import { agentRuntimeRuntime } from "./agent-runtime-runtime";
 import { readAgentRuntimeEffort } from "../../shared/agent-runtime-provider";
 import { createUuidV7 } from "../../shared/uuid-v7";
@@ -281,6 +282,7 @@ async function openCreatedThreadSession({
   setPendingWorktreeClientThreadId,
   openBackgroundAgentTab,
   openSubagentsPanelTab,
+  inheritForkedScene,
 }: Pick<
   WorkbenchSessionCommandsInput,
   | "threadScopeIdentityRegistry"
@@ -305,6 +307,7 @@ async function openCreatedThreadSession({
     subagent: ThreadOpenSubagentPayload,
     sourceSession: ProjectSession,
   ) => Promise<boolean>;
+  readonly inheritForkedScene: WorkbenchWindowOwner["inheritForkedScene"];
 }): Promise<boolean> {
   try {
     const navigation = await prepareCreatedThreadNavigation(createdInput, {
@@ -357,6 +360,15 @@ async function openCreatedThreadSession({
         : openSubagentsPanelTab(source.threadId, subagent, projected);
     }
     const { session, resolution } = navigation;
+    const forkSource = context.forkedFromThreadId
+      ? sessionCatalog.findByThreadId(context.forkedFromThreadId)
+      : null;
+    if (forkSource)
+      inheritForkedScene({
+        sourceSessionId: forkSource.domain.id,
+        targetSessionId: session.id,
+        relocation: null,
+      });
     seedProjectSessionDetail(queryClient, session);
     if (resolution?.clientThreadId) {
       const stableKey = threadScopeIdentityRegistry.resolve({
@@ -429,7 +441,7 @@ export function useWorkbenchSessionCommands({
 }: WorkbenchSessionCommandsInput) {
   const queryClient = useQueryClient();
   const launchAgentRuntimeSession = useAgentRuntimeSessionLaunch();
-  const { holdPlace } = useWorkbenchWindowOwner();
+  const { holdPlace, inheritForkedScene } = useWorkbenchWindowOwner();
   const panelControllerRef = useRef(controller);
   useLayoutEffect(() => {
     panelControllerRef.current = controller;
@@ -1417,6 +1429,7 @@ export function useWorkbenchSessionCommands({
           setPendingWorktreeClientThreadId,
           openBackgroundAgentTab,
           openSubagentsPanelTab,
+          inheritForkedScene,
         });
       }
       if (threadId.startsWith(CODEX_CLIENT_THREAD_ID_PREFIX)) {
@@ -1478,6 +1491,7 @@ export function useWorkbenchSessionCommands({
       activeSession?.thread?.threadId,
       closePendingWorktreeRoute,
       holdPlace,
+      inheritForkedScene,
       knownSessions,
       openSubagentsPanelTab,
       openBackgroundAgentTab,

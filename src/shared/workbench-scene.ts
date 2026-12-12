@@ -437,7 +437,7 @@ export type WorkbenchSceneSnapshotV1 = Omit<WorkbenchSceneSnapshotV2, "version" 
 };
 
 export interface WorkbenchSceneIdentityFactory {
-  createId(kind: "surface" | "leaf" | "branch" | "browser" | "draft"): string;
+  createId(kind: "surface" | "leaf" | "branch" | "browser" | "terminal" | "draft"): string;
 }
 
 export interface WorkbenchSceneSurfaceCreateInput {
@@ -1559,6 +1559,24 @@ export function cloneWorkbenchSceneLayoutForNewWindow<Layout extends CloneWorkbe
       ]),
     ),
   };
+}
+
+/**
+ * This Scene's panels under another owner: every tab, group and Browser page gets an identity of
+ * its own and the owner gets its own primary. Tab configs are kept as they are, so a caller moving
+ * them to a different owner rebinds whatever that owner cannot share first.
+ */
+export function cloneWorkbenchScenePanels(
+  scene: WorkbenchSceneSnapshot,
+  owner: WorkbenchSceneOwner,
+  identityFactory: WorkbenchSceneIdentityFactory = defaultIdentityFactory(),
+): WorkbenchSceneSnapshot {
+  const cloned = cloneWorkbenchScene({ ...scene, primary: null, agentDock: null }, identityFactory);
+  return normalizeWorkbenchScene({
+    ...cloned,
+    owner,
+    primary: ownerRootPrimary(owner, identityFactory),
+  });
 }
 
 export function getWorkbenchSurfaceReuseKey(

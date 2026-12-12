@@ -773,6 +773,7 @@ describe("Agent Runtime response fork entrypoint", () => {
         sessionId: `${kind}-fork`,
         projectId: "project",
         threadId: "fork-thread",
+        relocation: null,
       };
       const fork = vi.spyOn(agentRuntimeRuntime, "fork").mockResolvedValue(accepted);
       const onOpenThread = vi.fn();

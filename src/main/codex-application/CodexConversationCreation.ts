@@ -15,7 +15,7 @@ import {
 import { createCodexTextUserInput } from "../../shared/codex-prompt-preparation";
 import type { CodexCanonicalWorktreeInitItem, CodexPreparedPrompt } from "../../shared/types";
 import { buildCodexThreadConfig } from "../codex/codex-thread-config";
-import { rewriteExecutionWorkspaceRoots } from "../codex/codex-execution-workspace-roots";
+import { rewriteExecutionWorkspaceRoots } from "../../shared/execution-workspace-path";
 import { projectCodexPendingWorktreeLaunchLocation } from "../codex/codex-pending-worktree-request";
 import {
   CodexAppServerCapabilities,

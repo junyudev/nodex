@@ -60,6 +60,7 @@ import {
   type WorkbenchSessionRenderProjection,
 } from "./workbench-session-presentation";
 import type { WorkbenchSessionCatalogEntry } from "./workbench-window-state";
+import type { WorkbenchWindowOwner } from "./workbench-window-owner";
 import { workspaceSessionCommands } from "./workspace-catalog-commands";
 import { agentRuntimeRuntime } from "./agent-runtime-runtime";
 import { createUuidV7 } from "../../shared/uuid-v7";
@@ -96,6 +97,7 @@ export interface WorkbenchSessionCatalogWindowPort {
   }) => void;
   readonly selectProject: (projectId: string | null) => void;
   readonly reconcileMissingSession: (sessionId: string) => void;
+  readonly inheritForkedScene: WorkbenchWindowOwner["inheritForkedScene"];
 }
 
 export interface UseWorkbenchSessionCatalogInput {
@@ -704,8 +706,11 @@ export function useWorkbenchSessionCatalog({
     const sceneKey = makeWorkbenchSceneKey(owner);
     if (window.scenesByOwnerKey[sceneKey]) return;
     // Materializing a selected Session is part of its arrival. It must not create a duplicate
-    // history entry that Back can repeatedly restore and the catalog immediately recreate.
-    window.setScene(owner, materializeInitialWorkbenchScene(owner), { recordHistory: false });
+    // history entry that Back can repeatedly restore and the catalog immediately recreate, nor
+    // replace a Scene written since this render, such as a fork's inherited side panel.
+    window.setScene(owner, (previous) => previous ?? materializeInitialWorkbenchScene(owner), {
+      recordHistory: false,
+    });
   }, [active, window]);
 
   const seed = useCallback(
@@ -901,6 +906,11 @@ export function useWorkbenchSessionCatalog({
         const forked = await readCurrentProjectSessionDetail(result.sessionId);
         if (forked?.executionRef?.threadId !== result.threadId)
           throw new Error("Fork execution binding changed");
+        window.inheritForkedScene({
+          sourceSessionId: session.id,
+          targetSessionId: forked.id,
+          relocation: result.relocation,
+        });
         seedProjectSessionDetail(queryClient, forked);
         await refresh(result.projectId);
         return {
@@ -942,11 +952,16 @@ export function useWorkbenchSessionCatalog({
         },
       );
       if ("pendingWorktreeId" in result) return result;
+      window.inheritForkedScene({
+        sourceSessionId: session.id,
+        targetSessionId: result.session.id,
+        relocation: null,
+      });
       seedProjectSessionDetail(queryClient, result.session);
       await refresh(result.session.projectId);
       return result;
     },
-    [queryClient, refresh, resolveScene],
+    [queryClient, refresh, resolveScene, window],
   );
   const findById = useCallback(
     (sessionId: string) => known.find((candidate) => candidate.domain.id === sessionId) ?? null,
