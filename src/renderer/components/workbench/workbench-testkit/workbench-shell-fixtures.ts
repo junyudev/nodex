@@ -1,5 +1,4 @@
 import type {
-  AutomationInboxItem,
   CodexModelOption,
   Automation,
   CodexSidebarThreadItem,
@@ -100,7 +99,7 @@ export function makeAutomation(overrides: Partial<Automation> = {}): Automation 
       nextRunAt: new Date("2026-06-08T09:00:00.000Z").getTime(),
     },
     projectId: null,
-    notificationPolicy: null,
+    notificationPolicy: "when_reported",
     mode: "run",
     runbookPageId: null,
     runbookTitle: null,
@@ -118,31 +117,9 @@ export function makeAutomation(overrides: Partial<Automation> = {}): Automation 
     executionEnvironment: "worktree",
     localEnvironmentConfigPath: null,
     lastRunAt: null,
+    readiness: null,
     createdAt: new Date("2026-06-07T00:00:00.000Z").getTime(),
     updatedAt: new Date("2026-06-07T00:00:00.000Z").getTime(),
-    ...overrides,
-  };
-}
-
-export function makeAutomationInboxItem(
-  overrides: Partial<AutomationInboxItem> = {},
-): AutomationInboxItem {
-  return {
-    id: "run-alpha",
-    automationId: "automation-alpha",
-    automationName: "Alpha standup",
-    title: "Alpha standup run",
-    description: "Review the run.",
-    archivedAssistantMessage: null,
-    archivedUserMessage: null,
-    archivedReason: null,
-    sourceCwd: "/Users/asc/repo/nodex",
-    runId: "run-alpha",
-    sessionId: "session:run:alpha",
-    quiet: false,
-    readAt: null,
-    createdAt: 10,
-    status: "PENDING_REVIEW",
     ...overrides,
   };
 }

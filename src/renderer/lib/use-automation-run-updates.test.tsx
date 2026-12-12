@@ -4,14 +4,13 @@ import { render } from "@/test/dom";
 import { installWindowApi } from "@/test/browser-globals";
 import { TestQueryProvider } from "@/test/query";
 import type {
-  AutomationInboxItem,
+  AutomationAttention,
   AutomationRunsUpdatedEvent,
   CodexSidebarSnapshot,
   Automation,
 } from "./types";
 import { useSidebarThreadSyncModel } from "./use-sidebar-thread-sync-model";
-import { useAutomationRunsInbox } from "./use-automation-runs";
-import { useAutomationsQuery } from "./use-automations-query";
+import { useAutomationAttentionQuery, useAutomationsQuery } from "./use-automations-query";
 
 function makeAutomation(id: string): Automation {
   return {
@@ -27,7 +26,7 @@ function makeAutomation(id: string): Automation {
       nextRunAt: null,
     },
     projectId: null,
-    notificationPolicy: null,
+    notificationPolicy: "when_reported",
     mode: "run",
     runbookPageId: null,
     runbookTitle: null,
@@ -45,39 +44,29 @@ function makeAutomation(id: string): Automation {
     executionEnvironment: "local",
     localEnvironmentConfigPath: null,
     lastRunAt: null,
+    readiness: null,
     createdAt: 1,
     updatedAt: 1,
   };
 }
 
-function makeInboxItem(runId: string): AutomationInboxItem {
+function makeAttention(runIds: readonly string[]): AutomationAttention {
   return {
-    id: runId,
     automationId: "daily-report",
-    automationName: "Daily report",
-    title: "Daily report",
-    description: "Review the latest run.",
-    archivedAssistantMessage: null,
-    archivedUserMessage: null,
-    archivedReason: null,
-    sourceCwd: "/tmp/codex",
-    runId,
-    sessionId: "session:shared",
-    quiet: false,
-    readAt: null,
-    createdAt: 1,
-    status: "PENDING_REVIEW",
+    unreadRuns: runIds.map((runId) => ({ runId, sessionId: "session:shared" })),
+    running: false,
+    problem: null,
   };
 }
 
 function ScheduledAutomationRunUpdateHarness() {
   const automations = useAutomationsQuery();
-  const inbox = useAutomationRunsInbox(50);
+  const attention = useAutomationAttentionQuery();
   const sidebar = useSidebarThreadSyncModel({ projects: [] });
 
   return (
     <div data-testid="counts">
-      {automations.data?.length ?? -1}:{inbox.data?.items.length ?? -1}:
+      {automations.data?.length ?? -1}:{attention.data?.unreadTotal ?? -1}:
       {sidebar.snapshot.revision ?? 0}
     </div>
   );
@@ -96,7 +85,7 @@ function makeSidebarSnapshot(revision: number): CodexSidebarSnapshot {
 
 describe("clock Automation run update invalidation", () => {
   let scheduledItems: Automation[];
-  let inboxItems: AutomationInboxItem[];
+  let unreadRunIds: string[];
   let sidebarRevision = 1;
   let scheduledListCalls = 0;
   let inboxListCalls = 0;
@@ -106,7 +95,7 @@ describe("clock Automation run update invalidation", () => {
 
   beforeEach(() => {
     scheduledItems = [makeAutomation("daily-report")];
-    inboxItems = [makeInboxItem("thread-run-1")];
+    unreadRunIds = ["thread-run-1"];
     sidebarRevision = 1;
     scheduledListCalls = 0;
     inboxListCalls = 0;
@@ -121,19 +110,9 @@ describe("clock Automation run update invalidation", () => {
           return { items: scheduledItems };
         }
 
-        if (channel === "automations:runs:inbox-items") {
+        if (channel === "automations:attention") {
           inboxListCalls += 1;
-          return {
-            items: inboxItems,
-            unreadRunCounts: {
-              total: inboxItems.length,
-              automationIds: ["daily-report"],
-              unreadRuns: inboxItems.map((item) => ({
-                automationId: item.automationId,
-                runId: item.runId,
-              })),
-            },
-          };
+          return { items: [makeAttention(unreadRunIds)], unreadTotal: unreadRunIds.length };
         }
 
         if (channel === "codex:sidebar:snapshot") {
@@ -168,7 +147,7 @@ describe("clock Automation run update invalidation", () => {
     });
   });
 
-  test("refetches scheduled list and inbox queries after an automation run update", async () => {
+  test("refetches the Automation list and attention after an automation run update", async () => {
     const view = render(
       <TestQueryProvider>
         <ScheduledAutomationRunUpdateHarness />
@@ -179,7 +158,7 @@ describe("clock Automation run update invalidation", () => {
       expect(view.getByTestId("counts").textContent).toBe("1:1:1");
     });
     await waitFor(() => {
-      expect(runUpdateListeners.length).toBe(3);
+      expect(runUpdateListeners.length).toBe(2);
     });
     expect(scheduledListCalls).toBe(1);
     expect(inboxListCalls).toBe(1);
@@ -187,7 +166,7 @@ describe("clock Automation run update invalidation", () => {
     expect(sidebarSyncCalls).toBe(0);
 
     scheduledItems = [makeAutomation("daily-report"), makeAutomation("weekly-report")];
-    inboxItems = [makeInboxItem("thread-run-1"), makeInboxItem("thread-run-2")];
+    unreadRunIds = ["thread-run-1", "thread-run-2"];
     sidebarRevision = 2;
 
     await act(async () => {

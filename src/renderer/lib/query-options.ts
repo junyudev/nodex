@@ -16,7 +16,6 @@ import {
 } from "./project-session-summary-window";
 import { librarySessionSummaryLaneInput, readSessionSummaryLane } from "./session-summary-lanes";
 import type {
-  AutomationRunsInboxResponse,
   CodexComposerChatGptConversationListResult,
   CodexComposerPlugin,
   CodexComposerSiteListResult,
@@ -244,22 +243,29 @@ export function automationsListQueryOptions() {
   });
 }
 
-export function automationDecisionsQueryOptions(automationId: string) {
-  return queryOptions({
-    queryKey: queryKeys.automations.decisions(automationId),
-    queryFn: async () => {
-      const response = await invoke("automations:decisions:list", { automationId, limit: 20 });
-      return response.items;
-    },
+/** How many occurrences one page of an Automation's history holds. */
+export const AUTOMATION_HISTORY_PAGE_SIZE = 30;
+
+/** An Automation's occurrences, newest first, a page at a time. */
+export function automationHistoryQueryOptions(automationId: string) {
+  return infiniteQueryOptions({
+    queryKey: queryKeys.automations.history(automationId),
+    queryFn: ({ pageParam }) =>
+      invoke("automations:history", {
+        automationId,
+        limit: AUTOMATION_HISTORY_PAGE_SIZE,
+        cursor: pageParam,
+      }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (page) => page.nextCursor,
     staleTime: 10_000,
   });
 }
 
-export function automationRunsInboxQueryOptions(limit = 200) {
+export function automationAttentionQueryOptions() {
   return queryOptions({
-    queryKey: queryKeys.automationRuns.inbox(limit),
-    queryFn: () =>
-      invoke("automations:runs:inbox-items", limit) as Promise<AutomationRunsInboxResponse>,
+    queryKey: queryKeys.automations.attention(),
+    queryFn: () => invoke("automations:attention"),
     staleTime: 30_000,
   });
 }

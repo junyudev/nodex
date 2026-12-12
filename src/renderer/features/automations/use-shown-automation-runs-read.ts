@@ -3,8 +3,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useConversationWindowFocus } from "@/features/local-conversation/use-conversation-read-state";
 import { setAutomationRunReadState } from "@/lib/automations-runtime";
 import { queryKeys } from "@/lib/query-keys";
-import type { AutomationRunsInboxResponse } from "@/lib/types";
-import { useAutomationRunsInbox } from "@/lib/use-automation-runs";
+import type { AutomationAttentionResponse } from "@/lib/types";
+import { useAutomationAttentionQuery } from "@/lib/use-automations-query";
 import { applyOptimisticRunsRead } from "./automation-cache";
 import { unreadRunIdsForSession } from "./automation-model";
 
@@ -22,9 +22,9 @@ export function useShownAutomationRunsRead({
 }) {
   const queryClient = useQueryClient();
   const focused = useConversationWindowFocus();
-  const items = useAutomationRunsInbox().data?.items;
+  const attention = useAutomationAttentionQuery().data?.items;
   const unreadRunIds =
-    sessionId && shown && focused && items ? unreadRunIdsForSession(items, sessionId) : [];
+    sessionId && shown && focused && attention ? unreadRunIdsForSession(attention, sessionId) : [];
   const unreadRunKey = unreadRunIds.join("\n");
   // Each run is tried once, so one that cannot be updated is not retried on every refresh.
   const attempted = useRef(new Set<string>());
@@ -33,13 +33,13 @@ export function useShownAutomationRunsRead({
     if (runIds.length === 0) return;
     for (const runId of runIds) attempted.current.add(runId);
     const readAt = Date.now();
-    const runsKey = { queryKey: queryKeys.automationRuns.all() };
-    queryClient.setQueriesData<AutomationRunsInboxResponse>(runsKey, (runs) =>
-      applyOptimisticRunsRead(runs, runIds, readAt),
+    queryClient.setQueryData<AutomationAttentionResponse>(
+      queryKeys.automations.attention(),
+      (attention) => applyOptimisticRunsRead(attention, runIds),
     );
     // Read state is advisory: the refresh shows a run that failed to update as unread again.
     void Promise.allSettled(
       runIds.map((runId) => setAutomationRunReadState({ runId, readAt })),
-    ).then(() => queryClient.invalidateQueries(runsKey));
+    ).then(() => queryClient.invalidateQueries({ queryKey: queryKeys.automations.all() }));
   }, [unreadRunKey, queryClient]);
 }

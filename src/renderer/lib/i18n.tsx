@@ -22,6 +22,14 @@ export type { MessageDescriptor } from "../../shared/i18n/messages";
 export type { IntlShape } from "react-intl";
 
 /**
+ * A table of messages whose sentences take values, keyed by name. Declare it as
+ * `messageTable(defineMessages({ … }))` so each entry formats with any values it names.
+ */
+export const messageTable = <K extends string>(
+  messages: Record<K, MessageDescriptor>,
+): Record<K, MessageDescriptor> => messages;
+
+/**
  * The renderer's formatter for the window's display language. The language itself lives in the
  * framework-free `app-locale` store; this binds it to React, so components read it with
  * `useIntl()`, non-React helpers call `getIntl()`, and neither needs a provider in tests.

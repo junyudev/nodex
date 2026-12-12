@@ -334,16 +334,15 @@ export const queryKeys = {
   automations: {
     all: () => spaceQueryKey(["automations"] as const),
     list: () => spaceQueryKey(["automations", "list"] as const),
-    decisions: (automationId: string) =>
-      spaceQueryKey(["automations", "decisions", automationId] as const),
+    /** One Automation's occurrences, newest first. */
+    history: (automationId: string) =>
+      spaceQueryKey(["automations", "history", automationId] as const),
+    /** Unread, running and failing state for every Automation. */
+    attention: () => spaceQueryKey(["automations", "attention"] as const),
   },
   sources: {
     all: () => spaceQueryKey(["sources"] as const),
     automationOptions: () => spaceQueryKey(["sources", "automationOptions"] as const),
-  },
-  automationRuns: {
-    all: () => spaceQueryKey(["automationRuns"] as const),
-    inbox: (limit: number) => spaceQueryKey(["automationRuns", "inbox", limit] as const),
   },
   codexBackgroundTerminals: {
     all: () => spaceQueryKey(["codexBackgroundTerminals"] as const),

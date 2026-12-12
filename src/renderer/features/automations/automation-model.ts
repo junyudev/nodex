@@ -1,5 +1,26 @@
-import { getIntl, type MessageDescriptor, defineMessage, type IntlShape } from "@/lib/i18n";
-import type { AutomationInboxItem, Automation, AutomationMode } from "@/lib/types";
+import {
+  getIntl,
+  type MessageDescriptor,
+  defineMessage,
+  defineMessages,
+  type IntlShape,
+} from "@/lib/i18n";
+import type {
+  Automation,
+  AutomationAttention,
+  AutomationFailure,
+  AutomationMode,
+  AutomationOccurrence,
+  AutomationOccurrenceOutcome,
+  AutomationProblemSummary,
+} from "@/lib/types";
+import {
+  AUTOMATION_OUTCOME_LABELS,
+  formatOccurrenceDetail,
+  occurrenceIsLive,
+  occurrenceIsUnread,
+  occurrenceSessionId,
+} from "./automation-history";
 import {
   formatWorkbenchAutomationScheduleLabel,
   resolveWorkbenchAutomationScheduleConfig,
@@ -23,17 +44,19 @@ export interface AutomationStatusFilter {
 
 export const ALL_AUTOMATION_STATUSES: AutomationStatusFilter = { active: true, paused: true };
 
+/** One occurrence as a sidebar row beneath its Automation. */
 export interface AutomationRunRowModel {
-  readonly runId: string;
+  readonly occurrenceId: string;
+  /** The chat it reached; an occurrence that never started opens its Automation instead. */
   readonly sessionId: string | null;
+  readonly outcome: AutomationOccurrenceOutcome;
   readonly title: string;
-  /** When the run started, which tells runs of one Automation apart. */
-  readonly createdAt: number;
+  /** When it fell due or was asked for, which tells runs of one Automation apart. */
+  readonly at: number;
   readonly isRunning: boolean;
   readonly isUnread: boolean;
   /** Finished without asking for attention. */
   readonly isQuiet: boolean;
-  readonly canOpen: boolean;
 }
 
 export interface AutomationRowModel {
@@ -44,14 +67,16 @@ export interface AutomationRowModel {
   readonly isPaused: boolean;
   readonly isRunning: boolean;
   readonly hasUnreadRuns: boolean;
+  /** Its configuration stops it from starting; the subtitle says why. */
+  readonly cantRun: boolean;
+  /** It failed and its Owner has an open Problem about it. */
+  readonly problem: AutomationProblemSummary | null;
   /** Each due run waits in the Inbox for the user before it starts. */
   readonly asksFirst: boolean;
   /** A due run is waiting in the Inbox now. */
   readonly waitingInInbox: boolean;
   /** Cron tasks with runs open as a folder of their runs; Heartbeats open their chat. */
   readonly canExpand: boolean;
-  /** Visible runs, newest first. */
-  readonly runs: readonly AutomationRunRowModel[];
 }
 
 export function formatAutomationScheduleLabel(
@@ -223,57 +248,112 @@ export function deriveAutomationName(prompt: string): string {
   return `${words.replace(/[\s,;:.-]+$/u, "")}…`;
 }
 
-export function formatAutomationRunTitle(item: AutomationInboxItem, intl = getIntl()): string {
-  if (item.status === "IN_PROGRESS")
+/** What a sidebar run row says: its report when it has one, else what became of it. */
+export function formatAutomationRunTitle(
+  occurrence: AutomationOccurrence,
+  intl: IntlShape = getIntl(),
+): string {
+  if (occurrence.outcome === "reported") {
+    const summary = formatOccurrenceDetail(occurrence, { intl });
+    if (summary) return summary;
+  }
+  if (occurrence.outcome === "waiting")
     return intl.formatMessage({
-      id: "automations.automationModel.runningNow",
-      defaultMessage: "Running now",
+      id: "automations.automationModel.waitingInInbox",
+      defaultMessage: "Waiting in Inbox",
     });
-  return (
-    item.title?.trim() ||
-    intl.formatMessage({
-      id: "automations.automationModel.runCompleted",
-      defaultMessage: "Run completed",
-    })
-  );
-}
-
-/** A finished run nobody has looked at yet; a run still in progress has nothing to read. */
-function isUnreadRun(item: AutomationInboxItem): boolean {
-  return item.readAt === null && (item.status === "PENDING_REVIEW" || item.status === "ACCEPTED");
+  return intl.formatMessage(AUTOMATION_OUTCOME_LABELS[occurrence.outcome]);
 }
 
 /** The unread runs whose chat is `sessionId`: one for a cron run, every unseen beat of a heartbeat. */
 export function unreadRunIdsForSession(
-  items: readonly AutomationInboxItem[],
+  attention: readonly AutomationAttention[],
   sessionId: string,
 ): string[] {
-  return items
-    .filter((item) => item.sessionId === sessionId && isUnreadRun(item))
-    .map((item) => item.runId);
+  return attention.flatMap((item) =>
+    item.unreadRuns.filter((run) => run.sessionId === sessionId).map((run) => run.runId),
+  );
 }
 
 export function buildAutomationRunRows(
-  items: readonly AutomationInboxItem[],
-  automationId: string,
-  intl = getIntl(),
+  occurrences: readonly AutomationOccurrence[],
+  intl: IntlShape = getIntl(),
 ): AutomationRunRowModel[] {
-  return items
-    .filter((item) => item.automationId === automationId && item.status !== "ARCHIVED")
-    .toSorted((left, right) => right.createdAt - left.createdAt)
-    .map((item) => {
-      const sessionId = item.sessionId?.trim() || null;
-      return {
-        runId: item.runId,
-        sessionId,
-        title: formatAutomationRunTitle(item, intl),
-        createdAt: item.createdAt,
-        isRunning: item.status === "IN_PROGRESS",
-        isUnread: isUnreadRun(item),
-        isQuiet: item.quiet,
-        canOpen: sessionId !== null,
-      };
-    });
+  return occurrences.map((occurrence) => {
+    const sessionId = occurrenceSessionId(occurrence);
+    return {
+      occurrenceId: occurrence.id,
+      sessionId,
+      outcome: occurrence.outcome,
+      title: formatAutomationRunTitle(occurrence, intl),
+      at: occurrence.occurredAt,
+      isRunning: occurrenceIsLive(occurrence),
+      isUnread: occurrenceIsUnread(occurrence),
+      isQuiet: QUIET_OUTCOMES.has(occurrence.outcome),
+    };
+  });
+}
+
+/** Outcomes that asked for nothing, which read dimmed. */
+const QUIET_OUTCOMES: ReadonlySet<AutomationOccurrenceOutcome> = new Set([
+  "quiet",
+  "stopped",
+  "skipped",
+  "withdrawn",
+  "not_matched",
+  "dry_run",
+]);
+
+/** The few words a sidebar row has for why its Automation can't start. */
+const CANT_RUN_REASONS = defineMessages({
+  model: { id: "automations.automationModel.cantRunModel", defaultMessage: "model off" },
+  modelGone: {
+    id: "automations.automationModel.cantRunModelGone",
+    defaultMessage: "model unavailable",
+  },
+  agent: { id: "automations.automationModel.cantRunAgent", defaultMessage: "Agent unavailable" },
+  folder: { id: "automations.automationModel.cantRunFolder", defaultMessage: "folder missing" },
+  project: {
+    id: "automations.automationModel.cantRunProject",
+    defaultMessage: "Project unavailable",
+  },
+  runbook: { id: "automations.automationModel.cantRunRunbook", defaultMessage: "runbook deleted" },
+  chat: { id: "automations.automationModel.cantRunChat", defaultMessage: "chat unavailable" },
+  owner: { id: "automations.automationModel.cantRunOwner", defaultMessage: "owner left" },
+  other: { id: "automations.automationModel.cantRunOther", defaultMessage: "needs a fix" },
+});
+
+function cantRunReason(failure: AutomationFailure): MessageDescriptor {
+  switch (failure.code) {
+    case "model_off":
+      return CANT_RUN_REASONS.model;
+    case "model_unavailable":
+      return CANT_RUN_REASONS.modelGone;
+    case "agent_unavailable":
+      return CANT_RUN_REASONS.agent;
+    case "no_folder":
+    case "folder_missing":
+      return CANT_RUN_REASONS.folder;
+    case "project_unavailable":
+      return CANT_RUN_REASONS.project;
+    case "runbook_missing":
+      return CANT_RUN_REASONS.runbook;
+    case "chat_unavailable":
+    case "chat_agent_mismatch":
+      return CANT_RUN_REASONS.chat;
+    case "owner_unavailable":
+      return CANT_RUN_REASONS.owner;
+    default:
+      return CANT_RUN_REASONS.other;
+  }
+}
+
+/** `Can't run · model off`, for an active Automation whose next run would not start. */
+export function formatAutomationCantRun(failure: AutomationFailure, intl: IntlShape = getIntl()) {
+  return intl.formatMessage(
+    { id: "automations.automationModel.cantRunValue", defaultMessage: "Can’t run · {reason}" },
+    { reason: intl.formatMessage(cantRunReason(failure)) },
+  );
 }
 
 function compareAutomations(left: Automation, right: Automation) {
@@ -292,22 +372,21 @@ function compareAutomations(left: Automation, right: Automation) {
  */
 export function buildAutomationRows({
   automations,
-  runItems,
-  unreadAutomationIds,
+  attention,
   filter = ALL_AUTOMATION_STATUSES,
   query = "",
   now,
   intl = getIntl(),
 }: {
   readonly automations: readonly Automation[];
-  readonly runItems: readonly AutomationInboxItem[];
-  readonly unreadAutomationIds: ReadonlySet<string>;
+  readonly attention: readonly AutomationAttention[];
   readonly filter?: AutomationStatusFilter;
   readonly query?: string;
   readonly now: Date;
   readonly intl?: IntlShape;
 }): AutomationRowModel[] {
   const normalizedQuery = query.trim().toLocaleLowerCase();
+  const attentionById = new Map(attention.map((item) => [item.automationId, item]));
   return automations
     .filter((automation) => automation.status !== "DELETED")
     .filter((automation) => (automation.status === "PAUSED" ? filter.paused : filter.active))
@@ -317,7 +396,9 @@ export function buildAutomationRows({
     )
     .toSorted(compareAutomations)
     .map((automation) => {
-      const runs = buildAutomationRunRows(runItems, automation.id, intl);
+      const state = attentionById.get(automation.id);
+      const cantRun = automation.status === "ACTIVE" ? automation.readiness : null;
+      const isRunning = state?.running ?? false;
       return {
         automation,
         title:
@@ -326,16 +407,23 @@ export function buildAutomationRows({
             id: "automations.automationModel.untitledAutomation",
             defaultMessage: "Untitled automation",
           }),
-        subtitle: formatAutomationSubtitle(automation, now, intl),
+        subtitle: cantRun
+          ? formatAutomationCantRun(cantRun, intl)
+          : formatAutomationSubtitle(automation, now, intl),
+        cantRun: cantRun !== null,
         scheduleLabel: formatAutomationScheduleLabel(automation, intl),
         isPaused: automation.status === "PAUSED",
-        isRunning: runs.some((run) => run.isRunning),
-        hasUnreadRuns: unreadAutomationIds.has(automation.id),
+        isRunning,
+        hasUnreadRuns: (state?.unreadRuns.length ?? 0) > 0,
+        problem: state?.problem ?? null,
         asksFirst: automation.mode === "ask_first",
         waitingInInbox: automation.heldDecision !== null,
         canExpand:
-          automation.kind === "cron" && (runs.length > 0 || automation.heldDecision !== null),
-        runs,
+          automation.kind === "cron" &&
+          (automation.lastRunAt !== null ||
+            automation.heldDecision !== null ||
+            isRunning ||
+            state?.problem != null),
       };
     });
 }

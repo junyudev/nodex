@@ -1,12 +1,23 @@
 import { describe, expect, test } from "vite-plus/test";
-import type { Automation, AutomationInboxItem } from "@/lib/types";
+import type {
+  Automation,
+  AutomationAttention,
+  AutomationOccurrence,
+  AutomationOccurrenceOutcome,
+} from "@/lib/types";
 import {
   applyOptimisticAutomationUpdate,
   applyOptimisticRunsRead,
   buildAutomationStatusUpdate,
 } from "./automation-cache";
 import {
+  foldAutomationHistory,
+  formatOccurrenceDetail,
+  occurrenceCaughtUp,
+} from "./automation-history";
+import {
   buildAutomationRows,
+  buildAutomationRunRows,
   deriveAutomationName,
   formatAutomationConfirmation,
   formatAutomationNextRunDate,
@@ -31,7 +42,7 @@ describe("automation cache", () => {
     status: "ACTIVE",
     projectId: "project",
     targetSessionId: null,
-    notificationPolicy: null,
+    notificationPolicy: "when_reported",
     mode: "ask_first",
     runbookPageId: "page:runbook",
     runbookTitle: null,
@@ -46,6 +57,7 @@ describe("automation cache", () => {
     executionEnvironment: "worktree",
     localEnvironmentConfigPath: null,
     lastRunAt: null,
+    readiness: null,
     createdAt: 0,
     updatedAt: 0,
   };
@@ -90,39 +102,27 @@ describe("automation cache", () => {
     });
   });
 
-  test("marking runs read clears them from the unread counts and leaves other runs unread", () => {
-    const item = (runId: string, automationId: string): AutomationInboxItem => ({
-      id: runId,
+  test("marking runs read clears them from attention and leaves other runs unread", () => {
+    const attention = (automationId: string, runIds: string[]): AutomationAttention => ({
       automationId,
-      automationName: null,
-      title: null,
-      description: null,
-      archivedAssistantMessage: null,
-      archivedUserMessage: null,
-      archivedReason: null,
-      sourceCwd: null,
-      runId,
-      sessionId: "chat",
-      quiet: false,
-      readAt: null,
-      createdAt: 1,
-      status: "PENDING_REVIEW",
+      unreadRuns: runIds.map((runId) => ({ runId, sessionId: "chat" })),
+      running: false,
+      problem: null,
     });
-    const items = [item("beat-1", "heartbeat"), item("beat-2", "heartbeat"), item("run", "cron")];
-    const unreadRuns = items.map(({ automationId, runId }) => ({ automationId, runId }));
 
     const next = applyOptimisticRunsRead(
-      { items, unreadRunCounts: { total: 3, automationIds: ["heartbeat", "cron"], unreadRuns } },
+      {
+        items: [attention("heartbeat", ["beat-1", "beat-2"]), attention("cron", ["run"])],
+        unreadTotal: 3,
+      },
       ["beat-1", "beat-2"],
-      42,
     );
 
-    expect(next?.items.map((entry) => entry.readAt)).toEqual([42, 42, null]);
-    expect(next?.unreadRunCounts).toEqual({
-      total: 1,
-      automationIds: ["cron"],
-      unreadRuns: [{ automationId: "cron", runId: "run" }],
-    });
+    expect(next?.items.map((item) => item.unreadRuns.map((run) => run.runId))).toEqual([
+      [],
+      ["run"],
+    ]);
+    expect(next?.unreadTotal).toBe(1);
   });
 });
 
@@ -156,7 +156,7 @@ describe("automation model", () => {
       status: "ACTIVE",
       projectId: null,
       targetSessionId: null,
-      notificationPolicy: null,
+      notificationPolicy: "when_reported",
       mode: "run",
       ownerMemberId: "member:owner",
       conditionText: "Every Monday at 9",
@@ -174,32 +174,65 @@ describe("automation model", () => {
       executionEnvironment: "local",
       localEnvironmentConfigPath: null,
       lastRunAt: null,
+      readiness: null,
       createdAt: 0,
       updatedAt: 0,
       ...overrides,
     };
   }
 
-  function run(overrides: Partial<AutomationInboxItem> = {}): AutomationInboxItem {
+  function occurrence(
+    id: string,
+    outcome: AutomationOccurrenceOutcome,
+    overrides: Partial<AutomationOccurrence> = {},
+  ): AutomationOccurrence {
     return {
-      id: "run",
+      id,
       automationId: "task",
-      automationName: "Task",
-      title: null,
-      description: null,
-      archivedAssistantMessage: null,
-      archivedUserMessage: null,
-      archivedReason: null,
-      sourceCwd: null,
-      runId: "run",
-      sessionId: "session-run",
-      quiet: false,
-      readAt: null,
-      createdAt: 1,
-      status: "PENDING_REVIEW",
+      trigger: "schedule",
+      mode: "run",
+      occurredAt: 1_000,
+      firstDueAt: 1_000,
+      lastDueAt: 1_000,
+      missedCount: 0,
+      outcome,
+      failure: null,
+      attempts: 1,
+      reason: null,
+      matched: null,
+      pageId: null,
+      runs: [],
+      archivedAt: null,
+      createdAt: 1_000,
+      settledAt: null,
       ...overrides,
     };
   }
+
+  function run(
+    runId: string,
+    overrides: Partial<AutomationOccurrence["runs"][number]> = {},
+  ): AutomationOccurrence["runs"][number] {
+    return {
+      runId,
+      sessionId: `chat-${runId}`,
+      pageId: null,
+      sourceCwd: null,
+      state: "quiet",
+      summary: null,
+      readAt: null,
+      createdAt: 1_000,
+      settledAt: null,
+      ...overrides,
+    };
+  }
+
+  const modelOff = {
+    stage: "admission",
+    code: "model_off",
+    params: { model: "GPT-6.1 Sol", agent: "Codex" },
+    detail: "gpt-6.1-sol on Codex is off in Settings → Agents.",
+  } as const;
 
   describe("automation model", () => {
     test("Dry run describes its next dry run and keeps the Automation's saved time zone", () => {
@@ -250,12 +283,7 @@ describe("automation model", () => {
       expect(formatAutomationConfirmation(task({ mode: "ask_first" }))).toMatch(
         /^Next decision: .+\. It will wait in the Inbox\.$/u,
       );
-      const [row] = buildAutomationRows({
-        automations: [waiting],
-        runItems: [],
-        unreadAutomationIds: new Set(),
-        now: NOW,
-      });
+      const [row] = buildAutomationRows({ automations: [waiting], attention: [], now: NOW });
       // A waiting run opens the folder even before the task has run.
       expect(row).toMatchObject({ asksFirst: true, waitingInInbox: true, canExpand: true });
     });
@@ -283,56 +311,155 @@ describe("automation model", () => {
       ];
       const rows = (input: Parameters<typeof buildAutomationRows>[0]) =>
         buildAutomationRows(input).map((row) => row.automation.id);
-      const base = { automations, runItems: [], unreadAutomationIds: new Set<string>(), now: NOW };
+      const base = { automations, attention: [], now: NOW };
 
       expect(rows(base)).toEqual(["soon", "later", "event", "paused"]);
       expect(rows({ ...base, filter: { active: false, paused: true } })).toEqual(["paused"]);
       expect(rows({ ...base, query: "DIGEST" })).toEqual(["paused"]);
     });
 
-    test("cron tasks with runs become folders of their newest unarchived runs", () => {
+    test("a failing task says why it can't run and carries its open Problem", () => {
       const [row] = buildAutomationRows({
-        automations: [task()],
-        runItems: [
-          run({ runId: "old", createdAt: 1, title: "Found two regressions", readAt: 5 }),
-          run({ runId: "new", createdAt: 3, status: "IN_PROGRESS", sessionId: null }),
-          run({ runId: "archived", createdAt: 2, status: "ARCHIVED" }),
-          run({ runId: "other", automationId: "other-task" }),
+        automations: [task({ readiness: modelOff, lastRunAt: 1 })],
+        attention: [
+          {
+            automationId: "task",
+            unreadRuns: [{ runId: "run", sessionId: "chat" }],
+            running: true,
+            problem: {
+              problemId: "problem",
+              failure: modelOff,
+              consecutiveFailures: 2,
+              lastFailureAt: 2,
+            },
+          },
         ],
-        unreadAutomationIds: new Set(["task"]),
         now: NOW,
       });
 
-      expect(row?.canExpand).toBe(true);
-      expect(row?.isRunning).toBe(true);
-      expect(row?.hasUnreadRuns).toBe(true);
-      expect(row?.runs.map((entry) => [entry.runId, entry.title, entry.canOpen])).toEqual([
-        ["new", "Running now", false],
-        ["old", "Found two regressions", true],
+      expect(row).toMatchObject({
+        subtitle: "Can’t run · model off",
+        cantRun: true,
+        isRunning: true,
+        hasUnreadRuns: true,
+        canExpand: true,
+      });
+      expect(row?.problem?.consecutiveFailures).toBe(2);
+      // A paused task makes no prediction about a run it won't attempt.
+      const [paused] = buildAutomationRows({
+        automations: [task({ status: "PAUSED", readiness: modelOff })],
+        attention: [],
+        now: NOW,
+      });
+      expect(paused).toMatchObject({ cantRun: false, subtitle: "Paused · Mondays at 9:00 AM" });
+    });
+
+    test("sidebar runs name their report or their outcome and open the chat they reached", () => {
+      const rows = buildAutomationRunRows([
+        occurrence("running", "running", {
+          runs: [run("r1", { state: "running", sessionId: "chat-1" })],
+        }),
+        occurrence("reported", "reported", {
+          runs: [run("r2", { state: "reported", summary: "## Traffic up 38%\nDetails" })],
+        }),
+        occurrence("failed", "did_not_start", { failure: modelOff }),
+      ]);
+
+      expect(
+        rows.map((row) => [
+          row.occurrenceId,
+          row.title,
+          row.sessionId,
+          row.isUnread,
+          row.isRunning,
+        ]),
+      ).toEqual([
+        ["running", "Running", "chat-1", false, true],
+        ["reported", "Traffic up 38%", "chat-r2", true, false],
+        ["failed", "Didn’t start", null, false, false],
       ]);
     });
 
-    test("a chat's unread runs are its finished, unseen ones: every such beat of a heartbeat", () => {
-      const items = [
-        run({ runId: "beat-1", sessionId: "chat" }),
-        run({ runId: "beat-2", sessionId: "chat", status: "ACCEPTED" }),
-        run({ runId: "seen", sessionId: "chat", readAt: 5 }),
-        run({ runId: "running", sessionId: "chat", status: "IN_PROGRESS" }),
-        run({ runId: "archived", sessionId: "chat", status: "ARCHIVED" }),
-        run({ runId: "elsewhere", sessionId: "other-chat" }),
+    test("a chat's unread runs are the reported runs it holds: every such beat of a heartbeat", () => {
+      const attention: AutomationAttention[] = [
+        {
+          automationId: "heartbeat",
+          unreadRuns: [
+            { runId: "beat-1", sessionId: "chat" },
+            { runId: "beat-2", sessionId: "chat" },
+          ],
+          running: false,
+          problem: null,
+        },
+        {
+          automationId: "cron",
+          unreadRuns: [{ runId: "elsewhere", sessionId: "other-chat" }],
+          running: false,
+          problem: null,
+        },
       ];
 
-      expect(unreadRunIdsForSession(items, "chat")).toEqual(["beat-1", "beat-2"]);
+      expect(unreadRunIdsForSession(attention, "chat")).toEqual(["beat-1", "beat-2"]);
     });
 
     test("Heartbeats never expand because each opens its chat", () => {
       const [row] = buildAutomationRows({
-        automations: [task({ kind: "heartbeat", targetSessionId: "chat" })],
-        runItems: [run()],
-        unreadAutomationIds: new Set(),
+        automations: [task({ kind: "heartbeat", targetSessionId: "chat", lastRunAt: 1 })],
+        attention: [],
         now: NOW,
       });
       expect(row?.canExpand).toBe(false);
+    });
+
+    test("history folds streaks of quiet runs but always shows the newest on its own", () => {
+      const history = [
+        occurrence("q1", "quiet"),
+        occurrence("q2", "quiet"),
+        occurrence("q3", "quiet"),
+        occurrence("q4", "quiet"),
+        occurrence("f", "did_not_start", { failure: modelOff }),
+        occurrence("q5", "quiet"),
+        occurrence("q6", "quiet"),
+        occurrence("n1", "not_matched"),
+        occurrence("n2", "not_matched"),
+        occurrence("n3", "not_matched"),
+      ];
+
+      expect(
+        foldAutomationHistory(history).map((entry) =>
+          entry.kind === "fold"
+            ? `${entry.outcome}×${entry.occurrences.length}`
+            : entry.occurrence.id,
+        ),
+      ).toEqual(["q1", "quiet×3", "f", "q5", "q6", "not_matched×3"]);
+    });
+
+    test("a run's line explains its failure, report, or a scheduled time it caught up on", () => {
+      expect(formatOccurrenceDetail(occurrence("f", "did_not_start", { failure: modelOff }))).toBe(
+        "GPT-6.1 Sol is off in Settings → Agents",
+      );
+      expect(
+        formatOccurrenceDetail(
+          occurrence("t", "failed", {
+            failure: {
+              stage: "running",
+              code: "timed_out",
+              params: { minutes: "14" },
+              detail: null,
+            },
+          }),
+        ),
+      ).toBe("It ran longer than 14 minutes and was stopped");
+      const late = occurrence("late", "quiet", {
+        occurredAt: Date.parse("2026-12-01T01:00:00Z"),
+        createdAt: Date.parse("2026-12-01T02:12:00Z"),
+        settledAt: Date.parse("2026-12-01T02:16:00Z"),
+        runs: [run("r", { state: "quiet", createdAt: Date.parse("2026-12-01T02:12:00Z") })],
+      });
+      expect(occurrenceCaughtUp(late)).toBe(true);
+      expect(formatOccurrenceDetail(late, { timezone: "Asia/Singapore" })).toBe(
+        "Caught up: Nodex wasn’t running at 9:00 AM · 4 minutes",
+      );
     });
 
     test("a task created without a name is named after the first line of its instructions", () => {

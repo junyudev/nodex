@@ -2,7 +2,7 @@ import { FormattedMessage, useIntl } from "@/lib/i18n";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { useEffect, useState, type FormEvent } from "react";
 import { motion, useReducedMotion } from "motion/react";
-import { AutomationRecentDecisions } from "./automation-recent-decisions";
+import { AutomationReadinessBanner, AutomationRunHistory } from "./automation-run-history";
 import {
   AutomationTemplateColorIcon,
   ChevronRightIcon,
@@ -198,12 +198,17 @@ function ReplyComposer({ onSend }: { onSend: (message: string) => Promise<void> 
 function AutomationConversation({
   task,
   isNew,
+  busy,
   onEdit,
+  onRunNow,
   onReply,
 }: {
   task: Automation;
   isNew: boolean;
+  /** A save or Run now for this task is in flight. */
+  busy: boolean;
   onEdit: () => void;
+  onRunNow: () => void;
   onReply: (message: string) => Promise<void>;
 }) {
   const intl = useIntl();
@@ -239,6 +244,7 @@ function AutomationConversation({
           </motion.div>
           <motion.div className="group flex flex-col gap-3" {...enter(0.35)}>
             <p className={THREAD_VISUAL_TOKENS.assistantBody}>{confirmation}</p>
+            <AutomationReadinessBanner automation={task} onRunNow={onRunNow} />
             <motion.div {...enter(0.6)}>
               <button
                 type="button"
@@ -302,10 +308,7 @@ function AutomationConversation({
               </ThreadMessageActionRow>
             </motion.div>
           </motion.div>
-          <AutomationRecentDecisions
-            automationId={task.id}
-            timezone={task.trigger.kind === "clock" ? task.trigger.timezone : undefined}
-          />
+          <AutomationRunHistory automation={task} busy={busy} onRunNow={onRunNow} />
         </div>
       </div>
       <div className="mx-auto w-full max-w-(--thread-content-max-width) shrink-0 px-toolbar pb-4">
@@ -362,7 +365,7 @@ export function AutomationsRoute({
       projectId: route.projectId,
     };
   } else if (route.automationMode === "edit" && selected) {
-    request = { kind: "edit", task: selected };
+    request = { kind: "edit", task: selected, field: route.automationField };
   }
 
   return (
@@ -372,9 +375,11 @@ export function AutomationsRoute({
           key={selected.id}
           task={selected}
           isNew={selected.id === createdTaskId}
+          busy={tasks.pendingTaskId === selected.id}
           onEdit={() =>
             onNavigate(buildAutomationsPath({ automationId: selected.id, automationMode: "edit" }))
           }
+          onRunNow={() => void tasks.runNow(selected, { showsHistory: true })}
           onReply={(message) => onReplyAboutTask(selected, message)}
         />
       ) : (

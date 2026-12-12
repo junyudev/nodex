@@ -4,17 +4,23 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/components/ui/toast";
 import {
-  archiveAutomationRun,
+  archiveAutomationOccurrence,
   createAutomation,
   deleteAutomation,
   runAutomationNow,
   updateAutomation,
 } from "@/lib/automations-runtime";
 import { readableIpcError } from "@/lib/ipc-error-message";
+import { formatAutomationFailure } from "../../../shared/automation-failure";
+import { readAutomationRunNowFailure } from "../../../shared/automation-run-now-error";
 import { queryKeys } from "@/lib/query-keys";
-import { useAutomationRunsInbox } from "@/lib/use-automation-runs";
-import { useAutomationsQuery } from "@/lib/use-automations-query";
-import type { Automation, AutomationCreateInput, AutomationUpdateInput } from "@/lib/types";
+import { useAutomationAttentionQuery, useAutomationsQuery } from "@/lib/use-automations-query";
+import type {
+  Automation,
+  AutomationAttention,
+  AutomationCreateInput,
+  AutomationUpdateInput,
+} from "@/lib/types";
 import {
   applyOptimisticAutomationUpdate,
   buildAutomationStatusUpdate,
@@ -23,6 +29,7 @@ import {
 } from "./automation-cache";
 
 const EMPTY_TASKS: readonly Automation[] = [];
+const EMPTY_ATTENTION: readonly AutomationAttention[] = [];
 
 function showMutationError(title: string, error: unknown): void {
   toast.danger(title, { description: readableIpcError(error) || undefined });
@@ -36,19 +43,13 @@ export function useAutomations() {
   const intl = useIntl();
   const queryClient = useQueryClient();
   const tasksQuery = useAutomationsQuery();
-  const runsQuery = useAutomationRunsInbox();
+  const attentionQuery = useAutomationAttentionQuery();
   const [pendingTaskId, setPendingTaskId] = useState<string | null>(null);
   const tasks = tasksQuery.data ?? EMPTY_TASKS;
-  const runItems = runsQuery.data?.items ?? [];
-  const unreadTaskIds = new Set(runsQuery.data?.unreadRunCounts.automationIds ?? []);
+  const attention = attentionQuery.data?.items ?? EMPTY_ATTENTION;
   const listKey = queryKeys.automations.list();
 
-  const refresh = async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: queryKeys.automations.all() }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.automationRuns.all() }),
-    ]);
-  };
+  const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.automations.all() });
 
   const saveUpdate = async (
     update: AutomationUpdateInput,
@@ -119,33 +120,47 @@ export function useAutomations() {
   const setTaskStatus = (task: Automation, status: "ACTIVE" | "PAUSED") =>
     saveUpdate(buildAutomationStatusUpdate(task, status));
 
-  const runNow = async (task: Automation): Promise<void> => {
+  /**
+   * Starts a run at once. Its row appears in the task's history as soon as Core records it, so
+   * only a start from elsewhere, such as the sidebar menu, confirms itself with a toast.
+   */
+  const runNow = async (
+    task: Automation,
+    options: { readonly showsHistory?: boolean } = {},
+  ): Promise<void> => {
     setPendingTaskId(task.id);
     return runWithCleanup(
       async () => {
         await runAutomationNow({ id: task.id });
         await refresh();
+        if (options.showsHistory) return;
         toast.info(
           task.mode === "dry_run"
             ? intl.formatMessage({
                 id: "automations.useAutomations.dryRunRecorded",
                 defaultMessage: "Dry run recorded",
               })
-            : intl.formatMessage({
-                id: "automations.useAutomations.automationStarted",
-                defaultMessage: "Automation started",
-              }),
+            : intl.formatMessage(
+                {
+                  id: "automations.useAutomations.automationStartedNamed",
+                  defaultMessage: "Started “{name}”",
+                },
+                { name: task.name },
+              ),
         );
       },
       {
         onError: (error) => {
-          showMutationError(
-            intl.formatMessage({
-              id: "automations.useAutomations.couldNotStartAutomation",
-              defaultMessage: "Could not start automation",
-            }),
-            error,
+          const title = intl.formatMessage(
+            {
+              id: "automations.useAutomations.couldNotStartNamed",
+              defaultMessage: "Couldn’t start “{name}”",
+            },
+            { name: task.name },
           );
+          const failure = readAutomationRunNowFailure(error);
+          if (failure) toast.danger(title, { description: formatAutomationFailure(intl, failure) });
+          else showMutationError(title, error);
         },
         cleanup: () => {
           setPendingTaskId(null);
@@ -199,10 +214,10 @@ export function useAutomations() {
     );
   };
 
-  const archiveRun = async (runId: string): Promise<void> => {
+  const archiveOccurrence = async (dispatchId: string): Promise<void> => {
     try {
-      await archiveAutomationRun({ runId });
-      await queryClient.invalidateQueries({ queryKey: queryKeys.automationRuns.all() });
+      await archiveAutomationOccurrence({ dispatchId });
+      await refresh();
     } catch (error) {
       showMutationError(
         intl.formatMessage({
@@ -216,8 +231,7 @@ export function useAutomations() {
 
   return {
     tasks,
-    runItems,
-    unreadTaskIds,
+    attention,
     isLoading: tasksQuery.isPending,
     isError: tasksQuery.isError,
     retry: () => void tasksQuery.refetch(),
@@ -227,7 +241,7 @@ export function useAutomations() {
     setTaskStatus,
     runNow,
     deleteTask,
-    archiveRun,
+    archiveOccurrence,
   };
 }
 
