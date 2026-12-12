@@ -1169,8 +1169,9 @@ it.effect(
               ],
               runs: [{ id: runId, modelPolicyOrigin: "person" }],
             } as never),
-          dispatch: () =>
+          dispatch: (command) =>
             Effect.gen(function* () {
+              if (command.type !== "message.dispatch") return undefined as never;
               const origin = yield* RetainedModelPolicyOrigin;
               assert.equal(origin, "agent");
               yield* policy.assert(
@@ -1275,6 +1276,13 @@ it.effect("a policy refusal never becomes an unknown steering delivery or a fall
     );
     assert.propertyVal(failure, "retryable", false);
     assert.equal(readModelPolicyFailure(failure)?.code, "credit_requires_person");
-    assert.deepEqual(commands, []);
+    assert.deepEqual(
+      commands.map((command) =>
+        command.type === "message.delivery.update"
+          ? [command.type, command.delivery]
+          : [command.type],
+      ),
+      [["message.delivery.update", "not_sent"]],
+    );
   }),
 );

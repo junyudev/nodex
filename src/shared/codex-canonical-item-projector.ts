@@ -501,6 +501,7 @@ const runtimeInputDelivery = (
   delivery: Extract<CodexCanonicalItem, { type: "userMessage" }>["runtimeDelivery"],
   turnStatus?: TurnStatus,
 ) => {
+  if (delivery === "not_sent") return "not-sent";
   if (delivery !== "pending" && delivery !== "unknown") return undefined;
   if (delivery === "pending" && (turnStatus === "failed" || turnStatus === "interrupted"))
     return "not-sent";
@@ -1423,7 +1424,13 @@ function projectCanonicalItemViews(
         item.id,
         item.imageOriginals,
       );
-      const deliveryStatus = runtimeInputDelivery(item.runtimeDelivery, context.turnStatus);
+      const pendingSteer = item.inputIntent === "pendingSteer";
+      const steered =
+        pendingSteer || item.inputIntent === "steer" || item.inputIntent === "promotedToSteer";
+      const deliveryStatus =
+        pendingSteer && item.runtimeDelivery !== "not_sent"
+          ? undefined
+          : runtimeInputDelivery(item.runtimeDelivery, context.turnStatus);
       const unavailableImages = item.unavailableImages ?? [];
       if (
         !automation.fields.heartbeatPrompt &&
@@ -1444,6 +1451,9 @@ function projectCanonicalItemViews(
           markdownText,
           questionReplies,
           ...(deliveryStatus ? { deliveryStatus } : {}),
+          ...(steered
+            ? { steeringStatus: item.runtimeDelivery === "accepted" ? "accepted" : "pending" }
+            : {}),
           ...(hasThreadTextSelections(textSelections) ? { textSelections } : {}),
           ...(pageReferences.length ? { pageReferences } : {}),
           ...(userAttachments.length === 0 ? {} : { userAttachments }),

@@ -36,7 +36,8 @@ export const queuedMessageKindSql = (sql: SqlClient, payload: Fragment): Fragmen
     ELSE 'message' END`;
 };
 
-/** SQL delivery priority matching queuedRunsInDeliveryOrder: 0 runs before 1. */
-export const queuedRunPrioritySql = (sql: SqlClient, payload: Fragment): Fragment =>
-  sql`CASE WHEN json_extract(${payload}, '$.createdBy') = 'user'
+/** SQL delivery priority matching queuedRunsInDeliveryOrder. */
+export const queuedRunPrioritySql = (sql: SqlClient, run: Fragment, payload: Fragment): Fragment =>
+  sql`CASE WHEN json_extract(${run}, '$.steerTargetRunId') IS NOT NULL THEN -1
+    WHEN json_extract(${payload}, '$.createdBy') = 'user'
     AND ${queuedMessageKindSql(sql, payload)} = 'message' THEN 0 ELSE 1 END`;

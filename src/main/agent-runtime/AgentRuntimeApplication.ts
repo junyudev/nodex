@@ -1,3 +1,4 @@
+import { readQueuedMessageAttachmentAddress } from "../../shared/agent-runtime-attachments";
 import {
   readDecisionRun,
   readDecisionRunState,
@@ -3558,6 +3559,8 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
       input: AgentRuntimeSessionTarget & {
         readonly message: AgentRuntimeMessage;
         readonly intent?: DispatchMessage["deliveryIntent"];
+        readonly steerTarget?: DispatchMessage["steerTarget"];
+        readonly steerSubmittedAtMs?: number;
         readonly senderThreadId?: string;
         readonly senderRunId?: string | null;
         readonly resources?: MessageResources;
@@ -3604,6 +3607,8 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
         (prepared.message.interactionMode ?? loaded.thread.interactionMode) !== "plan"
       )
         return yield* failure("message", "interaction_mode_escalation_denied");
+      if (input.intent === "steer" && prepared.hasConfig)
+        return yield* failure("message", "Agent configuration requires a new turn.");
       yield* assertMessage(prepared.message, input.resources);
       yield* (
         options.presentation?.admitRuntimeMessage(
@@ -3660,6 +3665,9 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
               ? undefined
               : { threadId: input.senderThreadId, runId: input.senderRunId ?? null },
           ),
+          ...(input.steerTarget && input.intent === "steer"
+            ? { steerTarget: input.steerTarget, steerSubmittedAtMs: input.steerSubmittedAtMs }
+            : {}),
           ...(input.automationExecution === undefined
             ? {}
             : {
@@ -3946,15 +3954,30 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     });
 
   const stop = Effect.fn("AgentRuntimeApplication.stop")(function* (
-    input: AgentRuntimeSessionTarget & { readonly runId: string },
+    input: import("../../shared/agent-runtime-api").AgentRuntimeStopInput,
   ) {
     yield* assertWritableChat(input.sessionId, "stop");
     const connection = yield* options.connect;
     yield* authorizeSession(input.sessionId);
     const loaded = yield* targetInfo(connection, input);
-    if (!validId(input.runId)) return yield* failure("stop", "Run identity is required");
-    if (loaded.thread.activeRunId !== input.runId) return { stopped: false };
-    yield* interruptReply(connection, loaded.threadId, input.runId, true);
+    const activeRunId = loaded.thread.activeRunId;
+    if (activeRunId == null) return { stopped: false };
+    if (input.openingMessageId !== undefined) {
+      const { projection } = yield* connection.request("thread.control", {
+        threadId: loaded.threadId,
+        runId: activeRunId,
+      });
+      if (
+        !projection.runs.some(
+          (run) => run.id === activeRunId && run.userMessageId === input.openingMessageId,
+        )
+      )
+        return { stopped: false };
+    } else {
+      if (!validId(input.runId)) return yield* failure("stop", "Run identity is required");
+      if (activeRunId !== input.runId) return { stopped: false };
+    }
+    yield* interruptReply(connection, loaded.threadId, activeRunId, true);
     return { stopped: true };
   });
 
@@ -6434,6 +6457,15 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
             return yield* failure("attachment", "Attachment identity is invalid");
           const connection = yield* options.connect;
           const loaded = yield* targetInfo(connection, input);
+          const queuedMessageId = readQueuedMessageAttachmentAddress(input.itemId);
+          if (queuedMessageId !== null) {
+            if (input.sourceThreadId !== loaded.threadId) return null;
+            return yield* connection.request("thread.message-attachment", {
+              threadId: loaded.threadId,
+              messageId: queuedMessageId,
+              attachmentId: input.attachmentId,
+            });
+          }
           return yield* connection.request("thread.attachment", {
             threadId: loaded.threadId,
             itemId: input.itemId,

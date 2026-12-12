@@ -711,6 +711,7 @@ export const OrchestrationV2Run = Schema.Struct({
   rolledBackAtRevision: Schema.optional(PositiveInt),
   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
   /** A queued message that should steer this specific Run when its provider Turn starts. */
+  /** A deferred steer joins this Run or starts before the ordinary outbox. */
   steerTargetRunId: Schema.optional(RunId),
   /** Follow-up ownership to use if a deferred Steer starts its own turn instead. */
   deferredDelegatedFollowup: Schema.optional(Schema.Struct({
@@ -1601,7 +1602,7 @@ export const OrchestrationV2Notification = Schema.Struct({
 });
 export type OrchestrationV2Notification = typeof OrchestrationV2Notification.Type;
 
-export const OrchestrationV2MessageDelivery = Schema.Literals(["pending", "unknown", "accepted"]);
+export const OrchestrationV2MessageDelivery = Schema.Literals(["pending", "unknown", "accepted", "not_sent"]);
 export const OrchestrationV2MessageDeliveryReceipt = Schema.Struct({
   messageId: MessageId,
   delivery: OrchestrationV2MessageDelivery,
@@ -1636,6 +1637,8 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   respondedBy: Schema.optional(UserInputResponder),
   id: MessageId,
   delivery: Schema.optional(OrchestrationV2MessageDelivery),
+  /** The worker crossed the dispatch boundary. Stop must leave its receipt to the worker. */
+  steerDispatchStarted: Schema.optional(Schema.Literal(true)),
   threadId: ThreadId,
   runId: Schema.NullOr(RunId),
   nodeId: Schema.NullOr(NodeId),
@@ -1886,6 +1889,7 @@ export type OrchestrationV2ProviderThreadDisposition =
 export const OrchestrationV2UserMessageInputIntent = Schema.Literals([
   "turn_start",
   "queued_turn",
+  "pending_steer",
   "steer",
   "promoted_queued_to_steer",
 ]);
@@ -3735,11 +3739,21 @@ export const OrchestrationV2Command = Schema.Union([
     interactionMode: Schema.optional(ProviderInteractionMode),
     sourcePlanRef: Schema.optional(Schema.Struct({ threadId: ThreadId, planId: PlanId })),
     continuationOfRunId: Schema.optional(RunId),
+    /** The provider declined this admitted steer. If it must wait, it keeps next-Turn priority. */
+    steerMiss: Schema.optional(Schema.Struct({ runId: RunId, providerTurnId: ProviderTurnId })),
+    steerSubmittedAtMs: Schema.optional(Schema.Int),
     restartContinuationOfRunId: Schema.optional(RunId),
     usageLimitContinuationOfRunId: Schema.optional(RunId),
     manualContinuationOfRunId: Schema.optional(RunId),
     usageLimitRecoveryRequestId: Schema.optional(CommandId),
-    /** Resolve untargeted delivery against the server's serialized thread state. */
+    /** The reply the person saw when they sent a steer. */
+    steerTarget: Schema.optional(
+      Schema.Union([
+        Schema.Struct({ type: Schema.Literal("run"), runId: RunId }),
+        Schema.Struct({ type: Schema.Literal("opening_message"), messageId: MessageId }),
+      ]),
+    ),
+    /** Resolve delivery against the server's serialized thread state. */
     deliveryIntent: Schema.optional(Schema.Literals(["auto", "steer", "restart"])),
     delegatedCompletion: Schema.optional(
       Schema.Struct({
@@ -4077,6 +4091,24 @@ const OrchestrationV2InternalCommand = Schema.Union([
     type: Schema.Literal("queued-run.cancel-internal"),
     commandId: CommandId,
     threadId: ThreadId,
+    runId: RunId,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("pending-steer.expire"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("queue.wake"),
+    commandId: CommandId,
+    threadId: ThreadId,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("message.steer-dispatch.begin"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    messageId: MessageId,
     runId: RunId,
   }),
   Schema.Struct({

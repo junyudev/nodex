@@ -11452,10 +11452,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const steerTurn = Effect.fn("ClaudeAdapterV2.steerTurn")(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2SteerInput,
         ) {
+          let targetEnded = false;
           let delivery: "not_dispatched" | "unknown" = "not_dispatched";
           return yield* Effect.gen(function* () {
             const existing = yield* Ref.get(queryContext);
             if (existing === null) {
+              targetEnded = true;
               return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                 driver: CLAUDE_PROVIDER,
                 detail: `Claude provider thread ${turnInput.providerThread.id} has no live query.`,
@@ -11463,6 +11465,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             const currentTurn = yield* Ref.get(activeTurn);
             if (currentTurn?.providerTurnId !== turnInput.providerTurnId) {
+              targetEnded = true;
               return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                 driver: CLAUDE_PROVIDER,
                 detail: `Claude provider turn ${turnInput.providerTurnId} is not the active turn.`,
@@ -11501,6 +11504,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 existing.pluginSkills,
               ),
             );
+            if ((yield* Ref.get(activeTurn))?.providerTurnId !== turnInput.providerTurnId) {
+              targetEnded = true;
+              return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                driver: CLAUDE_PROVIDER,
+                detail: `Claude provider turn ${turnInput.providerTurnId} is not the active turn.`,
+              });
+            }
             if (boundaryUuid === undefined) {
               yield* Ref.update(steeredTurns, (current) =>
                 new Set(current).add(turnInput.providerTurnId),
@@ -11542,6 +11552,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   providerThreadId: turnInput.providerThread.id,
                   providerTurnId: turnInput.providerTurnId,
                   delivery,
+                  ...(targetEnded ? { targetEnded: true as const } : {}),
                   cause,
                 }),
             ),

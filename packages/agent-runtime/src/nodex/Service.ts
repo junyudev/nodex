@@ -1,3 +1,4 @@
+import { canSteerWithCapabilities } from "../orchestration-v2/CommandPolicy.ts";
 import { requiresRuntimeMessageAdmission } from "@nodex/runtime-contracts";
 import { SUBAGENT_OVERVIEW_BATCH_LIMIT } from "./ActivityLimits.ts";
 import * as ProviderInstallationManagement from "./ProviderInstallationManagement.ts";
@@ -1177,7 +1178,7 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
     readUsage?: boolean,
   ) {
     const policy = yield* providerPolicy.admission;
-    return yield* (
+    const base = yield* (
       refresh
         ? named
           ? Effect.forEach(
@@ -1219,6 +1220,23 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
           ];
         }),
       ),
+    );
+    return yield* Effect.forEach(
+      base,
+      (provider) =>
+        Effect.gen(function* () {
+          const instance = yield* instances.getInstance(provider.instanceId);
+          const capabilities = instance
+            ? yield* instance.orchestrationAdapter.getCapabilities().pipe(Effect.option)
+            : Option.none();
+          return {
+            ...provider,
+            ...(Option.isSome(capabilities)
+              ? { supportsSteering: canSteerWithCapabilities(capabilities.value.turns) }
+              : {}),
+          };
+        }),
+      { concurrency: "unbounded" },
     );
   });
 
@@ -2246,7 +2264,7 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
       case "thread.message-attachment":
         return yield* readThreadAttachment({
           threadId: input.input.threadId,
-          itemId: IdAllocator.derive.userTurnItem({ messageId: input.input.messageId }),
+          messageId: input.input.messageId,
           attachmentId: input.input.attachmentId,
         });
       case "thread.attachment":

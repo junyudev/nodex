@@ -22,10 +22,13 @@ export function queuedRunsInDeliveryOrder(
   return projection.runs
     .filter((run) => run.status === "queued")
     .toSorted((left, right) => {
+      const steerPriority =
+        Number(right.steerTargetRunId !== undefined) - Number(left.steerTargetRunId !== undefined);
       const deliveryPriority =
         Number(automaticMessageIds.has(left.userMessageId)) -
         Number(automaticMessageIds.has(right.userMessageId));
       return (
+        steerPriority ||
         deliveryPriority ||
         (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
         left.ordinal - right.ordinal

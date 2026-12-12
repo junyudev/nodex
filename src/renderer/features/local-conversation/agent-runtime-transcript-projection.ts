@@ -545,6 +545,7 @@ function userMessageOrigin(
 const INPUT_INTENT = {
   turn_start: undefined,
   queued_turn: "queued",
+  pending_steer: "pendingSteer",
   steer: "steer",
   promoted_queued_to_steer: "promotedToSteer",
 } as const satisfies Record<

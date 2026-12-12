@@ -515,6 +515,7 @@ export interface ProjectionRecordFilter {
 export interface ProjectionMessageDispatchInput {
   readonly threadId: ThreadId;
   readonly messageId?: MessageId;
+  readonly steerOpeningMessageId?: MessageId;
   readonly providerInstanceId?: ProviderInstanceId;
   readonly runIds: ReadonlyArray<RunId>;
   readonly taskIds: ReadonlyArray<NodeId>;
@@ -1361,6 +1362,7 @@ export interface ProjectionStoreV2Shape {
   /** Scheduler head in delivery order, including protected runtime deliveries. */
   readonly getQueuedRunHead: (
     threadId: ThreadId,
+    selectedRunId?: RunId,
   ) => Effect.Effect<
     { readonly runId: string; readonly userMessageId: string } | null,
     ProjectionStoreV2Error
@@ -1468,6 +1470,7 @@ export interface ProjectionStoreV2Shape {
   ) => Effect.Effect<OrchestrationV2ConversationMessage | undefined, ProjectionStoreV2Error>;
   readonly canStartQueuedRun: (
     threadId: ThreadId,
+    options?: { readonly ignoreSteers?: boolean; readonly ignoreHolds?: boolean },
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly getRunLivenessCandidates: () => Effect.Effect<
     ProjectionRunLivenessCandidates,
@@ -6533,6 +6536,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             ];
             const itemPredicate = sql`
           items.thread_id IN ${sql.in(sourceIds)}
+          AND (items.type <> 'user_message' OR (
+            json_extract(items.payload_json, '$.inputIntent') IS NOT 'pending_steer'
+            AND json_extract(items.payload_json, '$.delivery') IS NOT 'not_sent'))
           AND (items.run_id IN (SELECT runs.run_id FROM orchestration_v2_projection_runs AS runs
             WHERE ${runPredicate}) OR ${importedSourceIds.length === 0 ? sql`0` : sql`(items.run_id IS NULL AND items.thread_id IN ${sql.in(importedSourceIds)})`})
           AND ${input.excludeItemIds === undefined || input.excludeItemIds.length === 0 ? sql`1` : sql`items.turn_item_id NOT IN ${sql.in(input.excludeItemIds)}`}
@@ -7552,14 +7558,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         Effect.mapError((cause) => new ProjectionStoreProjectReadError({ projectId, cause })),
       );
 
-    const getQueuedRunHead: ProjectionStoreV2Shape["getQueuedRunHead"] = (threadId) =>
+    const getQueuedRunHead: ProjectionStoreV2Shape["getQueuedRunHead"] = (
+      threadId,
+      selectedRunId,
+    ) =>
       sql<{ run_id: string; user_message_id: string }>`
         SELECT run.run_id, json_extract(run.payload_json, '$.userMessageId') AS user_message_id
         FROM orchestration_v2_projection_runs run
         LEFT JOIN orchestration_v2_projection_messages message ON message.thread_id = run.thread_id
           AND message.message_id = json_extract(run.payload_json, '$.userMessageId')
         WHERE run.thread_id = ${threadId} AND run.status = 'queued'
-        ORDER BY ${queuedRunPrioritySql(sql, sql`message.payload_json`)},
+          AND ${selectedRunId === undefined ? sql`1` : sql`run.run_id = ${selectedRunId}`}
+        ORDER BY ${queuedRunPrioritySql(sql, sql`run.payload_json`, sql`message.payload_json`)},
           COALESCE(json_extract(run.payload_json, '$.queuePosition'), run.ordinal), run.ordinal, run.run_id
         LIMIT 1`.pipe(
         Effect.map((rows) =>
@@ -7613,6 +7623,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           JOIN orchestration_v2_projection_messages message ON message.thread_id = run.thread_id
             AND message.message_id = json_extract(run.payload_json,'$.userMessageId')
           WHERE run.thread_id = ${threadId} AND run.status = 'queued' AND message.role = 'user'
+            AND json_extract(run.payload_json, '$.steerTargetRunId') IS NULL
             AND ${queuedMessageKindSql(sql, sql`message.payload_json`)} = 'message'
             AND (${anchor === null ? 1 : 0} = 1 OR (COALESCE(json_extract(run.payload_json,'$.queuePosition'),run.ordinal),run.ordinal,run.run_id)
               > (${anchor?.[1] ?? 0},${anchor?.[2] ?? 0},${anchor?.[3] ?? ""}))
@@ -7658,7 +7669,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       FROM orchestration_v2_projection_runs run JOIN orchestration_v2_projection_messages message
         ON message.message_id = json_extract(run.payload_json,'$.userMessageId') AND message.thread_id = run.thread_id
       WHERE run.thread_id = ${threadId} AND run.run_id = ${runId} AND run.status = 'queued' AND message.role = 'user'
-        AND ${queuedMessageKindSql(sql, sql`message.payload_json`)} = 'message' LIMIT 1`.pipe(
+        AND json_extract(run.payload_json, '$.steerTargetRunId') IS NULL
+            AND ${queuedMessageKindSql(sql, sql`message.payload_json`)} = 'message' LIMIT 1`.pipe(
         Effect.flatMap((rows) => {
           const row = rows[0];
           if (!row) return Effect.succeed(null);
@@ -8642,7 +8654,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         )
         .pipe(Effect.mapError(controlReadError(threadId)));
 
-    const canStartQueuedRun: ProjectionStoreV2Shape["canStartQueuedRun"] = (threadId) =>
+    const canStartQueuedRun: ProjectionStoreV2Shape["canStartQueuedRun"] = (threadId, options) =>
       sql
         .withTransaction(
           Effect.gen(function* () {
@@ -8655,7 +8667,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
               WHERE thread_id = ${threadId}
                 AND (status IN ('preparing', 'starting', 'running', 'waiting')
-                  OR (status = 'queued' AND json_extract(payload_json, '$.queueHeld') = 1)))`;
+                  OR (${options?.ignoreHolds !== true} AND status = 'queued' AND json_extract(payload_json, '$.queueHeld') = 1)))
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_effect_outbox AS effect
+              JOIN orchestration_v2_projection_turn_items AS item
+                ON item.thread_id = effect.thread_id AND item.type = 'user_message'
+                AND item.provider_turn_id = json_extract(effect.payload_json, '$.providerTurnId')
+                AND json_extract(item.payload_json, '$.messageId') = json_extract(effect.payload_json, '$.messageId')
+              WHERE ${options?.ignoreSteers !== true}
+                AND effect.thread_id = ${threadId} AND effect.effect_type = 'provider-turn.steer'
+                AND effect.status IN ('pending', 'running')
+                AND json_extract(item.payload_json, '$.delivery') = 'pending')`;
             return rows.length > 0;
           }),
         )
@@ -8934,8 +8956,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           UNION SELECT run_id FROM (SELECT run_id FROM orchestration_v2_projection_runs
             WHERE thread_id = ${threadId} AND status <> 'queued'
             ORDER BY completed_at IS NULL DESC, completed_at DESC, ordinal DESC LIMIT 1)
+          UNION SELECT json_extract(run.payload_json,'$.steerTargetRunId')
+            FROM orchestration_v2_projection_runs run
+            WHERE run.thread_id = ${threadId}
+              AND run.run_id IN (SELECT value FROM json_each(${encodeIdList(input.runIds)}))
+              AND json_extract(run.payload_json,'$.steerTargetRunId') IS NOT NULL
           UNION SELECT run_id FROM orchestration_v2_projection_messages
-            WHERE thread_id = ${threadId} AND message_id = ${input.messageId ?? null} AND run_id IS NOT NULL`;
+            WHERE thread_id = ${threadId}
+              AND message_id IN (${input.messageId ?? null}, ${input.steerOpeningMessageId ?? null})
+              AND run_id IS NOT NULL`;
             const runIds = [
               ...new Set([
                 ...input.runIds,
@@ -11530,7 +11559,7 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
           const run = projection.runs.find((candidate) => candidate.id === runId);
           return projection.messages.find((message) => message.id === run?.userMessageId);
         }),
-      canStartQueuedRun: (threadId) =>
+      canStartQueuedRun: (threadId, options) =>
         Effect.gen(function* () {
           const projection = (yield* Ref.get(replayState)).projections.get(threadId);
           if (projection === undefined)
@@ -11539,13 +11568,24 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
             projection.thread.archivedAt === null &&
             projection.thread.deletedAt === null &&
             projection.runs.some((run) => run.status === "queued") &&
+            (options?.ignoreSteers === true ||
+              !projection.turnItems.some(
+                (item) =>
+                  item.type === "user_message" &&
+                  item.providerTurnId !== null &&
+                  (item.inputIntent === "steer" ||
+                    item.inputIntent === "promoted_queued_to_steer") &&
+                  item.delivery === "pending",
+              )) &&
             !projection.runs.some(
               (run) =>
                 run.status === "preparing" ||
                 run.status === "starting" ||
                 run.status === "running" ||
                 run.status === "waiting" ||
-                (run.status === "queued" && run.queueHeld === true),
+                (options?.ignoreHolds !== true &&
+                  run.status === "queued" &&
+                  run.queueHeld === true),
             )
           );
         }),
@@ -11800,6 +11840,8 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
               ];
               const items = sourceItems.filter(
                 (item) =>
+                  (item.type !== "user_message" ||
+                    (item.inputIntent !== "pending_steer" && item.delivery !== "not_sent")) &&
                   !input.excludeItemIds?.includes(item.id) &&
                   (input.excludeDelivered === undefined ||
                     !projection.contextHandoffs.some(
@@ -12117,10 +12159,14 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
         }).pipe(
           Effect.mapError((cause) => new ProjectionStoreProjectReadError({ projectId, cause })),
         ),
-      getQueuedRunHead: (threadId) =>
+      getQueuedRunHead: (threadId, selectedRunId) =>
         Effect.gen(function* () {
           const projection = (yield* Ref.get(replayState)).projections.get(threadId);
-          const run = projection ? queuedRunsInDeliveryOrder(projection)[0] : undefined;
+          const run = projection
+            ? queuedRunsInDeliveryOrder(projection).find(
+                (candidate) => selectedRunId === undefined || selectedRunId === candidate.id,
+              )
+            : undefined;
           return run ? { runId: run.id, userMessageId: run.userMessageId } : null;
         }),
       getQueuedRunPage: (threadId, cursor) =>
@@ -12149,6 +12195,7 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
             .filter(
               (run) =>
                 run.status === "queued" &&
+                run.steerTargetRunId === undefined &&
                 projection !== undefined &&
                 !isRuntimeDeliveryRun(projection, run),
             )
@@ -12201,7 +12248,10 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
         Effect.gen(function* () {
           const state = yield* Ref.get(replayState);
           const projection = state.projections.get(threadId);
-          const run = projection?.runs.find((run) => run.id === runId && run.status === "queued");
+          const run = projection?.runs.find(
+            (run) =>
+              run.id === runId && run.status === "queued" && run.steerTargetRunId === undefined,
+          );
           const message = run
             ? projection?.messages.find(
                 (message) => message.id === run.userMessageId && message.role === "user",

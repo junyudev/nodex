@@ -200,6 +200,8 @@ export type AgentRuntimeMessageInput = AgentRuntimeSessionTarget & {
   readonly automationExecution?: AgentRuntimeAutomationExecution;
   readonly message: AgentRuntimeMessage;
   readonly intent?: DispatchMessage["deliveryIntent"];
+  readonly steerTarget?: DispatchMessage["steerTarget"];
+  readonly steerSubmittedAtMs?: number;
   readonly presentationTicket?: import("./schemas/agent-runtime-api").CodexTurnPresentationTicket;
 };
 
@@ -208,7 +210,11 @@ export type AgentRuntimeSendMessageResult = AgentRuntimeOperations["thread.send"
   readonly threadId: string;
   readonly sideChatTitle?: string;
 };
-export type AgentRuntimeStopInput = AgentRuntimeSessionTarget & { readonly runId: string };
+export type AgentRuntimeStopInput = AgentRuntimeSessionTarget &
+  (
+    | { readonly runId: string; readonly openingMessageId?: never }
+    | { readonly openingMessageId: string; readonly runId?: never }
+  );
 /** The fork Session whose newest finished Run merges back into the chat it came from. */
 export type AgentRuntimeMergeBackInput = AgentRuntimeSessionTarget & { readonly requestId: string };
 export type AgentRuntimeResponseInput = AgentRuntimeSessionTarget &

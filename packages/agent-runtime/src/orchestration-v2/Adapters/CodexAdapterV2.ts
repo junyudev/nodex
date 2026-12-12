@@ -187,6 +187,7 @@ import { AGENT_RUNTIME_CODEX_THREAD_SOURCE } from "../../nodex/CodexThreadSource
 import { SIDE_CHAT_BOUNDARY_TEXT } from "../../nodex/SideChat.ts";
 import {
   codexAsyncQuestionId,
+  isCodexSteerTargetEnded,
   parseSteerTurnMismatchActualTurnId,
 } from "../../nodex/CodexConventions.ts";
 
@@ -1371,10 +1372,8 @@ type CodexRootTerminalEvent = Extract<
 interface CodexGoalHold {
   readonly context: ActiveCodexTurnContext;
   readonly event: Extract<CodexRootTerminalEvent, { readonly failure: null }>;
-  /** Sent when the hold resolves, so until then Stop and steering still target this turn. */
+  /** Sent when the hold resolves, so until then Stop still targets this turn. */
   readonly completedTurn: OrchestrationV2ProviderTurn;
-  /** The turn Codex continued with, or undefined when the run settled instead. */
-  readonly next: Deferred.Deferred<ActiveCodexTurnContext | undefined>;
 }
 
 interface DeferredCodexRootTerminal {
@@ -5992,7 +5991,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               goalRun.push(next);
               goalRuns.set(goalHold.context.providerTurnId, goalRun);
               goalRuns.set(next.providerTurnId, goalRun);
-              yield* Deferred.succeed(goalHold.next, next);
               return;
             }
             // A goal turn with no run to own it (Codex continued after the run
@@ -7166,7 +7164,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 context: input.context,
                 event,
                 completedTurn: input.goalHoldTurn,
-                next: yield* Deferred.make<ActiveCodexTurnContext | undefined>(),
               });
               yield* Effect.sleep(CODEX_GOAL_CONTINUATION_GRACE).pipe(
                 Effect.andThen(
@@ -7195,7 +7192,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             providerTurn: hold.completedTurn,
           });
           yield* emitRootTerminal(hold.context, { ...hold.event, status });
-          yield* Deferred.succeed(hold.next, undefined);
         });
 
         /** Settles a held goal run unless Stop owns it or a newer hold replaced it. */
@@ -7639,18 +7635,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             threadDisposition: "reusable",
           });
         });
-
-        /** The goal hold whose run still reports this provider turn as running. */
-        const heldGoalTurn = (
-          providerThread: OrchestrationV2ProviderThread,
-          providerTurnId: ProviderTurnId,
-        ) => {
-          const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
-          const hold = nativeThreadId == null ? undefined : goalHolds.get(nativeThreadId);
-          return hold?.context.providerTurnId === providerTurnId && nativeThreadId != null
-            ? { nativeThreadId, hold }
-            : undefined;
-        };
 
         /**
          * Like the Codex TUI, Stop pauses an active goal first so Codex starts
@@ -8546,6 +8530,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           steerTurn: (turnInput) =>
             Effect.suspend(() => {
               let dispatched = false;
+              let targetEnded = false;
               return Effect.gen(function* () {
                 const threadId = yield* getNativeThreadId(turnInput.providerThread);
                 if (pendingMessageDeliveries.has(turnInput.message.messageId)) {
@@ -8554,17 +8539,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     "This message is still awaiting native delivery confirmation.",
                   );
                 }
-                // Between goal turns, steer the turn Codex continues with.
-                const latestTurnId = latestGoalTurnId(turnInput.providerTurnId);
-                const held = heldGoalTurn(turnInput.providerThread, latestTurnId);
-                const providerTurnId =
-                  held === undefined
-                    ? latestTurnId
-                    : ((yield* Deferred.await(held.hold.next))?.providerTurnId ?? latestTurnId);
+                // A goal may have already bound a new Turn within this Run.
+                const providerTurnId = latestGoalTurnId(turnInput.providerTurnId);
                 const activeTurn = Array.from((yield* Ref.get(activeTurns)).values()).find(
                   (candidate) => candidate.providerTurnId === providerTurnId,
                 );
-                if (activeTurn === undefined) {
+                if (activeTurn === undefined || activeTurn.input.runId !== turnInput.runId) {
+                  targetEnded = true;
                   return yield* toProtocolError(
                     `Provider turn ${turnInput.providerTurnId} is not active and cannot be steered.`,
                   );
@@ -8593,9 +8574,22 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 yield* steer(expectedTurnId).pipe(
                   Effect.catch((cause) => {
                     const actual = parseSteerTurnMismatchActualTurnId(cause);
-                    if (actual === null || actual === expectedTurnId) return Effect.fail(cause);
-                    currentNativeTurnIds.set(activeTurn.nativeTurnId, actual);
-                    return steer(actual);
+                    return Effect.gen(function* () {
+                      const current = (yield* Ref.get(activeTurns)).get(activeTurn.nativeTurnId);
+                      const corrected = /^(.*)-berry-display-\d+$/.exec(
+                        activeTurn.nativeTurnId,
+                      )?.[1];
+                      if (
+                        actual === null ||
+                        actual === expectedTurnId ||
+                        actual !== corrected ||
+                        current?.providerTurnId !== activeTurn.providerTurnId ||
+                        current.input.attemptId !== activeTurn.input.attemptId
+                      )
+                        return yield* Effect.fail(cause);
+                      currentNativeTurnIds.set(activeTurn.nativeTurnId, actual);
+                      return yield* steer(actual);
+                    });
                   }),
                 );
                 pendingMessageDeliveries.delete(turnInput.message.messageId);
@@ -8610,6 +8604,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                           cause.operation === "receive-response"
                         ? "rejected"
                         : "unknown";
+                  if (delivery === "rejected")
+                    targetEnded =
+                      parseSteerTurnMismatchActualTurnId(cause) !== null ||
+                      isCodexSteerTargetEnded(cause);
                   if (delivery !== "unknown")
                     pendingMessageDeliveries.delete(turnInput.message.messageId);
                   return new ProviderAdapter.ProviderAdapterSteerRunError({
@@ -8617,6 +8615,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     providerThreadId: turnInput.providerThread.id,
                     providerTurnId: turnInput.providerTurnId,
                     delivery,
+                    ...(targetEnded && delivery !== "unknown"
+                      ? { targetEnded: true as const }
+                      : {}),
                     cause,
                   });
                 }),

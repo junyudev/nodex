@@ -253,7 +253,8 @@ export function layerProviderReplay<Transcript extends ProviderReplayTranscript,
   | ProviderSessionManager.ProviderSessionManagerV2
   | RuntimeApprovals
   | ProjectionStore.ProjectionStoreV2
-  | ThreadManagementService.ThreadManagementService,
+  | ThreadManagementService.ThreadManagementService
+  | ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService,
   Error | MigrationError | PlatformError.PlatformError | SqlError
 > {
   const layerRegistry = harness.makeProviderAdapterRegistryLayer(
@@ -279,7 +280,8 @@ export function layerWithRegistry<Error>(
   | ProviderSessionManager.ProviderSessionManagerV2
   | RuntimeApprovals
   | ProjectionStore.ProjectionStoreV2
-  | ThreadManagementService.ThreadManagementService,
+  | ThreadManagementService.ThreadManagementService
+  | ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService,
   Error | MigrationError | PlatformError.PlatformError | SqlError
 > {
   const layerServerConfig = Layer.effect(
@@ -517,11 +519,17 @@ export function layerWithRegistry<Error>(
       const afterExecution = options.afterEffectExecution;
       if (afterExecution === undefined) return executor;
       return EffectWorker.OrchestrationEffectExecutorV2.of({
+        ...executor,
         execute: (effect, executionOptions) =>
           executor.execute(effect, executionOptions).pipe(Effect.tap(() => afterExecution(effect))),
       });
     }),
     Layer.provide(Layer.merge(layerStores, layerEffectExecutorProvided)),
+  );
+  const layerRuntimeRecovery = ProviderRuntimeRecoveryService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(layerStores, layerEventSinkProvided, IdAllocator.layer, layerServerSettings),
+    ),
   );
   const layerReplayRuntime = Layer.mergeAll(
     layerRuntimeApprovalsProvided,
@@ -533,6 +541,7 @@ export function layerWithRegistry<Error>(
     layerEventSinkProvided,
     EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
     layerContinuationWorkerProvided,
+    layerRuntimeRecovery,
   ).pipe(Layer.provide(ProviderTurnStartServiceTestkit.layer), Layer.provide(NodeServices.layer));
 
   // Build the daemon from the exact worker instance exposed alongside the
@@ -552,17 +561,7 @@ export function layerWithRegistry<Error>(
           ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService.use(
             (recovery) => recovery.recover,
           ).pipe(Effect.orDie),
-        ).pipe(
-          Layer.provide(ProviderRuntimeRecoveryService.layer),
-          Layer.provide(
-            Layer.mergeAll(
-              layerStores,
-              layerEventSinkProvided,
-              IdAllocator.layer,
-              layerServerSettings,
-            ),
-          ),
-        )
+        ).pipe(Layer.provide(layerRuntimeRecovery))
       : Layer.empty;
   return Layer.effect(
     Orchestrator.OrchestratorV2,

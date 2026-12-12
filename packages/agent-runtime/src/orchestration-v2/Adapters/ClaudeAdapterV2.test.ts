@@ -4763,6 +4763,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         if (failed.failure._tag !== "ProviderAdapterSteerRunError")
           throw new Error("Expected a steering failure");
         assert.equal(failed.failure.delivery, "not_dispatched");
+        assert.equal(failed.failure.targetEnded, failure === "attachment" ? undefined : true);
         assert.equal(harness.offeredMessages.length, failure === "no_query" ? 0 : 1);
       }).pipe(
         Effect.scoped,

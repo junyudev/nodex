@@ -352,6 +352,8 @@ export class ProviderAdapterSteerRunError extends Schema.TaggedError<ProviderAda
     driver: ProviderDriverKind,
     providerThreadId: ProviderThreadId,
     providerTurnId: ProviderTurnId,
+    /** The adapter has definite evidence that the addressed Turn no longer accepts input. */
+    targetEnded: Schema.optional(Schema.Literal(true)),
     /** Unknown delivery must never be resent as another Turn. */
     delivery: Schema.optional(Schema.Literals(["not_dispatched", "rejected", "unknown"])),
     cause: Schema.optional(Schema.Defect()),

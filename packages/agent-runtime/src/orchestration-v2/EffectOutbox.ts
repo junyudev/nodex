@@ -72,6 +72,11 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     kind: Schema.Literals(["subagent", "command", "monitor", "background_task"]),
     turnItemIds: Schema.Array(TurnItemId),
   }),
+  Schema.Struct({ type: Schema.Literal("queue.wake") }),
+  Schema.Struct({
+    type: Schema.Literal("pending-steer.expire"),
+    runId: RunId,
+  }),
   Schema.Struct({
     type: Schema.Literal("provider-turn.steer"),
     delivery: Schema.Literals(["prompt", "boundary"]),
@@ -152,6 +157,8 @@ export type OrchestrationEffectRequestV2 = typeof OrchestrationEffectRequestV2.T
 
 export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "run.recover",
+  "pending-steer.expire",
+  "queue.wake",
   "provider-runtime.continue",
   "provider-session.detach",
   "side-chat.discard-native",
@@ -249,6 +256,9 @@ export interface EffectOutboxV2Shape {
   readonly listByCommandId: (
     commandId: CommandId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
+  readonly unsettledSteerMessageIds: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<MessageId>, EffectOutboxError>;
   readonly cancelUnsettled: (input: {
     readonly threadId: ThreadId;
     readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
@@ -259,7 +269,15 @@ export interface EffectOutboxV2Shape {
   readonly awaitCancellation: (effectId: string) => Effect.Effect<void>;
   readonly clearCancellation: (effectId: string) => Effect.Effect<void>;
   readonly reconcileAfterProcessLoss: Effect.Effect<
-    { readonly requeued: number; readonly cancelled: number },
+    {
+      readonly requeued: number;
+      readonly cancelled: number;
+      readonly steerDeliveries?: ReadonlyArray<{
+        readonly threadId: ThreadId;
+        readonly messageId: MessageId;
+        readonly delivery: "unknown" | "not_sent";
+      }>;
+    },
     EffectOutboxError
   >;
   readonly claimNext: (input: {
@@ -381,7 +399,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         }
         AND candidate.status = 'pending'
         AND (
-          (candidate.effect_type = 'runtime-request.respond'
+          candidate.effect_type = 'pending-steer.expire'
+          OR (candidate.effect_type = 'runtime-request.respond'
             AND json_extract(candidate.payload_json, '$.providerSessionId') IS NULL)
           OR (
             (candidate.effect_type IN ('provider-turn.interrupt','provider-task.stop','provider-session.detach','delegated-tasks.stop','checkpoint.capture','side-chat.discard-native') OR NOT ${ExecutionPause.heldSql(sql, sql`candidate.thread_id`)})
@@ -395,6 +414,9 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               SELECT 1
               FROM orchestration_v2_effect_outbox AS active
               WHERE active.thread_id = candidate.thread_id
+                AND active.effect_type <> 'pending-steer.expire'
+                AND NOT (candidate.effect_type = 'provider-turn.interrupt'
+                  AND active.effect_type = 'provider-turn.steer')
                 AND NOT (active.effect_type = 'runtime-request.respond'
                   AND json_extract(active.payload_json, '$.providerSessionId') IS NULL)
                 AND (
@@ -516,6 +538,18 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               : new EffectOutboxError({ operation: "list", cause }),
           ),
         ),
+      unsettledSteerMessageIds: (threadId) =>
+        sql<{ message_id: string }>`
+          SELECT DISTINCT json_extract(payload_json, '$.messageId') AS message_id
+          FROM orchestration_v2_effect_outbox
+          WHERE thread_id = ${threadId} AND effect_type = 'provider-turn.steer'
+            AND status IN ('pending', 'running')
+        `.pipe(
+          Effect.map((rows) => rows.map((row) => MessageId.make(row.message_id))),
+          Effect.mapError(
+            (cause) => new EffectOutboxError({ operation: "unsettled-steers", cause }),
+          ),
+        ),
       cancelUnsettled: ({ threadId, effectTypes, reason }) =>
         Effect.gen(function* () {
           if (effectTypes.length === 0) return [];
@@ -596,7 +630,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             last_error = 'Cancelled because the server process ended before the effect completed.'
           WHERE status IN ('pending', 'running')
             AND effect_type IN ${sql.in(PROCESS_BOUND_EFFECT_TYPES)}
-            AND NOT ${ExecutionPause.heldSql(sql, sql`orchestration_v2_effect_outbox.thread_id`)}
+            AND (effect_type = 'provider-turn.steer'
+              OR NOT ${ExecutionPause.heldSql(sql, sql`orchestration_v2_effect_outbox.thread_id`)})
           RETURNING effect_id
         `;
         const requeuedRows = yield* sql<{ readonly effect_id: string }>`
@@ -614,7 +649,40 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         `;
         yield* signalSettled(cancelledRows.map((row) => row.effect_id));
         if (requeuedRows.length > 0) yield* notifyAvailable(requeuedRows.length);
-        return { requeued: requeuedRows.length, cancelled: cancelledRows.length };
+        // Cancellation may have been committed while reconciling an individual Run. Match its
+        // exact provider Turn so a retired earlier attempt cannot settle a redirected steer.
+        const steers = yield* sql<{
+          thread_id: string;
+          message_id: string;
+          dispatched: number | null;
+        }>`
+          SELECT DISTINCT effect.thread_id, message.message_id,
+            json_extract(message.payload_json, '$.steerDispatchStarted') AS dispatched
+          FROM orchestration_v2_effect_outbox AS effect
+          JOIN orchestration_v2_projection_messages AS message
+            ON message.thread_id = effect.thread_id
+            AND message.message_id = json_extract(effect.payload_json, '$.messageId')
+          JOIN orchestration_v2_projection_turn_items AS item
+            ON item.thread_id = effect.thread_id
+            AND item.type = 'user_message'
+            AND item.provider_turn_id = json_extract(effect.payload_json, '$.providerTurnId')
+            AND json_extract(item.payload_json, '$.messageId') = message.message_id
+          WHERE effect.effect_type = 'provider-turn.steer' AND effect.status IN ('failed', 'cancelled')
+            AND json_extract(message.payload_json, '$.delivery') = 'pending'
+        `;
+        return {
+          requeued: requeuedRows.length,
+          cancelled: cancelledRows.length,
+          ...(steers.length === 0
+            ? {}
+            : {
+                steerDeliveries: steers.map((row) => ({
+                  threadId: ThreadId.make(row.thread_id),
+                  messageId: MessageId.make(row.message_id),
+                  delivery: row.dispatched === 1 ? ("unknown" as const) : ("not_sent" as const),
+                })),
+              }),
+        };
       }).pipe(
         Effect.mapError(
           (cause) => new EffectOutboxError({ operation: "reconcile-process-loss", cause }),

@@ -987,10 +987,8 @@ const make = Effect.gen(function* () {
             ): candidate is Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> =>
               candidate.type === "user_message" && candidate.messageId === input.messageId,
           ) ?? null;
-        // A queued message's user turn item is deliberately not emitted at
-        // dispatch time — it materializes when the queued turn actually starts,
-        // so it can map onto the provider turn. Every other dispatch mode still
-        // produces its turn item transactionally with the run.
+        // Queue entries get a transcript item when their own Turn starts. A deferred
+        // steer already has a pending transcript item on the Turn it intends to join.
         if (
           message === undefined ||
           run === undefined ||
@@ -1002,7 +1000,7 @@ const make = Effect.gen(function* () {
           });
         }
         const delivery: ThreadManagementSendResult["delivery"] =
-          turnItem === null || turnItem.inputIntent === "queued_turn"
+          run.status === "queued" || turnItem === null || turnItem.inputIntent === "queued_turn"
             ? "queued"
             : turnItem.inputIntent === "turn_start"
               ? "started"
