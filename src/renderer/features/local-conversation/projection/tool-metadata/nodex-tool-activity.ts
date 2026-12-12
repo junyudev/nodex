@@ -126,6 +126,7 @@ type CountedNodexSubject =
   | "row"
   | "chat"
   | "Inbox message"
+  | "Inbox row"
   | "automation";
 
 const countMessages = defineMessages<Record<CountedNodexSubject, { count: number }>>({
@@ -157,6 +158,11 @@ const countMessages = defineMessages<Record<CountedNodexSubject, { count: number
     id: "conversation.nodexToolActivity.inboxMessageCount",
     defaultMessage: "{count, plural, one {# Inbox message} other {# Inbox messages}}",
   },
+  "Inbox row": {
+    id: "conversation.nodexToolActivity.inboxRowCount",
+    defaultMessage: "{count, plural, one {# Inbox row} other {# Inbox rows}}",
+  },
+
   automation: {
     id: "conversation.nodexToolActivity.automationCount",
     defaultMessage: "{count, plural, one {# automation} other {# automations}}",
@@ -1090,6 +1096,11 @@ function routedMessageCount(call: CodexDynamicToolCallView): number {
   return new Set(pageIds).size;
 }
 
+/** The Turns a routing call advised, beside the messages it routed. */
+function advisedTurnCount(call: CodexDynamicToolCallView): number {
+  return asArray(asRecord(call.arguments)?.turn_advice).length;
+}
+
 /** The surface a tab or presentation call opens, by the name the reader knows it by. */
 function resolveOpen(call: CodexDynamicToolCallView): NodexToolActivity {
   const target = asRecord(asRecord(call.arguments)?.target);
@@ -1799,6 +1810,19 @@ const NODEX_TOOL_ACTIVITY = {
     ),
   inbox_suggest: (call) => {
     const count = routedMessageCount(call);
+    const turns = advisedTurnCount(call);
+    // A tidy advises Turns as well as messages, so it counts the rows it went through.
+    if (turns > 0)
+      return activity(
+        call,
+        "inbox",
+        {
+          id: "conversation.nodexToolActivity.advise",
+          defaultMessage:
+            "{phase, select, active {Advising on} failed {Couldn't advise on} other {Advised on}}",
+        },
+        [text(plural(count + turns, "Inbox row"))],
+      );
     return activity(
       call,
       "inbox",
@@ -1813,6 +1837,33 @@ const NODEX_TOOL_ACTIVITY = {
             : getIntl().formatMessage({
                 id: "conversation.nodexToolActivity.inboxMessages",
                 defaultMessage: "Inbox messages",
+              }),
+        ),
+      ],
+    );
+  },
+  inbox_read: fixed("inbox", {
+    id: "conversation.nodexToolActivity.readInbox",
+    defaultMessage:
+      "{phase, select, active {Reading the Inbox} failed {Couldn't read the Inbox} other {Read the Inbox}}",
+  }),
+  inbox_decide: (call) => {
+    const count = asArray(asRecord(call.arguments)?.decisions).length;
+    return activity(
+      call,
+      "inbox",
+      {
+        id: "conversation.nodexToolActivity.decideInbox",
+        defaultMessage:
+          "{phase, select, active {Deciding on} failed {Couldn't decide on} other {Decided on}}",
+      },
+      [
+        text(
+          count > 0
+            ? plural(count, "Inbox row")
+            : getIntl().formatMessage({
+                id: "conversation.nodexToolActivity.inboxRows",
+                defaultMessage: "Inbox rows",
               }),
         ),
       ],

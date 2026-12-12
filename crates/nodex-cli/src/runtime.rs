@@ -312,6 +312,16 @@ pub(crate) fn execute_with_presentation(
         }) => return crate::draft::discard(directory),
         _ => {}
     }
+    if !scoped_agent
+        && matches!(
+            &cli.command,
+            Command::Inbox(InboxArgs {
+                command: InboxCommand::Decide(_)
+            })
+        )
+    {
+        return Err(crate::inbox::managed_shell_required());
+    }
     let home = if scoped_agent {
         cwd.join(".nodex-agent-content")
     } else if let Some(home) = explicit_home {
@@ -457,6 +467,17 @@ pub(crate) fn execute_with_presentation(
         Command::Inbox(InboxArgs {
             command: InboxCommand::Send(arguments),
         }) => crate::inbox::send(&client, cli.project.as_deref(), &cwd, arguments),
+        Command::Inbox(InboxArgs {
+            command: InboxCommand::List(arguments),
+        }) => crate::inbox::list(
+            &client,
+            cli.project.as_deref().filter(|_| project_source == "flag"),
+            &cwd,
+            arguments,
+        ),
+        Command::Inbox(InboxArgs {
+            command: InboxCommand::Decide(arguments),
+        }) => crate::inbox::decide(&client, *arguments),
         Command::Patch(arguments) => {
             crate::page_mutation::patch_page(&client, cli.project.as_deref(), &cwd, arguments)
         }

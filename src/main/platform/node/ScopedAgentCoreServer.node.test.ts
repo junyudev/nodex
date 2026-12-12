@@ -74,6 +74,22 @@ test("the Agent CLI retains live Run attribution across Core restarts and wrappe
         : request(options, receive),
     );
     try {
+      const decideInbox = vi.fn(async () => ({
+        content: [],
+        structuredContent: {
+          operationId: "batch",
+          results: [
+            {
+              pageId: "inbox-page",
+              ok: true,
+              operationId: "decision",
+              sessionIds: [],
+              createdPageIds: [],
+              undoToken: "undo",
+            },
+          ],
+        },
+      }));
       const issue = (runId = "run:one", session = sessionId) =>
         server.issue({
           owner: "thread:scoped-content",
@@ -81,6 +97,7 @@ test("the Agent CLI retains live Run attribution across Core restarts and wrappe
           attribution: { ...attribution, session_id: session, run_id: runId },
           identity: scenario.runtime.identity,
           authorize: async () => (active ? "allowed" : "turn_ended"),
+          decideInbox,
         });
       let connection = await issue();
       const env = {
@@ -91,6 +108,35 @@ test("the Agent CLI retains live Run attribution across Core restarts and wrappe
       const binary = requiredNativeExecutable("cli");
       const cli = (args: readonly string[], overrides?: NodeJS.ProcessEnv) =>
         exec(binary, args, { env: { ...env, ...overrides }, timeout: 10_000 });
+      const decided = await cli([
+        "--json",
+        "inbox",
+        "decide",
+        "inbox-page",
+        "reply",
+        "--episode",
+        "observed-episode",
+        "--body",
+        "Proceed",
+      ]);
+      expect(JSON.parse(decided.stdout).result.results[0]).toMatchObject({
+        page_id: "inbox-page",
+        ok: true,
+        operation_id: "decision",
+        undo_token: "undo",
+      });
+      expect(decideInbox).toHaveBeenCalledWith(
+        {
+          decisions: [
+            {
+              pageId: "inbox-page",
+              decision: { type: "reply", episode: "observed-episode", body: "Proceed" },
+            },
+          ],
+        },
+        expect.any(Object),
+        expect.any(AbortSignal),
+      );
       const assertRefusal = async (
         code: string,
         recovery: string,
@@ -282,8 +328,7 @@ test("the Agent CLI retains live Run attribution across Core restarts and wrappe
           store_epoch: host.handshake.store_epoch,
           intent: {
             kind: "set_inbox_routing_consent",
-            start_my_requests: true,
-            initialize_only: false,
+            auto_handle: ["start_my_requests"],
           },
         }),
       }).then((response) => response.json());
@@ -300,6 +345,11 @@ test("the Agent CLI retains live Run attribution across Core restarts and wrappe
         payload: { code: "agent_generation_changed" },
       });
       active = false;
+      await expect(cli(["--json", "inbox", "decide", "inbox-page", "done"])).rejects.toMatchObject({
+        code: 2,
+        stdout: expect.stringContaining("AGENT_TURN_ENDED"),
+      });
+      expect(decideInbox).toHaveBeenCalledTimes(1);
       await assertRefusal("AGENT_TURN_ENDED", "active Turn");
       await expect(cli(["--output-format", "text", "context"])).rejects.toMatchObject({
         code: 2,

@@ -92,6 +92,17 @@ review. Preserve scope, Owner, trigger and exact Agent binding in proposals.
 Ask first decision; confirm a waiting decision only when the person asked you to. Reuse
 its idempotency key to retry the same dispatch.
 
+## Tidy the Inbox on request
+
+Use `inbox_read` or `nodex inbox list` to see the person's messages and Turns.
+Use `inbox_decide` or, from a managed shell, `nodex inbox decide` for the actions
+the person asked you to take. Use the observed Page ID, proposal ID and revision
+for a proposal, or the episode and any confirmed advice ID for a Turn. When
+answering a question with options, reply with the exact
+option label. Accept work only when the person told you to. Report what you
+did and which decisions still need their attention. Reuse the same key and
+arguments if a decision's result was lost.
+
 ## Act on Page work for the person
 
 `page accept`, `work pause|resume` and `page properties set --auto-start` act for the

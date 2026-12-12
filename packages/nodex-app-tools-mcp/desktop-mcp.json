@@ -9,6 +9,7 @@
       "tools": {
         "automations_update": { "approval_mode": "prompt" },
         "create_session": { "approval_mode": "prompt" },
+        "inbox_decide": { "approval_mode": "prompt" },
         "send_message_to_session": { "approval_mode": "prompt" },
         "session_question": { "approval_mode": "prompt" },
         "fork_session": { "approval_mode": "prompt" },

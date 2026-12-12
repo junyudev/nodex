@@ -1,7 +1,12 @@
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { idempotencyKeySchema } from "./idempotency-key";
-import { MAX_INBOX_MESSAGE_BYTES, InboxSendInputSchema } from "../schemas/inbox";
+import {
+  InboxSendInputSchema,
+  InboxSnoozedUntilSchema,
+  MAX_INBOX_MESSAGE_BYTES,
+  MAX_INBOX_PROMPT_BYTES,
+} from "../schemas/inbox";
 import { toolInputSchema } from "./tool-input-schema";
 
 export const sendToInboxSchema = z
@@ -33,4 +38,73 @@ export const sendToInboxTool: Tool = {
     "Leave the user an Inbox message about something outside your task: a finding, a follow-up or a decision for later. The Inbox shows the title and first three body lines, so name the problem in the title and open with what you propose and why it matters; then give location, evidence, direction and what you did not verify, in Markdown, in the user's language. It starts no work. At most 5 per Run.",
   inputSchema: toolInputSchema(sendToInboxSchema),
   annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+};
+
+const id = z.string().min(1).max(512);
+const prompt = z.string().min(1).max(MAX_INBOX_PROMPT_BYTES).regex(/\S/u);
+const reply = z.string().min(1).max(MAX_INBOX_MESSAGE_BYTES).regex(/\S/u);
+const episode = id.describe("Episode returned by inbox_read for this Turn.");
+
+export const inboxReadSchema = z.strictObject({
+  scope: id.describe("Inbox scope: all (default), library, or a Project ID.").default("all"),
+  view: z.enum(["inbox", "snoozed"]).default("inbox"),
+  limit: z.number().int().min(1).max(50).default(50),
+  cursor: z
+    .string()
+    .min(1)
+    .max(4096)
+    .optional()
+    .describe("Opaque nextCursor from the same scope and view."),
+});
+
+const inboxDecision = z.union([
+  z.strictObject({
+    type: z.literal("confirm"),
+    proposalId: id,
+    revision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  }),
+  z.strictObject({
+    type: z.literal("confirm"),
+    episode,
+    adviceId: id,
+  }),
+  z.strictObject({ type: z.literal("new_chat"), prompt, projectId: id.nullable().optional() }),
+  z.strictObject({ type: z.enum(["send_to_chat", "fork_chat"]), sessionId: id, prompt }),
+  z.strictObject({ type: z.enum(["todo", "done", "wake"]) }),
+  z.strictObject({ type: z.literal("notes"), parentPageId: id.optional() }),
+  z.strictObject({ type: z.literal("move"), projectId: id }),
+  z.strictObject({
+    type: z.literal("snooze"),
+    until: InboxSnoozedUntilSchema,
+    episode: episode.optional().describe("Required for a Turn."),
+  }),
+  z.strictObject({ type: z.literal("reply"), body: reply, episode }),
+  z.strictObject({ type: z.enum(["accept", "start"]), episode }),
+]);
+
+export const inboxDecideSchema = z.strictObject({
+  decisions: z
+    .array(z.strictObject({ pageId: id, decision: inboxDecision }))
+    .min(1)
+    .max(16)
+    .describe("Inbox decisions in the order to apply them. Each item has its own result."),
+  idempotencyKey: idempotencyKeySchema.optional(),
+});
+
+export type InboxDecisionItem = z.output<typeof inboxDecideSchema>["decisions"][number];
+
+export const inboxReadTool: Tool = {
+  name: "inbox_read",
+  description:
+    "Read the person's Inbox or Snoozed view to see messages, Turns, answers and Problems, with current proposals and Turn advice.",
+  inputSchema: toolInputSchema(inboxReadSchema),
+  annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+};
+
+export const inboxDecideTool: Tool = {
+  name: "inbox_decide",
+  description:
+    "Act on Inbox messages or Turns when the person asks. Read the Inbox first and use the returned proposal revision or Turn episode. Only take the decisions they asked for, and never accept work unless they told you to.",
+  inputSchema: toolInputSchema(inboxDecideSchema),
+  annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
 };

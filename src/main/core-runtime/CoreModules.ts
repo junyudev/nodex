@@ -226,13 +226,23 @@ export const live: Layer.Layer<CoreModules, never, CoreSessionAccess> = Layer.ef
             client.recordAgentRun(input, { signal }),
           ),
         ),
-        read: Effect.fn("CoreModules.workspace.read")((read, options, projectId) =>
-          access.use(
+        read: Effect.fn("CoreModules.workspace.read")(function* (read, options, projectId) {
+          const provenance = yield* CoreApplicationAgent;
+          let request = read;
+          if (provenance && read.kind === "inbox_entry")
+            request = { kind: "agent_inbox", provenance, read: { ...read, kind: "entry" } };
+          if (provenance && read.kind === "inbox_dispatch_context")
+            request = {
+              kind: "agent_inbox",
+              provenance,
+              read: { ...read, kind: "dispatch_context" },
+            };
+          return yield* access.use(
             "workspace.read",
-            (client, signal) => client.workspaceRead(read, requestOptions(options, signal)),
+            (client, signal) => client.workspaceRead(request, requestOptions(options, signal)),
             { projectId },
-          ),
-        ),
+          );
+        }),
         apply: Effect.fn("CoreModules.workspace.apply")(function* (input, options, projectId) {
           const provenance = yield* CoreApplicationAgent;
           const request = provenance

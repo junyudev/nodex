@@ -1,3 +1,4 @@
+import { AppToolInvocationInbox } from "../app-tools/AppToolInvocationInbox";
 import { ScopedAgentCore } from "../../host/ScopedAgentCore";
 import { SessionFolders } from "../agent-backend/SessionFolders";
 import { assert, it } from "@effect/vitest";
@@ -41,6 +42,7 @@ const prepare = (canonical: CodexCanonicalConversationState | null) =>
     }),
     Effect.provideService(MainConfig, {} as MainConfig["Service"]),
     Effect.provideService(CoreAuthority, {} as CoreAuthority["Service"]),
+    Effect.provideService(AppToolInvocationInbox, {} as never),
     Effect.provideService(ScopedAgentCore, { issue: () => Effect.die("unused") }),
     Effect.provideService(CoreModules, {
       workspace: {

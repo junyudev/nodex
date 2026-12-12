@@ -337,5 +337,9 @@
     "scope": {}
   },
   "list_projects": {},
-  "get_app_capabilities": {}
+  "get_app_capabilities": {},
+  "inbox_read": { "scope": "all" },
+  "inbox_decide": {
+    "decisions": [{ "pageId": "value", "decision": { "type": "done" } }]
+  }
 }

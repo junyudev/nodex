@@ -72,7 +72,7 @@ const SuggestionFields = z
   .strict();
 const RawSuggestion = z.discriminatedUnion("action", [
   SuggestionFields.extend({
-    action: z.enum(["keep", "new_chat", "send_to_chat", "move_to_project", "plan"]),
+    action: z.enum(["keep", "mark_done", "new_chat", "send_to_chat", "move_to_project", "plan"]),
   }),
   SuggestionFields.extend({
     action: z.literal("save_to_notes"),
@@ -91,7 +91,21 @@ export const InboxSuggestionOutput = z
     titles: z
       .array(z.object({ page_id: z.string(), title: z.string().max(MAX_TITLE_CHARS) }).strict())
       .max(16),
-    suggestions: z.array(RawSuggestion).min(1).max(16),
+    suggestions: z.array(RawSuggestion).max(16),
+    turn_advice: z
+      .array(
+        z.strictObject({
+          page_id: z.string().min(1),
+          episode: z.string().min(1),
+          action: z.enum(["reply", "accept", "start", "snooze", "none"]),
+          body: z.string().max(4000).nullable(),
+          snoozed_until: InboxSnoozedUntilSchema.nullable(),
+          summary: z.string().max(MAX_SUMMARY_CHARS),
+          rationale: z.string().max(MAX_RATIONALE_CHARS).nullable(),
+        }),
+      )
+      .max(16)
+      .optional(),
   })
   .strict();
 export type InboxSuggestionOutput = z.infer<typeof InboxSuggestionOutput>;
@@ -159,7 +173,7 @@ export const decisionRunToolCatalog: readonly (Tool &
     name: "inbox_suggest",
     requiredCapability: "decision",
     description:
-      "Routing decision runs only. Submit the complete Routing request response, echoing request_id and generation. Cover every member exactly once; grouped/refine requests need one action. explicit_request says the person clearly asked for work now. A chat prompt is a routing note of at most 30 words, since the chat receives the messages unchanged. Only new_chat or plan steps choose a model, and their model fields stay null if any member already has an Agent Assignee. Forks and plans require explicit_request false; plans have 2–8 acyclic steps; unused targets/model fields are null, non-chat additions and skills are empty. Validation errors leave the request pending: correct them and resubmit.",
+      "Routing decision runs only. Submit the complete Routing request response, echoing request_id and generation. Cover every message exactly once with suggestions. For a tidy, include turn_advice and cover every Turn exactly once with its episode. Omit turn_advice for other modes. Grouped/refine requests need one action. explicit_request says the person clearly asked for work now. A chat prompt is a routing note of at most 30 words, since the chat receives the messages unchanged. Only new_chat or plan steps choose a model, and their model fields stay null if any member already has an Agent Assignee. Forks and plans require explicit_request false; plans have 2–8 acyclic steps; unused targets/model fields are null, non-chat additions and skills are empty. Validation errors leave the request pending: correct them and resubmit.",
     inputSchema: toolInputSchema(InboxSuggestionOutput),
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },

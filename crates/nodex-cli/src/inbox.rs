@@ -112,3 +112,170 @@ mod tests {
         assert_eq!(&page[14..15], "7");
     }
 }
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+pub(crate) struct InboxListResult {
+    items: Vec<nodex_core_contracts::inbox::ProjectWorkspaceInboxItem>,
+    next_cursor: Option<String>,
+    projection_revision: i64,
+}
+
+pub(crate) fn list(
+    client: &CoreClient,
+    explicit_project: Option<&str>,
+    cwd: &Path,
+    arguments: crate::cli::InboxListArgs,
+) -> Result<CommandOutput, CliError> {
+    use nodex_core_contracts::collection::CollectionWindowRequest;
+    use nodex_core_contracts::inbox::{
+        ProjectWorkspaceInboxScope as Scope, ProjectWorkspaceInboxWindowFilter as Filter,
+    };
+    use nodex_core_contracts::workspace::{ProjectWorkspaceRead, ProjectWorkspaceReadValue};
+
+    let scope = match (explicit_project, arguments.library) {
+        (Some(project), false) => Scope::Project {
+            project_id: selected_project(client, Some(project), cwd)?.id,
+        },
+        (None, true) => Scope::Library,
+        (None, false) => Scope::All,
+        (Some(_), true) => {
+            return Err(CliError::new(
+                CliErrorCode::InvalidInput,
+                "--project and --library are mutually exclusive",
+            ));
+        }
+    };
+    let response = client
+        .workspace_read(
+            None,
+            ProjectWorkspaceRead::InboxWindow {
+                scope,
+                filter: if arguments.snoozed {
+                    Filter::Snoozed
+                } else {
+                    Filter::Inbox
+                },
+                window: CollectionWindowRequest {
+                    first: Some(arguments.limit),
+                    after: arguments.cursor,
+                },
+            },
+        )
+        .map_err(map_client_error)?;
+    let value = match response.0 {
+        ResponseEnvelope::Ok(snapshot) => snapshot.value,
+        ResponseEnvelope::Error(error) => return Err(map_core_error(error)),
+    };
+    let ProjectWorkspaceReadValue::InboxWindow { items } = value else {
+        return Err(CliError::new(
+            CliErrorCode::Internal,
+            "Core returned an unexpected Inbox window",
+        ));
+    };
+    serde_json::to_value(InboxListResult {
+        items: items.items,
+        next_cursor: items.next_cursor,
+        projection_revision: items.authority.projection_revision,
+    })
+    .map(CommandOutput::Json)
+    .map_err(internal)
+}
+
+#[derive(serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
+pub(crate) struct InboxDecisionFailure {
+    code: String,
+    message: Option<String>,
+}
+
+#[derive(serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
+pub(crate) struct InboxDecisionResult {
+    #[serde(alias = "pageId")]
+    page_id: String,
+    ok: bool,
+    #[serde(alias = "operationId", skip_serializing_if = "Option::is_none")]
+    operation_id: Option<String>,
+    #[serde(alias = "sessionIds", skip_serializing_if = "Option::is_none")]
+    session_ids: Option<Vec<String>>,
+    #[serde(alias = "createdPageIds", skip_serializing_if = "Option::is_none")]
+    created_page_ids: Option<Vec<String>>,
+    #[serde(alias = "notesPageId", skip_serializing_if = "Option::is_none")]
+    notes_page_id: Option<String>,
+    #[serde(alias = "undoToken", skip_serializing_if = "Option::is_none")]
+    undo_token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    replay: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<InboxDecisionFailure>,
+}
+
+#[derive(serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
+pub(crate) struct InboxDecideResult {
+    #[serde(alias = "operationId")]
+    operation_id: String,
+    results: Vec<InboxDecisionResult>,
+}
+
+pub(crate) fn managed_shell_required() -> CliError {
+    CliError::new(
+        CliErrorCode::IdentityUnauthorized,
+        "inbox decide runs from a managed Nodex shell during an active Agent Turn.",
+    )
+}
+
+pub(crate) fn decide(
+    client: &CoreClient,
+    arguments: crate::cli::InboxDecideArgs,
+) -> Result<CommandOutput, CliError> {
+    if !client.is_scoped_agent() {
+        return Err(managed_shell_required());
+    }
+    if arguments.input.in_library
+        && arguments.input.decision != crate::cli::InboxDecisionKind::NewChat
+    {
+        return Err(CliError::new(
+            CliErrorCode::InvalidInput,
+            "--in-library is for new_chat",
+        ));
+    }
+    let mut decision = serde_json::to_value(&arguments.input).map_err(internal)?;
+    if arguments.input.in_library {
+        decision["projectId"] = serde_json::Value::Null;
+    }
+    let mut input = serde_json::json!({
+        "decisions": [{ "pageId": arguments.page_id, "decision": decision }],
+    });
+    if let Some(key) = arguments.idempotency_key {
+        input["idempotencyKey"] = serde_json::Value::String(key);
+    }
+    let response = client
+        .agent_inbox_decide(&input)
+        .map_err(map_client_error)?;
+    let mut payload = match response {
+        ResponseEnvelope::Ok(value) => value,
+        ResponseEnvelope::Error(error) => return Err(map_core_error(error)),
+    };
+    if let Some(result) = payload.get_mut("result") {
+        let result: InboxDecideResult = serde_json::from_value(result.take()).map_err(internal)?;
+        return serde_json::to_value(result)
+            .map(CommandOutput::Json)
+            .map_err(internal);
+    }
+    let code = match payload["error"]["code"].as_str() {
+        Some("invalid_arguments") => CliErrorCode::InvalidInput,
+        Some("idempotency_key_reused") => CliErrorCode::IdempotencyKeyReused,
+        Some("idempotency_window_expired") => CliErrorCode::IdempotencyWindowExpired,
+        Some("agent_turn_ended" | "call_withdrawn") => CliErrorCode::AgentTurnEnded,
+        Some("authority_unavailable" | "unauthorized") => CliErrorCode::IdentityUnauthorized,
+        _ => CliErrorCode::CoreUnavailable,
+    };
+    Err(CliError::new(
+        code,
+        payload["message"]
+            .as_str()
+            .unwrap_or("The Host could not apply the Inbox decision."),
+    ))
+}
+
+fn internal(error: serde_json::Error) -> CliError {
+    CliError::new(CliErrorCode::Internal, error.to_string())
+}

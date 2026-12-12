@@ -1,3 +1,4 @@
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type { AgentAttributionRequest } from "../main/core-client/types";
@@ -20,6 +21,10 @@ export class ScopedAgentCore extends Context.Service<
       readonly attribution: AgentAttributionRequest;
       readonly identity: CoreAuthorityIdentity;
       readonly authorize: Effect.Effect<ScopedAgentAdmission>;
+      readonly decideInbox?: (
+        args: Record<string, unknown>,
+        call: { readonly id: string; readonly isActive: () => boolean },
+      ) => Effect.Effect<CallToolResult>;
     }) => Effect.Effect<ScopedAgentCoreConnection, Error>;
   }
 >()("nodex/host/ScopedAgentCore") {}

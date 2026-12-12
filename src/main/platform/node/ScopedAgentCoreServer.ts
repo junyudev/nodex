@@ -1,4 +1,5 @@
 /* @effect-diagnostics asyncFunction:off newPromise:off preferSchemaOverJson:off -- Bounded HTTP and process-lifetime admission are Node Adapter work. */
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import {
   createServer,
@@ -21,6 +22,7 @@ import { MainApplicationError } from "../../app/MainApplication";
 import { MainConfig } from "../../app/MainConfig";
 import { ScopedAgentCore, type ScopedAgentAdmission } from "../../../host/ScopedAgentCore";
 
+const INBOX_DECIDE_PATH = "/agent/inbox/decide";
 const MAX_GRANTS = 256;
 const MAX_REQUESTS = 16;
 // Renew the internal Core credential well before Core retires it. Shell grants
@@ -107,6 +109,11 @@ interface GrantInput {
   readonly identity: CoreAuthorityIdentity;
   readonly projectId: string | null;
   readonly attribution: AgentAttributionRequest;
+  readonly decideInbox?: (
+    args: Record<string, unknown>,
+    call: { readonly id: string; readonly isActive: () => boolean },
+    signal: AbortSignal,
+  ) => Promise<CallToolResult>;
 }
 
 interface Grant extends GrantInput {
@@ -238,7 +245,8 @@ export async function openScopedAgentCore(
       return;
     }
     const path = request.url?.split("?", 1)[0] ?? "";
-    if (!bootstrap && !admittedRoute(request.method, path)) {
+    const inboxDecision = request.method === "POST" && path === INBOX_DECIDE_PATH;
+    if (!bootstrap && !inboxDecision && !admittedRoute(request.method, path)) {
       refuse(response, 403, "unauthorized", "This operation requires the Host.");
       return;
     }
@@ -286,6 +294,47 @@ export async function openScopedAgentCore(
         return;
       }
       if (response.destroyed) return;
+      if (inboxDecision) {
+        if (!grant.decideInbox) {
+          refuse(response, 403, "unauthorized", "Inbox decisions need a managed Nodex shell.");
+          return;
+        }
+        let args: unknown;
+        try {
+          args = JSON.parse(body.toString("utf8"));
+        } catch {
+          refuse(response, 400, "invalid_input", "An Inbox decision requires JSON.");
+          return;
+        }
+        if (args === null || typeof args !== "object" || Array.isArray(args)) {
+          refuse(response, 400, "invalid_input", "An Inbox decision requires a JSON object.");
+          return;
+        }
+        const controller = new AbortController();
+        const abort = () => controller.abort();
+        response.once("close", abort);
+        try {
+          const result = await grant.decideInbox(
+            args as Record<string, unknown>,
+            {
+              id: randomUUID(),
+              isActive: () => !response.destroyed && grants.get(token) === grant,
+            },
+            controller.signal,
+          );
+          if (response.destroyed) return;
+          const message = result.content.find((entry) => entry.type === "text")?.text;
+          reply(response, 200, {
+            status: "ok",
+            payload: result.isError
+              ? { error: result.structuredContent?.error, message }
+              : { result: result.structuredContent },
+          });
+        } finally {
+          response.off("close", abort);
+        }
+        return;
+      }
       const projectId = request.headers["x-nodex-project-id"];
       const forwarded = await new Promise<{
         status: number;
@@ -435,9 +484,15 @@ export const layer = (coreHome: string) =>
         (server) => Effect.promise(server.close),
       );
       return {
-        issue: (input) =>
+        issue: ({ decideInbox, authorize, ...input }) =>
           Effect.tryPromise(() =>
-            server.issue({ ...input, authorize: () => run(input.authorize) }),
+            server.issue({
+              ...input,
+              authorize: () => run(authorize),
+              decideInbox: decideInbox
+                ? (args, call, signal) => run(decideInbox(args, call), { signal })
+                : undefined,
+            }),
           ),
       };
     }),
