@@ -5,6 +5,10 @@ import {
   formatQuotaResetCreditExpiration,
 } from "./auth-rate-limits";
 import type { CodexAccountSnapshot, CodexConnectionState } from "@/lib/types";
+import type {
+  AppComponentInstallation,
+  AppComponentState,
+} from "../../../../../shared/app-components";
 import { resolveRailAccountState } from "./rail-account-state";
 
 describe("quota reset credits", () => {
@@ -110,6 +114,56 @@ describe("rail account state", () => {
       expect(
         resolveRailAccountState(null, { status: "disconnected", retries: 2, lastConnectedAt: 1 }),
       ).toEqual({ kind: "unavailable", reason: "Codex disconnected" });
+    });
+
+    test("shows Codex's own install instead of guessing at the account", () => {
+      const codex = (installation: AppComponentInstallation): AppComponentState => ({
+        id: "codex",
+        enabled: true,
+        downloadBytes: 163_000_000,
+        installation,
+        removalPending: false,
+      });
+      const installing = snapshot({ componentUnavailableReason: "installing" });
+      expect(
+        resolveRailAccountState(
+          installing,
+          { status: "disconnected", retries: 0 },
+          codex({ status: "downloading", receivedBytes: 76, totalBytes: 100 }),
+        ),
+      ).toEqual({
+        kind: "installing",
+        status: { kind: "downloading", fraction: 0.76, totalBytes: 100 },
+      });
+      // Files in place before Main notices: the account read is next, not sign-in.
+      expect(
+        resolveRailAccountState(
+          installing,
+          undefined,
+          codex({ status: "installed", installedBytes: 1 }),
+        ),
+      ).toEqual({ kind: "loading" });
+      expect(
+        resolveRailAccountState(
+          snapshot({ componentUnavailableReason: "invalid" }),
+          undefined,
+          codex({ status: "failed", reason: "disk-space", message: "Full", retryAt: null }),
+        ),
+      ).toEqual({
+        kind: "installing",
+        status: { kind: "failed", reason: "disk-space", message: "Full" },
+      });
+      expect(
+        resolveRailAccountState(snapshot({ componentUnavailableReason: "turned-off" }), undefined),
+      ).toEqual({ kind: "off" });
+      // Nothing has asked for Codex yet; signing in is its first use.
+      expect(
+        resolveRailAccountState(
+          snapshot({ componentUnavailableReason: "not-installed" }),
+          undefined,
+          codex({ status: "on-demand" }),
+        ),
+      ).toEqual({ kind: "signedOut" });
     });
 
     test("keeps showing a known account while a later read fails", () => {

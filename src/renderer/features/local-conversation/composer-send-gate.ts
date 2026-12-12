@@ -117,3 +117,18 @@ export function chatConnectionSendGate(
   }
   return null;
 }
+
+/**
+ * A started chat holds sending for one reason, the most specific first: its worktree, then a
+ * connection that failed or that another app holds, then its own Agent, then a reconnect. An Agent
+ * that is still installing outlasts a reconnect, so its notice says what the chat is waiting for
+ * and how far along it is.
+ */
+export function startedChatSendGate(gates: {
+  readonly worktree: ComposerSendGate | null;
+  readonly connection: ComposerSendGate | null;
+  readonly agent: ComposerSendGate | null;
+}): ComposerSendGate | null {
+  const { worktree, connection, agent } = gates;
+  return worktree ?? (connection?.waits && agent ? agent : connection) ?? agent;
+}

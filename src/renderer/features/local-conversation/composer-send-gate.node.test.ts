@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from "vite-plus/test";
-import { chatConnectionSendGate } from "./composer-send-gate";
+import { chatConnectionSendGate, startedChatSendGate } from "./composer-send-gate";
+import type { ComposerSendGate } from "./thread-stage-types";
 
 const gate = (input: Partial<Parameters<typeof chatConnectionSendGate>[0]>) =>
   chatConnectionSendGate({
@@ -77,5 +78,34 @@ describe("chatConnectionSendGate", () => {
       title: "This chat is open in another app",
     });
     expect(conflict?.notice?.actions?.map((action) => action.label)).toEqual(["Retry"]);
+  });
+});
+
+describe("startedChatSendGate", () => {
+  const installing: ComposerSendGate = {
+    unsentReason: "Installing Codex… 76%",
+    notice: { key: "agent:codex", tone: "progress", title: "Installing Codex… 76%" },
+  };
+  const worktree: ComposerSendGate = { unsentReason: "Worktree cleaned up", notice: null };
+
+  test("names the chat's Agent install instead of a reconnect it outlasts", () => {
+    const reconnecting = gate({ resumeState: "resuming", reconnectingLong: true });
+    expect(
+      startedChatSendGate({ worktree: null, connection: reconnecting, agent: installing }),
+    ).toBe(installing);
+    expect(startedChatSendGate({ worktree: null, connection: reconnecting, agent: null })).toBe(
+      reconnecting,
+    );
+    expect(startedChatSendGate({ worktree: null, connection: null, agent: installing })).toBe(
+      installing,
+    );
+  });
+
+  test("keeps a failed connection and the worktree ahead of the Agent", () => {
+    const failed = gate({ attachmentState: { status: "failed", message: "socket closed" } });
+    expect(startedChatSendGate({ worktree: null, connection: failed, agent: installing })).toBe(
+      failed,
+    );
+    expect(startedChatSendGate({ worktree, connection: failed, agent: installing })).toBe(worktree);
   });
 });

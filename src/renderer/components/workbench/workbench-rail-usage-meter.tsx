@@ -121,7 +121,8 @@ function UsageProviderMark({
 
 /**
  * The rail's usage glyph: the provider's mark inside one ring. A solid track with an arc is a
- * measured level, a dotted track is a level Nodex does not know, a red track is a window that
+ * measured level, a dotted track is a level Nodex does not know (with an arc, the provider's own
+ * download while it installs), a red track is a window that
  * is used up, an amber track is a used-up window that credits are carrying the account past, and
  * an open track with a plus is an account not signed in yet. Only low levels take color; a healthy
  * meter stays as quiet as the rail around it.

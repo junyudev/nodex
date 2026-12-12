@@ -4,12 +4,14 @@ import type { ClientRequestResponsesByMethod } from "@nodex/effect-codex-app-ser
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import type { CodexComponentUnavailableReason } from "../../shared/app-components";
 import type {
   CodexAccountSnapshot,
   CodexRateLimitResetInput,
@@ -30,6 +32,10 @@ import {
 } from "./CodexAccountState";
 
 export interface CodexAccountOptions {
+  readonly componentRequirement?: {
+    readonly read: Effect.Effect<CodexComponentUnavailableReason | undefined>;
+    readonly changes: Stream.Stream<unknown>;
+  };
   readonly prepareSignIn?: Effect.Effect<void, CodexRuntimeError>;
   readonly pollInterval: Duration.Input;
   readonly refreshOnStart?: boolean;
@@ -92,7 +98,9 @@ export const live = (
       const gateway = yield* CodexGateway;
       const scope = yield* Effect.scope;
       const authState = yield* CodexExecutionHostAuthState;
-      const snapshot = yield* SubscriptionRef.make<CodexAccountSnapshot>(loadingAccountSnapshot());
+      const component = options.componentRequirement;
+      const snapshot = yield* SubscriptionRef.make(loadingAccountSnapshot());
+      const componentChecked = yield* Ref.make(component === undefined);
       const meterEnabled = yield* Ref.make(options.meterEnabled ?? true);
       const refreshLock = yield* Semaphore.make(1);
       const refreshInFlight = yield* Ref.make<AccountRefreshEffect | null>(null);
@@ -153,15 +161,17 @@ export const live = (
               : emptyAccountRateLimitState();
         const currentGeneration = yield* Ref.get(authGeneration);
         if (currentGeneration !== generation) return yield* SubscriptionRef.get(snapshot);
-        const previous = yield* SubscriptionRef.get(snapshot);
-        const next: CodexAccountSnapshot = {
-          status: "ready",
-          account,
-          requiresOpenAiAuth: Boolean(response.requiresOpenaiAuth),
-          pendingLogin: previous.pendingLogin ?? null,
-          ...rateLimitState,
-        };
-        yield* SubscriptionRef.set(snapshot, next);
+        const next = yield* SubscriptionRef.updateAndGet(
+          snapshot,
+          (current): CodexAccountSnapshot => ({
+            ...current,
+            status: "ready",
+            account,
+            requiresOpenAiAuth: Boolean(response.requiresOpenaiAuth),
+            pendingLogin: current.pendingLogin ?? null,
+            ...rateLimitState,
+          }),
+        );
         yield* Effect.logInfo("Read Codex account snapshot").pipe(
           Effect.annotateLogs({
             accountType: next.account?.type ?? null,
@@ -172,12 +182,12 @@ export const live = (
         return next;
       }).pipe(
         refreshLock.withPermits(1),
-        // A failed read (an unreachable service) leaves the account unknown, not signed out.
+        // Preserve the Component's explanation if it already accounts for a failed read.
         Effect.tapError(() =>
-          SubscriptionRef.update(snapshot, (current) =>
-            current.status === "unavailable"
-              ? current
-              : { ...current, status: "unavailable" as const },
+          SubscriptionRef.updateSome(snapshot, (current) =>
+            current.componentUnavailableReason || current.status === "unavailable"
+              ? Option.none()
+              : Option.some({ ...current, status: "unavailable" }),
           ),
         ),
       );
@@ -215,7 +225,10 @@ export const live = (
       // Polling keeps a known ChatGPT account's limits current and retries a read that failed
       // until the account is known; a signed-out answer waits for the user to sign in.
       const pollOnce = Effect.gen(function* () {
+        // An explicit read can fail before the initial Component check has finished.
+        if (!(yield* Ref.get(componentChecked))) return;
         const current = yield* SubscriptionRef.get(snapshot);
+        if (current.componentUnavailableReason) return;
         if (current.status === "unavailable") return yield* refresh;
         if (!(yield* Ref.get(meterEnabled))) return;
         if (current.account?.type === "chatgpt") return yield* refreshRateLimits;
@@ -279,6 +292,31 @@ export const live = (
         Stream.runForEach(() => refresh.pipe(Effect.ignore)),
         Effect.forkScoped,
       );
+
+      if (component)
+        yield* component.changes.pipe(
+          Stream.prepend([undefined]),
+          Stream.runForEach(() =>
+            Effect.gen(function* () {
+              const reason = yield* component.read;
+              const cleared = yield* SubscriptionRef.modifySome(snapshot, (current) => {
+                if (reason === current.componentUnavailableReason) return [false, Option.none()];
+                if (reason)
+                  return [false, Option.some({ ...current, componentUnavailableReason: reason })];
+                const { componentUnavailableReason: _, ...available } = current;
+                return [true, Option.some(available)];
+              });
+              yield* Ref.set(componentChecked, true);
+              // The ready event from endpoint acquisition can join this same refresh.
+              if (cleared)
+                yield* refresh.pipe(
+                  Effect.ignore,
+                  Effect.forkIn(scope, { startImmediately: true }),
+                );
+            }),
+          ),
+          Effect.forkScoped,
+        );
 
       if (options.refreshOnStart === true) yield* refresh.pipe(Effect.ignore);
 
@@ -345,10 +383,13 @@ export const live = (
         };
       });
 
+      const publishSignedOut = SubscriptionRef.update(snapshot, (current) =>
+        signedOutAccountSnapshot(current.componentUnavailableReason),
+      );
       const invalidateWithoutServer = Effect.gen(function* () {
         yield* Ref.update(authGeneration, (generation) => generation + 1);
         yield* Ref.set(refreshInFlight, null);
-        yield* SubscriptionRef.set(snapshot, signedOutAccountSnapshot());
+        yield* publishSignedOut;
       }).pipe(Effect.withSpan("CodexAccount.invalidateWithoutServer"));
 
       yield* authState.changes.pipe(
@@ -361,7 +402,7 @@ export const live = (
       const logout = Effect.gen(function* () {
         yield* awaitReady;
         yield* gateway.requestLocal("account/logout", undefined);
-        yield* SubscriptionRef.set(snapshot, signedOutAccountSnapshot());
+        yield* publishSignedOut;
         return true;
       });
 

@@ -5,12 +5,16 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { assert, it } from "@effect/vitest";
+import type { CodexComponentUnavailableReason } from "../../shared/app-components";
+import type { CodexEndpointConnection } from "../codex-runtime/CodexEventHub";
+import { codexRuntimeError } from "../codex-runtime/CodexRuntimeError";
 import {
   CodexExecutionHostAuthState,
   live as executionHostAuthStateLive,
@@ -320,6 +324,143 @@ describe("CodexAccount", () => {
           assert.deepEqual(requests, ["account/read"]);
         }),
       ),
+  );
+
+  it.effect("builds the account and defers retries while the first Component read is pending", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const readingComponent = yield* Deferred.make<void>();
+        let endpointAcquisitions = 0;
+        const gateway = {
+          localHostId: "local",
+          events: Stream.empty,
+          connectionChanges: () => Stream.empty,
+          awaitReady: () =>
+            Effect.gen(function* () {
+              endpointAcquisitions++;
+              return yield* codexRuntimeError({
+                operation: "endpoint.admission",
+                reason: "host-unavailable",
+                retryable: false,
+              });
+            }),
+        } as unknown as CodexGateway["Service"];
+        const context = yield* Layer.build(
+          accountLive({
+            componentRequirement: {
+              read: Deferred.succeed(readingComponent, undefined).pipe(
+                Effect.andThen(Effect.never),
+              ),
+              changes: Stream.empty,
+            },
+            pollInterval: "60 seconds",
+          }).pipe(
+            Layer.provide(
+              Layer.merge(Layer.succeed(CodexGateway, gateway), executionHostAuthStateLive),
+            ),
+          ),
+        );
+        const account = Context.get(context, CodexAccount);
+        yield* Deferred.await(readingComponent);
+        const initial = yield* SubscriptionRef.get(account.snapshot);
+        assert.strictEqual(initial.status, "loading");
+        assert.notProperty(initial, "componentUnavailableReason");
+        assert.strictEqual(endpointAcquisitions, 0);
+
+        yield* account.refresh.pipe(Effect.flip);
+        assert.strictEqual((yield* SubscriptionRef.get(account.snapshot)).status, "unavailable");
+        yield* TestClock.adjust("120 seconds");
+        assert.strictEqual(endpointAcquisitions, 1);
+      }),
+    ).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect.each(["loading", "unavailable"] as const)(
+    "publishes Component availability and resumes account reads from %s",
+    (status) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const initialReason = status === "loading" ? "installing" : undefined;
+          const reason = yield* SubscriptionRef.make<CodexComponentUnavailableReason | undefined>(
+            initialReason,
+          );
+          const connection = yield* SubscriptionRef.make<CodexEndpointConnection>({
+            kind: "stopped",
+            hostId: "local",
+          });
+          let installed = false;
+          let endpointAcquisitions = 0;
+          let accountReads = 0;
+          const gateway = {
+            localHostId: "local",
+            events: Stream.empty,
+            connectionChanges: () => SubscriptionRef.changes(connection),
+            awaitReady: () =>
+              Effect.gen(function* () {
+                endpointAcquisitions++;
+                if (!installed)
+                  return yield* codexRuntimeError({
+                    operation: "endpoint.admission",
+                    reason: "codex-unavailable",
+                    retryable: false,
+                  });
+                if ((yield* SubscriptionRef.get(connection)).kind === "ready") return;
+                yield* SubscriptionRef.set(connection, {
+                  kind: "ready",
+                  hostId: "local",
+                  generation: 1,
+                });
+              }),
+            requestLocal: (method: string) =>
+              Effect.sync(() => {
+                if (method !== "account/read") throw new Error(`Unexpected request: ${method}`);
+                accountReads++;
+                return { account: { type: "apiKey" }, requiresOpenaiAuth: true };
+              }),
+          } as unknown as CodexGateway["Service"];
+          const context = yield* Layer.build(
+            accountLive({
+              componentRequirement: {
+                read: SubscriptionRef.get(reason),
+                changes: SubscriptionRef.changes(reason),
+              },
+              pollInterval: "60 seconds",
+            }).pipe(
+              Layer.provide(
+                Layer.merge(Layer.succeed(CodexGateway, gateway), executionHostAuthStateLive),
+              ),
+            ),
+          );
+          const account = Context.get(context, CodexAccount);
+          const installing = SubscriptionRef.changes(account.snapshot).pipe(
+            Stream.filter((snapshot) => snapshot.componentUnavailableReason === "installing"),
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
+          );
+          if (initialReason) yield* installing;
+          yield* account.refresh.pipe(Effect.flip);
+          assert.strictEqual((yield* SubscriptionRef.get(account.snapshot)).status, status);
+
+          yield* SubscriptionRef.set(reason, "installing");
+          assert.isNull((yield* installing).account);
+          yield* TestClock.adjust("120 seconds");
+          assert.strictEqual(endpointAcquisitions, 1);
+          assert.strictEqual(accountReads, 0);
+
+          installed = true;
+          yield* SubscriptionRef.set(reason, undefined);
+          const ready = yield* SubscriptionRef.changes(account.snapshot).pipe(
+            Stream.filter((snapshot) => snapshot.status === "ready"),
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
+          );
+          assert.deepEqual(ready.account, { type: "apiKey" });
+          assert.notProperty(ready, "componentUnavailableReason");
+          yield* SubscriptionRef.set(reason, undefined);
+          yield* TestClock.adjust("120 seconds");
+          assert.strictEqual(accountReads, 1);
+        }),
+      ).pipe(Effect.provide(TestClock.layer())),
   );
 
   it.effect("retries an account read that failed until the account is known", () =>

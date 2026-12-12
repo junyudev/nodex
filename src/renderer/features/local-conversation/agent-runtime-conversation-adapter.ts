@@ -2884,7 +2884,9 @@ export function useAgentRuntimeConversationAdapter(input: {
       else refreshCatalog();
     },
     notice: composerNotice,
+    // A started chat holds for its Component only once its snapshot names the Agent it runs on.
     sendGate:
+      (observed || targetThreadId === null) &&
       provider?.installationSource?.kind === "component" &&
       selectedReadiness?.blocksSend &&
       selectedNotice

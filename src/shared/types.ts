@@ -2203,6 +2203,11 @@ export interface CodexAccountSnapshot {
   status: CodexAccountStatus;
   account: CodexAccountIdentity | null;
   requiresOpenAiAuth: boolean;
+  /**
+   * Present while the account's managed Codex Component cannot run. Absent for external
+   * executables, staged or bundled builds, and remote hosts.
+   */
+  componentUnavailableReason?: import("./app-components").CodexComponentUnavailableReason;
   pendingLogin?: {
     loginId: string;
     authUrl: string;

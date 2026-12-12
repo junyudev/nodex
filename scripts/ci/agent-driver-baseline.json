@@ -489,12 +489,6 @@
       "codex": 2
     }
   },
-  "src/renderer/components/workbench/workbench-rail-account-controls.tsx": {
-    "reason": "Existing host or renderer contract exposes a provider-specific action or integration.",
-    "literals": {
-      "codex": 3
-    }
-  },
   "src/renderer/components/workbench/workbench-runtime.tsx": {
     "reason": "Existing host or renderer contract exposes a provider-specific action or integration.",
     "literals": {
