@@ -1,3 +1,4 @@
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Random from "effect/Random";
@@ -15,7 +16,7 @@ import { appBuildOrdinal } from "../../shared/app-version";
 import type { AppComponentId, AppComponentsState } from "../../shared/app-components";
 import { parseImmutableReleaseDownloadUrl } from "../../shared/release-download";
 import type { AppUpdaterEvent } from "../app-updater";
-import type { AppComponentDefinition } from "./AppComponentCatalog";
+import { appComponentInstallRank, type AppComponentDefinition } from "./AppComponentCatalog";
 import {
   AppComponentInstallError,
   fetchComponentManifest,
@@ -100,39 +101,91 @@ export function installComponent(input: Omit<Parameters<typeof installAppCompone
   });
 }
 
-export const makeComponentInstaller = Effect.gen(function* () {
-  const semaphore = yield* Semaphore.make(1);
-  // Count contenders as well as the current holder, so prefetch yields through the whole queue.
-  const foregroundCount = yield* SubscriptionRef.make(0);
-  const waitForForeground = (busy: boolean) =>
-    SubscriptionRef.changes(foregroundCount).pipe(
-      Stream.filter((count) => count > 0 === busy),
-      Stream.runHead,
+interface InstallContender {
+  readonly id: AppComponentId;
+  readonly granted: Deferred.Deferred<void>;
+}
+
+interface InstallQueue {
+  readonly holder: InstallContender | "initializing" | "background" | null;
+  /** Current-build contenders in arrival order, including the holder. */
+  readonly foreground: readonly InstallContender[];
+}
+
+export const makeComponentInstaller = Effect.fnUntraced(function* (
+  hasEnsureWaiter: (id: AppComponentId) => boolean,
+) {
+  const queue = yield* SubscriptionRef.make<InstallQueue>({
+    holder: "initializing",
+    foreground: [],
+  });
+  const changes = SubscriptionRef.changes(queue);
+  const compare = (left: InstallContender, right: InstallContender) =>
+    Number(hasEnsureWaiter(right.id)) - Number(hasEnsureWaiter(left.id)) ||
+    appComponentInstallRank(left.id) - appComponentInstallRank(right.id);
+  const updateQueue = (update: (current: InstallQueue) => InstallQueue) =>
+    SubscriptionRef.modify(queue, (current) => {
+      const next = update(current);
+      if (next.holder !== null) return [undefined, next];
+      const [holder] = next.foreground.toSorted(compare);
+      return [holder, holder ? { ...next, holder } : next];
+    }).pipe(
+      Effect.flatMap((holder) =>
+        holder ? Deferred.succeed(holder.granted, undefined) : Effect.void,
+      ),
+      Effect.asVoid,
+      Effect.uninterruptible,
     );
-  const foreground = <A, E, R>(operation: Effect.Effect<A, E, R>) =>
+  const release = updateQueue((current) => ({ ...current, holder: null }));
+  const foreground = <A, E, R>(id: AppComponentId, operation: Effect.Effect<A, E, R>) =>
     Effect.acquireUseRelease(
-      SubscriptionRef.update(foregroundCount, (count) => count + 1),
-      () => semaphore.withPermit(operation),
-      () => SubscriptionRef.update(foregroundCount, (count) => count - 1),
+      Effect.gen(function* () {
+        const contender = { id, granted: yield* Deferred.make<void>() };
+        yield* updateQueue((current) => ({
+          ...current,
+          foreground: [...current.foreground, contender],
+        }));
+        return contender;
+      }),
+      (contender) => Deferred.await(contender.granted).pipe(Effect.andThen(operation)),
+      (contender) =>
+        updateQueue((current) => ({
+          holder: current.holder === contender ? null : current.holder,
+          foreground: current.foreground.filter((entry) => entry !== contender),
+        })),
     );
+  const waitForForeground = changes.pipe(
+    Stream.filter((current) => current.foreground.length > 0),
+    Stream.runHead,
+  );
+  const waitForIdle = changes.pipe(
+    Stream.filter((current) => current.holder === null),
+    Stream.runHead,
+  );
+  const claimBackground = SubscriptionRef.modify(
+    queue,
+    (current): readonly [boolean, InstallQueue] =>
+      current.holder === null ? [true, { ...current, holder: "background" }] : [false, current],
+  );
   const background = <A, E, R>(operation: Effect.Effect<A, E, R>) =>
     Effect.gen(function* () {
       for (;;) {
-        yield* waitForForeground(false);
-        const result = yield* Effect.raceFirst(
-          semaphore.withPermit(
-            SubscriptionRef.get(foregroundCount).pipe(
-              Effect.flatMap((count) =>
-                count > 0 ? Effect.succeed(Option.none()) : Effect.asSome(operation),
-              ),
-            ),
-          ),
-          waitForForeground(true).pipe(Effect.as(Option.none())),
+        yield* waitForIdle;
+        const result = yield* Effect.acquireUseRelease(
+          claimBackground,
+          (claimed) =>
+            claimed
+              ? Effect.raceFirst(
+                  Effect.asSome(operation),
+                  waitForForeground.pipe(Effect.as(Option.none())),
+                )
+              : Effect.succeed(Option.none()),
+          (claimed) => (claimed ? release : Effect.void),
         );
         if (Option.isSome(result)) return result.value;
       }
     });
-  return { foreground, background };
+  return { foreground, background, finishInitialization: release };
 });
 
 export const makeAppComponentPrefetch = Effect.fnUntraced(function* (input: {
@@ -140,7 +193,7 @@ export const makeAppComponentPrefetch = Effect.fnUntraced(function* (input: {
   readonly appBuildVersion: string | undefined;
   readonly catalog: readonly AppComponentDefinition[];
   readonly fetch: ComponentFetch;
-  readonly installer: Effect.Success<typeof makeComponentInstaller>;
+  readonly installer: Effect.Success<ReturnType<typeof makeComponentInstaller>>;
   readonly read: Effect.Effect<AppComponentsState>;
   readonly changes: Stream.Stream<AppComponentsState>;
   readonly initialized: Effect.Effect<void>;

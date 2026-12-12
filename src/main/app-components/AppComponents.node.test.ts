@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -15,7 +16,11 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { expect, vi } from "vite-plus/test";
-import type { AppComponentInstallation, AppComponentState } from "../../shared/app-components";
+import type {
+  AppComponentId,
+  AppComponentInstallation,
+  AppComponentState,
+} from "../../shared/app-components";
 import { testLayer as mainConfigLayer } from "../app/MainConfig";
 import {
   HostShellEnvironment,
@@ -27,30 +32,33 @@ import {
 } from "../settings/ApplicationSettings";
 import { AppComponentActivation } from "./AppComponentActivation";
 import { writeClaudeCodeFixture } from "./claude-code-fixture";
-import { appComponentCatalog } from "./AppComponentCatalog";
+import { appComponentCatalog, type AppComponentDefinition } from "./AppComponentCatalog";
 import type { ComponentFetch } from "./AppComponentDownload";
 import {
   appComponentRoot,
   hasAppComponentTombstone,
   hasAppComponentWanted,
   installAppComponent,
+  setAppComponentWanted,
 } from "./AppComponentStore";
 import { AppComponentFetch, make } from "./AppComponents";
 
 vi.mock("./AppComponentCatalog", { spy: true });
 
 const id = "desktop-tools";
+const archiveUrl = (id: AppComponentId) => `https://example.test/components/${id}.tar.gz`;
 const expectStatus = (state: AppComponentState, status: AppComponentInstallation["status"]) =>
   expect(state.installation.status).toBe(status);
 
 const fixture = Effect.fnUntraced(function* (options: {
-  readonly fetch: (bytes: Buffer) => ComponentFetch;
+  readonly fetch: (bytes: Buffer, wantedArchives: ReadonlyMap<string, Buffer>) => ComponentFetch;
   readonly reject?: boolean | "first";
   /** Publish the component before the service starts, as an earlier run would have. */
   readonly preinstalled?: boolean;
   readonly packaged?: boolean;
   readonly home?: string;
   readonly onDemand?: boolean;
+  readonly wantedAtStartup?: readonly AppComponentId[];
   readonly isolatedCodexShell?: HostShellEnvironment["Service"];
   readonly contents?: string;
   readonly windows?: boolean;
@@ -71,45 +79,68 @@ const fixture = Effect.fnUntraced(function* (options: {
     isPackaged: options.packaged !== false,
     environment,
   };
-  const source = path.join(home, "archive-source");
-  const payload = writeClaudeCodeFixture(
-    source,
+  const archive = (
+    id: AppComponentId,
+    install: AppComponentDefinition["install"],
+    contents: string,
+  ) => {
+    const source = path.join(home, `${id}-source`);
+    const payload = writeClaudeCodeFixture(source, contents, options.windows);
+    const assetName = `${id}.tar.gz`;
+    const archivePath = path.join(home, assetName);
+    execFileSync(pinnedTarExecutable(), ["-czf", archivePath, "-C", source, "."]);
+    const bytes = readFileSync(archivePath);
+    return {
+      bytes,
+      definition: {
+        id,
+        install,
+        payload,
+        archive: {
+          assetName,
+          url: archiveUrl(id),
+          size: bytes.length,
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+        },
+        unpackedBytes: 1024,
+      } satisfies AppComponentDefinition,
+    };
+  };
+  const { bytes, definition } = archive(
+    options.isolatedCodexShell ? "codex" : options.onDemand ? "claude-code" : id,
+    options.onDemand || options.isolatedCodexShell ? "on-first-use" : "at-startup",
     options.contents ?? "component fixture",
-    options.windows,
   );
-  const archivePath = path.join(home, "fixture.tar.gz");
-  execFileSync(pinnedTarExecutable(), ["-czf", archivePath, "-C", source, "."]);
-  const bytes = readFileSync(archivePath);
-  const definition = {
-    id: options.isolatedCodexShell ? "codex" : options.onDemand ? "claude-code" : id,
-    install: options.onDemand || options.isolatedCodexShell ? "on-first-use" : "at-startup",
-    payload,
-    archive: {
-      assetName: "fixture.tar.gz",
-      url: "https://example.test/component",
-      size: bytes.length,
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-    },
-    unpackedBytes: 1024,
-  } as const;
+  const wanted = (options.wantedAtStartup ?? []).map((id) => archive(id, "on-first-use", id));
+  yield* Effect.forEach(
+    wanted,
+    ({ definition }) =>
+      Effect.promise(() => setAppComponentWanted({ home, target }, definition.id, true)),
+    { discard: true },
+  );
   const settings = yield* makeApplicationSettings({
     environment: {},
     hostHomeDirectory: home,
     settingsPath: path.join(home, "config.toml"),
   });
-  let active = false;
-  const activate = vi.fn(() =>
+  const active = new Set<AppComponentId>();
+  const activate = vi.fn((id: AppComponentId) =>
     Effect.sync(() => {
       if (
         options.reject === true ||
         (options.reject === "first" && activate.mock.calls.length === 1)
       )
         return { status: "rejected", message: "Unsupported component" } as const;
-      active = true;
+      active.add(id);
       return { status: "active" } as const;
     }),
   );
-  const fetch = vi.fn(options.fetch(bytes));
+  const fetch = vi.fn(
+    options.fetch(
+      bytes,
+      new Map(wanted.map(({ definition, bytes }) => [definition.archive.url, bytes])),
+    ),
+  );
   if (options.preinstalled)
     yield* Effect.promise(() =>
       installAppComponent({
@@ -122,7 +153,11 @@ const fixture = Effect.fnUntraced(function* (options: {
         onInstalling: () => undefined,
       }),
     );
-  if (options.packaged !== false) vi.mocked(appComponentCatalog).mockReturnValueOnce([definition]);
+  if (options.packaged !== false)
+    vi.mocked(appComponentCatalog).mockReturnValueOnce([
+      definition,
+      ...wanted.map(({ definition }) => definition),
+    ]);
   const owner = yield* make.pipe(
     Effect.provide(
       Layer.mergeAll(
@@ -136,7 +171,7 @@ const fixture = Effect.fnUntraced(function* (options: {
         Layer.succeed(AppComponentFetch, { fetch }),
         Layer.succeed(AppComponentActivation, {
           activate,
-          isActive: () => Effect.sync(() => active),
+          isActive: (id) => Effect.sync(() => active.has(id)),
         }),
         ...(options.isolatedCodexShell
           ? [Layer.succeed(HostShellEnvironment, options.isolatedCodexShell)]
@@ -178,6 +213,74 @@ const fixture = Effect.fnUntraced(function* (options: {
     definition,
   };
 });
+
+it.effect("prioritizes waiting work at the next install and withdraws disabled contenders", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const paused = Deferred.make<{ signal: AbortSignal; finish: () => void }>();
+      const codex = yield* paused;
+      const documents = yield* paused;
+      const codexUrl = archiveUrl("codex");
+      const documentsUrl = archiveUrl("document-tools");
+      const harness = yield* fixture({
+        wantedAtStartup: ["codex", "claude-code", "document-tools"],
+        fetch:
+          (desktop, wanted) =>
+          (url, { signal }) => {
+            const bytes = new Uint8Array(wanted.get(url) ?? desktop);
+            const gate = url === codexUrl ? codex : url === documentsUrl ? documents : undefined;
+            if (!gate) return Promise.resolve(new Response(bytes));
+            if (!signal) return Promise.reject(new Error("Expected a cancellable download"));
+            const body = new ReadableStream<Uint8Array>({
+              start(controller) {
+                const abort = () => controller.error(signal.reason);
+                signal.addEventListener("abort", abort, { once: true });
+                Deferred.doneUnsafe(
+                  gate,
+                  Effect.succeed({
+                    signal,
+                    finish: () => {
+                      signal.removeEventListener("abort", abort);
+                      controller.enqueue(bytes);
+                      controller.close();
+                    },
+                  }),
+                );
+              },
+            });
+            return Promise.resolve(new Response(body));
+          },
+      });
+      const downloads = () => harness.fetch.mock.calls.map(([url]) => url);
+      const codexDownload = yield* Deferred.await(codex);
+      expect(downloads()).toEqual([codexUrl]);
+
+      const wait = (id: AppComponentId) =>
+        harness.owner.ensure(id).pipe(Effect.forkChild({ startImmediately: true }));
+      const waitingForDesktop = yield* wait(id);
+      const waitingForDocuments = yield* wait("document-tools");
+      const interrupted = yield* wait("document-tools");
+      yield* Fiber.interrupt(waitingForDesktop);
+      yield* Fiber.interrupt(interrupted);
+      expect(downloads()).toEqual([codexUrl]);
+      expect(codexDownload.signal.aborted).toBe(false);
+
+      codexDownload.finish();
+      const documentDownload = yield* Deferred.await(documents);
+      expect(downloads()).toEqual([codexUrl, documentsUrl]);
+
+      const removed = yield* harness.owner.setEnabled({ id: "claude-code", enabled: false });
+      expect(removed.components.find(({ id }) => id === "claude-code")).toMatchObject({
+        enabled: false,
+        installation: { status: "not-installed" },
+      });
+      documentDownload.finish();
+      expect((yield* Fiber.join(waitingForDocuments)).status).toBe("installed");
+      yield* harness.watch("installed");
+      expect(downloads()).toEqual([codexUrl, documentsUrl, archiveUrl(id)]);
+    }),
+  ),
+);
 
 it.effect("installs Codex in a packaged isolated run without using the host login shell", () =>
   Effect.scoped(

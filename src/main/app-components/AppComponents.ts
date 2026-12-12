@@ -146,7 +146,17 @@ export const make = Effect.gen(function* () {
   const state = yield* SubscriptionRef.make<AppComponentsState>(EMPTY_APP_COMPONENTS_STATE);
   const tasks = yield* FiberMap.make<AppComponentId, void>();
   const commands = yield* Semaphore.make(1);
-  const installer = yield* makeComponentInstaller;
+  const ensureWaiters = new Map<AppComponentId, number>();
+  const installer = yield* makeComponentInstaller((id) => ensureWaiters.has(id));
+  const trackEnsure = (id: AppComponentId, delta: 1 | -1) =>
+    Effect.sync(() => {
+      const count = (ensureWaiters.get(id) ?? 0) + delta;
+      if (count === 0) {
+        ensureWaiters.delete(id);
+        return;
+      }
+      ensureWaiters.set(id, count);
+    });
   const shell = Option.getOrUndefined(yield* Effect.serviceOption(HostShellEnvironment));
   const isolated = Boolean(config.isolatedRunId);
 
@@ -264,7 +274,7 @@ export const make = Effect.gen(function* () {
     let networkFailures = 0;
     let integrityRetried = false;
     for (;;) {
-      const result = yield* installer.foreground(attempt(definition)).pipe(Effect.result);
+      const result = yield* installer.foreground(id, attempt(definition)).pipe(Effect.result);
       if (result._tag === "Success") return;
       const error = result.failure;
       const reason = error instanceof AppComponentInstallError ? error.reason : "unknown";
@@ -287,7 +297,7 @@ export const make = Effect.gen(function* () {
   });
   const start = (definition: AppComponentDefinition) =>
     FiberMap.run(tasks, definition.id, run(definition).pipe(Effect.interruptible), {
-      startImmediately: false,
+      startImmediately: true,
     });
   const changePreference = (input: SetAppComponentEnabledInput) =>
     settings.update({ type: "update-app-component", input }).pipe(Effect.mapError(settingsError));
@@ -393,11 +403,16 @@ export const make = Effect.gen(function* () {
           const component = (yield* read).components.find((entry) => entry.id === id);
           if (component?.installation.status !== "installed") yield* updateInstallation(id, queued);
         }
+        // Register each contender while the installer is still held for initialization.
         return yield* start(definition);
       }).pipe(Effect.catch((error) => failToPrepare(id, error)));
     }
   });
-  const initialization = yield* initialize.pipe(Effect.forkScoped({ startImmediately: false }));
+  const initialization = yield* initialize.pipe(
+    // Hand the installer to the highest-ranked contender even if initialization stops early.
+    Effect.ensuring(installer.finishInitialization),
+    Effect.forkScoped({ startImmediately: false }),
+  );
   const afterInitialization = Fiber.join(initialization);
   const command = <A, E>(effect: Effect.Effect<A, E>) =>
     afterInitialization.pipe(
@@ -412,9 +427,8 @@ export const make = Effect.gen(function* () {
       Effect.catch((error) => failToPrepare(id, error)),
     );
   }, command);
-  const ensure = Effect.fn("AppComponents.ensure")(function* (id: AppComponentId) {
-    const definition = definitions.get(id);
-    if (!definition) return notOffered;
+  const awaitAvailability = Effect.fnUntraced(function* (definition: AppComponentDefinition) {
+    const { id } = definition;
     yield* request(id);
     const result = yield* changes.pipe(
       Stream.filterMap((snapshot): Result.Result<AppComponentAvailability, void> => {
@@ -443,6 +457,15 @@ export const make = Effect.gen(function* () {
       Stream.runHead,
     );
     return Option.getOrThrow(result);
+  });
+  const ensure = Effect.fn("AppComponents.ensure")(function* (id: AppComponentId) {
+    const definition = definitions.get(id);
+    if (!definition) return notOffered;
+    return yield* Effect.acquireUseRelease(
+      trackEnsure(id, 1),
+      () => awaitAvailability(definition),
+      () => trackEnsure(id, -1),
+    );
   });
 
   const prefetch = yield* makeAppComponentPrefetch({

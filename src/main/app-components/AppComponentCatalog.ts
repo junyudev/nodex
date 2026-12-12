@@ -52,6 +52,23 @@ export interface AppComponentTarget {
 
 export type AppComponentTargetKey = "darwin-arm64" | "win32-arm64" | "win32-x64";
 
+// Catalog order is the display order. Install rank is local policy for the running build.
+const catalogEntries = {
+  "desktop-tools": { definition: desktopToolsDefinition, installRank: 1 },
+  codex: { definition: codexDefinition, installRank: 0 },
+  "claude-code": { definition: claudeCodeDefinition, installRank: 0 },
+  "document-tools": { definition: documentToolsDefinition, installRank: 1 },
+} satisfies Record<
+  AppComponentId,
+  {
+    readonly definition: (target: AppComponentTargetKey) => AppComponentDefinition | null;
+    readonly installRank: number;
+  }
+>;
+
+export const appComponentInstallRank = (id: AppComponentId): number =>
+  catalogEntries[id].installRank;
+
 export function appComponentTargetKey(target: AppComponentTarget): AppComponentTargetKey | null {
   const key = `${target.platform}-${target.arch}`;
   return key === "darwin-arm64" || key === "win32-arm64" || key === "win32-x64" ? key : null;
@@ -66,13 +83,11 @@ export function appComponentCatalog(target: AppComponentTarget): readonly AppCom
       ? "NODEX_TEST_APP_COMPONENTS"
       : "NODEX_DEV_APP_COMPONENTS";
   if (!target.isPackaged && target.environment?.[optIn] !== "1") return [];
-  const documentTools = documentToolsDefinition(key);
-  return [
-    ...(target.headless ? [] : [desktopToolsDefinition(key)]),
-    codexDefinition(key),
-    claudeCodeDefinition(key),
-    ...(documentTools ? [documentTools] : []),
-  ];
+  return Object.entries(catalogEntries).flatMap(([id, entry]) => {
+    if (target.headless && id === "desktop-tools") return [];
+    const definition = entry.definition(key);
+    return definition ? [definition] : [];
+  });
 }
 
 export const appComponentDefinition = (
