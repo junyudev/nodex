@@ -35,7 +35,11 @@ staged runtimes. Settings lists the Components available as downloads on this bu
 
 ## Installing
 
-Nodex installs one Component at a time. A Component that installs at startup
+Nodex installs one Component at a time. When the installer is free it takes a
+Component that something is waiting for, such as a sign-in, a chat or an Agent's
+request for its tools, then the Agents (Codex and Claude Code) before the tools
+(Desktop Tools and Document Tools), then the one queued first. A download in
+progress finishes before the next one starts. A Component that installs at startup
 queues whenever it is on and its current version is missing. A first-use
 Component stays on and waiting until a feature needs it. Once requested, Nodex
 remembers that use and installs the current version in the background after a

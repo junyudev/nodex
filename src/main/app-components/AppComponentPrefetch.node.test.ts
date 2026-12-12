@@ -15,7 +15,9 @@ import { pinnedTarExecutable } from "../platform/node/pinned-tar-archive";
 import { requiredNativeExecutable } from "../../../scripts/testing/native-artifacts";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
@@ -33,7 +35,7 @@ import {
 import { AppComponentActivation } from "./AppComponentActivation";
 import { appComponentCatalog, type AppComponentDefinition } from "./AppComponentCatalog";
 import { fetchComponentManifest, type ComponentFetch } from "./AppComponentDownload";
-import { appComponentUpdate } from "./AppComponentPrefetch";
+import { appComponentUpdate, makeComponentInstaller } from "./AppComponentPrefetch";
 import {
   appComponentRoot,
   installAppComponent,
@@ -439,6 +441,48 @@ it.effect("yields a prefetch to a normal install and resumes it from the saved o
     expect((yield* owner.ensure("document-tools")).status).toBe("installed");
     yield* Effect.promise(() => expect.poll(() => existsSync(f.root(f.next))).toBe(true));
     expect(attempt).toBe(2);
+  }),
+);
+
+it.effect("finishes prefetch cleanup before serving the full current-build queue", () =>
+  Effect.gen(function* () {
+    const installer = yield* makeComponentInstaller(() => false);
+    yield* installer.finishInitialization;
+    const started = yield* Deferred.make<void>();
+    const cleaningUp = yield* Deferred.make<void>();
+    const finishCleanup = yield* Deferred.make<void>();
+    const order: string[] = [];
+    const record = (event: string) => Effect.sync(() => void order.push(event));
+    const prefetch = yield* installer
+      .background(
+        Effect.gen(function* () {
+          if (yield* Deferred.succeed(started, undefined)) {
+            return yield* Effect.never.pipe(
+              Effect.ensuring(
+                Deferred.succeed(cleaningUp, undefined).pipe(
+                  Effect.andThen(Deferred.await(finishCleanup)),
+                  Effect.andThen(record("prefetch cleanup")),
+                ),
+              ),
+            );
+          }
+          yield* record("prefetch resumed");
+        }),
+      )
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    yield* Deferred.await(started);
+    const tools = yield* installer
+      .foreground("desktop-tools", record("tools"))
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    yield* Deferred.await(cleaningUp);
+    const agent = yield* installer
+      .foreground("codex", record("agent"))
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    yield* Deferred.succeed(finishCleanup, undefined);
+    yield* Fiber.join(tools);
+    yield* Fiber.join(agent);
+    yield* Fiber.join(prefetch);
+    expect(order).toEqual(["prefetch cleanup", "agent", "tools", "prefetch resumed"]);
   }),
 );
 
