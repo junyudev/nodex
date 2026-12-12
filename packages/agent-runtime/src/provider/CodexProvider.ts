@@ -27,10 +27,8 @@ import type {
   ServerProviderModel,
   ServerProviderSkill,
 } from "@nodex/runtime-contracts";
-import { PREFERRED_DEFAULT_CODEX_MODELS } from "@nodex/runtime-contracts";
 
 import {
-  codexModelFamily,
   createModelCapabilities,
   formatCodexModelName,
   readCustomModelEntries,
@@ -262,31 +260,6 @@ function parseCodexModelListResponse(
     ...(model.isDefault ? { isDefault: true } : {}),
     capabilities: mapCodexModelCapabilities(model),
   }));
-}
-
-/**
- * Prefer our own default-model ranking when one of the preferred slugs is in
- * the live catalog; otherwise keep whatever Codex itself flagged as default.
- */
-export function applyPreferredCodexDefaultModel(
-  models: ReadonlyArray<ServerProviderModel>,
-): ReadonlyArray<ServerProviderModel> {
-  const preferredSlug = PREFERRED_DEFAULT_CODEX_MODELS.flatMap((slug) =>
-    models.filter((model) => !model.isCustom && codexModelFamily(model.slug) === slug),
-  )[0]?.slug;
-  if (!preferredSlug) {
-    return models;
-  }
-  return models.map((model) => {
-    if (model.slug === preferredSlug) {
-      return model.isDefault ? model : { ...model, isDefault: true };
-    }
-    if (!model.isDefault) {
-      return model;
-    }
-    const { isDefault: _isDefault, ...rest } = model;
-    return rest;
-  });
 }
 
 /**
@@ -621,6 +594,7 @@ const decodeCachedCodexModels = Schema.decodeUnknownOption(
           slug: Schema.String,
           display_name: Schema.String,
           visibility: Schema.String,
+          priority: Schema.optional(Schema.Number),
         }),
       ),
     }),
@@ -638,18 +612,20 @@ const readCachedCodexModels = Effect.fn("readCachedCodexModels")(function* (
     .readFileString(path.join(codexHome, "models_cache.json"))
     .pipe(Effect.option, Effect.map(Option.flatMap(decodeCachedCodexModels)));
   if (Option.isNone(cached) || cached.value.client_version !== version) return [];
-  const models = cached.value.models
+  // Codex lists its catalog by priority and offers the first listed model as its default.
+  return cached.value.models
     .filter(
       ({ slug, display_name, visibility }) =>
         slug.trim() && display_name.trim() && visibility === "list",
     )
-    .map(({ slug, display_name }): ServerProviderModel => ({
+    .toSorted((left, right) => (left.priority ?? 0) - (right.priority ?? 0))
+    .map(({ slug, display_name }, index): ServerProviderModel => ({
       slug: slug.trim(),
       name: formatCodexModelName(display_name.trim()),
       isCustom: false,
+      ...(index === 0 ? { isDefault: true } : {}),
       capabilities: null,
     }));
-  return applyPreferredCodexDefaultModel(models);
 });
 
 const readCodexUsage = Effect.fn("readCodexUsage")(function* (client: CodexProbeClient) {
@@ -903,10 +879,7 @@ export const prepareCodexProviderStatus = Effect.fn("prepareCodexProviderStatus"
       Effect.timeoutOption(Duration.millis(CODEX_FAST_MODEL_LIST_MS)),
       Effect.map((listed) =>
         Option.isSome(listed)
-          ? build(
-              signedOut,
-              applyPreferredCodexDefaultModel(appendCustomCodexModels(listed.value, customModels)),
-            )
+          ? build(signedOut, appendCustomCodexModels(listed.value, customModels))
           : snapshot,
       ),
       Effect.orElseSucceed(() => snapshot),
@@ -1005,9 +978,7 @@ export const prepareCodexProviderStatus = Effect.fn("prepareCodexProviderStatus"
         auth: workspaceId && !auth.workspaceId ? { ...auth, workspaceId } : auth,
         ...(usageLimits ? { usageLimits } : {}),
       },
-      catalog
-        ? applyPreferredCodexDefaultModel(appendCustomCodexModels(catalog, customModels))
-        : fallback,
+      catalog ? appendCustomCodexModels(catalog, customModels) : fallback,
       Option.getOrElse(skills, () => []),
     );
     return catalog ? draft : { ...draft, modelsProvisional: true as const };

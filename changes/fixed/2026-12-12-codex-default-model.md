@@ -1,0 +1,1 @@
+New Codex chats start on GPT-6.3 Astra when your account offers it, as 0.6.5 announced, instead of GPT-6.2 Astra. Nodex now follows the default model Codex itself recommends, so when Codex recommends a newer model, new chats start on it without waiting for a Nodex update.
