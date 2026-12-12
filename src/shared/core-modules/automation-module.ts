@@ -17,13 +17,20 @@ export type AutomationInput = components["schemas"]["AutomationInput"];
 export type Automation = components["schemas"]["Automation"];
 export type AutomationLeaseStatus = components["schemas"]["AutomationLeaseStatus"];
 export type AutomationLease = components["schemas"]["AutomationLease"];
-export type AutomationRunStatus = components["schemas"]["AutomationRunStatus"];
+export type AutomationFailure = components["schemas"]["AutomationFailure"];
+export type AutomationFailureStage = components["schemas"]["AutomationFailureStage"];
+export type AutomationFailureCode = components["schemas"]["AutomationFailureCode"];
+export type AutomationNotificationPolicy = components["schemas"]["AutomationNotificationPolicy"];
+export type AutomationTriggerKind = components["schemas"]["AutomationTriggerKind"];
+export type AutomationRunState = components["schemas"]["AutomationRunState"];
 export type AutomationRun = components["schemas"]["AutomationRun"];
-export type AutomationInboxItem = Extract<
-  AutomationReadValue,
-  { readonly kind: "inbox" }
->["window"]["items"][number];
-export type AutomationRunUnreadCounts = components["schemas"]["AutomationRunUnreadCounts"];
+export type AutomationOccurrence = components["schemas"]["AutomationOccurrence"];
+export type AutomationOccurrenceRun = components["schemas"]["AutomationOccurrenceRun"];
+export type AutomationOccurrenceOutcome = components["schemas"]["AutomationOccurrenceOutcome"];
+export type AutomationUnreadRun = components["schemas"]["AutomationUnreadRun"];
+export type AutomationAttention = components["schemas"]["AutomationAttention"];
+export type AutomationProblemSummary = components["schemas"]["AutomationProblemSummary"];
+export type AutomationProblemOpened = components["schemas"]["AutomationProblemOpened"];
 export type AutomationRunBulkResult = components["schemas"]["AutomationRunBulkResult"];
 export type AutomationRead = AutomationModuleReadRequest["read"];
 export type AutomationReadValue = SuccessfulPayload<AutomationModuleReadResult>["value"];

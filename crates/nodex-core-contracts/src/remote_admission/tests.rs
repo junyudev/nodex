@@ -430,8 +430,9 @@ fn remote_automation_access_preserves_source_reads_without_granting_producer_aut
                 decode(json!({"kind":"automations","window":{}})),
                 decode(json!({"kind":"automation","automation_id":"automation"})),
                 decode(
-                    json!({"kind":"automation_decisions","automation_id":"automation","window":{}}),
+                    json!({"kind":"automation_history","automation_id":"automation","include_archived":false,"window":{}}),
                 ),
+                decode(json!({"kind":"automation_attention"})),
                 decode(json!({"kind":"runs","window":{}})),
             ],
         );

@@ -33,6 +33,7 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<SourceProblem> {
         fix: match r.get::<_, String>(11)?.as_str() {
             "retry" => ProblemFix::Retry,
             "open_card" => ProblemFix::OpenCard,
+            "open_automation" => ProblemFix::OpenAutomation,
             _ => ProblemFix::Reconnect,
         },
         evidence: serde_json::from_str(&r.get::<_, String>(12)?)
@@ -74,17 +75,89 @@ pub(super) struct Failure<'a> {
     pub immediate: bool,
 }
 pub(super) fn fail(c: &Connection, f: Failure<'_>) -> Result<(), StoreError> {
+    record_failure(c, f, None).map(|_| ())
+}
+fn record_failure(
+    c: &Connection,
+    f: Failure<'_>,
+    project_id: Option<&str>,
+) -> Result<Option<String>, StoreError> {
     let at = now(c)?;
     let evidence =
         serde_json::to_string(&f.evidence).map_err(|_| invalid("Invalid problem evidence"))?;
     if evidence.len() > 65536 || f.summary.len() > 2000 {
         return Err(invalid("Problem exceeds its evidence bound"));
     }
-    c.execute("INSERT INTO problems(id,library_id,source_id,page_id,project_id,scope,kind,first_failure_at_ms,last_failure_at_ms,consecutive_failures,summary,fix,evidence_json,opened_at_ms) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8,1,?9,?10,?11,CASE WHEN ?12 THEN ?8 END) ON CONFLICT(library_id,kind,scope) WHERE resolved_at_ms IS NULL DO UPDATE SET last_failure_at_ms=excluded.last_failure_at_ms,consecutive_failures=problems.consecutive_failures+1,summary=excluded.summary,fix=excluded.fix,evidence_json=excluded.evidence_json,opened_at_ms=COALESCE(problems.opened_at_ms,CASE WHEN ?12 OR problems.consecutive_failures+1>=3 THEN ?8 END)",params![crate::domain::identity::random_uuid_v7().map_err(|_|invalid("Problem identity unavailable"))?,f.library,f.source,f.page,project(c,f.page)?,f.scope,f.kind,at,f.summary,f.fix,evidence,f.immediate])?;
-    Ok(())
+    let id = crate::domain::identity::random_uuid_v7()
+        .map_err(|_| invalid("Problem identity unavailable"))?;
+    let stored:String=c.query_row(
+      "INSERT INTO problems(id,library_id,source_id,page_id,project_id,scope,kind,first_failure_at_ms,last_failure_at_ms,consecutive_failures,summary,fix,evidence_json,opened_at_ms)
+       VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8,1,?9,?10,?11,CASE WHEN ?12 THEN ?8 END)
+       ON CONFLICT(library_id,kind,scope) WHERE resolved_at_ms IS NULL DO UPDATE SET
+        last_failure_at_ms=excluded.last_failure_at_ms,consecutive_failures=problems.consecutive_failures+1,summary=excluded.summary,
+        fix=excluded.fix,evidence_json=excluded.evidence_json,
+        opened_at_ms=COALESCE(problems.opened_at_ms,CASE WHEN ?12 OR problems.consecutive_failures+1>=3 THEN ?8 END)
+       RETURNING id",params![id,f.library,f.source,f.page,project_id.map(str::to_owned).or(project(c,f.page)?),f.scope,f.kind,at,f.summary,f.fix,evidence,f.immediate],|r|r.get(0))?;
+    Ok((stored == id).then_some(id))
+}
+
+/// Only a terminal occurrence can change the streak. A retry, interruption or stop
+/// cannot establish recovery, and a repeated failure does not notify again.
+pub(crate) fn settle_automation_problem(
+    c: &Connection,
+    library: &str,
+    dispatch: &str,
+    failure: Option<&nodex_core_contracts::automation::AutomationFailure>,
+) -> Result<Option<nodex_core_contracts::workspace::AutomationProblemNotification>, StoreError> {
+    use nodex_core_contracts::automation::{AutomationFailureCode, AutomationProblemOpened};
+    let (automation_id,name,project_id,status,stopped):(String,String,Option<String>,String,bool)=c.query_row(
+ "SELECT d.automation_id,COALESCE(NULLIF(d.automation_name,''),a.name),a.scope_project_id,d.status,
+   EXISTS(SELECT 1 FROM automation_execution_runs r WHERE r.dispatch_id=d.dispatch_id AND r.state='stopped')
+  FROM automation_decisions d JOIN automations a USING(automation_id) WHERE d.dispatch_id=?1",
+ [dispatch],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?;
+    if stopped || !matches!(status.as_str(), "completed" | "failed") {
+        return Ok(None);
+    }
+    if status == "completed" {
+        c.execute("UPDATE problems SET resolved_at_ms=?3,evidence_json=json_set(evidence_json,'$.resolution','Automation completed successfully') WHERE library_id=?1 AND scope=?2 AND kind='automation_failing' AND resolved_at_ms IS NULL",params![library,automation_id,now(c)?])?;
+        return Ok(None);
+    }
+    let Some(failure) = failure.filter(|f| f.code != AutomationFailureCode::Interrupted) else {
+        return Ok(None);
+    };
+    let mut summary = format!(
+        "“{name}” couldn’t run: {}",
+        crate::automation::failure::reason(failure)
+    );
+    summary.truncate(summary.floor_char_boundary(2000));
+    let opened = record_failure(
+        c,
+        Failure {
+            library,
+            source: None,
+            page: None,
+            scope: &automation_id,
+            kind: "automation_failing",
+            summary: &summary,
+            fix: "open_automation",
+            immediate: true,
+            evidence: serde_json::json!({"automation_id":automation_id,"automation_name":name,"dispatch_id":dispatch,"failure":failure}),
+        },
+        project_id.as_deref(),
+    )?;
+    Ok(opened.map(
+        |problem_id| nodex_core_contracts::workspace::AutomationProblemNotification {
+            opened: AutomationProblemOpened {
+                automation_id,
+                problem_id,
+            },
+            automation_name: name,
+            failure: failure.clone(),
+        },
+    ))
 }
 pub(super) fn resolve(c: &Connection, library: &str, scope: &str) -> Result<(), StoreError> {
-    c.execute("UPDATE problems SET resolved_at_ms=?3 WHERE library_id=?1 AND scope=?2 AND resolved_at_ms IS NULL",params![library,scope,now(c)?])?;
+    c.execute("UPDATE problems SET resolved_at_ms=?3 WHERE library_id=?1 AND scope=?2 AND kind<>'automation_failing' AND resolved_at_ms IS NULL",params![library,scope,now(c)?])?;
     Ok(())
 }
 /// A retry re-arms the same frozen intent; it never changes its destination or erases evidence.

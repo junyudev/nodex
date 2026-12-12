@@ -569,6 +569,11 @@ const MIGRATION_STEPS: &[MigrationStep] = &[
         to_revision: 230,
         apply: migrate_v229_to_v230,
     },
+    MigrationStep {
+        from_revision: 230,
+        to_revision: 231,
+        apply: migrate_v230_to_v231,
+    },
 ];
 
 fn resolve_migration_path(
@@ -2980,6 +2985,36 @@ fn migrate_inline_color_projections(
     Ok(())
 }
 
+fn migrate_v230_to_v231(
+    connection: &Connection,
+    context: &MigrationContext,
+) -> Result<(), StoreError> {
+    connection.execute_batch(include_str!("../../schema/migrations/v230_to_v231.sql"))?;
+    // Old failure text was not subject to the current credential or UTF-8 byte bounds.
+    let mut select = connection.prepare(
+        "SELECT dispatch_id,json_extract(failure_json,'$.detail') FROM automation_decisions
+         WHERE json_type(failure_json,'$.detail')='text'",
+    )?;
+    let mut update = connection.prepare(
+        "UPDATE automation_decisions SET failure_json=json_set(failure_json,'$.detail',?2) WHERE dispatch_id=?1",
+    )?;
+    for row in select.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+        let (dispatch, detail) = row?;
+        let safe = crate::automation::failure::bounded_detail(&detail);
+        if safe.as_deref() != Some(&detail) {
+            update.execute(params![dispatch, safe])?;
+        }
+    }
+    connection.execute(
+        "INSERT INTO core_store_migration_history(source_revision,target_revision,source_schema_fingerprint,target_schema_fingerprint,backup_name,completed_at_unix_ms,evidence_json) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![context.source_revision, context.target_revision, context.source_schema_fingerprint,
+            context.target_schema_fingerprint, context.backup_name, context.completed_at_unix_ms,
+            r#"{"automation_occurrences":true}"#],
+    )?;
+    connection.pragma_update(None, "user_version", context.target_revision)?;
+    Ok(())
+}
+
 fn migrate_v229_to_v230(
     connection: &Connection,
     context: &MigrationContext,
@@ -4596,6 +4631,7 @@ fn prepare_current_inbox_capture_columns(connection: &Connection) -> Result<(), 
         ALTER TABLE core_automation_firings RENAME TO automation_decisions;
         ALTER TABLE automation_decisions ADD COLUMN frozen_action_json TEXT NOT NULL DEFAULT '{}';
         ALTER TABLE automation_decisions ADD COLUMN automation_name TEXT NOT NULL DEFAULT '';
+        ALTER TABLE automation_decisions ADD COLUMN failure_json TEXT;
         ALTER TABLE pages ADD COLUMN status_person_revision INTEGER NOT NULL DEFAULT 0;
         ALTER TABLE project_session_pages ADD COLUMN status_fence INTEGER;
         ALTER TABLE project_session_pages ADD COLUMN status_moved INTEGER NOT NULL DEFAULT 0;
@@ -4616,6 +4652,8 @@ fn prepare_current_inbox_capture_columns(connection: &Connection) -> Result<(), 
     let mut current = Connection::open_in_memory()?;
     install_current_schema(&mut current)?;
     for name in [
+        "automations",
+        "automation_execution_runs",
         "inbox_routing_deliveries",
         "inbox_start_requests",
         "page_active_chats",
@@ -4652,6 +4690,8 @@ fn finish_current_inbox_capture_columns(connection: &Connection) -> Result<(), S
         DROP TRIGGER turn_intake_added;
         DROP VIEW inbox_member_rows;
         DROP VIEW inbox_rows;
+        DROP TABLE automation_execution_runs;
+        DROP TABLE automations;
         DROP VIEW inbox_intake;
         DROP VIEW activity_page_scopes;
         DROP TABLE inbox_snooze_notifications;
@@ -4665,6 +4705,7 @@ fn finish_current_inbox_capture_columns(connection: &Connection) -> Result<(), S
     connection.execute_batch(
         "ALTER TABLE automation_execution_leases RENAME TO core_automation_leases;
         UPDATE inbox_entries SET source_kind='scheduled_task' WHERE source_kind='automation';
+        ALTER TABLE automation_decisions DROP COLUMN failure_json;
         ALTER TABLE automation_decisions DROP COLUMN automation_name;
         ALTER TABLE automation_decisions DROP COLUMN frozen_action_json;
         ALTER TABLE automation_decisions RENAME TO core_automation_firings;
@@ -4695,6 +4736,7 @@ fn rewind_inbox_tidy_to_v229(connection: &Connection) -> Result<(), StoreError> 
     let foreign_keys =
         connection.query_row("PRAGMA foreign_keys", [], |row| row.get::<_, bool>(0))?;
     connection.pragma_update(None, "foreign_keys", false)?;
+    connection.execute_batch(include_str!("../../tests/fixtures/rewind-v231-to-v230.sql"))?;
     let result =
         connection.execute_batch(include_str!("../../tests/fixtures/rewind-v230-to-v229.sql"));
     connection.pragma_update(None, "foreign_keys", foreign_keys)?;
@@ -9748,6 +9790,58 @@ mod tests {
     }
 
     #[test]
+    fn automation_occurrences_migrate_v230_history_and_frozen_policy() {
+        let profile = tempdir().unwrap();
+        let mut c = open_writer(&profile.path().join("nodex.db")).unwrap();
+        prepare_profile_store(&mut c, profile.path()).unwrap();
+        with_schema_rebuild_transaction(&mut c, |c| {
+            c.execute_batch(include_str!("../../tests/fixtures/rewind-v231-to-v230.sql"))?;
+            c.pragma_update(None, "user_version", 230)?;
+            validate_schema_identity(c, 230)
+        })
+        .unwrap();
+        c.execute_batch(ONE_SPACE).unwrap();
+        c.execute_batch(r#"
+          UPDATE libraries SET space_kind='team' WHERE id='own-space';
+          INSERT INTO members(id,library_id,display_name,lifecycle,role) VALUES('owner','own-space','Owner','active','owner');
+          INSERT INTO automations(automation_id,kind,status,name,rrule,created_at,updated_at,owner_member_id,condition_text,timezone,jitter_salt,trigger_kind,notification_policy)
+          VALUES('a','cron','ACTIVE','A','FREQ=DAILY',1,1,'owner','Clock','UTC','a','clock',NULL),
+                ('b','cron','ACTIVE','B','FREQ=DAILY',1,1,'owner','Clock','UTC','b','clock','failed_runs_only');
+          INSERT INTO automation_decisions(dispatch_id,automation_id,status,first_scheduled_for_ms,last_scheduled_for_ms,hold_basis_json,created_at_ms,updated_at_ms,reason,failure_message,frozen_action_json)
+          VALUES('manual','a','failed',1,1,'{}',1,2,'Manual run','Unavailable','{"notification_policy":null}'),
+                ('due','b','completed',1,1,'{}',1,3,'Clock condition matched',NULL,'{"notification_policy":"failed_runs_only"}');
+          INSERT INTO automation_execution_runs(run_id,automation_id,status,created_at,updated_at,admission_hash,dispatch_id,archived_reason)
+          VALUES('failed','a','ARCHIVED',1,2,lower(hex(randomblob(32))),'manual','auto'),
+                ('hidden','b','ARCHIVED',1,3,lower(hex(randomblob(32))),'due','user');
+        "#).unwrap();
+        let prepared = prepare_profile_store(&mut c, profile.path()).unwrap();
+        assert_eq!(prepared.migrated_from_version, Some(230));
+        validate_schema_identity(&c, CURRENT_STORE_REVISION).unwrap();
+        let rows=c.prepare("SELECT d.trigger,r.state,d.archived_at_ms,a.notification_policy,json_extract(d.frozen_action_json,'$.notification_policy'),json_extract(d.failure_json,'$.detail') FROM automation_decisions d JOIN automations a USING(automation_id) JOIN automation_execution_runs r USING(dispatch_id) WHERE d.reason IS NULL ORDER BY r.run_id").unwrap().query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<i64>>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,Option<String>>(5)?))).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                (
+                    "manual".into(),
+                    "failed".into(),
+                    None,
+                    "every_run".into(),
+                    "every_run".into(),
+                    Some("Unavailable".into())
+                ),
+                (
+                    "schedule".into(),
+                    "quiet".into(),
+                    Some(3),
+                    "when_reported".into(),
+                    "when_reported".into(),
+                    None
+                )
+            ]
+        );
+    }
+
+    #[test]
     fn inbox_tidy_migration_converts_member_consent_and_preserves_pending_requests() {
         let profile = tempdir().unwrap();
         let mut connection = open_writer(&profile.path().join("nodex.db")).unwrap();
@@ -9767,7 +9861,7 @@ mod tests {
         ).unwrap();
         let prepared = prepare_profile_store(&mut connection, profile.path()).unwrap();
         assert_eq!(prepared.migrated_from_version, Some(229));
-        assert_eq!(prepared.schema_version, 230);
+        assert_eq!(prepared.schema_version, 231);
         let handles = connection
             .prepare("SELECT auto_handle FROM member_inbox_preferences ORDER BY member_id")
             .unwrap()
@@ -9781,7 +9875,7 @@ mod tests {
              WHERE request_id='retained'", [], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?)),
         ).unwrap();
         assert_eq!(binding, ("auto".into(), "routing".into()));
-        validate_schema_identity(&connection, 230).unwrap();
+        validate_schema_identity(&connection, 231).unwrap();
     }
 
     #[test]
@@ -9814,7 +9908,8 @@ mod tests {
                 (226, 227),
                 (227, 228),
                 (228, 229),
-                (229, 230)
+                (229, 230),
+                (230, 231)
             ]
         );
     }
@@ -10095,8 +10190,6 @@ mod tests {
 
     #[test]
     fn automation_trigger_migration_preserves_clock_schedules_and_rewrites_saved_actions() {
-        use nodex_core_contracts::automation::Automation;
-
         let mut connection = Connection::open_in_memory().unwrap();
         connection
             .pragma_update(None, "foreign_keys", true)
@@ -10276,8 +10369,7 @@ mod tests {
             );
         }
         let assert_event = |value: &Value| {
-            let item: Automation = serde_json::from_value(value.clone()).unwrap();
-            assert_eq!(item.automation_id, "event");
+            assert_eq!(value["automation_id"], "event");
             assert_eq!(value["trigger"], event_trigger);
             for field in [
                 "rrule",

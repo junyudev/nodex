@@ -1,9 +1,11 @@
 use nodex_core_contracts::BoundModuleContext;
 use nodex_core_contracts::automation::{
-    Automation, AutomationDecision, AutomationDueWorkLane, AutomationExecutionEnvironment,
-    AutomationExecutionKind, AutomationLease, AutomationLeasePurpose, AutomationLeaseStatus,
-    AutomationMode, AutomationNotificationPolicy, AutomationRead, AutomationReadValue,
-    AutomationStatus, AutomationTrigger,
+    Automation, AutomationAttention, AutomationDueWorkLane, AutomationExecutionEnvironment,
+    AutomationExecutionKind, AutomationFailureStage, AutomationLease, AutomationLeasePurpose,
+    AutomationLeaseStatus, AutomationMode, AutomationNotificationPolicy, AutomationOccurrence,
+    AutomationOccurrenceOutcome, AutomationOccurrenceRun, AutomationProblemSummary, AutomationRead,
+    AutomationReadValue, AutomationRunState, AutomationStatus, AutomationTrigger,
+    AutomationTriggerKind,
 };
 use nodex_core_contracts::collection::{
     CollectionWindow, CollectionWindowAuthority, CollectionWindowRequest,
@@ -55,20 +57,29 @@ pub(super) fn read(
             validate_id("run_id", &run_id)?;
             validate_id("lease_id", &lease_id)?;
             validate_id("dispatch_id", &dispatch_id)?;
-            let valid=connection.query_row("SELECT EXISTS(SELECT 1 FROM automation_execution_runs run JOIN automation_execution_leases lease ON lease.dispatch_id=run.dispatch_id AND lease.automation_id=run.automation_id JOIN automation_decisions decision ON decision.dispatch_id=lease.dispatch_id JOIN automations automation ON automation.automation_id=run.automation_id JOIN members owner ON owner.id=automation.owner_member_id AND owner.lifecycle='active' JOIN members grant_owner ON grant_owner.id=json_extract(decision.frozen_authority_json,'$.owner_member_id') AND grant_owner.lifecycle='active' WHERE run.run_id=?1 AND lease.lease_id=?2 AND lease.dispatch_id=?3 AND run.status='IN_PROGRESS' AND lease.status='claimed' AND lease.expires_at_ms>CAST(unixepoch('subsec')*1000 AS INTEGER) AND decision.status='admitted' AND decision.automation_id=run.automation_id AND lease.automation_revision=decision.automation_revision AND automation.status<>'DELETED' AND (decision.admitted_at_ms IS NOT NULL OR (decision.mode='run' AND automation.mode='run' AND automation.status='ACTIVE' AND automation.automation_revision=decision.automation_revision)) AND (run.page_id IS NULL OR EXISTS(SELECT 1 FROM blocks block WHERE block.id=run.page_id AND block.lifecycle='active')))",params![run_id,lease_id,dispatch_id],|r|r.get(0))?;
+            let valid=connection.query_row("SELECT EXISTS(SELECT 1 FROM automation_execution_runs run JOIN automation_execution_leases lease ON lease.dispatch_id=run.dispatch_id AND lease.automation_id=run.automation_id JOIN automation_decisions decision ON decision.dispatch_id=lease.dispatch_id JOIN automations automation ON automation.automation_id=run.automation_id JOIN members owner ON owner.id=automation.owner_member_id AND owner.lifecycle='active' JOIN members grant_owner ON grant_owner.id=json_extract(decision.frozen_authority_json,'$.owner_member_id') AND grant_owner.lifecycle='active' WHERE run.run_id=?1 AND lease.lease_id=?2 AND lease.dispatch_id=?3 AND run.state IN ('starting','running') AND lease.status='claimed' AND lease.expires_at_ms>CAST(unixepoch('subsec')*1000 AS INTEGER) AND decision.status='admitted' AND decision.automation_id=run.automation_id AND lease.automation_revision=decision.automation_revision AND automation.status<>'DELETED' AND (decision.admitted_at_ms IS NOT NULL OR (decision.mode='run' AND automation.mode='run' AND automation.status='ACTIVE' AND automation.automation_revision=decision.automation_revision)) AND (run.page_id IS NULL OR EXISTS(SELECT 1 FROM blocks block WHERE block.id=run.page_id AND block.lifecycle='active')))",params![run_id,lease_id,dispatch_id],|r|r.get(0))?;
             Ok(AutomationReadValue::AutomationExecutionAdmission { valid })
         }
-        AutomationRead::AutomationDecisions {
+        AutomationRead::AutomationAttention => read_attention(connection, library_id),
+        AutomationRead::AutomationHistory {
+            include_archived,
             automation_id,
             window,
-        } => Ok(AutomationReadValue::AutomationDecisions {
-            window: read_decisions(connection, library_id, commit_head, &automation_id, &window)?,
+        } => Ok(AutomationReadValue::AutomationHistory {
+            window: read_history(
+                connection,
+                library_id,
+                commit_head,
+                &automation_id,
+                include_archived,
+                &window,
+            )?,
         }),
         AutomationRead::AutomationNotificationPolicy { message_id } => {
             validate_id("message_id", &message_id)?;
-            let policy:Option<String>=connection.query_row("SELECT notification_policy FROM automation_execution_runs WHERE message_id=?1 ORDER BY created_at DESC,run_id LIMIT 1",[message_id],|r|r.get(0)).optional()?.flatten();
+            let policy:Option<String>=connection.query_row("SELECT notification_policy FROM automation_execution_runs WHERE message_id=?1 ORDER BY created_at DESC,run_id LIMIT 1",[message_id],|r|r.get(0)).optional()?;
             Ok(AutomationReadValue::AutomationNotificationPolicy {
-                policy: policy.map(|_| AutomationNotificationPolicy::FailedRunsOnly),
+                policy: policy.as_deref().map(parse_policy).transpose()?,
             })
         }
         AutomationRead::AgentAutomations {
@@ -192,14 +203,6 @@ pub(super) fn read(
                 &window,
             )?,
         }),
-        AutomationRead::Inbox { window } => {
-            let (window, unread_counts) =
-                super::run::read_inbox_window(connection, library_id, commit_head, &window)?;
-            Ok(AutomationReadValue::Inbox {
-                window,
-                unread_counts,
-            })
-        }
         AutomationRead::Occurrences {
             window_start_ms,
             window_end_ms,
@@ -497,14 +500,13 @@ fn decode_definition(row: &rusqlite::Row<'_>, legacy: bool) -> rusqlite::Result<
         status,
         project_id: row.get(21)?,
         target_session_id: row.get(4)?,
-        notification_policy: match row.get::<_, Option<String>>(20)?.as_deref() {
-            None => None,
-            Some("failed_runs_only") => Some(AutomationNotificationPolicy::FailedRunsOnly),
-            Some(_) => {
-                return Err(rusqlite_conversion(
-                    "Automation notification policy is invalid".into(),
-                ));
+        notification_policy: if legacy {
+            match row.get::<_, Option<String>>(20)? {
+                None => AutomationNotificationPolicy::EveryRun,
+                Some(_) => AutomationNotificationPolicy::WhenReported,
             }
+        } else {
+            parse_policy(&row.get::<_, String>(20)?)?
         },
         mode: match row.get::<_, String>(22)?.as_str() {
             "ask_first" => AutomationMode::AskFirst,
@@ -914,16 +916,18 @@ fn unauthorized(message: &str) -> StoreError {
     StoreError::new(StoreErrorCode::Unauthorized, message, false)
 }
 
-fn read_decisions(
+fn read_history(
     connection: &Connection,
     library: &str,
     head: i64,
     automation: &str,
+    include_archived: bool,
     request: &CollectionWindowRequest,
-) -> Result<CollectionWindow<AutomationDecision>, StoreError> {
+) -> Result<CollectionWindow<AutomationOccurrence>, StoreError> {
     validate_id("automation_id", automation)?;
     let normalized = normalize_request(request)?;
-    let fingerprint = cursor::query_fingerprint(&("automation_decisions", automation))?;
+    let fingerprint =
+        cursor::query_fingerprint(&("automation_history", automation, include_archived))?;
     let subject = CollectionCursorSubject {
         kind: "automation_decisions",
         library_id: library,
@@ -943,55 +947,83 @@ fn read_decisions(
             Ok((*value, coordinate.stable_id))
         })
         .transpose()?;
-    let rows=connection.prepare("SELECT dispatch_id,automation_id,automation_revision,reason,mode,status,frozen_action_json,frozen_authority_json,page_id,first_scheduled_for_ms,last_scheduled_for_ms,missed_count,created_at_ms,updated_at_ms,admitted_at_ms FROM automation_decisions WHERE automation_id=?1 AND (?2 IS NULL OR created_at_ms<?2 OR (created_at_ms=?2 AND dispatch_id>?3)) ORDER BY created_at_ms DESC,dispatch_id LIMIT ?4")?.query_map(params![automation,after.as_ref().map(|a|a.0),after.as_ref().map(|a|a.1.as_str()),i64::try_from(normalized.first+1).map_err(|_|invalid("Automation decision window size is invalid"))?],|r| {
-        let dispatch_id:String=r.get(0)?;
-        Ok((AutomationDecision {
-            decision_id:dispatch_id.clone(),dispatch_id,automation_id:r.get(1)?,automation_revision:r.get(2)?,reason:r.get(3)?,
-            mode:serde_json::from_value(serde_json::Value::String(r.get(4)?)).map_err(|_|rusqlite_conversion("Automation decision mode is invalid".into()))?,
-            status:serde_json::from_value(serde_json::Value::String(r.get(5)?)).map_err(|_|rusqlite_conversion("Automation decision state is invalid".into()))?,
-            frozen_action:serde_json::from_str(&r.get::<_,String>(6)?).map_err(|_|rusqlite_conversion("Automation action snapshot is invalid".into()))?,
-            frozen_authority:serde_json::from_str(&r.get::<_,String>(7)?).map_err(|_|rusqlite_conversion("Automation authority snapshot is invalid".into()))?,
-            page_id:r.get(8)?,proposal_id:None,trigger_ids:vec![],inputs:serde_json::json!({}),occurred_at_ms:r.get(9)?,session_id:None,
-            first_scheduled_for_ms:r.get(9)?,last_scheduled_for_ms:r.get(10)?,missed_count:r.get(11)?,created_at_ms:r.get(12)?,updated_at_ms:r.get(13)?,
-        }, r.get::<_,Option<i64>>(14)?))
-    })?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut stmt=connection.prepare(
+    "SELECT d.dispatch_id,d.trigger,d.mode,
+       CASE WHEN d.trigger IN ('inbox','manual') THEN COALESCE(d.admitted_at_ms,d.created_at_ms) ELSE d.first_scheduled_for_ms END AS occurred,
+       d.first_scheduled_for_ms,d.last_scheduled_for_ms,d.missed_count,d.reason,json_extract(d.assessment_json,'$.matched'),
+       d.archived_at_ms,d.created_at_ms,action.status,action.failure_json,action.page_id,action.settled_at_ms,action.dispatch_id,
+       (SELECT count(*) FROM automation_execution_leases l WHERE l.dispatch_id=action.dispatch_id)
+     FROM automation_decisions d
+     JOIN automation_decisions action ON action.dispatch_id=CASE WHEN d.mode='dry_run' THEN d.dispatch_id ELSE COALESCE(json_extract(d.assessment_json,'$.action_decision_id'),d.dispatch_id) END
+     WHERE d.automation_id=?1 AND (?2 OR d.archived_at_ms IS NULL)
+      AND (?3 IS NULL OR occurred<?3 OR (occurred=?3 AND d.dispatch_id>?4))
+     ORDER BY occurred DESC,d.dispatch_id LIMIT ?5")?;
+    let mut run_stmt=connection.prepare("SELECT run_id,session_id,page_id,source_cwd,state,summary,read_at,created_at,settled_at_ms FROM automation_execution_runs WHERE dispatch_id=?1 ORDER BY created_at,run_id")?;
+    let mut rows = stmt.query(params![
+        automation,
+        include_archived,
+        after.as_ref().map(|a| a.0),
+        after.as_ref().map(|a| a.1.as_str()),
+        i64::try_from(normalized.first + 1)
+            .map_err(|_| invalid("Invalid Automation history limit"))?
+    ])?;
     let mut candidates = Vec::new();
-    for (mut item, admitted_at_ms) in rows {
-        let manual = admitted_at_ms.is_some() && item.page_id.is_none();
-        if item.page_id.is_none() {
-            item.page_id=connection.query_row("SELECT page_id FROM automation_execution_runs WHERE dispatch_id=?1 AND page_id IS NOT NULL ORDER BY created_at,run_id LIMIT 1",[&item.dispatch_id],|r|r.get(0)).optional()?.flatten();
-        }
-        item.trigger_ids=connection.prepare("SELECT trigger_id FROM automation_decision_triggers WHERE dispatch_id=?1 ORDER BY trigger_id")?.query_map([&item.dispatch_id],|r|r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        let occurrences = connection.prepare("SELECT trigger.id,trigger.schedule_revision,trigger.due_at_ms FROM automation_clock_triggers trigger JOIN automation_decision_triggers link ON link.trigger_id=trigger.id WHERE link.dispatch_id=?1 ORDER BY trigger.due_at_ms,trigger.id")?.query_map([&item.dispatch_id], |row| Ok(serde_json::json!({"trigger_id":row.get::<_,String>(0)?,"schedule_revision":row.get::<_,i64>(1)?,"due_at_ms":row.get::<_,i64>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        item.inputs = serde_json::json!({"clock_occurrences":occurrences});
-        if manual && item.trigger_ids.is_empty() {
-            item.inputs["manual_requested_at_ms"] = admitted_at_ms.into();
-        } else if !item.trigger_ids.is_empty() {
-            item.inputs["coalesced_clock"] = serde_json::json!({"first_due_at_ms":item.first_scheduled_for_ms,"last_due_at_ms":item.last_scheduled_for_ms,"missed_count":item.missed_count});
-        }
-        let assessment: Option<String> = connection.query_row(
-            "SELECT assessment_json FROM automation_decisions WHERE dispatch_id=?1",
-            [&item.dispatch_id],
-            |r| r.get(0),
-        )?;
-        if let Some(assessment) = assessment {
-            item.inputs = serde_json::from_str(&assessment)
-                .map_err(|_| corrupt("Invalid assessment decision"))?;
-            item.trigger_ids = connection.prepare("SELECT trigger_id FROM automation_decision_source_triggers WHERE dispatch_id=?1 ORDER BY trigger_id")?.query_map([&item.dispatch_id],|r|r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        }
-        item.proposal_id = connection
-            .query_row(
-                "SELECT current_proposal_id FROM inbox_entries WHERE page_id=?1",
-                [&item.page_id],
-                |r| r.get(0),
-            )
-            .optional()?
-            .flatten();
-        item.session_id=connection.query_row("SELECT session_id FROM automation_execution_runs WHERE dispatch_id=?1 AND session_id IS NOT NULL ORDER BY created_at DESC,run_id LIMIT 1",[&item.dispatch_id],|r|r.get(0)).optional()?.flatten();
+    while let Some(r) = rows.next()? {
+        let runs = run_stmt
+            .query_map([r.get::<_, String>(15)?], |run| {
+                Ok(AutomationOccurrenceRun {
+                    run_id: run.get(0)?,
+                    session_id: run.get(1)?,
+                    page_id: run.get(2)?,
+                    source_cwd: run.get(3)?,
+                    state: serde_json::from_value(serde_json::Value::String(run.get(4)?))
+                        .map_err(|_| rusqlite::Error::InvalidQuery)?,
+                    summary: run.get(5)?,
+                    read_at_ms: run.get(6)?,
+                    created_at_ms: run.get(7)?,
+                    settled_at_ms: run.get(8)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let trigger = serde_json::from_value(serde_json::Value::String(r.get(1)?))
+            .map_err(|_| corrupt("Invalid Automation trigger"))?;
+        let clock = matches!(
+            trigger,
+            AutomationTriggerKind::Schedule | AutomationTriggerKind::Inbox
+        );
+        let mut item = AutomationOccurrence {
+            dispatch_id: r.get(0)?,
+            automation_id: automation.to_owned(),
+            trigger,
+            mode: serde_json::from_value(serde_json::Value::String(r.get(2)?))
+                .map_err(|_| corrupt("Invalid Automation mode"))?,
+            occurred_at_ms: r.get(3)?,
+            first_due_at_ms: if clock { r.get(4)? } else { None },
+            last_due_at_ms: if clock { r.get(5)? } else { None },
+            missed_count: r.get(6)?,
+            reason: r.get(7)?,
+            matched: r.get(8)?,
+            archived_at_ms: r.get(9)?,
+            created_at_ms: r.get(10)?,
+            failure: r
+                .get::<_, Option<String>>(12)?
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()
+                .map_err(|_| corrupt("Invalid Automation failure"))?,
+            page_id: r
+                .get::<_, Option<String>>(13)?
+                .or_else(|| runs.iter().find_map(|run| run.page_id.clone())),
+            settled_at_ms: r.get(14)?,
+            attempts: r.get(16)?,
+            runs,
+            outcome: AutomationOccurrenceOutcome::Starting,
+        };
+        item.outcome = occurrence_outcome(&r.get::<_, String>(11)?, &item)?;
         candidates.push(WindowCandidate {
             coordinate: KeysetCoordinate {
                 values: vec![KeysetValue::Integer {
-                    value: item.created_at_ms,
+                    value: item.occurred_at_ms,
                 }],
                 stable_id: item.dispatch_id.clone(),
             },
@@ -1013,4 +1045,101 @@ fn read_decisions(
             )
         },
     )
+}
+
+pub(super) fn parse_policy(value: &str) -> rusqlite::Result<AutomationNotificationPolicy> {
+    match value {
+        "when_reported" => Ok(AutomationNotificationPolicy::WhenReported),
+        "every_run" => Ok(AutomationNotificationPolicy::EveryRun),
+        _ => Err(rusqlite_conversion(
+            "Invalid Automation notification policy".into(),
+        )),
+    }
+}
+
+fn occurrence_outcome(
+    status: &str,
+    item: &AutomationOccurrence,
+) -> Result<AutomationOccurrenceOutcome, StoreError> {
+    use AutomationOccurrenceOutcome::*;
+    let has = |state| item.runs.iter().any(|r| r.state == state);
+    Ok(match status {
+        "held" => Waiting,
+        "withdrawn" => Withdrawn,
+        "skipped" => Skipped,
+        "admitted" if has(AutomationRunState::Running) => Running,
+        "admitted" if has(AutomationRunState::Starting) => Starting,
+        "admitted" if has(AutomationRunState::Stopped) => Stopped,
+        "admitted" if item.runs.iter().any(|run| run.session_id.is_some()) => Running,
+        "admitted" => Starting,
+        "failed" | "completed"
+            if has(AutomationRunState::Stopped) && !has(AutomationRunState::Failed) =>
+        {
+            Stopped
+        }
+        "failed"
+            if item
+                .failure
+                .as_ref()
+                .is_some_and(|f| f.stage != AutomationFailureStage::Running) =>
+        {
+            DidNotStart
+        }
+        "failed" => Failed,
+        "completed" if item.matched == Some(false) => NotMatched,
+        "completed" if item.mode == AutomationMode::DryRun => DryRun,
+        "completed" if has(AutomationRunState::Failed) => Failed,
+        "completed" if has(AutomationRunState::Reported) => Reported,
+        "completed" => Quiet,
+        _ => return Err(corrupt("Invalid Automation decision state")),
+    })
+}
+
+fn read_attention(
+    connection: &Connection,
+    library: &str,
+) -> Result<AutomationReadValue, StoreError> {
+    let mut stmt=connection.prepare(
+ "WITH unread AS (
+    SELECT r.automation_id,json_group_array(json_object('run_id',r.run_id,'session_id',r.session_id) ORDER BY r.created_at DESC,r.run_id) AS runs
+    FROM automation_execution_runs r LEFT JOIN automation_decisions d ON d.dispatch_id=r.dispatch_id
+    WHERE r.state='reported' AND r.read_at IS NULL AND d.archived_at_ms IS NULL GROUP BY r.automation_id)
+  SELECT a.automation_id,COALESCE(u.runs,'[]'),
+   EXISTS(SELECT 1 FROM automation_decisions d JOIN automation_decisions action
+      ON action.dispatch_id=CASE WHEN d.mode='dry_run' THEN d.dispatch_id ELSE COALESCE(json_extract(d.assessment_json,'$.action_decision_id'),d.dispatch_id) END
+      WHERE d.automation_id=a.automation_id AND action.status='admitted')
+    OR EXISTS(SELECT 1 FROM automation_execution_runs r WHERE r.automation_id=a.automation_id AND r.state IN ('starting','running')),
+   p.id,json_extract(p.evidence_json,'$.failure'),p.consecutive_failures,p.last_failure_at_ms,
+   sum(COALESCE(json_array_length(u.runs),0)) OVER ()
+  FROM automations a LEFT JOIN unread u USING(automation_id)
+  LEFT JOIN problems p ON p.library_id=?1 AND p.kind='automation_failing' AND p.scope=a.automation_id AND p.resolved_at_ms IS NULL AND p.opened_at_ms IS NOT NULL
+  WHERE a.status<>'DELETED' ORDER BY a.automation_id")?;
+    let mut rows = stmt.query([library])?;
+    let mut items = Vec::new();
+    let mut unread_total = 0;
+    while let Some(row) = rows.next()? {
+        let problem = match row.get::<_, Option<String>>(3)? {
+            None => None,
+            Some(problem_id) => Some(AutomationProblemSummary {
+                problem_id,
+                failure: serde_json::from_str(&row.get::<_, String>(4)?)
+                    .map_err(|_| corrupt("Invalid Automation Problem"))?,
+                consecutive_failures: row.get(5)?,
+                last_failure_at_ms: row.get(6)?,
+            }),
+        };
+        let item = AutomationAttention {
+            automation_id: row.get(0)?,
+            unread_runs: serde_json::from_str(&row.get::<_, String>(1)?)
+                .map_err(|_| corrupt("Invalid Automation unread runs"))?,
+            running: row.get(2)?,
+            problem,
+        };
+        unread_total = row.get(7)?;
+        items.push(item);
+    }
+    Ok(AutomationReadValue::AutomationAttention {
+        items,
+        unread_total,
+    })
 }

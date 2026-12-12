@@ -1483,6 +1483,7 @@ mod team_api {
         nodex_core_contracts::document::RecoveryExportManifest,
         ProjectWorkspaceIntent,
         AutomationIntent,
+        nodex_core_contracts::automation::AutomationOccurrence,
         RuntimeDescriptor,
         CoreCompatibilityManifest,
         CoreClientRequirements,

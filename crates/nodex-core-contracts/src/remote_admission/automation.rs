@@ -5,7 +5,7 @@ impl RemoteAdmission for AutomationRead {
     fn admits_remote_member(&self) -> bool {
         match self {
             Self::DueWork { .. }
-            | Self::AutomationDecisions { .. }
+            | Self::AutomationHistory { .. }
             | Self::AutomationNotificationPolicy { .. }
             | Self::Automations { .. }
             | Self::Automation { .. }
@@ -13,7 +13,7 @@ impl RemoteAdmission for AutomationRead {
             | Self::Leases { .. }
             | Self::Run { .. }
             | Self::Runs { .. }
-            | Self::Inbox { .. }
+            | Self::AutomationAttention
             | Self::Occurrences { .. }
             | Self::ReminderLeases { .. }
             | Self::ReminderSnoozes { .. } => true,
@@ -41,13 +41,11 @@ impl RemoteAdmission for AutomationIntent {
             | Self::RecordHistoricalRun { .. }
             | Self::BindRunSession { .. }
             | Self::SetRunSessionTitle { .. }
-            | Self::CompleteRunForReview { .. }
-            | Self::SetRunInboxItem { .. }
-            | Self::AcceptRun { .. }
+            | Self::SettleRun { .. }
             | Self::SetRunReadState { .. }
             | Self::MarkAllRunsRead { .. }
-            | Self::ArchiveRun { .. }
-            | Self::UnarchiveRun { .. }
+            | Self::ArchiveOccurrence { .. }
+            | Self::UnarchiveOccurrence { .. }
             | Self::DeleteRun { .. }
             | Self::SettleInterruptedRuns { .. }
             | Self::SnoozeReminder { .. }

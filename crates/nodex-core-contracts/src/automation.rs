@@ -6,7 +6,7 @@ use crate::agent::AgentBackendBinding;
 use crate::collection::{CollectionWindow, CollectionWindowRequest};
 use crate::{ModuleMutationReceipt, ModuleName, VersionedModuleContract};
 
-pub const AUTOMATION_CONTRACT_VERSION: u32 = 16;
+pub const AUTOMATION_CONTRACT_VERSION: u32 = 18;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -57,20 +57,20 @@ pub enum AutomationMode {
     DryRun,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AutomationNotificationPolicy {
-    FailedRunsOnly,
-}
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum AutomationNotificationPreference {
     #[default]
-    Preserve,
-    Set {
-        value: Option<AutomationNotificationPolicy>,
-    },
+    WhenReported,
+    EveryRun,
+}
+impl AutomationNotificationPolicy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::WhenReported => "when_reported",
+            Self::EveryRun => "every_run",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
@@ -104,7 +104,7 @@ pub struct AutomationInput {
     pub project_id: Option<String>,
     pub target_session_id: Option<String>,
     #[serde(default)]
-    pub notification_policy: AutomationNotificationPreference,
+    pub notification_policy: Option<AutomationNotificationPolicy>,
     /// Absent preserves the current mode on update. A new Automation uses `Run` when the
     /// Desktop Host creates it and `AskFirst` when an Agent does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -139,8 +139,7 @@ pub struct Automation {
     pub status: AutomationStatus,
     pub project_id: Option<String>,
     pub target_session_id: Option<String>,
-    #[serde(default)]
-    pub notification_policy: Option<AutomationNotificationPolicy>,
+    pub notification_policy: AutomationNotificationPolicy,
     pub mode: AutomationMode,
     pub runbook_page_id: Option<String>,
     /// The runbook Page's current title; None without a runbook or when the Page is no longer active.
@@ -187,6 +186,11 @@ pub struct AutomationImportOrigin {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AutomationHistoricalRunInput {
+    /// A late start keeps the clock instant distinct from the time work actually began.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduled_for_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<AutomationHistoricalOutcome>,
     pub run_id: String,
     pub automation_id: String,
     pub session_id: String,
@@ -194,6 +198,15 @@ pub struct AutomationHistoricalRunInput {
     pub source_cwd: Option<String>,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
+}
+
+/// Historical outcomes enter read and never change the current Problem streak.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AutomationHistoricalOutcome {
+    Quiet,
+    Reported { summary: String },
+    Failed { failure: AutomationFailure },
 }
 
 /// What starts an Automation. Its written condition and action still govern judgement;
@@ -268,29 +281,133 @@ pub enum AutomationSourceEventKind {
     LabelRemoved,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AutomationFailureStage {
+    Admission,
+    Preparation,
+    Running,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AutomationFailureCode {
+    ModelOff,
+    ModelUnavailable,
+    AgentUnavailable,
+    NoFolder,
+    FolderMissing,
+    ProjectUnavailable,
+    RunbookMissing,
+    ChatUnavailable,
+    ChatAgentMismatch,
+    OwnerUnavailable,
+    AutomationChanged,
+    WorkspaceFailed,
+    TurnFailed,
+    UsageLimited,
+    NeedsInput,
+    TimedOut,
+    Interrupted,
+    Unknown,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
-pub struct AutomationDecision {
-    pub occurred_at_ms: i64,
+#[serde(deny_unknown_fields)]
+pub struct AutomationFailure {
+    pub stage: AutomationFailureStage,
+    pub code: AutomationFailureCode,
+    pub params: std::collections::BTreeMap<String, String>,
+    pub detail: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AutomationTriggerKind {
+    Schedule,
+    Manual,
+    Inbox,
+    Event,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AutomationOccurrenceOutcome {
+    Waiting,
+    Starting,
+    Running,
+    Reported,
+    Quiet,
+    Stopped,
+    DidNotStart,
+    Failed,
+    Skipped,
+    Withdrawn,
+    NotMatched,
+    DryRun,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+pub struct AutomationOccurrenceRun {
+    pub run_id: String,
     pub session_id: Option<String>,
-    pub decision_id: String,
+    pub page_id: Option<String>,
+    pub source_cwd: Option<String>,
+    pub state: AutomationRunState,
+    pub summary: Option<String>,
+    pub read_at_ms: Option<i64>,
+    pub created_at_ms: i64,
+    pub settled_at_ms: Option<i64>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+pub struct AutomationOccurrence {
     pub dispatch_id: String,
     pub automation_id: String,
-    pub automation_revision: i64,
-    pub trigger_ids: Vec<String>,
-    /// Retained Trigger evidence and a manual request instant when known.
-    pub inputs: Value,
-    pub reason: String,
+    pub trigger: AutomationTriggerKind,
     pub mode: AutomationMode,
-    pub status: AutomationDecisionStatus,
-    pub frozen_action: Value,
-    pub frozen_authority: Value,
-    pub page_id: Option<String>,
-    pub proposal_id: Option<String>,
-    pub first_scheduled_for_ms: i64,
-    pub last_scheduled_for_ms: i64,
+    pub occurred_at_ms: i64,
+    pub first_due_at_ms: Option<i64>,
+    pub last_due_at_ms: Option<i64>,
     pub missed_count: u32,
+    pub outcome: AutomationOccurrenceOutcome,
+    pub failure: Option<AutomationFailure>,
+    pub attempts: u32,
+    pub reason: Option<String>,
+    pub matched: Option<bool>,
+    pub page_id: Option<String>,
+    pub runs: Vec<AutomationOccurrenceRun>,
+    pub archived_at_ms: Option<i64>,
+    pub settled_at_ms: Option<i64>,
     pub created_at_ms: i64,
-    pub updated_at_ms: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+pub struct AutomationProblemSummary {
+    pub problem_id: String,
+    pub failure: AutomationFailure,
+    pub consecutive_failures: u32,
+    pub last_failure_at_ms: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+pub struct AutomationUnreadRun {
+    pub run_id: String,
+    pub session_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+pub struct AutomationAttention {
+    pub automation_id: String,
+    pub unread_runs: Vec<AutomationUnreadRun>,
+    pub running: bool,
+    pub problem: Option<AutomationProblemSummary>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+pub struct AutomationProblemOpened {
+    pub automation_id: String,
+    pub problem_id: String,
 }
 
 /// An Ask first decision waiting in the Inbox. Later occurrences append to it.
@@ -381,12 +498,14 @@ pub struct AutomationLease {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum AutomationRunStatus {
-    InProgress,
-    PendingReview,
-    Accepted,
-    Archived,
+#[serde(rename_all = "snake_case")]
+pub enum AutomationRunState {
+    Starting,
+    Running,
+    Reported,
+    Quiet,
+    Stopped,
+    Failed,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
@@ -400,52 +519,20 @@ pub struct AutomationRun {
     /// The decision this Run executes.
     pub dispatch_id: Option<String>,
     pub run_revision: i64,
-    pub status: AutomationRunStatus,
-    /// This run settled without asking for attention.
-    #[serde(default)]
-    pub quiet: bool,
+    pub state: AutomationRunState,
+    pub notification_policy: AutomationNotificationPolicy,
     pub read_at_ms: Option<i64>,
     pub session_title: Option<String>,
     pub source_cwd: Option<String>,
-    pub inbox_title: Option<String>,
-    pub inbox_summary: Option<String>,
-    pub archived_user_message: Option<String>,
-    pub archived_assistant_message: Option<String>,
-    pub archived_reason: Option<String>,
+    pub settled_at_ms: Option<i64>,
+    pub summary: Option<String>,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
-pub struct AutomationInboxItem {
-    pub automation_id: String,
-    pub automation_name: Option<String>,
-    pub title: Option<String>,
-    pub description: Option<String>,
-    pub archived_assistant_message: Option<String>,
-    pub archived_user_message: Option<String>,
-    pub archived_reason: Option<String>,
-    pub source_cwd: Option<String>,
-    pub run_id: String,
-    pub session_id: Option<String>,
-    /// This run settled without asking for attention.
-    #[serde(default)]
-    pub quiet: bool,
-    pub read_at_ms: Option<i64>,
-    pub created_at_ms: i64,
-    pub status: AutomationRunStatus,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
-pub struct AutomationRunUnreadCounts {
-    pub total: u32,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 pub struct AutomationRunBulkResult {
     pub changed_count: u32,
-    pub archived_pending_count: u32,
-    pub pending_review_count: u32,
     pub has_more: bool,
 }
 
@@ -631,7 +718,9 @@ pub enum AutomationRead {
     AutomationNotificationPolicy {
         message_id: String,
     },
-    AutomationDecisions {
+    AutomationAttention,
+    AutomationHistory {
+        include_archived: bool,
         automation_id: String,
         window: CollectionWindowRequest,
     },
@@ -671,9 +760,6 @@ pub enum AutomationRead {
         include_archived: Option<bool>,
         window: CollectionWindowRequest,
     },
-    Inbox {
-        window: CollectionWindowRequest,
-    },
     Occurrences {
         window_start_ms: i64,
         window_end_ms: i64,
@@ -699,8 +785,12 @@ pub enum AutomationReadValue {
     AutomationNotificationPolicy {
         policy: Option<AutomationNotificationPolicy>,
     },
-    AutomationDecisions {
-        window: CollectionWindow<AutomationDecision>,
+    AutomationAttention {
+        items: Vec<AutomationAttention>,
+        unread_total: u32,
+    },
+    AutomationHistory {
+        window: CollectionWindow<AutomationOccurrence>,
     },
     DueWork {
         plan: AutomationDueWorkPlan,
@@ -719,10 +809,6 @@ pub enum AutomationReadValue {
     },
     Runs {
         window: CollectionWindow<AutomationRun>,
-    },
-    Inbox {
-        window: CollectionWindow<AutomationInboxItem>,
-        unread_counts: AutomationRunUnreadCounts,
     },
     Occurrences {
         window: CollectionWindow<ScheduledPageOccurrence>,
@@ -782,7 +868,7 @@ pub enum AutomationIntent {
     FailLease {
         lease_id: String,
         retry_delay_ms: Option<u64>,
-        reason_code: String,
+        failure: AutomationFailure,
     },
     BeginRun {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -790,7 +876,7 @@ pub enum AutomationIntent {
         #[serde(default)]
         message_id: Option<String>,
         #[serde(default)]
-        notification_policy: Option<AutomationNotificationPolicy>,
+        notification_policy: AutomationNotificationPolicy,
         run_id: String,
         automation_id: String,
         #[serde(default)]
@@ -812,23 +898,11 @@ pub enum AutomationIntent {
         expected_revision: i64,
         session_title: Option<String>,
     },
-    CompleteRunForReview {
+    SettleRun {
         run_id: String,
         expected_revision: i64,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        quiet: bool,
-        inbox_title: Option<String>,
-        inbox_summary: Option<String>,
-    },
-    SetRunInboxItem {
-        run_id: String,
-        expected_revision: i64,
-        inbox_title: Option<String>,
-        inbox_summary: Option<String>,
-    },
-    AcceptRun {
-        run_id: String,
-        expected_revision: i64,
+        state: AutomationRunState,
+        summary: Option<String>,
     },
     SetRunReadState {
         run_id: String,
@@ -836,18 +910,11 @@ pub enum AutomationIntent {
         read: bool,
     },
     MarkAllRunsRead,
-    ArchiveRun {
-        run_id: String,
-        expected_revision: i64,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        quiet: bool,
-        archived_user_message: Option<String>,
-        archived_assistant_message: Option<String>,
-        archived_reason: Option<String>,
+    ArchiveOccurrence {
+        dispatch_id: String,
     },
-    UnarchiveRun {
-        run_id: String,
-        expected_revision: i64,
+    UnarchiveOccurrence {
+        dispatch_id: String,
     },
     DeleteRun {
         run_id: String,
@@ -892,6 +959,8 @@ pub enum AutomationIntent {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 pub struct AutomationCommitValue {
+    pub dispatch_id: Option<String>,
+    pub problem_opened: Option<AutomationProblemOpened>,
     pub affected_automation_ids: Vec<String>,
     pub automations: Vec<Automation>,
     pub claimed_leases: Vec<AutomationLease>,
@@ -1003,8 +1072,8 @@ mod tests {
             "ACTIVE"
         );
         assert_eq!(
-            serde_json::to_value(AutomationRunStatus::PendingReview).expect("run status"),
-            "PENDING_REVIEW"
+            serde_json::to_value(AutomationRunState::Reported).expect("run status"),
+            "reported"
         );
     }
 

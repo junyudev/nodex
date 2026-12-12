@@ -5766,6 +5766,7 @@
           "automation_revision",
           "kind",
           "status",
+          "notification_policy",
           "mode",
           "name",
           "prompt",
@@ -5852,14 +5853,7 @@
             "type": "string"
           },
           "notification_policy": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/AutomationNotificationPolicy"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/AutomationNotificationPolicy"
           },
           "owner_member_id": {
             "type": "string"
@@ -6418,6 +6412,38 @@
           "decisions"
         ]
       },
+      "AutomationAttention": {
+        "type": "object",
+        "required": [
+          "automation_id",
+          "unread_runs",
+          "running"
+        ],
+        "properties": {
+          "automation_id": {
+            "type": "string"
+          },
+          "problem": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AutomationProblemSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "unread_runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AutomationUnreadRun"
+            }
+          }
+        }
+      },
       "AutomationDecisionStatus": {
         "type": "string",
         "description": "Lifecycle of a decision that went through the Inbox.",
@@ -6590,6 +6616,69 @@
           "heartbeat"
         ]
       },
+      "AutomationFailure": {
+        "type": "object",
+        "required": [
+          "stage",
+          "code",
+          "params"
+        ],
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/AutomationFailureCode"
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "stage": {
+            "$ref": "#/components/schemas/AutomationFailureStage"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AutomationFailureCode": {
+        "type": "string",
+        "enum": [
+          "model_off",
+          "model_unavailable",
+          "agent_unavailable",
+          "no_folder",
+          "folder_missing",
+          "project_unavailable",
+          "runbook_missing",
+          "chat_unavailable",
+          "chat_agent_mismatch",
+          "owner_unavailable",
+          "automation_changed",
+          "workspace_failed",
+          "turn_failed",
+          "usage_limited",
+          "needs_input",
+          "timed_out",
+          "interrupted",
+          "unknown"
+        ]
+      },
+      "AutomationFailureStage": {
+        "type": "string",
+        "enum": [
+          "admission",
+          "preparation",
+          "running"
+        ]
+      },
       "AutomationHeldDecision": {
         "type": "object",
         "description": "An Ask first decision waiting in the Inbox. Later occurrences append to it.",
@@ -6631,6 +6720,61 @@
           }
         }
       },
+      "AutomationHistoricalOutcome": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "quiet"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "summary",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "reported"
+                ]
+              },
+              "summary": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "failure",
+              "kind"
+            ],
+            "properties": {
+              "failure": {
+                "$ref": "#/components/schemas/AutomationFailure"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "failed"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Historical outcomes enter read and never change the current Problem streak."
+      },
       "AutomationHistoricalRunInput": {
         "type": "object",
         "description": "A finished clock Cron run with a Session already present in the Library.",
@@ -6649,8 +6793,26 @@
             "type": "integer",
             "format": "int64"
           },
+          "outcome": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AutomationHistoricalOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "run_id": {
             "type": "string"
+          },
+          "scheduled_for_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "A late start keeps the clock instant distinct from the time work actually began."
           },
           "session_id": {
             "type": "string"
@@ -6847,7 +7009,14 @@
             "type": "string"
           },
           "notification_policy": {
-            "$ref": "#/components/schemas/AutomationNotificationPreference"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AutomationNotificationPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "owner_member_id": {
             "type": [
@@ -7144,10 +7313,13 @@
             "type": "object",
             "required": [
               "lease_id",
-              "reason_code",
+              "failure",
               "kind"
             ],
             "properties": {
+              "failure": {
+                "$ref": "#/components/schemas/AutomationFailure"
+              },
               "kind": {
                 "type": "string",
                 "enum": [
@@ -7155,9 +7327,6 @@
                 ]
               },
               "lease_id": {
-                "type": "string"
-              },
-              "reason_code": {
                 "type": "string"
               },
               "retry_delay_ms": {
@@ -7210,14 +7379,7 @@
                 ]
               },
               "notification_policy": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/AutomationNotificationPolicy"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
+                "$ref": "#/components/schemas/AutomationNotificationPolicy"
               },
               "run_id": {
                 "type": "string"
@@ -7321,79 +7483,7 @@
             "required": [
               "run_id",
               "expected_revision",
-              "kind"
-            ],
-            "properties": {
-              "expected_revision": {
-                "type": "integer",
-                "format": "int64"
-              },
-              "inbox_summary": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "inbox_title": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "complete_run_for_review"
-                ]
-              },
-              "quiet": {
-                "type": "boolean"
-              },
-              "run_id": {
-                "type": "string"
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "run_id",
-              "expected_revision",
-              "kind"
-            ],
-            "properties": {
-              "expected_revision": {
-                "type": "integer",
-                "format": "int64"
-              },
-              "inbox_summary": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "inbox_title": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "set_run_inbox_item"
-                ]
-              },
-              "run_id": {
-                "type": "string"
-              }
-            }
-          },
-          {
-            "type": "object",
-            "required": [
-              "run_id",
-              "expected_revision",
+              "state",
               "kind"
             ],
             "properties": {
@@ -7404,11 +7494,20 @@
               "kind": {
                 "type": "string",
                 "enum": [
-                  "accept_run"
+                  "settle_run"
                 ]
               },
               "run_id": {
                 "type": "string"
+              },
+              "state": {
+                "$ref": "#/components/schemas/AutomationRunState"
+              },
+              "summary": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             }
           },
@@ -7456,67 +7555,36 @@
           {
             "type": "object",
             "required": [
-              "run_id",
-              "expected_revision",
+              "dispatch_id",
               "kind"
             ],
             "properties": {
-              "archived_assistant_message": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "archived_reason": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "archived_user_message": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "expected_revision": {
-                "type": "integer",
-                "format": "int64"
+              "dispatch_id": {
+                "type": "string"
               },
               "kind": {
                 "type": "string",
                 "enum": [
-                  "archive_run"
+                  "archive_occurrence"
                 ]
-              },
-              "quiet": {
-                "type": "boolean"
-              },
-              "run_id": {
-                "type": "string"
               }
             }
           },
           {
             "type": "object",
             "required": [
-              "run_id",
-              "expected_revision",
+              "dispatch_id",
               "kind"
             ],
             "properties": {
-              "expected_revision": {
-                "type": "integer",
-                "format": "int64"
+              "dispatch_id": {
+                "type": "string"
               },
               "kind": {
                 "type": "string",
                 "enum": [
-                  "unarchive_run"
+                  "unarchive_occurrence"
                 ]
-              },
-              "run_id": {
-                "type": "string"
               }
             }
           },
@@ -7875,50 +7943,260 @@
       "AutomationNotificationPolicy": {
         "type": "string",
         "enum": [
-          "failed_runs_only"
+          "when_reported",
+          "every_run"
         ]
       },
-      "AutomationNotificationPreference": {
-        "oneOf": [
-          {
-            "type": "object",
-            "required": [
-              "kind"
+      "AutomationOccurrence": {
+        "type": "object",
+        "required": [
+          "dispatch_id",
+          "automation_id",
+          "trigger",
+          "mode",
+          "occurred_at_ms",
+          "missed_count",
+          "outcome",
+          "attempts",
+          "runs",
+          "created_at_ms"
+        ],
+        "properties": {
+          "archived_at_ms": {
+            "type": [
+              "integer",
+              "null"
             ],
-            "properties": {
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "preserve"
-                ]
+            "format": "int64"
+          },
+          "attempts": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "automation_id": {
+            "type": "string"
+          },
+          "created_at_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "dispatch_id": {
+            "type": "string"
+          },
+          "failure": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AutomationFailure"
+              },
+              {
+                "type": "null"
               }
+            ]
+          },
+          "first_due_at_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "last_due_at_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "matched": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "missed_count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "mode": {
+            "$ref": "#/components/schemas/AutomationMode"
+          },
+          "occurred_at_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/AutomationOccurrenceOutcome"
+          },
+          "page_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AutomationOccurrenceRun"
             }
+          },
+          "settled_at_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/AutomationTriggerKind"
+          }
+        }
+      },
+      "AutomationOccurrenceOutcome": {
+        "type": "string",
+        "enum": [
+          "waiting",
+          "starting",
+          "running",
+          "reported",
+          "quiet",
+          "stopped",
+          "did_not_start",
+          "failed",
+          "skipped",
+          "withdrawn",
+          "not_matched",
+          "dry_run"
+        ]
+      },
+      "AutomationOccurrenceRun": {
+        "type": "object",
+        "required": [
+          "run_id",
+          "state",
+          "created_at_ms"
+        ],
+        "properties": {
+          "created_at_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "page_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "read_at_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "settled_at_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "source_cwd": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/AutomationRunState"
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "AutomationProblemNotification": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AutomationProblemOpened"
           },
           {
             "type": "object",
             "required": [
-              "kind"
+              "automation_name",
+              "failure"
             ],
             "properties": {
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "set"
-                ]
+              "automation_name": {
+                "type": "string"
               },
-              "value": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/AutomationNotificationPolicy"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
+              "failure": {
+                "$ref": "#/components/schemas/AutomationFailure"
               }
             }
           }
-        ]
+        ],
+        "description": "Workspace commits can settle several Automations sharing a single event.\nInclude the failure and name as observed at commit time for desktop notifications."
+      },
+      "AutomationProblemOpened": {
+        "type": "object",
+        "required": [
+          "automation_id",
+          "problem_id"
+        ],
+        "properties": {
+          "automation_id": {
+            "type": "string"
+          },
+          "problem_id": {
+            "type": "string"
+          }
+        }
+      },
+      "AutomationProblemSummary": {
+        "type": "object",
+        "required": [
+          "problem_id",
+          "failure",
+          "consecutive_failures",
+          "last_failure_at_ms"
+        ],
+        "properties": {
+          "consecutive_failures": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "failure": {
+            "$ref": "#/components/schemas/AutomationFailure"
+          },
+          "last_failure_at_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "problem_id": {
+            "type": "string"
+          }
+        }
       },
       "AutomationProposedAction": {
         "type": "object",
@@ -7967,7 +8245,8 @@
           "run_id",
           "automation_id",
           "run_revision",
-          "status",
+          "state",
+          "notification_policy",
           "created_at_ms",
           "updated_at_ms"
         ],
@@ -7980,24 +8259,6 @@
               {
                 "type": "null"
               }
-            ]
-          },
-          "archived_assistant_message": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "archived_reason": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "archived_user_message": {
-            "type": [
-              "string",
-              "null"
             ]
           },
           "automation_id": {
@@ -8014,27 +8275,14 @@
             ],
             "description": "The decision this Run executes."
           },
-          "inbox_summary": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "inbox_title": {
-            "type": [
-              "string",
-              "null"
-            ]
+          "notification_policy": {
+            "$ref": "#/components/schemas/AutomationNotificationPolicy"
           },
           "page_id": {
             "type": [
               "string",
               "null"
             ]
-          },
-          "quiet": {
-            "type": "boolean",
-            "description": "This run settled without asking for attention."
           },
           "read_at_ms": {
             "type": [
@@ -8062,14 +8310,27 @@
               "null"
             ]
           },
+          "settled_at_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
           "source_cwd": {
             "type": [
               "string",
               "null"
             ]
           },
-          "status": {
-            "$ref": "#/components/schemas/AutomationRunStatus"
+          "state": {
+            "$ref": "#/components/schemas/AutomationRunState"
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "updated_at_ms": {
             "type": "integer",
@@ -8081,16 +8342,9 @@
         "type": "object",
         "required": [
           "changed_count",
-          "archived_pending_count",
-          "pending_review_count",
           "has_more"
         ],
         "properties": {
-          "archived_pending_count": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
-          },
           "changed_count": {
             "type": "integer",
             "format": "int32",
@@ -8098,35 +8352,19 @@
           },
           "has_more": {
             "type": "boolean"
-          },
-          "pending_review_count": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
           }
         }
       },
-      "AutomationRunStatus": {
+      "AutomationRunState": {
         "type": "string",
         "enum": [
-          "IN_PROGRESS",
-          "PENDING_REVIEW",
-          "ACCEPTED",
-          "ARCHIVED"
+          "starting",
+          "running",
+          "reported",
+          "quiet",
+          "stopped",
+          "failed"
         ]
-      },
-      "AutomationRunUnreadCounts": {
-        "type": "object",
-        "required": [
-          "total"
-        ],
-        "properties": {
-          "total": {
-            "type": "integer",
-            "format": "int32",
-            "minimum": 0
-          }
-        }
       },
       "AutomationScope": {
         "oneOf": [
@@ -8287,6 +8525,32 @@
           }
         ],
         "description": "What starts an Automation. Its written condition and action still govern judgement;\nthe trigger only decides when that judgement happens."
+      },
+      "AutomationTriggerKind": {
+        "type": "string",
+        "enum": [
+          "schedule",
+          "manual",
+          "inbox",
+          "event"
+        ]
+      },
+      "AutomationUnreadRun": {
+        "type": "object",
+        "required": [
+          "run_id"
+        ],
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
       },
       "BackupCapacity": {
         "type": "object",
@@ -8959,6 +9223,7 @@
                 "automation_revision",
                 "kind",
                 "status",
+                "notification_policy",
                 "mode",
                 "name",
                 "prompt",
@@ -9045,14 +9310,7 @@
                   "type": "string"
                 },
                 "notification_policy": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/AutomationNotificationPolicy"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/AutomationNotificationPolicy"
                 },
                 "owner_member_id": {
                   "type": "string"
@@ -9109,231 +9367,6 @@
                 "updated_at_ms": {
                   "type": "integer",
                   "format": "int64"
-                }
-              }
-            }
-          },
-          "next_cursor": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        }
-      },
-      "CollectionWindow_AutomationDecision": {
-        "type": "object",
-        "required": [
-          "items",
-          "authority"
-        ],
-        "properties": {
-          "authority": {
-            "$ref": "#/components/schemas/CollectionWindowAuthority"
-          },
-          "items": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": [
-                "occurred_at_ms",
-                "decision_id",
-                "dispatch_id",
-                "automation_id",
-                "automation_revision",
-                "trigger_ids",
-                "inputs",
-                "reason",
-                "mode",
-                "status",
-                "frozen_action",
-                "frozen_authority",
-                "first_scheduled_for_ms",
-                "last_scheduled_for_ms",
-                "missed_count",
-                "created_at_ms",
-                "updated_at_ms"
-              ],
-              "properties": {
-                "automation_id": {
-                  "type": "string"
-                },
-                "automation_revision": {
-                  "type": "integer",
-                  "format": "int64"
-                },
-                "created_at_ms": {
-                  "type": "integer",
-                  "format": "int64"
-                },
-                "decision_id": {
-                  "type": "string"
-                },
-                "dispatch_id": {
-                  "type": "string"
-                },
-                "first_scheduled_for_ms": {
-                  "type": "integer",
-                  "format": "int64"
-                },
-                "frozen_action": {},
-                "frozen_authority": {},
-                "inputs": {
-                  "description": "Retained Trigger evidence and a manual request instant when known."
-                },
-                "last_scheduled_for_ms": {
-                  "type": "integer",
-                  "format": "int64"
-                },
-                "missed_count": {
-                  "type": "integer",
-                  "format": "int32",
-                  "minimum": 0
-                },
-                "mode": {
-                  "$ref": "#/components/schemas/AutomationMode"
-                },
-                "occurred_at_ms": {
-                  "type": "integer",
-                  "format": "int64"
-                },
-                "page_id": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "proposal_id": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "reason": {
-                  "type": "string"
-                },
-                "session_id": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "status": {
-                  "$ref": "#/components/schemas/AutomationDecisionStatus"
-                },
-                "trigger_ids": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  }
-                },
-                "updated_at_ms": {
-                  "type": "integer",
-                  "format": "int64"
-                }
-              }
-            }
-          },
-          "next_cursor": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        }
-      },
-      "CollectionWindow_AutomationInboxItem": {
-        "type": "object",
-        "required": [
-          "items",
-          "authority"
-        ],
-        "properties": {
-          "authority": {
-            "$ref": "#/components/schemas/CollectionWindowAuthority"
-          },
-          "items": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "required": [
-                "automation_id",
-                "run_id",
-                "created_at_ms",
-                "status"
-              ],
-              "properties": {
-                "archived_assistant_message": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "archived_reason": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "archived_user_message": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "automation_id": {
-                  "type": "string"
-                },
-                "automation_name": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "created_at_ms": {
-                  "type": "integer",
-                  "format": "int64"
-                },
-                "description": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "quiet": {
-                  "type": "boolean",
-                  "description": "This run settled without asking for attention."
-                },
-                "read_at_ms": {
-                  "type": [
-                    "integer",
-                    "null"
-                  ],
-                  "format": "int64"
-                },
-                "run_id": {
-                  "type": "string"
-                },
-                "session_id": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "source_cwd": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "status": {
-                  "$ref": "#/components/schemas/AutomationRunStatus"
-                },
-                "title": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
                 }
               }
             }
@@ -9460,6 +9493,139 @@
           }
         }
       },
+      "CollectionWindow_AutomationOccurrence": {
+        "type": "object",
+        "required": [
+          "items",
+          "authority"
+        ],
+        "properties": {
+          "authority": {
+            "$ref": "#/components/schemas/CollectionWindowAuthority"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "dispatch_id",
+                "automation_id",
+                "trigger",
+                "mode",
+                "occurred_at_ms",
+                "missed_count",
+                "outcome",
+                "attempts",
+                "runs",
+                "created_at_ms"
+              ],
+              "properties": {
+                "archived_at_ms": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64"
+                },
+                "attempts": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "automation_id": {
+                  "type": "string"
+                },
+                "created_at_ms": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "dispatch_id": {
+                  "type": "string"
+                },
+                "failure": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AutomationFailure"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "first_due_at_ms": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64"
+                },
+                "last_due_at_ms": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64"
+                },
+                "matched": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "missed_count": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "mode": {
+                  "$ref": "#/components/schemas/AutomationMode"
+                },
+                "occurred_at_ms": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "outcome": {
+                  "$ref": "#/components/schemas/AutomationOccurrenceOutcome"
+                },
+                "page_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "runs": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AutomationOccurrenceRun"
+                  }
+                },
+                "settled_at_ms": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64"
+                },
+                "trigger": {
+                  "$ref": "#/components/schemas/AutomationTriggerKind"
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "CollectionWindow_AutomationRun": {
         "type": "object",
         "required": [
@@ -9478,7 +9644,8 @@
                 "run_id",
                 "automation_id",
                 "run_revision",
-                "status",
+                "state",
+                "notification_policy",
                 "created_at_ms",
                 "updated_at_ms"
               ],
@@ -9491,24 +9658,6 @@
                     {
                       "type": "null"
                     }
-                  ]
-                },
-                "archived_assistant_message": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "archived_reason": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "archived_user_message": {
-                  "type": [
-                    "string",
-                    "null"
                   ]
                 },
                 "automation_id": {
@@ -9525,27 +9674,14 @@
                   ],
                   "description": "The decision this Run executes."
                 },
-                "inbox_summary": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "inbox_title": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
+                "notification_policy": {
+                  "$ref": "#/components/schemas/AutomationNotificationPolicy"
                 },
                 "page_id": {
                   "type": [
                     "string",
                     "null"
                   ]
-                },
-                "quiet": {
-                  "type": "boolean",
-                  "description": "This run settled without asking for attention."
                 },
                 "read_at_ms": {
                   "type": [
@@ -9573,14 +9709,27 @@
                     "null"
                   ]
                 },
+                "settled_at_ms": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64"
+                },
                 "source_cwd": {
                   "type": [
                     "string",
                     "null"
                   ]
                 },
-                "status": {
-                  "$ref": "#/components/schemas/AutomationRunStatus"
+                "state": {
+                  "$ref": "#/components/schemas/AutomationRunState"
+                },
+                "summary": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "updated_at_ms": {
                   "type": "integer",
@@ -34131,10 +34280,13 @@
                 "type": "object",
                 "required": [
                   "lease_id",
-                  "reason_code",
+                  "failure",
                   "kind"
                 ],
                 "properties": {
+                  "failure": {
+                    "$ref": "#/components/schemas/AutomationFailure"
+                  },
                   "kind": {
                     "type": "string",
                     "enum": [
@@ -34142,9 +34294,6 @@
                     ]
                   },
                   "lease_id": {
-                    "type": "string"
-                  },
-                  "reason_code": {
                     "type": "string"
                   },
                   "retry_delay_ms": {
@@ -34197,14 +34346,7 @@
                     ]
                   },
                   "notification_policy": {
-                    "oneOf": [
-                      {
-                        "$ref": "#/components/schemas/AutomationNotificationPolicy"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
+                    "$ref": "#/components/schemas/AutomationNotificationPolicy"
                   },
                   "run_id": {
                     "type": "string"
@@ -34308,79 +34450,7 @@
                 "required": [
                   "run_id",
                   "expected_revision",
-                  "kind"
-                ],
-                "properties": {
-                  "expected_revision": {
-                    "type": "integer",
-                    "format": "int64"
-                  },
-                  "inbox_summary": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "inbox_title": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "complete_run_for_review"
-                    ]
-                  },
-                  "quiet": {
-                    "type": "boolean"
-                  },
-                  "run_id": {
-                    "type": "string"
-                  }
-                }
-              },
-              {
-                "type": "object",
-                "required": [
-                  "run_id",
-                  "expected_revision",
-                  "kind"
-                ],
-                "properties": {
-                  "expected_revision": {
-                    "type": "integer",
-                    "format": "int64"
-                  },
-                  "inbox_summary": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "inbox_title": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "set_run_inbox_item"
-                    ]
-                  },
-                  "run_id": {
-                    "type": "string"
-                  }
-                }
-              },
-              {
-                "type": "object",
-                "required": [
-                  "run_id",
-                  "expected_revision",
+                  "state",
                   "kind"
                 ],
                 "properties": {
@@ -34391,11 +34461,20 @@
                   "kind": {
                     "type": "string",
                     "enum": [
-                      "accept_run"
+                      "settle_run"
                     ]
                   },
                   "run_id": {
                     "type": "string"
+                  },
+                  "state": {
+                    "$ref": "#/components/schemas/AutomationRunState"
+                  },
+                  "summary": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 }
               },
@@ -34443,67 +34522,36 @@
               {
                 "type": "object",
                 "required": [
-                  "run_id",
-                  "expected_revision",
+                  "dispatch_id",
                   "kind"
                 ],
                 "properties": {
-                  "archived_assistant_message": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "archived_reason": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "archived_user_message": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "expected_revision": {
-                    "type": "integer",
-                    "format": "int64"
+                  "dispatch_id": {
+                    "type": "string"
                   },
                   "kind": {
                     "type": "string",
                     "enum": [
-                      "archive_run"
+                      "archive_occurrence"
                     ]
-                  },
-                  "quiet": {
-                    "type": "boolean"
-                  },
-                  "run_id": {
-                    "type": "string"
                   }
                 }
               },
               {
                 "type": "object",
                 "required": [
-                  "run_id",
-                  "expected_revision",
+                  "dispatch_id",
                   "kind"
                 ],
                 "properties": {
-                  "expected_revision": {
-                    "type": "integer",
-                    "format": "int64"
+                  "dispatch_id": {
+                    "type": "string"
                   },
                   "kind": {
                     "type": "string",
                     "enum": [
-                      "unarchive_run"
+                      "unarchive_occurrence"
                     ]
-                  },
-                  "run_id": {
-                    "type": "string"
                   }
                 }
               },
@@ -36622,6 +36670,17 @@
                     "type": [
                       "string",
                       "null"
+                    ]
+                  },
+                  "failure": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/components/schemas/AutomationFailure",
+                        "description": "Structured rejection of a matched Automation's Page launch."
+                      },
+                      {
+                        "type": "null"
+                      }
                     ]
                   },
                   "kind": {
@@ -41431,6 +41490,21 @@
               {
                 "type": "object",
                 "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "automation_attention"
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "include_archived",
                   "automation_id",
                   "window",
                   "kind"
@@ -41439,10 +41513,13 @@
                   "automation_id": {
                     "type": "string"
                   },
+                  "include_archived": {
+                    "type": "boolean"
+                  },
                   "kind": {
                     "type": "string",
                     "enum": [
-                      "automation_decisions"
+                      "automation_history"
                     ]
                   },
                   "window": {
@@ -41655,24 +41732,6 @@
                     "type": "string",
                     "enum": [
                       "runs"
-                    ]
-                  },
-                  "window": {
-                    "$ref": "#/components/schemas/CollectionWindowRequest"
-                  }
-                }
-              },
-              {
-                "type": "object",
-                "required": [
-                  "window",
-                  "kind"
-                ],
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "inbox"
                     ]
                   },
                   "window": {
@@ -48161,7 +48220,8 @@
         "enum": [
           "reconnect",
           "retry",
-          "open_card"
+          "open_card",
+          "open_automation"
         ]
       },
       "ProjectAppearance": {
@@ -49168,6 +49228,12 @@
           "affected_thread_ids"
         ],
         "properties": {
+          "additional_problems_opened": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AutomationProblemNotification"
+            }
+          },
           "affected_project_ids": {
             "type": "array",
             "items": {
@@ -49248,6 +49314,16 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/InboxWriteResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "problem_opened": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AutomationProblemNotification"
               },
               {
                 "type": "null"
@@ -51967,6 +52043,17 @@
                 "type": [
                   "string",
                   "null"
+                ]
+              },
+              "failure": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AutomationFailure",
+                    "description": "Structured rejection of a matched Automation's Page launch."
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               },
               "kind": {
@@ -60511,10 +60598,26 @@
                               "type": "string"
                             }
                           },
+                          "dispatch_id": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "page_occurrence_mutation": {
                             "oneOf": [
                               {
                                 "$ref": "#/components/schemas/PageOccurrenceMutationResult"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "problem_opened": {
+                            "oneOf": [
+                              {
+                                "$ref": "#/components/schemas/AutomationProblemOpened"
                               },
                               {
                                 "type": "null"
@@ -60678,10 +60781,26 @@
                               "type": "string"
                             }
                           },
+                          "dispatch_id": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "page_occurrence_mutation": {
                             "oneOf": [
                               {
                                 "$ref": "#/components/schemas/PageOccurrenceMutationResult"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "problem_opened": {
+                            "oneOf": [
+                              {
+                                "$ref": "#/components/schemas/AutomationProblemOpened"
                               },
                               {
                                 "type": "null"
@@ -62141,6 +62260,12 @@
                           "affected_thread_ids"
                         ],
                         "properties": {
+                          "additional_problems_opened": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/AutomationProblemNotification"
+                            }
+                          },
                           "affected_project_ids": {
                             "type": "array",
                             "items": {
@@ -62221,6 +62346,16 @@
                             "oneOf": [
                               {
                                 "$ref": "#/components/schemas/InboxWriteResult"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "problem_opened": {
+                            "oneOf": [
+                              {
+                                "$ref": "#/components/schemas/AutomationProblemNotification"
                               },
                               {
                                 "type": "null"
@@ -62295,6 +62430,12 @@
                           "affected_thread_ids"
                         ],
                         "properties": {
+                          "additional_problems_opened": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/AutomationProblemNotification"
+                            }
+                          },
                           "affected_project_ids": {
                             "type": "array",
                             "items": {
@@ -62375,6 +62516,16 @@
                             "oneOf": [
                               {
                                 "$ref": "#/components/schemas/InboxWriteResult"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "problem_opened": {
+                            "oneOf": [
+                              {
+                                "$ref": "#/components/schemas/AutomationProblemNotification"
                               },
                               {
                                 "type": "null"
@@ -62753,6 +62904,33 @@
                       {
                         "type": "object",
                         "required": [
+                          "items",
+                          "unread_total",
+                          "kind"
+                        ],
+                        "properties": {
+                          "items": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/AutomationAttention"
+                            }
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "automation_attention"
+                            ]
+                          },
+                          "unread_total": {
+                            "type": "integer",
+                            "format": "int32",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "required": [
                           "window",
                           "kind"
                         ],
@@ -62760,11 +62938,11 @@
                           "kind": {
                             "type": "string",
                             "enum": [
-                              "automation_decisions"
+                              "automation_history"
                             ]
                           },
                           "window": {
-                            "$ref": "#/components/schemas/CollectionWindow_AutomationDecision"
+                            "$ref": "#/components/schemas/CollectionWindow_AutomationOccurrence"
                           }
                         }
                       },
@@ -62885,28 +63063,6 @@
                           },
                           "window": {
                             "$ref": "#/components/schemas/CollectionWindow_AutomationRun"
-                          }
-                        }
-                      },
-                      {
-                        "type": "object",
-                        "required": [
-                          "window",
-                          "unread_counts",
-                          "kind"
-                        ],
-                        "properties": {
-                          "kind": {
-                            "type": "string",
-                            "enum": [
-                              "inbox"
-                            ]
-                          },
-                          "unread_counts": {
-                            "$ref": "#/components/schemas/AutomationRunUnreadCounts"
-                          },
-                          "window": {
-                            "$ref": "#/components/schemas/CollectionWindow_AutomationInboxItem"
                           }
                         }
                       },

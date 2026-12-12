@@ -741,6 +741,43 @@ fn equivalent_matched_actions_start_once_and_later_followed_events_are_never_ass
     w.kernel.readers().read_default(|c|{assert_eq!(c.query_row("SELECT count(*) FROM page_work_launches",[],|r|r.get::<_,i64>(0))?,1);assert_eq!(c.query_row("SELECT count(*) FROM automation_decisions WHERE json_array_length(json_extract(assessment_json,'$.contributing_automation_ids'))=2",[],|r|r.get::<_,i64>(0))?,2);Ok(())}).unwrap();
     event(&w, 2);
     assert!(pending(&w).is_empty());
+
+    let ProjectWorkspaceReadValue::PageWorkOutbox { launches } = read(
+        &w.module,
+        ProjectWorkspaceRead::PageWorkOutbox { limit: 10 },
+    ) else {
+        panic!("Missing event launch")
+    };
+    let result = w
+        .module
+        .apply(
+            &context(),
+            request(
+                "reject-shared",
+                ProjectWorkspaceIntent::SettlePageWorkLaunch {
+                    launch_id: launches[0].launch_id.clone(),
+                    accepted_at: None,
+                    rejection: Some("The work chat was archived".into()),
+                    failure: Some(AutomationFailure {
+                        code: AutomationFailureCode::ChatUnavailable,
+                        stage: AutomationFailureStage::Admission,
+                        params: Default::default(),
+                        detail: None,
+                    }),
+                },
+            ),
+        )
+        .unwrap()
+        .committed
+        .value;
+    let mut notified = result
+        .problem_opened
+        .into_iter()
+        .chain(result.additional_problems_opened)
+        .map(|item| item.opened.automation_id)
+        .collect::<Vec<_>>();
+    notified.sort();
+    assert_eq!(notified, ["one", "two"]);
 }
 #[test]
 fn incompatible_actions_require_owner_confirmation_instead_of_auto() {
@@ -1192,15 +1229,69 @@ fn follow_updates_wait_for_automation_launch_admission_and_cannot_wake_a_rejecte
                 )
                 .is_err()
         );
-        apply(
-            &w.module,
-            "settle-start",
-            ProjectWorkspaceIntent::SettlePageWorkLaunch {
-                launch_id: launch.launch_id.clone(),
-                accepted_at: accepted.then(|| "2026-11-06T00:00:00Z".into()),
-                rejection: (!accepted).then(|| "The standing grant changed".into()),
-            },
-        );
+        let settlement = ProjectWorkspaceIntent::SettlePageWorkLaunch {
+            failure: (!accepted).then(|| AutomationFailure {
+                stage: AutomationFailureStage::Admission,
+                code: AutomationFailureCode::AutomationChanged,
+                params: Default::default(),
+                detail: None,
+            }),
+            launch_id: launch.launch_id.clone(),
+            accepted_at: accepted.then(|| "2026-11-06T00:00:00Z".into()),
+            rejection: (!accepted).then(|| "The standing grant changed".into()),
+        };
+        let settle = |id| {
+            w.module
+                .apply(&context(), request(id, settlement.clone()))
+                .unwrap()
+                .committed
+                .value
+        };
+        let first = settle("settle-start");
+        if accepted {
+            assert!(first.problem_opened.is_none());
+        } else {
+            let opened = first.problem_opened.unwrap();
+            assert_eq!(opened.opened.automation_id, "automation");
+            assert_eq!(
+                opened.failure.code,
+                AutomationFailureCode::AutomationChanged
+            );
+        }
+        assert!(settle("settle-start").problem_opened.is_none());
+        assert!(settle("repeat-settlement").problem_opened.is_none());
+        let history = || {
+            AutomationModule::new("profile-1", "library-1", &w.kernel)
+                .read(
+                    &context(),
+                    ModuleReadRequest {
+                        contract_version: AUTOMATION_CONTRACT_VERSION,
+                        read: AutomationRead::AutomationHistory {
+                            automation_id: "automation".into(),
+                            include_archived: false,
+                            window: Default::default(),
+                        },
+                    },
+                )
+                .unwrap()
+        };
+        let AutomationReadValue::AutomationHistory { window } = history().value else {
+            panic!("event history")
+        };
+        let item = &window.items[0];
+        assert_eq!(item.trigger, AutomationTriggerKind::Event);
+        assert_eq!(item.matched, Some(true));
+        assert_eq!(item.runs[0].session_id.as_ref(), Some(&launch.session_id));
+        if accepted {
+            assert_eq!(item.outcome, AutomationOccurrenceOutcome::Running);
+        } else {
+            assert_eq!(item.outcome, AutomationOccurrenceOutcome::DidNotStart);
+            assert_eq!(
+                item.failure.as_ref().unwrap().code,
+                AutomationFailureCode::AutomationChanged
+            );
+            assert_eq!(item.runs[0].state, AutomationRunState::Failed);
+        }
         assert_eq!(held(), !accepted);
         let result = w.module.apply(
             &context(),
@@ -1212,6 +1303,31 @@ fn follow_updates_wait_for_automation_launch_admission_and_cannot_wake_a_rejecte
             ),
         );
         assert_eq!(result.is_ok(), accepted);
+        if accepted {
+            apply(&w.module,"event-turn-failed",ProjectWorkspaceIntent::RecordSessionExecution {
+                session_id:launch.session_id.clone(),expected_revision:0,scoped_observations:vec![],
+                observation:serde_json::from_value(serde_json::json!({
+                    "state":"failed","runId":"event-run","runStartedAt":0,"pendingRequestIds":[],
+                    "pendingRequests":[],"queue":null,"terminalStatus":"failed","failureReason":"Service unavailable",
+                    "personStopped":false,"stalled":false,"progressFingerprint":null,"progressSince":0
+                })).unwrap(),
+            });
+            let AutomationReadValue::AutomationHistory { window } = history().value else {
+                panic!("event settlement")
+            };
+            let item = &window.items[0];
+            assert_eq!(item.outcome, AutomationOccurrenceOutcome::Failed);
+            assert_eq!(
+                item.failure.as_ref().unwrap().code,
+                AutomationFailureCode::TurnFailed
+            );
+        }
+        w.kernel.readers().read_default(move |c| {
+            let problem:String=c.query_row("SELECT json_extract(evidence_json,'$.failure.stage') FROM problems WHERE kind='automation_failing' AND resolved_at_ms IS NULL",[],|r|r.get(0))?;
+            assert_eq!(problem,if accepted {"running"}else{"admission"});
+            assert_eq!(c.query_row("SELECT count(*) FROM inbox_rows WHERE row_kind='turn'",[],|r|r.get::<_,i64>(0))?,0);
+            Ok(())
+        }).unwrap();
     }
 }
 

@@ -90,6 +90,7 @@ fn page_work_start_is_atomic_replayed_and_again_is_explicit() {
         &w.module,
         "settle",
         ProjectWorkspaceIntent::SettlePageWorkLaunch {
+            failure: None,
             launch_id: "launch".into(),
             accepted_at: Some("2026-11-03T00:00:00.000Z".into()),
             rejection: None,
@@ -408,6 +409,7 @@ fn page_work_outbox_bounds_encoded_bytes_and_makes_progress_after_settlement() {
         &w.module,
         "settle:large",
         ProjectWorkspaceIntent::SettlePageWorkLaunch {
+            failure: None,
             launch_id: first[0].launch_id.clone(),
             accepted_at: Some("2026-11-03T00:00:00.000Z".into()),
             rejection: None,

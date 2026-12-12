@@ -521,8 +521,7 @@ pub(crate) fn automation(
             | A::BeginRun { .. }
             | A::BindRunSession { .. }
             | A::SetRunSessionTitle { .. }
-            | A::CompleteRunForReview { .. }
-            | A::SetRunInboxItem { .. }
+            | A::SettleRun { .. }
             | A::SettleInterruptedRuns
             | A::ClaimDueReminders { .. }
             | A::CompleteReminderLease { .. }

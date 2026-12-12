@@ -146,6 +146,7 @@ fn problem(row: &mut ActivityRow, resolved: bool, page: &str) -> rusqlite::Resul
     let count = row.evidence["count"].as_u64().unwrap_or(1);
     let quarantined = text(&row.evidence, "scope").contains(":quarantine:");
     let (description, reason) = match (kind, resolved) {
+        ("automation_failing", true) => ("Problem resolved".into(), row.reason.clone()),
         ("source_failing", false) if quarantined => {
             ("Could not read a GitHub update".into(), row.reason.clone())
         }
@@ -235,7 +236,14 @@ pub(super) fn present(row: &mut ActivityRow, labels: &Labels) -> rusqlite::Resul
                 match text(&row.evidence, "status") {
                     "skipped" => "Skipped",
                     "withdrawn" => "Withdrew",
-                    "failed" => "Could not run",
+                    "failed" => {
+                        if let Some(value) = row.evidence.get("failure").filter(|v| !v.is_null()) {
+                            let failure = serde_json::from_value(value.clone())
+                                .map_err(|_| rusqlite::Error::InvalidQuery)?;
+                            row.reason = Some(crate::automation::failure::reason(&failure));
+                        }
+                        "Could not run"
+                    }
                     _ => return Err(rusqlite::Error::InvalidQuery),
                 }
             } else {
