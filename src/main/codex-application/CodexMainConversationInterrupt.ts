@@ -34,6 +34,7 @@ export class CodexMainConversationInterrupt extends Context.Service<
       id: string,
       mode: ConversationInterruptMode,
       expectedTurnId?: string,
+      onAdmitted?: () => void,
     ) => Effect.Effect<ConversationInterruptResult, MainConversationManagerError>;
   }
 >()("nodex/main/codex-application/CodexMainConversationInterrupt") {}
@@ -53,7 +54,7 @@ export const make = Effect.gen(function* () {
   const repl = yield* CodexNodeReplRuntime;
   const events = yield* CodexApplicationEventHub;
   return CodexMainConversationInterrupt.of({
-    interrupt: (hostId, id, mode, expectedTurnId) =>
+    interrupt: (hostId, id, mode, expectedTurnId, onAdmitted) =>
       Effect.gen(function* () {
         const manager = yield* managers.get(hostId);
         const nativeGeneration = manager.generation;
@@ -153,6 +154,13 @@ export const make = Effect.gen(function* () {
             try: () =>
               interruptCanonicalConversationTurn(
                 {
+                  observe: {
+                    subscribe: (listener) =>
+                      entities.subscribeCanonicalMutations((event) => {
+                        if (event.threadId === id) listener();
+                      }),
+                    onDispose: (listener) => manager.onConnectionReset(listener),
+                  },
                   getConversation: () => {
                     assertOwner();
                     return entity?.readCanonicalState() ?? undefined;
@@ -198,6 +206,7 @@ export const make = Effect.gen(function* () {
                           repl.cleanup(hostId, sessionId, turnId, nativeGeneration),
                         )
                       : Promise.resolve(),
+                  onAdmitted,
                   onInterruptStarted: () => {
                     if (isCurrent())
                       events.publish({ kind: "conversationTurnInterruptStarted", value: id });
@@ -214,6 +223,7 @@ export const make = Effect.gen(function* () {
                 id,
                 expectedTurnId,
                 mode === "user-stop" && expectedTurnId == null,
+                mode === "user-stop",
               ),
             catch: (cause) => new MainConversationManagerError({ hostId, cause }),
           });

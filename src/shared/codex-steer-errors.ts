@@ -1,4 +1,7 @@
-import { codexErrorMessages as messages } from "@nodex/agent-runtime/codex-conventions";
+import {
+  codexErrorMessages as messages,
+  isCodexSteerTargetEnded,
+} from "@nodex/agent-runtime/codex-conventions";
 
 export { parseSteerTurnMismatchActualTurnId } from "@nodex/agent-runtime/codex-conventions";
 
@@ -10,9 +13,7 @@ export function createSteerTurnInactiveError(conversationId: string): Error {
   return error;
 }
 export function normalizeSteerTurnError(error: unknown, conversationId: string): unknown {
-  return messages(error).at(-1) === "no active turn to steer"
-    ? createSteerTurnInactiveError(conversationId)
-    : error;
+  return isCodexSteerTargetEnded(error) ? createSteerTurnInactiveError(conversationId) : error;
 }
 export function isSteerTurnInactiveError(error: unknown): boolean {
   return messages(error).some(

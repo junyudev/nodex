@@ -735,6 +735,8 @@ export type CodexCanonicalTurnHeader = Omit<
   readonly turnId: Turn["id"] | null;
   readonly rootTurnId?: Turn["rootTurnId"];
   readonly clientTurnId?: Turn["clientTurnId"];
+  /** Set at user Stop admission so native steers still waiting for the ID can settle. */
+  readonly stopRequested?: readonly string[];
 };
 export interface CodexCanonicalConversationMetadata {
   readonly id: Thread["id"];

@@ -3066,6 +3066,11 @@ export interface CodexSteerTurnInput {
   presentationTicket?: CodexTurnPresentationTicket;
   threadId: string;
   expectedTurnId?: string;
+  /** An opening submission can identify the intended Turn before the native ID is assigned. */
+  expectedOpeningMessageId?: string;
+
+  /** A composer steer may open a fresh Turn after a definite miss. */
+  freshTurnFallback?: import("./codex-conversation-state/codex-owner-steer").CanonicalOwnerSteerInput["freshTurnFallback"];
   /** Optional answers may originate in older completed Turns of this same Thread. */
   questionSourceTurnIds?: readonly string[];
   expectedExecution?: { readonly hostId: string; readonly generation: number };

@@ -169,9 +169,14 @@ import {
   selectCodexVisualizationPassiveContextKey,
   type CodexVisualizationPassiveContext,
 } from "../../../shared/codex-visualization-passive-context";
-import { isCodexNativeMethodUnsupported } from "../../../shared/codex-native-request-outcome";
+import {
+  isCodexNativeMethodUnsupported,
+  uncertainCodexPeerDelivery,
+} from "../../../shared/codex-native-request-outcome";
 import {
   runCanonicalOwnerSteer,
+  CODEX_STEER_PEER_TIMEOUT_MS,
+  CodexSteerOpeningNotSentError,
   type CanonicalOwnerSteerInput,
 } from "../../../shared/codex-conversation-state/codex-owner-steer";
 import {
@@ -376,7 +381,6 @@ import type {
   CodexPromptImageInput,
   CodexPersonality,
   CodexProtocolRequestId,
-  CodexQueuedFollowUp,
   CodexUserInputRequest,
   CodexSideChatStartInput,
   CodexSideChatStartResult,
@@ -391,7 +395,10 @@ import type {
   CodexThreadSummaryWindow,
   CodexTurnStartOptions,
 } from "../../lib/types";
-import { EMPTY_CODEX_QUEUED_FOLLOW_UP_PROJECTION } from "../../../shared/codex-queued-follow-up-state";
+import {
+  EMPTY_CODEX_QUEUED_FOLLOW_UP_PROJECTION,
+  type CodexQueuedFollowUpProjection,
+} from "../../../shared/codex-queued-follow-up-state";
 import {
   mutateCodexCanonicalForkedFromConversationItem,
   type CodexCanonicalConversationState,
@@ -412,7 +419,10 @@ import type {
 } from "../../../shared/types";
 import { applyTerminalTextDelta } from "../../../shared/terminal-text";
 import { WORKTREE_OUTPUT_TAIL_MAX_CHARS } from "../../../shared/worktree-output";
-import { outgoingMessageOwner } from "../conversation-launch/outgoing-message-owner";
+import {
+  admitOutgoingTurn,
+  outgoingMessageOwner,
+} from "../conversation-launch/outgoing-message-owner";
 import {
   IDLE_LOCAL_CONVERSATION_ATTACHMENT_STATE,
   areLocalConversationAttachmentStatesEqual,
@@ -507,7 +517,6 @@ const EMPTY_MODELS: CodexModelOption[] = [];
 const EMPTY_TURNS: CodexConversationTurn[] = [];
 const EMPTY_REQUESTS: CodexConversationServerRequest[] = [];
 const EMPTY_PENDING_STEERS: CodexPendingSteer[] = [];
-const EMPTY_QUEUED_FOLLOW_UPS: CodexQueuedFollowUp[] = [];
 const EMPTY_BACKGROUND_TERMINAL_ROWS: CodexBackgroundTerminalRow[] = [];
 const EMPTY_CHILD_MEMBERSHIPS: CodexConversationChildMembership[] = [];
 const EMPTY_STATUS_ACTIVE_FLAGS: CodexConversationSnapshot["statusActiveFlags"] = [];
@@ -1370,6 +1379,15 @@ function createOwnerClientUserMessageId(): string {
   if (randomId) return randomId;
 
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
+function readNativeSteerFollowerResult(value: unknown): { turnId: string } {
+  const response = value as
+    | { result: { turnId: string } }
+    | { unconfirmed: { message: string; delivery: CodexTurnDeliveryError["delivery"] } };
+  if ("unconfirmed" in response)
+    throw new CodexTurnDeliveryError(response.unconfirmed.message, response.unconfirmed.delivery);
+  return response.result;
 }
 
 interface RendererTurnSubmissionIdentity {
@@ -3113,6 +3131,39 @@ export class CodexAppServerManager {
     const params = asRecord(request.params);
     if (typeof params?.conversationId !== "string")
       throw new Error("Conversation follower request is missing its conversation identity");
+    const id = params.conversationId;
+    this.assertOwnerForConversation(id);
+    if (request.method === "thread-follower-steer-turn") {
+      using _deferral = this.queuedExecution.deferAutomaticTurns(id);
+      return await this.performThreadFollowerRequest(request);
+    }
+    if (request.method === "thread-follower-interrupt-turn") {
+      const { result } = await outgoingMessageOwner.deliver(id, async () => ({
+        result: this.performThreadFollowerRequest(request),
+      }));
+      return result;
+    }
+    if (request.method === "thread-follower-start-turn")
+      return await admitOutgoingTurn(id, (onAdmitted) =>
+        this.performThreadFollowerRequest(request, onAdmitted),
+      );
+    if (
+      request.method === "thread-follower-session-queue" ||
+      request.method === "thread-follower-set-queued-follow-ups-state"
+    )
+      return await outgoingMessageOwner.deliver(id, () =>
+        this.performThreadFollowerRequest(request),
+      );
+    return this.performThreadFollowerRequest(request);
+  }
+
+  private async performThreadFollowerRequest(
+    request: ConversationFollowerRequest,
+    onAdmitted?: () => void,
+  ): Promise<{ method: string; result: unknown }> {
+    const params = asRecord(request.params);
+    if (typeof params?.conversationId !== "string")
+      throw new Error("Conversation follower request is missing its conversation identity");
     this.assertOwnerForConversation(params.conversationId);
     if (isCodexQueuedMessageFollowerMethod(request.method)) {
       const operation = parseCodexQueuedMessageFollowerRequest(request.method, request.params);
@@ -3176,6 +3227,7 @@ export class CodexAppServerManager {
         execution: prepared,
         turnContext: turnStart.context,
         expectedFailedTurnId: turnStart.expectedFailedTurnId,
+        onOptimisticCommitted: onAdmitted,
         request: (submission) =>
           this.executePreparedNativeTurn(turnStart, prepared.request, submission),
       });
@@ -3194,8 +3246,20 @@ export class CodexAppServerManager {
         "codex:turn:native-steer:inspect",
         params.clientUserMessageId,
       );
-      const result = await this.executeNativeSteerAsOwner(prepared);
-      return { method: request.method, result: { result } };
+      try {
+        const result = await this.executeNativeSteerAsOwner(prepared);
+        return { method: request.method, result: { result } };
+      } catch (error) {
+        if (
+          !(error instanceof CodexTurnDeliveryError) ||
+          error.delivery.stage !== "outcome-unknown"
+        )
+          throw error;
+        return {
+          method: request.method,
+          result: { unconfirmed: { message: error.message, delivery: error.delivery } },
+        };
+      }
     }
     if (request.method === "thread-follower-session-queue") {
       const params = request.params as ConversationFollowerParams["thread-follower-session-queue"];
@@ -5710,6 +5774,7 @@ export class CodexAppServerManager {
     opts?: CodexTurnStartOptions,
     presentationTicket?: CodexTurnPresentationTicket,
     submissionIdentity?: RendererTurnSubmissionIdentity,
+    onAdmitted?: () => void,
   ): Promise<unknown> {
     await this.settingsUpdates.get(threadId);
     const role = this.streamState.getRole(threadId);
@@ -5739,6 +5804,15 @@ export class CodexAppServerManager {
           inheritThreadSettings: true,
         },
       });
+      const observeAdmission = onAdmitted
+        ? this.addConversationCallback(threadId, () => {
+            if (
+              latestConversationTurn(this.historyClient.getConversation(threadId))?.params
+                .clientUserMessageId === clientUserMessageId
+            )
+              onAdmitted();
+          })
+        : undefined;
       try {
         const currentRole = this.streamState.getRole(threadId);
         if (currentRole?.role !== "follower" || currentRole.ownerClientId !== role.ownerClientId)
@@ -5761,14 +5835,23 @@ export class CodexAppServerManager {
           execution: prepared,
           turnContext: request.context,
           optimisticNotifyMode: "sync",
+          onOptimisticCommitted: onAdmitted,
           request: (submission) =>
             this.executePreparedNativeTurn(request, prepared.request, submission),
         });
       } finally {
+        observeAdmission?.();
         await runConversationOperation("codex:turn:native:release", clientUserMessageId);
       }
     }
-    return this.startTurnAsOwner(threadId, prompt, opts, presentationTicket, submissionIdentity);
+    return this.startTurnAsOwner(
+      threadId,
+      prompt,
+      opts,
+      presentationTicket,
+      submissionIdentity,
+      onAdmitted,
+    );
   }
 
   async resumeInterruptedTurn(
@@ -5915,6 +5998,7 @@ export class CodexAppServerManager {
     opts?: CodexTurnStartOptions,
     presentationTicket?: CodexTurnPresentationTicket,
     submissionIdentity?: RendererTurnSubmissionIdentity,
+    onAdmitted?: () => void,
   ): Promise<unknown> {
     await this.ensureOwnerForConversationAction(threadId, "start turn");
     return await this.startTurnAsOwnerLocalTransaction(
@@ -5923,6 +6007,8 @@ export class CodexAppServerManager {
       opts,
       presentationTicket,
       submissionIdentity,
+      undefined,
+      onAdmitted,
     );
   }
 
@@ -5933,6 +6019,8 @@ export class CodexAppServerManager {
     presentationTicket?: CodexTurnPresentationTicket,
     submissionIdentity?: RendererTurnSubmissionIdentity,
     expectedFailedTurnId?: string,
+    onAdmitted?: () => void,
+    beforeStart?: () => void,
   ): Promise<unknown> {
     await this.settingsUpdates.get(threadId);
     const promptInput = opts?.promptInput;
@@ -5974,6 +6062,7 @@ export class CodexAppServerManager {
     try {
       const role = this.streamState.getRole(threadId);
       if (role?.role === "follower") {
+        if (beforeStart) throw new Error("Conversation owner changed during steering");
         const forwarded = await this.forwardPreparedStartTurnOrRecover(
           threadId,
           role.ownerClientId,
@@ -5985,6 +6074,7 @@ export class CodexAppServerManager {
         }
       }
       const prepared = await this.inspectOwnerTurnStart(request);
+      beforeStart?.();
       return await this.executeOwnerOptimisticTurnTransaction({
         threadId,
         clientUserMessageId,
@@ -5993,6 +6083,7 @@ export class CodexAppServerManager {
         turnContext: request.context,
         expectedFailedTurnId: request.expectedFailedTurnId,
         optimisticNotifyMode: "sync",
+        onOptimisticCommitted: onAdmitted,
         request: (submission) =>
           this.executePreparedNativeTurn(request, prepared.request, submission),
       });
@@ -6663,16 +6754,7 @@ export class CodexAppServerManager {
   ): Promise<string> {
     const role = this.streamState.getRole(id);
     if (role?.role !== "follower") return (await this.executeNativeSteerAsOwner(input)).turnId;
-    const response = await (
-      await getConversationCoordinationHost()
-    ).requestThreadFollower({
-      hostId: this.hostId,
-      targetClientId: role.ownerClientId,
-      request: conversationFollowerRequest("thread-follower-steer-turn", input),
-    });
-    if (response.resultType !== "success")
-      throw new Error(response.resultType === "error" ? response.error : "Queue owner unavailable");
-    return (response.result as { result: { turnId: string } }).result.turnId;
+    return (await this.forwardPreparedSteer(role.ownerClientId, input)).turnId;
   }
 
   private async sendServerQueuedMessageNow(
@@ -7667,36 +7749,70 @@ export class CodexAppServerManager {
   }
 
   async steerTurn(input: CodexSteerTurnInput): Promise<{ turnId: string } | null> {
-    if (!input.prompt.trim()) throw new Error("Turn steer requires a non-empty prompt");
     if (!this.streamState.getRole(input.threadId))
       await this.requestThreadStreamResume(input.threadId);
     const prepared = await runConversationOperation("codex:turn:native-steer:prepare", input);
+    let peerOutcomeUnknown = false;
     try {
       const role = this.streamState.getRole(input.threadId);
       if (role?.role !== "follower") return await this.executeNativeSteerAsOwner(prepared);
       try {
-        const response = await (
-          await getConversationCoordinationHost()
-        ).requestThreadFollower({
-          hostId: this.hostId,
-          targetClientId: role.ownerClientId,
-          request: conversationFollowerRequest("thread-follower-steer-turn", { ...prepared }),
-        });
-        if (response.resultType !== "success")
-          throw new Error(response.resultType === "error" ? response.error : "no-client-found");
-        return (response.result as { result: { turnId: string } }).result;
+        return await this.forwardPreparedSteer(role.ownerClientId, prepared);
       } catch (error) {
-        if (!(error instanceof Error) || !error.message.includes("no-client-found")) throw error;
+        if (error instanceof CodexTurnDeliveryError && error.delivery.stage === "outcome-unknown") {
+          peerOutcomeUnknown = error.delivery.method === "thread-follower-steer-turn";
+          throw error;
+        }
+        if (!(error instanceof Error) || error.message !== "no-client-found") throw error;
         this.markConversationNeedsResumeAfterUnavailableOwner(input.threadId, role.ownerClientId);
         await this.requestThreadStreamResume(input.threadId);
         return await this.executeNativeSteerAsOwner(prepared);
       }
     } finally {
-      await runConversationOperation(
-        "codex:turn:native-steer:release",
-        prepared.clientUserMessageId,
+      const release = () =>
+        runConversationOperation("codex:turn:native-steer:release", prepared.clientUserMessageId);
+      if (peerOutcomeUnknown) {
+        // A late owner may still be binding the opening Turn. Give it time to use the admission.
+        setTimeout(() => {
+          void release().catch(() => {});
+        }, CODEX_STEER_PEER_TIMEOUT_MS);
+      } else {
+        await release();
+      }
+    }
+  }
+
+  private async forwardPreparedSteer(
+    ownerClientId: string,
+    input: CanonicalOwnerSteerInput,
+  ): Promise<{ turnId: string }> {
+    const host = await getConversationCoordinationHost();
+    try {
+      const response = await host.requestThreadFollower({
+        hostId: this.hostId,
+        targetClientId: ownerClientId,
+        timeoutMs: CODEX_STEER_PEER_TIMEOUT_MS,
+        request: conversationFollowerRequest("thread-follower-steer-turn", input),
+      });
+      if (response.resultType !== "success")
+        throw new Error(response.resultType === "error" ? response.error : "no-client-found");
+      if (response.method !== "thread-follower-steer-turn")
+        throw new Error("thread-follower-response-method-mismatch");
+      return readNativeSteerFollowerResult(response.result);
+    } catch (error) {
+      throw (
+        uncertainCodexPeerDelivery(
+          error,
+          "thread-follower-steer-turn",
+          input.clientUserMessageId,
+        ) ?? error
       );
     }
+  }
+
+  async deliverSteerFollowUp(threadId: string, submit: () => Promise<unknown>): Promise<void> {
+    using _deferral = this.queuedExecution.deferAutomaticTurns(threadId);
+    await submit();
   }
 
   private async executeNativeSteerAsOwner(
@@ -7734,6 +7850,7 @@ export class CodexAppServerManager {
             };
           },
           createId: () => crypto.randomUUID(),
+          admitFallback: (start) => admitOutgoingTurn(id, start),
           sendNative: async (request, options) => {
             assertCurrent();
             const response = await this.nativeAppServer.executePreparedSteer(
@@ -7761,6 +7878,28 @@ export class CodexAppServerManager {
           },
         },
         input,
+        input.freshTurnFallback &&
+          (async (onAdmitted, beforeStart) => {
+            const captured = input.restoreMessage.queueRow;
+            assertCurrent();
+            if (!captured) throw new Error("Steer fallback input is unavailable");
+            const response = (await this.startTurnAsOwnerLocalTransaction(
+              id,
+              captured.prompt,
+              {
+                promptInput: captured.promptInput,
+                collaborationMode: captured.collaborationMode ?? undefined,
+                ...buildCodexServiceTierRequestOverride(captured.serviceTier),
+                summary: captured.summary,
+              },
+              input.freshTurnFallback?.presentationTicket,
+              { clientUserMessageId: input.clientUserMessageId, startedAtMs: captured.createdAtMs },
+              undefined,
+              onAdmitted,
+              beforeStart,
+            )) as TurnStartResponse;
+            return { turnId: response.turn.id };
+          }),
       );
       assertCurrent();
       const serverQueuedSubmission = input.serverQueuedSubmission;
@@ -7860,6 +7999,12 @@ export class CodexAppServerManager {
         );
       interruptedTurnId = await interruptCanonicalConversationTurn(
         {
+          observe: {
+            subscribe: (callback) => ({
+              [Symbol.dispose]: this.addConversationCallback(threadId, callback),
+            }),
+            onDispose: (callback) => this.onDispose(callback),
+          },
           getConversation: () => {
             assertCurrent();
             return this.historyClient.getConversation(threadId) ?? undefined;
@@ -7908,6 +8053,7 @@ export class CodexAppServerManager {
         threadId,
         expectedTurnId,
         mode === "user-stop" && expectedTurnId == null,
+        mode === "user-stop",
       );
       assertCurrent();
       if (activeGoal && mode === "descendant-cleanup") {
@@ -9738,10 +9884,10 @@ export function useConversationPendingSteers(threadId: string | null): CodexPend
 
 export function useConversationQueuedFollowUps(
   threadId: string | null,
-): readonly CodexQueuedFollowUp[] {
+): CodexQueuedFollowUpProjection {
   return useCodexConversationValue(
     threadId,
-    (conversation) => conversation?.queuedFollowUps.entries ?? EMPTY_QUEUED_FOLLOW_UPS,
+    (conversation) => conversation?.queuedFollowUps ?? EMPTY_CODEX_QUEUED_FOLLOW_UP_PROJECTION,
   );
 }
 
@@ -9930,6 +10076,7 @@ type CodexFollowUpOptions = Pick<
 > & {
   readonly projectId?: string | null;
   readonly collaborationMode?: CodexCollaborationModeKind | null;
+  readonly clientUserMessageId?: string;
 };
 
 export function useCodexAppServerControl(
@@ -10112,6 +10259,7 @@ export function useCodexAppServerControl(
       },
       submittedPresentation?: WorkbenchSubmitPresentation,
       submissionIdentity?: RendererTurnSubmissionIdentity,
+      onAdmitted?: () => void,
     ) => {
       const presentationTicket = await captureCodexTurnPresentation(
         workbenchOwner,
@@ -10137,6 +10285,7 @@ export function useCodexAppServerControl(
         turnOpts,
         presentationTicket,
         submissionIdentity,
+        onAdmitted,
       );
     },
     [managerForConversation, workbenchOwner],
@@ -10200,12 +10349,14 @@ export function useCodexAppServerControl(
         },
         submittedPresentation,
       );
-      const turnOpts: CodexTurnStartOptions = {
-        collaborationMode: opts?.collaborationMode ?? undefined,
-        ...(opts?.untrustedAppMessage ? { untrustedAppMessage: opts.untrustedAppMessage } : {}),
-        ...(opts?.promptInput ? { promptInput: opts.promptInput } : {}),
-        ...buildCodexServiceTierRequestOverride(opts?.serviceTier),
-      };
+      const turnOpts: import("../../../shared/codex-queued-message").CodexQueuedMessagePrepareOptions =
+        {
+          clientUserMessageId: opts?.clientUserMessageId,
+          collaborationMode: opts?.collaborationMode ?? undefined,
+          ...(opts?.untrustedAppMessage ? { untrustedAppMessage: opts.untrustedAppMessage } : {}),
+          ...(opts?.promptInput ? { promptInput: opts.promptInput } : {}),
+          ...buildCodexServiceTierRequestOverride(opts?.serviceTier),
+        };
       return { options: turnOpts, presentationTicket };
     },
     [workbenchOwner],
@@ -10460,6 +10611,44 @@ export function useCodexAppServerControl(
     },
     [managerForConversation, workbenchOwner],
   );
+  const steerFollowUp = useCallback(
+    async (
+      input: CodexSteerTurnInput,
+      identity?: RendererTurnSubmissionIdentity,
+      submittedPresentation?: WorkbenchSubmitPresentation,
+      ready?: Promise<void>,
+    ) => {
+      const manager = managerForConversation(input.threadId);
+      const capture = () =>
+        captureCodexTurnPresentation(
+          workbenchOwner,
+          { kind: "thread", threadId: input.threadId },
+          submittedPresentation,
+        );
+      await manager.deliverSteerFollowUp(input.threadId, async () => {
+        await ready;
+        if (
+          outgoingMessageOwner
+            .getSnapshot()
+            .submissions.some(
+              (submission) =>
+                submission.clientUserMessageId === identity?.clientUserMessageId &&
+                submission.phase === "failed",
+            )
+        )
+          throw new CodexSteerOpeningNotSentError();
+        const presentationTicket = await capture();
+        const fallbackTicket = await capture();
+        await manager.steerTurn({
+          ...input,
+          presentationTicket,
+          clientUserMessageId: identity?.clientUserMessageId ?? createOwnerClientUserMessageId(),
+          freshTurnFallback: { presentationTicket: fallbackTicket },
+        });
+      });
+    },
+    [managerForConversation, workbenchOwner],
+  );
   const interruptTurn = useCallback(
     async (threadId: string, turnId?: string) =>
       managerForConversation(threadId).interruptTurn(threadId, turnId),
@@ -10565,6 +10754,7 @@ export function useCodexAppServerControl(
     markConversationAsRead,
     markConversationAsUnread,
     steerTurn,
+    steerFollowUp,
     interruptTurn,
     respondUserInput,
     respondMcpElicitation,

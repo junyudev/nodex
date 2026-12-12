@@ -505,3 +505,20 @@ export function createOutgoingMessageOwner(
 }
 
 export const outgoingMessageOwner = createOutgoingMessageOwner();
+
+/** Release the per-chat lane once a start is known to its owner. Its receipt can arrive later. */
+export async function admitOutgoingTurn<T>(
+  threadId: string,
+  start: (onAdmitted: () => void) => Promise<T>,
+): Promise<T> {
+  const { result } = await outgoingMessageOwner.deliver(
+    threadId,
+    () =>
+      new Promise<{ result: Promise<T> }>((resolve) => {
+        const result = Promise.resolve().then(() => start(() => resolve({ result })));
+        const admit = () => resolve({ result });
+        void result.then(admit, admit);
+      }),
+  );
+  return result;
+}

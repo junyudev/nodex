@@ -1,3 +1,4 @@
+import { CODEX_STEER_PEER_TIMEOUT_MS } from "../../shared/codex-conversation-state/codex-owner-steer";
 import { recordAcceptedNativeUserMessage } from "./CodexSessionMessageSnoozes";
 import { RUNTIME_MODE_RANK, type AgentDispatchModeLimit } from "@nodex/agent-runtime/contracts";
 import type { CodexCanonicalPermissionContext } from "../../shared/types";
@@ -20,7 +21,10 @@ import {
   CodexTurnDeliveryError,
   type CodexTurnDelivery,
 } from "../../shared/codex-conversation-state/codex-turn-delivery";
-import { encodeCodexNativeRequestFailure } from "../../shared/codex-native-request-outcome";
+import {
+  encodeCodexNativeRequestFailure,
+  uncertainCodexPeerDelivery,
+} from "../../shared/codex-native-request-outcome";
 import {
   appendCodexAcceptedServerQueueSubmission,
   equalCodexQueueValue,
@@ -138,30 +142,6 @@ const admittedDeliveryFailure = (cause: unknown, method: string, clientUserMessa
         { cause },
       );
 
-/** A lost peer reply does not cancel work already admitted by its selected owner. */
-const uncertainPeerDelivery = (
-  cause: unknown,
-  method: "thread-follower-start-turn" | "thread-follower-steer-turn",
-  clientUserMessageId: string,
-) => {
-  const failure = encodeCodexNativeRequestFailure(cause);
-  if (failure.delivery?.stage === "outcome-unknown") return cause;
-  if (failure.delivery || failure.code !== null) return null;
-  if (
-    ![
-      "timeout",
-      "request-timeout",
-      "client-disconnected",
-      "connection-closed",
-      "server-closed",
-      "disposed",
-    ].includes(failure.message)
-  )
-    return null;
-  // The peer response omits its wire ID; retain the exact admitted message identity.
-  return admittedDeliveryFailure(cause, method, clientUserMessageId);
-};
-
 const assertNativeModeLimit = (
   limit: AgentDispatchModeLimit | undefined,
   permissions: CodexCanonicalPermissionContext | undefined,
@@ -268,12 +248,14 @@ export interface CodexTurnCommandsService {
     request: TurnStartParams,
     executingPeerClientId?: string,
     expectedFailedTurnId?: string,
+    beforeStart?: () => void,
   ) => Effect.Effect<TurnStartResponse, CodexTurnCommandsError>;
   readonly releasePreparedNativeStart: (clientUserMessageId: string) => void;
   readonly start: (
     threadId: string,
     prompt: string,
     overrides?: CodexTurnStartOverrides,
+    beforeStart?: () => void,
   ) => Effect.Effect<CodexTurnSummary | null, CodexTurnCommandsError>;
   readonly prepareNativeSteer: (
     input: CodexSteerTurnInput,
@@ -623,6 +605,7 @@ export const make: Effect.Effect<
       readonly executionEpoch: number;
       readonly returnNativeResponse?: boolean;
       readonly assertCurrentOwner: () => void;
+      readonly beforeStart?: () => void;
       readonly responseItems?: ClientRequestParamsByMethod["thread/inject_items"]["items"];
       readonly passiveContext?: CodexVisualizationPassiveContext;
       readonly serverQueuedSubmission?: QueuedSubmission;
@@ -742,6 +725,7 @@ export const make: Effect.Effect<
             plan.clientUserMessageId,
           );
           yield* Effect.try(options.assertCurrentOwner);
+          if (options.beforeStart) yield* Effect.try(options.beforeStart);
           if (!plan.rendererOwnsState && canonicalParams) {
             if (options.expectedFailedTurnId !== undefined)
               yield* Effect.try(() =>
@@ -1116,6 +1100,7 @@ export const make: Effect.Effect<
                 const forwarded = await manager.coordination.requestThreadFollower({
                   hostId,
                   targetClientId: role.ownerClientId,
+                  timeoutMs: CODEX_STEER_PEER_TIMEOUT_MS,
                   request,
                 });
                 if (forwarded.resultType !== "success")
@@ -1126,7 +1111,7 @@ export const make: Effect.Effect<
                 return forwarded.result;
               },
               catch: (cause) => {
-                const unknown = uncertainPeerDelivery(
+                const unknown = uncertainCodexPeerDelivery(
                   cause,
                   "thread-follower-steer-turn",
                   prepared.clientUserMessageId,
@@ -1405,7 +1390,12 @@ export const make: Effect.Effect<
     if (!role) manager.stream.setRole(threadId, { role: "owner" });
   });
   const startThroughOwner = Effect.fn("CodexTurnCommands.startThroughOwner")(
-    function* (threadId: string, prompt: string, overrides: CodexTurnStartOverrides | undefined) {
+    function* (
+      threadId: string,
+      prompt: string,
+      overrides: CodexTurnStartOverrides | undefined,
+      beforeStart: (() => void) | undefined,
+    ) {
       if (overrides?.freshNativeThread)
         yield* adoptFreshNativeThread(threadId, overrides.freshNativeThread);
       yield* resumeForStart(threadId, overrides?.expectedExecution);
@@ -1453,6 +1443,12 @@ export const make: Effect.Effect<
               yield* Effect.try(() => assertTurnConnection(connection));
               const role = manager.stream.getRole(threadId);
               if (role?.role === "follower") {
+                if (beforeStart)
+                  return yield* commandError(
+                    "start",
+                    threadId,
+                    new Error("Conversation owner changed during steering"),
+                  );
                 let peerResponseReceived = false;
                 const forwarded = yield* Effect.tryPromise({
                   try: async () => {
@@ -1472,7 +1468,7 @@ export const make: Effect.Effect<
                     return response.result;
                   },
                   catch: (cause) => {
-                    const unknown = uncertainPeerDelivery(
+                    const unknown = uncertainCodexPeerDelivery(
                       cause,
                       "thread-follower-start-turn",
                       clientUserMessageId,
@@ -1538,7 +1534,12 @@ export const make: Effect.Effect<
                   new Error("Conversation has no available owner"),
                 );
               const prepared = yield* commands.inspectPreparedNativeStart(operation);
-              return yield* commands.executePreparedNativeStart(prepared.request);
+              return yield* commands.executePreparedNativeStart(
+                prepared.request,
+                undefined,
+                undefined,
+                beforeStart,
+              );
             }),
           () => Effect.sync(() => releasePreparedNativeStart(clientUserMessageId)),
         );
@@ -2131,7 +2132,12 @@ export const make: Effect.Effect<
           }),
         );
       }).pipe(Effect.mapError((cause) => commandError("start", operation.request.threadId, cause))),
-    executePreparedNativeStart: (request, executingPeerClientId, expectedFailedTurnId) =>
+    executePreparedNativeStart: (
+      request,
+      executingPeerClientId,
+      expectedFailedTurnId,
+      beforeStart,
+    ) =>
       Effect.gen(function* () {
         const entry = yield* readNativePreparation(request, true);
         const plan = yield* entry.lock.withPermit(
@@ -2223,6 +2229,7 @@ export const make: Effect.Effect<
                     executionEpoch: entry.executionEpoch,
                     returnNativeResponse: true,
                     assertCurrentOwner,
+                    beforeStart,
                     responseItems,
                     serverQueuedSubmission: entry.context?.serverQueuedSubmission,
                     expectedFailedTurnId,
@@ -2262,8 +2269,8 @@ export const make: Effect.Effect<
           ),
         );
       }).pipe(Effect.mapError((cause) => commandError("start", request.threadId, cause))),
-    start: (threadId, prompt, overrides) =>
-      startThroughOwner(threadId, prompt, overrides).pipe(
+    start: (threadId, prompt, overrides, beforeStart) =>
+      startThroughOwner(threadId, prompt, overrides, beforeStart).pipe(
         Effect.map((result) => result as CodexTurnSummary | null),
         Effect.mapError((cause) =>
           cause instanceof Object && "_tag" in cause && cause._tag === "CodexRuntimeError"
@@ -2603,13 +2610,18 @@ export const make: Effect.Effect<
                 );
                 if (steered) return steered;
               }
-              const started = yield* startThroughOwner(input.threadId, prompt, {
-                clientUserMessageId: input.submissionId,
-                expectedExecution: input.expectedExecution,
-                questionResponse: input.questionResponse,
-                serviceTier: input.serviceTier,
-                collaborationMode: input.collaborationMode ?? undefined,
-              });
+              const started = yield* startThroughOwner(
+                input.threadId,
+                prompt,
+                {
+                  clientUserMessageId: input.submissionId,
+                  expectedExecution: input.expectedExecution,
+                  questionResponse: input.questionResponse,
+                  serviceTier: input.serviceTier,
+                  collaborationMode: input.collaborationMode ?? undefined,
+                },
+                undefined,
+              );
               return started?.turnId ? { turnId: started.turnId } : null;
             }).pipe(
               Effect.mapError((cause) => commandError("steer", input.threadId, cause)),

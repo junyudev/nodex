@@ -1,3 +1,4 @@
+import { interruptCanonicalConversationTurn } from "./codex-conversation-interrupt";
 import { expect, test, vi, describe } from "vite-plus/test";
 import { parseLocalImagePath } from "../image-source";
 import { produce, castDraft } from "immer";
@@ -529,14 +530,23 @@ describe("codex owner steer", () => {
 
   function harness(sendNative: CanonicalOwnerSteerClient["sendNative"]) {
     let state = buildState();
+    const watchers = new Set<() => void>();
     const requests: CanonicalSteerNativeRequest[] = [];
     const item = buildSteer();
     const client: CanonicalOwnerSteerClient = {
       read: () => state,
       update: (recipe) => {
         state = produce(state, recipe);
+        for (const watcher of watchers) watcher();
       },
-      subscribe: () => ({ [Symbol.dispose]() {} }),
+      subscribe: (callback) => {
+        watchers.add(callback);
+        return {
+          [Symbol.dispose]: () => {
+            watchers.delete(callback);
+          },
+        };
+      },
       onDispose: () => ({ [Symbol.dispose]() {} }),
       createId: () => "steer-a",
       sendNative: (request, options) => {
@@ -545,7 +555,9 @@ describe("codex owner steer", () => {
       },
       outcomeUnknown: () => null,
       mismatchTurnId: (error) =>
-        error instanceof Error && error.message === "mismatch" ? "turn-b" : null,
+        error instanceof Error && /^mismatch(?::.+)?$/.test(error.message)
+          ? (error.message.split(":")[1] ?? "turn-b")
+          : null,
       isLocalHost: true,
       emitSteered() {},
     };
@@ -561,6 +573,311 @@ describe("codex owner steer", () => {
       },
     };
   }
+  test.each(["binds", "ends"] as const)(
+    "shows the steer while its opening Turn %s",
+    async (result) => {
+      const h = harness(async () => ({ turnId: "bound" }));
+      h.client.update((draft) => {
+        draft.turns[0]!.turnId = null;
+        draft.turns[0]!.params.clientUserMessageId = "opening-message";
+      });
+      const sent = runCanonicalOwnerSteer(h.client, {
+        ...h.input,
+        expectedOpeningMessageId: "opening-message",
+      });
+      expect(h.read().turns[0]?.items).toEqual([
+        expect.objectContaining({ type: "steeringUserMessage", status: "pending" }),
+      ]);
+      expect(h.requests).toEqual([]);
+      h.client.update((draft) => {
+        if (result === "binds") draft.turns[0]!.turnId = "bound";
+        else {
+          draft.turns[0]!.turnId = "bound";
+          draft.turns[0]!.status = "completed";
+        }
+      });
+      if (result === "ends") {
+        await expect(sent).rejects.toThrow("active turn already ended");
+        expect(h.requests).toEqual([]);
+        expect(h.read().turns[0]?.items).toEqual([]);
+        return;
+      }
+      await expect(sent).resolves.toEqual({ turnId: "bound" });
+      expect(h.requests).toEqual([
+        expect.objectContaining({
+          method: "turn/steer",
+          params: expect.objectContaining({
+            expectedTurnId: "bound",
+            clientUserMessageId: "client-a",
+          }),
+        }),
+      ]);
+    },
+  );
+
+  test("an unbound opening removed by start rejection never starts its steer", async () => {
+    const h = harness(async () => ({ turnId: "unexpected" }));
+    h.client.update((draft) => {
+      draft.turns[0]!.turnId = null;
+      draft.turns[0]!.params.clientUserMessageId = "opening-message";
+    });
+    const start = vi.fn(async () => ({ turnId: "fallback" }));
+    const sent = runCanonicalOwnerSteer(
+      h.client,
+      {
+        ...h.input,
+        expectedOpeningMessageId: "opening-message",
+      },
+      start,
+    );
+    h.client.update((draft) => {
+      draft.turns.splice(0);
+    });
+    await expect(sent).rejects.toThrow("The opening message for this steer was not sent");
+    expect(h.requests).toEqual([]);
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  test("a missed steer joins the newer running reply without changing either Turn id", async () => {
+    const h = harness(async (request) => ({
+      turnId: request.method === "turn/steer" ? request.params.expectedTurnId : "unexpected",
+    }));
+    h.client.update((draft) => {
+      draft.turns[0]!.status = "completed";
+      draft.turns.push({ ...draft.turns[0]!, turnId: "turn-b", status: "inProgress", items: [] });
+    });
+    const start = vi.fn(async () => ({ turnId: "fallback" }));
+    await expect(
+      runCanonicalOwnerSteer(h.client, { ...h.input, expectedTurnId: "turn-a" }, start),
+    ).resolves.toEqual({ turnId: "turn-b" });
+    expect(start).not.toHaveBeenCalled();
+    expect(h.requests).toEqual([
+      expect.objectContaining({
+        method: "turn/steer",
+        params: expect.objectContaining({
+          expectedTurnId: "turn-b",
+          clientUserMessageId: "client-a",
+        }),
+      }),
+    ]);
+    expect(h.read().turns.map((turn) => turn.turnId)).toEqual(["turn-a", "turn-b"]);
+  });
+
+  test.each(["observed", "missing"] as const)(
+    "a native mismatch cannot start fresh while the provider names a successor (%s)",
+    async (outcome) => {
+      vi.useFakeTimers();
+      try {
+        const h = harness(async (request) => {
+          if (request.method !== "turn/steer") throw new Error("Expected a steer");
+          if (request.params.expectedTurnId === "turn-a") throw new Error("mismatch");
+          expect(h.read().turns[1]?.items).toEqual([
+            expect.objectContaining({ clientUserMessageId: "client-a", status: "pending" }),
+          ]);
+          return { turnId: "turn-b" };
+        });
+        const start = vi.fn(async () => ({ turnId: "unexpected-fallback" }));
+        const sent = runCanonicalOwnerSteer(
+          h.client,
+          { ...h.input, expectedTurnId: "turn-a" },
+          start,
+        );
+        const settled =
+          outcome === "observed"
+            ? expect(sent).resolves.toEqual({ turnId: "turn-b" })
+            : expect(sent).rejects.toThrow("The active reply changed");
+        await vi.advanceTimersByTimeAsync(50);
+        expect(start).not.toHaveBeenCalled();
+        expect(h.requests).toHaveLength(1);
+        if (outcome === "observed") {
+          h.client.update((draft) => {
+            draft.turns.push({ ...draft.turns[0]!, turnId: "turn-b", items: [] });
+          });
+        } else {
+          await vi.advanceTimersByTimeAsync(2_000);
+        }
+        await settled;
+        expect(h.read().turns[0]?.items).toEqual([]);
+        expect(start).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  test("re-evaluates when a reply becomes canonical during fresh-start preparation", async () => {
+    const h = harness(async (request) => {
+      if (request.method !== "turn/steer") throw new Error("Expected a steer");
+      if (request.params.expectedTurnId === "turn-a") throw new Error("no active turn to steer");
+      return { turnId: request.params.expectedTurnId };
+    });
+    const started = vi.fn();
+    const sent = runCanonicalOwnerSteer(
+      h.client,
+      { ...h.input, expectedTurnId: "turn-a" },
+      async (_admitted, beforeStart) => {
+        h.client.update((draft) => {
+          draft.turns[0]!.status = "completed";
+          draft.turns.push({
+            ...draft.turns[0]!,
+            turnId: "turn-b",
+            status: "inProgress",
+            items: [],
+          });
+        });
+        beforeStart();
+        started();
+        return { turnId: "unexpected-fallback" };
+      },
+    );
+    await expect(sent).resolves.toEqual({ turnId: "turn-b" });
+    expect(started).not.toHaveBeenCalled();
+    expect(h.requests).toHaveLength(2);
+    expect(h.read().turns[1]?.items[0]).toMatchObject({
+      clientUserMessageId: "client-a",
+      status: "accepted",
+    });
+  });
+
+  test.each(["redirect", "fresh", "stopped"] as const)(
+    "a second native miss goes through canonical admission again (%s)",
+    async (outcome) => {
+      const advance = (turnId?: string) =>
+        h.client.update((draft) => {
+          const previous = draft.turns.at(-1)!;
+          previous.status = "completed";
+          if (turnId) draft.turns.push({ ...previous, turnId, items: [], status: "inProgress" });
+        });
+      const h = harness(async (request) => {
+        if (request.method !== "turn/steer") throw new Error("Expected a steer");
+        const id = request.params.expectedTurnId;
+        expect(h.read().turns.at(-1)?.items).toEqual([
+          expect.objectContaining({
+            type: "steeringUserMessage",
+            status: "pending",
+            targetTurnId: id,
+          }),
+        ]);
+        if (id === "turn-a") {
+          advance("turn-b");
+          throw new Error("mismatch");
+        }
+        if (id === "turn-b") {
+          advance(outcome === "fresh" ? undefined : "turn-c");
+          if (outcome === "stopped") {
+            await interruptCanonicalConversationTurn(
+              interruptClient(h, async () => {}),
+              "thread-a",
+              "turn-c",
+              true,
+            );
+          }
+          throw new Error(outcome === "fresh" ? "no active turn to steer" : "mismatch:turn-c");
+        }
+        return { turnId: id };
+      });
+      const start = vi.fn(async () => ({ turnId: "fresh" }));
+      const sent = runCanonicalOwnerSteer(
+        h.client,
+        { ...h.input, expectedTurnId: "turn-a" },
+        start,
+      );
+      if (outcome === "stopped") await expect(sent).rejects.toThrow("The reply was stopped");
+      else
+        await expect(sent).resolves.toEqual({ turnId: outcome === "fresh" ? "fresh" : "turn-c" });
+      expect(
+        h.requests.map(
+          (request) => request.method === "turn/steer" && request.params.expectedTurnId,
+        ),
+      ).toEqual(outcome === "redirect" ? ["turn-a", "turn-b", "turn-c"] : ["turn-a", "turn-b"]);
+      expect(
+        h
+          .read()
+          .turns.slice(0, 2)
+          .map((turn) => [turn.turnId, turn.items]),
+      ).toEqual([
+        ["turn-a", []],
+        ["turn-b", []],
+      ]);
+      expect(start).toHaveBeenCalledTimes(outcome === "fresh" ? 1 : 0);
+    },
+  );
+
+  function interruptClient(h: ReturnType<typeof harness>, sendInterrupt: () => Promise<void>) {
+    return {
+      getConversation: h.read,
+      updateConversation: (_id: string, recipe: Parameters<typeof h.client.update>[0]) =>
+        h.client.update(recipe),
+      observe: h.client,
+      sendInterrupt,
+      cleanBackgroundTerminals: async () => {},
+      killNodeReplExecutions: async () => {},
+      onInterruptStarted: () => {},
+      errorMessage: (error: unknown) => (error instanceof Error ? error.message : String(error)),
+      warn: () => {},
+    };
+  }
+
+  test("a rejected Stop lifts the fence on the live reply even after a local completion marker", async () => {
+    const h = harness(async () => ({ turnId: "turn-a" }));
+    h.client.update((draft) => {
+      draft.turns.push({ ...draft.turns[0]!, turnId: null, status: "completed", items: [] });
+    });
+    const interrupt = vi.fn(async () => {
+      throw new Error("Interrupt rejected");
+    });
+    await expect(
+      interruptCanonicalConversationTurn(
+        interruptClient(h, interrupt),
+        "thread-a",
+        undefined,
+        true,
+      ),
+    ).rejects.toThrow("Interrupt rejected");
+    expect(interrupt).toHaveBeenCalledWith("thread-a", "turn-a");
+    await expect(
+      runCanonicalOwnerSteer(h.client, { ...h.input, expectedTurnId: "turn-a" }),
+    ).resolves.toEqual({ turnId: "turn-a" });
+  });
+
+  test("Stop fences an unbound opening past a local completion marker", async () => {
+    const h = harness(async () => ({ turnId: "bound" }));
+    h.client.update((draft) => {
+      draft.turns[0]!.turnId = null;
+      draft.turns[0]!.params.clientUserMessageId = "opening-message";
+      draft.turns.push({
+        ...draft.turns[0]!,
+        params: { ...draft.turns[0]!.params, clientUserMessageId: undefined },
+        status: "completed",
+        items: [],
+      });
+    });
+    const start = vi.fn(async () => ({ turnId: "fallback" }));
+    const sent = runCanonicalOwnerSteer(
+      h.client,
+      {
+        ...h.input,
+        expectedOpeningMessageId: "opening-message",
+      },
+      start,
+    );
+    const interrupt = vi.fn(async () => {});
+    const stopping = interruptCanonicalConversationTurn(
+      interruptClient(h, interrupt),
+      "thread-a",
+      undefined,
+      true,
+    );
+    await expect(sent).rejects.toThrow("The reply was stopped");
+    expect(h.requests).toEqual([]);
+    expect(start).not.toHaveBeenCalled();
+    h.client.update((draft) => {
+      draft.turns[0]!.turnId = "bound";
+    });
+    await expect(stopping).resolves.toBe("bound");
+    expect(interrupt).toHaveBeenCalledWith("thread-a", "bound");
+  });
+
   test("steers the execution Turn when a completed local marker follows it", async () => {
     const h = harness(async (request) => ({
       turnId: request.method === "turn/steer" ? request.params.expectedTurnId : "unexpected",
@@ -656,13 +973,15 @@ describe("codex owner steer", () => {
     h.client.update((draft) => {
       draft.turns[0]!.items.push(castDraft(buildSteer("unrelated-message")));
     });
-    await expect(runCanonicalOwnerSteer(h.client, h.input)).rejects.toThrow("rejected");
+    await expect(runCanonicalOwnerSteer(h.client, h.input)).rejects.toThrow(
+      "active turn already ended",
+    );
     expect(
       h.requests.map((request) =>
         request.method === "turn/steer" ? request.params.expectedTurnId : null,
       ),
-    ).toEqual(["turn-a", "turn-b"]);
-    expect(h.read().turns[0]?.turnId).toBe("turn-b");
+    ).toEqual(["turn-a"]);
+    expect(h.read().turns[0]?.turnId).toBe("turn-a");
     expect(h.read().turns[0]?.items).toEqual([
       expect.objectContaining({ id: "unrelated-message" }),
     ]);
