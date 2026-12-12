@@ -29,6 +29,7 @@ export function timelineOwnerFixture(
                 id: "one",
                 items,
                 itemsView: "full",
+                clientTurnId: null,
                 rootTurnId: null,
                 status: "completed",
                 error: null,

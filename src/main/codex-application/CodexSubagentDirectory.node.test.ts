@@ -100,6 +100,7 @@ const child = {
   gitInfo: null,
   name: "Scout",
   daybreakEnabled: null,
+  daybreakProgramPropagationEnrolled: null,
   turns: [],
 } as Thread;
 
@@ -1707,6 +1708,7 @@ it.effect(
             return {
               data: [
                 {
+                  clientTurnId: null,
                   rootTurnId: null,
                   id: "turn-spawn-nested",
                   status: "completed",

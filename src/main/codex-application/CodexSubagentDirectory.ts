@@ -413,6 +413,7 @@ const projectStartedSubagentThreadShell = (input: {
     gitInfo: null,
     name: agentName,
     daybreakEnabled: null,
+    daybreakProgramPropagationEnrolled: null,
     modelProvider: input.parent.canonical?.modelProvider ?? "",
     turns: [],
   };

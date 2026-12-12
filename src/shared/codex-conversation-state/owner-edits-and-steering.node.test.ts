@@ -56,6 +56,7 @@ describe("codex owner edit", () => {
   ) {
     const later = options.later ?? [{ id: "automatic", input: [] }];
     const turn = (id: string, status: Turn["status"] = "completed"): Turn => ({
+      clientTurnId: null,
       rootTurnId: null,
       id,
       status,
@@ -467,11 +468,13 @@ describe("codex owner steer", () => {
         threadSource: "appServer",
         name: null,
         daybreakEnabled: null,
+        daybreakProgramPropagationEnrolled: null,
         agentNickname: null,
         agentRole: null,
         gitInfo: null,
         turns: [
           {
+            clientTurnId: null,
             rootTurnId: null,
             id: "turn-a",
             items: [],
@@ -761,11 +764,13 @@ describe("codex steering state", () => {
         threadSource: "appServer",
         name: null,
         daybreakEnabled: null,
+        daybreakProgramPropagationEnrolled: null,
         agentNickname: null,
         agentRole: null,
         gitInfo: null,
         turns: [
           {
+            clientTurnId: null,
             rootTurnId: null,
             id: "turn-a",
             items: [],

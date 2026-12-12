@@ -35,7 +35,11 @@ import {
   projectMcpServers,
   writablePluginConfigLayer,
 } from "./PluginSettingsModel";
-import type { McpServerStatus } from "@nodex/codex-app-server-protocol/v2/McpServerStatus";
+import type { ListMcpServerStatusResponse } from "@nodex/codex-app-server-protocol/v2/ListMcpServerStatusResponse";
+import {
+  projectCodexMcpServerStatus,
+  type CodexMcpServerStatus,
+} from "../../shared/codex-mcp-server-status";
 import type { ConfigEdit } from "@nodex/codex-app-server-protocol/v2/ConfigEdit";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -788,17 +792,16 @@ export const live = (options: {
       const mcpStatuses = Effect.fn("PluginManager.mcpStatuses")(function* (
         context: ResolvedPluginContext,
       ) {
-        const statuses: McpServerStatus[] = [];
+        const statuses: CodexMcpServerStatus[] = [];
         const seen = new Set<string>();
         let cursor: string | null = null;
         do {
-          const page: import("@nodex/codex-app-server-protocol/v2/ListMcpServerStatusResponse").ListMcpServerStatusResponse =
-            (yield* request(context, "mcpServerStatus/list", {
-              cursor,
-              limit: 100,
-              detail: "full",
-            })) as unknown as import("@nodex/codex-app-server-protocol/v2/ListMcpServerStatusResponse").ListMcpServerStatusResponse;
-          statuses.push(...(page.data as unknown as McpServerStatus[]));
+          const page = (yield* request(context, "mcpServerStatus/list", {
+            cursor,
+            limit: 100,
+            detail: "full",
+          })) as unknown as ListMcpServerStatusResponse;
+          statuses.push(...page.data.map(projectCodexMcpServerStatus));
           cursor = page.nextCursor;
           if (cursor !== null && seen.has(cursor))
             return yield* pluginError(

@@ -101,6 +101,7 @@ const conversationFixture = (
 const response = (): TurnStartResponse =>
   ({
     turn: {
+      clientTurnId: null,
       rootTurnId: null,
       id: "turn-accepted",
       status: "inProgress",

@@ -68,6 +68,7 @@ const thread: Thread = {
   gitInfo: null,
   name: "Initial title",
   daybreakEnabled: null,
+  daybreakProgramPropagationEnrolled: null,
   turns: [],
 };
 
@@ -129,6 +130,7 @@ const hydratedState = (
   );
 
 const completedTurn = (id: string): Turn => ({
+  clientTurnId: null,
   rootTurnId: null,
   id,
   items: [],
@@ -613,6 +615,7 @@ it("owns a bounded sparse history topology with an explicit older gap", () => {
     ...thread,
     turns: [
       {
+        clientTurnId: null,
         rootTurnId: null,
         id: "turn-tail",
         items: [],

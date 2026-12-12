@@ -56,6 +56,7 @@ export function normalizeCanonicalHistoryTimelinePage(
     const normalized = normalizeCanonicalHistoryTurn({
       id: entry.turnId,
       rootTurnId: null,
+      clientTurnId: null,
       items: [],
       itemsView: "notLoaded",
       status: entry.status,
@@ -98,6 +99,7 @@ export async function readCanonicalHistoryTimeline(
     shells.set(turn.turnId, {
       id: turn.turnId,
       rootTurnId: turn.rootTurnId ?? null,
+      clientTurnId: turn.clientTurnId ?? null,
       items: [],
       itemsView: "notLoaded",
       status: turn.status,
@@ -153,6 +155,7 @@ export async function readCanonicalHistoryTimeline(
       shells.set(entry.turnId, {
         id: entry.turnId,
         rootTurnId: shells.get(entry.turnId)?.rootTurnId ?? null,
+        clientTurnId: shells.get(entry.turnId)?.clientTurnId ?? null,
         items: [],
         itemsView: "notLoaded",
         status: entry.status,

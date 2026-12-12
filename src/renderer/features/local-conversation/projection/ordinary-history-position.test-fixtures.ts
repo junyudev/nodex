@@ -38,6 +38,7 @@ const context = {
 function nativeTurn(index: number) {
   return {
     id: String(index),
+    clientTurnId: null,
     rootTurnId: null,
     itemsView: "full",
     status: "completed",

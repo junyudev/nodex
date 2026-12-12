@@ -116,10 +116,13 @@ Upgrade runtime provenance separately from protocol or product changes:
    Windows x64 and arm64 `codex-package-<target>.tar.gz` assets plus
    `codex-package_SHA256SUMS`.
 3. Compare the checksum-manifest entry, GitHub asset digest, downloaded archive
-   digest, and byte length for the macOS arm64 package; bind every managed
-   installation archive to the same checksum manifest.
+   digest, and byte length for each target. Also verify the macOS arm64 standalone
+   schema tool archive against its GitHub asset digest and byte length.
 4. Update a copy of the lock with the new upstream identity and official asset
-   evidence.
+   evidence. Use the verified standalone CLI to export the experimental TypeScript
+   and JSON schemas into `ts` and `json` subdirectories. Record the result of
+   `fingerprintCodexSchemaTree` on their parent directory before relocking, since
+   the protocol fingerprint is part of the staged runtime identity.
 5. Generate a candidate without mutating the canonical lock:
 
    ```bash

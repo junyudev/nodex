@@ -106,7 +106,7 @@ export interface CanonicalHistoryClient {
 export interface CanonicalHistoryTurnPage {
   readonly source?: "ordinary" | "timeline";
   readonly timeline?: ThreadTimelineListResponse;
-  readonly response: ThreadTurnsListResponse;
+  readonly response: Omit<ThreadTurnsListResponse, "data"> & { data: Turn[] };
   readonly itemsPaginationByTurnId: Readonly<Record<string, CodexHistoryTurnItemsPagination>>;
   readonly completedItemIdsByTurnId?: Readonly<Record<string, Readonly<Record<string, boolean>>>>;
 }
@@ -137,11 +137,15 @@ export interface CanonicalHistoryPageOptions {
   readonly source?: "ordinary" | "compact" | "timeline";
 }
 
-export function normalizeCanonicalHistoryTurn(
-  turn: ClientRequestResponsesByMethod["thread/turns/list"]["data"][number] | Turn,
-): Turn {
+type NativeHistoryTurn = ClientRequestResponsesByMethod["thread/turns/list"]["data"][number];
+
+export function normalizeCanonicalHistoryTurn({
+  metadata: _metadata,
+  ...turn
+}: (NativeHistoryTurn | Turn) & Pick<NativeHistoryTurn, "metadata">): Turn {
   return nativeTurnSchema.parse({
     ...turn,
+    clientTurnId: turn.clientTurnId ?? null,
     rootTurnId: turn.rootTurnId ?? null,
     itemsView: turn.itemsView ?? "full",
     items: turn.items.map((item) => CodexProtocolThreadItemSchema.parse(item)),
@@ -301,7 +305,7 @@ export async function listCanonicalHistoryTurns(
     },
     requestOptions,
   );
-  const response: ThreadTurnsListResponse = {
+  const response: CanonicalHistoryTurnPage["response"] = {
     ...rawResponse,
     nextCursor: rawResponse.nextCursor ?? null,
     backwardsCursor: rawResponse.backwardsCursor ?? null,

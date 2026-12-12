@@ -653,6 +653,18 @@ export type CodexPictureItem = Extract<
   { readonly type: "imageView" | "imageGeneration" }
 >;
 
+type CodexGeneratedPicture = Extract<CodexPictureItem, { type: "imageGeneration" }>;
+type CodexPictureProjectionInput =
+  | Pick<Extract<CodexPictureItem, { type: "imageView" }>, "type" | "id" | "path">
+  | (Pick<
+      CodexGeneratedPicture,
+      "type" | "id" | "status" | "failure" | "savedPath" | "revisedPrompt" | "generationId"
+    > &
+      (
+        | Pick<Extract<CodexGeneratedPicture, { fileId: string }>, "fileId">
+        | Pick<Extract<CodexGeneratedPicture, { result: string }>, "result">
+      ));
+
 /** A file the app-server named, in either of its path spellings; never a picture's inline bytes. */
 function codexPicturePath(value: string | null | undefined): string | undefined {
   const trimmed = value?.trim();
@@ -673,7 +685,7 @@ function codexPicturePath(value: string | null | undefined): string | undefined 
  * file read does on other Agents: its preview names the file, and its source says where the
  * picture's bytes are, inline in the item or in that file.
  */
-export function projectCodexPictureItem(item: CodexPictureItem): {
+export function projectCodexPictureItem(item: CodexPictureProjectionInput): {
   readonly projection: Pick<
     Extract<OrchestrationV2TurnItem, { readonly type: "dynamic_tool" }>,
     "toolName" | "title" | "input" | "output" | "viewedImagePath"

@@ -61,6 +61,7 @@ describe("CodexRealtimeVoice", () => {
     threadId,
     turn: {
       id: "blocked-turn",
+      clientTurnId: null,
       rootTurnId: null,
       items: [],
       itemsView: "full",
@@ -111,6 +112,7 @@ describe("CodexRealtimeVoice", () => {
     gitInfo: null,
     name: null,
     daybreakEnabled: null,
+    daybreakProgramPropagationEnrolled: null,
     turns: [],
   };
 
@@ -151,9 +153,6 @@ describe("CodexRealtimeVoice", () => {
     });
     const voice = yield* make.pipe(
       Effect.provideService(ConversationEntityMap, entities),
-      Effect.provideService(CodexMedia, {
-        readRealtimeVoicePreference: () => Effect.succeed(null),
-      } as unknown as CodexMedia["Service"]),
       Effect.provideService(
         CodexAppServerCapabilities,
         CodexAppServerCapabilities.of({
@@ -250,10 +249,6 @@ describe("CodexRealtimeVoice", () => {
             params: unknown,
             scheduling: unknown,
           ) => {
-            if (method === "thread/realtime/listVoices")
-              return Effect.succeed({
-                voices: { v1: ["arbor"], v2: ["arbor"], defaultV1: "arbor", defaultV2: "arbor" },
-              });
             requests.push({ method, params, scheduling });
             if (method === "thread/realtime/start") return nativeStart;
             if (method === "thread/realtime/stop") return nativeStop;
@@ -623,7 +618,6 @@ describe("CodexRealtimeVoice", () => {
           flushTranscriptTailOnSessionEnd: true,
           threadId: "thread",
           realtimeSessionId: grant.realtimeSessionId,
-          voice: "arbor",
           transport: { type: "webrtc", sdp: "offer" },
         });
         assert.deepEqual(f.requests[0]?.scheduling, {
@@ -1327,7 +1321,6 @@ describe("CodexRealtimeVoicePolicy", () => {
                         return {
                           source,
                           userAgent: "codex/0.162.0-alpha.20",
-                          voices: { v1: ["arbor"], defaultV1: "arbor" },
                           features: [],
                           history: [],
                         };

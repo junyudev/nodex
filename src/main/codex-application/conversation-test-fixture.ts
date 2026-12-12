@@ -33,6 +33,7 @@ const thread: Thread = {
   gitInfo: null,
   name: "Initial title",
   daybreakEnabled: null,
+  daybreakProgramPropagationEnrolled: null,
   turns: [],
 };
 export const conversationFixture = (id: string, turns: Turn[] = [], hostId = "local") =>
@@ -51,6 +52,7 @@ export const conversationFixture = (id: string, turns: Turn[] = [], hostId = "lo
     },
   );
 export const turnFixture = (id: string, status: Turn["status"] = "completed"): Turn => ({
+  clientTurnId: null,
   rootTurnId: null,
   id,
   status,

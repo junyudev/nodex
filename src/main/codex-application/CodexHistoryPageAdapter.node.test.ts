@@ -1,3 +1,4 @@
+import { CODEX_THREAD_TIMELINE_MINIMUM_VERSION } from "../../shared/codex-app-server-version";
 import { describe } from "vite-plus/test";
 import { codexRuntimeError, type CodexRuntimeError } from "../codex-runtime/CodexRuntimeError";
 import { assert, it } from "@effect/vitest";
@@ -49,6 +50,7 @@ describe("CodexHistoryPageAdapter", () => {
   });
 
   const completedTurn = (id: string): Turn => ({
+    clientTurnId: null,
     rootTurnId: null,
     id,
     items: [],
@@ -132,7 +134,7 @@ describe("CodexHistoryPageAdapter", () => {
       const capability = createCodexAppServerCapabilitySnapshot({
         hostId: "local",
         generation: 3,
-        userAgent: "nodex/0.162.0-alpha.17.2",
+        userAgent: `nodex/${CODEX_THREAD_TIMELINE_MINIMUM_VERSION}`,
       });
       const gateway = historyGatewayFixture((method, params, options) =>
         Effect.sync(() => {
@@ -1017,6 +1019,7 @@ describe("CodexHistoryPageAdapter", () => {
 describe("CodexMainConversationHistory", () => {
   const make = makeCodexMainConversationHistory;
   const turn = (id: string): Turn => ({
+    clientTurnId: null,
     rootTurnId: null,
     id,
     items: [],

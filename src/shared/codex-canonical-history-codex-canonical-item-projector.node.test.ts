@@ -279,7 +279,7 @@ describe("codex canonical item projector", () => {
       ({ display, markdownText, answerModeration }) => {
         const answer = materializeCodexCanonicalProtocolItem({
           type: "agentMessage",
-          moderation: { moderated: true, display },
+          moderation: { moderated: true, display, promptWellbeingResults: null },
           id: "moderated",
           text: "The answer.",
           phase: "final_answer",

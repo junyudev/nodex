@@ -87,6 +87,7 @@ describe("codex thread goal transcript", () => {
           gitInfo: null,
           name: null,
           daybreakEnabled: null,
+          daybreakProgramPropagationEnrolled: null,
         },
         "local",
       ),
@@ -242,6 +243,7 @@ describe("codex thread metadata", () => {
       agentRole: null,
       gitInfo: null,
       daybreakEnabled: null,
+      daybreakProgramPropagationEnrolled: null,
       name,
     };
   }
@@ -507,6 +509,7 @@ describe("codex thread metadata", () => {
         };
         const turn = createCodexCanonicalTurnState(
           {
+            clientTurnId: null,
             rootTurnId: null,
             id: "restored",
             items: [],
@@ -637,6 +640,7 @@ describe("codex thread metadata", () => {
       const makeTurn = (id: string) =>
         createCodexCanonicalTurnState(
           {
+            clientTurnId: null,
             rootTurnId: null,
             id,
             items: [],
@@ -984,9 +988,11 @@ describe("codex turn metadata", () => {
         agentRole: null,
         gitInfo: null,
         daybreakEnabled: null,
+        daybreakProgramPropagationEnrolled: null,
         name: null,
         turns: [
           {
+            clientTurnId: null,
             rootTurnId: null,
             id: "turn-1",
             itemsView: "full",

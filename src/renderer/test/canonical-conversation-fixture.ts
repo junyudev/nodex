@@ -41,6 +41,7 @@ export function buildThreadFromConversation(conversation: CodexConversationSnaps
     gitInfo: null,
     name: conversation.threadName,
     turns: conversation.turns.map((turn) => ({
+      clientTurnId: null,
       rootTurnId: null,
       id: turn.turnId!,
       items: turn.items.map((item) => {

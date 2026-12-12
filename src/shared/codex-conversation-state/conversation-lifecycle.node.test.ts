@@ -140,6 +140,7 @@ describe("codex conversation interrupt", () => {
       ...buildAgentActivityV2CorpusThread([]),
       turns: [
         {
+          clientTurnId: null,
           rootTurnId: null,
           id: "active",
           status: "inProgress" as const,
@@ -1439,6 +1440,7 @@ describe("codex optimistic turn", () => {
         gitInfo: null,
         name: null,
         daybreakEnabled: null,
+        daybreakProgramPropagationEnrolled: null,
         turns: [],
       },
       {
@@ -1793,6 +1795,7 @@ describe("codex optimistic turn", () => {
         setup: null,
       });
       const responseTurn: Turn = {
+        clientTurnId: null,
         rootTurnId: null,
         id: "turn-server",
         items: [
@@ -1862,6 +1865,7 @@ describe("codex optimistic turn", () => {
         ],
       };
       const rebound = bindCodexCanonicalOptimisticTurn(raced, "unrelated-client-id", {
+        clientTurnId: null,
         rootTurnId: null,
         id: "turn-server",
         items: [],
@@ -1918,6 +1922,7 @@ describe("codex optimistic turn", () => {
       };
 
       const rebound = bindCodexCanonicalOptimisticTurn(split, "client-message", {
+        clientTurnId: null,
         rootTurnId: null,
         id: "turn-server",
         items: [],
@@ -2061,6 +2066,7 @@ describe("codex turn lifecycle", () => {
         agentRole: null,
         gitInfo: null,
         daybreakEnabled: null,
+        daybreakProgramPropagationEnrolled: null,
         name: null,
         turns: [],
       },

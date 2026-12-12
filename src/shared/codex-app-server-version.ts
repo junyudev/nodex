@@ -8,7 +8,11 @@ export const CODEX_APP_SERVER_MINIMUM_VERSION = "0.141.0";
 export const isSupportedCodexAppServerVersion = (version: string): boolean =>
   version === "0.0.0" || isCodexAppServerVersionAtLeast(version, CODEX_APP_SERVER_MINIMUM_VERSION);
 
-export const CODEX_THREAD_TIMELINE_MINIMUM_VERSION = "0.150.0-alpha.9";
+/** Host protocol floor for the current realtime item shapes in timeline pages. */
+export const CODEX_THREAD_TIMELINE_MINIMUM_VERSION = "0.172.0";
+
+/** Oldest Thread creation version that recorded mixed transcript history. */
+export const CODEX_MIXED_HISTORY_FORMAT_MINIMUM_VERSION = "0.150.0-alpha.9";
 
 const NUMERIC_IDENTIFIER = "(?:0|[1-9]\\d*)";
 const NON_NUMERIC_IDENTIFIER = "(?:\\d*[A-Za-z-][0-9A-Za-z-]*)";

@@ -945,8 +945,10 @@ it.effect(
         gitInfo: null,
         name: "Raw history",
         daybreakEnabled: null,
+        daybreakProgramPropagationEnrolled: null,
         turns: [
           {
+            clientTurnId: null,
             rootTurnId: null,
             id: "turn-raw",
             status: "completed",

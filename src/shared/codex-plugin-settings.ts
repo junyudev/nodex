@@ -1,7 +1,7 @@
 import type { McpServerOauthLoginResponse } from "@nodex/codex-app-server-protocol/v2/McpServerOauthLoginResponse";
 import type { ConnectorMetadata } from "@nodex/codex-app-server-protocol/v2/ConnectorMetadata";
 import type { InstalledApp } from "@nodex/codex-app-server-protocol/v2/InstalledApp";
-import type { McpServerStatus } from "@nodex/codex-app-server-protocol/v2/McpServerStatus";
+import type { CodexMcpServerStatus } from "./codex-mcp-server-status";
 import type { McpServerOauthLoginParams } from "@nodex/codex-app-server-protocol/v2/McpServerOauthLoginParams";
 import type { HookMetadata } from "@nodex/codex-app-server-protocol/v2/HookMetadata";
 import type { SkillMetadata } from "@nodex/codex-app-server-protocol/v2/SkillMetadata";
@@ -98,7 +98,7 @@ export type PluginMcpDeclaration = Readonly<Record<string, ConfigEdit["value"]>>
 export interface PluginMcpServer {
   readonly name: string;
   readonly declaration: PluginMcpDeclaration | null;
-  readonly status: McpServerStatus | null;
+  readonly status: CodexMcpServerStatus | null;
   readonly enabled: boolean;
   readonly readOnly: boolean;
   readonly pluginId: string | null;

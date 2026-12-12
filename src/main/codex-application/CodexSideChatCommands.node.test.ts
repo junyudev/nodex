@@ -80,6 +80,7 @@ const protocolThread = (threadId: string): Thread => ({
   gitInfo: null,
   name: null,
   daybreakEnabled: null,
+  daybreakProgramPropagationEnrolled: null,
   turns: [],
 });
 
@@ -701,6 +702,7 @@ it.effect("rejects stale generations and fork responses containing inline histor
           ...forkResponse.thread,
           turns: [
             {
+              clientTurnId: null,
               rootTurnId: null,
               id: "turn-inline",
               items: [],

@@ -16,6 +16,7 @@ export function buildActiveHistoryFixture(
       path: "/synthetic/thread.jsonl",
       turns: counts.map((count, turnIndex) => ({
         id: `turn-${turnIndex}`,
+        clientTurnId: null,
         rootTurnId: null,
         items: Array.from({ length: count }, (_, index) => ({
           type: "reasoning" as const,

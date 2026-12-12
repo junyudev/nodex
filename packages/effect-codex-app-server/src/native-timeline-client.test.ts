@@ -30,6 +30,15 @@ const receipt = {
   itemId: "opening",
   presentation: { type: "wholeItem" },
 } as const;
+const savedInput = {
+  type: "sessionInputSaved",
+  reason: "chunk",
+  id: "saved-input",
+  realtimeSessionId: "session",
+  sourceEventIds: ["spoken-input"] as string[],
+  inputItemId: "input",
+  input: "Hello",
+} as const;
 const nativePage = {
   data: [
     { type: "turnStarted", position: 0, turnId: "turn", startedAt: 1700000000 },
@@ -45,9 +54,10 @@ const nativePage = {
       },
     },
     { type: "realtime", position: 2, item: receipt },
+    { type: "realtime", position: 3, item: savedInput },
     {
       type: "turnCompleted",
-      position: 3,
+      position: 4,
       turnId: "turn",
       status: "completed",
       error: null,
@@ -88,7 +98,7 @@ it.effect(
         Stream.runCollect,
         Effect.forkScoped,
       );
-      const params = { threadId: "thread", item: receipt };
+      const params = { threadId: "thread", item: savedInput };
       yield* Queue.offer(
         input,
         encoder.encode(`${encodeJson({ method: notificationMethod, params })}\n`),

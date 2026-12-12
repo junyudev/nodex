@@ -1,3 +1,4 @@
+import { CODEX_THREAD_TIMELINE_MINIMUM_VERSION } from "../../shared/codex-app-server-version";
 import { describe } from "vite-plus/test";
 import { CodexVisualizationState, CodexVisualizationStateError } from "./CodexVisualizationState";
 import type { CodexHeartbeatDecision } from "../../shared/codex-turn-notification";
@@ -668,7 +669,7 @@ describe("CodexProtocolNotificationTimeline", () => {
     const capability = createCodexAppServerCapabilitySnapshot({
       hostId: options.capabilityHostId ?? hostId,
       generation: options.capabilityGeneration ?? generation,
-      userAgent: `codex/${options.version ?? "0.162.0-alpha.17.2"}`,
+      userAgent: `codex/${options.version ?? CODEX_THREAD_TIMELINE_MINIMUM_VERSION}`,
     });
     const config = Context.get(
       yield* Layer.buildWithScope(

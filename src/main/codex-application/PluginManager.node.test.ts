@@ -1266,13 +1266,23 @@ it.effect(
 it.effect("keeps plugin MCP declarations read-only and validates OAuth authorization URLs", () => {
   const h = make({
     config: settingsConfig(),
-    mcpStatuses: [{ name: "plugin-server", pluginId: "a@custom", authStatus: "notLoggedIn" }],
+    mcpStatuses: [
+      {
+        name: "plugin-server",
+        pluginId: "a@custom",
+        authStatus: "notLoggedIn",
+        httpOrigin: "https://example.test",
+        httpUrl: "https://example.test/mcp?key=configured-secret",
+      },
+    ],
     oauthUrl: "javascript:bad",
   });
   return Effect.gen(function* () {
     const manager = yield* PluginManager;
     const view = yield* manager.query("mcp-servers", context);
     assert.strictEqual(view.servers[0]?.readOnly, true);
+    assert.strictEqual(view.servers[0]?.status?.httpOrigin, "https://example.test");
+    assert.notProperty(view.servers[0]?.status, "httpUrl");
     assert.strictEqual(
       (yield* manager.command("mcp-remove", { ...context, name: "plugin-server" })).status,
       "protected",

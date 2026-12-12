@@ -15,6 +15,10 @@ import type {
   ClientRequestResponsesByMethod,
 } from "@nodex/effect-codex-app-server/rpc";
 import { normalizeCodexAppInfoLogos } from "../../shared/codex-app-info";
+import {
+  projectCodexMcpServerStatus,
+  type CodexMcpServerStatusPage,
+} from "../../shared/codex-mcp-server-status";
 import { CodexGateway } from "../codex-runtime/CodexGateway";
 import type { CodexRuntimeError } from "../codex-runtime/CodexRuntimeError";
 import { CodexAccount } from "./CodexAccount";
@@ -35,13 +39,13 @@ export class CodexToolRuntime extends Context.Service<
     readonly listApps: Effect.Effect<readonly AppInfo[], CodexRuntimeError>;
     readonly listServerStatuses: (
       threadId?: string,
-    ) => Effect.Effect<ListMcpServerStatusResponse, CodexRuntimeError>;
+    ) => Effect.Effect<CodexMcpServerStatusPage, CodexRuntimeError>;
   }
 >()("nodex/main/codex-application/CodexToolRuntime") {}
 
 const asPlainResponse = <A>(value: unknown): A => value as A;
 
-type ServerStatusDeferred = Deferred.Deferred<ListMcpServerStatusResponse, CodexRuntimeError>;
+type ServerStatusDeferred = Deferred.Deferred<CodexMcpServerStatusPage, CodexRuntimeError>;
 interface ServerStatusSelection {
   readonly deferred: ServerStatusDeferred;
   readonly owner: boolean;
@@ -88,10 +92,18 @@ export const live = (
             limit: 100,
             ...(threadId ? { threadId } : {}),
           })
-          .pipe(Effect.map(asPlainResponse<ListMcpServerStatusResponse>));
+          .pipe(
+            Effect.map((value): CodexMcpServerStatusPage => {
+              const response = asPlainResponse<ListMcpServerStatusResponse>(value);
+              return {
+                data: response.data.map(projectCodexMcpServerStatus),
+                nextCursor: response.nextCursor,
+              };
+            }),
+          );
 
       const listGlobalServerStatuses = Effect.gen(function* () {
-        const candidate = yield* Deferred.make<ListMcpServerStatusResponse, CodexRuntimeError>();
+        const candidate = yield* Deferred.make<CodexMcpServerStatusPage, CodexRuntimeError>();
         const selection = yield* Ref.modify<ServerStatusDeferred | null, ServerStatusSelection>(
           statusInFlight,
           (current) =>

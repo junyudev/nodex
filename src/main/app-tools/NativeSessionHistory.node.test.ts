@@ -1260,6 +1260,8 @@ describe("NativeSessionExecution", () => {
     data: [
       {
         id,
+        clientTurnId: null,
+        metadata: null,
         rootTurnId: null,
         status: "completed",
         error: null,

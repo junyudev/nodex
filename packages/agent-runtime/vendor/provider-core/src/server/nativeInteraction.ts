@@ -5,7 +5,7 @@ import type {
   ThreadRealtimeStopParams, ThreadRealtimeStopResponse,
   ThreadRealtimeAppendTextParams, ThreadRealtimeAppendTextResponse,
   ThreadRealtimeAppendSpeechParams, ThreadRealtimeAppendSpeechResponse,
-  ThreadRealtimeListVoicesResponse, ThreadInjectItemsParams, ThreadInjectItemsResponse,
+  ThreadInjectItemsParams, ThreadInjectItemsResponse,
   ThreadResumeParams, ThreadResumeResponse, ThreadForkParams, ThreadForkResponse,
   TurnStartParams, TurnStartResponse, TurnInterruptParams, TurnInterruptResponse,
   ThreadUnsubscribeParams, ThreadUnsubscribeResponse, ExperimentalFeatureListParams, ExperimentalFeatureListResponse,
@@ -29,7 +29,6 @@ export interface CodexNativeMethods {
   "thread/realtime/stop": [ThreadRealtimeStopParams, ThreadRealtimeStopResponse];
   "thread/realtime/appendText": [ThreadRealtimeAppendTextParams, ThreadRealtimeAppendTextResponse];
   "thread/realtime/appendSpeech": [ThreadRealtimeAppendSpeechParams, ThreadRealtimeAppendSpeechResponse];
-  "thread/realtime/listVoices": [Record<string, never>, ThreadRealtimeListVoicesResponse];
   "experimentalFeature/list": [ExperimentalFeatureListParams, ExperimentalFeatureListResponse];
   "thread/inject_items": [ThreadInjectItemsParams, ThreadInjectItemsResponse];
   "thread/resume": [ThreadResumeParams, ThreadResumeResponse];

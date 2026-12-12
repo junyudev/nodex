@@ -428,7 +428,8 @@ Codex-specific `://connector/oauth_callback` URL and posts the full redirect to 
 callback endpoint. Nodex does not claim to own that callback, create pending OAuth installs,
 or uninstall plugins for a connection it did not start.
 
-MCP inventory joins paginated native status with configured declarations. Plugin-provided
+MCP inventory joins paginated native status with configured declarations. Status exposes the HTTP
+origin of the effective endpoint. Plugin-provided
 servers and declarations owned by another configuration layer are read-only. Adds, edits,
 renames, removal and enablement use the observed writable user-layer version through the
 native config writer. Unrelated declarations and unknown native config fields are retained.

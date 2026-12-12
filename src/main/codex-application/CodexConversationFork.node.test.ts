@@ -856,7 +856,14 @@ describe("CodexMainConversationManagers", () => {
         }, 2);
         resolvePage({
           data: [
-            { rootTurnId: null, id: "older", items: [], itemsView: "full", status: "completed" },
+            {
+              clientTurnId: null,
+              rootTurnId: null,
+              id: "older",
+              items: [],
+              itemsView: "full",
+              status: "completed",
+            },
           ],
           nextCursor: null,
           backwardsCursor: null,

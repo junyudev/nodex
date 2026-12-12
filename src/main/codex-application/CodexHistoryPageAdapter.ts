@@ -159,7 +159,7 @@ const error = (input: {
 type GatewayHistoryTurn = ClientRequestResponsesByMethod["thread/turns/list"]["data"][number];
 
 const normalizeTurn = (
-  turn: GatewayHistoryTurn,
+  { metadata: _metadata, ...turn }: GatewayHistoryTurn,
   items: readonly ThreadItem[],
   itemsView: Turn["itemsView"],
 ): Turn =>
@@ -167,6 +167,7 @@ const normalizeTurn = (
     ...turn,
     items: [...items],
     itemsView,
+    clientTurnId: turn.clientTurnId ?? null,
     error: turn.error ?? null,
     startedAt: turn.startedAt ?? null,
     completedAt: turn.completedAt ?? null,

@@ -294,6 +294,7 @@ interface DurableThread {
 
 const normalizeTurn = (turn: Turn): Turn => ({
   ...turn,
+  clientTurnId: turn.clientTurnId ?? null,
   items: [...turn.items],
   itemsView: turn.itemsView ?? "full",
   error: turn.error ?? null,

@@ -345,6 +345,7 @@ describe("codex thread notification", () => {
 describe("codex thread poll", () => {
   const target = { hostId: "local", threadId: "thread" };
   const turn = (status: Turn["status"] = "completed", text = "final"): Turn => ({
+    clientTurnId: null,
     rootTurnId: null,
     id: "turn",
     status,

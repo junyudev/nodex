@@ -212,7 +212,6 @@ export interface AgentNativeSource {
 export interface AgentVoiceCapture {
   readonly source: AgentNativeSource;
   readonly userAgent: string;
-  readonly voices: import("@nodex/codex-app-server-protocol/v2").ThreadRealtimeListVoicesResponse["voices"];
   readonly features: readonly { readonly name: string; readonly enabled: boolean }[];
   readonly history: readonly { readonly role: string; readonly text: string }[];
 }

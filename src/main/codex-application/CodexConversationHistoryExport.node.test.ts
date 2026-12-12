@@ -36,6 +36,7 @@ describe("CodexConversationHistoryExport", () => {
     items: ThreadItem[] = [],
     itemsView: Turn["itemsView"] = "full",
   ): Turn => ({
+    clientTurnId: null,
     rootTurnId: null,
     id,
     items,
@@ -80,6 +81,7 @@ describe("CodexConversationHistoryExport", () => {
     gitInfo: null,
     name: null,
     daybreakEnabled: null,
+    daybreakProgramPropagationEnrolled: null,
     turns,
   });
 
@@ -839,6 +841,7 @@ describe("CodexHistorySearchAdapter", () => {
   };
 
   const completedTurn = (id: string): Turn => ({
+    clientTurnId: null,
     rootTurnId: null,
     id,
     items: [],

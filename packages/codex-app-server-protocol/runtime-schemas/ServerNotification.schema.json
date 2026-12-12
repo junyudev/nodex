@@ -398,6 +398,15 @@
         },
         "moderated": {
           "type": "boolean"
+        },
+        "promptWellbeingResults": {
+          "items": {
+            "$ref": "#/definitions/definitions__v2__PromptWellbeingResult"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "required": [
@@ -713,7 +722,7 @@
       "type": "object"
     },
     "definitions__v2__ApprovalsReviewer": {
-      "description": "Configures who approval requests are routed to for review. Examples include sandbox escapes, blocked network access, MCP approval prompts, and ARC escalations. Defaults to `user`. `auto_review` uses a carefully prompted subagent to gather relevant context and apply a risk-based decision framework before approving or denying the request. The legacy value `guardian_subagent` is accepted for compatibility.",
+      "description": "Configures who approval requests are routed to for review. Examples include sandbox escapes, blocked network access, MCP approval prompts, and ARC escalations. Eligible OpenAI sessions default to `auto_review`. `user` requests manual review. `auto_review` uses a carefully prompted subagent to gather relevant context and apply a risk-based decision framework before approving or denying the request. The legacy value `guardian_subagent` is accepted for compatibility.",
       "enum": [
         "user",
         "auto_review",
@@ -977,6 +986,9 @@
             "contextWindowExceeded",
             "sessionBudgetExceeded",
             "usageLimitExceeded",
+            "apiKeySpendLimitExceeded",
+            "projectSpendLimitExceeded",
+            "organizationSpendLimitExceeded",
             "rateLimitExceeded",
             "flexUnavailable",
             "serverOverloaded",
@@ -2909,10 +2921,10 @@
       ]
     },
     "definitions__v2__ImageGenerationInputImage": {
-      "description": "A local image file successfully read for this exact image-generation request.",
+      "description": "An image file read for this request, with the path as it appears on the source computer.",
       "properties": {
         "path": {
-          "$ref": "#/definitions/definitions__v2__AbsolutePathBuf"
+          "$ref": "#/definitions/definitions__v2__LegacyAppPathString"
         },
         "sha256": {
           "description": "Lowercase SHA-256 of the file bytes read before image normalization.",
@@ -3197,6 +3209,15 @@
     "definitions__v2__McpServerStatusUpdatedNotification": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "properties": {
+        "durationMs": {
+          "description": "Elapsed startup time for a measured attempt. Older servers omit this field.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "environmentId": {
           "description": "Registration scope, not necessarily the server's execution environment.",
           "type": [
@@ -3736,6 +3757,9 @@
         "self_serve_business_usage_based",
         "business",
         "ent26",
+        "hc_consumption",
+        "law",
+        "finserv",
         "enterprise_cbp_automation",
         "enterprise_cbp_usage_based",
         "enterprise",
@@ -3873,6 +3897,33 @@
         "deleted"
       ],
       "type": "string"
+    },
+    "definitions__v2__PromptWellbeingResult": {
+      "description": "Wellbeing results for a single scored input item.",
+      "properties": {
+        "inputItemId": {
+          "type": "string"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "scores": {
+          "additionalProperties": {
+            "format": "double",
+            "type": "number"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "inputItemId",
+        "labels",
+        "scores"
+      ],
+      "type": "object"
     },
     "definitions__v2__RateLimitReachedType": {
       "enum": [
@@ -4387,15 +4438,26 @@
     "definitions__v2__SpendControlLimitSnapshot": {
       "properties": {
         "limit": {
+          "description": "Decimal amount, or \"unlimited\" when the provider has no spend cap.",
           "type": "string"
         },
         "remainingPercent": {
+          "description": "For an unlimited cap this is 100 for compatibility. Ignore it for display and warnings.",
           "format": "int32",
           "type": "integer"
         },
         "resetsAt": {
           "format": "int64",
           "type": "integer"
+        },
+        "unit": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/definitions__v2__SpendControlUnit"
+            }
+          ],
+          "default": "credit",
+          "description": "Unit of `used` and any numeric `limit`. Older servers omit this for credits."
         },
         "used": {
           "type": "string"
@@ -4408,6 +4470,13 @@
         "used"
       ],
       "type": "object"
+    },
+    "definitions__v2__SpendControlUnit": {
+      "enum": [
+        "credit",
+        "usd"
+      ],
+      "type": "string"
     },
     "definitions__v2__StrictReviewRequiredNotification": {
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -4659,9 +4728,16 @@
             "null"
           ]
         },
+        "daybreakProgramPropagationEnrolled": {
+          "description": "Whether the live thread joined the Daybreak propagation experiment at startup. Null when only stored metadata is available. Older servers can omit this field.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "environments": {
           "default": null,
-          "description": "Current environments for a loaded thread, in priority order, primary first. `null` means the thread is not loaded or the server does not expose its selection. An empty list means no environments are selected. This does not report connection status.",
+          "description": "Current environments for a loaded thread. Only a sole selection is the default. `null` means the thread is not loaded or the server does not expose its selection. An empty list means no environments are selected. This does not report connection status.",
           "items": {
             "$ref": "#/definitions/definitions__v2__ThreadEnvironment"
           },
@@ -5894,8 +5970,13 @@
             "id": {
               "type": "string"
             },
+            "imageMetadata": {
+              "additionalProperties": true,
+              "description": "Per-image metadata selected by the backend for the receiving surface.",
+              "type": "object"
+            },
             "inputImages": {
-              "description": "Observed local inputs for a completed generation, absent on older items.",
+              "description": "Observed file inputs for a completed generation, absent on older items.",
               "items": {
                 "$ref": "#/definitions/definitions__v2__ImageGenerationInputImage"
               },
@@ -6324,7 +6405,7 @@
       "type": "object"
     },
     "definitions__v2__ThreadRealtimeFrameChannels": {
-      "description": "A frame holds one or more payloads, at most one per channel. They share one ID, observation time, and seal. V1 requires its only channel, `voice_transcript`.",
+      "description": "A frame holds one or more payloads, at most one per channel. They share one ID, observation time, and seal. Currently, `voice_transcript` is required.",
       "properties": {
         "voice_transcript": {
           "$ref": "#/definitions/definitions__v2__ThreadRealtimeVoiceTranscript"
@@ -6455,25 +6536,25 @@
         },
         {
           "properties": {
-            "handoff_id": {
+            "handoffId": {
               "type": "string"
             },
             "input": {
               "type": "string"
             },
-            "input_item_id": {
+            "inputItemId": {
               "type": "string"
             },
             "mode": {
               "$ref": "#/definitions/definitions__v2__ThreadRealtimeHandoffMode"
             },
-            "source_event_ids": {
+            "sourceEventIds": {
               "items": {
                 "type": "string"
               },
               "type": "array"
             },
-            "turn_id": {
+            "turnId": {
               "type": "string"
             },
             "type": {
@@ -6485,12 +6566,12 @@
             }
           },
           "required": [
-            "handoff_id",
+            "handoffId",
             "input",
-            "input_item_id",
+            "inputItemId",
             "mode",
-            "source_event_ids",
-            "turn_id",
+            "sourceEventIds",
+            "turnId",
             "type"
           ],
           "title": "TurnInputAcceptedThreadRealtimeItem",
@@ -6501,10 +6582,13 @@
             "input": {
               "type": "string"
             },
-            "input_item_id": {
+            "inputItemId": {
               "type": "string"
             },
-            "source_event_ids": {
+            "reason": {
+              "$ref": "#/definitions/definitions__v2__ThreadRealtimeSessionInputReason"
+            },
+            "sourceEventIds": {
               "items": {
                 "type": "string"
               },
@@ -6512,19 +6596,20 @@
             },
             "type": {
               "enum": [
-                "sessionEndInputSaved"
+                "sessionInputSaved"
               ],
-              "title": "SessionEndInputSavedThreadRealtimeItemType",
+              "title": "SessionInputSavedThreadRealtimeItemType",
               "type": "string"
             }
           },
           "required": [
             "input",
-            "input_item_id",
-            "source_event_ids",
+            "inputItemId",
+            "reason",
+            "sourceEventIds",
             "type"
           ],
-          "title": "SessionEndInputSavedThreadRealtimeItem",
+          "title": "SessionInputSavedThreadRealtimeItem",
           "type": "object"
         }
       ],
@@ -6660,6 +6745,13 @@
       "title": "ThreadRealtimeSdpNotification",
       "type": "object"
     },
+    "definitions__v2__ThreadRealtimeSessionInputReason": {
+      "enum": [
+        "chunk",
+        "sessionEnd"
+      ],
+      "type": "string"
+    },
     "definitions__v2__ThreadRealtimeSessionOutcome": {
       "enum": [
         "ended",
@@ -6770,6 +6862,29 @@
         "threadId"
       ],
       "title": "ThreadRevertedNotification",
+      "type": "object"
+    },
+    "definitions__v2__ThreadSampleTextDeltaNotification": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "delta": {
+          "description": "Provisional text. The final RPC response determines whether the sample is usable.",
+          "type": "string"
+        },
+        "requestId": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/definitions__v2__RequestId"
+            }
+          ],
+          "description": "The ID of the `thread/sample` request on this connection."
+        }
+      },
+      "required": [
+        "delta",
+        "requestId"
+      ],
+      "title": "ThreadSampleTextDeltaNotification",
       "type": "object"
     },
     "definitions__v2__ThreadSearchPartialNotification": {
@@ -6922,7 +7037,7 @@
         },
         "environments": {
           "default": null,
-          "description": "Environments configured for future turns, in priority order, primary first. `null` means the server does not expose the selection; [] means none are selected.",
+          "description": "Environments configured for future turns. Only a sole selection is the default. `null` means the server does not expose the selection; [] means none are selected.",
           "items": {
             "$ref": "#/definitions/definitions__v2__ThreadEnvironment"
           },
@@ -7257,6 +7372,13 @@
     },
     "definitions__v2__Turn": {
       "properties": {
+        "clientTurnId": {
+          "description": "Opaque identifier supplied by the caller when starting this turn, if any.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "completedAt": {
           "description": "Unix timestamp (in seconds) when the turn completed.",
           "format": "int64",
@@ -8398,6 +8520,26 @@
         "params"
       ],
       "title": "Thread/tokenUsage/updatedNotification",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "method": {
+          "enum": [
+            "thread/sample/textDelta"
+          ],
+          "title": "Thread/sample/textDeltaNotificationMethod",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/definitions/definitions__v2__ThreadSampleTextDeltaNotification"
+        }
+      },
+      "required": [
+        "method",
+        "params"
+      ],
+      "title": "Thread/sample/textDeltaNotification",
       "type": "object"
     },
     {

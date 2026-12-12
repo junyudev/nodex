@@ -96,6 +96,7 @@ describe("codex canonical history loader", () => {
     for (let i = 0; i < 10; i += 1) await Promise.resolve();
   };
   const rawTurn = (id: string): Turn => ({
+    clientTurnId: null,
     rootTurnId: null,
     id,
     items: [],
@@ -1149,6 +1150,7 @@ describe("codex canonical history search", () => {
 describe("codex canonical history timeline", () => {
   const shell = (id = "turn"): Turn => ({
     id,
+    clientTurnId: null,
     rootTurnId: "root",
     items: [],
     itemsView: "notLoaded",
@@ -1593,6 +1595,7 @@ describe("codex canonical history timeline", () => {
 describe("codex canonical prompt rail", () => {
   type Method = "thread/turns/list" | "thread/items/list";
   const turn = (id: string, status: Turn["status"] = "completed"): Turn => ({
+    clientTurnId: null,
     rootTurnId: null,
     id,
     status,
@@ -1883,6 +1886,7 @@ describe("codex canonical prompt rail", () => {
 
 describe("codex complete history loader", () => {
   const rawTurn = (id: string): Turn => ({
+    clientTurnId: null,
     rootTurnId: null,
     id,
     items: [],

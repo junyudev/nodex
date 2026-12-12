@@ -200,8 +200,10 @@ describe("CodexConversationDeltaBufferRuntime", () => {
           gitInfo: null,
           name: null,
           daybreakEnabled: null,
+          daybreakProgramPropagationEnrolled: null,
           turns: [
             {
+              clientTurnId: null,
               rootTurnId: null,
               id: "turn-1",
               status: "inProgress",

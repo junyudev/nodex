@@ -351,6 +351,17 @@
             "null"
           ]
         },
+        "supportedResultFormat": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/definitions__DynamicToolResultFormat"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Optional response format supported by the runtime serving this call."
+        },
         "threadId": {
           "type": "string"
         },
@@ -370,6 +381,12 @@
       ],
       "title": "DynamicToolCallParams",
       "type": "object"
+    },
+    "definitions__DynamicToolResultFormat": {
+      "enum": [
+        "structuredContent"
+      ],
+      "type": "string"
     },
     "definitions__ExecCommandApprovalParams": {
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -662,7 +679,6 @@
       "additionalProperties": false,
       "properties": {
         "default": {
-          "format": "double",
           "type": [
             "number",
             "null"
@@ -675,14 +691,12 @@
           ]
         },
         "maximum": {
-          "format": "double",
           "type": [
             "number",
             "null"
           ]
         },
         "minimum": {
-          "format": "double",
           "type": [
             "number",
             "null"

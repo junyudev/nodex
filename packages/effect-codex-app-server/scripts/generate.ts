@@ -15,6 +15,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import {
   allowCodexProtocolExtensions,
   distributeObjectUnions,
+  normalizeCodexDynamicToolResult,
   normalizeCodexRealtimeSchemaFieldNames,
   parseCodexNotificationEntries,
   parseCodexRequestEntries,
@@ -581,7 +582,10 @@ const generateFiles = Effect.fn("generateFiles")(function* () {
         stripNullDefaults(
           normalizeNullableTypes(
             rewriteExternalRefs(
-              topLevelSchema,
+              normalizeCodexDynamicToolResult(
+                topLevelSchema,
+                parsed.definitions ?? {},
+              ) as Schema.Json,
               localDefinitionNames,
               file.namespace,
               exportNameByQualifiedName,

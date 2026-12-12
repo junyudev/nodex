@@ -87,6 +87,7 @@ describe("connected review diff panel", () => {
         turns: [
           {
             id: "turn-1",
+            clientTurnId: null,
             rootTurnId: null,
             status: "completed",
             items: [],

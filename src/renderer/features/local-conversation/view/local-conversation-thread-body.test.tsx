@@ -769,6 +769,7 @@ describe("LocalConversationThreadBody", () => {
         turns: [
           {
             id: "turn_1",
+            clientTurnId: null,
             rootTurnId: null,
             itemsView: "full",
             status: "inProgress",

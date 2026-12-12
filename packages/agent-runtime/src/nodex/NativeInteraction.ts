@@ -356,7 +356,6 @@ export const make = Effect.fn("NativeInteraction.make")(function* (
         ),
         Effect.forkIn(scope, { startImmediately: true }),
       );
-      const voices = yield* resolved.native.request("thread/realtime/listVoices", {});
       const features: Array<{ name: string; enabled: boolean }> = [];
       const cursors = new Set<string>();
       let cursor: string | null = null;
@@ -379,7 +378,6 @@ export const make = Effect.fn("NativeInteraction.make")(function* (
       return {
         source: resolved.source,
         userAgent: resolved.userAgent,
-        voices: voices.voices,
         features,
         history: history.history.messages.map(({ role, text }) => ({ role, text })),
       } satisfies AgentVoiceCapture;

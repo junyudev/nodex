@@ -1,3 +1,4 @@
+import type { CodexMcpServerStatus, CodexMcpServerStatusPage } from "./codex-mcp-server-status";
 import type {
   WorkbenchInstructionSurfaceConfig,
   WorkbenchInstructionFileSurfaceConfig,
@@ -26,14 +27,12 @@ import type {
   DynamicToolCallResponse as CodexAppServerDynamicToolCallResponse,
   ExecPolicyAmendment as CodexAppServerExecPolicyAmendment,
   ExperimentalFeature as CodexAppServerExperimentalFeature,
-  ListMcpServerStatusResponse as CodexAppServerListMcpServerStatusResponse,
   McpResourceReadParams as CodexAppServerMcpResourceReadParams,
   McpResourceReadResponse as CodexAppServerMcpResourceReadResponse,
   McpServerToolCallParams as CodexAppServerMcpServerToolCallParams,
   McpServerToolCallResponse as CodexAppServerMcpServerToolCallResponse,
   McpServerElicitationAction as CodexAppServerMcpServerElicitationAction,
   McpServerElicitationRequestResponse as CodexAppServerMcpServerElicitationRequestResponse,
-  McpServerStatus as CodexAppServerMcpServerStatus,
   McpToolCallError as CodexAppServerMcpToolCallError,
   McpToolCallResult as CodexAppServerMcpToolCallResult,
   ModelSafetyBufferingUpdatedNotification as CodexAppServerModelSafetyBufferingUpdatedNotification,
@@ -3290,8 +3289,8 @@ export type ProtocolMcpResourceReadParams = CodexAppServerMcpResourceReadParams;
 export type ProtocolMcpResourceReadResponse = CodexAppServerMcpResourceReadResponse;
 export type ProtocolMcpServerToolCallParams = CodexAppServerMcpServerToolCallParams;
 export type ProtocolMcpServerToolCallResponse = CodexAppServerMcpServerToolCallResponse;
-export type ProtocolMcpServerStatus = CodexAppServerMcpServerStatus;
-export type ProtocolListMcpServerStatusResponse = CodexAppServerListMcpServerStatusResponse;
+export type ProtocolMcpServerStatus = CodexMcpServerStatus;
+export type ProtocolListMcpServerStatusResponse = CodexMcpServerStatusPage;
 export type ProtocolAppInfo = CodexAppServerAppInfo;
 export type ProtocolExperimentalFeature = CodexAppServerExperimentalFeature;
 export type ProtocolExecPolicyAmendment = CodexAppServerExecPolicyAmendment;
