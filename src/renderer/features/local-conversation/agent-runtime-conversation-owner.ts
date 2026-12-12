@@ -63,6 +63,7 @@ import {
   agentRuntimeImageOriginalVariant,
   buildAgentRuntimeAttachmentSource,
   parseAgentRuntimeAttachmentSource,
+  queuedMessageAttachmentAddress,
 } from "../../../shared/agent-runtime-attachments";
 import {
   agentRuntimeSubagentAgent,
@@ -282,19 +283,31 @@ function controlConversation(value: AgentRuntimeConversation): AgentRuntimeConve
   };
 }
 
-/** A window-scoped query cache over canonical engine events, with no execution writer or second reducer. */
-/**
- * Why an Agent chat's queue waits for an explicit resume, read from the Run that ended last:
- * Stop holds it, and so does a message the provider could not run.
- */
+/** A finished Run can have a lower ordinal if it was originally queued. */
+function latestExecutedRun<
+  T extends Pick<AgentRuntimeRun, "status" | "ordinal"> &
+    Partial<Pick<AgentRuntimeRun, "startedAt" | "completedAt">>,
+>(runs: readonly T[]): T | undefined {
+  const completedAt = (run: T) => agentRuntimeTime(run.completedAt) ?? Number.POSITIVE_INFINITY;
+  return runs.reduce<T | undefined>((latest, run) => {
+    if (run.status === "queued" || (run.status === "cancelled" && run.startedAt === null))
+      return latest;
+    if (
+      !latest ||
+      completedAt(run) > completedAt(latest) ||
+      (completedAt(run) === completedAt(latest) && run.ordinal > latest.ordinal)
+    )
+      return run;
+    return latest;
+  }, undefined);
+}
+
+/** Why the Agent chat needs an explicit resume. */
 export function agentRuntimeQueueHoldPause(
-  runs: readonly Pick<AgentRuntimeRun, "status" | "ordinal">[],
+  runs: readonly (Pick<AgentRuntimeRun, "status" | "ordinal"> &
+    Partial<Pick<AgentRuntimeRun, "startedAt" | "completedAt">>)[],
 ): CodexQueuedFollowUpPause {
-  const latest = runs.reduce<Pick<AgentRuntimeRun, "status" | "ordinal"> | undefined>(
-    (latest, run) =>
-      run.status !== "queued" && (!latest || latest.ordinal < run.ordinal) ? run : latest,
-    undefined,
-  );
+  const latest = latestExecutedRun(runs);
   if (latest?.status === "interrupted" || latest?.status === "cancelled")
     return { kind: "interrupted", reason: CODEX_INTERRUPTED_STEER_REASON };
   if (latest?.status === "failed")
@@ -489,9 +502,8 @@ export class AgentRuntimeConversationOwner {
   readonly rewindTargetIds = (): readonly string[] => this.#editEligibility();
   readonly children = (): readonly CodexConversationChildMembership[] => this.#children;
   readonly queueBoundary = (): string | null => this.#queuePage?.nextRunId ?? null;
-  /** Resolves once the queue has read everything the conversation has applied so far. */
-  readonly whenQueueRead = async (): Promise<void> => {
-    while (this.#queueRequest) await this.#queueRequest;
+  readonly refreshQueueAfterAdmission = (): void => {
+    void this.#refreshQueue(true);
   };
   /**
    * Resolves once the conversation has applied the event a write reported, so what the write
@@ -536,11 +548,11 @@ export class AgentRuntimeConversationOwner {
     const message = await this.#transport.readRunMessage({ ...this.#target, runId });
     if (!message || message.id !== row.userMessageId || message.threadId !== this.#target.threadId)
       throw new Error("This queued message is no longer available");
-    if (!row.userItemId && message.attachments.some((attachment) => attachment.type === "image"))
-      throw new Error("This queued image is not available yet");
-    const images = row.userItemId
-      ? await this.#resolveMessageImages(message, message.threadId, row.userItemId)
-      : [];
+    const images = await this.#resolveMessageImages(
+      message,
+      message.threadId,
+      row.userItemId ?? queuedMessageAttachmentAddress(row.userMessageId),
+    );
     if (!this.#queuePage?.entries.some((entry) => entry.runId === runId))
       throw new Error("This queued message is no longer available");
     return {
@@ -1273,17 +1285,21 @@ export class AgentRuntimeConversationOwner {
                 message.threadId === this.#target.threadId
               ) {
                 prompt = message.text;
-                images = row.userItemId
-                  ? message.images.map((image) => ({
-                      caption: image.name,
-                      source: buildAgentRuntimeAttachmentSource({
-                        sourceThreadId: message.threadId,
-                        itemId: row.userItemId!,
-                        attachmentId: image.id,
-                      }),
-                    }))
-                  : [];
-              } else continue;
+                images = message.images.map((image) => ({
+                  caption: image.name,
+                  source: buildAgentRuntimeAttachmentSource({
+                    sourceThreadId: message.threadId,
+                    itemId: row.userItemId ?? queuedMessageAttachmentAddress(row.userMessageId),
+                    attachmentId: image.id,
+                  }),
+                }));
+              } else
+                throw new Error(
+                  getIntl().formatMessage({
+                    id: "conversation.localConversationComposerShell.loadQueueFailed",
+                    defaultMessage: "Queued messages could not be loaded",
+                  }),
+                );
             }
           }
           // Answers to the Agent's questions read as question and answer, not their envelope.
@@ -1326,9 +1342,7 @@ export class AgentRuntimeConversationOwner {
       })
       .catch((error) => {
         if (generation !== this.#queueGeneration || !this.#transcriptActive) return;
-        // An invalidation with no user messages must not open an empty queue tray.
-        if (silent && this.#queueEntries.length === 0) return;
-        this.#queueEntries = [];
+        // Keep the last complete page. Its revision cannot prove absence from a failed read.
         this.#queueStatus = "error";
         this.#queueError = messageOf(error);
         this.#publishView();
@@ -2170,11 +2184,30 @@ export class AgentRuntimeConversationOwner {
     this.#liveItems.remember(item as unknown as WireItem);
     if (this.#transcriptActive && this.#transcriptHydrated) {
       const resident = this.#items.get(item.id);
+      const previousTurn =
+        resident && resident.runId !== item.runId ? this.#turns.get(resident.entityKey) : undefined;
+      const changes: CodexTranscriptChange[] = [];
+      if (resident && previousTurn) {
+        // A steer that starts a fresh Run keeps its item identity and changes its Turn address.
+        const itemIds = previousTurn.itemIds.filter((id) => id !== item.id);
+        this.#turns.set(resident.entityKey, { ...previousTurn, itemIds });
+        this.#items.delete(item.id);
+        this.#liveItemsByRun.get(resident.entityKey)?.delete(item.id);
+        changes.push({
+          type: "item-slots",
+          key: { ...this.readOwner.key, entityKey: resident.entityKey },
+          slots: {
+            length: itemIds.length,
+            entries: itemIds.map((itemId, index) => ({ itemId, index })),
+          },
+        });
+      }
+      const current = previousTurn ? undefined : resident;
       const retained =
-        resident?.detailVersion === itemVersion(item)
-          ? this.readOwner.readItem(resident.entityKey, item.id)
+        current?.detailVersion === itemVersion(item)
+          ? this.readOwner.readItem(current.entityKey, item.id)
           : null;
-      const value = resident
+      const value = current
         ? (retained ??
           projectAgentRuntimeItem(item, this.#thread()?.worktreePath ?? "", {
             sessionId: this.#target.sessionId,
@@ -2182,42 +2215,44 @@ export class AgentRuntimeConversationOwner {
             parentThreadId: this.#thread()?.lineage.parentThreadId,
           }))
         : null;
-      if (resident) {
+      if (current) {
         const settled = this.#isItemLive(item.id) && !itemIsLive(item);
         // Reply phases and the response start read only item types and start times, so an
         // update that keeps both leaves its Turn's derivations as they are.
         const local =
-          resident.type === item.type &&
-          (item.startedAt == null || item.startedAt === resident.startedAt);
-        this.#rememberItem(resident, item);
+          current.type === item.type &&
+          (item.startedAt == null || item.startedAt === current.startedAt);
+        this.#rememberItem(current, item);
         if (value) {
-          const key = { ...this.readOwner.key, entityKey: resident.entityKey, itemId: item.id };
+          const key = { ...this.readOwner.key, entityKey: current.entityKey, itemId: item.id };
           if (local) this.#replaceItem(key, value);
           else this.#applyChanges([{ type: "item", key, value }]);
         }
         if (settled) this.#scheduleHistoryWindow();
       } else if (!this.#precedesResidentHistory(item)) {
-        const changes = this.#admit(
-          [
-            {
-              position: 0,
-              sourceThreadId: item.threadId,
-              sourceItemId: item.id,
-              visibility: "local",
-              item,
-            },
-          ],
-          false,
+        changes.push(
+          ...this.#admit(
+            [
+              {
+                position: 0,
+                sourceThreadId: item.threadId,
+                sourceItemId: item.id,
+                visibility: "local",
+                item,
+              },
+            ],
+            false,
+          ),
         );
-        if (changes.length > 0) {
-          changes.push({
-            type: "structure",
-            timeline: this.#timeline(),
-            turnEntityKeys: this.#turnKeys,
-          });
-          this.#applyChanges(changes);
-          this.#scheduleHistoryWindow();
-        }
+      }
+      if (changes.length > 0) {
+        changes.push({
+          type: "structure",
+          timeline: this.#timeline(),
+          turnEntityKeys: this.#turnKeys,
+        });
+        this.#applyChanges(changes);
+        this.#scheduleHistoryWindow();
       }
     }
     const arrived = isAgentRuntimeAsyncQuestion(item) && !this.#asyncQuestions.has(item.requestId);
@@ -2318,7 +2353,8 @@ export class AgentRuntimeConversationOwner {
           },
         },
       };
-      if (wasQueued || run.status === "queued") void this.#refreshQueue(true);
+      if (wasQueued || run.status === "queued" || run.steerTargetRunId !== undefined)
+        void this.#refreshQueue(true);
       const entityKey = runKey(run.threadId, run.id);
       const turn = this.#turns.get(entityKey);
       if (turn && this.#transcriptActive && run.status === "rolled_back") {
@@ -2632,6 +2668,9 @@ export class AgentRuntimeConversationOwner {
       error: this.#queueError,
       ledgerRevision: this.#queuePage?.snapshotSequence ?? 0,
       projectionRevision: this.#queuePage?.snapshotSequence ?? 0,
+      ...(this.#queueStatus === "ready" && this.#queuePage
+        ? { completePageSequence: this.#queuePage.snapshotSequence }
+        : {}),
       entries: this.#heldQueueEntries(),
       hasPreviousPage: this.#queuePrevious.length > 0,
       hasNextPage: this.#queuePage?.nextCursor != null,
@@ -2713,11 +2752,7 @@ export class AgentRuntimeConversationOwner {
       conversation: { ...conversation, snapshot: { ...conversation.snapshot, projection } },
     };
     const thread = projection.thread;
-    const latestRun = conversation.snapshot.projection.runs.reduce<AgentRuntimeRun | undefined>(
-      (latest, run) =>
-        run.status !== "queued" && (!latest || latest.ordinal < run.ordinal) ? run : latest,
-      undefined,
-    );
+    const latestRun = latestExecutedRun(projection.runs);
     for (const request of projection.runtimeRequests)
       if (request.kind !== "user_input") this.#approvalRequests.set(request.id, request);
     const pending = [...this.#approvalItems.values()].flatMap((item) => {

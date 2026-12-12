@@ -1,10 +1,12 @@
-import { describe, expect, test } from "vite-plus/test";
+import { describe, expect, test, vi } from "vite-plus/test";
 
 import type { CodexConversationTurn } from "../../lib/types";
 import {
   createOutgoingMessageOwner,
   hasDurableCanonicalOutgoingMessage,
   selectOutgoingFollowUps,
+  projectOutgoingFollowUps,
+  readLegacyFollowUpTurns,
 } from "./outgoing-message-owner";
 
 const LAUNCH_ID = "01991e60-b800-7000-8000-000000000001";
@@ -305,42 +307,73 @@ describe("OutgoingMessageOwner", () => {
     ]);
   });
 
-  test("follow-ups wait beside the composer in order and leave once the chat holds them", () => {
-    let next = 0;
-    const owner = createOutgoingMessageOwner({ createId: () => `id_${++next}`, now: () => 10 });
-    const begin = (prompt: string, followUp: "queue" | "steer") =>
-      owner.begin({
-        originProjectId: null,
-        originSessionId: "session_1",
-        threadId: "thread_1",
-        followUp,
-        prompt,
-      });
-    const reply = owner.begin({
-      originProjectId: null,
-      originSessionId: "session_1",
-      threadId: "thread_1",
-      prompt: "Start the reply.",
-    });
-    const queued = begin("Then this.", "queue");
-    const steered = begin("And adjust.", "steer");
-
+  test("keeps a pending steer in the opening Turn through ID assignment and canonical handoff", () => {
+    const owner = createOutgoingMessageOwner();
+    const chat = { originProjectId: null, originSessionId: "session_1", threadId: "thread_1" };
     const target = { projectId: null, sessionId: "session_1", threadId: "thread_1" };
-    expect(owner.projectTurns(target, []).map((turn) => turn.items[0]?.markdownText)).toEqual([
-      "Start the reply.",
+    const reply = owner.begin({ ...chat, prompt: "Start the reply." });
+    const pending = owner.projectTurns(target, [])[0]!;
+    owner.begin({ ...chat, followUp: "queue", prompt: "Then this." });
+    const steer = owner.begin({
+      ...chat,
+      followUp: "steer",
+      steerTarget: { turnId: null, clientUserMessageId: reply.clientUserMessageId },
+      prompt: "And adjust.",
+    });
+    const followUps = selectOutgoingFollowUps(owner.getSnapshot(), target.threadId);
+    const project = (
+      turns: CodexConversationTurn[],
+      openingTurn: CodexConversationTurn | null = pending,
+    ) =>
+      projectOutgoingFollowUps({ followUps, turns: readLegacyFollowUpTurns(turns), openingTurn });
+    const items = project([]).steers.get(pending.entityKey!);
+    expect(items).toEqual([
+      expect.objectContaining({
+        markdownText: "And adjust.",
+        steeringStatus: "pending",
+        rawItem: expect.objectContaining({ clientId: steer.clientUserMessageId }),
+      }),
     ]);
-    expect(
-      selectOutgoingFollowUps(owner.getSnapshot(), "thread_1").map((entry) => entry.prompt),
-    ).toEqual(["Then this.", "And adjust."]);
-    expect(selectOutgoingFollowUps(owner.getSnapshot(), "thread_2")).toEqual([]);
+    const bound = { ...pending, turnId: "run-1", entityKey: "runtime-run-1" };
+    expect(project([bound]).steers.get(bound.entityKey)).toEqual(items);
+    const nativePending = { ...bound, items: [...bound.items, ...items!] };
+    expect(project([nativePending])).toMatchObject({ steers: new Map(), retire: [] });
+    const confirmed = {
+      ...bound,
+      items: [...bound.items, { ...items![0]!, steeringStatus: "accepted" as const }],
+    };
+    expect(project([confirmed])).toMatchObject({
+      steers: new Map(),
+      retire: [steer.clientUserMessageId],
+    });
+    const replacement = canonicalTurn("unrelated-opening");
+    expect(project([replacement], null)).toMatchObject({
+      steers: new Map(),
+      detached: [{ clientUserMessageId: steer.clientUserMessageId }],
+    });
+    owner.dispose();
+  });
 
-    owner.retire(queued.clientUserMessageId);
-    expect(
-      selectOutgoingFollowUps(owner.getSnapshot(), "thread_1").map((entry) => entry.launchId),
-    ).toEqual([steered.launchId]);
-    expect(owner.getSnapshot().submissions.some((entry) => entry.launchId === reply.launchId)).toBe(
-      true,
-    );
+  test("shows an optimistic queue entry after 250 ms and skips entries that already settled", () => {
+    vi.useFakeTimers();
+    const owner = createOutgoingMessageOwner();
+    try {
+      const chat = { originProjectId: null, originSessionId: "session_1", threadId: "thread_1" };
+      const fast = owner.begin({ ...chat, followUp: "queue", prompt: "Fast" });
+      owner.begin({ ...chat, followUp: "queue", prompt: "Slow" });
+      const read = () =>
+        selectOutgoingFollowUps(owner.getSnapshot(), chat.threadId)
+          .filter((message) => message.queueVisible)
+          .map((message) => message.prompt);
+      owner.retire(fast.clientUserMessageId);
+      vi.advanceTimersByTime(249);
+      expect(read()).toEqual([]);
+      vi.advanceTimersByTime(1);
+      expect(read()).toEqual(["Slow"]);
+    } finally {
+      owner.dispose();
+      vi.useRealTimers();
+    }
   });
 
   test("delivers one chat's messages in the order sent, past a failed one", async () => {

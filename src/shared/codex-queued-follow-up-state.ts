@@ -73,10 +73,13 @@ export interface CodexQueuedFollowUpProjection {
   readonly status: CodexQueuedFollowUpProjectionStatus;
   readonly ledgerRevision: number;
   readonly projectionRevision: number;
+  /** The selected page and its previews are complete through this Runtime sequence. */
+  readonly completePageSequence?: number;
   readonly entries: readonly CodexQueuedFollowUp[];
   readonly inFlightFollowUpId: string | null;
   readonly editingFollowUpId: string | null;
   readonly error: string | null;
+  readonly pause?: CodexQueuedFollowUpPause;
   readonly hasPreviousPage?: boolean;
   readonly hasNextPage?: boolean;
 }

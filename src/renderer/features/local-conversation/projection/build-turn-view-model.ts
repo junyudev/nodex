@@ -1,3 +1,4 @@
+import { readItemClientId } from "../../conversation-launch/outgoing-message-owner";
 import { normalizeMessageCopyText } from "../message-copy-text";
 import { projectCodexMarkdownToPlainText } from "../../../../shared/codex-markdown-text";
 import { buildTurnFooterMetadata, type TurnFooterMetadata } from "./turn-footer-metadata";
@@ -765,7 +766,10 @@ export function buildTurnViewModel(input: BuildTurnViewModelInput): ThreadTurnMo
     ...(input.voiceWorkActivity && workedForItem ? [workedForItem] : []),
     ...buckets.modelChangedItems,
     ...buckets.preUserItems,
-    ...buckets.userItems,
+    ...buckets.userItems.map((block) => {
+      const clientId = readItemClientId(block.entry);
+      return clientId ? { ...block, renderKey: `item:user-message:client:${clientId}` } : block;
+    }),
     ...buckets.modelReroutedItems,
   ];
   const assistantAfterBlockIds = new Set(

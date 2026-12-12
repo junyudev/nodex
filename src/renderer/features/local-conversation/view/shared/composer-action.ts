@@ -23,7 +23,7 @@ interface ResolveComposerActionInput {
   hasDraftContent: boolean;
   hasThreadGoal: boolean;
   isQueueingEnabled: boolean;
-  supportsRunningFollowUps?: boolean;
+  canSteerFollowUp?: boolean;
   latestTurnStatus: "inProgress" | "completed" | "interrupted" | "failed" | null;
   canResumeInterruptedTurn: boolean;
   /** Why this reader may not stop the Run, as in a hosted chat another Member asked it for. */
@@ -86,10 +86,7 @@ export function resolveStageThreadsComposerActionState(
     };
   }
 
-  if (
-    input.isThreadRunning &&
-    (!input.hasDraftContent || input.supportsRunningFollowUps === false)
-  ) {
+  if (input.isThreadRunning && !input.hasDraftContent) {
     return {
       action: "stop",
       primarySubmitAction: null,
@@ -124,18 +121,21 @@ export function resolveStageThreadsComposerActionState(
   }
 
   const primarySubmitAction = input.isThreadRunning
-    ? resolveThreadInProgressFollowUpMode({ isQueueingEnabled: input.isQueueingEnabled })
+    ? resolveThreadInProgressFollowUpMode({
+        isQueueingEnabled: input.isQueueingEnabled || input.canSteerFollowUp === false,
+      })
     : "send";
 
   return {
     action: "send",
     primarySubmitAction,
-    alternateSubmitAction: input.isThreadRunning
-      ? resolveThreadInProgressFollowUpMode({
-          invertInProgressFollowUpMode: true,
-          isQueueingEnabled: input.isQueueingEnabled,
-        })
-      : null,
+    alternateSubmitAction:
+      input.isThreadRunning && input.canSteerFollowUp !== false
+        ? resolveThreadInProgressFollowUpMode({
+            invertInProgressFollowUpMode: true,
+            isQueueingEnabled: input.isQueueingEnabled,
+          })
+        : null,
     label:
       primarySubmitAction === "queue"
         ? intl.formatMessage({

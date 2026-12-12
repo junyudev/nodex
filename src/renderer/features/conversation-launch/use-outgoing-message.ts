@@ -1,9 +1,10 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 
 import type { CodexConversationTurn } from "../../lib/types";
 import type { CodexTranscriptStructure } from "../local-conversation/normalized-transcript-read-owner";
 import {
   hasDurableCanonicalOutgoingMessage,
+  QUEUE_VISIBILITY_DELAY_MS,
   projectOutgoingMessageTurns,
   selectOutgoingFollowUps,
   selectOutgoingMessage,
@@ -13,12 +14,48 @@ import {
   type OutgoingMessage,
 } from "./outgoing-message-owner";
 
-function useOutgoingMessagesSnapshot() {
+export function useOutgoingMessagesSnapshot() {
   return useSyncExternalStore(
     outgoingMessageOwner.subscribe,
     outgoingMessageOwner.getSnapshot,
     outgoingMessageOwner.getSnapshot,
   );
+}
+
+/** Read the clock when rows arrive as well as when a young row reaches its visibility time. */
+export function useQueueVisibilityCutoff(
+  queuedFollowUps: readonly { createdAtMs: number; pause?: { kind: string } | null }[],
+): number {
+  const readQueueCutoff = useCallback(() => {
+    const cutoff = Date.now() - QUEUE_VISIBILITY_DELAY_MS;
+    return queuedFollowUps.reduce(
+      (latest, row) => (row.createdAtMs <= cutoff ? Math.max(latest, row.createdAtMs) : latest),
+      -Infinity,
+    );
+  }, [queuedFollowUps]);
+  const subscribeQueueVisibility = useCallback(
+    (changed: () => void) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const schedule = () => {
+        const now = Date.now();
+        const next = queuedFollowUps.reduce((earliest, row) => {
+          const visibleAt = row.createdAtMs + QUEUE_VISIBILITY_DELAY_MS;
+          return visibleAt <= now || row.pause?.kind === "failed"
+            ? earliest
+            : Math.min(earliest, visibleAt);
+        }, Infinity);
+        if (!Number.isFinite(next)) return;
+        timer = setTimeout(() => {
+          changed();
+          schedule();
+        }, next - now);
+      };
+      schedule();
+      return () => clearTimeout(timer);
+    },
+    [queuedFollowUps],
+  );
+  return useSyncExternalStore(subscribeQueueVisibility, readQueueCutoff);
 }
 
 export function useOutgoingMessage(
@@ -28,7 +65,7 @@ export function useOutgoingMessage(
   return selectOutgoingMessage(snapshot, target);
 }
 
-/** The chat's follow-ups still on their way, shown beside its composer until its queue has them. */
+/** Follow-ups whose delivery is still being observed. */
 export function useOutgoingFollowUps(threadId: string | null): readonly OutgoingMessage[] {
   return selectOutgoingFollowUps(useOutgoingMessagesSnapshot(), threadId);
 }

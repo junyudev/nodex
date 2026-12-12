@@ -225,6 +225,16 @@ export type LocalConversationVirtualizedTurnTargetResolver = (
 
 export type LocalConversationVirtualizedTurnListEntry = CodexTimelineViewEntry;
 
+function turnRenderKey(entry: LocalConversationVirtualizedTurnListEntry): string {
+  if (isCodexRealtimeTimelineEntry(entry)) return entry.turnKey;
+  const openingId = isNormalizedConversationTurnEntry(entry)
+    ? !isCodexTimelineTurnEntry(entry) || entry.timelineSlice.includeInput
+      ? entry.openingMessageId
+      : null
+    : entry.turn.clientUserMessageId;
+  return openingId ? `opening:${openingId}` : entry.turnKey;
+}
+
 function readTimelineEntryStatus(entry: LocalConversationVirtualizedTurnListEntry) {
   return isCodexRealtimeTimelineEntry(entry)
     ? "completed"
@@ -2270,7 +2280,7 @@ function LocalConversationVirtualizedTurnListCore({
             shownHistoryItemKeys.add(codexConversationHistoryTurnItemsRefKey(historyItemRef));
           return (
             <MeasuredTurn
-              key={row.layoutKey}
+              key={turnRenderKey(entry)}
               measuredHeightPx={
                 measuredHeights[row.layoutKey] === undefined
                   ? undefined

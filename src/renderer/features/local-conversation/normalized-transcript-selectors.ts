@@ -141,6 +141,7 @@ export function selectNormalizedConversationTurnEntries(input: {
     const turnKey = historyPositionKey ?? turnSearchKey;
     const entry: NormalizedConversationTurnEntry = {
       historyEntityKey: row.entityKey,
+      openingMessageId: details.params.clientUserMessageId,
       ...(historyPositionKey === undefined ? {} : { historyPositionKey }),
       turnId: details.turnId,
       turnKey,

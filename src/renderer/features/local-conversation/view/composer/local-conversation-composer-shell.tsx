@@ -1,3 +1,5 @@
+import { useContentImage } from "@/lib/content-image/use-content-image";
+import { ConversationImageScopeProvider } from "../conversation-markdown-source";
 import type { ComposerFocusTransfer } from "@/lib/composer-draft-intents";
 import { getIntl, useIntl } from "@/lib/i18n";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
@@ -25,6 +27,7 @@ import {
 import { AnimatePresence, motion } from "motion/react";
 import {
   forwardRef,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useState,
@@ -63,7 +66,6 @@ import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { outgoingMessageOwner } from "@/features/conversation-launch/outgoing-message-owner";
 import type {
-  ThreadComposerShellOutgoingFollowUpRowModel,
   ThreadComposerShellQueuedFollowUpRowModel,
   ThreadFooterModel,
   ThreadStageActions,
@@ -109,7 +111,7 @@ interface LocalConversationComposerShellProps {
 }
 
 const QUEUE_GHOST_BUTTON_CLASS_NAME =
-  "no-drag cursor-interaction inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-transparent text-token-text-tertiary select-none electron:rounded-md enabled:hover:bg-token-list-hover-background data-[state=open]:bg-token-list-hover-background focus:outline-none focus-visible:ring-2 focus-visible:ring-token-focus-border focus-visible:ring-offset-0 disabled:cursor-default disabled:opacity-40";
+  "no-drag cursor-interaction inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-transparent text-token-text-tertiary select-none electron:rounded-md enabled:hover:bg-token-list-hover-background data-[state=open]:bg-token-list-hover-background focus:outline-none focus-visible:ring-2 focus-visible:ring-token-focus-border focus-visible:ring-offset-0 disabled:cursor-default disabled:pointer-events-none";
 const QUEUE_MENU_ICON_CLASS_NAME =
   "icon-xs text-token-foreground opacity-75 group-focus:opacity-100 group-hover:opacity-100";
 
@@ -123,6 +125,7 @@ const QueueActionButton = forwardRef<
       ref={ref}
       type="button"
       aria-label={ariaLabel}
+      aria-disabled={buttonProps.disabled || undefined}
       className={cn(
         QUEUE_GHOST_BUTTON_CLASS_NAME,
         "flex items-center justify-center p-0.5 electron:p-1 electron:[&>svg]:icon-sm [&>svg]:icon-2xs",
@@ -150,16 +153,21 @@ function QueueLabelActionButton({
       type="button"
       className={cn(QUEUE_GHOST_BUTTON_CLASS_NAME, "px-2 py-0.5 text-sm leading-[18px]")}
       aria-label={ariaLabel}
-      onClick={onClick}
+      onClick={disabled ? undefined : onClick}
       disabled={disabled}
+      aria-disabled={disabled || undefined}
     >
       {children}
     </button>
   );
 }
 
-function ComposerShellCard({ children }: { children: ReactNode }) {
-  return <div className="relative overflow-clip text-token-foreground">{children}</div>;
+function ComposerShellCard({ children, hidden }: { children: ReactNode; hidden?: boolean }) {
+  return (
+    <div hidden={hidden} className="relative overflow-clip text-token-foreground">
+      {children}
+    </div>
+  );
 }
 
 function clampTransformToRect(
@@ -268,58 +276,63 @@ function FailedQueuedFollowUpRetryTooltipContent() {
   );
 }
 
-/**
- * A follow-up still on its way, in the person's words and muted, until the chat's queue or reply
- * holds it. One that could not be sent says so and stays until the person dismisses it.
- */
-function OutgoingFollowUpRow({ row }: { row: ThreadComposerShellOutgoingFollowUpRowModel }) {
-  const intl = useIntl();
-  const IntentIcon = row.intent === "steer" ? QueueSteerIcon : QueuedFollowUpIcon;
-  return (
-    <div
-      data-outgoing-follow-up-row={row.clientUserMessageId}
-      aria-busy={row.failure === null}
-      className="flex min-w-0 items-center justify-between gap-2 py-0.5 text-sm"
-    >
-      <div className="flex min-w-0 flex-1 items-center gap-1.5">
-        <span className="flex h-4 shrink-0 items-center justify-center">
-          {row.failure === null ? (
-            <IntentIcon className="text-token-text-tertiary/70" />
-          ) : (
-            <QueueFailureIcon className="text-[var(--color-text-warning)]" />
-          )}
-        </span>
-        <span
-          className={cn(
-            "text-size-chat line-clamp-1 max-h-lh min-w-0 flex-1 leading-5 whitespace-pre-wrap",
-            row.failure === null ? "text-token-foreground/55" : "text-token-foreground",
-          )}
-        >
-          {row.displayText}
-        </span>
-      </div>
-      {row.failure === null ? null : (
-        <div className="flex shrink-0 items-center gap-1">
-          <NodexTooltip tooltipContent={row.failure}>
-            <span className="text-xs text-[var(--color-text-warning)]">
-              {intl.formatMessage({
-                id: "conversation.localConversationComposerShell.followUpNotSent",
-                defaultMessage: "Not sent",
-              })}
-            </span>
-          </NodexTooltip>
-          <QueueActionButton
-            ariaLabel={intl.formatMessage({
-              id: "conversation.localConversationComposerShell.dismissUnsentFollowUp",
-              defaultMessage: "Dismiss unsent message",
-            })}
-            onClick={() => outgoingMessageOwner.complete(row.launchId)}
-          >
-            <DeleteIcon className="icon-2xs" />
-          </QueueActionButton>
-        </div>
-      )}
-    </div>
+function useDecodedQueueImage(source: string | null) {
+  const { previewSrc, isLoading, isError } = useContentImage(source ?? "");
+  const [decoded, setDecoded] = useState<{ src: string; failed: boolean } | null>(null);
+  useEffect(() => {
+    if (!previewSrc) return;
+    const image = new Image();
+    image.src = previewSrc;
+    let current = true;
+    const result = typeof image.decode === "function" ? image.decode() : Promise.resolve();
+    void result.then(
+      () => {
+        if (current) setDecoded({ src: previewSrc, failed: false });
+      },
+      () => {
+        if (current) setDecoded({ src: previewSrc, failed: true });
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [previewSrc]);
+  const current = decoded?.src === previewSrc ? decoded : null;
+  return {
+    ready: current && !current.failed ? current.src : null,
+    failed: isError || (!isLoading && previewSrc === null) || current?.failed === true,
+  };
+}
+
+function QueueImagePreview({
+  source,
+  optimisticSource,
+  alt,
+}: {
+  source: string;
+  optimisticSource?: string | null;
+  alt: string;
+}) {
+  const [submittedSource, setSubmittedSource] = useState(optimisticSource ?? null);
+  if (optimisticSource && submittedSource !== optimisticSource)
+    setSubmittedSource(optimisticSource);
+  const submission = useDecodedQueueImage(submittedSource);
+  const saved = useDecodedQueueImage(source === submittedSource ? null : source);
+  const preview = source === submittedSource ? submission : saved;
+  const [shown, setShown] = useState<string | null>(null);
+  if (preview.ready && shown !== preview.ready) setShown(preview.ready);
+  const tile = "composer-attachment-surface size-6 shrink-0 rounded border border-strong";
+  if (preview.failed)
+    return (
+      <span role="img" aria-label={alt} className={cn(tile, "flex items-center justify-center")}>
+        <QueueFailureIcon aria-hidden="true" className="size-3" />
+      </span>
+    );
+  const image = preview.ready ?? shown ?? submission.ready;
+  return image ? (
+    <img src={image} alt={alt} draggable={false} className={cn(tile, "object-cover")} />
+  ) : (
+    <span aria-hidden="true" className={tile} />
   );
 }
 
@@ -329,12 +342,14 @@ function QueuedFollowUpRow({
   isQueueingEnabled,
   threadId,
   canDrag,
+  queueReadFailed,
 }: {
   row: ThreadComposerShellQueuedFollowUpRowModel;
   actions: ThreadStageActions;
   isQueueingEnabled: boolean;
   threadId: string;
   canDrag: boolean;
+  queueReadFailed: boolean;
 }) {
   const intl = useIntl();
   const {
@@ -347,7 +362,10 @@ function QueuedFollowUpRow({
     isDragging,
   } = useSortable({ id: row.followUpId, disabled: !canDrag });
   const isFailed = row.pauseKind === "failed";
-  const disabled = row.isInFlight === true;
+  const outgoing = row.outgoing;
+  const isInFlight = row.isInFlight === true;
+  const needsRefresh = queueReadFailed && outgoing !== undefined && outgoing.failure === null;
+  const disabled = isInFlight || outgoing !== undefined;
 
   return (
     <motion.div
@@ -356,17 +374,18 @@ function QueuedFollowUpRow({
         transform: serializeSortableTranslation(transform),
         transition,
       }}
-      initial={{ height: 0, opacity: 0 }}
+      initial={false}
       animate={{ height: "auto", opacity: 1 }}
       exit={{ height: 0, opacity: 0 }}
       transition={CODEX_THREAD_ACCORDION_TRANSITION}
-      className="overflow-visible"
+      className={row.preloading ? "hidden" : "overflow-visible"}
     >
       <div
-        data-queued-follow-up-row={row.followUpId}
+        data-queued-follow-up-row={row.preloading ? undefined : row.followUpId}
+        aria-busy={outgoing ? !needsRefresh && outgoing.failure === null : undefined}
         className={cn(
           "group flex min-w-0 items-center justify-between gap-2 py-0.5 text-sm",
-          (isDragging || disabled) && "opacity-60",
+          (isDragging || isInFlight) && "opacity-60",
         )}
       >
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -405,15 +424,23 @@ function QueuedFollowUpRow({
                   </span>
                 </NodexTooltip>
               ) : null}
+              {needsRefresh ? (
+                <QueueFailureIcon
+                  aria-label={intl.formatMessage({
+                    id: "conversation.localConversationComposerShell.loadQueueFailed",
+                    defaultMessage: "Queued messages could not be loaded",
+                  })}
+                  className="shrink-0 text-[var(--color-text-warning)]"
+                />
+              ) : null}
               {row.imagePreviewSource ? (
-                <img
-                  src={row.imagePreviewSource}
+                <QueueImagePreview
+                  source={row.imagePreviewSource}
+                  optimisticSource={row.optimisticImagePreviewSource}
                   alt={intl.formatMessage({
                     id: "conversation.localConversationComposerShell.imageAttachment",
                     defaultMessage: "Image attachment",
                   })}
-                  draggable={false}
-                  className="composer-attachment-surface size-6 shrink-0 rounded border border-strong object-cover"
                 />
               ) : null}
               <span className="text-size-chat line-clamp-1 max-h-lh min-w-0 self-center leading-5 whitespace-pre-wrap text-token-foreground">
@@ -426,135 +453,157 @@ function QueuedFollowUpRow({
             </div>
           </div>
         </div>
-        {disabled ? <ActivitySpinnerIcon className="icon-2xs shrink-0" /> : null}
-        <div className="flex shrink-0 items-center gap-1">
-          {row.canSendNow !== false ? (
-            <NodexTooltip
-              side="top"
-              tooltipContent={
-                isFailed ? (
-                  <FailedQueuedFollowUpRetryTooltipContent />
-                ) : (
-                  <QueuedFollowUpTooltipContent />
-                )
-              }
-              tooltipBodyClassName="max-w-80 text-center whitespace-normal leading-snug"
-            >
-              <QueueLabelActionButton
-                ariaLabel={
-                  isFailed
-                    ? intl.formatMessage({
-                        id: "conversation.localConversationComposerShell.retryQueueSend",
-                        defaultMessage: "Try sending this queued message again",
-                      })
-                    : intl.formatMessage({
-                        id: "conversation.localConversationComposerShell.steerWithoutInterrupting",
-                        defaultMessage: "Submit without interrupting the model",
-                      })
-                }
-                disabled={disabled}
-                onClick={() => {
-                  void actions.onSendQueuedFollowUpNow(threadId, row.followUpId);
-                }}
-              >
-                <QueueSteerIcon />
-                <span>
-                  {isFailed
-                    ? intl.formatMessage({
-                        id: "conversation.localConversationComposerShell.retry",
-                        defaultMessage: "Retry",
-                      })
-                    : intl.formatMessage({
-                        id: "conversation.localConversationComposerShell.steer",
-                        defaultMessage: "Steer",
-                      })}
-                </span>
-              </QueueLabelActionButton>
-            </NodexTooltip>
-          ) : null}
-          <QueueActionButton
-            ariaLabel={intl.formatMessage({
-              id: "conversation.localConversationComposerShell.deleteQueuedMessage",
-              defaultMessage: "Delete queued message",
-            })}
-            disabled={disabled}
-            onClick={() => {
-              void actions.onRemoveQueuedFollowUp(threadId, row.followUpId);
-            }}
-          >
-            <DeleteIcon className="icon-2xs" />
-          </QueueActionButton>
-          <NodexDropdownMenu
-            triggerButton={
-              <QueueActionButton
-                ariaLabel={intl.formatMessage({
-                  id: "conversation.localConversationComposerShell.queuedMessageActions",
-                  defaultMessage: "Queued message actions",
+        {isInFlight ? <ActivitySpinnerIcon className="icon-2xs shrink-0" /> : null}
+        {outgoing?.failure ? (
+          <div className="flex shrink-0 items-center gap-1">
+            <NodexTooltip tooltipContent={outgoing.failure}>
+              <span className="text-xs text-[var(--color-text-warning)]">
+                {intl.formatMessage({
+                  id: "conversation.localConversationComposerShell.followUpNotSent",
+                  defaultMessage: "Not sent",
                 })}
-                disabled={disabled}
-              >
-                <AutomationMoreIcon className="icon-2xs" />
-              </QueueActionButton>
-            }
-            side="top"
-            align="end"
-            contentWidth="xs"
-          >
-            <NodexDropdownItem
-              disabled={disabled}
-              onSelect={() => {
-                void actions.onEditQueuedFollowUp({
-                  threadId,
-                  followUpId: row.followUpId,
-                  prompt: row.prompt,
-                  promptInput: row.promptInput,
-                  ledgerRevision: row.ledgerRevision,
-                });
-              }}
-              leftSlot={<EditIcon className={QUEUE_MENU_ICON_CLASS_NAME} />}
-            >
-              {intl.formatMessage({
-                id: "conversation.localConversationComposerShell.editMessage",
-                defaultMessage: "Edit message",
+              </span>
+            </NodexTooltip>
+            <QueueActionButton
+              ariaLabel={intl.formatMessage({
+                id: "conversation.localConversationComposerShell.dismissUnsentFollowUp",
+                defaultMessage: "Dismiss unsent message",
               })}
-            </NodexDropdownItem>
-            {actions.onOpenSideChat ? (
+              onClick={() => outgoingMessageOwner.complete(outgoing.launchId)}
+            >
+              <DeleteIcon className="icon-2xs" />
+            </QueueActionButton>
+          </div>
+        ) : (
+          <div className="flex shrink-0 items-center gap-1">
+            {row.canSendNow !== false ? (
+              <NodexTooltip
+                side="top"
+                tooltipContent={
+                  isFailed ? (
+                    <FailedQueuedFollowUpRetryTooltipContent />
+                  ) : (
+                    <QueuedFollowUpTooltipContent />
+                  )
+                }
+                tooltipBodyClassName="max-w-80 text-center whitespace-normal leading-snug"
+              >
+                <QueueLabelActionButton
+                  ariaLabel={
+                    isFailed
+                      ? intl.formatMessage({
+                          id: "conversation.localConversationComposerShell.retryQueueSend",
+                          defaultMessage: "Try sending this queued message again",
+                        })
+                      : intl.formatMessage({
+                          id: "conversation.localConversationComposerShell.steerWithoutInterrupting",
+                          defaultMessage: "Submit without interrupting the model",
+                        })
+                  }
+                  disabled={disabled}
+                  onClick={() => {
+                    void actions.onSendQueuedFollowUpNow(threadId, row.followUpId);
+                  }}
+                >
+                  <QueueSteerIcon />
+                  <span>
+                    {isFailed
+                      ? intl.formatMessage({
+                          id: "conversation.localConversationComposerShell.retry",
+                          defaultMessage: "Retry",
+                        })
+                      : intl.formatMessage({
+                          id: "conversation.localConversationComposerShell.steer",
+                          defaultMessage: "Steer",
+                        })}
+                  </span>
+                </QueueLabelActionButton>
+              </NodexTooltip>
+            ) : null}
+            <QueueActionButton
+              ariaLabel={intl.formatMessage({
+                id: "conversation.localConversationComposerShell.deleteQueuedMessage",
+                defaultMessage: "Delete queued message",
+              })}
+              disabled={disabled}
+              onClick={() => {
+                void actions.onRemoveQueuedFollowUp(threadId, row.followUpId);
+              }}
+            >
+              <DeleteIcon className="icon-2xs" />
+            </QueueActionButton>
+            <NodexDropdownMenu
+              triggerButton={
+                <QueueActionButton
+                  ariaLabel={intl.formatMessage({
+                    id: "conversation.localConversationComposerShell.queuedMessageActions",
+                    defaultMessage: "Queued message actions",
+                  })}
+                  disabled={disabled}
+                >
+                  <AutomationMoreIcon className="icon-2xs" />
+                </QueueActionButton>
+              }
+              side="top"
+              align="end"
+              contentWidth="xs"
+            >
               <NodexDropdownItem
                 disabled={disabled}
                 onSelect={() => {
-                  void actions.onOpenSideChat?.({
-                    kind: "submit",
+                  void actions.onEditQueuedFollowUp({
+                    threadId,
+                    followUpId: row.followUpId,
                     prompt: row.prompt,
                     promptInput: row.promptInput,
+                    ledgerRevision: row.ledgerRevision,
                   });
                 }}
-                leftSlot={<SidePanelSideChatIcon className={QUEUE_MENU_ICON_CLASS_NAME} />}
+                leftSlot={<EditIcon className={QUEUE_MENU_ICON_CLASS_NAME} />}
               >
                 {intl.formatMessage({
-                  id: "conversation.localConversationComposerShell.openSideChat",
-                  defaultMessage: "Open in side chat",
+                  id: "conversation.localConversationComposerShell.editMessage",
+                  defaultMessage: "Edit message",
                 })}
               </NodexDropdownItem>
-            ) : null}
-            <NodexDropdownSeparator />
-            <NodexDropdownItem
-              onSelect={() => {
-                actions.onQueueingEnabledChange(!isQueueingEnabled);
-              }}
-              leftSlot={<QueuedFollowUpIcon className={QUEUE_MENU_ICON_CLASS_NAME} />}
-            >
-              {isQueueingEnabled
-                ? intl.formatMessage({
-                    id: "conversation.localConversationComposerShell.disableQueue",
-                    defaultMessage: "Turn off queueing",
-                  })
-                : intl.formatMessage({
-                    id: "conversation.localConversationComposerShell.enableQueue",
-                    defaultMessage: "Turn on queueing",
+              {actions.onOpenSideChat ? (
+                <NodexDropdownItem
+                  disabled={disabled}
+                  onSelect={() => {
+                    void actions.onOpenSideChat?.({
+                      kind: "submit",
+                      prompt: row.prompt,
+                      promptInput: row.promptInput,
+                    });
+                  }}
+                  leftSlot={<SidePanelSideChatIcon className={QUEUE_MENU_ICON_CLASS_NAME} />}
+                >
+                  {intl.formatMessage({
+                    id: "conversation.localConversationComposerShell.openSideChat",
+                    defaultMessage: "Open in side chat",
                   })}
-            </NodexDropdownItem>
-          </NodexDropdownMenu>
-        </div>
+                </NodexDropdownItem>
+              ) : null}
+              <NodexDropdownSeparator />
+              <NodexDropdownItem
+                onSelect={() => {
+                  actions.onQueueingEnabledChange(!isQueueingEnabled);
+                }}
+                leftSlot={<QueuedFollowUpIcon className={QUEUE_MENU_ICON_CLASS_NAME} />}
+              >
+                {isQueueingEnabled
+                  ? intl.formatMessage({
+                      id: "conversation.localConversationComposerShell.disableQueue",
+                      defaultMessage: "Turn off queueing",
+                    })
+                  : intl.formatMessage({
+                      id: "conversation.localConversationComposerShell.enableQueue",
+                      defaultMessage: "Turn on queueing",
+                    })}
+              </NodexDropdownItem>
+            </NodexDropdownMenu>
+          </div>
+        )}
       </div>
     </motion.div>
   );
@@ -563,13 +612,15 @@ function QueuedFollowUpRow({
 function QueuePanel({ model, actions }: { model: ThreadFooterModel; actions: ThreadStageActions }) {
   const intl = useIntl();
   const threadId = model.threadId;
-  const outgoingFollowUpRows = model.composerShell.outgoingFollowUpRows;
   const queuedFollowUpRows = model.composerShell.queuedFollowUpRows;
   const queueStatus = model.composerShell.queuedFollowUpStatus ?? "ready";
   const queueError = model.composerShell.queuedFollowUpError ?? null;
-  const queuePause = queuedFollowUpRows.find(
+  const pausedRow = queuedFollowUpRows.find(
     (row) => row.pauseKind === "interrupted" || row.pauseKind === "held",
   );
+  const queuePause =
+    model.composerShell.queuedFollowUpPause ??
+    (pausedRow ? { kind: pausedRow.pauseKind, reason: pausedRow.pausedReason } : null);
   const hasInFlightRow = queuedFollowUpRows.some((row) => row.isInFlight === true);
   const [isResumePending, setResumePending] = useState(false);
   const sensors = useSensors(
@@ -580,16 +631,13 @@ function QueuePanel({ model, actions }: { model: ThreadFooterModel; actions: Thr
     }),
   );
 
-  if (
-    !threadId ||
-    (queueStatus === "ready" &&
-      outgoingFollowUpRows.length === 0 &&
-      queuedFollowUpRows.length === 0)
-  ) {
-    return null;
-  }
+  if (!threadId) return null;
+  const preloading =
+    queueStatus === "ready" && !queuePause && queuedFollowUpRows.every((row) => row.preloading);
 
-  const queuedFollowUpIds = queuedFollowUpRows.map((entry) => entry.followUpId);
+  const queuedFollowUpIds = queuedFollowUpRows
+    .filter((entry) => !entry.outgoing && !entry.preloading)
+    .map((entry) => entry.followUpId);
 
   const handleDragEnd = (event: DragEndEvent) => {
     if (hasInFlightRow) return;
@@ -646,7 +694,7 @@ function QueuePanel({ model, actions }: { model: ThreadFooterModel; actions: Thr
   };
 
   return (
-    <ComposerShellCard>
+    <ComposerShellCard hidden={preloading}>
       <div className="vertical-scroll-fade-mask hide-scrollbar flex max-h-[30dvh] flex-col gap-px overflow-x-hidden overflow-y-auto px-3 py-row-y">
         {queuePause ? (
           <>
@@ -656,8 +704,8 @@ function QueuePanel({ model, actions }: { model: ThreadFooterModel; actions: Thr
                   <QueuePauseIcon className="text-token-text-tertiary/70" />
                 </span>
                 <div className="text-size-chat min-w-0 flex-1 leading-4 text-token-foreground">
-                  {queuePause.pauseKind === "held"
-                    ? queuePause.pausedReason
+                  {queuePause.kind === "held"
+                    ? queuePause.reason
                     : intl.formatMessage({
                         id: "conversation.localConversationComposerShell.queueInterrupted",
                         defaultMessage: "Queue paused because you interrupted",
@@ -714,9 +762,6 @@ function QueuePanel({ model, actions }: { model: ThreadFooterModel; actions: Thr
             </span>
           </div>
         ) : null}
-        {outgoingFollowUpRows.map((row) => (
-          <OutgoingFollowUpRow key={row.launchId} row={row} />
-        ))}
         <DndContext
           sensors={sensors}
           collisionDetection={closestCenter}
@@ -724,18 +769,31 @@ function QueuePanel({ model, actions }: { model: ThreadFooterModel; actions: Thr
           onDragEnd={handleDragEnd}
         >
           <SortableContext items={queuedFollowUpIds} strategy={verticalListSortingStrategy}>
-            <AnimatePresence initial={false}>
-              {queuedFollowUpRows.map((row) => (
-                <QueuedFollowUpRow
-                  key={row.followUpId}
-                  row={row}
-                  actions={actions}
-                  isQueueingEnabled={model.isQueueingEnabled}
-                  threadId={threadId}
-                  canDrag={queuedFollowUpRows.length > 1 && !hasInFlightRow}
-                />
-              ))}
-            </AnimatePresence>
+            <ConversationImageScopeProvider
+              hostId={model.hostId}
+              cwd={model.conversation?.cwd ?? null}
+              composerTarget={null}
+              resolveRuntimeAttachment={model.provider?.resolveRuntimeAttachment}
+            >
+              <AnimatePresence initial={false}>
+                {queuedFollowUpRows.map((row) => (
+                  <QueuedFollowUpRow
+                    key={row.clientUserMessageId ?? row.followUpId}
+                    row={row}
+                    actions={actions}
+                    isQueueingEnabled={model.isQueueingEnabled}
+                    threadId={threadId}
+                    queueReadFailed={queueStatus === "error"}
+                    canDrag={
+                      !row.preloading &&
+                      !row.outgoing &&
+                      queuedFollowUpIds.length > 1 &&
+                      !hasInFlightRow
+                    }
+                  />
+                ))}
+              </AnimatePresence>
+            </ConversationImageScopeProvider>
           </SortableContext>
         </DndContext>
         {model.composerShell.queuedFollowUpHasPreviousPage ||
@@ -1027,25 +1085,32 @@ function ScopedLocalConversationComposerShell({
     fallbackId: LOCAL_CONVERSATION_FIXED_ABOVE_COMPOSER_QUEUE_PORTAL_ID,
     conversationId: model.threadId,
   });
+  const mountQueuePanel =
+    model.composerShell.queuedFollowUpRows.length > 0 ||
+    Boolean(model.composerShell.queuedFollowUpPause);
   const showQueuePanel =
-    model.composerShell.outgoingFollowUpRows.length > 0 ||
-    model.composerShell.queuedFollowUpRows.length > 0;
+    model.composerShell.queuedFollowUpRows.some((row) => !row.preloading) ||
+    Boolean(model.composerShell.queuedFollowUpPause);
   const threadGoal = model.conversation?.threadGoal ?? null;
   const showThreadGoalStatusRow = threadGoal !== null && threadGoal.status !== "complete";
   const showAuxiliaryLaneStack = showQueuePanel || showThreadGoalStatusRow;
-  const auxiliaryLaneStack = showAuxiliaryLaneStack ? (
-    // Keep fill and blur on the framed layer: a filtered child can mask its
-    // curved stroke when the rail clips its contents.
-    <div
-      data-composer-auxiliary-rail="true"
-      className="relative order-2 flex min-w-0 flex-col divide-y divide-token-border/80 overflow-clip rounded-t-2xl border-x border-t border-token-border/80 bg-token-input-background/70 backdrop-blur-sm supports-[corner-shape:superellipse(1.5)]:[corner-shape:var(--codex-corner-shape)]"
-    >
-      {showQueuePanel ? <QueuePanel model={model} actions={actions} /> : null}
-      {showThreadGoalStatusRow ? (
-        <ThreadGoalStatusRow goal={threadGoal} hostId={model.hostId} actions={actions} />
-      ) : null}
-    </div>
-  ) : null;
+  const auxiliaryLaneStack =
+    mountQueuePanel || showThreadGoalStatusRow ? (
+      // Keep fill and blur on the framed layer: a filtered child can mask its
+      // curved stroke when the rail clips its contents.
+      <div
+        data-composer-auxiliary-rail={showAuxiliaryLaneStack ? "true" : undefined}
+        className={cn(
+          !showAuxiliaryLaneStack && "hidden!",
+          "relative order-2 flex min-w-0 flex-col divide-y divide-token-border/80 overflow-clip rounded-t-2xl border-x border-t border-token-border/80 bg-token-input-background/70 backdrop-blur-sm supports-[corner-shape:superellipse(1.5)]:[corner-shape:var(--codex-corner-shape)]",
+        )}
+      >
+        {mountQueuePanel ? <QueuePanel model={model} actions={actions} /> : null}
+        {showThreadGoalStatusRow ? (
+          <ThreadGoalStatusRow goal={threadGoal} hostId={model.hostId} actions={actions} />
+        ) : null}
+      </div>
+    ) : null;
   const showStatusStrip = shouldShowThreadComposerStatusStrip(model);
 
   return (

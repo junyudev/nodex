@@ -1,3 +1,7 @@
+import {
+  isCodexSteerOpeningNotSent,
+  isCodexSteerStopped,
+} from "../../../../../shared/codex-conversation-state/codex-owner-steer";
 import { readBrowserImageDragToken } from "../../../../../shared/browser/browser-image-drag";
 import { getIntl, useIntl } from "@/lib/i18n";
 import { resolveThreadInProgressFollowUpMode } from "@/lib/thread-composer-follow-up-mode";
@@ -70,8 +74,13 @@ import type {
   CodexThreadGoalMaterializedDraft,
 } from "@/lib/types";
 import type { ComposerPickedFile } from "../../../../../shared/ipc-api";
+import { CodexTurnDeliveryError } from "../../../../../shared/codex-conversation-state/codex-turn-delivery";
 import { DEFAULT_CODEX_HOST_ID } from "../../../../../shared/codex-host";
 import { codexImageFileIdFromSource } from "../../../../../shared/codex-image-input";
+import {
+  followUpRequiresNewTurn,
+  isStandaloneTurnCommand,
+} from "../../../../../shared/follow-up-turn-intent";
 import { splitCodexPromptAgentConfigLines } from "../../../../../shared/codex-prompt-preparation";
 import { dedupeCodexLiveFileAttachments } from "../../../../../shared/codex-live-file-attachments";
 import { useCommandKeymapState } from "@/lib/use-command-keymap-state";
@@ -1948,6 +1957,17 @@ function HydratedThreadComposer({
       pastedTextAttachments,
     ],
   );
+  const canSteerDraft = (draft: string) =>
+    Boolean(model.activeTurn?.turnId ?? model.activeTurn?.clientUserMessageId) &&
+    supportsConversationProviderControl(model.provider, "steer") &&
+    !followUpRequiresNewTurn({
+      text: draft,
+      hasAppModelContext: appModelContext.attachments.length > 0,
+      isImageEdit: imageEditDraft.mode !== null,
+      hasAttachmentsOrContext:
+        hasComposerAttachmentStateContent(attachmentState) ||
+        pageContext.offers.some((offer) => offer.included),
+    });
   const hasVisibleAppModelContext = appModelContext.attachments.some(isCodexAppModelContextVisible);
   const hasAppModelContextInput =
     hasVisibleAppModelContext ||
@@ -2680,7 +2700,8 @@ function HydratedThreadComposer({
         : Boolean(actions.onStartThreadForSession) && canStartNewThread;
     const goalDraftResult = buildComposerThreadGoalDraft({
       promptRaw: nextPrompt,
-      goalActionAvailable,
+      goalActionAvailable:
+        goalActionAvailable && (input.submitAction !== "queue" || goalModeActive),
       goalModeActive: preserveDraft || isImageEditFollowUp ? false : goalModeActive,
       hasAttachments: hasSubmittableComposerAttachmentState(effectiveAttachmentState),
     });
@@ -2797,9 +2818,8 @@ function HydratedThreadComposer({
     }
 
     const isSourceCurrent = workbenchOwner.holdPlace();
-    // A message to a chat that exists leaves the composer at once: one that starts a reply
-    // stands in the transcript, a follow-up beside the composer, in the person's own words while
-    // it is delivered. A failed delivery hands it back.
+    // A message to an existing chat leaves the composer at once. Its submitted action
+    // determines whether it appears in the transcript or waits in the queue.
     // A message sent while approvals wait answers them inside the running reply instead.
     const instantChat =
       model.conversation && !preserveDraft && !isImageEditFollowUp ? model.conversation : null;
@@ -2807,14 +2827,10 @@ function HydratedThreadComposer({
     const instantFollowUp: OutgoingFollowUpIntent | null =
       !instantChat ||
       !runningReply ||
-      !actions.followUpsKeepIdentity ||
       (queuedFollowUpEdit && actions.onReplaceQueuedFollowUp) ||
       (input.submitAction !== "queue" && input.submitAction !== "steer")
         ? null
-        : // A reply that has not started yet takes a steer after its message, as a queued one.
-          input.submitAction === "steer" && model.activeTurn?.turnId
-          ? "steer"
-          : "queue";
+        : input.submitAction;
     if (instantChat && (!model.isThreadRunning || instantFollowUp)) {
       const threadId = instantChat.threadId;
       const chatKey = model.composerChatKey;
@@ -2827,6 +2843,15 @@ function HydratedThreadComposer({
         originSessionId: chatSessionId ?? threadId,
         threadId,
         ...(instantFollowUp ? { followUp: instantFollowUp } : {}),
+        ...(instantFollowUp === "steer" && model.activeTurn
+          ? {
+              steerTarget: {
+                turnId: model.activeTurn.turnId,
+                clientUserMessageId: model.activeTurn.clientUserMessageId ?? null,
+                entityKey: model.activeTurn.entityKey,
+              },
+            }
+          : {}),
         prompt: nextPrompt,
         promptInput,
       });
@@ -2853,9 +2878,8 @@ function HydratedThreadComposer({
             }
           : null;
       const expectedTurnId = model.activeTurn?.turnId;
-      const submittedPresentation = instantFollowUp
-        ? undefined
-        : actions.onCaptureSubmissionPresentation?.();
+      const submittedPresentation =
+        instantFollowUp === "queue" ? undefined : actions.onCaptureSubmissionPresentation?.();
       const predictionSubmission = instantFollowUp ? null : composerPrediction.beforeSubmit();
       // A model chosen just before sending is saved first, and a chat still reconnecting
       // connects first; either failing is the send's.
@@ -2878,14 +2902,14 @@ function HydratedThreadComposer({
           });
           return;
         }
-        await ready;
-        if (
-          instantFollowUp === "steer" &&
-          expectedTurnId &&
-          !effectivePromptInput?.mcpAppModelContextAttachments?.length
-        ) {
+        if (instantFollowUp === "steer") {
+          if (effectivePromptInput?.mcpAppModelContextAttachments?.length)
+            throw new Error("App context requires a new reply");
           await actions.onSteerPrompt({
-            expectedTurnId,
+            expectedTurnId: expectedTurnId ?? undefined,
+            expectedOpeningMessageId: model.activeTurn?.clientUserMessageId ?? undefined,
+            submittedPresentation,
+            ready,
             prompt: nextPrompt,
             promptInput: effectivePromptInput,
             collaborationMode: model.selectedCollaborationMode,
@@ -2897,9 +2921,11 @@ function HydratedThreadComposer({
           collaborationMode: model.selectedCollaborationMode,
           promptInput: effectivePromptInput,
           submissionIdentity,
+          ready,
         });
       });
       completeSuccessfulSubmission(nextPrompt);
+      hasDraftContentRef.current = false;
       void delivered.then(
         async () => {
           if (predictionSubmission !== null)
@@ -2926,6 +2952,41 @@ function HydratedThreadComposer({
           await cleanupSubmittedPastedTextAttachments(submittedPastedTextFiles);
         },
         (error: unknown) => {
+          if (error instanceof CodexTurnDeliveryError && error.delivery.stage === "outcome-unknown")
+            return;
+          const openingFailure = {
+            message: intl.formatMessage({
+              id: "conversation.localConversationThreadComposer.steerOpeningNotSent",
+              defaultMessage: "The opening message for this steer was not sent",
+            }),
+            stage: "startingTurn" as const,
+          };
+          if (!instantFollowUp)
+            outgoingMessageOwner.rejectDependentSteers(
+              outgoing.clientUserMessageId,
+              openingFailure,
+            );
+          if (
+            instantFollowUp === "steer" &&
+            outgoingMessageOwner
+              .getSnapshot()
+              .submissions.some(
+                (submission) =>
+                  submission.launchId === outgoing.launchId && submission.phase === "failed",
+              )
+          )
+            return;
+          if (instantFollowUp === "steer" && isCodexSteerStopped(error)) {
+            outgoingMessageOwner.fail(outgoing.launchId, {
+              message: error instanceof Error ? error.message : openingFailure.message,
+              stage: "startingTurn",
+            });
+            return;
+          }
+          if (instantFollowUp === "steer" && isCodexSteerOpeningNotSent(error)) {
+            outgoingMessageOwner.fail(outgoing.launchId, openingFailure);
+            return;
+          }
           // Back into an empty composer it goes; a newer draft keeps its place, and the
           // message stays where it was shown, marked Not sent.
           if (composerMountedRef.current && !hasDraftContentRef.current) {
@@ -3078,30 +3139,19 @@ function HydratedThreadComposer({
               if (!preserveDraft) await finalizeEditedQueuedFollowUp();
             }
           } else if (input.submitAction === "steer") {
+            const submittedPresentation = actions.onCaptureSubmissionPresentation?.();
             await submitContext(async (mcpAppModelContextAttachments) => {
               const effectivePromptInput = withComposerModelContext(
                 promptInput,
                 nextPrompt,
                 mcpAppModelContextAttachments,
               );
-              if (effectivePromptInput?.mcpAppModelContextAttachments?.length) {
-                await actions.onEnqueueQueuedFollowUp(threadId, nextPrompt, {
-                  collaborationMode: model.selectedCollaborationMode,
-                  promptInput: effectivePromptInput,
-                });
-                return;
-              }
-              const expectedTurnId = model.activeTurn?.turnId;
-              // A reply that has not started yet takes the follow-up after its message.
-              if (!expectedTurnId) {
-                await actions.onEnqueueQueuedFollowUp(threadId, nextPrompt, {
-                  collaborationMode: model.selectedCollaborationMode,
-                  promptInput: effectivePromptInput,
-                });
-                return;
-              }
+              if (effectivePromptInput?.mcpAppModelContextAttachments?.length)
+                throw new Error("App context requires a new reply");
               await actions.onSteerPrompt({
-                expectedTurnId,
+                expectedTurnId: model.activeTurn?.turnId ?? undefined,
+                expectedOpeningMessageId: model.activeTurn?.clientUserMessageId ?? undefined,
+                submittedPresentation,
                 prompt: nextPrompt,
                 promptInput: effectivePromptInput,
                 collaborationMode: model.selectedCollaborationMode,
@@ -3207,6 +3257,14 @@ function HydratedThreadComposer({
           setBusyAction(null);
         },
         onError: (error) => {
+          if (
+            error instanceof CodexTurnDeliveryError &&
+            error.delivery.stage === "outcome-unknown"
+          ) {
+            if (!preserveDraft && !completedFirstSubmission)
+              completeSuccessfulSubmission(nextPrompt);
+            return true;
+          }
           optimisticImageEdit?.rollback();
           if (focusChat && firstSendFocusIntent) {
             composerDraftIntents.acknowledge(focusChat, firstSendFocusIntent);
@@ -3547,7 +3605,7 @@ function HydratedThreadComposer({
           nextPrompt.trim().length > 0 || hasSubmittableAttachments || goalModeActive,
         hasThreadGoal: goalModeActive || Boolean(model.conversation?.threadGoal),
         isQueueingEnabled: model.isQueueingEnabled,
-        supportsRunningFollowUps: supportsConversationProviderControl(model.provider, "steer"),
+        canSteerFollowUp: canSteerDraft(nextPrompt),
         latestTurnStatus,
         canResumeInterruptedTurn: false,
       });
@@ -4029,6 +4087,13 @@ function HydratedThreadComposer({
       return slashRowIds.length > 0;
     }
     if (action === "complete-query" || action === "insert-mention") {
+      if (
+        action === "insert-mention" &&
+        model.isThreadRunning &&
+        approvals.pending.length === 0 &&
+        isStandaloneTurnCommand(prompt)
+      )
+        return false;
       const highlightedRowId = resolvedInlineSlashHighlight.rowId;
       const item = slashSubmenuItems.find((candidate) => candidate.id === highlightedRowId);
       const match = slashMatches.find((candidate) => candidate.command.id === highlightedRowId);
@@ -4099,24 +4164,12 @@ function HydratedThreadComposer({
     }
 
     const hasMultilinePrompt = prompt.includes("\n");
-    const actionState = resolveStageThreadsComposerActionState({
-      canSendPrompt: !sendHeld && (model.conversation !== null || canStartNewThread),
-      isThreadRunning: model.isThreadRunning,
-      busyAction,
-      hasDraftContent: prompt.trim().length > 0 || hasAttachments || goalModeActive,
-      hasThreadGoal: goalModeActive || Boolean(model.conversation?.threadGoal),
-      isQueueingEnabled: model.isQueueingEnabled,
-      supportsRunningFollowUps: supportsConversationProviderControl(model.provider, "steer"),
-      latestTurnStatus,
-      canResumeInterruptedTurn,
-    });
-
     const submitIntent = resolveComposerSubmitIntentFromKeyDown({
       enterBehavior: model.composerEnterBehavior,
       hasMultilinePrompt,
       isThreadRunning: model.isThreadRunning,
-      primarySubmitAction: actionState.primarySubmitAction,
-      alternateSubmitAction: actionState.alternateSubmitAction,
+      primarySubmitAction: composerActionState.primarySubmitAction,
+      alternateSubmitAction: composerActionState.alternateSubmitAction,
       key: event.key,
       ctrlKey: event.ctrlKey,
       metaKey: event.metaKey,
@@ -4142,9 +4195,13 @@ function HydratedThreadComposer({
   };
 
   const hasDraftContent = prompt.trim().length > 0 || hasSubmittableAttachments || goalModeActive;
+  const hasDraftToProtect =
+    prompt.trim().length > 0 ||
+    hasSubmittableComposerAttachmentState(attachmentState) ||
+    goalModeActive;
   useLayoutEffect(() => {
-    hasDraftContentRef.current = hasDraftContent;
-  }, [hasDraftContent]);
+    hasDraftContentRef.current = hasDraftToProtect;
+  }, [hasDraftToProtect]);
   // Writing to an idle chat starts its Agent, so the message finds it ready.
   const prewarm = actions.onPrewarm;
   const canPrewarm =
@@ -4249,7 +4306,7 @@ function HydratedThreadComposer({
       hasDraftContent: hasComposerContent,
       hasThreadGoal: goalModeActive || Boolean(model.conversation?.threadGoal),
       isQueueingEnabled: model.isQueueingEnabled,
-      supportsRunningFollowUps: supportsConversationProviderControl(model.provider, "steer"),
+      canSteerFollowUp: canSteerDraft(prompt),
       latestTurnStatus,
       canResumeInterruptedTurn,
       interruptUnavailableReason: model.provider?.interruptUnavailableReason ?? null,
@@ -4322,7 +4379,9 @@ function HydratedThreadComposer({
           prompt: "",
           browserAnnotations: annotations,
           submitAction: model.isThreadRunning
-            ? resolveThreadInProgressFollowUpMode({ isQueueingEnabled: model.isQueueingEnabled })
+            ? canSteerDraft("")
+              ? resolveThreadInProgressFollowUpMode({ isQueueingEnabled: model.isQueueingEnabled })
+              : "queue"
             : "send",
         },
         [],

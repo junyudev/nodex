@@ -122,14 +122,17 @@ function LocalConversationTurnEntryComponent({
     !isCodexTimelineTurnEntry(entry) || entry.timelineSlice.includeTurnExtras;
   const materializedEntry = useMemo<VisibleConversationTurnEntry | null>(() => {
     if (!turn) return null;
-    const visibleTurn =
+    const outgoingSteers = entry.outgoingSteerItems;
+    let items =
       approvals.suppressedItemIds.size > 0
-        ? {
-            ...turn,
-            items: turn.items.filter((item) => !approvals.suppressedItemIds.has(item.itemId)),
-          }
-        : turn;
-    return { ...entry, turn: visibleTurn };
+        ? turn.items.filter((item) => !approvals.suppressedItemIds.has(item.itemId))
+        : turn.items;
+    if (outgoingSteers?.length) items = [...items, ...outgoingSteers];
+    return {
+      ...entry,
+      turn:
+        items === turn.items ? turn : { ...turn, items, itemIds: items.map((item) => item.itemId) },
+    };
   }, [entry, turn, approvals.suppressedItemIds]);
   const isTimelineEntry = isCodexTimelineTurnEntry(entry);
   const allowUserActions = !isTimelineEntry || entry.timelineUserActions;
@@ -384,6 +387,7 @@ export const LocalConversationTurnEntry = memo(
     (isNormalizedConversationTurnEntry(left.entry)
       ? left.entry === right.entry
       : !isNormalizedConversationTurnEntry(right.entry) && left.entry.turn === right.entry.turn) &&
+    left.entry.outgoingSteerItems === right.entry.outgoingSteerItems &&
     left.entry.requests === right.entry.requests &&
     left.entry.turnKey === right.entry.turnKey &&
     left.entry.turnSearchKey === right.entry.turnSearchKey &&

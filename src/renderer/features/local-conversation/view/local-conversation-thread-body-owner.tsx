@@ -68,7 +68,12 @@ import {
   projectNormalizedTimelineEntries,
   type CodexTimelineViewEntry,
 } from "../projection/normalized-timeline-entries";
-import { readCanonicalClientUserMessageId } from "../../conversation-launch/outgoing-message-owner";
+import { readConversationFollowUpTurns } from "../use-conversation-body-presentation";
+import { useOutgoingFollowUps } from "../../conversation-launch/use-outgoing-message";
+import {
+  projectOutgoingFollowUps,
+  readCanonicalClientUserMessageId,
+} from "../../conversation-launch/outgoing-message-owner";
 import type {
   ThreadBodyModel,
   ThreadBodyUiStateOverrides,
@@ -928,15 +933,64 @@ export function LocalConversationThreadBodyOwner({
       turnEntries,
     ],
   );
+  const outgoingFollowUps = useOutgoingFollowUps(threadId);
+  const transcriptEntries = useMemo(() => {
+    if (!outgoingFollowUps.some((submission) => submission.followUp === "steer"))
+      return timelineProjection.entries;
+    const { steers: byTurn, detached } = projectOutgoingFollowUps({
+      followUps: outgoingFollowUps,
+      turns: readConversationFollowUpTurns(transcriptStructure, turns),
+      openingTurn: retainedOutgoingMessage,
+    });
+    if (byTurn.size === 0 && detached.length === 0) return timelineProjection.entries;
+    // Native timeline sections can split a Turn. Append to its final transcript segment.
+    const entries = timelineProjection.entries.map((entry, index, entries) => {
+      if (isCodexRealtimeTimelineEntry(entry)) return entry;
+      const key = isNormalizedConversationTurnEntry(entry)
+        ? entry.historyEntityKey
+        : (entry.turn.entityKey ?? entry.turnId);
+      const items = byTurn.get(key);
+      if (
+        !items ||
+        entries.some(
+          (later, position) =>
+            position > index &&
+            !isCodexRealtimeTimelineEntry(later) &&
+            (isNormalizedConversationTurnEntry(later)
+              ? later.historyEntityKey
+              : (later.turn.entityKey ?? later.turnId)) === key,
+        )
+      )
+        return entry;
+      return { ...entry, outgoingSteerItems: items };
+    });
+    return [
+      ...entries,
+      ...detached.map((turn) => ({
+        turn,
+        turnId: null,
+        turnKey: turn.entityKey!,
+        turnSearchKey: turn.entityKey!,
+        requests: [],
+        isMostRecentTurn: false,
+      })),
+    ];
+  }, [
+    outgoingFollowUps,
+    retainedOutgoingMessage,
+    timelineProjection.entries,
+    transcriptStructure,
+    turns,
+  ]);
   const displayedTurnEntries = useMemo(
     () =>
-      timelineProjection.entries.filter(
+      transcriptEntries.filter(
         (entry): entry is ConversationTurnListEntry => !isCodexRealtimeTimelineEntry(entry),
       ),
-    [timelineProjection.entries],
+    [transcriptEntries],
   );
   const virtualizedEntries = useMemo<LocalConversationVirtualizedTurnListEntry[]>(() => {
-    const groups = timelineProjection.entries.map((entry) =>
+    const groups = transcriptEntries.map((entry) =>
       isCodexRealtimeTimelineEntry(entry)
         ? []
         : isNormalizedConversationTurnEntry(entry)
@@ -956,11 +1010,11 @@ export function LocalConversationThreadBodyOwner({
         : groups,
     );
     if (turnPagination?.hasLoadedOldest === false || parentTurns.length > 0) timestamps.shift();
-    return timelineProjection.entries.map((entry, index) => ({
+    return transcriptEntries.map((entry, index) => ({
       ...entry,
       timestampSeparatorAtMs: timestamps[index] ?? null,
     }));
-  }, [parentTurns.length, timelineProjection.entries, turnPagination?.hasLoadedOldest]);
+  }, [parentTurns.length, transcriptEntries, turnPagination?.hasLoadedOldest]);
   const historyRows = useMemo(
     () =>
       timelineProjection.historyRows ??

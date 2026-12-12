@@ -1,3 +1,4 @@
+import { readItemClientId } from "../../../conversation-launch/outgoing-message-owner";
 import { FormattedMessage, defineMessage, useIntl, type IntlShape } from "@/lib/i18n";
 import { UserMessagePageReferences } from "../shared/user-message-page-references";
 import { ThreadTextSelectionAttachments } from "../thread-text-selection-attachments";
@@ -1203,10 +1204,7 @@ export function UserMessageBubble({
   );
   // A draft outlives a moment when the message cannot be edited, such as a Turn running.
   const isEditing = canEdit && editDraft !== null;
-  const clientUserMessageId =
-    block.entry.rawItem && typeof block.entry.rawItem === "object"
-      ? ((block.entry.rawItem as { readonly clientId?: unknown }).clientId ?? null)
-      : null;
+  const clientUserMessageId = readItemClientId(block.entry);
   // The opening prompt can reuse its render identity for a different native input.
   // Leave unknown prefixes ineligible rather than anchoring their changing search ordinal.
   const userMessageAnchorIdentity =
@@ -1295,6 +1293,7 @@ export function UserMessageBubble({
                 : attachments
             }
             unavailableImages={block.entry.unavailableImages ?? []}
+            preserveMessageIdentity={typeof clientUserMessageId === "string"}
           />
           <div className="group flex w-full flex-col items-end justify-end gap-1">
             <UserMessageDeliveryMarkers

@@ -1,3 +1,4 @@
+import { buildComposerQueuedFollowUpRows } from "./build-composer-follow-up-lane-model";
 import { describe, expect, test } from "vite-plus/test";
 import type {
   CodexConversationChildMembership,
@@ -454,13 +455,48 @@ describe("buildComposerShellModel", () => {
 
     expect(model.activeRequest?.request.requestId).toBe("user_input_active");
     expect(model.backgroundRequest?.request.requestId).toBe("question_background");
-    expect(model.outgoingFollowUpRows.length).toBe(0);
     expect(model.queuedFollowUpRows.length).toBe(1);
     expect(model.queuedFollowUpRows[0]?.displayText).toBe("Run validation next.");
     expect(model.backgroundAgentRows.length).toBe(1);
     expect(model.backgroundAgentRows[0]?.status).toBe("active");
     expect(model.showRequestCards).toBe(true);
     expect(model.showComposer).toBe(false);
+  });
+
+  test("both saved and pending queue rows observe the same submission visibility floor", () => {
+    const ready = buildConversationSnapshot().queuedFollowUps;
+    const imageSource = "data:image/png;base64,AA==";
+    const entry = {
+      deliveryOwner: "server",
+      threadId: "thread_1",
+      followUpId: "run-queued",
+      clientUserMessageId: "image-only",
+      prompt: "",
+      promptInput: { text: "", images: [{ source: imageSource }] },
+      createdAtMs: 100,
+      collaborationMode: null,
+      serviceTier: null,
+      summary: null,
+      pause: null,
+    } satisfies import("../../../../shared/codex-queued-follow-up-state").CodexQueuedFollowUp;
+    const queue = { ...ready, entries: [entry] };
+    expect(buildComposerQueuedFollowUpRows(queue, undefined, [], 99)).toMatchObject([
+      { preloading: true, imagePreviewSource: imageSource },
+    ]);
+    expect(buildComposerQueuedFollowUpRows(queue, undefined, [], 100)).toMatchObject([
+      { displayText: "1 image", imagePreviewSource: imageSource },
+    ]);
+    expect(
+      buildComposerQueuedFollowUpRows(
+        {
+          ...queue,
+          entries: [{ ...entry, pause: { kind: "failed", reason: "Send failed" } }],
+        },
+        undefined,
+        [],
+        99,
+      ),
+    ).toHaveLength(1);
   });
 
   test("preserves full queue projection state and summarizes attachment-only rows", () => {

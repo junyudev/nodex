@@ -427,9 +427,19 @@ describe("Agent Runtime stage commands", () => {
     const f = fixture();
     await f.actions.onSendCapturedFollowUp!("child", "Still queued");
     expect(f.onSideChatTitle).not.toHaveBeenCalled();
+    let observe!: () => void;
+    f.owner.whenObserved.mockReturnValueOnce(new Promise<void>((resolve) => (observe = resolve)));
     f.queueMessage.mockResolvedValueOnce({ sequence: 14, sideChatTitle: "First sent request" });
-    await f.actions.onSendCapturedFollowUp!("child", "First sent request");
-    expect(f.owner.whenObserved).toHaveBeenLastCalledWith(14);
+    const sent = f.actions.onSendCapturedFollowUp!("child", "First sent request");
+    await vi.waitFor(() => expect(f.owner.whenObserved).toHaveBeenCalledWith(14));
+    expect(f.onSideChatTitle).not.toHaveBeenCalled();
+    try {
+      await f.actions.onSendCapturedFollowUp!("child", "Another follow-up");
+      expect(f.onSideChatTitle).not.toHaveBeenCalled();
+    } finally {
+      observe();
+    }
+    await sent;
     expect(f.onSideChatTitle).toHaveBeenCalledExactlyOnceWith("First sent request");
   });
 

@@ -18,8 +18,8 @@ import type {
 } from "../thread-stage-types";
 import type { OutgoingMessage } from "../../conversation-launch/outgoing-message-owner";
 import {
-  buildComposerOutgoingFollowUpRows,
   buildComposerQueuedFollowUpRows,
+  formatPausedReason,
 } from "./build-composer-follow-up-lane-model";
 import {
   selectPrimaryBackgroundConversationRequest,
@@ -35,7 +35,8 @@ interface ExplicitBuildComposerShellModelInput {
   canonicalRequests?: CodexCanonicalServerRequest[];
   /** Follow-ups the person sent that the chat has not shown yet. */
   outgoingFollowUps?: readonly OutgoingMessage[];
-  queuedFollowUps: CodexQueuedFollowUp[];
+  queueVisibilityCutoff?: number;
+  queuedFollowUps?: readonly CodexQueuedFollowUp[];
   queuedFollowUpProjection?: CodexQueuedFollowUpProjection;
   childMemberships: CodexConversationChildMembership[];
   /** Complete ordered descendants from the scoped Subagent Directory, when available. */
@@ -142,7 +143,7 @@ export function buildComposerShellModel(
     status: "ready",
     ledgerRevision: 0,
     projectionRevision: 0,
-    entries: normalized.queuedFollowUps,
+    entries: normalized.queuedFollowUps ?? [],
     inFlightFollowUpId: null,
     editingFollowUpId: null,
     error: null,
@@ -152,7 +153,6 @@ export function buildComposerShellModel(
     return {
       activeRequest: null,
       backgroundRequest: null,
-      outgoingFollowUpRows: [],
       queuedFollowUpRows: [],
       backgroundAgentRows: [],
       showRequestCards: false,
@@ -197,12 +197,20 @@ export function buildComposerShellModel(
         }
       : null,
     backgroundRequest,
-    outgoingFollowUpRows: buildComposerOutgoingFollowUpRows(
-      normalized.outgoingFollowUps ?? [],
+    queuedFollowUpRows: buildComposerQueuedFollowUpRows(
+      queuedFollowUpProjection,
       intl,
+      normalized.outgoingFollowUps,
+      normalized.queueVisibilityCutoff,
     ),
-    queuedFollowUpRows: buildComposerQueuedFollowUpRows(queuedFollowUpProjection, intl),
     queuedFollowUpStatus: queuedFollowUpProjection.status,
+    queuedFollowUpPause:
+      queuedFollowUpProjection.pause?.kind === "held"
+        ? {
+            kind: "held",
+            reason: formatPausedReason(queuedFollowUpProjection.pause.reason, intl) ?? "",
+          }
+        : queuedFollowUpProjection.pause,
     queuedFollowUpLedgerRevision: queuedFollowUpProjection.ledgerRevision,
     queuedFollowUpError: queuedFollowUpProjection.error,
     queuedFollowUpHasNextPage: queuedFollowUpProjection.hasNextPage,

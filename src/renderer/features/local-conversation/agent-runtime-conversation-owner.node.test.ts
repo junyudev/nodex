@@ -1261,7 +1261,7 @@ describe("Agent Runtime keyed transcript reads", () => {
           entries: messages.slice(offset, offset + 25).map((message, index) => ({
             runId: message.runId,
             userMessageId: message.id,
-            userItemId: offset + index === 6 ? "queued-user:6" : null,
+            userItemId: null,
             queuePosition: offset + index,
             held: false,
             requestedAt: at,
@@ -1317,7 +1317,10 @@ describe("Agent Runtime keyed transcript reads", () => {
     expect(readRunMessage).not.toHaveBeenCalled();
     expect(attachment).not.toHaveBeenCalled();
     expect(owner.getSnapshot().view?.queuedFollowUps.entries[6]?.promptInput?.images).toEqual([
-      { caption: "Queue.png", source: "nodex-runtime-image:thread/queued-user%3A6/queue-image" },
+      {
+        caption: "Queue.png",
+        source: "nodex-runtime-image:thread/queued-message%3Amessage%3A6/queue-image",
+      },
     ]);
     expect(await owner.readQueuedInput("queue:6")).toEqual({
       text: words(6),
@@ -1328,7 +1331,7 @@ describe("Agent Runtime keyed transcript reads", () => {
     expect(attachment).toHaveBeenCalledExactlyOnceWith({
       ...target,
       sourceThreadId: "thread",
-      itemId: "queued-user:6",
+      itemId: "queued-message:message:6",
       attachmentId: "queue-image",
       variant: "original",
     });

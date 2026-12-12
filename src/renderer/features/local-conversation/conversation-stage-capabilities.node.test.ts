@@ -147,6 +147,7 @@ describe("remote codex stage actions", () => {
       { projectId: "project", promptInput: { text: "Exact input" } },
       undefined,
       submissionIdentity,
+      expect.any(Function),
     );
     const images = [{ source: "file-service://kept" }, { source: "nodex://assets/new.png" }];
     await actions.onEditUserTurn({
@@ -161,6 +162,50 @@ describe("remote codex stage actions", () => {
       actions.onRemoveQueuedFollowUp("foreign-thread", "queued-message"),
     ).rejects.toThrow("identity changed");
     expect(removeQueuedFollowUp).toHaveBeenCalledExactlyOnceWith("remote-thread", "queued-message");
+  });
+
+  it("Stop waits for native opening admission while the opening and steer receipts remain outstanding", async () => {
+    const gate = () => {
+      let release!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return { release, pending };
+    };
+    const openingReady = gate();
+    const openingReply = gate();
+    const steerReply = gate();
+    const startTurn = vi.fn<RemoteActionsInput["control"]["startTurn"]>(
+      async (_thread, _prompt, _options, _presentation, _identity, admitted) => {
+        admitted?.();
+        return openingReply.pending;
+      },
+    );
+    const interruptTurn = vi.fn(async () => true);
+    const actions = createRemoteCodexStageActions({
+      hostId: "ssh:owned",
+      threadId: "opening-admission-thread",
+      projectId: null,
+      control: { startTurn, interruptTurn, steerFollowUp: () => steerReply.pending },
+      host: { onQueueingEnabledChange: vi.fn(), onOpenThread: vi.fn() },
+    } as unknown as RemoteActionsInput);
+    const opening = actions.onSendPrompt("Begin", { ready: openingReady.pending });
+    const steer = actions.onSteerPrompt({
+      prompt: "Follow up",
+      expectedOpeningMessageId: "opening",
+    });
+    try {
+      const stopped = actions.onInterruptTurn();
+      expect(interruptTurn).not.toHaveBeenCalled();
+      openingReady.release();
+      await stopped;
+      expect(interruptTurn).toHaveBeenCalledExactlyOnceWith("opening-admission-thread", undefined);
+    } finally {
+      openingReady.release();
+      openingReply.release();
+      steerReply.release();
+      await Promise.all([opening, steer]);
+    }
   });
 
   it("names a remote side chat only after its first send succeeds, using the submitted request", async () => {
