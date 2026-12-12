@@ -136,6 +136,12 @@ export interface AgentRuntimeLaunchResult {
   readonly threadId: string;
 }
 
+/** A fork, and where its working copy moved when it took its own worktree. */
+export interface AgentRuntimeForkResult extends AgentRuntimeLaunchResult {
+  readonly sourceSessionId: string;
+  readonly relocation: import("./execution-workspace-path").WorkspaceRelocation | null;
+}
+
 export interface AgentRuntimeConversation {
   readonly waitingAdmissions?: AgentRuntimeOperations["thread.read-details"]["output"]["waitingAdmissions"];
   readonly sessionId: string;
@@ -543,7 +549,7 @@ export interface AgentRuntimeIpcApi {
   };
   "agent-runtime:session:fork": {
     args: [input: AgentRuntimeForkInput];
-    result: AgentRuntimeLaunchResult & { readonly sourceSessionId: string };
+    result: AgentRuntimeForkResult;
   };
   "agent-runtime:session:merge-back": {
     args: [input: AgentRuntimeMergeBackInput];

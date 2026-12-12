@@ -2,7 +2,7 @@ import { makeInboxSkills } from "./inbox-skills";
 import { deliverChatLaunch } from "../work-application/chat-launch-delivery";
 import { createHash } from "node:crypto";
 import { relative, resolve } from "node:path";
-import { isExecutionWorkspacePathWithinRoot } from "../../main/codex/codex-execution-workspace-roots";
+import { isExecutionWorkspacePathWithinRoot } from "../../shared/execution-workspace-path";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";

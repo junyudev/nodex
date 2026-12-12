@@ -1,0 +1,1 @@
+Forking a chat now brings its side panel along. The fork opens with the same tabs, groups and layout beside it, so the Pages, files, Browser pages and terminals you were working with are already there. A fork in a new worktree opens its files from that worktree, and its Browser pages and terminals are its own, independent of the chat it came from.

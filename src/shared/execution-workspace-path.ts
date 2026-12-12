@@ -53,6 +53,24 @@ export function rewriteExecutionWorkspacePath(input: {
   return suffix ? `${input.targetPrimary.replace(/[\\/]+$/, "")}/${suffix}` : input.targetPrimary;
 }
 
+/**
+ * A fork that moved into its own worktree: the checkout root it was forked from and the worktree
+ * root that stands in for it. Paths inside `from` mean the same files under `to`.
+ */
+export interface WorkspaceRelocation {
+  readonly from: string;
+  readonly to: string;
+}
+
+/** Moves a path inside the relocated checkout to the same place in its worktree; others stay. */
+export function relocateWorkspacePath(path: string, relocation: WorkspaceRelocation): string {
+  return rewriteExecutionWorkspacePath({
+    path,
+    sourcePrimary: relocation.from,
+    targetPrimary: relocation.to,
+  });
+}
+
 function dedupeExecutionWorkspaceRoots(roots: readonly string[]): string[] {
   const seen = new Set<string>();
   return roots.filter((root) => {

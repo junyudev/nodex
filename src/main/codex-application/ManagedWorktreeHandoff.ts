@@ -21,7 +21,7 @@ import { CodexAppServerCapabilities } from "../codex-runtime/CodexAppServerCapab
 import {
   isExecutionWorkspacePathWithinRoot,
   rewriteExecutionWorkspaceRoots,
-} from "../codex/codex-execution-workspace-roots";
+} from "../../shared/execution-workspace-path";
 import type {
   CodexThreadExecutionLocation,
   CodexThreadHandoffJournalEntry,

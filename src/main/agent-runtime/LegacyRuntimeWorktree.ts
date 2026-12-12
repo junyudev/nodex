@@ -6,7 +6,7 @@ import {
   linkedGitWorktreeRoot,
   LINKED_GIT_WORKTREE_PROBE,
 } from "../codex/codex-linked-git-worktree";
-import { isExecutionWorkspacePathWithinRoot } from "../codex/codex-execution-workspace-roots";
+import { isExecutionWorkspacePathWithinRoot } from "../../shared/execution-workspace-path";
 import {
   isManagedWorktreeAllocationPath,
   legacyManagedWorktreeRoot,

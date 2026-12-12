@@ -258,6 +258,34 @@ durable surface bound to that chat. A file viewer is a durable surface bound to 
 selected workspace file. Restoring an unreachable app keeps its tab or route so the
 person can retry or open Customize.
 
+### Fork chat carries its side panel
+
+A fork starts with the side panel its source chat has in the window that forks it, so the work
+around the conversation carries on in the fork. The fork's Scene takes the same right and bottom
+panels: their groups and splits, tab order, selected tabs, open or closed state, size, side, full
+width, maximized group, focused panel and floating composer placement. Forking from an earlier
+reply still takes the panel as it is when the fork is made. Each tab follows as the fork can use it:
+
+- Pages, Page files, Views, Canvases, GitHub issues and pull requests, Aerial view and Customize
+  items open the same resource in a tab of the fork's own.
+- Files open the same files. When the fork takes a worktree of its own, a path inside the source's
+  checkout opens the same path in the fork's worktree, and a path outside it is unchanged. How a file
+  is viewed follows; unsaved edits and a reveal the source had yet to show stay with the source.
+- A Browser tab opens the same address and device toolbar as an independent page of the fork, as
+  `Duplicate` does. A page the source's Agent drove becomes an ordinary Browser tab of the fork.
+- A Terminal tab opens a new shell in the fork's folder; no process or output is copied.
+- Review shows the fork's own changes.
+- A plugin app bound to the chat binds to the fork; one bound to a file follows the file.
+- Side chats and the image editor belong to the source and stay there.
+
+A tab that does not follow leaves its group as closing it would, and a panel left with no tab
+closes. The source keeps its panel as it was. A fork a person makes from the sidebar,
+`Chat actions`, `/fork` or a reply takes the panel in the window it was made from, whether or not it
+opens there; an Agent's `fork_session` takes it in the window that shows the source chat
+([Agent interface](agent-interface-behavior.md)). A fork that already has tabs of its own in that
+window keeps them. Other windows, and a fork the Inbox starts for a message, begin with the default
+panel; the Inbox opens the message's Pages beside that fork instead.
+
 ### Link opening
 
 The Desktop Profile owns separate web and local URL destinations plus the
@@ -592,7 +620,7 @@ another site, the page it is embedded in. Nodex never shows them as a system dia
 - Sidebar sorting is one end-to-end row/composition contract, not a visual wrapper. Every lane that presents or moves a Project or Chat must keep the shared row renderer—without a lane-specific fallback row—inside the existing gesture owner and sortable context, with its semantic container, stable row or placement identity, canonical ordered item identities, and exact next-item boundary. Source and destination eligibility, center-versus-edge hit targets, insertion indicators, pointer and keyboard movement, optimistic handoff, and Core persistence change together. A row that only enables HTML dragging or `useSortable` is not integrated. Adding or reparenting a lane requires focused behavior coverage for same-lane reorder and every supported inbound and outbound move, including empty and collapsed destinations.
 - Desktop Project and Chat sidebar menus use one declarative action model rendered by the operating system for both row context-clicks and matching overflow triggers. The browser build retains the existing app-owned Project dropdown fallback. Project order is Pin, Edit, organization actions, chat actions, then Remove; Chat order is primary actions, Project/Section organization, sharing/copy actions, then window actions. Unsupported conditional capabilities are omitted rather than shown as inert substitutes. Every top-level action uses its dedicated app-owned geometry, selected custom Sections use the native `✓` label convention, displayed shortcuts are not registered a second time, and `Open in` includes only detected applications with their color application icons.
 - The thread page content frame draws no border of its own and forces the frame top offset to `0px`, so the thread title row starts at the top instead of below an empty toolbar band. Main and side chats share a 40px top gradient fixed to each conversation pane at every width and scroll position, including while the contextual sidebar or regular right panel is open. It blends the main surface through 82%, 48%, and 12% opacity at 10%, 30%, and 60% of its height, ending transparent. It does not intercept input; browser mode hides it. A full-width right panel hides the primary conversation's gradient while retaining the side chat's own gradient. The global top-right controls are reserved inside the main thread title row through the thread header right-reserve area. The title grows to fill the row, and `Chat actions` trails it directly before the summary toggle.
-- Started chats expose the same `Fork` destinations in the sidebar context menu and header `Chat actions`: the current directory, labeled `Fork chat in same worktree` for a managed worktree, and `Fork chat in new worktree` when a local Git repository is available. Both invoke the Session's execution owner and open the returned canonical Session; right-clicking a different row never forks the active chat by mistake. The composer also offers `/fork` for supported chats. See [Agent Runtime behavior](agent-runtime-behavior.md) for source-history selection and capability rules.
+- Started chats expose the same `Fork` destinations in the sidebar context menu and header `Chat actions`: the current directory, labeled `Fork chat in same worktree` for a managed worktree, and `Fork chat in new worktree` when a local Git repository is available. Both invoke the Session's execution owner and open the returned canonical Session with its source's [side panel](#fork-chat-carries-its-side-panel); right-clicking a different row never forks the active chat by mistake. The composer also offers `/fork` for supported chats. See [Agent Runtime behavior](agent-runtime-behavior.md) for source-history selection and capability rules.
 - Started Runtime chats also offer `Clear context` in header `Chat actions`, after the new-work actions, and `/clear` in the composer. The chat keeps its Scene, panels, and Session; see [Agent Runtime behavior](agent-runtime-behavior.md#clearing-context).
 - Do not reintroduce the stage rail, a hard-coded Project Home, or fake host Sessions as compatibility layers. Inbox, Database, Page Stage, Canvas Stage, Conversation, Review, Files, Browser, and Terminal remain reusable bodies behind the closed owner-scoped Scene surface union.
 

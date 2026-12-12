@@ -9,7 +9,7 @@ import { MainConfig } from "../../app/MainConfig";
 import { CodexClientThreadIdentity } from "../../codex-application/CodexClientThreadIdentity";
 import { CodexForkSidePanelTransfer } from "../../codex-application/CodexForkSidePanelTransferRuntime";
 import { CodexPendingWorktreeRuntime } from "../../codex-application/CodexPendingWorktreeRuntime";
-import { executionWorkspacePathKey } from "../../codex/codex-execution-workspace-roots";
+import { executionWorkspacePathKey } from "../../../shared/execution-workspace-path";
 import { allocateCodexPendingWorktreeRequest } from "../../codex/codex-pending-worktree-request";
 import { ElectronIpc, mapElectronIpcHandlers } from "../../platform/electron/ElectronIpc";
 import { requireTrustedAppRendererSender } from "../../platform/electron/TrustedRendererSender";

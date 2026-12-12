@@ -201,6 +201,19 @@ for (const kind of ["claude", "opencode"] as const) {
           .modelSelection.instanceId,
       ).toBe(instanceConfigId);
 
+      // The fork starts with the source chat's side panel.
+      await page.getByRole("button", { name: "New tab", exact: true }).click();
+      await page
+        .locator("[data-new-tab-scroll-root]")
+        .getByRole("button", { name: /^Files/u })
+        .click();
+      // Panel tabs sit in the window's title bar; only the selected chat's are visible.
+      const filesTab = page
+        .getByRole("tab", { name: "Files", exact: true })
+        .filter({ visible: true });
+      await expect(filesTab).toBeVisible();
+      await screenshot(page, testInfo, `${kind}-source-side-panel.png`);
+
       await page.getByRole("button", { name: "Chat actions", exact: true }).click();
       await page.getByRole("menuitem", { name: "Fork", exact: true }).hover();
       const fork = page.getByRole("menuitem", { name: "Fork chat", exact: true });
@@ -211,6 +224,8 @@ for (const kind of ["claude", "opencode"] as const) {
       await screenshot(page, testInfo, `${kind}-header-fork.png`);
       await fork.click();
       const firstForkId = await waitForForkSession(page, sourceId);
+      await expect(filesTab).toBeVisible();
+      await screenshot(page, testInfo, `${kind}-fork-side-panel.png`);
       const firstFork = await invoke(page, "project-sessions:get", firstForkId);
       expect(firstFork?.projectId).toBe(source?.projectId);
       expect(firstFork?.executionRef?.threadId).toBeTruthy();
@@ -256,7 +271,10 @@ for (const kind of ["claude", "opencode"] as const) {
 
       // Chromium cannot click an OS-native menu. Right-click the real inactive sidebar row,
       // then select the real Electron MenuItem through its installed native click callback.
-      const sourceRow = page.locator(`[data-app-action-sidebar-thread-id="${sourceId}"]`);
+      // A started chat's row is keyed by its root Thread.
+      const sourceRow = page.locator(
+        `[data-app-action-sidebar-thread-id="${source?.executionRef?.threadId}"]`,
+      );
       await expect(sourceRow).toBeVisible();
       await expect(sourceRow).toHaveAttribute("data-app-action-sidebar-thread-active", "false");
       const selectedMenu = harness.application.evaluate(

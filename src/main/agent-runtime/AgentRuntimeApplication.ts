@@ -8,7 +8,7 @@ import { parseCodexHeartbeatAssistantMessage } from "../../shared/automation-hea
 import { resolveCodexTurnNotificationReply } from "../../shared/codex-thread-notification";
 import { CHAT_REPLY_PREVIEW_BATCH_LIMIT } from "../../shared/chat-reply-preview";
 import { antigravityAgent } from "../../shared/agents/antigravity";
-import { isAbsolute } from "node:path";
+import { dirname, isAbsolute, relative, sep } from "node:path";
 import { NEW_CHAT_TITLE } from "../../shared/session-title";
 import { CODEX_APP_LOCAL_HOST_ID } from "../codex/codex-app-meta-thread-tools";
 import { INBOX_FORK_LAUNCH_PREFIX } from "../../shared/inbox";
@@ -54,7 +54,7 @@ import type {
 } from "../agent-backend/NativeSessionWorkspace";
 import { makeLegacyRuntimeWorktree } from "./LegacyRuntimeWorktree";
 import { ExecutionHostRuntime } from "../codex-application/ExecutionHostRuntime";
-import { isExecutionWorkspacePathWithinRoot } from "../codex/codex-execution-workspace-roots";
+import { isExecutionWorkspacePathWithinRoot } from "../../shared/execution-workspace-path";
 import type { CodexThreadExecutionLocation } from "../codex/codex-thread-handoff-journal";
 import { nativeSelectionFromState } from "../agent-backend/NativeSessionState";
 import type { components } from "@nodex/core-protocol";
@@ -130,6 +130,7 @@ import type {
   AgentRuntimeMessage,
   AgentRuntimeLaunch,
   AgentRuntimeLaunchResult,
+  AgentRuntimeForkResult,
   AgentRuntimeSessionTarget,
   AgentRuntimePrewarmInput,
   AgentRuntimeWorkspaceMissingRetryInput,
@@ -174,6 +175,20 @@ const localExecutionLocation = (
   projectId: string | null,
   location: NativeSessionWorkspaceLocation,
 ): CodexThreadExecutionLocation => ({ ...location, hostId: "local", projectId });
+
+/** The worktree preserves the cwd relative to the checkout, including on a replay without a lease. */
+function forkRelocation(
+  sourceCwd: string | null,
+  location: CodexThreadExecutionLocation | undefined,
+): AgentRuntimeForkResult["relocation"] {
+  if (!sourceCwd || !location?.managedWorktreePath) return null;
+  const to = location.managedWorktreePath;
+  if (!isExecutionWorkspacePathWithinRoot(location.cwd, to)) return null;
+  const suffix = relative(to, location.cwd);
+  const from = suffix ? suffix.split(sep).reduce(dirname, sourceCwd) : sourceCwd;
+  if (relative(from, sourceCwd) !== suffix || !relative(from, to)) return null;
+  return { from, to };
+}
 
 const checkoutExecutionLocation = (
   projectId: string | null,
@@ -3161,6 +3176,16 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
         sessionId: input.sessionId,
       }),
     );
+    const result = (
+      projectId: string | null,
+      relocation: AgentRuntimeForkResult["relocation"],
+    ): AgentRuntimeForkResult => ({
+      sourceSessionId: input.source.sessionId,
+      sessionId: input.sessionId,
+      threadId,
+      projectId,
+      relocation,
+    });
     const worktreeCommandId = commandId("fork-workspace", { requestId: input.requestId });
     const sameDirectoryCommandId = commandId("fork-same-directory", { requestId: input.requestId });
     const previous = yield* lookupDestinationBinding(input.sessionId);
@@ -3179,13 +3204,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
       const replay = yield* connection.request("thread.read", {
         threadId: replayBinding.runtime_thread_id,
       });
-      if (replay && !replay.deletedAt)
-        return {
-          sourceSessionId: input.source.sessionId,
-          sessionId: input.sessionId,
-          threadId: replay.id,
-          projectId: replayBinding.project_id ?? null,
-        };
+      if (replay && !replay.deletedAt) return result(replayBinding.project_id ?? null, null);
     }
     const destination = input.inbox ? yield* workspace.getProjectSession(input.sessionId) : null;
     const existing = yield* connection.request("thread.read", { threadId });
@@ -3223,13 +3242,23 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
           input.inbox.newWorktree === false ||
           worktree?.status === "accepted" ||
           sameDirectory?.status === "accepted"
-        )
-          return {
-            sourceSessionId: input.source.sessionId,
-            sessionId: input.sessionId,
-            projectId: destination.projectId,
-            threadId,
-          };
+        ) {
+          // Presentation metadata must not make a committed Inbox fork depend on a live source.
+          const sourceThreadId = agentRuntimeForkSource(existing);
+          const source =
+            worktree?.status === "accepted" && sourceThreadId
+              ? yield* connection
+                  .request("thread.read", { threadId: sourceThreadId })
+                  .pipe(Effect.orElseSucceed(() => null))
+              : null;
+          return result(
+            destination.projectId,
+            forkRelocation(
+              source?.executionLocation?.cwd ?? source?.worktreePath ?? null,
+              existing.executionLocation,
+            ),
+          );
+        }
       }
       const sourceSession = yield* workspace.getProjectSession(input.source.sessionId);
       if (!sourceSession) return yield* forkRefusal("The source chat no longer exists");
@@ -3430,13 +3459,12 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
           threadId: source.threadId,
         }),
       });
-    yield* targetInfo(connection, { sessionId: input.sessionId, threadId }, true);
-    return {
-      sourceSessionId: input.source.sessionId,
-      sessionId: input.sessionId,
-      projectId,
-      threadId,
-    };
+    const { thread } = yield* targetInfo(
+      connection,
+      { sessionId: input.sessionId, threadId },
+      true,
+    );
+    return result(projectId, createWorktree ? forkRelocation(cwd, thread.executionLocation) : null);
   });
 
   /**

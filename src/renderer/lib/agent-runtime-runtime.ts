@@ -25,6 +25,7 @@ import type {
   AgentRuntimeQueueInput,
   AgentRuntimeMergeBackInput,
   AgentRuntimeForkInput,
+  AgentRuntimeForkResult,
   AgentRuntimeSideChatCreateInput,
   AgentRuntimeSideChatDeleteInput,
   AgentRuntimeSideChatPromoteInput,
@@ -275,9 +276,7 @@ export interface AgentRuntimeRendererTransport {
   readonly queue: (
     input: AgentRuntimeQueueInput,
   ) => Promise<AgentRuntimeIpcApi["agent-runtime:session:queue"]["result"]>;
-  readonly fork: (
-    input: AgentRuntimeForkInput,
-  ) => Promise<AgentRuntimeLaunchResult & { readonly sourceSessionId: string }>;
+  readonly fork: (input: AgentRuntimeForkInput) => Promise<AgentRuntimeForkResult>;
   readonly mergeBack: (input: AgentRuntimeMergeBackInput) => Promise<AgentRuntimeLaunchResult>;
   readonly createSideChat: (
     input: AgentRuntimeSideChatCreateInput,

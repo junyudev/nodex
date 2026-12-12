@@ -180,7 +180,11 @@ export function createRemoteCodexStageActions(input: {
           { kind: "remote-thread", hostId: input.hostId, threadId: result.threadId },
           result.composerIntent,
         );
-      await input.host.onOpenThread(result.threadId, { hostId: input.hostId, isSourceCurrent });
+      await input.host.onOpenThread(result.threadId, {
+        hostId: input.hostId,
+        forkedFromThreadId: threadId,
+        isSourceCurrent,
+      });
     },
     onCompactThread: async (requested) => {
       await control.compactThread(requireThread(requested));

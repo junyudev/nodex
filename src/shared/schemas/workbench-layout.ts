@@ -917,7 +917,7 @@ function materializeMigratedLibraryScene(
   if (legacy) return migrateWorkbenchSceneV4ToV5(legacy);
   const identityCounts = new Map<string, number>();
   const identityFactory = {
-    createId(kind: "surface" | "leaf" | "branch" | "browser" | "draft") {
+    createId(kind: "surface" | "leaf" | "branch" | "browser" | "terminal" | "draft") {
       const count = (identityCounts.get(kind) ?? 0) + 1;
       identityCounts.set(kind, count);
       return `migrated:pages:${kind}:${count}`;

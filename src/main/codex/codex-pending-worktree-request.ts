@@ -16,7 +16,7 @@ import type {
 import {
   rewriteExecutionWorkspacePath,
   rewriteExecutionWorkspaceRoots,
-} from "./codex-execution-workspace-roots";
+} from "../../shared/execution-workspace-path";
 
 export { dedupeCodexLiveFileAttachments } from "../../shared/codex-live-file-attachments";
 

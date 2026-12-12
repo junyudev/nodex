@@ -22,7 +22,7 @@ import {
   buildCodexDesktopThreadFeatureConfig,
   buildCodexThreadConfig,
 } from "../codex/codex-thread-config";
-import { rewriteExecutionWorkspaceRoots } from "../codex/codex-execution-workspace-roots";
+import { rewriteExecutionWorkspaceRoots } from "../../shared/execution-workspace-path";
 import type { CodexThreadExecutionLocation } from "../codex/codex-thread-handoff-journal";
 import { CoreModules } from "../core-runtime/CoreModules";
 import { createOperationId } from "../core-runtime/operation-identity";
