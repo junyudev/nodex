@@ -1,6 +1,11 @@
-import { agentDefinition } from "./agents/registry";
+import { defaultPurposeModel, preferredPurposeModel } from "./agent-purpose-model.ts";
 import type { AgentCommand, AgentRuntimeOperations } from "@nodex/agent-runtime/contracts";
-import { isModelOn, modelIsOn, spendsNodexCredit, type ModelPolicy } from "./model-policy";
+import {
+  modelIsOn,
+  projectModelPolicyCatalog,
+  spendsNodexCredit,
+  type ModelPolicy,
+} from "./model-policy";
 
 // The Agent Runtime imports this module, so it reaches only the Runtime's own contracts and the
 // model policy: a wider import would pull the desktop's shared types into that package.
@@ -38,14 +43,14 @@ export function writingModelCandidates(
   writingModel: AgentRuntimeWritingModel | null,
   chatModel?: AgentRuntimeWritingModel | null,
 ): readonly ModelSelection[] {
-  const usable = providers
-    .filter(isWritingProviderUsable)
-    .map((provider) => ({
+  const usable = projectModelPolicyCatalog(
+    providers.filter(isWritingProviderUsable).map((provider) => ({
       ...provider,
-      models: provider.models.filter(
-        (model) => modelIsOn(model) && isModelOn(policy, provider, model.slug),
-      ),
-    }))
+      models: provider.models.filter(modelIsOn),
+    })),
+    policy,
+  )
+    .map((provider) => ({ ...provider, models: provider.models.filter(modelIsOn) }))
     .filter((provider) => provider.models.length > 0);
 
   const explicit = usable.find((provider) => provider.instanceId === writingModel?.instanceId);
@@ -68,10 +73,9 @@ export function writingModelCandidates(
     ]),
   ].flatMap((provider) => {
     const model =
-      economicalUtilityModel(provider) ??
+      preferredPurposeModel(provider, "writing") ??
       (provider.instanceId === chat?.instanceId ? original : undefined) ??
-      provider.models.find((candidate) => candidate.isDefault) ??
-      provider.models[0];
+      defaultPurposeModel(provider, "writing");
     return model ? [{ instanceId: provider.instanceId, model: model.slug }] : [];
   });
   return [...credit, ...free]
@@ -91,13 +95,7 @@ export const selectWritingModel = (
 export const economicalUtilityModel = <Model extends { readonly slug: string }>(provider: {
   readonly driver: string;
   readonly models: readonly Model[];
-}): Model | undefined =>
-  agentDefinition(provider.driver).capabilities.utilityModels === "codex"
-    ? provider.models.find((model) => model.slug === "gpt-6-luna")
-    : agentDefinition(provider.driver).capabilities.utilityModels === "claude"
-      ? (provider.models.find((model) => /haiku/i.test(model.slug)) ??
-        provider.models.find((model) => /sonnet/i.test(model.slug)))
-      : undefined;
+}): Model | undefined => preferredPurposeModel(provider, "writing");
 
 /**
  * Keep the chosen model and account while selecting its lightest offered utility effort. OpenCode

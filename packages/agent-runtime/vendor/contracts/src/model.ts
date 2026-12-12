@@ -1,3 +1,5 @@
+import { antigravityAgent } from "../../../../../src/shared/agents/antigravity.ts";
+import { codexAgent } from "../../../../../src/shared/agents/codex.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -160,37 +162,11 @@ const PI_DRIVER_KIND = ProviderDriverKind.make("pi");
 const ACP_REGISTRY_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 const OPENCODE_DRIVER_KIND = ProviderDriverKind.make("opencode");
 
-export const DEFAULT_TEXT_GENERATION_MODEL = "gpt-6-luna";
+/** Used by the settings decoder before Codex's catalog is available. */
+export const DEFAULT_TEXT_GENERATION_MODEL = codexAgent.capabilities.utilityModels.beforeCatalog;
 /** Keep the official Antigravity session's current model. Never send this ID to ACP. */
-export const ANTIGRAVITY_DEFAULT_MODEL = "antigravity-default";
+export const ANTIGRAVITY_DEFAULT_MODEL = antigravityAgent.capabilities.utilityModels.beforeCatalog;
 export const DEFAULT_TEXT_GENERATION_REASONING_EFFORT = "low";
-
-/** Let Muse pick the account's default model. Never send this ID to Muse. */
-export const MUSE_DEFAULT_MODEL = "default";
-
-export const DEFAULT_MODEL_BY_PROVIDER: Partial<Record<ProviderDriverKind, string>> = {
-  [CLAUDE_DRIVER_KIND]: "claude-fable-5-2",
-  [CURSOR_DRIVER_KIND]: "auto",
-  // Product slug, not an ACP model id. The Grok adapter treats it as "the session's current model".
-  [GROK_DRIVER_KIND]: "grok-build",
-  [MUSE_DRIVER_KIND]: MUSE_DEFAULT_MODEL,
-  [ACP_REGISTRY_DRIVER_KIND]: "default",
-  // "default" defers to the user's own Pi settings.json model selection.
-  [PI_DRIVER_KIND]: "default",
-  [OPENCODE_DRIVER_KIND]: "openai/gpt-5",
-  [ProviderDriverKind.make("antigravity")]: ANTIGRAVITY_DEFAULT_MODEL,
-};
-
-/** Per-provider text generation model defaults. */
-export const DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER: Partial<
-  Record<ProviderDriverKind, string>
-> = {
-  [CODEX_DRIVER_KIND]: DEFAULT_TEXT_GENERATION_MODEL,
-  [ProviderDriverKind.make("antigravity")]: ANTIGRAVITY_DEFAULT_MODEL,
-  [CLAUDE_DRIVER_KIND]: "claude-haiku-4-5",
-  [CURSOR_DRIVER_KIND]: "composer-2",
-  [OPENCODE_DRIVER_KIND]: "openai/gpt-5",
-};
 
 export const MODEL_SLUG_ALIASES_BY_PROVIDER: Partial<
   Record<ProviderDriverKind, Record<string, string>>

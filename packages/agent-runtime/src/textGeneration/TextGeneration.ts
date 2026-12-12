@@ -4,6 +4,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type { ModelSelection, ProviderInstanceId } from "@nodex/runtime-contracts";
+import { defaultPurposeModel } from "../../../../src/shared/agent-purpose-model.ts";
 import {
   automaticModelCatalog,
   projectModelPolicyCatalog,
@@ -99,10 +100,7 @@ export const make = Effect.gen(function* () {
         );
         const provider =
           eligible.find((provider) => provider.instanceId === selection.instanceId) ?? eligible[0];
-        const model =
-          provider?.models.find((model) => model.slug === selection.model) ??
-          provider?.models.find((model) => model.isDefault) ??
-          provider?.models[0];
+        const model = provider && defaultPurposeModel(provider, "writing");
         if (provider && model)
           selection = {
             instanceId: provider.instanceId,

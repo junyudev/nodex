@@ -25,6 +25,9 @@ export const isCodexRequestEffort = (value: unknown): value is CodexRequestEffor
 
 export const CODEX_BINDING = { driver: "codex", instanceId: "codex" } as const;
 
+const codexUtilityFamily = (family: "luna" | "sol") =>
+  new RegExp(String.raw`^(?:openai\.)?gpt-(\d+(?:\.\d+)*)-${family}$`, "iu");
+
 export const codexAgent = {
   driver: CODEX_BINDING.driver,
   analyticsFamily: "codex",
@@ -63,7 +66,11 @@ export const codexAgent = {
   capabilities: {
     automation: { modelSource: "appServer" },
     insightsLedger: "codex",
-    utilityModels: "codex",
+    utilityModels: {
+      beforeCatalog: "gpt-6-luna",
+      writing: [codexUtilityFamily("luna")],
+      suggestion: [codexUtilityFamily("sol")],
+    },
     inbox: { suggestionEffort: "high" },
     nativeHistory: "codex",
     skills: "codex",

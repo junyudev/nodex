@@ -198,16 +198,19 @@ it.effect(
 );
 
 it.effect.each(["codex", "nodex_codex_00000000000000000000000000000000"])(
-  "automatic utility defaults skip off and credit choices from %s",
+  "automatic utility defaults use the newest enabled family member from %s",
   (preferred) =>
     Effect.gen(function* () {
       const native = ProviderInstanceId.make("codex");
       const credit = ProviderInstanceId.make("nodex_codex_00000000000000000000000000000000");
+      const previous = "gpt-6-luna";
+      const newest = "gpt-6.10-luna";
+      const off = "gpt-7-luna";
       const owner = yield* makeModelPolicy(
         setModelOn(
           { ...DEFAULT_MODEL_POLICY, agentsMayChooseCredit: true },
           { instanceId: native, driver: "codex" },
-          "off",
+          off,
           false,
         ),
         {},
@@ -237,8 +240,9 @@ it.effect.each(["codex", "nodex_codex_00000000000000000000000000000000"])(
             checkedAt: "2026-11-07T00:00:00Z",
             slashCommands: [],
             skills: [],
-            models: ["off", "on"].map((slug) => ({
+            models: ["gpt-8-astra", previous, newest, off].map((slug) => ({
               slug,
+              isDefault: slug === "gpt-8-astra",
               name: slug,
               isCustom: false,
               capabilities: null,
@@ -257,17 +261,17 @@ it.effect.each(["codex", "nodex_codex_00000000000000000000000000000000"])(
         automatic: true,
         cwd: "/tmp",
         message: "No inference",
-        modelSelection: { instanceId: ProviderInstanceId.make(preferred), model: "off" },
+        modelSelection: { instanceId: ProviderInstanceId.make(preferred), model: previous },
       });
-      expect(called).toEqual(["codex/on"]);
+      expect(called).toEqual([`codex/${newest}`]);
       const explicit = yield* generation
         .generateBranchName({
           cwd: "/tmp",
           message: "No inference",
-          modelSelection: { instanceId: native, model: "off" },
+          modelSelection: { instanceId: native, model: off },
         })
         .pipe(Effect.flip);
       expect(explicit.detail).toContain("off in Settings → Agents");
-      expect(called).toEqual(["codex/on"]);
+      expect(called).toEqual([`codex/${newest}`]);
     }),
 );

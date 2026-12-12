@@ -832,8 +832,7 @@
   "src/shared/agent-runtime-utility-model.ts": {
     "reason": "Retained composer, catalog, or conversation integration with provider-specific controls.",
     "literals": {
-      "codex": 2,
-      "claude": 1
+      "codex": 1
     }
   },
   "src/shared/app-component-manifest.ts": {

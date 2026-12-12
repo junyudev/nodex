@@ -214,6 +214,7 @@ export const openCodeAgent = {
   capabilities: {
     cliBootstrap: true,
     nativeApplicationTools: true,
+    utilityModels: { beforeCatalog: "openai/gpt-5" },
     modelsOptIn: true,
   },
 } as const satisfies AgentDefinition;

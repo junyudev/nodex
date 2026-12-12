@@ -44,6 +44,12 @@ const environmentSuggestions = [
   "ANTHROPIC_DEFAULT_HAIKU_MODEL",
 ];
 
+const claudeUtilityFamily = (family: "haiku" | "sonnet") =>
+  new RegExp(
+    String.raw`^claude-${family}-(\d+(?:[-.]\d{1,2})?)(?:[-@]\d{8})?(?:\[[^\]]+\])?$`,
+    "iu",
+  );
+
 export const claudeAgent = {
   driver: "claudeAgent",
   analyticsFamily: "claude",
@@ -202,7 +208,11 @@ export const claudeAgent = {
     automation: { modelSource: "native" },
     insightsLedger: "claude",
     cliBootstrap: true,
-    utilityModels: "claude",
+    utilityModels: {
+      beforeCatalog: "haiku",
+      writing: [claudeUtilityFamily("haiku"), claudeUtilityFamily("sonnet")],
+      suggestion: [claudeUtilityFamily("sonnet")],
+    },
     inbox: { suggestionEffort: "medium" },
     nativeHistory: "claude",
     skills: "claude",
