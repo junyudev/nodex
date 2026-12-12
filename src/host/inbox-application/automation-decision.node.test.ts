@@ -1,3 +1,4 @@
+import { live as workLive } from "../work-application/WorkApplication";
 import { describe } from "vite-plus/test";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -141,6 +142,7 @@ describe("automation-decision", () => {
       },
     } as unknown as CoreModules["Service"];
     const application = make.pipe(
+      Effect.provide(workLive),
       Effect.provideService(CoreModules, core),
       Effect.provideService(StoreAdministration, {} as StoreAdministration["Service"]),
       Effect.provideService(AgentRuntimeApplication, {

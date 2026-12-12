@@ -1,7 +1,6 @@
 import type { ChatActivity, MobileEventData } from "@nodex/mobile-protocol";
 import * as Context from "effect/Context";
 import { InboxApplication } from "../inbox-application/InboxApplication";
-import { WorkApplication } from "../work-application/WorkApplication";
 import { CoreAuthority } from "../../main/core-runtime/CoreAuthority";
 import { PhoneFiles } from "../../main/platform/node/PhoneFiles";
 import * as Effect from "effect/Effect";
@@ -33,9 +32,7 @@ export const live = Layer.effect(
     const files = yield* makeMobileFiles;
     const inboxContext = yield* Effect.context<
       Effect.Services<ReturnType<typeof makeMobileInbox>>
-    >().pipe(
-      Effect.map(Context.pick(InboxApplication, WorkApplication, CoreAuthority, PhoneFiles)),
-    );
+    >().pipe(Effect.map(Context.pick(InboxApplication, CoreAuthority, PhoneFiles)));
     const catalog = yield* makeMobileCatalog;
     const commands = yield* makeMobileChatCommands(catalog);
     const transcript = yield* makeMobileTranscript(commands);

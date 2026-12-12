@@ -9,6 +9,7 @@ import { inboxAgentChoiceOf } from "../../shared/inbox-assignment";
 import type { ActivityWindowInput, ActivityWindow, RetryProblemInput } from "../../shared/inbox";
 import type { AgentSelection } from "../../shared/work-graph";
 import { ActivityWindowInputSchema, RetryProblemInputSchema } from "../../shared/schemas/inbox";
+import { WorkApplication } from "../work-application/WorkApplication";
 import { effectiveHolds, scopeHeld, spaceHeld } from "../work-application/execution-holds";
 import { inboxRoutingDeadline, inboxRoutingIdentity } from "./inbox-suggestions";
 import {
@@ -30,6 +31,10 @@ import type {
   InboxChatTargets,
   InboxChatTargetsInput,
   InboxConfirmInput,
+  InboxDecideTurnInput,
+  InboxDecideTurnResult,
+  InboxTidyInput,
+  InboxTidyResult,
   InboxConfirmationDraft,
   InboxPreparedConfirmation,
   InboxDecisionResult,
@@ -60,6 +65,8 @@ import type {
 import {
   InboxChatTargetsInputSchema,
   InboxConfirmInputSchema,
+  InboxDecideTurnInputSchema,
+  InboxTidyInputSchema,
   InboxConfirmationDraftSchema,
   InboxUndoInputSchema,
   InboxDispatchInputSchema,
@@ -112,7 +119,6 @@ import { StoreAdministration } from "../../main/core-runtime/StoreAdministration
 import type { ProjectWorkspaceCommandResult } from "../../main/project-application/ProjectWorkspace";
 import { AgentRuntimeApplication } from "../../main/agent-runtime/AgentRuntimeApplication";
 import { ApplicationSettings } from "../../main/settings/ApplicationSettings";
-import { readRoutingConsent } from "./InboxRoutingConsent";
 import { resolveAssignedInboxModel, resolveInboxModel } from "./InboxRuntimeSelection";
 import { InboxRuntimeError } from "./InboxRuntimeError";
 import { createOperationId } from "../../main/core-runtime/operation-identity";
@@ -206,7 +212,11 @@ export class InboxApplication extends Context.Service<
       operationId?: string,
     ) => InboxMutation<InboxDecisionResult>;
     readonly wake: (input: InboxPageIdsInput, operationId?: string) => InboxMutation;
-    readonly setSnooze: (input: InboxSetSnoozeInput, operationId?: string) => InboxMutation;
+    readonly setSnooze: (
+      input: InboxSetSnoozeInput,
+      operationId?: string,
+      row?: { readonly pageId: string; readonly episode: string | null },
+    ) => InboxMutation;
     readonly markDone: (
       input: InboxPageIdsInput,
       operationId?: string,
@@ -214,6 +224,9 @@ export class InboxApplication extends Context.Service<
     readonly returnMessages: (input: InboxPageIdsInput, operationId?: string) => InboxMutation;
     readonly setKind: (input: InboxSetKindInput) => InboxMutation;
     readonly setImportant: (input: InboxSetImportantInput, operationId?: string) => InboxMutation;
+    readonly requestTidy: (input: InboxTidyInput) => InboxMutation<InboxTidyResult>;
+    /** Agent callers carry their verified identity via CoreApplicationAgent, as with Work. */
+    readonly decideTurn: (input: InboxDecideTurnInput) => InboxMutation<InboxDecideTurnResult>;
     readonly requestSuggestion: (input: InboxSuggestionRequestInput) => InboxMutation;
     readonly stopSuggestion: (input: InboxSuggestionStopInput) => InboxMutation;
     readonly pendingSuggestionRequestIds: (
@@ -308,11 +321,14 @@ export const make = Effect.gen(function* () {
   const administration = yield* StoreAdministration;
   const runtime = yield* AgentRuntimeApplication;
   const settings = yield* ApplicationSettings;
+  const work = yield* WorkApplication;
 
   const fail = (operation: string) => (cause: unknown) =>
     new InboxApplicationError({ operation, message: errorMessage(cause), cause });
 
-  const executionHeld = Effect.fn("InboxApplication.executionHeld")(
+  const executionHeld: InboxApplication["Service"]["executionHeld"] = Effect.fn(
+    "InboxApplication.executionHeld",
+  )(
     function* (input?: { readonly pageIds?: readonly string[]; readonly sessionId?: string }) {
       if (yield* spaceHeld(core)) return true;
       if (
@@ -488,9 +504,24 @@ export const make = Effect.gen(function* () {
   const resolveReply = Effect.fn("InboxApplication.resolveReply")(function* (
     pageId: string,
     body: string,
+    automatic = false,
   ) {
-    const row = yield* entry(pageId);
-    const sessionId = row?.rowKind === "turn" ? row.turn?.active_chat?.session_id : null;
+    // A due reply may be for a Member other than the Host's local reader.
+    const row = yield* entry(pageId).pipe(
+      Effect.catchIf(
+        (error) => automatic && coreRefusal(error.cause)?.code === "unauthorized",
+        () => Effect.succeed(null),
+      ),
+    );
+    const view = row?.rowKind === "turn" ? row.turn : null;
+    const pageTurn =
+      automatic && !view
+        ? expectVariant(
+            yield* read("reply-turn", { kind: "page_turn", page_id: pageId }),
+            "page_turn",
+          )
+        : null;
+    const sessionId = view?.active_chat?.session_id ?? pageTurn?.active_chat?.session_id;
     if (!sessionId) return { chat: null, dispatch: null };
     const session = yield* read("reply-session", { kind: "session", session_id: sessionId }).pipe(
       Effect.map((snapshot) => expectVariant(snapshot, "session").session),
@@ -518,7 +549,7 @@ export const make = Effect.gen(function* () {
         dispatch: thread && !thread.archived && !waiting ? { type: "send" as const } : null,
       };
     }
-    const scopeRunId = row?.turn?.scoped_run_id ?? undefined;
+    const scopeRunId = view?.scoped_run_id ?? undefined;
     const control = yield* runtime
       .control({ sessionId, requireActive: true, runId: scopeRunId })
       .pipe(Effect.result);
@@ -528,7 +559,7 @@ export const make = Effect.gen(function* () {
       .pipe(Effect.orElseSucceed(() => null));
     const dispatch: ReplyDispatch | null = metadata
       ? decideInboxReply(
-          row?.turn?.turn.reason === "question" ? "attention" : "result",
+          (view?.turn.reason ?? pageTurn?.turn?.reason) === "question" ? "attention" : "result",
           body,
           control.success,
           metadata.details,
@@ -602,15 +633,6 @@ export const make = Effect.gen(function* () {
 
   const send = Effect.fn("InboxApplication.send")(function* (input: InboxSendInput) {
     const parsed = yield* parse("send", () => InboxSendInputSchema.parse(input));
-    const reply = parsed.replyToPageId
-      ? yield* resolveReply(parsed.replyToPageId, parsed.body)
-      : null;
-    if (reply?.reason)
-      return yield* new InboxApplicationError({
-        operation: "send",
-        cause: null,
-        message: reply.reason,
-      });
     if (parsed.turnEpisode) {
       if (!parsed.replyToPageId)
         return yield* new InboxApplicationError({
@@ -618,18 +640,14 @@ export const make = Effect.gen(function* () {
           cause: null,
           message: "This reply cannot be delivered. Open the active chat to continue.",
         });
-      const applied = yield* apply(
-        "turn-reply",
-        {
-          kind: "reply_to_page_turn",
-          page_id: parsed.replyToPageId,
-          episode: parsed.turnEpisode,
-          body: parsed.body,
-          dispatch: reply?.dispatch ?? null,
-        },
-        parsed.operationId,
-      );
-      return { value: { pageId: parsed.pageId, state: "saved" as const }, apply: applied };
+      const decided = yield* decideTurn({
+        operationId: parsed.operationId,
+        pageId: parsed.replyToPageId,
+        episode: parsed.turnEpisode,
+        adviceId: null,
+        decision: { type: "reply", body: parsed.body },
+      });
+      return { value: { pageId: parsed.pageId, state: "saved" as const }, apply: decided.apply };
     }
     if (parsed.replyToPageId) {
       const target = yield* entry(parsed.replyToPageId);
@@ -907,11 +925,19 @@ export const make = Effect.gen(function* () {
   const setSnooze = Effect.fn("InboxApplication.setSnooze")(function* (
     input: InboxSetSnoozeInput,
     operationId?: string,
+    row?: { readonly pageId: string; readonly episode: string | null },
   ) {
     const parsed = yield* parse("snooze", () => InboxSetSnoozeInputSchema.parse(input));
     return yield* mutate(
       "snooze",
-      { kind: "set_inbox_snooze", page_ids: [...parsed.pageIds], until: parsed.until },
+      row
+        ? {
+            kind: "snooze_inbox_row",
+            page_id: row.pageId,
+            episode: row.episode,
+            until: parsed.until,
+          }
+        : { kind: "set_inbox_snooze", page_ids: [...parsed.pageIds], until: parsed.until },
       operationId,
     );
   });
@@ -965,16 +991,100 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  const requireSuggestions = Effect.fn("InboxApplication.requireSuggestions")(function* (
+    operation: string,
+  ) {
+    const snapshot = yield* settings.snapshot().pipe(Effect.mapError(fail(operation)));
+    if (snapshot.inbox.suggestions === "off")
+      return yield* fail(operation)(new Error("Inbox suggestions are off"));
+  });
+
+  const requestTidy = Effect.fn("InboxApplication.requestTidy")(function* (input: InboxTidyInput) {
+    yield* requireSuggestions("request-tidy");
+    const { requestId, scope, pageIds, instruction } = yield* parse("request-tidy", () =>
+      InboxTidyInputSchema.parse(input),
+    );
+    // Core publishes the Inbox invalidation that wakes the dispatcher after the commit.
+    const applied = yield* apply(
+      "request-tidy",
+      {
+        kind: "request_inbox_tidy",
+        request_id: requestId,
+        scope: inboxScopeToCore(scope),
+        page_ids: pageIds,
+        instruction: instruction || null,
+      },
+      `inbox.tidy:${requestId}`,
+    );
+    const tidy = applied.outcome.inbox_tidy;
+    if (!tidy) return yield* fail("request-tidy")(new Error("Core did not return the tidy result"));
+    return { value: { requestIds: tidy.request_ids, pageIds: tidy.page_ids }, apply: applied };
+  });
+
+  const decideTurn = Effect.fn("InboxApplication.decideTurn")(function* (
+    input: InboxDecideTurnInput,
+    confirmedBy: "user" | "nodex" = "user",
+  ) {
+    const { pageId, episode, operationId, adviceId, decision } = yield* parse("decide-turn", () =>
+      InboxDecideTurnInputSchema.parse(input),
+    );
+    if (decision.type === "reply") {
+      const reply = yield* resolveReply(pageId, decision.body, confirmedBy === "nodex");
+      if (reply.reason) return yield* fail("decide-turn")(new Error(reply.reason));
+      const applied = yield* apply(
+        "turn-reply",
+        {
+          kind: "reply_to_page_turn",
+          page_id: pageId,
+          episode,
+          advice_id: adviceId,
+          ...(confirmedBy === "nodex" ? { confirmed_by: confirmedBy } : {}),
+          body: decision.body,
+          dispatch: reply.dispatch,
+        },
+        operationId,
+      );
+      return {
+        value: { sessionId: applied.outcome.affected_session_ids[0] ?? null },
+        apply: applied,
+      };
+    }
+    if (decision.type === "accept") {
+      const accepted = yield* work
+        .acceptWork({ pageId, operationId, turnEpisode: episode, adviceId })
+        .pipe(Effect.mapError(fail("decide-turn")));
+      return { value: { sessionId: null }, apply: accepted.apply };
+    }
+
+    // Start and Snooze record no advice of their own, so the advice they confirm is checked
+    // here; each command still fences the episode itself.
+    if (adviceId) {
+      const row = yield* entry(pageId);
+      if (
+        row?.rowKind !== "turn" ||
+        row.turn?.turn.episode !== episode ||
+        row.turn.advice?.advice_id !== adviceId ||
+        row.turn.advice.action?.type !== decision.type
+      )
+        return yield* fail("decide-turn")(new Error("This Turn changed. Refresh the Inbox."));
+    }
+    if (decision.type === "start") {
+      const started = yield* work
+        .startWork({ pageId, operationId, turnEpisode: episode })
+        .pipe(Effect.mapError(fail("decide-turn")));
+      return { value: { sessionId: started.value.sessionId }, apply: started.apply };
+    }
+    const snoozed = yield* setSnooze({ pageIds: [pageId], until: decision.until }, operationId, {
+      pageId,
+      episode,
+    });
+    return { value: { sessionId: null }, apply: snoozed.apply };
+  });
+
   const requestSuggestion = Effect.fn("InboxApplication.requestSuggestion")(function* (
     input: InboxSuggestionRequestInput,
   ) {
-    const snapshot = yield* settings.snapshot().pipe(Effect.mapError(fail("request-suggestion")));
-    if (snapshot.inbox.suggestions === "off")
-      return yield* new InboxApplicationError({
-        operation: "request-suggestion",
-        message: "Inbox suggestions are off",
-        cause: null,
-      });
+    yield* requireSuggestions("request-suggestion");
     const parsed = yield* parse("request-suggestion", () =>
       InboxSuggestionRequestInputSchema.parse(input),
     );
@@ -1181,35 +1291,24 @@ export const make = Effect.gen(function* () {
   const autoLane = yield* Semaphore.make(1);
   const autoConfirm = autoLane.withPermits(1)(
     Effect.gen(function* () {
-      yield* readRoutingConsent(
-        core,
-        (yield* settings.snapshot().pipe(Effect.mapError(fail("automatic-dispatch")))).inbox,
-      ).pipe(Effect.mapError(fail("automatic-dispatch")));
       if (yield* spaceHeld(core).pipe(Effect.mapError(fail("automatic-dispatch")))) return;
       const snapshot = yield* read("automatic-dispatches", {
         kind: "inbox_automatic_dispatches",
         limit: 100,
       });
-      const { proposals } = expectVariant(snapshot, "inbox_automatic_dispatches");
+      const { proposals, turn_advice: turnAdvice } = expectVariant(
+        snapshot,
+        "inbox_automatic_dispatches",
+      );
       for (const proposal of proposals) {
         const action = inboxDispatchActionFromCore(proposal.action);
-        if (proposal.outdated || (action.type !== "new_chat" && action.type !== "send_to_chat"))
-          continue;
-        let held = false;
-        for (const basis of proposal.basis)
-          if (
-            (yield* effectiveHolds(core, { kind: "page", page_id: basis.page_id }).pipe(
-              Effect.mapError(fail("automatic-dispatch")),
-            )).length
-          )
-            held = true;
-        if (
-          action.type === "send_to_chat" &&
-          (yield* effectiveHolds(core, { kind: "session", session_id: action.sessionId }).pipe(
-            Effect.mapError(fail("automatic-dispatch")),
-          )).length
-        )
-          held = true;
+        if (proposal.outdated) continue;
+        const toChat = action.type === "send_to_chat" || action.type === "fork_chat";
+        const held = yield* executionHeld({
+          pageIds: proposal.basis.map((basis) => basis.page_id),
+          sessionId: toChat ? action.sessionId : undefined,
+        });
+        if (held) continue;
         if (
           action.type === "new_chat" &&
           action.projectId &&
@@ -1217,8 +1316,7 @@ export const make = Effect.gen(function* () {
             Effect.mapError(fail("automatic-dispatch")),
           ))
         )
-          held = true;
-        if (held) continue;
+          continue;
         const at = Date.parse(proposal.created_at);
         const operationId = createStableOperationId("inbox.auto-confirm", at, [
           proposal.proposal_id,
@@ -1231,7 +1329,10 @@ export const make = Effect.gen(function* () {
             proposalId: proposal.proposal_id,
             expectedRevision: proposal.revision,
             basis: proposal.basis.map(inboxPageBasisFromCore),
-            action: { ...action, additions: [], skills: [] },
+            action:
+              toChat || action.type === "new_chat"
+                ? { ...action, additions: [], skills: [] }
+                : action,
             droppedSkillNames: inboxActionSkills(action).map(({ name }) => name),
           },
           {
@@ -1267,9 +1368,26 @@ export const make = Effect.gen(function* () {
           continue;
         }
         if (prepared.success.kind !== "proposal") continue;
-        // Core rechecks written content, all-user membership and the exact unchanged action atomically.
+        // Core rechecks the current suggestion, Member consent and the exact action atomically.
         const { kind: _kind, ...confirmation } = prepared.success;
         yield* confirm(confirmation, "nodex").pipe(Effect.catch(() => Effect.void));
+      }
+      for (const { member_id, page_id, advice } of turnAdvice ?? []) {
+        if (advice.action?.type !== "reply") continue;
+        yield* decideTurn(
+          {
+            operationId: createStableOperationId(
+              "inbox.auto-turn-reply",
+              Date.parse(advice.created_at),
+              [member_id, page_id, advice.advice_id],
+            ),
+            pageId: page_id,
+            episode: advice.episode,
+            adviceId: advice.advice_id,
+            decision: advice.action,
+          },
+          "nodex",
+        ).pipe(Effect.catch(() => Effect.void));
       }
     }),
   );
@@ -1500,6 +1618,8 @@ export const make = Effect.gen(function* () {
     setKind,
     setImportant,
     requestSuggestion,
+    requestTidy,
+    decideTurn,
     stopSuggestion,
     pendingSuggestionRequestIds,
     prepareSuggestions,
@@ -1528,5 +1648,9 @@ export const make = Effect.gen(function* () {
 export const live: Layer.Layer<
   InboxApplication,
   never,
-  CoreModules | StoreAdministration | AgentRuntimeApplication | ApplicationSettings
+  | CoreModules
+  | StoreAdministration
+  | AgentRuntimeApplication
+  | ApplicationSettings
+  | WorkApplication
 > = Layer.effect(InboxApplication, make);

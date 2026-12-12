@@ -166,6 +166,12 @@ test("the phone façade retains the invoking Member's Turns and capture Actor", 
         ),
     });
     const inboxLayer = Layer.effect(InboxApplication, makeInbox).pipe(
+      Layer.provide(
+        Layer.succeed(WorkApplication, {
+          startWork: () => Effect.die("No launch"),
+          acceptWork: () => Effect.die("No accept"),
+        } satisfies WorkApplication["Service"]),
+      ),
       Layer.provide(modules.pipe(Layer.provide(Layer.succeed(CoreSessionAccess, access)))),
       Layer.provide(
         Layer.succeed(StoreAdministration, {
@@ -194,10 +200,6 @@ test("the phone façade retains the invoking Member's Turns and capture Actor", 
           storeEpoch: host.handshake.store_epoch,
         },
       } as CoreAuthority["Service"]),
-      Effect.provideService(WorkApplication, {
-        startWork: () => Effect.die("No launch"),
-        acceptWork: () => Effect.die("No accept"),
-      } as WorkApplication["Service"]),
     );
     const captureId = createUuidV7();
     const capturedPage = createUuidV7();

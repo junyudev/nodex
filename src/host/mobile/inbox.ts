@@ -23,7 +23,6 @@ import {
   InboxApplication,
   type InboxApplicationError,
 } from "../inbox-application/InboxApplication";
-import { WorkApplication } from "../work-application/WorkApplication";
 import { nativeInboxReplyUnavailableReason } from "../inbox-application/inbox-replies";
 import { PhoneFiles } from "../../main/platform/node/PhoneFiles";
 import {
@@ -48,10 +47,13 @@ export const mobileAgentChoice = (
 const projectAction = (
   { action, assignedAgent, targetProjectName, chat }: InboxProposal,
   item: InboxItem,
-): InboxProposalAction => {
+): InboxProposalAction | null => {
   switch (action.type) {
     case "snooze":
       return { type: "snooze", snoozedUntil: action.snoozedUntil };
+    // This proposal action is not in the phone wire contract.
+    case "mark_done":
+      return null;
     case "keep":
       return { type: "keep" };
     case "save_to_notes":
@@ -191,6 +193,7 @@ export const projectInboxEntry = (item: InboxItem): InboxEntry => {
       rowKind: "answer",
       chatSessionId: item.source.kind === "nodex" ? item.source.subjectSessionId : null,
     };
+  const proposalAction = item.proposal ? projectAction(item.proposal, item) : null;
   return {
     ...base,
     rowKind: "intake",
@@ -200,22 +203,23 @@ export const projectInboxEntry = (item: InboxItem): InboxEntry => {
     kind: item.kind ?? item.proposal?.kind ?? null,
     status: item.pageStatus?.id ?? null,
     suggestion: { state: item.suggestionState, error: item.suggestionError },
-    proposal: item.proposal
-      ? {
-          proposalId: item.proposal.proposalId,
-          revision: item.proposal.revision,
-          state: item.proposal.state,
-          outdated: item.proposal.outdated,
-          summary: item.proposal.summary,
-          rationale: item.proposal.rationale,
-          origin: item.proposal.origin,
-          producedBy: item.proposal.producedBy,
-          action: projectAction(item.proposal, item),
-          failureMessage: item.proposal.failureMessage,
-          failureKind: item.proposal.failureKind,
-          retryable: item.proposal.state === "failed" && inboxDispatchRetryable(item.proposal),
-        }
-      : null,
+    proposal:
+      item.proposal && proposalAction
+        ? {
+            proposalId: item.proposal.proposalId,
+            revision: item.proposal.revision,
+            state: item.proposal.state,
+            outdated: item.proposal.outdated,
+            summary: item.proposal.summary,
+            rationale: item.proposal.rationale,
+            origin: item.proposal.origin,
+            producedBy: item.proposal.producedBy,
+            action: proposalAction,
+            failureMessage: item.proposal.failureMessage,
+            failureKind: item.proposal.failureKind,
+            retryable: item.proposal.state === "failed" && inboxDispatchRetryable(item.proposal),
+          }
+        : null,
     chatSessionId: item.proposal?.chat?.sessionId ?? null,
   };
 };
@@ -284,7 +288,6 @@ export const makeMobileInbox = Effect.fn("MobileInbox.make")(function* (
 ) {
   const inbox = yield* InboxApplication;
   const authority = yield* CoreAuthority;
-  const work = yield* WorkApplication;
   const platform = yield* PhoneFiles;
   const lane = yield* Semaphore.make(1);
   const prepared = new Map<string, { fingerprint: string; input: InboxPreparedConfirmation }>();
@@ -462,21 +465,27 @@ export const makeMobileInbox = Effect.fn("MobileInbox.make")(function* (
       // Core remains the authority for episode admission and receipt replay. Intake commands
       // cannot be used to dismiss a Turn or to treat a Problem id as a Page id.
       if (decision.type === "turn_accept") {
-        yield* work
-          .acceptWork({ operationId, pageId, turnEpisode: decision.episode })
-          .pipe(
-            Effect.mapError(() => rpcError("rejected", "This Turn changed. Refresh the Inbox.")),
-          );
+        yield* inbox
+          .decideTurn({
+            operationId,
+            pageId,
+            episode: decision.episode,
+            adviceId: null,
+            decision: { type: "accept" },
+          })
+          .pipe(refused);
         return { undoToken: null, sessionId: null };
       }
       if (decision.type === "turn_start") {
-        const result = yield* work
-          .startWork({ operationId, pageId, turnEpisode: decision.episode })
-          .pipe(
-            Effect.mapError(() =>
-              rpcError("rejected", "This Turn cannot start. Refresh the Inbox."),
-            ),
-          );
+        const result = yield* inbox
+          .decideTurn({
+            operationId,
+            pageId,
+            episode: decision.episode,
+            adviceId: null,
+            decision: { type: "start" },
+          })
+          .pipe(refused);
         return { undoToken: null, sessionId: result.value.sessionId };
       }
       if (decision.type === "turn_reply") {
@@ -484,20 +493,16 @@ export const makeMobileInbox = Effect.fn("MobileInbox.make")(function* (
         const capability = row?.turn ? projectTurnReplyCapability(row.turn.active_chat) : null;
         if (capability?.kind === "unavailable")
           return yield* Effect.fail(capabilityUnavailable(capability.reason));
-        yield* inbox
-          .send({
+        const result = yield* inbox
+          .decideTurn({
             operationId,
-            pageId: platform.stableId("mobile-turn-reply", operationId),
-            documentId: platform.stableId("mobile-turn-document", operationId),
-            issuedAt: Date.now(),
-            storeEpoch: authority.identity.storeEpoch,
-            scope: { kind: "library" },
-            body: decision.text,
-            replyToPageId: pageId,
-            turnEpisode: decision.episode,
+            pageId,
+            episode: decision.episode,
+            adviceId: null,
+            decision: { type: "reply", body: decision.text },
           })
           .pipe(refused);
-        return { undoToken: null, sessionId: null };
+        return { undoToken: null, sessionId: result.value.sessionId };
       }
       const row = yield* inbox.entry(pageId).pipe(Effect.mapError(readFailure));
       if (decision.type === "problem_fix") {
@@ -529,6 +534,18 @@ export const makeMobileInbox = Effect.fn("MobileInbox.make")(function* (
         case "start_chat":
           return yield* confirm(input, operationId);
         case "snooze":
+          if (row?.rowKind === "turn" && row.turn) {
+            yield* inbox
+              .decideTurn({
+                operationId,
+                pageId,
+                episode: row.turn.turn.episode,
+                adviceId: null,
+                decision: { type: "snooze", until: decision.until },
+              })
+              .pipe(refused);
+            break;
+          }
           yield* inbox.setSnooze({ pageIds, until: decision.until }, operationId).pipe(refused);
           break;
         case "wake":

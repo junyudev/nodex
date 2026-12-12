@@ -1,8 +1,14 @@
 import { z } from "zod";
-import { MAX_INBOX_ADDITION_CHARS, MAX_INBOX_ADDITIONS } from "../inbox";
+import {
+  MAX_INBOX_ADDITION_CHARS,
+  MAX_INBOX_ADDITIONS,
+  MAX_INBOX_TIDY_INSTRUCTION_CHARS,
+} from "../inbox";
 import type {
   ActivityWindowInput,
   InboxConfirmInput,
+  InboxDecideTurnInput,
+  InboxTidyInput,
   InboxConfirmationDraft,
   InboxPreparedConfirmation,
   InboxExecutionSelection,
@@ -127,6 +133,7 @@ export const InboxDispatchActionSchema = z.discriminatedUnion("type", [
     })
     .strict(),
   z.object({ type: z.literal("keep") }).strict(),
+  z.strictObject({ type: z.literal("mark_done") }),
   z
     .object({
       type: z.literal("save_to_notes"),
@@ -327,6 +334,26 @@ export const InboxPreparedConfirmationSchema = z.discriminatedUnion("kind", [
   InboxConfirmInputSchema.extend({ kind: z.literal("proposal") }),
   InboxDispatchInputSchema.extend({ kind: z.literal("direct") }),
 ]) satisfies z.ZodType<InboxPreparedConfirmation>;
+
+export const InboxTidyInputSchema = z.strictObject({
+  requestId: id,
+  scope: InboxScopeSchema,
+  instruction: z.string().trim().max(MAX_INBOX_TIDY_INSTRUCTION_CHARS).nullable(),
+  pageIds: z.array(id).nullable(),
+}) satisfies z.ZodType<InboxTidyInput>;
+
+export const InboxDecideTurnInputSchema = z.strictObject({
+  operationId,
+  pageId: id,
+  episode: id,
+  adviceId: id.nullable(),
+  decision: z.discriminatedUnion("type", [
+    z.strictObject({ type: z.literal("reply"), body: messageBody }),
+    z.strictObject({ type: z.literal("accept") }),
+    z.strictObject({ type: z.literal("start") }),
+    z.strictObject({ type: z.literal("snooze"), until: InboxSnoozedUntilSchema }),
+  ]),
+}) satisfies z.ZodType<InboxDecideTurnInput>;
 
 export const InboxUndoInputSchema = z
   .object({ operationId, undoToken: id })

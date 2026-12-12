@@ -928,18 +928,14 @@ export const live: Layer.Layer<
         ),
       ),
     );
+    const effectiveInboxSettings = Effect.gen(function* () {
+      const value = (yield* applicationSettings.snapshot()).inbox;
+      const autoHandle = yield* readRoutingConsent(core);
+      return { ...value, autoHandle };
+    });
     yield* ipc.handleQuery("settings:inbox:get", (event) =>
       authorize(event, "Inbox settings", true).pipe(
-        Effect.andThen(
-          Effect.gen(function* () {
-            const value = (yield* applicationSettings.snapshot()).inbox;
-            const start = yield* readRoutingConsent(core, value);
-            return {
-              ...value,
-              dispatchMode: start ? ("act_on_requests" as const) : ("suggest" as const),
-            };
-          }),
-        ),
+        Effect.andThen(effectiveInboxSettings),
         Effect.mapError(settingsError("read-inbox-settings")),
       ),
     );
@@ -958,19 +954,22 @@ export const live: Layer.Layer<
               new Error("Mini can set only what new chats run on"),
             ),
         ),
-        Effect.tap((parsed) =>
-          parsed.dispatchMode === undefined
-            ? Effect.void
-            : writeRoutingConsent(core, parsed.dispatchMode === "act_on_requests").pipe(
+        Effect.flatMap(({ autoHandle, ...profile }) =>
+          Effect.gen(function* () {
+            if (autoHandle !== undefined)
+              yield* writeRoutingConsent(core, autoHandle).pipe(
                 Effect.mapError(settingsError("write-inbox-consent")),
-              ),
-        ),
-        Effect.flatMap((parsed) =>
-          update(
-            "update-inbox-settings",
-            { type: "update-inbox", input: parsed },
-            (value) => value.inbox,
-          ),
+              );
+            if (Object.keys(profile).length)
+              yield* update(
+                "update-inbox-settings",
+                { type: "update-inbox", input: profile },
+                (value) => value.inbox,
+              );
+            return yield* effectiveInboxSettings.pipe(
+              Effect.mapError(settingsError("read-inbox-settings")),
+            );
+          }),
         ),
       ),
     );

@@ -1231,7 +1231,7 @@ describe("RemoteMemberAttentionIpc", () => {
   } as const;
   const hostInbox: InboxSettings = {
     ...DEFAULT_INBOX_SETTINGS,
-    dispatchMode: "act_on_requests",
+    autoHandle: ["start_my_requests"],
     suggestions: "on_request",
     suggestionAgent: luna,
     chatAgent: luna,
@@ -1263,7 +1263,7 @@ describe("RemoteMemberAttentionIpc", () => {
     Effect.scoped(
       Effect.gen(function* () {
         const collector = makeSpaceIpcCollector({ routes: () => true });
-        let consent: boolean | null = null;
+        let autoHandle: InboxSettings["autoHandle"] = [];
         const writes: unknown[] = [];
         const hostCalls: string[] = [];
         yield* Layer.build(
@@ -1275,12 +1275,12 @@ describe("RemoteMemberAttentionIpc", () => {
                 workspace: {
                   read: () =>
                     Effect.succeed({
-                      value: { kind: "inbox_routing_consent", start_my_requests: consent },
+                      value: { kind: "inbox_routing_consent", auto_handle: autoHandle },
                     }),
-                  apply: (input: { intent: { start_my_requests: boolean } }) =>
+                  apply: (input: { intent: { auto_handle: InboxSettings["autoHandle"] } }) =>
                     Effect.sync(() => {
                       writes.push(input.intent);
-                      consent = input.intent.start_my_requests;
+                      autoHandle = input.intent.auto_handle;
                     }),
                 },
               } as never),
@@ -1292,27 +1292,27 @@ describe("RemoteMemberAttentionIpc", () => {
         // Everything the Inbox runs on is the host's; the Member has not consented yet.
         expect(yield* collector.invoke("settings:inbox:get", event, [])).toEqual({
           ...hostInbox,
-          dispatchMode: "suggest",
+          autoHandle: [],
         });
         expect(hostCalls).toEqual(["inbox_settings"]);
-        expect(writes).toEqual([
-          { kind: "set_inbox_routing_consent", start_my_requests: false, initialize_only: true },
-        ]);
+        expect(writes).toEqual([]);
         expect(
           yield* collector.invoke("settings:inbox:update", event, [
-            { dispatchMode: "act_on_requests" },
+            { autoHandle: ["file_messages", "answer_chats"] },
           ]),
-        ).toMatchObject({ dispatchMode: "act_on_requests" });
-        expect(consent).toBe(true);
+        ).toMatchObject({ autoHandle: ["file_messages", "answer_chats"] });
+        expect(autoHandle).toEqual(["file_messages", "answer_chats"]);
         expect(yield* collector.invoke("settings:inbox:get", event, [])).toMatchObject({
-          dispatchMode: "act_on_requests",
+          autoHandle: ["file_messages", "answer_chats"],
         });
         const denied = yield* collector
           .invoke("settings:inbox:update", event, [{ suggestions: "off" }])
           .pipe(Effect.result);
         expect(denied._tag).toBe("Failure");
-        expect(consent).toBe(true);
-        expect(writes).toHaveLength(2);
+        expect(autoHandle).toEqual(["file_messages", "answer_chats"]);
+        expect(writes).toEqual([
+          { kind: "set_inbox_routing_consent", auto_handle: ["file_messages", "answer_chats"] },
+        ]);
       }),
     ),
   );

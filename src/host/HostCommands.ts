@@ -47,7 +47,7 @@ export const executeHostCommand = (
     const { operation, input } = invocation.call;
     const { sessions, work, inbox } = host;
     switch (operation) {
-      // What the host's Inbox runs on; a Member's own consent to start their requests is Core's.
+      // The host owns execution settings. Core owns each Member's auto-handle consent.
       case "inbox_settings":
         z.strictObject({}).parse(input);
         return (yield* host.settings.snapshot()).inbox;

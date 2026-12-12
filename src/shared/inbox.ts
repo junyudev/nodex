@@ -64,6 +64,8 @@ export const INBOX_ENTRY_KINDS = [
 export type InboxDispatchAction =
   | { readonly type: "plan"; readonly summary: string; readonly steps: readonly InboxPlanStep[] }
   | { readonly type: "keep" }
+  /** Finishes a message that needs nothing more, such as a report already read. */
+  | { readonly type: "mark_done" }
   | { readonly type: "save_to_notes"; readonly parentPageId: string | null }
   | { readonly type: "snooze"; readonly snoozedUntil: string }
   | {
@@ -598,6 +600,58 @@ export interface InboxSuggestionStopInput {
   readonly pageId: string;
 }
 
+/**
+ * Asks Nodex to go through an Inbox: every row the reader can decide, or the given rows. Messages
+ * and Turns each get their own advice, following `instruction`, the person's words for this tidy.
+ */
+export interface InboxTidyInput {
+  readonly requestId: string;
+  readonly scope: InboxScope;
+  readonly instruction: string | null;
+  /** The rows to advise; null advises every row of the scope that the reader can decide. */
+  readonly pageIds: readonly string[] | null;
+}
+
+/** The rows one tidy advises; their advice arrives on each row as it is written. */
+export interface InboxTidyResult {
+  readonly requestIds: readonly string[];
+  readonly pageIds: readonly string[];
+}
+
+/** The most a tidy instruction may say. */
+export const MAX_INBOX_TIDY_INSTRUCTION_CHARS = 2_000;
+
+/** Nodex's advice for one Turn episode, which a new episode retires. */
+export type InboxTurnAdvice = components["schemas"]["InboxTurnAdvice"];
+export type InboxTurnAdviceAction = components["schemas"]["InboxTurnAdviceAction"];
+
+/**
+ * One of the moves a Turn offers its Member. A reply answers a single pending question when it
+ * names one of its options, or a custom answer is allowed.
+ */
+export type InboxTurnDecision =
+  | { readonly type: "reply"; readonly body: string }
+  | { readonly type: "accept" }
+  | { readonly type: "start" }
+  | { readonly type: "snooze"; readonly until: string };
+
+/**
+ * Takes a move on a Turn at the episode the reader saw. `adviceId` names the advice it confirms,
+ * which must still be current; the decision may differ from it only where the reader edited it.
+ */
+export interface InboxDecideTurnInput {
+  readonly operationId: string;
+  readonly pageId: string;
+  readonly episode: string;
+  readonly adviceId: string | null;
+  readonly decision: InboxTurnDecision;
+}
+
+export interface InboxDecideTurnResult {
+  /** The chat a reply went to or a start opened, when there is one. */
+  readonly sessionId: string | null;
+}
+
 export interface InboxPageIdsInput {
   readonly pageIds: readonly string[];
 }
@@ -905,8 +959,20 @@ export const INBOX_SUGGESTION_MODES: readonly InboxSuggestionMode[] = [
   "off",
 ];
 
+/** A kind of decision the reader lets Nodex make without asking. */
+export type InboxAutoHandle = components["schemas"]["InboxAutoHandle"];
+
+/** In the order Settings lists them. Accepting and starting work always wait for the person. */
+export const INBOX_AUTO_HANDLES = [
+  "start_my_requests",
+  "return_follow_ups",
+  "file_messages",
+  "answer_chats",
+] as const satisfies readonly InboxAutoHandle[];
+
 export interface InboxSettings {
-  readonly dispatchMode: "suggest" | "act_on_requests";
+  /** What Nodex decides without asking; everything else waits for the reader's confirmation. */
+  readonly autoHandle: readonly InboxAutoHandle[];
   readonly suggestions: InboxSuggestionMode;
   /** What suggestions run on. */
   readonly suggestionAgent: InboxAgentChoice;
@@ -947,7 +1013,7 @@ export const clampInboxSuggestionConcurrency = (value: number): number =>
   Math.min(Math.max(Math.round(value), 1), MAX_INBOX_SUGGESTION_CONCURRENCY);
 
 export const DEFAULT_INBOX_SETTINGS: InboxSettings = {
-  dispatchMode: "suggest",
+  autoHandle: [],
   suggestions: "automatic",
   suggestionAgent: DEFAULT_INBOX_AGENT_CHOICE,
   suggestionConcurrency: 5,

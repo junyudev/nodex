@@ -1,3 +1,4 @@
+import { decisionRunInstructions } from "../nodex-decisions/decision-run-instructions";
 import type { InboxSkillOffer } from "./inbox-skills";
 import { describe, expect, it } from "vitest";
 import type {
@@ -68,13 +69,12 @@ const raw = (overrides: Record<string, unknown>) => ({
 });
 
 const request = { requestId: "request:one", generation: 1, mode: "auto" as const };
-const output = (suggestions: unknown[], titles: unknown[] = []) =>
-  ({
-    request_id: request.requestId,
-    generation: request.generation,
-    titles,
-    suggestions,
-  }) as Parameters<typeof validateInboxSuggestions>[0];
+const output = (suggestions: unknown[], titles: unknown[] = []) => ({
+  request_id: request.requestId,
+  generation: request.generation,
+  titles,
+  suggestions,
+});
 
 describe("validateInboxSuggestions", () => {
   it("offers an Agent's forkable origin outside ranked chat results and keeps forks reviewable", () => {
@@ -928,5 +928,154 @@ describe("Snooze routing", () => {
     expect(data.request.current_local_time).toBeTruthy();
     expect(data.request.time_zone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
     expect(data.request.allowed_actions).toContain("snooze");
+  });
+});
+
+describe("tidy routing", () => {
+  const question = {
+    page_id: "turn:question",
+    page_key: "NX-2",
+    title: "Choose an approach",
+    turn: {
+      actor: { kind: "members", member_ids: ["reader"] },
+      page_id: "turn:question",
+      episode: "episode:one",
+      reason: "question",
+      since: "2026-10-11T00:00:00.000Z",
+    },
+    body: "Which approach?",
+    options: ["Small change", "Full rewrite"],
+    active_chat: {
+      archived: false,
+      display_title: "Current work",
+      session_id: "chat:one",
+      status: { status_type: "active", active_flags: ["waitingOnUserInput"] },
+      unread: false,
+    },
+    pull_request_url: "https://github.com/example/repo/pull/1",
+    scope: { kind: "library" },
+  } as const;
+  const entries = [entry("1", "Nightly completed"), entry("2", "Remember this idea")];
+  const routing = { ...context(entries), turns: [question] };
+  const tidy = {
+    ...request,
+    mode: "tidy",
+    instruction: "Mark Nightly reports done and choose Small change.",
+    turns: [{ page_id: question.page_id, episode: question.turn.episode }],
+  } as const;
+  const reply = {
+    page_id: question.page_id,
+    episode: question.turn.episode,
+    action: "reply",
+    body: "Small change",
+    snoozed_until: null,
+    summary: "Choose the small change",
+    rationale: "The tidy instruction chooses it.",
+  };
+  const suggestions = [raw({ action: "mark_done" }), raw({ page_ids: ["2"] })];
+  const submission = { ...output(suggestions), turn_advice: [reply] };
+  const validate = (input: unknown, dispatch: CoreInboxDispatchContext = routing) =>
+    validateInboxSuggestions(input, dispatch, dispatch.entries, tidy);
+
+  it("shows standing preferences, the instruction and each Turn's decision context", () => {
+    expect(decisionRunInstructions.routing).toContain("Follow it ahead of routing preferences");
+    const prompt = renderInboxRoutingRequest({
+      context: routing,
+      request: tidy,
+      instructions: "Keep Nightly reports for later.",
+      agents: null,
+    });
+    const payload = JSON.parse(
+      prompt.slice(prompt.lastIndexOf("JSON data:\n") + "JSON data:\n".length),
+    );
+    expect(payload.instruction).toBe(tidy.instruction);
+    expect(payload.preferences).toBe("Keep Nightly reports for later.");
+    expect(payload.request.allowed_actions).toContain("mark_done");
+    expect(payload.turns).toEqual([
+      {
+        page_id: question.page_id,
+        page_key: question.page_key,
+        title: question.title,
+        episode: question.turn.episode,
+        reason: "question",
+        body: question.body,
+        options: question.options,
+        active_chat: {
+          session_id: question.active_chat.session_id,
+          title: question.active_chat.display_title,
+          status: question.active_chat.status,
+        },
+        pull_request_url: question.pull_request_url,
+        scope: question.scope,
+      },
+    ]);
+  });
+
+  it("settles every message and an exact option for the current Turn", () => {
+    const result = validate(submission);
+    expect(result.suggestions.map((suggestion) => suggestion.action.type)).toEqual([
+      "mark_done",
+      "keep",
+    ]);
+    expect(result.turnAdvice).toEqual([
+      {
+        page_id: reply.page_id,
+        episode: reply.episode,
+        action: { type: "reply", body: "Small change" },
+        summary: reply.summary,
+        rationale: reply.rationale,
+      },
+    ]);
+    expect(
+      validate({ ...submission, suggestions: [] }, { ...routing, entries: [] }).suggestions,
+    ).toEqual([]);
+    expect(() => validate({ ...submission, suggestions: [suggestions[0]] })).toThrow(
+      /missing members/,
+    );
+    expect(() =>
+      validate({
+        ...submission,
+        suggestions: [raw({ action: "mark_done", explicit_request: true }), suggestions[1]],
+      }),
+    ).toThrow(/request for work/);
+    expect(() => validate({ ...submission, turn_advice: [] })).toThrow(/missing Turn members/);
+    expect(() => validate({ ...submission, turn_advice: [reply, reply] })).toThrow(/duplicate/);
+    expect(() =>
+      validate({ ...submission, turn_advice: [{ ...reply, episode: "other" }] }),
+    ).toThrow(/changed Turn/);
+    expect(() => validateInboxSuggestions(submission, routing, entries, request)).toThrow(
+      /only available in a tidy/,
+    );
+  });
+
+  it("keeps each Turn action within the reason, target and required fields", () => {
+    const turns = (advice: Record<string, unknown>) =>
+      validate({ ...submission, turn_advice: [{ ...reply, ...advice }] });
+    expect(() => turns({ action: "accept", body: null })).toThrow(/only a review or reply/);
+    expect(() => turns({ action: "start", body: null })).toThrow(/only ready work/);
+    expect(() => turns({ action: "none" })).toThrow(/only a reply has a body/);
+    expect(() => turns({ body: "Either Small change or Full rewrite" })).toThrow(
+      /one option exactly/,
+    );
+    expect(() =>
+      validate(submission, { ...routing, turns: [{ ...question, active_chat: null }] }),
+    ).toThrow(/active chat/);
+    expect(() =>
+      turns({ action: "snooze", body: null, snoozed_until: "2020-01-01T00:00:00Z" }),
+    ).toThrow(/future return time/);
+    expect(
+      turns({ action: "snooze", body: null, snoozed_until: "2099-01-01T09:00:00+08:00" })
+        .turnAdvice[0]?.action,
+    ).toEqual({
+      type: "snooze",
+      snoozed_until: "2099-01-01T09:00:00+08:00",
+    });
+    expect(
+      turns({ action: "none", body: null, summary: "Choose the scope of the change" })
+        .turnAdvice[0],
+    ).toMatchObject({
+      action: null,
+      summary: "Choose the scope of the change",
+    });
   });
 });

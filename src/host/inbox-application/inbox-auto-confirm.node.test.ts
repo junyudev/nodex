@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { DEFAULT_INBOX_SETTINGS, LIBRARY_INBOX, type InboxSettings } from "../../shared/inbox";
+import { LIBRARY_INBOX } from "../../shared/inbox";
 import { writeRoutingConsent } from "./InboxRoutingConsent";
 import { createUuidV7 } from "../../shared/uuid-v7";
 import type { AgentRuntimeApplication } from "../../main/agent-runtime/AgentRuntimeApplication";
@@ -24,18 +24,15 @@ const provider: Provider = {
   skills: [],
   slashCommands: [],
 };
-it.effect.each(["suggest", "act_on_requests"] as const)(
-  "applies %s through the existing prepared confirmation and outbox",
-  (mode) =>
+it.effect.each([true, false])(
+  "auto-handles clear requests through the existing outbox when consent is %s",
+  (consented) =>
     Effect.scoped(
       Effect.gen(function* () {
-        let current: InboxSettings = { ...DEFAULT_INBOX_SETTINGS, dispatchMode: mode };
-        const { inbox, client, core, projectId } = yield* inboxOverRealCore(
-          Effect.void,
-          () => Effect.succeed([provider]),
-          () => current,
+        const { inbox, client, core, projectId } = yield* inboxOverRealCore(Effect.void, () =>
+          Effect.succeed([provider]),
         );
-        yield* writeRoutingConsent(core, mode === "act_on_requests");
+        yield* writeRoutingConsent(core, consented ? ["start_my_requests"] : []);
         const captured = yield* captureInbox(inbox, "Fix the README typo", LIBRARY_INBOX, {
           instanceId: "codex",
           model: "assigned-model",
@@ -74,7 +71,7 @@ it.effect.each(["suggest", "act_on_requests"] as const)(
           ],
           produced_by: "Nodex",
           error: null,
-          automatic_dispatch: mode === "act_on_requests",
+          automatic_dispatch: consented,
         });
         assert.isTrue((yield* inbox.entry(captured.pageId))!.proposal!.explicitRequest);
         const candidates = yield* Effect.promise(() =>
@@ -82,8 +79,8 @@ it.effect.each(["suggest", "act_on_requests"] as const)(
         );
         assert.equal(candidates.value.kind, "inbox_automatic_dispatches");
         if (candidates.value.kind === "inbox_automatic_dispatches")
-          assert.lengthOf(candidates.value.proposals, mode === "act_on_requests" ? 1 : 0);
-        if (mode === "act_on_requests") {
+          assert.lengthOf(candidates.value.proposals, consented ? 1 : 0);
+        if (consented) {
           const scopes = [
             { kind: "page", page_id: captured.pageId },
             { kind: "project", project_id: projectId },
@@ -108,12 +105,11 @@ it.effect.each(["suggest", "act_on_requests"] as const)(
         yield* inbox.autoConfirm;
         yield* inbox.autoConfirm;
         const entry = (yield* inbox.entry(captured.pageId))!;
-        if (mode === "suggest") {
+        if (!consented) {
           assert.equal(entry.proposal?.state, "open");
           assert.isNull(entry.proposal?.confirmedBy);
           assert.isEmpty(yield* inbox.outbox(16));
-          current = { ...current, dispatchMode: "act_on_requests" };
-          yield* writeRoutingConsent(core, true);
+          yield* writeRoutingConsent(core, ["start_my_requests"]);
           yield* inbox.autoConfirm;
           assert.isEmpty(yield* inbox.outbox(16));
           return;
