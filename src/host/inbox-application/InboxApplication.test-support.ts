@@ -6,6 +6,7 @@ import { seedDecisionRun } from "../../../scripts/scenarios/seed/decision-run";
 import type { InboxDispatchAction, InboxEntryKind } from "../../shared/inbox";
 import type { components } from "@nodex/core-protocol";
 import * as Effect from "effect/Effect";
+import { live as workLive } from "../work-application/WorkApplication";
 import * as FileSystem from "effect/FileSystem";
 import {
   withCoreScenario,
@@ -131,6 +132,7 @@ export const inboxOverRealCore = (
     const { context } = yield* scenario;
     const core = coreModulesOver(context.client);
     const inbox = yield* makeInboxApplication.pipe(
+      Effect.provide(workLive),
       Effect.provideService(CoreModules, core),
       Effect.provideService(StoreAdministration, {
         requestErasure,
@@ -182,6 +184,7 @@ export const settleTestRouting = (
     readonly summary: string;
     readonly rationale: string | null;
     readonly producedBy: string;
+    readonly automaticDispatch?: boolean;
   },
 ) =>
   Effect.gen(function* () {
@@ -213,5 +216,6 @@ export const settleTestRouting = (
         },
       ],
       produced_by: input.producedBy,
+      automatic_dispatch: input.automaticDispatch ?? false,
     });
   });

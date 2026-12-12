@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  INBOX_AUTO_HANDLES,
   INBOX_SUGGESTION_MODES,
   MAX_INBOX_INSTRUCTIONS_CHARS,
   MAX_INBOX_SUGGESTION_CONCURRENCY,
@@ -22,7 +23,14 @@ export const InboxAgentChoiceSchema = z
 export const UpdateInboxSettingsInputSchema = z
   .object({
     suggestions: z.enum(INBOX_SUGGESTION_MODES).optional(),
-    dispatchMode: z.enum(["suggest", "act_on_requests"]).optional(),
+    autoHandle: z
+      .array(z.enum(INBOX_AUTO_HANDLES))
+      .max(INBOX_AUTO_HANDLES.length)
+      .refine(
+        (values) => new Set(values).size === values.length,
+        "Auto-handle choices must be unique",
+      )
+      .optional(),
     suggestionAgent: InboxAgentChoiceSchema.optional(),
     suggestionConcurrency: z.number().int().min(1).max(MAX_INBOX_SUGGESTION_CONCURRENCY).optional(),
     instructions: z.string().max(MAX_INBOX_INSTRUCTIONS_CHARS).optional(),

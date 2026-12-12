@@ -78,7 +78,7 @@ vi.mock("electron", async (importOriginal) => ({
 
 it.effect("validates and persists settings with the owning window authority", () =>
   Effect.gen(function* () {
-    let routingConsent: boolean | null = null;
+    let autoHandle: readonly import("../../../shared/inbox").InboxAutoHandle[] = [];
     const handlers = new Map<string, Handler>();
     let providerRefreshes = 0;
     let providerResult: ProviderConfigurationResult = { applied: true, deferredInstanceIds: [] };
@@ -155,16 +155,11 @@ it.effect("validates and persists settings with the owning window authority", ()
               workspace: {
                 read: () =>
                   Effect.succeed({
-                    value: { kind: "inbox_routing_consent", start_my_requests: routingConsent },
+                    value: { kind: "inbox_routing_consent", auto_handle: autoHandle },
                   }),
-                apply: ({
-                  intent,
-                }: {
-                  intent: { start_my_requests: boolean; initialize_only: boolean };
-                }) =>
+                apply: ({ intent }: { intent: { auto_handle: typeof autoHandle } }) =>
                   Effect.sync(() => {
-                    if (!intent.initialize_only || routingConsent === null)
-                      routingConsent = intent.start_my_requests;
+                    autoHandle = intent.auto_handle;
                     return {};
                   }),
               },
@@ -449,6 +444,25 @@ it.effect("validates and persists settings with the owning window authority", ()
       ((yield* updateInbox(event, { suggestions: "off" })) as { suggestions: string }).suggestions,
       "off",
     );
+
+    const readInbox = handlers.get("settings:inbox:get")!;
+    assert.deepEqual(((yield* readInbox(event)) as { autoHandle: unknown }).autoHandle, []);
+    assert.strictEqual(
+      (yield* Effect.result(updateInbox(miniEvent, { autoHandle: ["file_messages"] })))._tag,
+      "Failure",
+    );
+    assert.deepEqual(
+      (
+        (yield* updateInbox(event, { autoHandle: ["file_messages", "answer_chats"] })) as {
+          autoHandle: unknown;
+        }
+      ).autoHandle,
+      ["file_messages", "answer_chats"],
+    );
+    assert.deepEqual(((yield* readInbox(event)) as { autoHandle: unknown }).autoHandle, [
+      "file_messages",
+      "answer_chats",
+    ]);
 
     const readProfiles = handlers.get("settings:agent-profiles:get")!;
     const saveProfiles = handlers.get("settings:agent-profiles:update")!;

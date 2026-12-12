@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { DEFAULT_INBOX_SETTINGS, type InboxSettings } from "../../shared/inbox";
+import type { InboxSettings } from "../../shared/inbox";
 import { isBoundedOperationId } from "../../shared/operation-identity";
 import { UpdateInboxSettingsInputSchema } from "../../shared/schemas/inbox-settings";
 import { ProjectSessionPlaceCommandSchema } from "../../shared/schemas/session-order";
@@ -25,29 +25,24 @@ export const live = Layer.effectDiscard(
     const core = yield* CoreModules;
     const projects = yield* ProjectWorkspace;
     const host = yield* makeRemoteHostCall;
-    // The host chooses what its Inbox runs on; whether a Member's own requests start on their own
-    // is that Member's consent, kept in Core. A window never shows its desktop's values for either.
+    // The host chooses what its Inbox runs on. Core retains each Member's auto-handle consent.
     const read = Effect.gen(function* () {
-      const [settings, start] = yield* Effect.all(
-        [
-          host<InboxSettings>("inbox_settings", {}),
-          readRoutingConsent(core, DEFAULT_INBOX_SETTINGS),
-        ],
+      const [settings, autoHandle] = yield* Effect.all(
+        [host<InboxSettings>("inbox_settings", {}), readRoutingConsent(core)],
         { concurrency: 2 },
       );
       return {
         ...settings,
-        dispatchMode: start ? ("act_on_requests" as const) : ("suggest" as const),
+        autoHandle,
       };
     });
     yield* ipc.handleQuery("settings:inbox:get", () => read);
     yield* ipc.handlePlainCommand("settings:inbox:update", (_, input) =>
       Effect.gen(function* () {
         const parsed = yield* Effect.try(() => UpdateInboxSettingsInputSchema.parse(input));
-        if (Object.keys(parsed).some((key) => key !== "dispatchMode"))
+        if (Object.keys(parsed).some((key) => key !== "autoHandle"))
           return yield* Effect.fail(new Error("Inbox execution settings run on the Space host"));
-        if (parsed.dispatchMode !== undefined)
-          yield* writeRoutingConsent(core, parsed.dispatchMode === "act_on_requests");
+        if (parsed.autoHandle !== undefined) yield* writeRoutingConsent(core, parsed.autoHandle);
         return yield* read;
       }),
     );

@@ -11,6 +11,7 @@ import {
   type InboxAgentChoice,
   type InboxDispatchAction,
   type InboxEntryKind,
+  type InboxTurnAdviceAction,
 } from "../../shared/inbox";
 import {
   inboxAssignedAgentLabel,
@@ -24,6 +25,7 @@ import type {
   CoreInboxSuggestionInput,
   CoreInboxSuggestionRequest,
 } from "../../main/core-client/inbox-adapter";
+import type { components } from "@nodex/core-protocol";
 
 /** Identity depends only on the request fence, never on mutable routing context. */
 export const inboxRoutingIdentity = (
@@ -62,8 +64,8 @@ export const inboxRoutingDeadline = (
   delivery.run_started_at_ms == null
     ? delivery.handed_over_at_ms + INBOX_ROUTING_HANDOVER_CAP_MS + (delivery.paused_ms ?? 0)
     : delivery.run_started_at_ms + INBOX_ROUTING_DEADLINE_MS + (delivery.paused_ms ?? 0);
-export const INBOX_PROMPT_VERSION = "inbox-routing-v17";
-export const INBOX_SCHEMA_VERSION = "inbox-routing-v12";
+export const INBOX_PROMPT_VERSION = "inbox-routing-v18";
+export const INBOX_SCHEMA_VERSION = "inbox-routing-v13";
 const MAX_PROMPT_CHARS = 2_000;
 const MAX_SUMMARY_CHARS = 200;
 const MAX_RATIONALE_CHARS = 600;
@@ -72,7 +74,9 @@ const MAX_TITLE_CHARS = 80;
 export interface InboxSuggestionRequestIdentity {
   readonly requestId: string;
   readonly generation: number;
-  readonly mode: "auto" | "grouped" | "refine";
+  readonly mode: CoreInboxSuggestionRequest["mode"];
+  readonly instruction?: string | null;
+  readonly turns?: CoreInboxSuggestionRequest["turns"];
   readonly correction?: string | null;
 }
 
@@ -161,9 +165,19 @@ export const renderInboxRoutingRequest = (input: {
       time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       allowed_actions:
         context.scope.kind === "project"
-          ? ["keep", "save_to_notes", "snooze", "new_chat", "send_to_chat", "fork_chat", "plan"]
+          ? [
+              "keep",
+              "mark_done",
+              "save_to_notes",
+              "snooze",
+              "new_chat",
+              "send_to_chat",
+              "fork_chat",
+              "plan",
+            ]
           : [
               "keep",
+              "mark_done",
               "save_to_notes",
               "snooze",
               "new_chat",
@@ -179,6 +193,29 @@ export const renderInboxRoutingRequest = (input: {
         additions: { count: MAX_INBOX_ADDITIONS, chars: MAX_INBOX_ADDITION_CHARS },
       },
     },
+    ...(request.mode === "tidy"
+      ? {
+          instruction: request.instruction ?? null,
+          turns: (context.turns ?? []).map((row) => ({
+            page_id: row.page_id,
+            page_key: row.page_key ?? null,
+            title: row.title,
+            reason: row.turn.reason ?? null,
+            episode: row.turn.episode,
+            body: row.body,
+            options: row.options,
+            active_chat: row.active_chat
+              ? {
+                  session_id: row.active_chat.session_id,
+                  title: row.active_chat.display_title,
+                  status: row.active_chat.status ?? null,
+                }
+              : null,
+            pull_request_url: row.pull_request_url ?? null,
+            scope: row.scope,
+          })),
+        }
+      : {}),
     preferences: input.instructions,
     ...(agents ? { agents: agents.candidates, default_chat_agent: agents.defaultChat } : {}),
     projects: context.projects.map((project) => ({
@@ -199,8 +236,8 @@ export const renderInboxRoutingRequest = (input: {
     skill_offers: input.skillOffers ?? [],
   };
   const prompt = (routingData: typeof data) => `Routing request
-Submit with inbox_suggest; echo request_id and generation exactly. Cover all page_ids exactly once, using only the supplied actions and target IDs. grouped/refine requires one action; a correction revises only its supplied proposal and members.
-save_to_notes: use for notes, references and fragments that ask for no work. Set parent_page_id to a fitting Page in notes_outline or null for the Inbox’s Notes page. Never create sections. Use null Project, chat and prompt fields and explicit_request false. keep means Add to Todo: hold work without a time, with null targets/prompt; snooze: null targets/prompt, explicit_request false, and required snoozed_until as a future offset-bearing ISO 8601 instant. Propose snooze only when the message says to wait until a resolvable time. Use keep with kind todo for someday or when no time can be resolved. Use the request clock and time zone to resolve relative dates. new_chat: project_id (nullable in Library) and prompt; send_to_chat: session_id and prompt; fork_chat: the origin session_id, prompt, and optional new_worktree (true when the origin has Git, false for the same directory, null to choose at delivery). Forks use the source Agent and always have explicit_request false. move_to_project: only project_id. Only new_chat sets chat_instance_id/chat_model/chat_effort, using an offered choice; otherwise these are null. Only chat actions have additions; otherwise []. explicit_request is a required boolean on every suggestion. plan: null targets/prompt/chat fields, no additions, explicit_request false, and steps [{key,project_id,title,body,agent:{instance_id,model,effort}|null,blocked_by:[key]}]. Plans have 2–8 unique step keys, only eligible Projects (a Project Inbox stays in its Project), offered Agent choices or null, and acyclic prerequisites naming other steps. Step titles are at most 120 characters and bodies at most 4000. Only plans carry steps. Plans always wait for the user.
+Submit with inbox_suggest; echo request_id and generation exactly. Cover all messages exactly once in suggestions, using only the supplied actions and target IDs. grouped/refine requires one action; a correction revises only its supplied proposal and members.
+${request.mode === "tidy" ? "Include turn_advice with every Turn exactly once, using its episode. Use [] for suggestions or turn_advice if that set has no members. Set body only for reply (at most 4000 characters) and snoozed_until only for snooze (a future ISO instant with offset). Set unused fields to null. Every Turn needs a short summary; rationale may be null.\n" : ""}save_to_notes: use for notes, references and fragments that ask for no work. Set parent_page_id to a fitting Page in notes_outline or null for the Inbox’s Notes page. Never create sections. Use null Project, chat and prompt fields and explicit_request false. keep means Add to Todo: hold work without a time, with null targets/prompt. mark_done: no targets or prompt, explicit_request false. snooze: null targets/prompt, explicit_request false, and required snoozed_until as a future offset-bearing ISO 8601 instant. Propose snooze only when the message says to wait until a resolvable time. Use keep with kind todo for someday or when no time can be resolved. Use the request clock and time zone to resolve relative dates. new_chat: project_id (nullable in Library) and prompt; send_to_chat: session_id and prompt; fork_chat: the origin session_id, prompt, and optional new_worktree (true when the origin has Git, false for the same directory, null to choose at delivery). Forks use the source Agent and always have explicit_request false. move_to_project: only project_id. Only new_chat sets chat_instance_id/chat_model/chat_effort, using an offered choice; otherwise these are null. Only chat actions have additions; otherwise []. explicit_request is a required boolean on every suggestion. plan: null targets/prompt/chat fields, no additions, explicit_request false, and steps [{key,project_id,title,body,agent:{instance_id,model,effort}|null,blocked_by:[key]}]. Plans have 2–8 unique step keys, only eligible Projects (a Project Inbox stays in its Project), offered Agent choices or null, and acyclic prerequisites naming other steps. Step titles are at most 120 characters and bodies at most 4000. Only plans carry steps. Plans always wait for the user.
 ${messages.some((message) => message.assigned_agent) ? "A message’s assigned_agent shows who does its work (Agent · model · effort). You still choose where the work goes. If any member is assigned, leave chat_instance_id, chat_model and chat_effort null for a new chat and leave every plan step agent null. For new-chat skills, use the newest assigned member’s instance_id.\n" : ""}${agents === null ? "No Agent choices are offered for this request. chat_instance_id, chat_model and chat_effort must all be null, including for new_chat; every plan step agent must also be null. Choices from earlier requests or list_agent_models do not apply.\n" : ""}Each chat prompt is a routing note of at most 30 words, since the chat receives the messages unchanged. For explicit_request true, use no additions or skills.
 For other chat actions, propose at most three useful skills as {name,reason}. Match an exact name in skill_offers for that project_id and chat_instance_id (null uses the Inbox default when no member is assigned), or for that session_id. Keep dollar invocations from the user in the prompt; for explicit requests the unchanged original carries them. Never repeat them as optional skills. Put all skill advice in skills, never as dollar or slash invocations in prompt or additions. Use [] for other actions or when no skill fits.
 Budgets: at most 16 suggestions/titles/members; prompt 2000, summary 200, rationale 600, provisional message title 80 characters; at most 12 additions of 600 characters. summary is nonempty; rationale may be null. Titles name only provisional messages. The whole response is at most 48 KiB.
@@ -226,6 +263,10 @@ export interface ValidatedInboxSuggestion {
 export interface InboxSuggestionValidation {
   readonly suggestions: readonly ValidatedInboxSuggestion[];
   readonly titles: ReadonlyMap<string, string>;
+  readonly turnAdvice: readonly Omit<
+    components["schemas"]["InboxSettledTurnAdvice"],
+    "advice_id"
+  >[];
 }
 
 const TRAILING_TITLE_PUNCTUATION = /[\s.,;:!?。，；：！？、…]+$/u;
@@ -264,7 +305,13 @@ export const validateInboxSuggestions = (
     reject("Automations already have a run decision");
   if (output.request_id !== request.requestId || output.generation !== request.generation)
     reject("request identity changed");
-  if (request.mode !== "auto" && output.suggestions.length !== 1)
+  if (request.mode !== "tidy") {
+    if (output.turn_advice !== undefined) reject("Turn advice is only available in a tidy");
+    if (!output.suggestions.length) reject("missing suggestions");
+  }
+  if (request.mode === "tidy" && output.turn_advice === undefined)
+    reject("a tidy needs turn_advice");
+  if ((request.mode === "grouped" || request.mode === "refine") && output.suggestions.length !== 1)
     reject("a selected group needs one decision");
   const entriesById = new Map(entries.map((entry) => [entry.page_id, entry]));
   const projectIds = new Set(context.projects.map((project) => project.project_id));
@@ -449,6 +496,16 @@ export const validateInboxSuggestions = (
           reject("Save to Notes needs a section from the Notes outline and no execution fields");
         action = { type: "save_to_notes", parentPageId: raw.parent_page_id };
         break;
+      case "mark_done":
+        if (
+          raw.explicit_request ||
+          raw.project_id !== null ||
+          raw.session_id !== null ||
+          raw.prompt !== null
+        )
+          reject("Mark done cannot carry a request for work or execution fields");
+        action = { type: "mark_done" };
+        break;
       case "keep":
         if (raw.project_id !== null || raw.session_id !== null || raw.prompt !== null)
           reject("keep has execution fields");
@@ -541,8 +598,85 @@ export const validateInboxSuggestions = (
       reject("invalid title member or title");
     titles.set(raw.page_id, title!);
   }
-  return { suggestions, titles };
+  const turnAdvice = validateTurnAdvice(output.turn_advice ?? [], context, request, reject);
+  return { suggestions, titles, turnAdvice };
 };
+
+const replyReasons: ReadonlySet<components["schemas"]["TurnReason"]> = new Set([
+  "review",
+  "reply",
+  "question",
+  "blocked",
+  "failed",
+  "stalled",
+]);
+
+function validateTurnAdvice(
+  advice: NonNullable<InboxSuggestionOutput["turn_advice"]>,
+  context: CoreInboxDispatchContext,
+  request: InboxSuggestionRequestIdentity,
+  reject: (reason: string) => never,
+): InboxSuggestionValidation["turnAdvice"] {
+  if (request.mode !== "tidy") return [];
+  const episodes = new Map((request.turns ?? []).map((turn) => [turn.page_id, turn.episode]));
+  const turns = new Map((context.turns ?? []).map((turn) => [turn.page_id, turn]));
+  const claimed = new Set<string>();
+  const validated = advice.map((raw) => {
+    const turn = turns.get(raw.page_id);
+    const reason = turn?.turn.reason;
+    if (
+      !turn ||
+      !reason ||
+      (!replyReasons.has(reason) && reason !== "ready_to_start") ||
+      episodes.get(raw.page_id) !== raw.episode ||
+      turn.turn.episode !== raw.episode ||
+      claimed.has(raw.page_id)
+    )
+      return reject("unknown, duplicate or changed Turn member");
+    claimed.add(raw.page_id);
+    if (!raw.summary.trim()) reject("missing Turn summary");
+    if (raw.action !== "reply" && raw.body !== null) reject("only a reply has a body");
+    if (raw.action !== "snooze" && raw.snoozed_until !== null)
+      reject("only snooze has a return time");
+    let action: InboxTurnAdviceAction | null = null;
+    switch (raw.action) {
+      case "reply": {
+        const body = raw.body?.trim();
+        if (!body || !replyReasons.has(reason) || !turn.active_chat || turn.active_chat.archived)
+          return reject("a reply needs a body and a Turn that can reply to its active chat");
+        if (reason === "question" && turn.options.length && !turn.options.includes(body))
+          reject("a question answer must name one option exactly");
+        action = { type: "reply", body };
+        break;
+      }
+      case "accept":
+        if (reason !== "review" && reason !== "reply")
+          reject("only a review or reply can be accepted");
+        action = { type: "accept" };
+        break;
+      case "start":
+        if (reason !== "ready_to_start") reject("only ready work can be started");
+        action = { type: "start" };
+        break;
+      case "snooze":
+        if (!raw.snoozed_until || Date.parse(raw.snoozed_until) <= Date.now())
+          return reject("a Turn snooze needs a future return time");
+        action = { type: "snooze", snoozed_until: raw.snoozed_until };
+        break;
+      case "none":
+        break;
+    }
+    return {
+      page_id: raw.page_id,
+      episode: raw.episode,
+      action,
+      summary: raw.summary.trim(),
+      rationale: raw.rationale?.trim() || null,
+    };
+  });
+  if (claimed.size !== episodes.size) reject("missing Turn members");
+  return validated;
+}
 
 const MAX_FAILURE_CHARS = 160;
 const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);

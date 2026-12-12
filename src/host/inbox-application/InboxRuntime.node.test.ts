@@ -38,7 +38,7 @@ const choice = (
 ): InboxAgentChoice => ({ instanceId, model, reasoningEffort, serviceTier: null });
 const settings: InboxSettings = {
   suggestions: "automatic",
-  dispatchMode: "suggest",
+  autoHandle: [],
   suggestionAgent: choice(claude.instanceId),
   suggestionConcurrency: 5,
   instructions: "Prefer existing chats when relevant.",

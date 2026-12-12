@@ -1224,6 +1224,14 @@ export interface IpcApi
     args: [input: import("./inbox").InboxSetImportantInput];
     result: CoreLocalCommitResult<void>;
   };
+  "inbox:request-tidy": {
+    args: [input: import("./inbox").InboxTidyInput];
+    result: CoreLocalCommitResult<import("./inbox").InboxTidyResult>;
+  };
+  "inbox:decide-turn": {
+    args: [input: import("./inbox").InboxDecideTurnInput];
+    result: CoreLocalCommitResult<import("./inbox").InboxDecideTurnResult>;
+  };
   "inbox:request-suggestion": {
     args: [input: import("./inbox").InboxSuggestionRequestInput];
     result: CoreLocalCommitResult<void>;

@@ -201,17 +201,20 @@ export const make = Effect.gen(function* () {
     );
     return { value: { pageId: frozen.page_id, sessionId: frozen.session_id, launchId }, apply };
   });
-  const acceptWork = Effect.fn("WorkApplication.acceptWork")(function* (input: AcceptWorkInput) {
+  const acceptWork = Effect.fn("WorkApplication.acceptWork")(function* (
+    input: AcceptWorkInput & { readonly adviceId?: string | null },
+  ) {
     const apply = yield* core.workspace.apply(
       {
         operationId: input.operationId,
         intent: {
           kind: "accept_page_work",
+          ...(input.adviceId ? { advice_id: input.adviceId } : {}),
           page_id: input.pageId,
           ...(input.turnEpisode ? { expected_turn_episode: input.turnEpisode } : {}),
         },
       },
-      undefined,
+      { hostInvocation: (yield* HostInvocation) ?? undefined },
       null,
     );
     return { value: undefined, apply };

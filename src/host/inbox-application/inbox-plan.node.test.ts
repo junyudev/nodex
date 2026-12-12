@@ -1,3 +1,5 @@
+import { writeRoutingConsent } from "./InboxRoutingConsent";
+import { INBOX_AUTO_HANDLES } from "../../shared/inbox";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { AgentRuntimeApplication } from "../../main/agent-runtime/AgentRuntimeApplication";
@@ -58,8 +60,8 @@ it.effect(
         const { inbox, core, client, identity, projectId } = yield* inboxOverRealCore(
           Effect.void,
           catalog,
-          () => ({ ...DEFAULT_INBOX_SETTINGS, dispatchMode: "act_on_requests" }),
         );
+        yield* writeRoutingConsent(core, INBOX_AUTO_HANDLES);
         const scope = { kind: "project" as const, projectId };
         yield* captureInbox(inbox, "Prepare a brief, then implement it", scope, {
           instanceId: "codex",
@@ -102,6 +104,7 @@ it.effect(
             summary: "Prepare and implement",
             rationale: null,
             producedBy: "Nodex",
+            automaticDispatch: true,
           },
         );
         yield* inbox.autoConfirm;

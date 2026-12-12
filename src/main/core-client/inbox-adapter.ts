@@ -89,7 +89,8 @@ export const inboxDispatchActionFromCore = (
     case "snooze":
       return { type: "snooze", snoozedUntil: action.snoozed_until };
     case "keep":
-      return { type: "keep" };
+    case "mark_done":
+      return { type: action.type };
     case "save_to_notes":
       return { type: "save_to_notes", parentPageId: action.parent_page_id ?? null };
     case "new_chat":
@@ -167,7 +168,8 @@ export const inboxDispatchActionToCore = (action: InboxDispatchAction): CoreInbo
         agent: action.agent ? chatAgentToCore(action.agent) : null,
       };
     case "keep":
-      return { type: "keep" };
+    case "mark_done":
+      return { type: action.type };
     case "save_to_notes":
       return { type: "save_to_notes", parent_page_id: action.parentPageId };
     case "new_chat":

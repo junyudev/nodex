@@ -6,6 +6,7 @@ import type { PromptImageBytes } from "../../main/agent-backend/AgentImageFittin
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import { live as workLive } from "../work-application/WorkApplication";
 import * as Layer from "effect/Layer";
 import { vi } from "vitest";
 import { DEFAULT_INBOX_SETTINGS, type InboxSettings } from "../../shared/inbox";
@@ -405,6 +406,7 @@ export const routingFixture = Effect.fn("RoutingDecisions.fixture")(function* (
     } as never),
   );
   const application = yield* makeInboxApplication.pipe(
+    Effect.provide(workLive),
     Effect.provide(services),
     Effect.provideService(StoreAdministration, { requestErasure: Effect.void } as never),
   );
@@ -468,9 +470,6 @@ export const routingFixture = Effect.fn("RoutingDecisions.fixture")(function* (
     },
     setChooseModels: (suggestionsChooseModels: boolean) => {
       current = { ...current, suggestionsChooseModels };
-    },
-    setMode: (mode: InboxSettings["dispatchMode"]) => {
-      current = { ...current, dispatchMode: mode };
     },
     setOnSend: (f: typeof onSend) => {
       onSend = f;

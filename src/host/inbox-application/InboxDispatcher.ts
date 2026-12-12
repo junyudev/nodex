@@ -77,8 +77,7 @@ export const make = Effect.gen(function* () {
     picked: CoreInboxSuggestionRequest,
   ) {
     let request = picked;
-    if (yield* inbox.executionHeld({ pageIds: request.context.entries.map((e) => e.page_id) }))
-      return "deferred" as const;
+    if (yield* inbox.executionHeld({ pageIds: request.page_ids })) return "deferred" as const;
     if (!request.delivery) {
       const prepared = yield* prepareContext(current).pipe(Effect.result);
       if (prepared._tag === "Failure")
@@ -86,7 +85,13 @@ export const make = Effect.gen(function* () {
       const context = prepared.success;
       // Leave room for the optional inventory before freezing what Nodex can validate.
       const inputBudget = Buffer.byteLength(
-        JSON.stringify([request.context, current.instructions, context.agents, request.correction]),
+        JSON.stringify([
+          request.context,
+          current.instructions,
+          context.agents,
+          request.correction,
+          request.instruction,
+        ]),
       );
       const offers =
         inputBudget < 180 * 1024
@@ -126,7 +131,7 @@ export const make = Effect.gen(function* () {
     while (true) {
       const pending = yield* inbox.suggestionRequest(request.request_id);
       if (!pending || pending.generation !== request.generation) return;
-      if (yield* inbox.executionHeld({ pageIds: pending.context.entries.map((e) => e.page_id) })) {
+      if (yield* inbox.executionHeld({ pageIds: pending.page_ids })) {
         yield* Effect.sleep("1 second");
         continue;
       }
@@ -166,10 +171,7 @@ export const make = Effect.gen(function* () {
           const context = yield* prepareContext(current).pipe(
             Effect.tapError((error) => fail(request, agentRuntimeFailureReason(error))),
           );
-          if (
-            yield* inbox.executionHeld({ pageIds: request.context.entries.map((e) => e.page_id) })
-          )
-            return false;
+          if (yield* inbox.executionHeld({ pageIds: request.page_ids })) return false;
           if (followup) {
             const latest = yield* inbox.suggestionRequest(request.request_id);
             if (!latest || latest.generation !== request.generation) return "settled" as const;
@@ -203,6 +205,7 @@ export const make = Effect.gen(function* () {
                   generation: request.generation,
                   mode: request.mode,
                   correction: request.correction,
+                  instruction: request.instruction,
                 },
                 agents: context.agents,
                 assignedAgentLabel: context.assignedAgentLabel,
@@ -283,6 +286,7 @@ export const make = Effect.gen(function* () {
       );
 
     // Already admitted requests retain their settlement deadline when suggestions turn off.
+    // Core returns unreserved explicit requests, including tidies, in creation order.
     const requests = yield* inbox.suggestionRequests(
       inFlight.size + unsettled.size + (preparation.policy.kind === "off" ? 16 : 1),
     );

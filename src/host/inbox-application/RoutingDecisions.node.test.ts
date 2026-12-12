@@ -34,6 +34,27 @@ it.effect("routes through inbox_suggest and records one complete settlement", ()
   }),
 );
 
+it.effect("admits a tidy in When I ask mode and delivers its instruction", () =>
+  Effect.gen(function* () {
+    const request = {
+      ...routingRequest(),
+      mode: "tidy" as const,
+      instruction: "Keep the request for later.",
+    };
+    const f = yield* routingFixture([request]);
+    f.setOnSend(() =>
+      f.tool(invocation({ ...keepOutput(request), turn_advice: [] })).pipe(Effect.asVoid),
+    );
+    yield* (yield* f.worker).drain;
+    const [sent] = f.send.mock.calls;
+    const payload = JSON.parse(sent![0].message.text.split("JSON data:\n")[1]!);
+    assert.equal(payload.request.mode, "tidy");
+    assert.equal(payload.instruction, request.instruction);
+    assert.deepEqual(payload.turns, []);
+    assert.lengthOf(f.settlements, 1);
+  }),
+);
+
 it.effect("reconciles a lost admission reply across restart without redelivering", () =>
   Effect.gen(function* () {
     const f = yield* routingFixture();

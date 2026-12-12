@@ -187,11 +187,11 @@ describe("inbox", () => {
     it("validates dispatch policy independently of suggestion admission", () => {
       expect(
         UpdateInboxSettingsInputSchema.parse({
-          dispatchMode: "act_on_requests",
+          autoHandle: ["start_my_requests", "answer_chats"],
           suggestions: "on_request",
         }),
-      ).toEqual({ dispatchMode: "act_on_requests", suggestions: "on_request" });
-      expect(UpdateInboxSettingsInputSchema.safeParse({ dispatchMode: "automatic" }).success).toBe(
+      ).toEqual({ autoHandle: ["start_my_requests", "answer_chats"], suggestions: "on_request" });
+      expect(UpdateInboxSettingsInputSchema.safeParse({ autoHandle: ["automatic"] }).success).toBe(
         false,
       );
     });
