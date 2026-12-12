@@ -1050,6 +1050,26 @@ export interface components {
             readonly call_id: string;
             readonly provenance: components["schemas"]["AgentTurnProvenance"];
         };
+        /** @description The Member-relative reads used during an Agent's Inbox decision. */
+        readonly AgentInboxRead: {
+            readonly filter: components["schemas"]["ProjectWorkspaceInboxWindowFilter"];
+            /** @enum {string} */
+            readonly kind: "window";
+            readonly scope: components["schemas"]["ProjectWorkspaceInboxScope"];
+            readonly window: components["schemas"]["CollectionWindowRequest"];
+        } | {
+            /** @enum {string} */
+            readonly kind: "entry";
+            readonly page_id: string;
+        } | {
+            /** @enum {string} */
+            readonly kind: "dispatch_context";
+            readonly page_ids: readonly string[];
+        } | {
+            /** @enum {string} */
+            readonly kind: "decision_receipt";
+            readonly operation_id: string;
+        };
         /**
          * @description Stable, user-visible mutation scope. Incidental ranks and internal Document
          *     heads deliberately remain outside this value.
@@ -5506,8 +5526,20 @@ export interface components {
             /** Format: int32 */
             readonly unresolved_links: number;
         };
+        /**
+         * @description A kind of decision the Member lets Nodex make without asking. Accepting work and starting it
+         *     are never among them.
+         * @enum {string}
+         */
+        readonly InboxAutoHandle: "start_my_requests" | "return_follow_ups" | "file_messages" | "answer_chats";
         /** @enum {string} */
         readonly InboxConfirmedBy: "user" | "nodex";
+        /** @description Turn advice Nodex may take for its Member without asking, as the Member's consent allows. */
+        readonly InboxDueTurnAdvice: {
+            readonly advice: components["schemas"]["InboxTurnAdvice"];
+            readonly member_id: string;
+            readonly page_id: string;
+        };
         /** @description Returned-message context never changes the original author or message body. */
         readonly InboxHandback: {
             readonly chat: components["schemas"]["ProjectWorkspaceInboxChat"];
@@ -5586,6 +5618,15 @@ export interface components {
          * @enum {string}
          */
         readonly InboxRowKind: "problem" | "intake" | "turn" | "answer";
+        /** @description Advice a routing run settles for one Turn of its request. */
+        readonly InboxSettledTurnAdvice: {
+            readonly action?: components["schemas"]["InboxTurnAdviceAction"] | null;
+            readonly advice_id: string;
+            readonly episode: string;
+            readonly page_id: string;
+            readonly rationale?: string | null;
+            readonly summary: string;
+        };
         /** @description Host-resolved skill identity. Paths never enter the routing prompt. */
         readonly InboxSkillInvocation: {
             readonly cwd: string;
@@ -5616,13 +5657,59 @@ export interface components {
             readonly name: string;
             readonly reason: string;
         };
+        /** @description The suggestion requests one tidy started, and the rows they advise. */
+        readonly InboxTidyResult: {
+            readonly page_ids: readonly string[];
+            readonly request_ids: readonly string[];
+        };
         readonly InboxTurn: {
             readonly active_chat?: components["schemas"]["ProjectWorkspaceInboxChat"] | null;
+            readonly advice?: components["schemas"]["InboxTurnAdvice"] | null;
             readonly delivery_error?: string | null;
+            readonly execution_state?: components["schemas"]["SessionExecutionState"] | null;
             readonly options: readonly string[];
             readonly pull_request_url?: string | null;
             readonly scoped_run_id?: string | null;
             readonly turn: components["schemas"]["PageTurn"];
+        };
+        /**
+         * @description Nodex's advice for one Turn episode of the reading Member. It is advice only: confirming it
+         *     takes the Turn's own action with the episode's fence, and a new episode retires it.
+         */
+        readonly InboxTurnAdvice: {
+            readonly action?: components["schemas"]["InboxTurnAdviceAction"] | null;
+            readonly advice_id: string;
+            readonly created_at: string;
+            /** @description The decision run that wrote it, which Activity links as how Nodex decided. */
+            readonly decision_session_id?: string | null;
+            /** @description The episode the advice was written for. */
+            readonly episode: string;
+            /** @description The Agent and model that wrote the advice. */
+            readonly produced_by?: string | null;
+            readonly rationale?: string | null;
+            /** @description One line: what the action does, or what the person must decide. */
+            readonly summary: string;
+        };
+        /** @description One of the moves a Turn already offers the person. */
+        readonly InboxTurnAdviceAction: {
+            readonly body: string;
+            /** @enum {string} */
+            readonly type: "reply";
+        } | {
+            /** @enum {string} */
+            readonly type: "accept";
+        } | {
+            /** @enum {string} */
+            readonly type: "start";
+        } | {
+            readonly snoozed_until: string;
+            /** @enum {string} */
+            readonly type: "snooze";
+        };
+        /** @description A Turn a suggestion request advises: its Page and the episode it was read at. */
+        readonly InboxTurnBasis: {
+            readonly episode: string;
+            readonly page_id: string;
         };
         readonly InboxTurnNotification: {
             readonly episode: string;
@@ -8706,10 +8793,9 @@ export interface components {
             /** Format: int32 */
             readonly contract_version: number;
             readonly intent: {
-                readonly initialize_only: boolean;
+                readonly auto_handle: readonly components["schemas"]["InboxAutoHandle"][];
                 /** @enum {string} */
                 readonly kind: "set_inbox_routing_consent";
-                readonly start_my_requests: boolean;
             } | {
                 readonly command: components["schemas"]["AutomationAssessmentCommand"];
                 /** @enum {string} */
@@ -8804,6 +8890,8 @@ export interface components {
                 readonly launch_id: string;
                 readonly rejection?: string | null;
             } | {
+                /** @description The Turn advice this acceptance confirms, which must still be current for the episode. */
+                readonly advice_id?: string | null;
                 readonly expected_turn_episode?: string | null;
                 /** @enum {string} */
                 readonly kind: "accept_page_work";
@@ -9260,7 +9348,10 @@ export interface components {
                 readonly question_page_id: string;
                 readonly request_id: string;
             } | {
+                /** @description The Turn advice this reply confirms, which must still be current for the episode. */
+                readonly advice_id?: string | null;
                 readonly body: string;
+                readonly confirmed_by?: components["schemas"]["InboxConfirmedBy"] | null;
                 readonly dispatch?: components["schemas"]["InboxReplyDispatch"] | null;
                 readonly episode: string;
                 /** @enum {string} */
@@ -9382,6 +9473,12 @@ export interface components {
                 readonly page_ids: readonly string[];
                 readonly until: string;
             } | {
+                readonly episode?: string | null;
+                /** @enum {string} */
+                readonly kind: "snooze_inbox_row";
+                readonly page_id: string;
+                readonly until: string;
+            } | {
                 /** @enum {string} */
                 readonly kind: "wake_inbox_entries";
                 readonly page_ids: readonly string[];
@@ -9435,6 +9532,14 @@ export interface components {
                 readonly kind: "stop_inbox_suggestion";
                 readonly page_id: string;
             } | {
+                readonly instruction?: string | null;
+                /** @enum {string} */
+                readonly kind: "request_inbox_tidy";
+                readonly page_ids?: readonly string[] | null;
+                /** @description Prefix for the identities of the requests this tidy creates. */
+                readonly request_id: string;
+                readonly scope: components["schemas"]["ProjectWorkspaceInboxScope"];
+            } | {
                 readonly automatic_dispatch?: boolean;
                 /** @description Required for a successful settlement. Host failures may have no decision run. */
                 readonly decision_session_id?: string | null;
@@ -9447,6 +9552,8 @@ export interface components {
                 readonly request_id: string;
                 readonly suggestions: readonly components["schemas"]["ProjectWorkspaceInboxSuggestedDispatch"][];
                 readonly titles: readonly components["schemas"]["ProjectWorkspaceInboxSuggestionTitle"][];
+                /** @description Advice for the request's Turns, one per Turn. */
+                readonly turn_advice?: readonly components["schemas"]["InboxSettledTurnAdvice"][];
             } | {
                 readonly basis: components["schemas"]["ProjectWorkspaceInboxPageBasis"];
                 readonly body: string;
@@ -10809,6 +10916,11 @@ export interface components {
                 readonly window: components["schemas"]["CollectionWindowRequest"];
             } | {
                 /** @enum {string} */
+                readonly kind: "agent_inbox";
+                readonly provenance: components["schemas"]["AgentTurnProvenance"];
+                readonly read: components["schemas"]["AgentInboxRead"];
+            } | {
+                /** @enum {string} */
                 readonly kind: "session_follow_ups";
                 readonly session_id: string;
             } | {
@@ -11692,6 +11804,20 @@ export interface components {
             /** Format: int64 */
             readonly updated_at: number;
         };
+        readonly ProjectWorkspaceCommitValue: {
+            readonly affected_project_ids: readonly string[];
+            readonly affected_session_ids: readonly string[];
+            readonly affected_thread_ids: readonly string[];
+            readonly chat_folder?: components["schemas"]["ChatFolder"] | null;
+            readonly created_page?: components["schemas"]["ProjectWorkspaceCreatedPage"] | null;
+            readonly deleted_chat_folders?: readonly components["schemas"]["ChatFolder"][];
+            readonly inbox_created_page_ids?: readonly string[];
+            readonly inbox_notes?: components["schemas"]["InboxNotesResult"] | null;
+            readonly inbox_tidy?: components["schemas"]["InboxTidyResult"] | null;
+            readonly inbox_undo_token?: string | null;
+            readonly inbox_write?: components["schemas"]["InboxWriteResult"] | null;
+            readonly replaced_chat_folder?: components["schemas"]["ChatFolder"] | null;
+        };
         readonly ProjectWorkspaceCreatedPage: {
             readonly page_id: string;
             readonly page_key?: string | null;
@@ -11797,6 +11923,9 @@ export interface components {
             /** @enum {string} */
             readonly type: "keep";
         } | {
+            /** @enum {string} */
+            readonly type: "mark_done";
+        } | {
             readonly parent_page_id?: string | null;
             /** @enum {string} */
             readonly type: "save_to_notes";
@@ -11847,6 +11976,8 @@ export interface components {
             readonly projects: readonly components["schemas"]["ProjectWorkspaceInboxContextProject"][];
             readonly scope: components["schemas"]["ProjectWorkspaceInboxScope"];
             readonly sessions: readonly components["schemas"]["ProjectWorkspaceInboxContextSession"][];
+            /** @description The Turns a tidy advises, as the reading Member's Inbox shows them. */
+            readonly turns?: readonly components["schemas"]["ProjectWorkspaceInboxTurnInput"][];
         };
         /** @description A confirmed dispatch that the Desktop Host must deliver. */
         readonly ProjectWorkspaceInboxDispatchWork: {
@@ -12139,7 +12270,7 @@ export interface components {
             readonly title_provisional: boolean;
         };
         /** @enum {string} */
-        readonly ProjectWorkspaceInboxSuggestionMode: "auto" | "grouped" | "refine";
+        readonly ProjectWorkspaceInboxSuggestionMode: "auto" | "grouped" | "refine" | "tidy";
         readonly ProjectWorkspaceInboxSuggestionRequest: {
             readonly basis: readonly components["schemas"]["ProjectWorkspaceInboxPageBasis"][];
             readonly context: components["schemas"]["ProjectWorkspaceInboxDispatchContext"];
@@ -12149,10 +12280,14 @@ export interface components {
             readonly expected_revision?: number | null;
             /** Format: int64 */
             readonly generation: number;
+            /** @description The person's words for a tidy. Standing routing preferences still apply beneath them. */
+            readonly instruction?: string | null;
             readonly mode: components["schemas"]["ProjectWorkspaceInboxSuggestionMode"];
             readonly page_ids: readonly string[];
             readonly proposal_id?: string | null;
             readonly request_id: string;
+            /** @description The Turns this request advises, each at the episode it was read at. */
+            readonly turns?: readonly components["schemas"]["InboxTurnBasis"][];
         };
         /**
          * @description Triage state chosen by the user. Execution state lives on proposals.
@@ -12194,6 +12329,23 @@ export interface components {
             readonly snoozed_count: number;
             readonly view_id?: string | null;
         };
+        /** @description One Turn the suggestion Agent should advise, as the reading Member's Inbox shows it. */
+        readonly ProjectWorkspaceInboxTurnInput: {
+            readonly active_chat?: components["schemas"]["ProjectWorkspaceInboxChat"] | null;
+            /**
+             * @description What the Turn says, as the Inbox row shows it: the pending question, report, last reply
+             *     or failure, in Markdown except a question's exact words.
+             */
+            readonly body: string;
+            readonly options: readonly string[];
+            readonly page_id: string;
+            readonly page_key?: string | null;
+            readonly page_status?: components["schemas"]["ProjectWorkspaceInboxPageStatus"] | null;
+            readonly pull_request_url?: string | null;
+            readonly scope: components["schemas"]["ProjectWorkspaceInboxScope"];
+            readonly title: string;
+            readonly turn: components["schemas"]["PageTurn"];
+        };
         /** @description Scopes with an actionable, unsnoozed question or approval Turn. */
         readonly ProjectWorkspaceInboxWaiting: {
             readonly library: boolean;
@@ -12205,10 +12357,9 @@ export interface components {
         /** @enum {string} */
         readonly ProjectWorkspaceInboxWindowFilter: "inbox" | "processed" | "snoozed";
         readonly ProjectWorkspaceIntent: {
-            readonly initialize_only: boolean;
+            readonly auto_handle: readonly components["schemas"]["InboxAutoHandle"][];
             /** @enum {string} */
             readonly kind: "set_inbox_routing_consent";
-            readonly start_my_requests: boolean;
         } | {
             readonly command: components["schemas"]["AutomationAssessmentCommand"];
             /** @enum {string} */
@@ -12303,6 +12454,8 @@ export interface components {
             readonly launch_id: string;
             readonly rejection?: string | null;
         } | {
+            /** @description The Turn advice this acceptance confirms, which must still be current for the episode. */
+            readonly advice_id?: string | null;
             readonly expected_turn_episode?: string | null;
             /** @enum {string} */
             readonly kind: "accept_page_work";
@@ -12759,7 +12912,10 @@ export interface components {
             readonly question_page_id: string;
             readonly request_id: string;
         } | {
+            /** @description The Turn advice this reply confirms, which must still be current for the episode. */
+            readonly advice_id?: string | null;
             readonly body: string;
+            readonly confirmed_by?: components["schemas"]["InboxConfirmedBy"] | null;
             readonly dispatch?: components["schemas"]["InboxReplyDispatch"] | null;
             readonly episode: string;
             /** @enum {string} */
@@ -12881,6 +13037,12 @@ export interface components {
             readonly page_ids: readonly string[];
             readonly until: string;
         } | {
+            readonly episode?: string | null;
+            /** @enum {string} */
+            readonly kind: "snooze_inbox_row";
+            readonly page_id: string;
+            readonly until: string;
+        } | {
             /** @enum {string} */
             readonly kind: "wake_inbox_entries";
             readonly page_ids: readonly string[];
@@ -12934,6 +13096,14 @@ export interface components {
             readonly kind: "stop_inbox_suggestion";
             readonly page_id: string;
         } | {
+            readonly instruction?: string | null;
+            /** @enum {string} */
+            readonly kind: "request_inbox_tidy";
+            readonly page_ids?: readonly string[] | null;
+            /** @description Prefix for the identities of the requests this tidy creates. */
+            readonly request_id: string;
+            readonly scope: components["schemas"]["ProjectWorkspaceInboxScope"];
+        } | {
             readonly automatic_dispatch?: boolean;
             /** @description Required for a successful settlement. Host failures may have no decision run. */
             readonly decision_session_id?: string | null;
@@ -12946,6 +13116,8 @@ export interface components {
             readonly request_id: string;
             readonly suggestions: readonly components["schemas"]["ProjectWorkspaceInboxSuggestedDispatch"][];
             readonly titles: readonly components["schemas"]["ProjectWorkspaceInboxSuggestionTitle"][];
+            /** @description Advice for the request's Turns, one per Turn. */
+            readonly turn_advice?: readonly components["schemas"]["InboxSettledTurnAdvice"][];
         } | {
             readonly basis: components["schemas"]["ProjectWorkspaceInboxPageBasis"];
             readonly body: string;
@@ -14490,6 +14662,7 @@ export interface components {
                     readonly deleted_chat_folders?: readonly components["schemas"]["ChatFolder"][];
                     readonly inbox_created_page_ids?: readonly string[];
                     readonly inbox_notes?: components["schemas"]["InboxNotesResult"] | null;
+                    readonly inbox_tidy?: components["schemas"]["InboxTidyResult"] | null;
                     readonly inbox_undo_token?: string | null;
                     readonly inbox_write?: components["schemas"]["InboxWriteResult"] | null;
                     readonly replaced_chat_folder?: components["schemas"]["ChatFolder"] | null;
@@ -14511,6 +14684,7 @@ export interface components {
                     readonly deleted_chat_folders?: readonly components["schemas"]["ChatFolder"][];
                     readonly inbox_created_page_ids?: readonly string[];
                     readonly inbox_notes?: components["schemas"]["InboxNotesResult"] | null;
+                    readonly inbox_tidy?: components["schemas"]["InboxTidyResult"] | null;
                     readonly inbox_undo_token?: string | null;
                     readonly inbox_write?: components["schemas"]["InboxWriteResult"] | null;
                     readonly replaced_chat_folder?: components["schemas"]["ChatFolder"] | null;
@@ -15102,9 +15276,9 @@ export interface components {
                 readonly contract_version: number;
                 readonly store_epoch: components["schemas"]["StoreEpoch"];
                 readonly value: {
+                    readonly auto_handle: readonly components["schemas"]["InboxAutoHandle"][];
                     /** @enum {string} */
                     readonly kind: "inbox_routing_consent";
-                    readonly start_my_requests?: boolean | null;
                 } | {
                     /** @enum {string} */
                     readonly kind: "automation_assessments";
@@ -15445,6 +15619,10 @@ export interface components {
                     /** @enum {string} */
                     readonly kind: "inbox_window";
                 } | {
+                    /** @enum {string} */
+                    readonly kind: "inbox_decision_receipt";
+                    readonly value?: components["schemas"]["ProjectWorkspaceCommitValue"] | null;
+                } | {
                     readonly items: readonly components["schemas"]["SessionFollowUp"][];
                     /** @enum {string} */
                     readonly kind: "session_follow_ups";
@@ -15456,6 +15634,8 @@ export interface components {
                     /** @enum {string} */
                     readonly kind: "inbox_automatic_dispatches";
                     readonly proposals: readonly components["schemas"]["ProjectWorkspaceInboxProposal"][];
+                    /** @description Turn advice its Member lets Nodex take without asking, still current for its episode. */
+                    readonly turn_advice?: readonly components["schemas"]["InboxDueTurnAdvice"][];
                 } | {
                     /** @enum {string} */
                     readonly kind: "inbox_suggestion_request";

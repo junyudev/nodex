@@ -564,6 +564,11 @@ const MIGRATION_STEPS: &[MigrationStep] = &[
         to_revision: INLINE_COLOR_PROJECTION_STORE_REVISION,
         apply: migrate_inline_color_projections,
     },
+    MigrationStep {
+        from_revision: 229,
+        to_revision: 230,
+        apply: migrate_v229_to_v230,
+    },
 ];
 
 fn resolve_migration_path(
@@ -2975,6 +2980,21 @@ fn migrate_inline_color_projections(
     Ok(())
 }
 
+fn migrate_v229_to_v230(
+    connection: &Connection,
+    context: &MigrationContext,
+) -> Result<(), StoreError> {
+    connection.execute_batch(include_str!("../../schema/migrations/v229_to_v230.sql"))?;
+    connection.execute(
+        "INSERT INTO core_store_migration_history(source_revision,target_revision,source_schema_fingerprint,target_schema_fingerprint,backup_name,completed_at_unix_ms,evidence_json) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![context.source_revision, context.target_revision, context.source_schema_fingerprint,
+            context.target_schema_fingerprint, context.backup_name, context.completed_at_unix_ms,
+            r#"{"inbox_tidy":true}"#],
+    )?;
+    connection.pragma_update(None, "user_version", context.target_revision)?;
+    Ok(())
+}
+
 fn migrate_v227_to_v228(
     connection: &Connection,
     context: &MigrationContext,
@@ -4671,7 +4691,19 @@ fn finish_current_inbox_capture_columns(connection: &Connection) -> Result<(), S
 }
 
 #[cfg(test)]
+fn rewind_inbox_tidy_to_v229(connection: &Connection) -> Result<(), StoreError> {
+    let foreign_keys =
+        connection.query_row("PRAGMA foreign_keys", [], |row| row.get::<_, bool>(0))?;
+    connection.pragma_update(None, "foreign_keys", false)?;
+    let result =
+        connection.execute_batch(include_str!("../../tests/fixtures/rewind-v230-to-v229.sql"));
+    connection.pragma_update(None, "foreign_keys", foreign_keys)?;
+    Ok(result?)
+}
+
+#[cfg(test)]
 fn rewind_optional_status_to_v227(connection: &Connection) -> Result<(), StoreError> {
+    rewind_inbox_tidy_to_v229(connection)?;
     // These fixtures use unchanged document content but must carry the predecessor derivation.
     connection.execute(
         "UPDATE document_materializations SET materialization_derivation_version=?1",
@@ -9716,6 +9748,43 @@ mod tests {
     }
 
     #[test]
+    fn inbox_tidy_migration_converts_member_consent_and_preserves_pending_requests() {
+        let profile = tempdir().unwrap();
+        let mut connection = open_writer(&profile.path().join("nodex.db")).unwrap();
+        prepare_profile_store(&mut connection, profile.path()).unwrap();
+        rewind_inbox_tidy_to_v229(&connection).unwrap();
+        connection.pragma_update(None, "user_version", 229).unwrap();
+        connection.execute_batch(ONE_SPACE).unwrap();
+        connection.execute_batch(
+            "UPDATE libraries SET space_kind='team' WHERE id='own-space';
+             INSERT INTO members(id,library_id,display_name,lifecycle,role) VALUES
+              ('on','own-space','On','active','owner'),('off','own-space','Off','active','member');
+             INSERT INTO member_inbox_preferences(member_id,start_my_requests) VALUES('on',1),('off',0);
+             INSERT INTO inbox_suggestion_requests(request_id,library_id,mode,state,basis_json,created_at,updated_at)
+               VALUES('retained','own-space','auto','settled','[]','2026-11-01T00:00:00.000Z','2026-11-01T00:00:00.000Z');
+             INSERT INTO inbox_routing_deliveries(request_id,generation,decision_session_id,handed_over_at_ms)
+               VALUES('retained',1,'routing',0);",
+        ).unwrap();
+        let prepared = prepare_profile_store(&mut connection, profile.path()).unwrap();
+        assert_eq!(prepared.migrated_from_version, Some(229));
+        assert_eq!(prepared.schema_version, 230);
+        let handles = connection
+            .prepare("SELECT auto_handle FROM member_inbox_preferences ORDER BY member_id")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(handles, ["[]", r#"["start_my_requests"]"#]);
+        let binding=connection.query_row(
+            "SELECT mode,decision_session_id FROM inbox_suggestion_requests JOIN inbox_routing_deliveries USING(request_id)
+             WHERE request_id='retained'", [], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?)),
+        ).unwrap();
+        assert_eq!(binding, ("auto".into(), "routing".into()));
+        validate_schema_identity(&connection, 230).unwrap();
+    }
+
+    #[test]
     fn inbox_start_migration_upgrades_v223_through_each_published_revision() {
         let profile = tempdir().expect("Profile");
         let mut connection = open_writer(&profile.path().join("nodex.db")).expect("Store");
@@ -9744,7 +9813,8 @@ mod tests {
                 (225, 226),
                 (226, 227),
                 (227, 228),
-                (228, 229)
+                (228, 229),
+                (229, 230)
             ]
         );
     }

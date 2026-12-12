@@ -49,6 +49,7 @@ pub(super) fn item(
     library: &str,
     page: &str,
     kind: &str,
+    member: &str,
 ) -> Result<ProjectWorkspaceInboxItem, StoreError> {
     let (title, markdown, provisional_title): (String, String, Option<String>) = connection
         .query_row(
@@ -72,6 +73,8 @@ pub(super) fn item(
         ProjectWorkspaceInboxScope::Project { project_id }
     });
     let mut body = markdown;
+    let mut suggestion_state = ProjectWorkspaceInboxSuggestionState::None;
+    let mut suggestion_error = None;
     let turn = if kind == "turn" {
         let turn = require_turn(connection, library, page, None)?;
         let binding: Option<(String, bool, Option<String>)> = connection
@@ -178,7 +181,18 @@ pub(super) fn item(
             (requests.len() > 1)
                 .then(|| "Several requests are pending; open the chat to reply.".into())
         });
+        let advice = super::inbox::turn_advice::current(connection, member, page, &turn.episode)?;
+        (suggestion_state, suggestion_error) = super::inbox::turn_advice::request_state(
+            connection,
+            library,
+            member,
+            page,
+            &turn.episode,
+            advice.is_some(),
+        )?;
         Some(InboxTurn {
+            execution_state: observation.as_ref().map(|value| value.state),
+            advice,
             scoped_run_id: binding.filter(|(_, borrowed, _)| *borrowed).and_then(
                 |(_, _, selected_run)| observation.and_then(|o| o.run_id).or(selected_run),
             ),
@@ -188,6 +202,25 @@ pub(super) fn item(
             pull_request_url: url,
             delivery_error,
         })
+    } else {
+        None
+    };
+    let page_status = if turn.is_some() {
+        connection.query_row(
+            "SELECT json_extract(value.value_json,'$'),json_extract(option.value,'$.name')
+             FROM pages page JOIN data_source_page_memberships membership
+               ON membership.page_block_id=page.block_id AND membership.removed_at IS NULL
+               AND membership.data_source_id=page.parent_id AND page.parent_kind='data_source'
+             JOIN data_source_properties property ON property.data_source_id=membership.data_source_id
+               AND property.id='status' AND property.lifecycle='active' AND property.value_type='select'
+             JOIN data_source_property_values value ON value.data_source_id=property.data_source_id
+               AND value.membership_id=membership.id AND value.property_id=property.id
+             JOIN json_each(property.config_json,'$.options') option
+               ON json_extract(option.value,'$.id')=json_extract(value.value_json,'$')
+             WHERE page.block_id=?1", [page], |r| Ok(ProjectWorkspaceInboxPageStatus {
+                 id:r.get(0)?, label:r.get(1)?,
+             }),
+        ).optional()?
     } else {
         None
     };
@@ -204,7 +237,7 @@ pub(super) fn item(
         agent: super::inbox_read::read_assigned_agent(connection, library, page)?,
         page_id: page.into(),
         page_key: crate::database::current_page_key_for_page(connection, library, page)?,
-        page_status: None,
+        page_status,
         title,
         title_provisional,
         body,
@@ -234,8 +267,8 @@ pub(super) fn item(
         kind: None,
         important: false,
         waiting: false,
-        suggestion_state: ProjectWorkspaceInboxSuggestionState::None,
-        suggestion_error: None,
+        suggestion_state,
+        suggestion_error,
         scope,
         location: ProjectWorkspaceInboxLocation::Other,
         proposal: None,
@@ -277,7 +310,7 @@ pub(super) fn current_turn_notifications(
     intents
         .into_iter()
         .map(|(member_id, page_id, episode)| {
-            let entry = item(connection, library, &page_id, "turn")?;
+            let entry = item(connection, library, &page_id, "turn", &member_id)?;
             let turn = entry.turn.as_ref();
             let chat = turn.and_then(|turn| turn.active_chat.as_ref());
             Ok(nodex_core_contracts::inbox::CurrentTurnNotification {

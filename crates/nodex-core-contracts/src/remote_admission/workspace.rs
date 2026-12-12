@@ -103,6 +103,7 @@ impl RemoteAdmission for ProjectWorkspaceRead {
             | Self::ChatMessageInbound { .. }
             | Self::NextInboxSnooze { .. }
             | Self::CurrentTurnNotifications { .. }
+            | Self::AgentInbox { .. }
             | Self::InboxAutomaticDispatches { .. }
             | Self::InboxSuggestionRequest { .. }
             | Self::InboxSuggestionRequests { .. }
@@ -196,10 +197,12 @@ impl RemoteAdmission for ProjectWorkspaceIntent {
             | Self::DispatchInboxEntries { .. }
             | Self::EnsureInboxNotes { .. }
             | Self::RequestInboxSuggestion { .. }
+            | Self::RequestInboxTidy { .. }
             | Self::StopInboxSuggestion { .. }
             | Self::RetryInboxDispatch { .. }
             | Self::KeepInboxEntries { .. }
             | Self::SetInboxSnooze { .. }
+            | Self::SnoozeInboxRow { .. }
             | Self::WakeInboxEntries { .. }
             | Self::MarkInboxMessagesDone { .. }
             | Self::ReturnInboxMessages { .. }

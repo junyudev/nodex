@@ -352,13 +352,18 @@ pub(super) fn apply(
                     transaction, &library_id, &context, &store_epoch, &request.operation_id,
                     &request_hash, scope,
                 ),
-                ProjectWorkspaceIntent::SetInboxRoutingConsent {start_my_requests,initialize_only}=>{
+                ProjectWorkspaceIntent::SetInboxRoutingConsent {auto_handle}=>{
                     if !matches!(context.actor,nodex_core_contracts::Actor::Member {..}) {return Err(StoreError::new(StoreErrorCode::Unauthorized,"Only a Member may grant routing consent",false));}
                     let member=crate::infrastructure::actors::requesting_member(transaction,&context)?;
                     let now=super::session_mutation::sqlite_now(transaction)?;
                     run_mutation(transaction,&context,&store_epoch,&request.operation_id,&request_hash,&now,|_| {
-                        let sql=if *initialize_only {"INSERT OR IGNORE INTO member_inbox_preferences(member_id,start_my_requests) VALUES(?1,?2)"} else {"INSERT INTO member_inbox_preferences(member_id,start_my_requests) VALUES(?1,?2) ON CONFLICT(member_id) DO UPDATE SET start_my_requests=excluded.start_my_requests"};
-                        transaction.execute(sql,params![member,start_my_requests])?;
+                        let set = auto_handle.iter().copied().collect::<std::collections::BTreeSet<_>>();
+                        let value = serde_json::to_string(&set).map_err(|_| internal("Cannot encode Inbox consent"))?;
+                        transaction.execute(
+                            "INSERT INTO member_inbox_preferences(member_id,auto_handle) VALUES(?1,?2)
+                             ON CONFLICT(member_id) DO UPDATE SET auto_handle=excluded.auto_handle",
+                            params![member,value],
+                        )?;
                         Ok(super::inbox::simple_effects("inbox_routing_consent",&now))
                     })
                 },
@@ -426,6 +431,7 @@ pub(super) fn apply(
                     | ProjectWorkspaceIntent::PrepareInboxSuggestions { .. }
                     | ProjectWorkspaceIntent::SettleInboxSuggestion { .. }
                     | ProjectWorkspaceIntent::RequestInboxSuggestion { .. }
+                    | ProjectWorkspaceIntent::RequestInboxTidy { .. }
                     | ProjectWorkspaceIntent::CompleteInboxDispatch { .. }
                     | ProjectWorkspaceIntent::RecordInboxStartPreparationFailure { .. }
                     | ProjectWorkspaceIntent::FailInboxDispatch { .. }) => super::inbox::apply_reliable(
@@ -433,7 +439,7 @@ pub(super) fn apply(
                         &request_hash, intent.clone(), &assets_root),
                 ProjectWorkspaceIntent::HoldAutomationDecision {lease_id,page_id,document_id,title} => super::inbox::hold_automation_decision(transaction, &library_id, &context, &store_epoch, &request.operation_id, &request_hash, lease_id, page_id, document_id, title),
                 ProjectWorkspaceIntent::RefreshAutomationDecision {dispatch_id} => super::inbox::refresh_automation_decision(transaction, &library_id, &context, &store_epoch, &request.operation_id, &request_hash, dispatch_id),
-                intent @ (ProjectWorkspaceIntent::SetInboxSnooze { .. } | ProjectWorkspaceIntent::WakeInboxEntries { .. } | ProjectWorkspaceIntent::PublishDueInboxSnooze { .. }
+                intent @ (ProjectWorkspaceIntent::SetInboxSnooze { .. } | ProjectWorkspaceIntent::SnoozeInboxRow { .. } | ProjectWorkspaceIntent::WakeInboxEntries { .. } | ProjectWorkspaceIntent::PublishDueInboxSnooze { .. }
                     | ProjectWorkspaceIntent::ClaimInboxSnoozeNotification { .. }) => super::inbox::snooze::apply(
                         transaction, &library_id, &context, &store_epoch, &request.operation_id,
                         &request_hash, intent,

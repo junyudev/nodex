@@ -532,6 +532,7 @@ fn skill_mention_migration_preserves_the_predecessors_literal_directives() {
 fn inline_color_projection_upgrade_preserves_collaborative_state() {
     let (home, mut connection) = predecessor();
     prepare_profile_store(&mut connection, home.path()).unwrap();
+    super::rewind_inbox_tidy_to_v229(&connection).unwrap();
     connection.pragma_update(None, "user_version", 228).unwrap();
     connection
         .execute(

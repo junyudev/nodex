@@ -45,6 +45,8 @@ pub(in crate::workspace) fn apply(
 ) -> Result<ProjectWorkspaceApplyOutcome, StoreError> {
     let now = sqlite_now(connection)?;
     if !matches!(intent, ProjectWorkspaceIntent::AnswerInboxQuestion { .. })
+        && !(matches!(intent, ProjectWorkspaceIntent::ReplyToPageTurn { .. })
+            && matches!(context.actor, nodex_core_contracts::Actor::Agent { .. }))
         && context.adapter != nodex_core_contracts::AdapterKind::RemoteMember
     {
         require_host(context)?;
@@ -139,6 +141,8 @@ pub(in crate::workspace) fn apply(
                 episode,
                 body,
                 dispatch,
+                advice_id,
+                confirmed_by,
             } => super::reply::turn_reply(
                 connection,
                 context,
@@ -148,6 +152,8 @@ pub(in crate::workspace) fn apply(
                 page_id,
                 episode,
                 body,
+                advice_id.as_deref(),
+                confirmed_by.unwrap_or_default(),
                 dispatch.as_ref().ok_or_else(|| {
                     conflict("This reply cannot be delivered; open the active chat")
                 })?,

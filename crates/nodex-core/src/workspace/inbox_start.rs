@@ -173,64 +173,111 @@ pub(super) fn clear_preparation_failure(
     Ok(())
 }
 
-/// Actor binding precedes mutation receipt replay. A recorded routed dispatch binds
-/// the original author again on replay, after its consent has been consumed.
-pub(crate) fn can_bind_automatic_confirmation(
+/// The deciding Member is frozen at settlement, and remains available for exact receipt replay.
+pub(crate) fn automatic_member(
     connection: &Connection,
-    member: &str,
     proposal_id: &str,
-) -> Result<bool, StoreError> {
-    Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM member_inbox_preferences WHERE member_id=?1 AND start_my_requests=1)
-          OR EXISTS(SELECT 1 FROM inbox_proposal_pages member
-            JOIN inbox_entries entry USING(page_id) JOIN inbox_start_requests request USING(page_id)
-            WHERE member.proposal_id=?2 AND entry.author_member_id=?1
-              AND (request.consent_basis IS NOT NULL OR request.proposal_id=?2))",
-        params![member, proposal_id],
-        |row| row.get(0),
-    )?)
+) -> Result<Option<String>, StoreError> {
+    Ok(connection
+        .query_row(
+            "SELECT auto_confirm_member_id FROM inbox_proposals WHERE proposal_id=?1",
+            [proposal_id],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten())
 }
 
-/// Every member of the proposal needs their own grant. A routed capture supplies it
-/// directly. Standing consent still requires the suggestion to mark an explicit request.
 const AUTOMATIC_CONSENT: &str = "
     proposal.origin='agent' AND proposal.state='open'
-    AND json_extract(proposal.action_json,'$.type') IN ('new_chat','send_to_chat')
+    AND EXISTS (SELECT 1 FROM inbox_proposal_pages WHERE proposal_id=proposal.proposal_id)
     AND NOT EXISTS (
-        SELECT 1 FROM inbox_proposal_pages member JOIN inbox_entries entry USING(page_id)
-        LEFT JOIN inbox_start_requests request USING(page_id)
-        WHERE member.proposal_id=proposal.proposal_id AND (
-            json_extract(entry.actor_json,'$.type') IS NOT 'member'
-            OR entry.author_member_id IS NULL
-            OR entry.current_proposal_id IS NOT proposal.proposal_id
-            OR EXISTS(SELECT 1 FROM chat_message_handback_pages returned WHERE returned.page_id=entry.page_id)
+        SELECT 1 FROM inbox_proposal_pages link JOIN inbox_entries entry USING(page_id)
+        WHERE link.proposal_id=proposal.proposal_id AND (
+            entry.current_proposal_id IS NOT proposal.proposal_id
             OR NOT EXISTS(
                 SELECT 1 FROM inbox_member_rows row JOIN page_turn_episodes episode ON episode.page_id=row.page_id
-                WHERE row.page_id=entry.page_id AND row.member_id=entry.author_member_id
-                  AND row.in_inbox=1 AND json_extract(episode.signature,'$[1]')='triage')
+                WHERE row.page_id=entry.page_id AND row.member_id=candidate.id
+                  AND row.row_kind='intake' AND row.in_inbox=1 AND json_extract(episode.signature,'$[1]')='triage')
             OR EXISTS(
-                SELECT 1 FROM inbox_deferrals deferral
-                WHERE deferral.page_id=entry.page_id AND deferral.member_id=entry.author_member_id
-                  AND deferral.until_at>:now)
-            OR NOT (EXISTS (
-                SELECT 1 FROM json_each(proposal.basis_json) basis
-                WHERE json_extract(basis.value,'$.page_id')=entry.page_id
-                  AND json_extract(basis.value,'$.content_hash')=request.consent_basis
-            ) OR (
-                :standing AND proposal.explicit_request=1 AND EXISTS(
-                    SELECT 1 FROM member_inbox_preferences preference
-                    WHERE preference.member_id=entry.author_member_id AND preference.start_my_requests=1)))
+                SELECT 1 FROM inbox_deferrals deferral JOIN page_turn_episodes episode USING(page_id)
+                WHERE deferral.page_id=entry.page_id AND deferral.member_id=candidate.id
+                  AND deferral.episode=episode.episode AND deferral.until_at>:now)
         )
+    )
+    AND (
+        (json_extract(proposal.action_json,'$.type') IN ('new_chat','send_to_chat') AND NOT EXISTS (
+            SELECT 1 FROM inbox_proposal_pages link JOIN inbox_entries entry USING(page_id)
+            LEFT JOIN inbox_start_requests request USING(page_id)
+            WHERE link.proposal_id=proposal.proposal_id AND (
+              json_extract(entry.actor_json,'$.type') IS NOT 'member'
+              OR entry.author_member_id IS NOT candidate.id
+              OR EXISTS(SELECT 1 FROM chat_message_handback_pages returned WHERE returned.page_id=entry.page_id)
+              OR NOT (EXISTS (
+                 SELECT 1 FROM json_each(proposal.basis_json) basis
+                 WHERE json_extract(basis.value,'$.page_id')=entry.page_id
+                   AND json_extract(basis.value,'$.content_hash')=request.consent_basis
+              ) OR (:standing AND proposal.explicit_request=1 AND EXISTS(
+                 SELECT 1 FROM json_each(preference.auto_handle) WHERE value='start_my_requests')))
+            )
+        ))
+        OR (:standing AND json_extract(proposal.action_json,'$.type') IN ('send_to_chat','fork_chat')
+            AND EXISTS(SELECT 1 FROM json_each(preference.auto_handle) WHERE value='return_follow_ups')
+            AND NOT EXISTS (
+                SELECT 1 FROM inbox_proposal_pages link JOIN inbox_entries entry USING(page_id)
+                WHERE link.proposal_id=proposal.proposal_id AND (
+                  entry.source_kind IS NOT 'agent' OR entry.source_session_id IS NULL
+                  OR entry.source_session_id IS NOT json_extract(proposal.action_json,'$.session_id')
+                  OR EXISTS(SELECT 1 FROM chat_message_handback_pages returned WHERE returned.page_id=entry.page_id)
+                )
+            ))
+        OR (:standing AND json_extract(proposal.action_json,'$.type') IN ('keep','save_to_notes','move_to_project','mark_done')
+            AND EXISTS(SELECT 1 FROM json_each(preference.auto_handle) WHERE value='file_messages'))
     )";
+
+/// The tidy belongs to its requesting Member. Other advice follows the intake's current Member,
+/// using the original author first when an unowned intake is shared among the Members.
+pub(super) fn enable_automatic_confirmation(
+    connection: &Connection,
+    proposal_id: &str,
+    tidy_member: Option<&str>,
+    standing: bool,
+) -> Result<(), StoreError> {
+    let member = connection.query_row(
+        &format!("SELECT candidate.id FROM inbox_proposals proposal
+           JOIN members candidate ON candidate.library_id=proposal.library_id AND candidate.lifecycle='active'
+           LEFT JOIN member_inbox_preferences preference ON preference.member_id=candidate.id
+           WHERE proposal.proposal_id=:id AND (:tidy IS NULL OR candidate.id=:tidy) AND {AUTOMATIC_CONSENT}
+           ORDER BY EXISTS(SELECT 1 FROM inbox_proposal_pages link JOIN inbox_entries entry USING(page_id)
+                    WHERE link.proposal_id=proposal.proposal_id AND entry.author_member_id=candidate.id) DESC,
+                    candidate.id LIMIT 1"),
+        rusqlite::named_params!{":id":proposal_id,":tidy":tidy_member,":standing":standing,":now":snooze::now(connection)?},
+        |row| row.get::<_,String>(0),
+    ).optional()?;
+    if let Some(member) = member {
+        connection.execute(
+            "UPDATE inbox_proposals SET auto_confirm_pending=1,auto_confirm_member_id=?2 WHERE proposal_id=?1",
+            params![proposal_id,member],
+        )?;
+    }
+    Ok(())
+}
+
+const BOUND_CANDIDATE: &str = "
+    FROM inbox_proposals proposal
+    JOIN members candidate ON candidate.id=proposal.auto_confirm_member_id
+      AND candidate.library_id=proposal.library_id AND candidate.lifecycle='active'
+    LEFT JOIN member_inbox_preferences preference ON preference.member_id=candidate.id
+    WHERE proposal.auto_confirm_pending=1
+";
 
 pub(super) fn automatic_consent(
     connection: &Connection,
     proposal_id: &str,
-    standing: bool,
 ) -> Result<bool, StoreError> {
     Ok(connection.query_row(
-        &format!("SELECT {AUTOMATIC_CONSENT} FROM inbox_proposals proposal WHERE proposal_id=:id"),
-        rusqlite::named_params! {":id": proposal_id, ":standing": standing, ":now": snooze::now(connection)?},
+        &format!("SELECT EXISTS(SELECT 1 {BOUND_CANDIDATE} AND proposal_id=:id AND {AUTOMATIC_CONSENT})"),
+        rusqlite::named_params! {":id": proposal_id, ":standing": true, ":now": snooze::now(connection)?},
         |row| row.get(0),
     )?)
 }
@@ -241,8 +288,8 @@ pub(in crate::workspace) fn automatic_dispatch_ids(
     limit: u32,
 ) -> Result<Vec<String>, StoreError> {
     Ok(connection.prepare(&format!(
-        "SELECT proposal_id FROM inbox_proposals proposal WHERE library_id=:library
-         AND auto_confirm_pending=1 AND {AUTOMATIC_CONSENT} ORDER BY created_at,proposal_id LIMIT :limit"
+        "SELECT proposal_id {BOUND_CANDIDATE} AND proposal.library_id=:library
+         AND {AUTOMATIC_CONSENT} ORDER BY proposal.created_at,proposal_id LIMIT :limit"
     ))?.query_map(
         rusqlite::named_params! {
             ":library": library, ":limit": i64::from(limit.clamp(1, 100)), ":standing": true, ":now": snooze::now(connection)?,

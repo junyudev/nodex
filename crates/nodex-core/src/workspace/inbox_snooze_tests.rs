@@ -527,6 +527,7 @@ fn deferral_preserves_group_advice_and_a_running_request() {
         m,
         "settle-deferred-request",
         ProjectWorkspaceIntent::SettleInboxSuggestion {
+            turn_advice: vec![],
             decision_session_id: None,
             automatic_dispatch: false,
             request_id: after[0].request_id.clone(),

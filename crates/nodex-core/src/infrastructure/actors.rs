@@ -76,6 +76,14 @@ pub(crate) fn requesting_member(
     if let Some(member) = context.actor.member_id() {
         return Ok(member.to_owned());
     }
+    if context.actor
+        == (Actor::Service {
+            kind: ServiceKind::InboxRouting,
+        })
+        && let Some(member) = &context.authorizing_member_id
+    {
+        return Ok(member.clone());
+    }
     local_member(c, &context.library_id.0)
 }
 
@@ -298,26 +306,48 @@ pub(crate) fn workspace(
         if !matches!(
             context.adapter,
             AdapterKind::ElectronHost | AdapterKind::Test
-        ) {
+        ) || context.agent_attribution.is_some()
+        {
             return Err(denied());
         }
-        let members=c.prepare("SELECT DISTINCT author_member_id FROM inbox_proposal_pages link JOIN inbox_entries entry ON entry.page_id=link.page_id WHERE link.proposal_id=?1")?.query_map([proposal_id],|r|r.get::<_,Option<String>>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        let [Some(member)] = members.as_slice() else {
-            return Err(denied());
-        };
-        let allowed = crate::workspace::inbox::start::can_bind_automatic_confirmation(
-            c,
-            member,
-            proposal_id,
-        )?;
-        if !allowed || !crate::library::members::is_active(c, &context.library_id.0, member)? {
+        let member =
+            crate::workspace::inbox::start::automatic_member(c, proposal_id)?.ok_or_else(denied)?;
+        if !crate::library::members::is_active(c, &context.library_id.0, &member)? {
             return Err(denied());
         }
-        return Ok(service(
-            &context,
-            ServiceKind::InboxRouting,
-            Some(member.clone()),
-        ));
+        return Ok(service(&context, ServiceKind::InboxRouting, Some(member)));
+    }
+    if let W::ReplyToPageTurn {
+        page_id,
+        episode,
+        advice_id,
+        confirmed_by: Some(nodex_core_contracts::inbox::InboxConfirmedBy::Nodex),
+        ..
+    } = intent
+    {
+        if !matches!(
+            context.adapter,
+            AdapterKind::ElectronHost | AdapterKind::Test
+        ) || context.agent_attribution.is_some()
+        {
+            return Err(denied());
+        }
+        let id = advice_id.as_deref().ok_or_else(denied)?;
+        // The recorded confirmation retains the authorizing Member for exact retries,
+        // even after the reply advanced the episode.
+        let member: String = c.query_row(
+            "SELECT member_id FROM inbox_turn_advice advice JOIN pages page ON page.block_id=advice.page_id
+             WHERE advice.advice_id=?1 AND advice.page_id=?2 AND advice.episode=?3 AND page.library_id=?4
+             UNION
+             SELECT member_id FROM page_turn_decisions
+             WHERE advice_id=?1 AND page_id=?2 AND episode=?3 AND library_id=?4
+             LIMIT 1",
+            params![id, page_id, episode, context.library_id.0], |r| r.get(0),
+        ).optional()?.ok_or_else(denied)?;
+        if !crate::library::members::is_active(c, &context.library_id.0, &member)? {
+            return Err(denied());
+        }
+        return Ok(service(&context, ServiceKind::InboxRouting, Some(member)));
     }
     if let W::StartPageWork {
         page_id,

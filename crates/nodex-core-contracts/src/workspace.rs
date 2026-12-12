@@ -124,6 +124,26 @@ pub struct ExecutionHold {
     pub paused_at: String,
 }
 
+/// The Member-relative reads used during an Agent's Inbox decision.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AgentInboxRead {
+    Window {
+        scope: ProjectWorkspaceInboxScope,
+        filter: ProjectWorkspaceInboxWindowFilter,
+        window: CollectionWindowRequest,
+    },
+    Entry {
+        page_id: String,
+    },
+    DispatchContext {
+        page_ids: Vec<String>,
+    },
+    DecisionReceipt {
+        operation_id: String,
+    },
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ProjectWorkspaceRead {
@@ -440,6 +460,11 @@ pub enum ProjectWorkspaceRead {
         filter: ProjectWorkspaceInboxWindowFilter,
         window: CollectionWindowRequest,
     },
+    /// Host read of the Inbox belonging to a proved Agent's Member.
+    AgentInbox {
+        provenance: Box<crate::agent::AgentTurnProvenance>,
+        read: AgentInboxRead,
+    },
     /// The newest 50 active Agent messages from this Session that the requesting Member can see.
     SessionFollowUps {
         session_id: String,
@@ -498,7 +523,7 @@ pub enum ProjectWorkspaceRead {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ProjectWorkspaceReadValue {
     InboxRoutingConsent {
-        start_my_requests: Option<bool>,
+        auto_handle: Vec<crate::inbox::InboxAutoHandle>,
     },
     AutomationAssessments {
         value: crate::automation_assessment::AutomationAssessmentReadValue,
@@ -755,6 +780,9 @@ pub enum ProjectWorkspaceReadValue {
     InboxWindow {
         items: CollectionWindow<ProjectWorkspaceInboxItem>,
     },
+    InboxDecisionReceipt {
+        value: Option<Box<ProjectWorkspaceCommitValue>>,
+    },
     /// Newest first, using the Store epoch of the enclosing read snapshot.
     SessionFollowUps {
         items: Vec<SessionFollowUp>,
@@ -764,6 +792,9 @@ pub enum ProjectWorkspaceReadValue {
     },
     InboxAutomaticDispatches {
         proposals: Vec<crate::inbox::ProjectWorkspaceInboxProposal>,
+        /// Turn advice its Member lets Nodex take without asking, still current for its episode.
+        #[serde(default)]
+        turn_advice: Vec<crate::inbox::InboxDueTurnAdvice>,
     },
     InboxSuggestionRequest {
         request: Option<ProjectWorkspaceInboxSuggestionRequest>,
@@ -2233,9 +2264,9 @@ pub struct ProjectWorkspaceCreatedPage {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ProjectWorkspaceIntent {
+    /// Sets the kinds of decisions the requesting Member lets Nodex make without asking.
     SetInboxRoutingConsent {
-        start_my_requests: bool,
-        initialize_only: bool,
+        auto_handle: Vec<crate::inbox::InboxAutoHandle>,
     },
     AutomationAssessment {
         command: crate::automation_assessment::AutomationAssessmentCommand,
@@ -2321,6 +2352,9 @@ pub enum ProjectWorkspaceIntent {
         page_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expected_turn_episode: Option<String>,
+        /// The Turn advice this acceptance confirms, which must still be current for the episode.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        advice_id: Option<String>,
     },
     ReportPageWork {
         page_id: Option<String>,
@@ -2730,6 +2764,12 @@ pub enum ProjectWorkspaceIntent {
         episode: String,
         body: String,
         dispatch: Option<crate::inbox::InboxReplyDispatch>,
+        /// The Turn advice this reply confirms, which must still be current for the episode.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        advice_id: Option<String>,
+        /// Host-only automatic confirmation of the exact advised reply.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        confirmed_by: Option<crate::inbox::InboxConfirmedBy>,
     },
     ClaimTurnNotification {
         page_id: String,
@@ -2848,6 +2888,12 @@ pub enum ProjectWorkspaceIntent {
         page_ids: Vec<String>,
         until: String,
     },
+    /// Snooze the Member's intake or the exact Turn they reviewed.
+    SnoozeInboxRow {
+        page_id: String,
+        episode: Option<String>,
+        until: String,
+    },
     WakeInboxEntries {
         page_ids: Vec<String>,
     },
@@ -2891,6 +2937,17 @@ pub enum ProjectWorkspaceIntent {
     StopInboxSuggestion {
         page_id: String,
     },
+    /// Asks Nodex to advise the requesting Member's rows of one Inbox: every row it can decide, or
+    /// the given ones. Messages and Turns are advised alike, each on its own, following the
+    /// person's instruction for this tidy. Without an instruction, rows whose advice is still
+    /// current keep it.
+    RequestInboxTidy {
+        /// Prefix for the identities of the requests this tidy creates.
+        request_id: String,
+        scope: ProjectWorkspaceInboxScope,
+        instruction: Option<String>,
+        page_ids: Option<Vec<String>>,
+    },
     /// Records advice for current Inbox content; work still requires separate confirmation.
     SettleInboxSuggestion {
         /// Required for a successful settlement. Host failures may have no decision run.
@@ -2902,6 +2959,9 @@ pub enum ProjectWorkspaceIntent {
         generation: i64,
         titles: Vec<ProjectWorkspaceInboxSuggestionTitle>,
         suggestions: Vec<ProjectWorkspaceInboxSuggestedDispatch>,
+        /// Advice for the request's Turns, one per Turn.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        turn_advice: Vec<crate::inbox::InboxSettledTurnAdvice>,
         produced_by: Option<String>,
         error: Option<String>,
     },
@@ -3121,6 +3181,8 @@ pub struct ProjectWorkspaceCommitValue {
     pub inbox_undo_token: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inbox_notes: Option<crate::inbox::InboxNotesResult>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inbox_tidy: Option<crate::inbox::InboxTidyResult>,
     pub affected_project_ids: Vec<String>,
     pub affected_session_ids: Vec<String>,
     pub affected_thread_ids: Vec<String>,

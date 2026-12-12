@@ -1,6 +1,6 @@
 //! Person replies commit their decision and delivery evidence with capture.
 use super::*;
-use nodex_core_contracts::inbox::InboxReplyDispatch;
+use nodex_core_contracts::inbox::{InboxConfirmedBy, InboxReplyDispatch, InboxTurnAdviceAction};
 use nodex_core_contracts::workspace::ProjectWorkspaceSessionExecutionRef;
 
 /// Person replies reuse the durable handoff owner without creating an intake entry.
@@ -14,6 +14,8 @@ pub(super) fn turn_reply(
     page: &str,
     episode: &str,
     body: &str,
+    advice_id: Option<&str>,
+    confirmed_by: InboxConfirmedBy,
     dispatch: &InboxReplyDispatch,
     now: &str,
 ) -> Result<WorkspaceMutationEffects, StoreError> {
@@ -27,18 +29,25 @@ pub(super) fn turn_reply(
     if body.trim().is_empty() || body.len() > MAX_MESSAGE_BYTES {
         return Err(invalid("Reply is empty or too large"));
     }
-    if !matches!(
-        turn.reason,
-        Some(
-            nodex_core_contracts::workspace::TurnReason::Question
-                | nodex_core_contracts::workspace::TurnReason::Reply
-                | nodex_core_contracts::workspace::TurnReason::Review
-                | nodex_core_contracts::workspace::TurnReason::Blocked
-                | nodex_core_contracts::workspace::TurnReason::Failed
-                | nodex_core_contracts::workspace::TurnReason::Stalled
-        )
-    ) {
+    if !turn_advice::reply_reason(turn.reason) {
         return Err(conflict("Open the active chat for this Turn"));
+    }
+    let advice = advice_id
+        .map(|id| turn_advice::for_confirmation(connection, page, &turn, id))
+        .transpose()?;
+    if advice
+        .as_ref()
+        .is_some_and(|advice| !matches!(advice.action, Some(InboxTurnAdviceAction::Reply { .. })))
+    {
+        return Err(conflict("The current Turn advice is not a reply"));
+    }
+    if confirmed_by == InboxConfirmedBy::Nodex {
+        let advice = advice
+            .as_ref()
+            .ok_or_else(|| invalid("Automatic replies require current Turn advice"))?;
+        turn_advice::require_automatic_reply(connection, context, library, &turn, advice, body)?;
+    } else if context.actor.member_id().is_none() {
+        return Err(invalid("A Member or their Agent must confirm the reply"));
     }
     let (session, project_id, previous_scope_id, previous_scope_kind): (String, Option<String>, Option<String>, Option<String>) = connection
         .query_row(
@@ -88,11 +97,19 @@ pub(super) fn turn_reply(
                     "The chat's pending question changed; open the chat",
                 ));
             }
+            if confirmed_by == InboxConfirmedBy::Nodex
+                && response.answer != body
+                && !requests[0].options.iter().any(|option| {
+                    option == &response.answer
+                        && option.to_lowercase() == body.trim().to_lowercase()
+                })
+            {
+                return Err(invalid("An automatic answer must match the advised reply"));
+            }
             Some(response)
         }
     };
-    let projected = response
-        .is_none()
+    let projected = (response.is_none() && confirmed_by != InboxConfirmedBy::Nodex)
         .then(|| nodex_markdown::project_agent_skill_mentions(body))
         .flatten();
     let body = projected.as_deref().unwrap_or(body);
@@ -103,7 +120,8 @@ pub(super) fn turn_reply(
         skills: vec![],
         additions: vec![],
     };
-    connection.execute("INSERT INTO inbox_proposals(proposal_id,library_id,origin,state,action_json,summary,basis_json,dispatch_session_id,confirmed_at,confirmed_by,attempt,created_at,updated_at) VALUES(?1,?2,'user','dispatching',?3,'Reply to the active chat','[]',?4,?5,'user',1,?5,?5)",params![proposal,library,action_json(&action)?,session,now])?;
+    connection.execute("INSERT INTO inbox_proposals(proposal_id,library_id,origin,state,action_json,summary,basis_json,dispatch_session_id,confirmed_at,confirmed_by,attempt,created_at,updated_at) VALUES(?1,?2,'user','dispatching',?3,'Reply to the active chat','[]',?4,?5,?6,1,?5,?5)",params![proposal,library,action_json(&action)?,session,now,
+        if confirmed_by == InboxConfirmedBy::Nodex { "nodex" } else { "user" }])?;
     connection.execute(
         "INSERT INTO page_turn_replies(proposal_id,page_id,episode,previous_scope_id,previous_scope_kind) VALUES(?1,?2,?3,?4,?5)",
         params![proposal, page, episode, previous_scope_id, previous_scope_kind],
@@ -123,6 +141,21 @@ pub(super) fn turn_reply(
     // The accepted handoff is the continuation's input, even after its original
     // native Turn and the Member's Host invocation have ended.
     let changed = reliable::accept_handoff_message(connection, context, &session, &message, now)?;
+    turn_advice::record_decision(
+        connection,
+        context,
+        operation,
+        page,
+        Some(episode),
+        if response.is_some() {
+            "answer"
+        } else {
+            "reply"
+        },
+        Some(&session),
+        advice.as_ref(),
+        now,
+    )?;
     let mut effects = simple_effects("inbox_turn_reply", now);
     effects.page_ids.push(page.into());
     if changed {

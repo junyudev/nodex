@@ -98,7 +98,12 @@ pub(crate) fn for_session(
 }
 pub(crate) fn routing_held(connection: &Connection, request: &str) -> Result<bool, StoreError> {
     let predicate = page_predicate("work.page_id");
-    Ok(connection.query_row(&format!("SELECT EXISTS(SELECT 1 FROM execution_holds WHERE scope_kind='space') OR EXISTS(SELECT 1 FROM inbox_suggestion_request_pages work WHERE request_id=?1 AND {predicate}) OR EXISTS(SELECT 1 FROM execution_holds hold JOIN inbox_suggestion_requests request ON request.scope_project_id=hold.scope_id WHERE request.request_id=?1 AND hold.scope_kind='project')"),[request],|r|r.get(0))?)
+    Ok(connection.query_row(&format!("SELECT EXISTS(SELECT 1 FROM execution_holds WHERE scope_kind='space') OR EXISTS(SELECT 1 FROM (
+        SELECT page_id FROM inbox_suggestion_request_pages WHERE request_id=?1
+        UNION ALL SELECT turn.page_id FROM inbox_suggestion_request_turns turn
+             JOIN page_turn_episodes episode ON episode.page_id=turn.page_id AND episode.episode=turn.episode
+             WHERE request_id=?1
+    ) work WHERE {predicate}) OR EXISTS(SELECT 1 FROM execution_holds hold JOIN inbox_suggestion_requests request ON request.scope_project_id=hold.scope_id WHERE request.request_id=?1 AND hold.scope_kind='project')"),[request],|r|r.get(0))?)
 }
 /// Pause does not spend a routing request's retained deadline, including overlapping holds.
 fn reconcile_routing_clocks(connection: &Connection) -> Result<(), StoreError> {

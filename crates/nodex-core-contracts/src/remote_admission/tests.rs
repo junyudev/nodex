@@ -290,7 +290,7 @@ fn remote_inbox_admission_keeps_person_actions_separate_from_host_and_agent_comm
                     json!({"kind":"claim_turn_notification","page_id":"page","episode":"episode"}),
                 ),
                 decode(
-                    json!({"kind":"set_inbox_routing_consent","start_my_requests":true,"initialize_only":false}),
+                    json!({"kind":"set_inbox_routing_consent","auto_handle":["start_my_requests"]}),
                 ),
             ],
         );
@@ -330,6 +330,7 @@ fn remote_inbox_admission_keeps_person_actions_separate_from_host_and_agent_comm
                     intent: Box::new(Intent::AcceptPageWork {
                         page_id: "page".into(),
                         expected_turn_episode: None,
+                        advice_id: None,
                     }),
                 },
             ],

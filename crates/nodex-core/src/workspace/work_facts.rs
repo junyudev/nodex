@@ -60,16 +60,36 @@ pub(super) fn apply(
         ProjectWorkspaceIntent::AcceptPageWork {
             page_id,
             expected_turn_episode,
+            advice_id,
         } => {
-            if let Some(episode) = expected_turn_episode {
-                super::inbox_projection::require_member_turn(
+            use super::inbox::turn_advice;
+            let turn = if expected_turn_episode.is_some() || advice_id.is_some() {
+                let turn = super::inbox_projection::require_member_turn(
                     connection,
                     context,
                     library,
                     page_id,
-                    Some(episode),
+                    expected_turn_episode.as_deref(),
                 )?;
-            }
+                if !turn_advice::accept_reason(turn.reason) {
+                    return Err(conflict("This Turn cannot be accepted"));
+                }
+                Some(turn)
+            } else {
+                None
+            };
+            let advice = match (advice_id, &turn) {
+                (Some(id), Some(turn)) => {
+                    let advice = turn_advice::for_confirmation(connection, page_id, turn, id)?;
+                    if advice.action
+                        != Some(nodex_core_contracts::inbox::InboxTurnAdviceAction::Accept)
+                    {
+                        return Err(conflict("The current Turn advice does not accept work"));
+                    }
+                    Some(advice)
+                }
+                _ => None,
+            };
             // A person accepts, or an Agent accepts for its Member; its instructions say when.
             if context.actor.member_id().is_none()
                 || !matches!(
@@ -92,7 +112,13 @@ pub(super) fn apply(
                 operation,
                 &[crate::database::WorkflowStatusStep {
                     page_id,
-                    predecessors: &["review"],
+                    predecessors: if turn.as_ref().and_then(|turn| turn.reason)
+                        == Some(TurnReason::Reply)
+                    {
+                        &["doing"]
+                    } else {
+                        &["review"]
+                    },
                     to: "done",
                     person_revision: crate::database::status_person_revision(connection, page_id)?,
                 }],
@@ -103,6 +129,21 @@ pub(super) fn apply(
                 && matches!(context.actor, nodex_core_contracts::Actor::Member { .. })
             {
                 crate::database::record_person_status_edit(connection, page_id)?;
+            }
+            if status_receipt.is_some() {
+                turn_advice::record_decision(
+                    connection,
+                    context,
+                    operation,
+                    page_id,
+                    turn.as_ref().map(|turn| turn.episode.as_str()),
+                    "accept",
+                    None,
+                    advice.as_ref(),
+                    &now,
+                )?;
+            } else if advice.is_some() {
+                return Err(conflict("The advised work can no longer be accepted"));
             }
             pages.push(page_id.clone());
         }

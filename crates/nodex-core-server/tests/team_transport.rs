@@ -951,19 +951,15 @@ fn remote_attention_belongs_to_the_requesting_member() {
         remote_read(json!({"kind":"session","session_id":"shared-chat"}))["session"]["unread"],
         false
     );
-    local_apply(
-        json!({"kind":"set_inbox_routing_consent","start_my_requests":false,"initialize_only":false}),
-    );
-    remote_apply(
-        json!({"kind":"set_inbox_routing_consent","start_my_requests":true,"initialize_only":false}),
+    local_apply(json!({"kind":"set_inbox_routing_consent","auto_handle":[]}));
+    remote_apply(json!({"kind":"set_inbox_routing_consent","auto_handle":["start_my_requests"]}));
+    assert_eq!(
+        remote_read(json!({"kind":"inbox_routing_consent"}))["auto_handle"],
+        json!(["start_my_requests"])
     );
     assert_eq!(
-        remote_read(json!({"kind":"inbox_routing_consent"}))["start_my_requests"],
-        true
-    );
-    assert_eq!(
-        second_read(json!({"kind":"inbox_routing_consent"}))["start_my_requests"],
-        true
+        second_read(json!({"kind":"inbox_routing_consent"}))["auto_handle"],
+        json!(["start_my_requests"])
     );
     let local = serde_json::to_value(
         core.local
@@ -971,7 +967,7 @@ fn remote_attention_belongs_to_the_requesting_member() {
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(local["payload"]["value"]["start_my_requests"], false);
+    assert_eq!(local["payload"]["value"]["auto_handle"], json!([]));
     let capture = "019d0000-0000-7000-8000-000000000288";
     remote_apply(
         json!({"kind":"send_inbox_message","page_id":capture,"document_id":"019d0000-0000-7000-8000-000000000289","body":"A shared request","project_id":"attention-project"}),
@@ -1747,7 +1743,7 @@ fn phone_stream_authentication_invocation_proofs_budgets_and_revocation() {
     let mutate = |proof: &str| {
         core.local_request_proof("/core/v1/modules/workspace/apply",binding,
         json!({"contract_version":nodex_core_contracts::PROJECT_WORKSPACE_CONTRACT_VERSION,"store_epoch":host.store_epoch,
-        "operation_id":team_operation_id(),"intent":{"kind":"set_inbox_routing_consent","start_my_requests":true,"initialize_only":false}}),Some(proof))
+        "operation_id":team_operation_id(),"intent":{"kind":"set_inbox_routing_consent","auto_handle":["start_my_requests"]}}),Some(proof))
     };
     assert_eq!(
         mutate(open["credential"].as_str().unwrap()).0,

@@ -936,7 +936,7 @@ fn intake_deduplicates_discovery_and_dispatch_follows_its_origin_without_automat
         })
         .unwrap();
     assert!(!explicit);
-    let ProjectWorkspaceReadValue::InboxAutomaticDispatches { proposals } = read(
+    let ProjectWorkspaceReadValue::InboxAutomaticDispatches { proposals, .. } = read(
         &w.module,
         ProjectWorkspaceRead::InboxAutomaticDispatches { limit: 100 },
     ) else {
@@ -1329,6 +1329,7 @@ fn external_intake_refuses_explicit_request_even_when_start_my_requests_is_enabl
     let settlement = crate::workspace::inbox_tests::with_routing_delivery(
         &w.module,
         ProjectWorkspaceIntent::SettleInboxSuggestion {
+            turn_advice: vec![],
             decision_session_id: None,
             automatic_dispatch: true,
             request_id: "request".into(),
@@ -1354,7 +1355,7 @@ fn external_intake_refuses_explicit_request_even_when_start_my_requests_is_enabl
     };
     suggestions[0].explicit_request = false;
     apply(&w.module, "settle", settlement);
-    let ProjectWorkspaceReadValue::InboxAutomaticDispatches { proposals } = read(
+    let ProjectWorkspaceReadValue::InboxAutomaticDispatches { proposals, .. } = read(
         &w.module,
         ProjectWorkspaceRead::InboxAutomaticDispatches { limit: 100 },
     ) else {
