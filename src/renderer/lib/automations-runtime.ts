@@ -1,7 +1,6 @@
 import type {
-  AutomationRunArchiveInput,
+  AutomationOccurrenceArchiveInput,
   AutomationRunReadStateInput,
-  AutomationRunUnarchiveInput,
   CodexHeartbeatAutomationsEnabledChangedInput,
   CodexHeartbeatAutomationThreadStateChangedInput,
   AutomationCreateInput,
@@ -16,9 +15,9 @@ import {
 } from "./renderer-command";
 
 const automationCommandDefinitions = {
-  archiveRun: defineRendererCommand({
-    key: "automation.run.archive",
-    channel: "automations:runs:archive",
+  archiveOccurrence: defineRendererCommand({
+    key: "automation.occurrence.archive",
+    channel: "automations:occurrences:archive",
     authority: "main",
     owner: "Automations",
     protocol: { kind: "returned_value" },
@@ -44,9 +43,9 @@ const automationCommandDefinitions = {
     owner: "Automations",
     protocol: { kind: "returned_value" },
   }),
-  unarchiveRun: defineRendererCommand({
-    key: "automation.run.unarchive",
-    channel: "automations:runs:unarchive",
+  unarchiveOccurrence: defineRendererCommand({
+    key: "automation.occurrence.unarchive",
+    channel: "automations:occurrences:unarchive",
     authority: "main",
     owner: "Automations",
     protocol: { kind: "returned_value" },
@@ -61,11 +60,11 @@ const automationCommandDefinitions = {
 } as const;
 
 const {
-  archiveRun: archiveAutomationRunCommand,
+  archiveOccurrence: archiveAutomationOccurrenceCommand,
   create: createAutomationCommand,
   delete: deleteAutomationCommand,
   setRunReadState: setAutomationRunReadStateCommand,
-  unarchiveRun: unarchiveAutomationRunCommand,
+  unarchiveOccurrence: unarchiveAutomationOccurrenceCommand,
   update: updateAutomationCommand,
 } = automationCommandDefinitions;
 
@@ -93,12 +92,13 @@ export async function runAutomationNow(input: AutomationRunNowInput) {
   return await invokePlainCommand(runAutomationNowCommand, input);
 }
 
-export async function archiveAutomationRun(input: AutomationRunArchiveInput) {
-  return await invokePlainCommand(archiveAutomationRunCommand, input);
+/** Hides an occurrence from its Automation's history; only a person hides one. */
+export async function archiveAutomationOccurrence(input: AutomationOccurrenceArchiveInput) {
+  return await invokePlainCommand(archiveAutomationOccurrenceCommand, input);
 }
 
-export async function unarchiveAutomationRun(input: AutomationRunUnarchiveInput) {
-  return await invokePlainCommand(unarchiveAutomationRunCommand, input);
+export async function unarchiveAutomationOccurrence(input: AutomationOccurrenceArchiveInput) {
+  return await invokePlainCommand(unarchiveAutomationOccurrenceCommand, input);
 }
 
 export async function setAutomationRunReadState(input: AutomationRunReadStateInput) {

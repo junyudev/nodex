@@ -38,18 +38,20 @@ test("each renderer retains its own cache keys even when both Spaces reuse resou
   });
   expect(client.getQueryState(filesA)?.isInvalidated).toBe(true);
   expect(client.getQueryState(filesB)?.isInvalidated).toBe(false);
-  const automationsA = [keysA.automations.list(), keysA.automations.decisions("same-automation")];
-  const automationsB = [keysB.automations.list(), keysB.automations.decisions("same-automation")];
-  const runsA = keysA.automationRuns.inbox(20);
-  const runsB = keysB.automationRuns.inbox(20);
-  for (const key of [...automationsA, ...automationsB, runsA, runsB]) client.setQueryData(key, []);
+  const automationsA = [
+    keysA.automations.list(),
+    keysA.automations.history("same-automation"),
+    keysA.automations.attention(),
+  ];
+  const automationsB = [
+    keysB.automations.list(),
+    keysB.automations.history("same-automation"),
+    keysB.automations.attention(),
+  ];
+  for (const key of [...automationsA, ...automationsB]) client.setQueryData(key, []);
   await client.invalidateQueries({ queryKey: keysA.automations.all() });
   for (const key of automationsA) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
-  for (const key of [...automationsB, runsA, runsB])
-    expect(client.getQueryState(key)?.isInvalidated).toBe(false);
-  await client.invalidateQueries({ queryKey: keysA.automationRuns.all() });
-  expect(client.getQueryState(runsA)?.isInvalidated).toBe(true);
-  expect(client.getQueryState(runsB)?.isInvalidated).toBe(false);
+  for (const key of automationsB) expect(client.getQueryState(key)?.isInvalidated).toBe(false);
   const sourcesA = keysA.sources.automationOptions();
   const sourcesB = keysB.sources.automationOptions();
   client.setQueryData(sourcesA, [{ id: "same-source", label: "A" }]);

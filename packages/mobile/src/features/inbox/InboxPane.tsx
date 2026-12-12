@@ -274,6 +274,7 @@ const PROBLEM_FIX_LABELS = {
   retry: "Retry",
   reconnect: "Reconnect",
   open_card: "Open Page",
+  open_automation: "Open Automation",
 } as const;
 
 /**

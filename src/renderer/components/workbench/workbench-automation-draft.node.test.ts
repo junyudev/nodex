@@ -41,7 +41,7 @@ function makeAutomation(overrides: Partial<Automation> = {}): Automation {
     conditionText: "Every day",
     trigger: clockTrigger,
     projectId: null,
-    notificationPolicy: null,
+    notificationPolicy: "when_reported",
     mode: "run",
     runbookPageId: null,
     runbookTitle: null,
@@ -59,6 +59,7 @@ function makeAutomation(overrides: Partial<Automation> = {}): Automation {
     executionEnvironment: "worktree",
     localEnvironmentConfigPath: null,
     lastRunAt: null,
+    readiness: null,
     createdAt: 100,
     updatedAt: 200,
     ...overrides,
@@ -256,7 +257,7 @@ describe("workbench automation draft", () => {
     });
   });
 
-  test.each([undefined, null, "failed_runs_only"] as const)(
+  test.each([undefined, "every_run", "when_reported"] as const)(
     "keeps a reviewed Session target and notification policy %s",
     (notificationPolicy) => {
       const draft = createWorkbenchAutomationDraftFromCreateInput({
@@ -294,7 +295,7 @@ describe("workbench automation draft", () => {
         ownerMemberId: "member-owner",
         conditionText: "Every day",
         targetSessionId: "session:newer",
-        notificationPolicy: "failed_runs_only",
+        notificationPolicy: "every_run",
       }),
     });
     const payload = buildAutomationUpdateInput({ draft });

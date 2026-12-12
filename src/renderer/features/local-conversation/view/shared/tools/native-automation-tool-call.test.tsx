@@ -118,7 +118,7 @@ describe("native Automation proposal card", () => {
         prompt: "Check progress",
         trigger: { kind: "clock", rrule: "FREQ=DAILY" },
         targetSessionId: "session:resolved",
-        notificationPolicy: "failed_runs_only",
+        notificationPolicy: "every_run",
         ...(mode === "suggested_update"
           ? { id: "automation-1", status: "PAUSED", expectedRevision: 7 }
           : {}),

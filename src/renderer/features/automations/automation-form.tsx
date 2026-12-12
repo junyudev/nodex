@@ -1,7 +1,9 @@
 import { agentDefinition } from "../../../shared/agents/registry";
-import { FormattedMessage, defineMessage, useIntl } from "@/lib/i18n";
+import { FormattedMessage, defineMessage, useIntl, type MessageDescriptor } from "@/lib/i18n";
 import { AutomationSourceFields } from "./automation-event-fields";
 import {
+  useEffect,
+  useRef,
   useState,
   type Dispatch,
   type KeyboardEvent,
@@ -14,7 +16,7 @@ import { ChevronDownIcon } from "@/components/shared/icons";
 import { NodexSwitch } from "@/components/ui/button";
 import { NodexOptionPicker } from "@/components/ui/dropdown";
 import { NodexTooltip } from "@/components/ui/tooltip";
-import type { AutomationEventFilter, Project } from "@/lib/types";
+import type { AutomationEventFilter, AutomationNotificationPolicy, Project } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useLocalMember, useMembers } from "@/lib/members-runtime";
 import {
@@ -56,6 +58,8 @@ export interface AutomationFormProps {
   readonly instructionsRef?: Ref<HTMLTextAreaElement>;
   /** Reviewing a whole proposal shows every setting up front. */
   readonly advancedInitiallyOpen?: boolean;
+  /** Opens at this field, such as the model a failed run asks to change. */
+  readonly focusField?: "model" | null;
   readonly onSubmit: () => void;
   readonly onOpenLocalEnvironmentsSettings?: (input: {
     projectId: string | null;
@@ -63,19 +67,23 @@ export interface AutomationFormProps {
   }) => void;
 }
 
+/** Failures always reach the Owner as a Problem, so these only decide about finished runs. */
 const NOTIFICATION_CHOICES = [
   {
-    value: "all",
-    label: defineMessage({ id: "automations.automationForm.allRuns", defaultMessage: "All runs" }),
-  },
-  {
-    value: "failed_runs_only",
+    value: "when_reported",
     label: defineMessage({
-      id: "automations.automationForm.failedRunsOnly",
-      defaultMessage: "Failed runs only",
+      id: "automations.automationForm.whenReported",
+      defaultMessage: "When it has something to report",
     }),
   },
-] as const;
+  {
+    value: "every_run",
+    label: defineMessage({
+      id: "automations.automationForm.everyRun",
+      defaultMessage: "Every run",
+    }),
+  },
+] as const satisfies readonly { value: AutomationNotificationPolicy; label: MessageDescriptor }[];
 const WORKSPACE_CHOICES = [
   {
     value: "local",
@@ -156,7 +164,7 @@ function AutomationAgentFields({
             defaultMessage: "Model",
           })}
         >
-          <span className="pe-1.5">
+          <span className="pe-1.5" data-automation-field="model">
             <AutomationModelPicker
               agent={agent}
               draft={draft}
@@ -186,11 +194,25 @@ export function AutomationForm({
   nameInputRef,
   instructionsRef,
   advancedInitiallyOpen = false,
+  focusField = null,
   onSubmit,
   onOpenLocalEnvironmentsSettings,
 }: AutomationFormProps) {
   const intl = useIntl();
-  const [advancedOpen, setAdvancedOpen] = useState(advancedInitiallyOpen);
+  const [advancedOpen, setAdvancedOpen] = useState(advancedInitiallyOpen || focusField !== null);
+  const formRef = useRef<HTMLDivElement>(null);
+  // Arriving to fix a field brings it into view with focus, once Advanced has opened.
+  useEffect(() => {
+    if (focusField === null) return;
+    const timer = window.setTimeout(() => {
+      const field = formRef.current?.querySelector<HTMLElement>(
+        `[data-automation-field="${focusField}"] button`,
+      );
+      field?.scrollIntoView({ block: "center" });
+      field?.focus();
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [focusField]);
   const members = useMembers();
   const localMember = useLocalMember();
   const ownerMemberId = draft.ownerMemberId ?? localMember.data?.id ?? "";
@@ -233,7 +255,7 @@ export function AutomationForm({
   };
 
   return (
-    <div className="flex min-w-0 flex-col gap-4 text-base">
+    <div ref={formRef} className="flex min-w-0 flex-col gap-4 text-base">
       {showName ? (
         <input
           ref={nameInputRef}
@@ -488,7 +510,7 @@ export function AutomationForm({
                       })}
                     >
                       <NodexOptionPicker
-                        value={draft.notificationPolicy ?? "all"}
+                        value={draft.notificationPolicy ?? "when_reported"}
                         options={NOTIFICATION_CHOICES.map((choice) => ({
                           ...choice,
                           label: intl.formatMessage(choice.label),
@@ -503,7 +525,8 @@ export function AutomationForm({
                         disabled={disabled}
                         onValueChange={(value) =>
                           patch({
-                            notificationPolicy: value === "failed_runs_only" ? value : null,
+                            notificationPolicy:
+                              value === "every_run" ? "every_run" : "when_reported",
                           })
                         }
                         triggerButton={
@@ -514,15 +537,13 @@ export function AutomationForm({
                             })}
                             disabled={disabled}
                           >
-                            {draft.notificationPolicy === "failed_runs_only"
-                              ? intl.formatMessage({
-                                  id: "automations.automationForm.failedRunsOnly",
-                                  defaultMessage: "Failed runs only",
-                                })
-                              : intl.formatMessage({
-                                  id: "automations.automationForm.allRuns",
-                                  defaultMessage: "All runs",
-                                })}
+                            {intl.formatMessage(
+                              (
+                                NOTIFICATION_CHOICES.find(
+                                  (choice) => choice.value === draft.notificationPolicy,
+                                ) ?? NOTIFICATION_CHOICES[0]
+                              ).label,
+                            )}
                           </AutomationFieldTrigger>
                         }
                       />

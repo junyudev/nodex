@@ -308,7 +308,7 @@ export const ProblemEntrySchema = z.looseObject({
   pageId: z.string().nullable(),
   problem: z.looseObject({
     id: z.string(),
-    fix: z.enum(["reconnect", "retry", "open_card"]),
+    fix: z.enum(["reconnect", "retry", "open_card", "open_automation"]),
     sourceId: z.string().nullable(),
     capability: z.discriminatedUnion("kind", [
       z.looseObject({ kind: z.literal("available") }),
@@ -348,7 +348,7 @@ export const InboxDecisionSchema = z.discriminatedUnion("type", [
   z.looseObject({
     type: z.literal("problem_fix"),
     problemId: z.string(),
-    fix: z.enum(["reconnect", "retry", "open_card"]),
+    fix: z.enum(["reconnect", "retry", "open_card", "open_automation"]),
   }),
   /** Authorize the message's current suggestion exactly as the phone showed it. */
   z.looseObject({

@@ -11,6 +11,7 @@ import {
   EditIcon,
   FilterIcon,
   InboxIcon,
+  PermissionFullAccessWarningIcon,
   PlusIcon,
   SettingsSearchIcon,
 } from "@/components/shared/icons";
@@ -37,6 +38,9 @@ import { formatCompactRelativeTime } from "@/lib/compact-relative-time";
 import { resolveSidebarRowStatus } from "@/lib/sidebar-status";
 import { SidebarStatusIndicator } from "@/components/workbench/sidebar-status-indicator";
 import type { Automation } from "@/lib/types";
+import { useAutomationHistoryQuery } from "@/lib/use-automations-query";
+import { formatAutomationFailure } from "../../../shared/automation-failure";
+import { OccurrenceGlyph } from "./automation-run-history";
 import {
   CODEX_SIDEBAR_THREAD_ROW_CLASS,
   CodexSidebarSection,
@@ -55,6 +59,7 @@ import {
 import {
   ALL_AUTOMATION_STATUSES,
   buildAutomationRows,
+  buildAutomationRunRows,
   type AutomationRunRowModel,
   type AutomationStatusFilter,
   type AutomationRowModel,
@@ -159,13 +164,24 @@ function StatusSlot({
   running,
   unread,
   waiting = false,
+  failing = null,
 }: {
   running: boolean;
   unread: boolean;
   /** A run is waiting for the user in the Inbox. */
   waiting?: boolean;
+  /** Why its last run failed, while its Problem is open. */
+  failing?: string | null;
 }) {
   const intl = useIntl();
+  if (failing && !running)
+    return (
+      <NodexTooltip tooltipContent={failing} side="bottom">
+        <span role="img" aria-label={failing} className="inline-flex">
+          <PermissionFullAccessWarningIcon className="icon-xs text-warning" />
+        </span>
+      </NodexTooltip>
+    );
   const status = resolveSidebarRowStatus({
     unread,
     running,
@@ -235,26 +251,35 @@ function AutomationRunRow({
   onArchive: () => void;
 }) {
   const intl = useIntl();
+  const failed = run.outcome === "did_not_start" || run.outcome === "failed";
   return (
-    <div role="listitem" className="group/run relative">
+    <div role="listitem" className="group/run relative" data-occurrence-outcome={run.outcome}>
       <div
         role="button"
-        tabIndex={run.canOpen ? 0 : -1}
-        aria-disabled={!run.canOpen || undefined}
+        tabIndex={0}
         aria-current={active ? "page" : undefined}
         className={cn(
           CODEX_SIDEBAR_THREAD_ROW_CLASS,
           "flex items-center gap-2 ps-7 pe-row-x",
           active && "bg-token-list-hover-background",
-          !run.canOpen && "cursor-default hover:bg-transparent",
         )}
-        onClick={run.canOpen ? onOpen : undefined}
-        onKeyDown={(event) => run.canOpen && activateOnKey(event, onOpen)}
+        onClick={onOpen}
+        onKeyDown={(event) => activateOnKey(event, onOpen)}
       >
+        {run.isRunning || run.isUnread ? null : (
+          <OccurrenceGlyph
+            outcome={run.outcome}
+            className={cn("icon-2xs", failed ? "text-danger" : "text-token-description-foreground")}
+          />
+        )}
         <span
           className={cn(
             "min-w-0 flex-1 truncate text-base leading-5",
-            run.isQuiet ? "text-token-text-secondary" : "text-token-foreground",
+            failed
+              ? "text-danger"
+              : run.isQuiet
+                ? "text-token-text-secondary"
+                : "text-token-foreground",
           )}
           data-run-quiet={run.isQuiet || undefined}
         >
@@ -264,15 +289,15 @@ function AutomationRunRow({
           {run.isRunning ? null : (
             <time
               className="text-xs text-token-description-foreground tabular-nums"
-              dateTime={new Date(run.createdAt).toISOString()}
+              dateTime={new Date(run.at).toISOString()}
             >
-              {formatCompactRelativeTime(run.createdAt)}
+              {formatCompactRelativeTime(run.at)}
             </time>
           )}
           <StatusSlot running={run.isRunning} unread={run.isUnread} />
         </span>
       </div>
-      {run.isRunning ? null : (
+      {run.isRunning || run.outcome === "waiting" ? null : (
         <button
           type="button"
           aria-label={intl.formatMessage({
@@ -292,6 +317,79 @@ function AutomationRunRow({
   );
 }
 
+/** An open folder's runs, read from the Automation's own history a page at a time. */
+function AutomationRunRows({
+  row,
+  tasks,
+  activeRunSessionId,
+  onOpenAutomation,
+  onOpenRun,
+  onOpenInbox,
+}: {
+  row: AutomationRowModel;
+  tasks: Automations;
+  activeRunSessionId: string | null;
+  /** Opens the Automation's page, where a run that never reached a chat explains itself. */
+  onOpenAutomation: () => void;
+  onOpenRun: (run: AutomationRunRowModel) => void;
+  onOpenInbox: () => void;
+}) {
+  const intl = useIntl();
+  const history = useAutomationHistoryQuery(row.automation.id);
+  const [visibleRuns, setVisibleRuns] = useState(RUN_PAGE_SIZE);
+  const runs = buildAutomationRunRows(
+    history.data?.pages.flatMap((page) => page.items) ?? [],
+    intl,
+  );
+  const hasOlder = runs.length > visibleRuns || history.hasNextPage;
+  return (
+    <div
+      role="list"
+      aria-label={intl.formatMessage(
+        { id: "automations.automationsSidebar.valueRuns", defaultMessage: "{value1} runs" },
+        { value1: row.title },
+      )}
+      className="flex flex-col gap-px pt-px"
+    >
+      {row.waitingInInbox && !runs.some((run) => run.outcome === "waiting") ? (
+        <WaitingRunRow onOpen={onOpenInbox} />
+      ) : null}
+      {runs.slice(0, visibleRuns).map((run) => (
+        <AutomationRunRow
+          key={run.occurrenceId}
+          run={run}
+          active={run.sessionId !== null && run.sessionId === activeRunSessionId}
+          onOpen={() =>
+            run.outcome === "waiting"
+              ? onOpenInbox()
+              : run.sessionId !== null
+                ? onOpenRun(run)
+                : onOpenAutomation()
+          }
+          onArchive={() => void tasks.archiveOccurrence(run.occurrenceId)}
+        />
+      ))}
+      {hasOlder ? (
+        <button
+          type="button"
+          disabled={history.isFetchingNextPage}
+          className="h-7 rounded-lg ps-7 text-left text-sm text-token-description-foreground hover:text-token-foreground"
+          onClick={() => {
+            const next = visibleRuns + RUN_PAGE_SIZE * 2;
+            setVisibleRuns(next);
+            if (next > runs.length && history.hasNextPage) void history.fetchNextPage();
+          }}
+        >
+          <FormattedMessage
+            id="automations.automationsSidebar.showOlder"
+            defaultMessage="Show older"
+          />
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 function AutomationRow({
   row,
   tasks,
@@ -299,6 +397,7 @@ function AutomationRow({
   expanded,
   activeRunSessionId,
   onSelect,
+  onOpenAutomation,
   onOpenRun,
   onOpenInbox,
   onEditTask,
@@ -311,6 +410,7 @@ function AutomationRow({
   expanded: boolean;
   activeRunSessionId: string | null;
   onSelect: () => void;
+  onOpenAutomation: () => void;
   onOpenRun: (run: AutomationRunRowModel) => void;
   onOpenInbox: () => void;
   onEditTask: (task: Automation) => void;
@@ -319,7 +419,6 @@ function AutomationRow({
 }) {
   const intl = useIntl();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [visibleRuns, setVisibleRuns] = useState(RUN_PAGE_SIZE);
   // An open folder shows status on its runs instead.
   const showUnread = row.hasUnreadRuns && !expanded;
   const highlighted = selected && (activeRunSessionId === null || !expanded);
@@ -350,7 +449,13 @@ function AutomationRow({
               />
             ) : null}
           </span>
-          <span className="flex min-w-0 items-center gap-1 text-xs leading-4 text-token-description-foreground">
+          <span
+            className={cn(
+              "flex min-w-0 items-center gap-1 text-xs leading-4",
+              row.cantRun ? "text-warning" : "text-token-description-foreground",
+            )}
+          >
+            {row.cantRun ? <PermissionFullAccessWarningIcon className="icon-2xs shrink-0" /> : null}
             <span className="min-w-0 truncate">{row.subtitle}</span>
             {row.asksFirst && !row.waitingInInbox ? (
               <NodexTooltip
@@ -385,6 +490,11 @@ function AutomationRow({
             running={row.isRunning && !expanded}
             unread={showUnread}
             waiting={row.waitingInInbox && !expanded}
+            failing={
+              row.problem && !row.cantRun
+                ? formatAutomationFailure(intl, row.problem.failure)
+                : null
+            }
           />
         </span>
         {/* The menu renders in a portal, but its events still bubble to this row. */}
@@ -410,37 +520,14 @@ function AutomationRow({
         </span>
       </div>
       {expanded ? (
-        <div
-          role="list"
-          aria-label={intl.formatMessage(
-            { id: "automations.automationsSidebar.valueRuns", defaultMessage: "{value1} runs" },
-            { value1: row.title },
-          )}
-          className="flex flex-col gap-px pt-px"
-        >
-          {row.waitingInInbox ? <WaitingRunRow onOpen={onOpenInbox} /> : null}
-          {row.runs.slice(0, visibleRuns).map((run) => (
-            <AutomationRunRow
-              key={run.runId}
-              run={run}
-              active={run.sessionId !== null && run.sessionId === activeRunSessionId}
-              onOpen={() => onOpenRun(run)}
-              onArchive={() => void tasks.archiveRun(run.runId)}
-            />
-          ))}
-          {row.runs.length > visibleRuns ? (
-            <button
-              type="button"
-              className="h-7 rounded-lg ps-7 text-left text-sm text-token-description-foreground hover:text-token-foreground"
-              onClick={() => setVisibleRuns((current) => current + RUN_PAGE_SIZE * 2)}
-            >
-              <FormattedMessage
-                id="automations.automationsSidebar.showOlder"
-                defaultMessage="Show older"
-              />
-            </button>
-          ) : null}
-        </div>
+        <AutomationRunRows
+          row={row}
+          tasks={tasks}
+          activeRunSessionId={activeRunSessionId}
+          onOpenAutomation={onOpenAutomation}
+          onOpenRun={onOpenRun}
+          onOpenInbox={onOpenInbox}
+        />
       ) : null}
     </div>
   );
@@ -567,8 +654,7 @@ export function AutomationsSidebar({
   const [now] = useState(() => new Date());
   const rows = buildAutomationRows({
     automations: tasks.tasks,
-    runItems: tasks.runItems,
-    unreadAutomationIds: tasks.unreadTaskIds,
+    attention: tasks.attention,
     filter,
     query: searchQuery ?? "",
     now,
@@ -646,6 +732,7 @@ export function AutomationsSidebar({
             expanded={isExpanded(row)}
             activeRunSessionId={navigation.activeRunSessionId}
             onSelect={() => selectRow(row)}
+            onOpenAutomation={() => navigation.onSelectTask(row.automation)}
             onOpenRun={(run) => navigation.onOpenRun(row.automation, run)}
             onOpenInbox={() =>
               navigation.onOpenInbox(row.automation.heldDecision?.inboxProjectId ?? null)

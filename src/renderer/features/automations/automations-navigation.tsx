@@ -4,6 +4,10 @@ import { createContext, useContext, type ReactNode } from "react";
 export interface AutomationsNavigation {
   /** Opens a task in Automations. */
   readonly openTask: (automationId: string) => void;
+  /** Opens a task's editor, at its model when that is what needs changing. */
+  readonly editTask: (automationId: string, field?: "model") => void;
+  /** Opens one of a task's runs in its chat. */
+  readonly openRun: (automationId: string, sessionId: string) => void;
   /** Opens a new task that follows a Page as its runbook. */
   readonly scheduleRunbook: (page: {
     readonly pageId: string;

@@ -3761,8 +3761,17 @@ export function WorkbenchRuntime({
     );
   };
   // Pages and Inboxes reach Automations through this, wherever they are shown.
+  const openAutomationRun = (automationId: string, sessionId: string) =>
+    void presentAutomationChat(sessionId, (presented) =>
+      buildAutomationsPath({ automationId, runSessionId: presented }),
+    );
   const automationsNavigation: AutomationsNavigation = {
     openTask: (automationId) => navigateAutomations(buildAutomationsPath({ automationId })),
+    editTask: (automationId, field) =>
+      navigateAutomations(
+        buildAutomationsPath({ automationId, automationMode: "edit", automationField: field }),
+      ),
+    openRun: openAutomationRun,
     scheduleRunbook: ({ pageId, title, projectId }) =>
       navigateAutomations(
         buildAutomationsPath({
@@ -3789,10 +3798,7 @@ export function WorkbenchRuntime({
       navigateAutomations(buildAutomationsPath({ automationId: task.id }));
     },
     onOpenRun: (task, run) => {
-      if (!run.sessionId) return;
-      void presentAutomationChat(run.sessionId, (sessionId) =>
-        buildAutomationsPath({ automationId: task.id, runSessionId: sessionId }),
-      );
+      if (run.sessionId) openAutomationRun(task.id, run.sessionId);
     },
     onOpenInbox: (projectId) => {
       setAutomationsPath(null);
@@ -4568,6 +4574,10 @@ export function WorkbenchRuntime({
     invocation: DesktopNotificationActionInvocation,
     focus: WorkbenchFocusAttempt,
   ): Promise<void> => {
+    if (invocation.automationId) {
+      automationsNavigation.openTask(invocation.automationId);
+      return;
+    }
     if (invocation.inboxEntry) {
       const entry = await readInboxEntry(invocation.inboxEntry.pageId);
       if (

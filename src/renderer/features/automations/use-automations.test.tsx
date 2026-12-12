@@ -21,9 +21,7 @@ vi.mock("@/lib/automations-runtime", () => ({
 }));
 vi.mock("@/lib/use-automations-query", () => ({
   useAutomationsQuery: () => ({ data: undefined, isPending: false, isError: false }),
-}));
-vi.mock("@/lib/use-automation-runs", () => ({
-  useAutomationRunsInbox: () => ({ data: undefined }),
+  useAutomationAttentionQuery: () => ({ data: undefined }),
 }));
 vi.mock("@/components/ui/toast", () => ({ toast: { danger: vi.fn(), info: vi.fn() } }));
 
@@ -43,7 +41,7 @@ const task: Automation = {
   status: "ACTIVE",
   projectId: "project",
   targetSessionId: null,
-  notificationPolicy: null,
+  notificationPolicy: "when_reported",
   mode: "ask_first",
   runbookPageId: null,
   runbookTitle: null,
@@ -58,6 +56,7 @@ const task: Automation = {
   executionEnvironment: "worktree",
   localEnvironmentConfigPath: null,
   lastRunAt: null,
+  readiness: null,
   createdAt: 0,
   updatedAt: 0,
 };
@@ -135,7 +134,7 @@ test("creation stays pending through refresh and keeps the saved task when refre
 
 test("a failed immediate run releases pending state so the task can be retried", async () => {
   vi.mocked(runAutomationNow).mockRejectedValueOnce(new Error("Offline"));
-  vi.mocked(runAutomationNow).mockResolvedValueOnce({ success: true });
+  vi.mocked(runAutomationNow).mockResolvedValueOnce({ dispatchId: "dispatch-1" });
   const { result, client, unmount } = setup();
   try {
     await act(async () => {

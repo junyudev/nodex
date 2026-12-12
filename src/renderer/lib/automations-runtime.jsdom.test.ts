@@ -1,14 +1,14 @@
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { installWindowApi } from "../test/browser-globals";
 import {
-  archiveAutomationRun,
+  archiveAutomationOccurrence,
   createAutomation,
   deleteAutomation,
   publishCodexHeartbeatEnabled,
   publishCodexHeartbeatThreadState,
   runAutomationNow,
   setAutomationRunReadState,
-  unarchiveAutomationRun,
+  unarchiveAutomationOccurrence,
   updateAutomation,
 } from "./automations-runtime";
 
@@ -65,8 +65,8 @@ describe("Codex automation runtime", () => {
 
   test("separates run submission, inbox mutations, and heartbeat bookkeeping", async () => {
     await runAutomationNow({ id: "automation-1" });
-    await archiveAutomationRun({ runId: "thread-1", archivedReason: "manual" });
-    await unarchiveAutomationRun({ runId: "thread-1" });
+    await archiveAutomationOccurrence({ dispatchId: "dispatch-1" });
+    await unarchiveAutomationOccurrence({ dispatchId: "dispatch-1" });
     await setAutomationRunReadState({ runId: "thread-1", readAt: 42 });
     await publishCodexHeartbeatEnabled({ enabled: true });
     await publishCodexHeartbeatThreadState({
@@ -77,8 +77,8 @@ describe("Codex automation runtime", () => {
 
     expect(invoke.mock.calls).toEqual([
       ["automations:run-now", { id: "automation-1" }],
-      ["automations:runs:archive", { runId: "thread-1", archivedReason: "manual" }],
-      ["automations:runs:unarchive", { runId: "thread-1" }],
+      ["automations:occurrences:archive", { dispatchId: "dispatch-1" }],
+      ["automations:occurrences:unarchive", { dispatchId: "dispatch-1" }],
       ["automations:runs:set-read-state", { runId: "thread-1", readAt: 42 }],
       ["automations:heartbeat-enabled-changed", { enabled: true }],
       [

@@ -31,6 +31,7 @@ describe("workbench Automations routes", () => {
     expect(resolveAutomationsRouteState(path)).toEqual({
       automationId: "automation-1",
       automationMode: "edit",
+      automationField: null,
       templateId: null,
       runbookPageId: null,
       runbookTitle: null,
@@ -42,12 +43,27 @@ describe("workbench Automations routes", () => {
     ).toEqual({
       automationId: "a",
       automationMode: null,
+      automationField: null,
       templateId: null,
       runbookPageId: null,
       runbookTitle: null,
       projectId: null,
       runSessionId: "session-1",
     });
+  });
+
+  test("editing can open at the model a failed run asks to change", () => {
+    const path = buildAutomationsPath({
+      automationId: "a",
+      automationMode: "edit",
+      automationField: "model",
+    });
+    expect(path).toBe("/automations?automationId=a&automationMode=edit&automationField=model");
+    expect(resolveAutomationsRouteState(path).automationField).toBe("model");
+    // A field means nothing without editing.
+    expect(buildAutomationsPath({ automationId: "a", automationField: "model" })).toBe(
+      "/automations?automationId=a",
+    );
   });
 
   test("editing requires a task while creating does not", () => {

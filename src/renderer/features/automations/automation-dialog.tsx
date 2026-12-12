@@ -44,7 +44,12 @@ export type AutomationDialogRequest =
       /** The Project the new task starts in. */
       readonly projectId?: string | null;
     }
-  | { readonly kind: "edit"; readonly task: Automation };
+  | {
+      readonly kind: "edit";
+      readonly task: Automation;
+      /** Opens editing at this field, such as the model a failure asks to change. */
+      readonly field?: "model" | null;
+    };
 
 /** A task created from a Page starts by following it; its instructions can add to that. */
 const RUNBOOK_INSTRUCTIONS = "Follow the runbook.";
@@ -212,6 +217,7 @@ function AutomationEditor({
           instructionsRef={instructionsRef}
           // A task started from a Page shows the runbook it follows, with its Project and Agent.
           advancedInitiallyOpen={request.kind === "create" && Boolean(request.runbook)}
+          focusField={request.kind === "edit" ? (request.field ?? null) : null}
           onSubmit={() => void submit()}
           onOpenLocalEnvironmentsSettings={onOpenLocalEnvironmentsSettings}
         />

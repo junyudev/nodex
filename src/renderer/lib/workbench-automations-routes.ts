@@ -3,14 +3,18 @@ export const AUTOMATIONS_ROOT_PATH = "/automations";
 /** The task dialog open over the Automations main pane. */
 export type WorkbenchAutomationMode = "create" | "edit";
 
+/** A field the edit dialog opens at, such as the model a failure asks to change. */
+export type WorkbenchAutomationField = "model";
+
 /**
  * Automations route state. `automationId` selects a task; `automationMode` opens the create or
- * edit dialog, and `templateId` or `runbookPageId` seeds a new task; `runSessionId` presents a
- * run or Heartbeat chat in place.
+ * edit dialog, `automationField` opens editing at one field, and `templateId` or `runbookPageId`
+ * seeds a new task; `runSessionId` presents a run or Heartbeat chat in place.
  */
 export interface WorkbenchAutomationsRouteState {
   automationId: string | null;
   automationMode: WorkbenchAutomationMode | null;
+  automationField: WorkbenchAutomationField | null;
   templateId: string | null;
   /** A new task that follows this Page as its runbook. */
   runbookPageId: string | null;
@@ -24,6 +28,7 @@ export interface WorkbenchAutomationsRouteState {
 export interface BuildAutomationsPathInput {
   automationId?: string | null;
   automationMode?: WorkbenchAutomationMode | null;
+  automationField?: WorkbenchAutomationField | null;
   templateId?: string | null;
   runbookPageId?: string | null;
   runbookTitle?: string | null;
@@ -51,6 +56,8 @@ export function buildAutomationsPath(input: BuildAutomationsPathInput = {}): str
   if (automationMode === "create" || (automationMode === "edit" && automationId)) {
     searchParams.set("automationMode", automationMode);
   }
+  if (automationMode === "edit" && automationId && input.automationField === "model")
+    searchParams.set("automationField", "model");
   // Only a new task starts from a template.
   const templateId = automationMode === "create" ? normalizeId(input.templateId) : null;
   if (templateId) searchParams.set("templateId", templateId);
@@ -77,6 +84,8 @@ export function resolveAutomationsRouteState(path: string): WorkbenchAutomations
   return {
     automationId,
     automationMode: mode,
+    automationField:
+      mode === "edit" && searchParams.get("automationField") === "model" ? "model" : null,
     templateId: mode === "create" ? normalizeId(searchParams.get("templateId")) : null,
     runbookPageId: mode === "create" ? normalizeId(searchParams.get("runbookPageId")) : null,
     runbookTitle:

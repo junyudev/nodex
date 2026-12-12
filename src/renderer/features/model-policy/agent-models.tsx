@@ -23,7 +23,19 @@ import {
 import { NodexRateMark } from "@/features/nodex-account/nodex-model-prices";
 import { resolveNodexAccountView } from "@/features/nodex-account/nodex-account-identity";
 import { useNodexAccount } from "@/features/nodex-account/use-nodex-account";
-import { creditWorkStoppedBy, type StoppedCreditWork } from "@/lib/model-policy-stopped-work";
+import {
+  automationsOnModel,
+  automationsStoppedBy,
+  creditWorkStoppedBy,
+  type StoppedAutomations,
+  type StoppedCreditWork,
+} from "@/lib/model-policy-stopped-work";
+import { useQueryClient } from "@tanstack/react-query";
+import { updateAutomation } from "@/lib/automations-runtime";
+import { queryKeys } from "@/lib/query-keys";
+import { useAutomationsQuery } from "@/lib/use-automations-query";
+import type { Automation } from "@/lib/types";
+import { buildAutomationModelUpdate } from "@/features/automations/automation-cache";
 import { cn } from "@/lib/utils";
 import { formatAgentCreditMultiplier } from "@/lib/agent-model-selection";
 import { refreshWorkBuddyCatalog } from "@/lib/agent-catalog-refresh";
@@ -121,11 +133,14 @@ function ModelRow({
   multiplier,
   nativeMultiplier,
   modelId,
+  automations = 0,
   disabled,
   onChange,
 }: {
   readonly label: string;
   readonly on: boolean;
+  /** How many Automations name this model, which stop starting while it is off. */
+  readonly automations?: number;
   readonly leading?: ReactNode;
   readonly multiplier?: number | null;
   readonly modelId?: string | undefined;
@@ -153,6 +168,7 @@ function ModelRow({
             {modelId}
           </span>
         ) : null}
+        {automations > 0 ? <ModelAutomationsNote count={automations} on={on} /> : null}
       </span>
       {multiplier != null && multiplier !== 1 ? <NodexRateMark multiplier={multiplier} /> : null}
       {nativeMultiplier !== undefined ? (
@@ -170,6 +186,29 @@ function ModelRow({
         />
       </span>
     </label>
+  );
+}
+
+function ModelAutomationsNote({ count, on }: { readonly count: number; readonly on: boolean }) {
+  const intl = useIntl();
+  return (
+    <span
+      className={cn("block truncate text-xs", on ? "text-token-text-secondary" : "text-warning")}
+    >
+      {intl.formatMessage(
+        on
+          ? {
+              id: "modelPolicy.modelsSettingsPage.usedByAutomations",
+              defaultMessage: "Used by {count, plural, one {# automation} other {# automations}}",
+            }
+          : {
+              id: "modelPolicy.modelsSettingsPage.stopsAutomations",
+              defaultMessage:
+                "{count, plural, one {# automation} other {# automations}} can’t run while it’s off",
+            },
+        { count },
+      )}
+    </span>
   );
 }
 
@@ -248,6 +287,7 @@ function NodexCard({
   readonly onOpenAccount: () => void;
 }) {
   const intl = useIntl();
+  const { automationUsage } = useAgentModels();
   if (policy.nodexOff) {
     return (
       <OffProviderCard
@@ -376,6 +416,7 @@ function NodexCard({
                 label={model.name}
                 leading={<AgentProviderIcon kind={provider.driver} className="size-3.5" />}
                 multiplier={rateOf(model.slug)}
+                automations={automationUsage(provider.instanceId, model.slug)}
                 on={isModelSwitchOn(policy, provider, model.slug)}
                 onChange={(next) => onPolicyChange(setModelOn(policy, provider, model.slug, next))}
               />
@@ -460,6 +501,98 @@ function StopRunningDialog({
   );
 }
 
+/** An Automation whose model turns off can't start, so turning it off names them and offers a move. */
+function StopAutomationsDialog({
+  stopped,
+  onCancel,
+  onTurnOff,
+  onSwitch,
+}: {
+  readonly stopped: StoppedAutomations<Automation>;
+  readonly onCancel: () => void;
+  readonly onTurnOff: () => void;
+  readonly onSwitch: (model: string) => void;
+}) {
+  const intl = useIntl();
+  const { automations, models, replacement } = stopped;
+  const count = automations.length;
+  return (
+    <NodexDialog open onOpenChange={(open) => (open ? undefined : onCancel())}>
+      <NodexDialogContent showCloseButton={false}>
+        <NodexDialogFrame>
+          <NodexDialogHeader>
+            <NodexDialogTitle>
+              {intl.formatMessage(
+                {
+                  id: "modelPolicy.modelsSettingsPage.turnOffModelsTitle",
+                  defaultMessage: "Turn off {models}?",
+                },
+                { models: intl.formatList(models, { type: "conjunction" }) },
+              )}
+            </NodexDialogTitle>
+            <NodexDialogDescription>
+              {intl.formatMessage(
+                {
+                  id: "modelPolicy.modelsSettingsPage.automationsUseIt",
+                  defaultMessage:
+                    "{count, plural, one {An active automation uses it and won’t run} other {# active automations use it and won’t run}} until {count, plural, one {it uses} other {they use}} another model.",
+                },
+                { count },
+              )}
+            </NodexDialogDescription>
+          </NodexDialogHeader>
+          <ul className="m-0 flex list-none flex-col gap-1 p-0 text-sm">
+            {automations.slice(0, 5).map((automation) => (
+              <li
+                key={automation.id}
+                className="truncate rounded-md bg-token-foreground/[0.04] px-2.5 py-1.5 text-token-text-primary"
+              >
+                {automation.name}
+              </li>
+            ))}
+            {count > 5 ? (
+              <li className="px-2.5 text-xs text-token-text-secondary">
+                {intl.formatMessage(
+                  {
+                    id: "modelPolicy.modelsSettingsPage.andMoreAutomations",
+                    defaultMessage: "and {count, plural, one {# more} other {# more}}",
+                  },
+                  { count: count - 5 },
+                )}
+              </li>
+            ) : null}
+          </ul>
+          <NodexDialogFooter>
+            <NodexDialogAction onClick={onCancel}>
+              <FormattedMessage
+                id="modelPolicy.modelsSettingsPage.keepOn"
+                defaultMessage="Keep on"
+              />
+            </NodexDialogAction>
+            <NodexDialogAction onClick={onTurnOff}>
+              <FormattedMessage
+                id="modelPolicy.modelsSettingsPage.turnOffAnyway"
+                defaultMessage="Turn off anyway"
+              />
+            </NodexDialogAction>
+            {replacement ? (
+              <NodexDialogAction tone="primary" onClick={() => onSwitch(replacement.slug)}>
+                {intl.formatMessage(
+                  {
+                    id: "modelPolicy.modelsSettingsPage.switchAndTurnOff",
+                    defaultMessage: "Switch to {model} and turn off",
+                  },
+                  { model: replacement.name },
+                )}
+              </NodexDialogAction>
+            ) : null}
+          </NodexDialogFooter>
+        </NodexDialogFrame>
+      </NodexDialogContent>
+    </NodexDialog>
+  );
+}
+
 interface AgentModels {
   readonly policy: ModelPolicy;
   /** Providers that advertise at least one model. */
@@ -470,10 +603,14 @@ interface AgentModels {
   readonly loading: boolean;
   readonly error: string | null;
   readonly rateOf: (modelId: string) => number | null;
-  /** Saves a change that spends no credit. */
+  /** Saves a change that spends no credit, first asking when it would stop an Automation. */
   readonly apply: (next: ModelPolicy) => void;
-  /** Saves a Nodex change, first asking when it would stop a chat spending credits. */
+  /** Saves a Nodex change, first asking when it would stop a chat spending credits or an Automation. */
   readonly changeCredit: (next: ModelPolicy) => void;
+  /** How many Automations name an Agent's model. */
+  readonly automationUsage: (instanceId: string, slug: string) => number;
+  /** Saves a change without asking. */
+  readonly save: (next: ModelPolicy) => void;
   readonly onOpenAccount: () => void;
 }
 
@@ -503,6 +640,13 @@ export function AgentModelsProvider({
     if (signedIn) refreshModels();
   }, [signedIn, refreshModels]);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const automations = useAutomationsQuery().data;
+  const [pendingAutomationCut, setPendingAutomationCut] = useState<{
+    readonly next: ModelPolicy;
+    readonly proceed: (next: ModelPolicy) => void;
+    readonly stopped: StoppedAutomations<Automation>;
+  } | null>(null);
   const [pendingCut, setPendingCut] = useState<{
     readonly next: ModelPolicy;
     readonly subject: string;
@@ -515,7 +659,7 @@ export function AgentModelsProvider({
     );
     const nodexProviders = providers.filter(spendsNodexCredit);
     const pricingGroup = account.snapshot?.modelStatus?.pricing?.groups[0];
-    const apply = (next: ModelPolicy) => {
+    const save = (next: ModelPolicy) => {
       setSaveError(null);
       void updateSettings(next).catch(() =>
         setSaveError(
@@ -525,6 +669,39 @@ export function AgentModelsProvider({
           }),
         ),
       );
+    };
+    /** An Automation whose model turns off stops starting, so turning it off asks first. */
+    const guardAutomations =
+      (proceed: (next: ModelPolicy) => void) =>
+      (next: ModelPolicy): void => {
+        const stopped = automationsStoppedBy({
+          automations: automations ?? [],
+          providers,
+          current: policy,
+          next,
+        });
+        if (!stopped) return proceed(next);
+        setPendingAutomationCut({ next, proceed, stopped });
+      };
+    /** Turning off what a running chat is spending on has to stop that chat, so it asks first. */
+    const changeCredit = (next: ModelPolicy) => {
+      const stopped = creditWorkStoppedBy({
+        work: catalog.data?.runningOnCredit ?? [],
+        providers: nodexProviders,
+        current: policy,
+        next,
+      });
+      if (!stopped) return save(next);
+      const turnedOff = nodexProviders.flatMap(({ models, ...provider }) =>
+        models.filter(
+          ({ slug }) => isModelOn(policy, provider, slug) && !isModelOn(next, provider, slug),
+        ),
+      );
+      setPendingCut({
+        next,
+        stopped,
+        subject: next.nodexOff ? "Nodex" : (turnedOff[0]?.name ?? "it"),
+      });
     };
     return {
       policy,
@@ -543,31 +720,16 @@ export function AgentModelsProvider({
           : null),
       rateOf: (modelId) =>
         pricingGroup?.models.find((model) => model.id === modelId)?.multiplier ?? null,
-      apply,
-      /** Turning off what a running chat is spending on has to stop that chat, so it asks first. */
-      changeCredit: (next) => {
-        const stopped = creditWorkStoppedBy({
-          work: catalog.data?.runningOnCredit ?? [],
-          providers: nodexProviders,
-          current: policy,
-          next,
-        });
-        if (!stopped) return apply(next);
-        const turnedOff = nodexProviders.flatMap(({ models, ...provider }) =>
-          models.filter(
-            ({ slug }) => isModelOn(policy, provider, slug) && !isModelOn(next, provider, slug),
-          ),
-        );
-        setPendingCut({
-          next,
-          stopped,
-          subject: next.nodexOff ? "Nodex" : (turnedOff[0]?.name ?? "it"),
-        });
-      },
+      apply: guardAutomations(save),
+      changeCredit: guardAutomations(changeCredit),
+      save,
+      automationUsage: (instanceId, slug) =>
+        automationsOnModel(automations ?? [], instanceId, slug),
       onOpenAccount,
     };
   }, [
     account.snapshot,
+    automations,
     catalog.data,
     catalog.error,
     catalog.isPending,
@@ -588,13 +750,37 @@ export function AgentModelsProvider({
           {value.error}
         </p>
       ) : null}
+      {pendingAutomationCut ? (
+        <StopAutomationsDialog
+          stopped={pendingAutomationCut.stopped}
+          onCancel={() => setPendingAutomationCut(null)}
+          onTurnOff={() => {
+            pendingAutomationCut.proceed(pendingAutomationCut.next);
+            setPendingAutomationCut(null);
+          }}
+          onSwitch={(replacement) => {
+            const { next, proceed, stopped } = pendingAutomationCut;
+            setPendingAutomationCut(null);
+            // Each move is its own revisioned save; one that fails leaves that Automation's
+            // banner and Problem to say so, while the rest still move.
+            void Promise.allSettled(
+              stopped.automations.map((automation) =>
+                updateAutomation(buildAutomationModelUpdate(automation, replacement)),
+              ),
+            ).then(() => {
+              void queryClient.invalidateQueries({ queryKey: queryKeys.automations.all() });
+              proceed(next);
+            });
+          }}
+        />
+      ) : null}
       {pendingCut ? (
         <StopRunningDialog
           subject={pendingCut.subject}
           stopped={pendingCut.stopped}
           onCancel={() => setPendingCut(null)}
           onConfirm={() => {
-            value.apply(pendingCut.next);
+            value.save(pendingCut.next);
             setPendingCut(null);
           }}
         />
@@ -669,7 +855,7 @@ function ProviderModelGrid({
   readonly provider: CatalogProvider;
   readonly query?: string;
 }) {
-  const { policy, apply } = useAgentModels();
+  const { policy, apply, automationUsage } = useAgentModels();
   const names = new Set<string>();
   const duplicateNames = new Set<string>();
   for (const model of provider.models) {
@@ -686,6 +872,7 @@ function ProviderModelGrid({
             label={model.name}
             modelId={duplicateNames.has(model.name) ? model.slug : undefined}
             nativeMultiplier={model.creditMultiplier}
+            automations={automationUsage(provider.instanceId, model.slug)}
             disabled={isWorkBuddy(provider) && model.creditMultiplier === undefined}
             on={providerModelIsOn(policy, provider, model)}
             onChange={(next) => apply(setModelOn(policy, provider, model.slug, next))}

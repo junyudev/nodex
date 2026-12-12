@@ -4,6 +4,9 @@ import { useNodexSettingsDisclosures } from "@/components/ui/settings";
 import { NodexTooltipProvider } from "@/components/ui/tooltip";
 import { NODEX_MODELS_ANCHOR } from "@/lib/agent-settings-navigation";
 import { createMaitaiStore, MaitaiProvider } from "@/lib/maitai";
+import { updateAutomation } from "@/lib/automations-runtime";
+import type { Automation } from "@/lib/types";
+import { TestQueryProvider } from "@/test/query";
 import { DEFAULT_MODEL_POLICY, type ModelPolicy } from "../../../shared/model-policy";
 import type { ReactNode } from "react";
 import {
@@ -17,6 +20,7 @@ const updateSettings = vi.fn(async (next: ModelPolicy) => next);
 let policy: ModelPolicy;
 let runningOnCredit: readonly unknown[];
 let signedIn: boolean;
+let automations: readonly Automation[];
 
 const provider = (
   instanceId: string,
@@ -55,6 +59,12 @@ const PROVIDERS = [
   ),
 ];
 
+vi.mock("@/lib/use-automations-query", () => ({
+  useAutomationsQuery: () => ({ data: automations }),
+}));
+vi.mock("@/lib/automations-runtime", () => ({
+  updateAutomation: vi.fn(async (input: { id: string }) => ({ item: { id: input.id } })),
+}));
 vi.mock("./model-policy", () => ({
   useModelPolicy: () => ({
     settings: policy,
@@ -101,11 +111,13 @@ const onOpenAccount = vi.fn();
 const maitai = createMaitaiStore();
 const open = { open: true, onOpenChange: () => undefined };
 const modelsTree = (children: ReactNode) => (
-  <MaitaiProvider store={maitai}>
-    <NodexTooltipProvider>
-      <AgentModelsProvider onOpenAccount={onOpenAccount}>{children}</AgentModelsProvider>
-    </NodexTooltipProvider>
-  </MaitaiProvider>
+  <TestQueryProvider>
+    <MaitaiProvider store={maitai}>
+      <NodexTooltipProvider>
+        <AgentModelsProvider onOpenAccount={onOpenAccount}>{children}</AgentModelsProvider>
+      </NodexTooltipProvider>
+    </MaitaiProvider>
+  </TestQueryProvider>
 );
 const renderModels = (children: ReactNode) => render(modelsTree(children));
 const renderNodex = () => renderModels(<NodexModelsSection disclosure={open} />);
@@ -121,7 +133,9 @@ beforeEach(() => {
   policy = DEFAULT_MODEL_POLICY;
   runningOnCredit = [];
   signedIn = true;
+  automations = [];
   updateSettings.mockClear();
+  vi.mocked(updateAutomation).mockClear();
   onOpenAccount.mockClear();
 });
 afterEach(cleanup);
@@ -227,6 +241,39 @@ test("asks before turning off what a running chat is spending on", async () => {
     await Promise.resolve();
   });
   expect(lastPolicy()?.nodexOff).toBe(true);
+});
+
+test("turning off a model an active Automation names asks first and can move it", async () => {
+  const automation = {
+    id: "daily-check",
+    name: "Daily growth check",
+    status: "ACTIVE",
+    model: "gpt-6.1-sol",
+    backendBinding: { driver: "codex", instanceId: "nodex_codex_a" },
+    trigger: { kind: "clock", rrule: "FREQ=DAILY", timezone: "UTC", nextRunAt: null },
+    automationRevision: 3,
+  } as unknown as Automation;
+  automations = [automation, { ...automation, id: "paused", status: "PAUSED" }];
+  renderNodex();
+  expect(screen.getByText("Used by 2 automations")).toBeDefined();
+
+  await toggle("GPT-6.1 Sol");
+  expect(updateSettings).not.toHaveBeenCalled();
+  const dialog = await screen.findByRole("dialog");
+  // Only the active Automation would stop starting.
+  expect(within(dialog).getByText("Turn off GPT-6.1 Sol?")).toBeDefined();
+  expect(within(dialog).getByText("Daily growth check")).toBeDefined();
+  await act(async () => {
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Switch to GPT-6 Luna and turn off" }),
+    );
+    await Promise.resolve();
+  });
+  await vi.waitFor(() => expect(updateSettings).toHaveBeenCalled());
+  expect(vi.mocked(updateAutomation).mock.calls.map(([input]) => [input.id, input.model])).toEqual([
+    ["daily-check", "gpt-6-luna"],
+  ]);
+  expect(lastPolicy()).not.toEqual(DEFAULT_MODEL_POLICY);
 });
 
 test("doesn't interrupt anything when a model nothing is running on turns off", async () => {
