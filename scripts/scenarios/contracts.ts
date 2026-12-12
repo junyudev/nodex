@@ -14,6 +14,8 @@ import type {
 import type {
   Automation,
   AutomationCreateInput,
+  AutomationOccurrence,
+  AutomationAttention,
   CodexThreadActiveFlag,
   CodexThreadStatusType,
   PageChatActivitySummaryResult,
@@ -35,6 +37,7 @@ import type {
   SidebarSectionSessionCreateInput,
   SidebarSectionSummary,
 } from "../../src/shared/sidebar-sections";
+import type { AutomationFailure } from "../../src/shared/automation-failure";
 import type { ProjectSession } from "../../src/shared/types";
 import type {
   LibraryFile,
@@ -341,7 +344,27 @@ export interface ScenarioSeedPort {
   /** One Inbox's handled messages as Activity holds them: by their newest decision, once each. */
   readHandledMessages(scope?: InboxScope): Promise<readonly InboxItem[]>;
   /** Automation transitions use Core and the Inbox application without starting Agents. */
-  createAutomation(input: AutomationCreateInput): Promise<Automation>;
+  createAutomation(
+    input: AutomationCreateInput & { initialStatus?: "paused" },
+  ): Promise<Automation>;
+  recordAutomationHistory(
+    task: Automation,
+    entry: {
+      dueAt: number;
+      startedAt?: number;
+      outcome:
+        | { kind: "quiet" }
+        | { kind: "reported"; summary: string; unread?: boolean }
+        | { kind: "failed"; failure: AutomationFailure };
+    },
+  ): Promise<void>;
+  failAutomationOccurrence(
+    automationId: string,
+    trigger: "schedule" | "manual",
+    failure: AutomationFailure,
+  ): Promise<void>;
+  readAutomationHistory(automationId: string): Promise<readonly AutomationOccurrence[]>;
+  readAutomationAttention(): Promise<readonly AutomationAttention[]>;
   holdAutomationNow(automationId: string): Promise<{ readonly pageId: string }>;
   failAutomationRunNow(automationId: string): Promise<void>;
   skipAutomationDecision(pageId: string): Promise<void>;

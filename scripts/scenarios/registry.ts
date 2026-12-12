@@ -32,6 +32,7 @@ import { pageFileProvenanceScenario } from "./scenarios/page-file-provenance";
 import { inboxTriageScenario } from "./scenarios/inbox-triage";
 import { inboxTidyScenario } from "./scenarios/inbox-tidy";
 import { inboxSuggestionSpendScenario } from "./scenarios/inbox-suggestion-spend";
+import { automationsRunHistoryScenario } from "./scenarios/automations-run-history";
 import { automationsAskInInboxScenario } from "./scenarios/automations-ask-in-inbox";
 import { spaceContentScenario } from "./scenarios/space-content";
 import { skillsPagesScenario } from "./scenarios/skills-pages";
@@ -71,6 +72,7 @@ const scenarios = new Map<string, ScenarioDomainRecipe>([
   [inboxTriageScenario.id, inboxTriageScenario],
   [inboxTidyScenario.id, inboxTidyScenario],
   [automationsAskInInboxScenario.id, automationsAskInInboxScenario],
+  [automationsRunHistoryScenario.id, automationsRunHistoryScenario],
   [inboxSuggestionSpendScenario.id, inboxSuggestionSpendScenario],
   [spaceContentScenario.id, spaceContentScenario],
   [windowTitlesScenario.id, windowTitlesScenario],

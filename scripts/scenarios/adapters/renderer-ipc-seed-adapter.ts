@@ -11,6 +11,7 @@ import type { IpcApi } from "../../../src/shared/ipc-api";
 import { createBoundedOperationId } from "../../../src/shared/operation-identity";
 import { compilePageLifecycleRequestV2 } from "../../../src/shared/page-lifecycle-v2-runtime";
 import type {
+  AutomationHistoryResponse,
   PageChatActivitySummaryResult,
   PageChatWindow,
   Project,
@@ -640,6 +641,33 @@ export class RendererIpcSeedAdapter implements ScenarioSeedPort {
 
   async createAutomation(): Promise<never> {
     throw new Error("Automations are seeded only through Core");
+  }
+
+  async recordAutomationHistory(): Promise<never> {
+    throw new Error("Automation history is seeded only through Core");
+  }
+
+  async failAutomationOccurrence(): Promise<never> {
+    throw new Error("Automation failures are seeded only through Core");
+  }
+
+  async readAutomationHistory(automationId: string) {
+    const items = [];
+    let cursor: string | null = null;
+    do {
+      const page: AutomationHistoryResponse = await this.#invoke("automations:history", {
+        automationId,
+        limit: 100,
+        cursor,
+      });
+      items.push(...page.items);
+      cursor = page.nextCursor;
+    } while (cursor);
+    return items;
+  }
+
+  async readAutomationAttention() {
+    return (await this.#invoke("automations:attention")).items;
   }
 
   async holdAutomationNow(): Promise<never> {

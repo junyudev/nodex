@@ -60,14 +60,15 @@ test("a failed GitHub check explains a Dry run and waits in the Inbox after swit
       ]);
       expect(
         await client.automationRead({
-          kind: "automation_decisions",
+          kind: "automation_history",
+          include_archived: true,
           automation_id: automationId,
           window: { first: 10 },
         }),
       ).toMatchObject({
         value: {
-          kind: "automation_decisions",
-          window: { items: [{ mode: "ask_first", status: "held" }, { mode: "dry_run" }] },
+          kind: "automation_history",
+          window: { items: [{ mode: "ask_first", outcome: "waiting" }, { mode: "dry_run" }] },
         },
       });
     },
