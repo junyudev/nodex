@@ -1,0 +1,20 @@
+{
+  "appServerRuntimeVersion": "0.177.3",
+  "browserPluginVersion": "26.1209.21633",
+  "browserRuntimeVersions": {
+    "codexCli": "0.177.0-alpha.2.1",
+    "cuaRuntime": "local",
+    "node": "24.22.3",
+    "peerAuthorization": "sha256:749aede6988abfebcdd1763ac282c008f3e9f917ab95c09593b7caeb10828b4c"
+  },
+  "computerUse": {
+    "appCount": 14,
+    "status": "available"
+  },
+  "foreignAccessHostConnections": 0,
+  "mode": "conformance",
+  "nativePipeMethods": ["getInfo"],
+  "nodeReplResult": "{\"backendType\":\"iab\",\"browserId\":\"1\",\"documentationLength\":34672,\"rootNodeRepl\":{\"fetchAvailable\":false,\"keys\":[\"cwd\",\"emitImage\",\"env\",\"homeDir\",\"requestMeta\",\"rpc\",\"tmpDir\",\"write\"],\"requestMetaAvailable\":true,\"rpcAvailable\":true}}",
+  "targetArch": "arm64",
+  "targetPlatform": "darwin"
+}
