@@ -732,7 +732,12 @@ An Agent's other options, such as OpenCode's Agent, follow the track as rows of 
 A Claude model that can turn thinking off shows Off below its lowest level, and an effort
 the user never chose rests on the model default, marked Default. The model button shows the
 Fast and Ultracode icons while they are on, and `/fast` and `/ultracode` toggle them from the
-composer.
+composer. A Codex model that offers Persistent shows it past the track as its own endpoint, a
+loop: Codex then keeps the Turn working until the task is done. Choosing it joins the track and
+the endpoint into one purple pill that notes the faster usage; choosing it again returns to the
+level it was entered from, else the highest one, and any level on the track leaves it too. Ultra
+and Persistent take the costly color on the model button. Moving to a model without Persistent
+keeps that model's highest level.
 
 Codex API key connections start at Provider default and can return to it to omit effort.
 When a custom Responses gateway omits effort metadata, Nodex checks its model group

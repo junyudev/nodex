@@ -1,7 +1,8 @@
 import { useIntl, type MessageDescriptor } from "@/lib/i18n";
-import { useState, type ComponentType, type ReactNode } from "react";
+import { useState, type ComponentType, type CSSProperties, type ReactNode } from "react";
 import {
   FastModeIcon,
+  PersistentModeIcon,
   SlashReasoningIcon,
   UltracodeIcon,
   UltrafastModeIcon,
@@ -19,6 +20,7 @@ import { NodexSlider, NodexSliderThumb, NodexSliderTrack } from "@/components/ui
 import { NodexTooltip } from "@/components/ui/tooltip";
 import { THINKING_OFF_EFFORT_STOP, type IntelligenceEffortStop } from "@/lib/intelligence-effort";
 import { cn } from "@/lib/utils";
+import { CODEX_PERSISTENT_EFFORT } from "../../../../shared/agents/codex";
 import "./intelligence-controls.css";
 
 /** Standing modes that change cost or behavior, each with one icon and color wherever it shows. */
@@ -72,23 +74,43 @@ const TRACK_EASE = "ease-[cubic-bezier(0.23,1,0.32,1)]";
 // The thumb is 28px, so stop centers sit 14px inside each end of the pill.
 const THUMB_PX = 28;
 
-/** Max and Ultra are the costly end of the scale, so they take their own color; Off has none. */
+/** Levels that change how an Agent works, not only how long it thinks. */
+const EMPHASIZED_EFFORTS: ReadonlySet<string> = new Set(["ultra", CODEX_PERSISTENT_EFFORT]);
+
+/** Max and above are the costly end of the scale, so they take their own color; Off has none. */
 function effortTone(value: string | undefined) {
   if (value === THINKING_OFF_EFFORT_STOP)
     return { text: "text-token-description-foreground", fill: "bg-transparent" };
-  if (value === "max" || value === "ultra")
+  if (value === "max" || (value !== undefined && EMPHASIZED_EFFORTS.has(value)))
     return { text: "text-token-charts-purple", fill: "bg-token-charts-purple" };
   return { text: "text-token-charts-blue", fill: "bg-token-charts-blue" };
 }
 
-/** Ultra hands each task to a team of Agents, so a selector names it in its scale color. */
+/**
+ * Ultra hands each task to a team of Agents and Persistent keeps one going until it is done, so a
+ * selector names either in its scale color.
+ */
 export function intelligenceEffortEmphasis(value: string | undefined): string | undefined {
-  return value === "ultra" ? effortTone(value).text : undefined;
+  return value !== undefined && EMPHASIZED_EFFORTS.has(value) ? effortTone(value).text : undefined;
 }
+
+/** Codex's Persistent effort, shown as the track's own endpoint beyond its levels. */
+export interface IntelligencePersistentEndpoint {
+  readonly label: string;
+  readonly description?: string;
+  readonly active: boolean;
+  readonly onToggle: () => void;
+}
+
+// The endpoint is the thumb's size and sits this far past the track, so the joined pill can
+// swallow both when Persistent is on.
+const ENDPOINT_GAP_PX = 8;
+const ENDPOINT_RESERVE_PX = THUMB_PX + ENDPOINT_GAP_PX;
 
 /**
  * Effort is ordinal: one track with a stop per level, dragged, clicked or stepped with the
- * arrow keys. The level reads at the head of the control in the track's own color.
+ * arrow keys. The level reads at the head of the control in the track's own color. Persistent
+ * waits beyond the track as its own endpoint; choosing it joins the two into one purple pill.
  */
 export function IntelligenceEffortSlider({
   stops,
@@ -97,6 +119,7 @@ export function IntelligenceEffortSlider({
   flow = null,
   disabled = false,
   accessory,
+  persistent = null,
   onChange,
 }: {
   readonly stops: readonly IntelligenceEffortStop[];
@@ -108,35 +131,51 @@ export function IntelligenceEffortSlider({
   readonly disabled?: boolean;
   /** Mode toggles that share the head of the control, so it stays two lines tall. */
   readonly accessory?: ReactNode;
+  readonly persistent?: IntelligencePersistentEndpoint | null;
   readonly onChange: (value: string) => void;
 }) {
   const intl = useIntl();
   const [preview, setPreview] = useState<number | null>(null);
-  const committed = Math.max(
-    0,
-    stops.findIndex((stop) => stop.value === value),
-  );
+  const persistentOn = persistent?.active === true;
+  // Under Persistent the thumb waits at the top level, so stepping left leaves for the level below.
+  const committed = persistentOn
+    ? stops.length - 1
+    : Math.max(
+        0,
+        stops.findIndex((stop) => stop.value === value),
+      );
   const index = preview ?? committed;
   const last = Math.max(stops.length - 1, 1);
   const fraction = index / last;
   const active = stops[index];
-  const tone = effortTone(active?.value);
+  const showsPersistent = persistentOn && preview === null;
+  const tone = effortTone(showsPersistent ? CODEX_PERSISTENT_EFFORT : active?.value);
   const indexOf = (next: number | readonly number[]) => (typeof next === "number" ? next : next[0]);
   return (
     <div className="flex flex-col gap-1 px-[var(--padding-row-x)] pt-0.5 pb-2">
       <IntelligenceControlsHeader accessory={accessory}>
-        <NodexTooltip tooltipContent={active?.description} side="top">
+        <NodexTooltip
+          tooltipContent={showsPersistent ? persistent?.description : active?.description}
+          side="top"
+        >
           <span className="min-w-0 truncate tabular-nums">
             <span
-              key={active?.value}
+              key={showsPersistent ? CODEX_PERSISTENT_EFFORT : active?.value}
               className={cn(
                 "font-medium transition-colors duration-200 animate-in fade-in-0 slide-in-from-bottom-0.5 motion-reduce:animate-none",
                 tone.text,
               )}
             >
-              {active?.label ?? "—"}
+              {showsPersistent ? persistent?.label : (active?.label ?? "—")}
             </span>
-            {isDefault && preview === null ? (
+            {showsPersistent ? (
+              <span className="text-token-description-foreground">
+                {intl.formatMessage({
+                  id: "components.intelligenceControls.persistentUsage",
+                  defaultMessage: " · Uses usage limits faster",
+                })}
+              </span>
+            ) : isDefault && preview === null ? (
               <span className="text-token-description-foreground">
                 {intl.formatMessage({
                   id: "components.intelligenceControls.default",
@@ -147,70 +186,141 @@ export function IntelligenceEffortSlider({
           </span>
         </NodexTooltip>
       </IntelligenceControlsHeader>
-      <NodexSlider
-        min={0}
-        max={last}
-        step={1}
-        value={index}
-        disabled={disabled || stops.length < 2}
-        onValueChange={(next) => setPreview(indexOf(next) ?? null)}
-        onValueCommitted={(next) => {
-          setPreview(null);
-          const stop = stops[indexOf(next) ?? committed];
-          if (stop && (stop.value !== value || isDefault)) onChange(stop.value);
-        }}
-        className="group/effort h-7"
-        // The control's padding keeps the thumb inside the pill at both ends of its travel.
-        controlClassName="cursor-interaction px-3.5"
-      >
-        <NodexSliderTrack className="overflow-visible rounded-none bg-transparent data-[orientation=horizontal]:h-full">
-          <span
-            aria-hidden="true"
-            className="absolute -inset-x-3.5 top-1/2 h-6 -translate-y-1/2 overflow-hidden rounded-full bg-token-foreground/[0.08] shadow-[inset_0_0_0_0.5px_var(--color-token-border)]"
-          >
+      <div className="relative flex items-center" style={{ gap: ENDPOINT_GAP_PX }}>
+        <NodexSlider
+          min={0}
+          max={last}
+          step={1}
+          value={index}
+          disabled={disabled || stops.length < 2}
+          onValueChange={(next) => setPreview(indexOf(next) ?? null)}
+          onValueCommitted={(next) => {
+            setPreview(null);
+            const stop = stops[indexOf(next) ?? committed];
+            if (stop && (stop.value !== value || isDefault)) onChange(stop.value);
+          }}
+          className="group/effort h-7 min-w-0 flex-1"
+          // The control's padding keeps the thumb inside the pill at both ends of its travel.
+          controlClassName="cursor-interaction px-3.5"
+        >
+          <NodexSliderTrack className="overflow-visible rounded-none bg-transparent data-[orientation=horizontal]:h-full">
             <span
-              className={cn(
-                "absolute inset-y-0 start-0 overflow-hidden rounded-full transition-[width,background-color] duration-300 motion-reduce:transition-none",
-                TRACK_EASE,
-                tone.fill,
-              )}
-              // From the pill's start to the thumb's far edge.
-              style={{ width: `calc(${fraction} * (100% - ${THUMB_PX}px) + ${THUMB_PX}px)` }}
+              aria-hidden="true"
+              className="absolute -inset-x-3.5 top-1/2 h-6 -translate-y-1/2 overflow-hidden rounded-full bg-token-foreground/[0.08] shadow-[inset_0_0_0_0.5px_var(--color-token-border)]"
             >
-              <IntelligenceTrackFlow flow={flow} />
-            </span>
-          </span>
-          {stops.map((stop, stopIndex) => {
-            const filled = stopIndex <= index && active?.value !== THINKING_OFF_EFFORT_STOP;
-            return (
               <span
-                key={stop.value}
-                aria-hidden="true"
                 className={cn(
-                  "absolute top-1/2 size-1 -translate-y-1/2 rounded-full transition-[background-color,opacity,translate,scale] duration-300 hover:scale-200 hover:brightness-90 motion-reduce:transition-none",
+                  "absolute inset-y-0 start-0 overflow-hidden rounded-full transition-[width,background-color] duration-300 motion-reduce:transition-none",
                   TRACK_EASE,
-                  filled ? "bg-white/45" : "bg-token-foreground/25",
-                  // Under Fast the filled stops slip back into the stream.
-                  filled && flow ? "-translate-x-[calc(50%+10px)] opacity-0" : "-translate-x-1/2",
+                  tone.fill,
                 )}
-                style={{ insetInlineStart: `${(stopIndex / last) * 100}%` }}
-              />
-            );
-          })}
-          <NodexSliderThumb
-            aria-label={intl.formatMessage({
-              id: "components.intelligenceControls.effort",
-              defaultMessage: "Effort",
+                // From the pill's start to the thumb's far edge.
+                style={{ width: `calc(${fraction} * (100% - ${THUMB_PX}px) + ${THUMB_PX}px)` }}
+              >
+                <IntelligenceTrackFlow flow={persistentOn ? null : flow} />
+              </span>
+            </span>
+            {stops.map((stop, stopIndex) => {
+              const filled = stopIndex <= index && active?.value !== THINKING_OFF_EFFORT_STOP;
+              return (
+                <span
+                  key={stop.value}
+                  aria-hidden="true"
+                  className={cn(
+                    "absolute top-1/2 size-1 -translate-y-1/2 rounded-full transition-[background-color,opacity,translate,scale] duration-300 hover:scale-200 hover:brightness-90 motion-reduce:transition-none",
+                    TRACK_EASE,
+                    filled ? "bg-white/45" : "bg-token-foreground/25",
+                    // Under Fast the filled stops slip back into the stream; Persistent's pill covers them.
+                    (filled && flow) || showsPersistent
+                      ? "-translate-x-[calc(50%+10px)] opacity-0"
+                      : "-translate-x-1/2",
+                  )}
+                  style={{ insetInlineStart: `${(stopIndex / last) * 100}%` }}
+                />
+              );
             })}
-            getAriaValueText={(_formatted, next) => stops[next]?.label ?? ""}
-            className={cn(
-              "size-7 border-[0.5px] border-token-border bg-white shadow-[0_0_2px_rgb(0_0_0/0.1),0_1px_3px_rgb(0_0_0/0.08)] transition-[inset-inline-start,scale,box-shadow] duration-300 hover:scale-[1.06] hover:shadow-[0_0_2px_rgb(0_0_0/0.12),0_2px_6px_rgb(0_0_0/0.12)] focus-visible:ring-0 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-token-focus-border data-[dragging]:scale-[0.97] data-[dragging]:duration-150 motion-reduce:transition-none",
-              TRACK_EASE,
-            )}
-          />
-        </NodexSliderTrack>
-      </NodexSlider>
+            <NodexSliderThumb
+              aria-label={intl.formatMessage({
+                id: "components.intelligenceControls.effort",
+                defaultMessage: "Effort",
+              })}
+              getAriaValueText={(_formatted, next) => stops[next]?.label ?? ""}
+              className={cn(
+                "size-7 border-[0.5px] border-token-border bg-white shadow-[0_0_2px_rgb(0_0_0/0.1),0_1px_3px_rgb(0_0_0/0.08)] transition-[inset-inline-start,scale,box-shadow,opacity] duration-300 hover:scale-[1.06] hover:shadow-[0_0_2px_rgb(0_0_0/0.12),0_2px_6px_rgb(0_0_0/0.12)] focus-visible:ring-0 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-token-focus-border data-[dragging]:scale-[0.97] data-[dragging]:duration-150 motion-reduce:transition-none",
+                TRACK_EASE,
+                // Under Persistent the endpoint is the thumb; this one returns when a level is dragged.
+                showsPersistent && "opacity-0",
+              )}
+            />
+          </NodexSliderTrack>
+        </NodexSlider>
+        {persistent ? <PersistentTrackEnd persistent={persistent} disabled={disabled} /> : null}
+      </div>
     </div>
+  );
+}
+
+/**
+ * The joined pill and its endpoint. Off, the endpoint waits past the track as a quiet loop; on,
+ * the purple pill grows over the gap to take it in and the endpoint becomes the thumb.
+ */
+function PersistentTrackEnd({
+  persistent,
+  disabled,
+}: {
+  readonly persistent: IntelligencePersistentEndpoint;
+  readonly disabled: boolean;
+}) {
+  const on = persistent.active;
+  return (
+    <>
+      <span
+        aria-hidden="true"
+        className={cn(
+          "pointer-events-none absolute inset-x-0 top-1/2 h-6 -translate-y-1/2 overflow-hidden rounded-full bg-token-charts-purple transition-[clip-path,opacity] duration-500 motion-reduce:transition-none",
+          TRACK_EASE,
+          on ? "opacity-100" : "opacity-0",
+        )}
+        style={{
+          clipPath: on
+            ? "inset(0 0 0 0 round 9999px)"
+            : `inset(0 ${ENDPOINT_RESERVE_PX}px 0 0 round 9999px)`,
+        }}
+      >
+        {/* Deep at the start, lit toward the endpoint. */}
+        <span className="absolute inset-0 bg-linear-to-r from-black/45 via-black/10 to-white/15" />
+        <IntelligenceTrackOrbit active={on} />
+      </span>
+      <NodexTooltip
+        side="top"
+        tooltipBodyClassName="max-w-60"
+        tooltipContent={
+          <span className="flex flex-col gap-0.5">
+            <span>{persistent.label}</span>
+            {persistent.description ? (
+              <span className="text-token-description-foreground">{persistent.description}</span>
+            ) : null}
+          </span>
+        }
+      >
+        <button
+          type="button"
+          aria-label={persistent.label}
+          aria-pressed={on}
+          disabled={disabled}
+          onClick={persistent.onToggle}
+          className={cn(
+            "relative flex size-7 shrink-0 cursor-interaction items-center justify-center rounded-full outline-hidden transition-[background-color,color,box-shadow,scale] duration-300 focus-visible:ring-2 focus-visible:ring-token-focus-border active:scale-90 disabled:cursor-default disabled:opacity-50 motion-reduce:transition-none",
+            TRACK_EASE,
+            on
+              ? "border-[0.5px] border-token-border bg-white text-token-charts-purple shadow-[0_0_2px_rgb(0_0_0/0.1),0_1px_3px_rgb(0_0_0/0.08)] hover:scale-[1.06]"
+              : "bg-token-foreground/[0.08] text-token-description-foreground shadow-[inset_0_0_0_0.5px_var(--color-token-border)] hover:bg-token-foreground/[0.12] hover:text-token-charts-purple",
+          )}
+        >
+          <PersistentModeIcon filled={on} className="size-4" />
+        </button>
+      </NodexTooltip>
+    </>
   );
 }
 
@@ -219,6 +329,75 @@ const noise = (index: number, seed: number) => {
   const value = Math.sin((index + 1) * 12.9898 + seed * 78.233) * 43758.5453;
   return value - Math.floor(value);
 };
+
+// Bubbles circling inside the Persistent pill: each turns its own small ellipse at its own pace.
+const ORBIT_PARTICLES = Array.from({ length: 26 }, (_, index) => {
+  const duration = 3.2 + noise(index, 31) * 3.6;
+  return {
+    left: 3 + noise(index, 32) * 94,
+    top: 22 + noise(index, 33) * 56,
+    size: 1.5 + noise(index, 34) ** 2 * 3.5,
+    rx: 4 + noise(index, 35) * 14,
+    ry: 2 + noise(index, 36) * 4,
+    duration,
+    delay: -noise(index, 37) * duration * 2,
+    opacity: 0.35 + noise(index, 38) * 0.6,
+    twinkle: 1.6 + noise(index, 39) * 2.4,
+  };
+});
+
+function IntelligenceTrackOrbit({ active }: { readonly active: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "pointer-events-none absolute inset-0 transition-opacity duration-700 motion-reduce:hidden",
+        active ? "opacity-100" : "opacity-0",
+      )}
+    >
+      {active
+        ? ORBIT_PARTICLES.map((particle, index) => (
+            <span
+              key={index}
+              className="absolute size-0 animate-[nodex-intelligence-orbit-x_ease-in-out_infinite_alternate]"
+              style={
+                {
+                  left: `${particle.left}%`,
+                  top: `${particle.top}%`,
+                  "--orbit-rx": `${particle.rx}px`,
+                  animationDuration: `${particle.duration}s`,
+                  animationDelay: `${particle.delay}s`,
+                } as CSSProperties
+              }
+            >
+              {/* Half a swing behind, so the two swings trace an ellipse. */}
+              <span
+                className="absolute size-0 animate-[nodex-intelligence-orbit-y_ease-in-out_infinite_alternate]"
+                style={
+                  {
+                    "--orbit-ry": `${particle.ry}px`,
+                    animationDuration: `${particle.duration}s`,
+                    animationDelay: `${particle.delay - particle.duration / 2}s`,
+                  } as CSSProperties
+                }
+              >
+                <span
+                  className="absolute -translate-1/2 animate-[nodex-intelligence-orbit-twinkle_ease-in-out_infinite_alternate] rounded-full bg-white shadow-[0_0_4px_rgb(255_255_255/0.45)]"
+                  style={{
+                    width: particle.size,
+                    height: particle.size,
+                    opacity: particle.opacity,
+                    animationDuration: `${particle.twinkle}s`,
+                  }}
+                />
+              </span>
+            </span>
+          ))
+        : null}
+    </span>
+  );
+}
+
 const FLOW_SECONDS = 1.9;
 const FLOW_PARTICLES = Array.from({ length: 14 }, (_, index) => {
   const duration = FLOW_SECONDS / (1 + (noise(index, 21) - 0.5) * 0.4);

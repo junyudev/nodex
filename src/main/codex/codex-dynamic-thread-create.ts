@@ -1,20 +1,9 @@
 import type { CodexModelOption } from "../../shared/types";
 import type { ThreadStartParams } from "@nodex/codex-app-server-protocol/v2";
 import { AgentWorktreeStartingStateSchema } from "../../shared/schemas/worktree-starting-state";
+import { isCodexRequestEffort, type CodexRequestEffort } from "../../shared/agents/codex";
 
-export const CODEX_DYNAMIC_CREATE_REASONING_EFFORTS = [
-  "none",
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-  "ultra",
-] as const;
-
-export type CodexDynamicCreateReasoningEffort =
-  (typeof CODEX_DYNAMIC_CREATE_REASONING_EFFORTS)[number];
+export type CodexDynamicCreateReasoningEffort = CodexRequestEffort;
 
 export type CodexDynamicCreateStartingState =
   | { readonly type: "working-tree" }
@@ -61,12 +50,6 @@ function isNonemptyString(value: unknown): value is string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isCodexDynamicCreateReasoningEffort(
-  value: unknown,
-): value is CodexDynamicCreateReasoningEffort {
-  return CODEX_DYNAMIC_CREATE_REASONING_EFFORTS.some((effort) => effort === value);
 }
 
 /** Shares the worker's starting-state schema, so an accepted branch is never rejected later. */
@@ -119,7 +102,7 @@ export function parseCodexDynamicCreateThreadInput(
   const target = parseTarget(value.target);
   if (!target) return null;
   if (value.model !== undefined && !isNonemptyString(value.model)) return null;
-  if (value.thinking !== undefined && !isCodexDynamicCreateReasoningEffort(value.thinking)) {
+  if (value.thinking !== undefined && !isCodexRequestEffort(value.thinking)) {
     return null;
   }
   return {

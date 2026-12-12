@@ -569,6 +569,17 @@ export function AgentModelPickerView({
                   flow={effortSlider.flow}
                   disabled={disabled}
                   accessory={modeToggles}
+                  persistent={
+                    effortSlider.persistent
+                      ? {
+                          label: effortSlider.persistent.stop.label,
+                          description: effortSlider.persistent.stop.description,
+                          active: effortSlider.persistent.active,
+                          onToggle: () =>
+                            void effortSlider.persistent?.toggle().catch(reportNativeError),
+                        }
+                      : null
+                  }
                   onChange={(value) => void effortSlider.choose(value).catch(reportNativeError)}
                 />
               ) : modeToggles ? (

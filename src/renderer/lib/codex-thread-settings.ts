@@ -90,6 +90,10 @@ const REASONING_EFFORT_LABELS: Readonly<Partial<Record<string, MessageDescriptor
     xhigh: { id: "lib.codexThreadSettings.effort.xhigh", defaultMessage: "Extra High" },
     max: { id: "lib.codexThreadSettings.effort.max", defaultMessage: "Max" },
     ultra: { id: "lib.codexThreadSettings.effort.ultra", defaultMessage: "Ultra" },
+    persistent: {
+      id: "lib.codexThreadSettings.effort.persistent",
+      defaultMessage: "Persistent",
+    },
   });
 
 const THREAD_DETAIL_LEVEL_LABELS = defineMessages({

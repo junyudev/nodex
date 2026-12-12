@@ -48,6 +48,7 @@ import type {
   AgentModelCatalogPresentation,
   AgentModelPickerEntry,
 } from "./agent-model-catalog-presentation";
+import { CODEX_PERSISTENT_EFFORT } from "../../../../shared/agents/codex";
 import type { IntelligenceModeIndicator } from "./intelligence-controls";
 
 export type { AgentModelCatalogPresentation } from "./agent-model-catalog-presentation";
@@ -127,6 +128,13 @@ export interface AgentIntelligenceMenu {
     /** The speed in force, which streams through the filled track. */
     readonly flow: CodexSpeed | null;
     readonly choose: (value: string) => Promise<void>;
+    /** Codex's Persistent effort, offered as the track's own endpoint beyond its levels. */
+    readonly persistent: {
+      readonly stop: IntelligenceEffortStop;
+      readonly active: boolean;
+      /** Enters Persistent, or leaves it for the level it was entered from. */
+      readonly toggle: () => Promise<void>;
+    } | null;
   } | null;
   readonly reasoningLabel: string;
   readonly reasoningEffort: string;
@@ -476,6 +484,12 @@ export function useAgentIntelligenceMenu(
         ...levels,
       ]
     : levels;
+  // Persistent changes how Codex works rather than how long it thinks, so it is the track's own
+  // endpoint and the levels before it keep the track.
+  const persistentStop = stops.find((stop) => stop.value === CODEX_PERSISTENT_EFFORT);
+  const trackStops = persistentStop ? stops.filter((stop) => stop !== persistentStop) : stops;
+  // The level Persistent was entered from; leaving it returns there, else to the highest level.
+  const [effortBeforePersistent, setEffortBeforePersistent] = useState<string | null>(null);
   const committedEffort = resolveIntelligenceEffortPosition({
     stops,
     selected: selection.reasoningEffort,
@@ -522,14 +536,33 @@ export function useAgentIntelligenceMenu(
       return changeNative({ effort: value, thinking: true }, { effort: value });
     return onSelectionChange({ ...selection, reasoningEffort: value }, "reasoningEffort");
   };
+  const persistentActive = persistentStop !== undefined && position.value === persistentStop.value;
+  const persistent = persistentStop
+    ? {
+        stop: persistentStop,
+        active: persistentActive,
+        toggle: async () => {
+          if (!persistentActive) {
+            setEffortBeforePersistent(position.value);
+            return chooseEffort(persistentStop.value);
+          }
+          setEffortBeforePersistent(null);
+          const back =
+            trackStops.find((stop) => stop.value === effortBeforePersistent) ??
+            trackStops.findLast((stop) => stop.value !== THINKING_OFF_EFFORT_STOP);
+          if (back) return chooseEffort(back.value);
+        },
+      }
+    : null;
   const effortSlider =
-    stops.length > 1
+    trackStops.length > 1
       ? {
-          stops,
+          stops: trackStops,
           ...position,
           isDefault: position.isDefault && !gatewayDefault,
           flow: speedInForce,
           choose: chooseEffort,
+          persistent,
         }
       : null;
   const configOptions = !withModes || hasNativeOptions ? [] : projectConfigOptions(catalog, intl);
