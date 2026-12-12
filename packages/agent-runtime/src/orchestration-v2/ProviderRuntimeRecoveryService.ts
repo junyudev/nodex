@@ -788,6 +788,55 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  // An unanswerable request may share its node with a valid question. Retire only
+  // the request, independently of process cleanup and execution pause.
+  const expireOrphanedQuestions = Effect.fn(
+    "ProviderRuntimeRecoveryService.expireOrphanedQuestions",
+  )(function* (projection: ProjectionStore.ProjectionRuntimeRecoveryState) {
+    const threadId = projection.thread.id;
+    const events: Array<Extract<OrchestrationV2DomainEvent, { type: "runtime-request.updated" }>> =
+      [];
+    const now = yield* DateTime.now;
+    for (const request of projection.runtimeRequests) {
+      if (request.kind !== "user_input" || request.status !== "pending") continue;
+      if (
+        projection.turnItems.some(
+          (item) =>
+            item.type === "user_input_request" &&
+            item.nodeId === request.nodeId &&
+            item.requestId === request.id,
+        )
+      )
+        continue;
+      // Recovery reads only open items. Confirm absence against the response lookup.
+      const { item } = yield* projections.getRuntimeResponseContext(threadId, request.id);
+      if (item?.type === "user_input_request") continue;
+      events.push({
+        id: yield* ids.allocate.event({ threadId }),
+        type: "runtime-request.updated",
+        threadId,
+        nodeId: request.nodeId,
+        occurredAt: now,
+        payload: {
+          ...request,
+          status: "expired",
+          responseCapability: {
+            type: "not_resumable",
+            reason: "The question card is no longer available.",
+          },
+          resolvedAt: now,
+        },
+      });
+    }
+    if (events.length === 0) return projection;
+    yield* eventSink.write({ events });
+    const expired = new Set(events.map((event) => event.payload.id));
+    return {
+      ...projection,
+      runtimeRequests: projection.runtimeRequests.filter((request) => !expired.has(request.id)),
+    };
+  });
+
   const reconcile = (trigger: "startup" | "shutdown") =>
     Effect.gen(function* () {
       const continueAfterRestart = yield* settings.getSettings.pipe(
@@ -805,7 +854,8 @@ export const make = Effect.gen(function* () {
       let closedRequests = 0;
       let retiredEffects = 0;
       for (const threadId of threadIds) {
-        if (yield* projections.isExecutionPaused(threadId).pipe(Effect.orDie)) continue;
+        const paused = yield* projections.isExecutionPaused(threadId).pipe(Effect.orDie);
+        if (paused && trigger === "shutdown") continue;
         const projection = yield* projections.getRuntimeRecoveryProjection(threadId).pipe(
           Effect.mapError(
             (cause) =>
@@ -816,11 +866,22 @@ export const make = Effect.gen(function* () {
               }),
           ),
         );
+        const remaining =
+          trigger === "startup"
+            ? yield* expireOrphanedQuestions(projection).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderRuntimeRecoveryError({ operation: "reconcile", threadId, cause }),
+                ),
+              )
+            : projection;
+        closedRequests += projection.runtimeRequests.length - remaining.runtimeRequests.length;
+        if (paused) continue;
         const enabled =
           continueAfterRestart !== null &&
           resolveProjectSettings(continueAfterRestart, projection.thread.projectId).settings
             .continueThreadsAfterServerUpdate;
-        const result = yield* reconcileProjection(projection, trigger, enabled);
+        const result = yield* reconcileProjection(remaining, trigger, enabled);
         terminalizedRuns += result.terminalizedRuns;
         stoppedSessions += result.stoppedSessions;
         closedRequests += result.closedRequests;

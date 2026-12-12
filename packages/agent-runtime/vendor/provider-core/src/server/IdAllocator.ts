@@ -165,6 +165,12 @@ export interface IdAllocatorV2Derive {
     readonly driver: ProviderDriverKind;
     readonly nativeTurnId: string;
   }) => ProviderTurnId;
+  /** Message questions survive the provider process. Live callback ids can be reused. */
+  readonly asyncQuestion: (input: {
+    readonly driver: ProviderDriverKind;
+    readonly providerTurnId: ProviderTurnId;
+    readonly nativeRequestId: string;
+  }) => RuntimeRequestId;
   readonly nodeFromProviderItem: (input: {
     readonly driver: ProviderDriverKind;
     readonly nativeItemId: string;
@@ -298,6 +304,18 @@ export const derive: IdAllocatorV2Derive = {
   providerTurn: (input) =>
     ProviderTurnId.make(
       joinId("provider-turn", "provider", input.driver, "native-turn", input.nativeTurnId),
+    ),
+  asyncQuestion: (input) =>
+    RuntimeRequestId.make(
+      joinId(
+        "runtime-request",
+        "provider",
+        input.driver,
+        "provider-turn",
+        input.providerTurnId,
+        "native-request",
+        input.nativeRequestId,
+      ),
     ),
   nodeFromProviderItem: (input) =>
     NodeId.make(joinId("node", "provider", input.driver, "native-item", input.nativeItemId)),
