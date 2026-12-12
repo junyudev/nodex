@@ -1,3 +1,4 @@
+import { AppToolInvocationInbox } from "../app-tools/AppToolInvocationInbox";
 import { ScopedAgentCore } from "../../host/ScopedAgentCore";
 import { codexLinkedRootSessionFixture } from "../core-client/testing/codex-linked-root-session.test-support";
 import { SessionFolders } from "../agent-backend/SessionFolders";
@@ -136,6 +137,7 @@ const prepare = (
     }),
     Effect.provideService(MainConfig, {} as MainConfig["Service"]),
     Effect.provideService(CoreAuthority, {} as CoreAuthority["Service"]),
+    Effect.provideService(AppToolInvocationInbox, {} as never),
     Effect.provideService(ScopedAgentCore, {
       issue: () => Effect.succeed({ endpoint: "http://127.0.0.1:10000", credential: "fixture" }),
     }),

@@ -5,7 +5,7 @@ import { z } from "zod";
 import { appContentToolContracts } from "./content-catalog";
 import { accountSchemas } from "./account-schemas";
 import { automationSchema } from "./automation-schema";
-import { sendToInboxSchema } from "./inbox-schema";
+import { inboxDecideSchema, inboxReadSchema, sendToInboxSchema } from "./inbox-schema";
 import {
   InboxSuggestionOutput,
   answerInboxQuestionSchema,
@@ -45,6 +45,8 @@ export const appToolArgumentSchemas: Readonly<Record<string, z.ZodType>> = {
   ...workbenchObservationSchemas,
   automations_update: automationSchema,
   send_to_inbox: sendToInboxSchema,
+  inbox_read: inboxReadSchema,
+  inbox_decide: inboxDecideSchema,
   inbox_suggest: InboxSuggestionOutput,
   automation_assessment_read: automationAssessmentReadSchema,
   automation_assessment_submit: automationAssessmentSubmitSchema,

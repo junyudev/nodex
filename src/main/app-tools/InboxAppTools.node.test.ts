@@ -1,10 +1,13 @@
+import { InboxApplication } from "../../host/inbox-application/InboxApplication";
+import { WorkApplication } from "../../host/work-application/WorkApplication";
 import { createAppToolAdmissionFixture } from "./app-tool-operation.test-fixtures";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import type { NodexAgentTurnContext } from "../../shared/nodex-agent-authority";
 import { CodexTurnAuthority } from "../codex-application/CodexTurnAuthority";
 import { CoreModuleResponseError } from "../core-client/core-client";
-import type { ProjectWorkspaceApplyInput } from "../core-client/types";
+import type { ProjectWorkspaceApplyInput, ProjectWorkspaceRead } from "../core-client/types";
+import { CoreApplicationAgent } from "../core-runtime/CoreApplicationAgent";
 import { CoreAuthority } from "../core-runtime/CoreAuthority";
 import { CoreModules } from "../core-runtime/CoreModules";
 import { coreRuntimeError } from "../core-runtime/CoreRuntimeError";
@@ -42,6 +45,8 @@ const setup = (options: { rejectWith?: string } = {}) => {
   return {
     applied,
     execute: make.pipe(
+      Effect.provideService(InboxApplication, {} as never),
+      Effect.provideService(WorkApplication, {} as never),
       Effect.provideService(CoreAuthority, { identity: { profileId: "profile" } } as never),
       Effect.provideService(CodexTurnAuthority, {
         capture: () => Effect.succeed(authority),
@@ -117,6 +122,8 @@ it.effect("withdraws a call cancelled while its source is captured", () =>
         return authority;
       }),
     ).pipe(
+      Effect.provideService(InboxApplication, {} as never),
+      Effect.provideService(WorkApplication, {} as never),
       Effect.provideService(CoreAuthority, { identity: { profileId: "profile" } } as never),
       Effect.provideService(CoreModules, {
         workspace: {
@@ -147,5 +154,71 @@ it.effect("reports the captured source's message cap as its own failure", () =>
       (result.structuredContent as { error: { code: string } }).error.code,
       "inbox_message_limit",
     );
+  }),
+);
+
+it.effect("keeps decisions independent and replays a committed decision after its row leaves", () =>
+  Effect.gen(function* () {
+    const receipts = new Map<string, object>();
+    const outcome = {
+      affected_session_ids: [],
+      inbox_undo_token: "undo",
+    };
+    const execute = yield* makeWithCapture(() => Effect.succeed(authority)).pipe(
+      Effect.provideService(CoreAuthority, { identity: { profileId: "profile" } } as never),
+      Effect.provideService(WorkApplication, {} as never),
+      Effect.provideService(InboxApplication, {
+        markDone: (_args: unknown, operationId: string) =>
+          Effect.gen(function* () {
+            assert.strictEqual((yield* CoreApplicationAgent)?.authority.turn_id, "turn");
+            receipts.set(operationId, outcome);
+            return { apply: { outcome, receipt: { duplicate: false } } };
+          }),
+      } as never),
+      Effect.provideService(CoreModules, {
+        workspace: {
+          read: (read: ProjectWorkspaceRead) =>
+            Effect.sync(() => {
+              if (read.kind === "agent_inbox" && read.read.kind === "decision_receipt")
+                return {
+                  value: {
+                    kind: "inbox_decision_receipt",
+                    value: receipts.get(read.read.operation_id),
+                  },
+                };
+              if (read.kind === "inbox_entry")
+                return {
+                  store_epoch: "epoch",
+                  value: {
+                    kind: "inbox_entry",
+                    item:
+                      read.page_id === "message" && !receipts.size ? { row_kind: "intake" } : null,
+                  },
+                };
+              return assert.fail("Unexpected Inbox read");
+            }),
+        },
+      } as never),
+    );
+    const batch = {
+      ...input,
+      name: "inbox_decide",
+      arguments: {
+        decisions: ["another-members-page", "message"].map((pageId) => ({
+          pageId,
+          decision: { type: "done" as const },
+        })),
+      },
+    };
+    const first = yield* execute(batch);
+    const retry = yield* execute(batch);
+    assert.nestedPropertyVal(
+      first.structuredContent,
+      "results[0].error.code",
+      "inbox_row_unavailable",
+    );
+    assert.nestedPropertyVal(first.structuredContent, "results[1].undoToken", "undo");
+    assert.nestedPropertyVal(retry.structuredContent, "results[1].replay", true);
+    assert.strictEqual(receipts.size, 1);
   }),
 );

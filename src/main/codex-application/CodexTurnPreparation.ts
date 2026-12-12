@@ -1,3 +1,5 @@
+import { AppToolInvocationInbox } from "../app-tools/AppToolInvocationInbox";
+import { toolFailure } from "../app-tools/app-tool-result";
 import { ScopedAgentCore } from "../../host/ScopedAgentCore";
 import { isReviewDiffCommentAttachment } from "../../shared/codex-canonical-item-projector";
 import type { ConversationFollowerTurnStart } from "../../shared/codex-thread-follower-request";
@@ -238,6 +240,7 @@ export const make: Effect.Effect<
   | SessionFolders
   | CoreAuthority
   | ScopedAgentCore
+  | AppToolInvocationInbox
   | CoreModules
   | CodexAgentConfigRuntime
   | CodexAttachments
@@ -254,6 +257,7 @@ export const make: Effect.Effect<
   const folders = yield* SessionFolders;
   const coreAuthority = yield* CoreAuthority;
   const scopedCore = yield* ScopedAgentCore;
+  const toolInvocations = yield* AppToolInvocationInbox;
   const core = yield* CoreModules;
   const agentConfig = yield* CodexAgentConfigRuntime;
   const attachments = yield* CodexAttachments;
@@ -573,33 +577,55 @@ export const make: Effect.Effect<
               const connection = yield* gateway.connection(executionHostId);
               if (connection.kind !== "ready")
                 return yield* Effect.fail(new Error("Codex is not connected to the Agent Host"));
+              const readTurn = Effect.map(projection.read(input.threadId), (current) =>
+                residentConversationTurns(current.canonical).find(
+                  (turn) =>
+                    turn.status === "inProgress" &&
+                    turn.params.clientUserMessageId === clientUserMessageId,
+                ),
+              );
+              const authorize = Effect.gen(function* () {
+                const currentConnection = yield* gateway.connection(executionHostId);
+                if (
+                  currentConnection.kind !== "ready" ||
+                  currentConnection.generation !== connection.generation
+                )
+                  return "turn_ended" as const;
+                if (!(yield* readTurn)) return "turn_ended" as const;
+                const session = yield* readCodexLinkedRootSession(core, {
+                  hostId: executionHostId,
+                  threadId: input.threadId,
+                });
+                return session?.id === linkedSession.id && !session.archived
+                  ? ("allowed" as const)
+                  : ("session_unavailable" as const);
+              }).pipe(Effect.orElseSucceed(() => "turn_ended" as const));
               return yield* scopedCore.issue({
                 owner: input.threadId,
                 identity: coreAuthority.identity,
                 projectId,
                 attribution: { session_id: linkedSession.id, driver: "codex", label: "Codex" },
-                authorize: Effect.gen(function* () {
-                  const currentConnection = yield* gateway.connection(executionHostId);
-                  if (
-                    currentConnection.kind !== "ready" ||
-                    currentConnection.generation !== connection.generation
-                  )
-                    return "turn_ended" as const;
-                  const current = yield* projection.read(input.threadId);
-                  const running = residentConversationTurns(current.canonical).some(
-                    (turn) =>
-                      turn.status === "inProgress" &&
-                      turn.params.clientUserMessageId === clientUserMessageId,
-                  );
-                  if (!running) return "turn_ended" as const;
-                  const session = yield* readCodexLinkedRootSession(core, {
-                    hostId: executionHostId,
-                    threadId: input.threadId,
-                  });
-                  return session?.id === linkedSession.id && !session.archived
-                    ? ("allowed" as const)
-                    : ("session_unavailable" as const);
-                }).pipe(Effect.orElseSucceed(() => "turn_ended" as const)),
+                authorize,
+                decideInbox: (args, call) =>
+                  Effect.gen(function* () {
+                    if ((yield* authorize) !== "allowed" || !call.isActive())
+                      return toolFailure("agent_turn_ended");
+                    const turn = yield* readTurn;
+                    if (!turn?.turnId) return toolFailure("agent_turn_ended");
+                    return yield* toolInvocations.invoke({
+                      name: "inbox_decide",
+                      arguments: args,
+                      caller: {
+                        backend: "codex",
+                        threadId: input.threadId,
+                        turnId: turn.turnId,
+                        callId: call.id,
+                        hostId: executionHostId,
+                        generation: connection.generation,
+                        isActive: call.isActive,
+                      },
+                    });
+                  }).pipe(Effect.catch(() => Effect.succeed(toolFailure("inbox_unavailable")))),
               });
             })
           : undefined;

@@ -148,6 +148,8 @@ pub(super) fn result(path: &[&str]) -> Value {
         ["file", "read"] => document::<crate::files::FileDownloadResult>(),
         ["file", _] | ["page", "file", _] => document::<crate::files::FileMutationResult>(),
         ["history"] => document::<LibraryPageHistoryPage>(),
+        ["inbox", "list"] => document::<crate::inbox::InboxListResult>(),
+        ["inbox", "decide"] => document::<crate::inbox::InboxDecideResult>(),
         ["inbox", "send"] => document::<crate::inbox::InboxSendResult>(),
         ["backup", "list"] => document::<crate::runtime::BackupListOutput>(),
         ["backup", "create"] => combine(

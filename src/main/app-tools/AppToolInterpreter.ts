@@ -174,7 +174,12 @@ export const make = Effect.gen(function* () {
       input.name === "reply_to_origin"
     )
       return yield* workTools(input);
-    if (input.name === "send_to_inbox") return yield* inboxTools(input);
+    if (
+      input.name === "send_to_inbox" ||
+      input.name === "inbox_read" ||
+      input.name === "inbox_decide"
+    )
+      return yield* inboxTools(input);
     if (
       input.name === "create_session" ||
       input.name === "fork_session" ||

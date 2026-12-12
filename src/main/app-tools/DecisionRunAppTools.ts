@@ -149,6 +149,8 @@ export const makeWithCapture = (
           if (!parsed.success) return parsed.result;
           const args = parsed.data;
           const request = yield* inbox.suggestionRequest(decision.request_id);
+          if (request?.mode === "tidy")
+            return toolFailure("invalid_suggestion", "Use inbox_suggest for a tidy request.");
           if (request) {
             if (
               request.generation !== decision.generation ||
@@ -256,6 +258,7 @@ export const makeWithCapture = (
                 requestId: request.request_id,
                 generation: request.generation,
                 mode: request.mode,
+                turns: request.turns,
                 correction: request.correction,
               },
               context.agents?.candidates ?? [],
@@ -291,6 +294,14 @@ export const makeWithCapture = (
                 summary: suggestion.summary,
                 rationale: suggestion.rationale,
                 explicit_request: suggestion.explicitRequest,
+              })),
+              turn_advice: validated.success.turnAdvice.map((advice) => ({
+                ...advice,
+                advice_id: deriveSessionDispatchIdentity(
+                  operation.operationId,
+                  `inbox-turn-advice:${advice.page_id}`,
+                  operation.acceptedAtMs,
+                ),
               })),
               produced_by: context.producedBy,
               error: null,

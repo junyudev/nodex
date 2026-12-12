@@ -911,8 +911,114 @@ pub struct InboxArgs {
 
 #[derive(Clone, Debug, PartialEq, Subcommand)]
 pub enum InboxCommand {
-    /// Append one message to the Inbox; it starts no work and cannot read other messages.
+    /// Append one message to the Inbox.
     Send(InboxSendArgs),
+    /// List the person's Inbox or Snoozed rows.
+    List(InboxListArgs),
+    /// Apply one Inbox decision from a managed Nodex shell.
+    Decide(Box<InboxDecideArgs>),
+}
+
+#[derive(Clone, Debug, Args, PartialEq)]
+pub struct InboxListArgs {
+    /// List only the Library Inbox.
+    #[arg(long, conflicts_with_all = ["all", "project"])]
+    pub library: bool,
+    /// List every Inbox (default).
+    #[arg(long, conflicts_with = "project")]
+    pub all: bool,
+    /// Read Snoozed instead of Inbox.
+    #[arg(long)]
+    pub snoozed: bool,
+    /// Maximum number of rows, 1 to 50.
+    #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u32).range(1..=50))]
+    pub limit: u32,
+    /// Opaque next_cursor from this view and scope.
+    #[arg(long)]
+    pub cursor: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, ValueEnum, serde::Serialize)]
+#[clap(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
+pub enum InboxDecisionKind {
+    Confirm,
+    NewChat,
+    SendToChat,
+    ForkChat,
+    Todo,
+    Notes,
+    Done,
+    Move,
+    Snooze,
+    Wake,
+    Reply,
+    Accept,
+    Start,
+}
+
+#[derive(Clone, Debug, Args, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InboxDecisionArgs {
+    /// Decision to make on this Inbox row.
+    #[arg(value_enum)]
+    #[serde(rename = "type")]
+    pub decision: InboxDecisionKind,
+    /// Proposal ID for message confirmation.
+    #[arg(long, requires = "revision", conflicts_with = "advice_id")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proposal_id: Option<String>,
+    /// Observed proposal revision for message confirmation.
+    #[arg(long, requires = "proposal_id", value_parser = clap::value_parser!(i64).range(1..=9_007_199_254_740_991))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<i64>,
+    /// Observed Turn episode for a Turn decision.
+    #[arg(long, conflicts_with = "proposal_id")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub episode: Option<String>,
+    /// Advice ID for Turn confirmation.
+    #[arg(long, requires = "episode")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub advice_id: Option<String>,
+    /// Prompt for new_chat, send_to_chat or fork_chat.
+    #[arg(long)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    /// Destination or source chat for send_to_chat or fork_chat.
+    #[arg(long)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    /// Destination Project for move or new_chat.
+    #[arg(long)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    /// Start a new chat in the Library.
+    #[arg(long, conflicts_with = "project_id")]
+    #[serde(skip)]
+    pub in_library: bool,
+    /// Notes section Page ID for notes.
+    #[arg(long)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_page_id: Option<String>,
+    /// Future ISO 8601 instant with an offset for snooze.
+    #[arg(long)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
+    /// Reply text or the exact option label from the pending question.
+    #[arg(long)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+}
+
+#[derive(Clone, Debug, Args, PartialEq)]
+pub struct InboxDecideArgs {
+    /// Stable Page ID from the Inbox list.
+    pub page_id: String,
+    #[command(flatten)]
+    pub input: InboxDecisionArgs,
+    /// Retry the same decision with the same key and arguments within 7 days.
+    #[arg(long)]
+    pub idempotency_key: Option<String>,
 }
 
 #[derive(Clone, Debug, Args, PartialEq)]

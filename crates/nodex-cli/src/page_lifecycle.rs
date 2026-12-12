@@ -1016,6 +1016,7 @@ pub(crate) fn accept_page(
                 intent: nodex_core_contracts::workspace::ProjectWorkspaceIntent::AcceptPageWork {
                     expected_turn_episode: None,
                     page_id: page_id.clone(),
+                    advice_id: None,
                 },
             },
         )

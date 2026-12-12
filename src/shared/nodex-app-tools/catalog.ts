@@ -23,7 +23,7 @@ import {
   handBackMessageTool,
   followThreadTool,
 } from "./work-schema";
-import { sendToInboxTool } from "./inbox-schema";
+import { inboxDecideTool, inboxReadTool, sendToInboxTool } from "./inbox-schema";
 import { automationTool } from "./automation-schema";
 import { workbenchObservationToolCatalog } from "./workbench-observation-schemas";
 import { workbenchControlToolCatalog } from "./workbench-control-schemas";
@@ -53,7 +53,7 @@ export const appToolGroups = {
     sessionForkTool,
     sessionMergeTool,
   ],
-  inbox: [sendToInboxTool],
+  inbox: [sendToInboxTool, inboxReadTool, inboxDecideTool],
   work: [reportWorkTool, startWorkTool, replyToOriginTool],
   followThread: [followThreadTool],
   messageHandback: [handBackMessageTool],

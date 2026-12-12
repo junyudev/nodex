@@ -434,6 +434,24 @@ The Member can snooze that episode or clear its deferral from Snoozed.
 The backing Page retains full Profile content access, including for planning, child
 and background Agents. See [Inbox Behavior](./inbox-behavior.md).
 
+`inbox_read` shows the Inbox of the Member the Agent acts for. Choose `scope` as
+`all`, `library`, or a Project ID, and `view` as `inbox` or `snoozed`.
+The window defaults to all Inboxes and caps `limit` at 50. Reuse `nextCursor`
+with the same scope and view. Rows carry the current message proposal and its
+revision, or the Turn episode, available question options and any advice.
+
+`inbox_decide` applies up to 16 decisions for that Member, with one result per
+item in input order. Message decisions can confirm a proposal, dispatch to a
+new, existing or forked chat, file to Todo, Notes or a Project, mark Done,
+snooze or wake. Turn decisions can reply or answer, accept, start, snooze or
+confirm advice. Use the observed proposal ID and revision for a proposal.
+Use the observed episode for a Turn and its advice ID when confirming advice.
+An `idempotencyKey` with identical input replays committed items.
+Activity records the calling Agent. Consent and confirmation as Nodex belong
+to their existing authorities. Take only the decisions the person requested,
+and accept work only when they told you to. Managed shell Agents can use
+`nodex inbox list` and `nodex inbox decide`.
+
 `fork_session` captures a Runtime conversation prefix in a separate visible Session.
 The selected Provider uses an exact native fork when possible and bounded portable history
 otherwise; it does not borrow a rebound native incarnation.

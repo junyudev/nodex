@@ -173,6 +173,27 @@ fn command_line_sends_land_in_the_inbox_of_their_project() {
     );
     assert_eq!(outside["project_id"], Value::Null);
 
+    let first = nodex(&home, &workspace, &["inbox", "list", "--limit", "1"], None);
+    let cursor = first["next_cursor"].as_str().expect("a second Inbox row");
+    let next = nodex(
+        &home,
+        &workspace,
+        &["inbox", "list", "--limit", "1", "--cursor", cursor],
+        None,
+    );
+    let listed = [&first["items"][0]["page_id"], &next["items"][0]["page_id"]];
+    assert!(listed.contains(&&sent["page_id"]));
+    assert!(listed.contains(&&outside["page_id"]));
+    let library = nodex(&home, &workspace, &["inbox", "list", "--library"], None);
+    assert_eq!(library["items"][0]["page_id"], outside["page_id"]);
+    let scoped = nodex(
+        &home,
+        &elsewhere,
+        &["inbox", "list", "--project", PROJECT],
+        None,
+    );
+    assert_eq!(scoped["items"][0]["page_id"], sent["page_id"]);
+
     let read = |scope: ProjectWorkspaceInboxScope| {
         let window = client
             .workspace_read(
@@ -225,5 +246,24 @@ fn command_line_sends_land_in_the_inbox_of_their_project() {
                 label: "Command line".into(),
             },
         )]
+    );
+}
+
+#[test]
+fn deciding_in_a_plain_terminal_requires_a_managed_shell() {
+    let result = cli_command()
+        .args(["--json", "inbox", "decide", "test-page", "done"])
+        .env_remove("NODEX_AGENT_ENDPOINT")
+        .env_remove("NODEX_AGENT_CREDENTIAL")
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    let envelope: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(envelope["error"]["code"], "IDENTITY_UNAUTHORIZED");
+    assert!(
+        envelope["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("managed Nodex shell")
     );
 }

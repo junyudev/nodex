@@ -48,6 +48,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
+import { toolFailure } from "../app-tools/app-tool-result";
 import { ScopedAgentCore } from "../../host/ScopedAgentCore";
 import { HostAgentPolicy } from "../../host/HostAgentPolicy";
 import type { CodexTurnPresentation } from "../../host/TurnPresentation";
@@ -548,6 +549,24 @@ export const make = Effect.fn("AgentRuntimeHost.make")(function* (
               const holds = yield* effectiveHolds(core, { kind: "session", session_id: sessionId });
               return open && holds.length === 0 ? ("allowed" as const) : ("turn_ended" as const);
             }).pipe(Effect.orElseSucceed(() => "turn_ended" as const)),
+            decideInbox: (args, call) =>
+              Effect.gen(function* () {
+                const capture = authorize(identity).pipe(
+                  Effect.map((current) => current.context),
+                  Effect.orElseSucceed(() => null),
+                );
+                const authority = yield* capture;
+                if (!authority || !call.isActive()) return toolFailure("agent_turn_ended");
+                const caller = createHostedAppToolCaller({
+                  backend: driver,
+                  authority,
+                  callId: call.id,
+                  generation: proof.nativeGeneration,
+                  isActive: () => open && call.isActive(),
+                  capture,
+                });
+                return yield* options.execute(caller, "inbox_decide", args);
+              }).pipe(Effect.catch(() => Effect.succeed(toolFailure("inbox_unavailable")))),
           })
         : undefined;
     const cli = scopedConnection

@@ -14,6 +14,8 @@ const commonNames = new Set([
   "send_message_to_session",
   "session_question",
   "send_to_inbox",
+  "inbox_read",
+  "inbox_decide",
   "report_work",
   "follow_thread",
   "hand_back_message",
