@@ -69,6 +69,12 @@ opens an unresolved delivery's Page so the person can start or select a chat.
 Resolved problems remain in Activity. The [Sources contract](sources-behavior.md#health-and-problems) defines
 problem kinds and their opening thresholds.
 
+A failing Automation is one Problem in its Owner's Inbox, whatever its run's Project:
+`“<Automation>” couldn't run`, its reason, `N times in a row` after the first, and the fix its
+failure names, such as Choose model, Open Agent settings, Edit Automation or Run again. The name
+opens the Automation. [Automations Behavior](automations-behavior.md#problems) owns when it
+opens and closes.
+
 ## Activity
 
 Activity, the header's second tab beside Inbox, is the one timeline of everything handled or
