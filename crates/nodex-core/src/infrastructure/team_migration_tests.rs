@@ -730,13 +730,13 @@ fn automations_keep_inflight_leases_and_terminal_run_history() {
             "claimed".into()
         )
     );
-    let history:(String,String,String,String,i64)=connection.query_row("SELECT run_id,session_id,status,inbox_summary,read_at FROM automation_execution_runs WHERE run_id='run:history'",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).unwrap();
+    let history:(String,String,String,String,i64)=connection.query_row("SELECT run_id,session_id,state,summary,read_at FROM automation_execution_runs WHERE run_id='run:history'",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).unwrap();
     assert_eq!(
         history,
         (
             "run:history".into(),
             "session:history".into(),
-            "ACCEPTED".into(),
+            "reported".into(),
             "Retained result".into(),
             60
         )
@@ -855,7 +855,7 @@ fn a_migrated_unbound_run_resumes_with_its_original_identity_and_message() {
         policy.value,
         nodex_core_contracts::automation::AutomationReadValue::AutomationNotificationPolicy {
             policy: Some(
-                nodex_core_contracts::automation::AutomationNotificationPolicy::FailedRunsOnly
+                nodex_core_contracts::automation::AutomationNotificationPolicy::WhenReported
             )
         }
     ));
@@ -872,9 +872,8 @@ fn a_migrated_unbound_run_resumes_with_its_original_identity_and_message() {
             session_title: Some("Retained launch".into()),
             source_cwd: None,
             message_id: Some(message),
-            notification_policy: Some(
-                nodex_core_contracts::automation::AutomationNotificationPolicy::FailedRunsOnly,
-            ),
+            notification_policy:
+                nodex_core_contracts::automation::AutomationNotificationPolicy::WhenReported,
         },
     };
     let resumed = module.apply(&context, request.clone()).unwrap();

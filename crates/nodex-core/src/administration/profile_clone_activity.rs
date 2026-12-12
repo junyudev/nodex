@@ -59,15 +59,15 @@ fn settle(connection: &Connection) -> Result<(), StoreError> {
         WHERE status='ACTIVE';
         UPDATE automation_decisions
         SET status='withdrawn', waiting_in_inbox=0, due_at_ms=NULL,
-            failure_message='Cancelled when this Profile was cloned'
+            updated_at_ms=CAST(unixepoch('subsec')*1000 AS INTEGER)
         WHERE status IN ('held','admitted') OR waiting_in_inbox=1;
         UPDATE automation_execution_leases
         SET status='cancelled', retry_at_ms=NULL, reason_code='profile_clone',
             settled_at_ms=MAX(claimed_at_ms,CAST(unixepoch('subsec')*1000 AS INTEGER))
         WHERE status='claimed';
         UPDATE automation_execution_leases SET retry_at_ms=NULL WHERE retry_at_ms IS NOT NULL;
-        UPDATE automation_execution_runs SET status='PENDING_REVIEW', run_revision=run_revision+1
-        WHERE status='IN_PROGRESS';
+        UPDATE automation_execution_runs SET state='stopped', settled_at_ms=CAST(unixepoch('subsec')*1000 AS INTEGER), run_revision=run_revision+1
+        WHERE state IN ('starting','running');
 
         -- Desktop-native follow-ups are stored separately from Runtime replies.
         -- Retain the captured messages while fencing any old native acceptance.

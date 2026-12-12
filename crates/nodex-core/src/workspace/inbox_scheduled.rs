@@ -103,7 +103,7 @@ pub(in crate::workspace) fn hold_automation_decision(
         )?;
         let pages = [page_id.to_owned()];
         let basis = current_basis(connection, &pages)?;
-        connection.execute("INSERT INTO automation_decisions(dispatch_id,automation_id,status,waiting_in_inbox,page_id,inbox_project_id,first_scheduled_for_ms,last_scheduled_for_ms,hold_basis_json,created_at_ms,updated_at_ms) VALUES (?1,?2,'held',1,?3,?4,?5,?5,?6,?7,?7)",params![lease.dispatch_id,lease.automation_id,page_id,inbox_project,lease.scheduled_for_ms,serde_json::to_string(&basis[0]).map_err(|_|internal("Cannot encode Automation Page basis"))?,milliseconds])?;
+        connection.execute("INSERT INTO automation_decisions(dispatch_id,automation_id,status,waiting_in_inbox,page_id,inbox_project_id,first_scheduled_for_ms,last_scheduled_for_ms,hold_basis_json,created_at_ms,updated_at_ms) VALUES (?1,?2,'held',1,?3,?4,?5,?5,?6,?7,?7) ON CONFLICT(dispatch_id) DO UPDATE SET page_id=excluded.page_id,waiting_in_inbox=1,inbox_project_id=excluded.inbox_project_id,hold_basis_json=excluded.hold_basis_json,updated_at_ms=excluded.updated_at_ms",params![lease.dispatch_id,lease.automation_id,page_id,inbox_project,lease.scheduled_for_ms,serde_json::to_string(&basis[0]).map_err(|_|internal("Cannot encode Automation Page basis"))?,milliseconds])?;
         insert_proposal(
             connection,
             library_id,
@@ -290,7 +290,7 @@ pub(super) fn admit(
             .map_err(|_| invalid("Automation Agent cannot be frozen"))?;
     }
     connection.execute("UPDATE automation_decisions SET frozen_action_json=?2,frozen_authority_json=?3,automation_revision=?4 WHERE dispatch_id=?1",params![dispatch,frozen_value.to_string(),serde_json::json!({"owner_member_id":frozen.owner_member_id,"mode":frozen.mode,"automation_revision":frozen.automation_revision}).to_string(),frozen.automation_revision])?;
-    connection.execute("UPDATE automation_decisions SET status='admitted',waiting_in_inbox=0,admission_prompt=?2,admission_agent_json=?3,admitted_at_ms=?4,due_at_ms=?4,failure_message=NULL,updated_at_ms=?4 WHERE dispatch_id=?1",params![dispatch,prompt,agent.map(serde_json::to_string).transpose().map_err(|_|invalid("Invalid Automation Agent choice"))?,milliseconds])?;
+    connection.execute("UPDATE automation_decisions SET status='admitted',trigger='inbox',waiting_in_inbox=0,admission_prompt=?2,admission_agent_json=?3,admitted_at_ms=?4,due_at_ms=?4,failure_json=NULL,updated_at_ms=?4 WHERE dispatch_id=?1",params![dispatch,prompt,agent.map(serde_json::to_string).transpose().map_err(|_|invalid("Invalid Automation Agent choice"))?,milliseconds])?;
     Ok(())
 }
 
@@ -323,7 +323,7 @@ pub(super) fn reopen(
                 "This Automation already has a decision waiting in the Inbox",
             ));
         }
-        connection.execute("UPDATE automation_decisions SET status='held',waiting_in_inbox=1,failure_message=NULL,updated_at_ms=CAST(unixepoch(?2,'subsec')*1000 AS INTEGER) WHERE page_id=?1",params![page,now])?;
+        connection.execute("UPDATE automation_decisions SET status='held',waiting_in_inbox=1,failure_json=NULL,updated_at_ms=CAST(unixepoch(?2,'subsec')*1000 AS INTEGER) WHERE page_id=?1",params![page,now])?;
         let basis = current_basis(connection, std::slice::from_ref(page))?;
         insert_proposal(
             connection,
@@ -379,7 +379,7 @@ pub(super) fn retry(
         return Err(conflict("This Automation decision cannot be retried"));
     }
     let milliseconds = now_ms(connection, now)?;
-    connection.execute("UPDATE automation_decisions SET status='admitted',waiting_in_inbox=0,due_at_ms=?2,failure_message=NULL,updated_at_ms=?2 WHERE dispatch_id=?1",params![dispatch_id,milliseconds])?;
+    connection.execute("UPDATE automation_decisions SET status='admitted',trigger='inbox',waiting_in_inbox=0,due_at_ms=?2,failure_json=NULL,updated_at_ms=?2 WHERE dispatch_id=?1",params![dispatch_id,milliseconds])?;
     connection.execute("UPDATE inbox_proposals SET state='completed',failure_kind=NULL,failure_message=NULL,revision=revision+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE proposal_id=?1",[id])?;
     Ok(())
 }
@@ -405,7 +405,11 @@ pub(crate) fn record_automation_changes(
         serde_json::to_string(runs).map_err(|_| internal("Cannot encode Run identities"))?;
     let pages=connection.prepare("SELECT page_id FROM automation_decisions WHERE page_id IS NOT NULL AND automation_id IN (SELECT value FROM json_each(?1)) UNION SELECT link.page_id FROM project_session_pages link JOIN automation_execution_runs run ON run.session_id=link.session_id WHERE run.run_id IN (SELECT value FROM json_each(?2)) ORDER BY page_id")?.query_map(params![ids,run_ids],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let sessions=connection.prepare("SELECT DISTINCT session_id FROM automation_execution_runs WHERE run_id IN (SELECT value FROM json_each(?1)) AND session_id IS NOT NULL ORDER BY session_id")?.query_map([run_ids],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    if pages.is_empty() && sessions.is_empty() && chat_list_sessions.is_empty() {
+    if pages.is_empty()
+        && sessions.is_empty()
+        && chat_list_sessions.is_empty()
+        && automations.is_empty()
+    {
         return Ok(pages);
     }
     let impact = expand_database_coordinates(
@@ -468,6 +472,7 @@ pub(crate) fn record_automation_changes(
 }
 
 /// The Pages, Documents and Databases that allocating Automation run Pages changed.
+#[derive(Default)]
 pub(crate) struct PreparedRunPages {
     pub(crate) pages: Vec<String>,
     pub(crate) documents: Vec<String>,
@@ -545,8 +550,10 @@ pub(crate) fn prepare_automation_run_pages(
                 continue;
             }
         }
-        let page = stable_uuid_v7(&run.run_id, "automation-page", dispatch);
-        let document = stable_uuid_v7(&run.run_id, "automation-document", dispatch);
+        // An unbound admission can be retried after its original Page was tombstoned.
+        let attempt = format!("{dispatch}:{}", run.run_revision);
+        let page = stable_uuid_v7(&run.run_id, "automation-page", &attempt);
+        let document = stable_uuid_v7(&run.run_id, "automation-document", &attempt);
         let title = title_markdown(&automation.name);
         let body = text_paragraphs_markdown(&automation.prompt);
         let input = crate::library::page_genesis::PageGenesisInput {
@@ -562,12 +569,20 @@ pub(crate) fn prepare_automation_run_pages(
             markdown: &body,
             now: scope.committed_at(),
         };
-        let home = automation
-            .project_id
-            .as_deref()
-            .map(|project| project_home(connection, &context.library_id.0, project))
-            .transpose()?
-            .flatten();
+        // Space work needs a workflow Status too. Using the Space Database
+        // does not create an intake message or a second Inbox entry.
+        let home = match automation.project_id.as_deref() {
+            Some(project) => project_home(connection, &context.library_id.0, project)?,
+            None => Some(
+                ensure_registry(
+                    connection,
+                    &context.library_id.0,
+                    &run.run_id,
+                    scope.committed_at(),
+                )?
+                .0,
+            ),
+        };
         if let Some(home) = home {
             let destination = resolve_page_transfer_data_source_destination(
                 connection,
@@ -698,4 +713,120 @@ pub(crate) fn bind_automation_run_pages(
 ) -> Result<(), StoreError> {
     super::super::page_chat::link_pages(connection, session, related, now)?;
     super::super::page_chat::set_active_chats(connection, session, owned, now)
+}
+
+/// Only an untouched Page created by this run may disappear before launch. A
+/// reviewed Inbox Page, linked chat, move, property edit or document edit wins.
+pub(crate) fn settle_run_page(
+    c: &Connection,
+    context: &BoundModuleContext,
+    operation: &str,
+    run: &mut nodex_core_contracts::automation::AutomationRun,
+    now: &str,
+) -> Result<PreparedRunPages, StoreError> {
+    use nodex_core_contracts::automation::{
+        AutomationNotificationPolicy, AutomationRunState as State,
+    };
+    let mut changed = PreparedRunPages::default();
+    let Some(page) = run.page_id.as_deref() else {
+        return Ok(changed);
+    };
+    let library = &context.library_id.0;
+    let Some(session) = run.session_id.as_deref() else {
+        if run.state != State::Failed || run.dispatch_id.is_none() {
+            return Ok(changed);
+        }
+        let untouched:bool=c.query_row("SELECT EXISTS(
+        SELECT 1 FROM pages p JOIN blocks b ON b.id=p.block_id JOIN documents doc ON doc.id=p.document_id
+        WHERE p.block_id=?1 AND b.lifecycle='active'
+          AND EXISTS(SELECT 1 FROM automation_decisions d WHERE d.dispatch_id=?2 AND d.page_id IS NOT p.block_id)
+          AND b.created_at=b.updated_at AND p.created_at=p.updated_at
+          AND p.parent_kind IN ('library','data_source') AND p.status_person_revision=0
+          AND doc.generation=1 AND doc.head_seq=1
+          AND NOT EXISTS(SELECT 1 FROM project_session_pages WHERE page_id=?1)
+          AND NOT EXISTS(SELECT 1 FROM inbox_entries WHERE page_id=?1)
+          AND NOT EXISTS(SELECT 1 FROM block_properties WHERE block_id=?1 AND updated_at<>b.created_at)
+          AND NOT EXISTS(SELECT 1 FROM data_source_page_memberships m JOIN data_source_property_values v ON m.id=v.membership_id
+                         WHERE m.page_block_id=?1 AND v.updated_at<>b.created_at))",params![page,run.dispatch_id],|r|r.get(0))?;
+        if !untouched {
+            return Ok(changed);
+        }
+        let erased = crate::library::page_lifecycle_mutation::tombstone_page_for_erasure(
+            c, library, page, now,
+        )?;
+        if let Some(source) = erased.data_source_id {
+            changed.databases.push(c.query_row(
+                "SELECT home_database_block_id FROM data_sources WHERE id=?1",
+                [source],
+                |r| r.get(0),
+            )?);
+        }
+        changed.documents = erased.document_ids;
+        changed.pages.push(page.into());
+        c.execute(
+            "UPDATE automation_execution_runs SET page_id=NULL WHERE run_id=?1",
+            [&run.run_id],
+        )?;
+        run.page_id = None;
+        return Ok(changed);
+    };
+    let Some(receipt) = finish_work_page(
+        c,
+        context,
+        operation,
+        page,
+        session,
+        run.state,
+        run.notification_policy == AutomationNotificationPolicy::EveryRun,
+        run.summary.as_deref(),
+        now,
+    )?
+    else {
+        return Ok(changed);
+    };
+    changed.pages = receipt.affected_page_ids;
+    changed.databases = receipt.affected_database_ids;
+    Ok(changed)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn finish_work_page(
+    c: &Connection,
+    context: &BoundModuleContext,
+    operation: &str,
+    page: &str,
+    session: &str,
+    state: nodex_core_contracts::automation::AutomationRunState,
+    every_run: bool,
+    summary: Option<&str>,
+    now: &str,
+) -> Result<Option<nodex_core_contracts::database::DatabaseReceipt>, StoreError> {
+    use nodex_core_contracts::automation::AutomationRunState as State;
+    let to = match state {
+        State::Quiet => "done",
+        State::Reported if every_run => "review",
+        _ => return Ok(None),
+    };
+    let fence:Option<i64>=c.query_row("SELECT link.status_fence FROM project_session_pages link
+ JOIN page_active_chats active USING(page_id,session_id) WHERE page_id=?1 AND session_id=?2 AND link.report_outcome IS NULL",params![page,session],|r|r.get(0)).optional()?.flatten();
+    let Some(person_revision) = fence else {
+        return Ok(None);
+    };
+    let receipt = crate::database::follow_workflow_status(
+        c,
+        &context.library_id.0,
+        context,
+        operation,
+        &[crate::database::WorkflowStatusStep {
+            page_id: page,
+            predecessors: &["doing"],
+            to,
+            person_revision,
+        }],
+        now,
+    )?;
+    if state == State::Reported {
+        c.execute("UPDATE project_session_pages SET report_outcome='ready',report_summary=?3,report_at=?4,report_revision=report_revision+1,report_status_moved=?5 WHERE page_id=?1 AND session_id=?2",params![page,session,summary,now,receipt.is_some()])?;
+    }
+    Ok(receipt)
 }

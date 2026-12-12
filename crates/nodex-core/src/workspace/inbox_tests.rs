@@ -6204,7 +6204,7 @@ mod scheduled {
             kind: AutomationExecutionKind::Cron,
             project_id: None,
             target_session_id: None,
-            notification_policy: AutomationNotificationPreference::Preserve,
+            notification_policy: None,
             mode: Some(AutomationMode::AskFirst),
             runbook_page_id: None,
             name: "Daily report".into(),
@@ -6510,7 +6510,12 @@ mod scheduled {
             AutomationIntent::FailLease {
                 lease_id: first.lease_id.clone(),
                 retry_delay_ms: Some(0),
-                reason_code: "temporarily_unavailable".into(),
+                failure: nodex_core_contracts::automation::AutomationFailure {
+                    stage: nodex_core_contracts::automation::AutomationFailureStage::Admission,
+                    code: nodex_core_contracts::automation::AutomationFailureCode::Unknown,
+                    params: Default::default(),
+                    detail: Some("temporarily_unavailable".into()),
+                },
             },
         );
         let mut input = task_input();
@@ -6734,7 +6739,12 @@ mod scheduled {
             AutomationIntent::FailLease {
                 lease_id: lease.lease_id.clone(),
                 retry_delay_ms: None,
-                reason_code: "model_unavailable".into(),
+                failure: nodex_core_contracts::automation::AutomationFailure {
+                    stage: nodex_core_contracts::automation::AutomationFailureStage::Admission,
+                    code: nodex_core_contracts::automation::AutomationFailureCode::Unknown,
+                    params: Default::default(),
+                    detail: Some("model_unavailable".into()),
+                },
             },
         );
     }
@@ -6784,14 +6794,13 @@ mod scheduled {
                 let next = claim(&workspace, "claim-successor");
                 hold_successor(&workspace, &next);
                 let waiting = window(&workspace.module, ProjectWorkspaceInboxWindowFilter::Inbox);
-                assert_eq!(waiting.len(), 1);
-                assert_eq!(waiting[0].page_id, "page:successor");
+                assert_eq!(waiting.len(), if failed { 2 } else { 1 });
+                let successor = waiting
+                    .iter()
+                    .find(|item| item.page_id == "page:successor")
+                    .unwrap();
                 assert_eq!(
-                    waiting[0]
-                        .automation_decision
-                        .as_ref()
-                        .unwrap()
-                        .missed_count,
+                    successor.automation_decision.as_ref().unwrap().missed_count,
                     0
                 );
             }
@@ -6843,7 +6852,7 @@ mod scheduled {
                 AutomationIntent::BeginRun {
                     agent_selection: None,
                     message_id: None,
-                    notification_policy: None,
+                    notification_policy: Default::default(),
                     run_id: "run:first".into(),
                     automation_id: "task".into(),
                     dispatch_id: Some(lease.dispatch_id.clone()),
@@ -6888,7 +6897,7 @@ mod scheduled {
                 AutomationIntent::BeginRun {
                     agent_selection: None,
                     message_id: None,
-                    notification_policy: None,
+                    notification_policy: Default::default(),
                     run_id: "run:second".into(),
                     automation_id: "task".into(),
                     dispatch_id: Some(lease.dispatch_id),
@@ -6970,8 +6979,11 @@ mod scheduled {
                 hold_successor(&workspace, &successor);
             }
             let waiting = window(&workspace.module, ProjectWorkspaceInboxWindowFilter::Inbox);
-            assert_eq!(waiting.len(), 1, "hold_first={hold_first}");
-            let message = &waiting[0];
+            assert_eq!(waiting.len(), 2, "hold_first={hold_first}");
+            let message = waiting
+                .iter()
+                .find(|item| item.page_id == "page:firing")
+                .unwrap();
             let firing = message.automation_decision.as_ref().unwrap();
             assert_eq!(message.page_id, "page:firing");
             assert_eq!(firing.status, AutomationDecisionStatus::Failed);
@@ -6996,7 +7008,7 @@ mod scheduled {
                 item(&workspace).automation_decision.unwrap().missed_count,
                 2
             );
-            assert_eq!(summary(&workspace.module).inbox_count, 1);
+            assert_eq!(summary(&workspace.module).inbox_count, 2);
             if hold_first {
                 // The partial unique index must include a failed run waiting for Retry.
                 assert!(workspace.kernel.writer().call(|c| {
@@ -7014,7 +7026,7 @@ mod scheduled {
             let retried = claim(&workspace, "claim-retry");
             assert_eq!(retried.dispatch_id, admitted.dispatch_id);
             assert_eq!(retried.admission, admitted.admission);
-            assert_eq!(summary(&workspace.module).inbox_count, 0);
+            assert_eq!(summary(&workspace.module).inbox_count, 1);
         }
     }
 
@@ -7303,7 +7315,12 @@ mod scheduled {
             AutomationIntent::FailLease {
                 lease_id: lease.lease_id,
                 retry_delay_ms: None,
-                reason_code: "runtime_unavailable".into(),
+                failure: nodex_core_contracts::automation::AutomationFailure {
+                    stage: nodex_core_contracts::automation::AutomationFailureStage::Admission,
+                    code: nodex_core_contracts::automation::AutomationFailureCode::Unknown,
+                    params: Default::default(),
+                    detail: Some("runtime_unavailable".into()),
+                },
             },
         );
         let skipped = item(&workspace);
@@ -7315,7 +7332,7 @@ mod scheduled {
             skipped.proposal.unwrap().state,
             ProjectWorkspaceInboxProposalState::Completed
         );
-        assert_eq!(summary(&workspace.module).inbox_count, 0);
+        assert_eq!(summary(&workspace.module).inbox_count, 1);
     }
 
     #[test]
@@ -7331,7 +7348,12 @@ mod scheduled {
             AutomationIntent::FailLease {
                 lease_id: first.lease_id,
                 retry_delay_ms: Some(0),
-                reason_code: "runtime_unavailable".into(),
+                failure: nodex_core_contracts::automation::AutomationFailure {
+                    stage: nodex_core_contracts::automation::AutomationFailureStage::Admission,
+                    code: nodex_core_contracts::automation::AutomationFailureCode::Unknown,
+                    params: Default::default(),
+                    detail: Some("runtime_unavailable".into()),
+                },
             },
         );
         assert_eq!(
@@ -7347,7 +7369,12 @@ mod scheduled {
             AutomationIntent::FailLease {
                 lease_id: second.lease_id,
                 retry_delay_ms: None,
-                reason_code: "runtime_unavailable".into(),
+                failure: nodex_core_contracts::automation::AutomationFailure {
+                    stage: nodex_core_contracts::automation::AutomationFailureStage::Admission,
+                    code: nodex_core_contracts::automation::AutomationFailureCode::Unknown,
+                    params: Default::default(),
+                    detail: Some("runtime_unavailable".into()),
+                },
             },
         );
         let failed = item(&workspace);
@@ -7357,7 +7384,7 @@ mod scheduled {
             firing.failure_message.as_deref(),
             Some("runtime_unavailable")
         );
-        assert_eq!(summary(&workspace.module).inbox_count, 1);
+        assert_eq!(summary(&workspace.module).inbox_count, 2);
         assert_eq!(next_run(&workspace), scheduled);
         let proposal = failed.proposal.unwrap();
         assert_eq!(proposal.state, ProjectWorkspaceInboxProposalState::Failed);
@@ -7376,7 +7403,7 @@ mod scheduled {
                 proposal_id: proposal.proposal_id,
             },
         );
-        assert_eq!(summary(&workspace.module).inbox_count, 0);
+        assert_eq!(summary(&workspace.module).inbox_count, 1);
         let retried = item(&workspace);
         assert_eq!(
             retried.automation_decision.unwrap().status,
@@ -7398,6 +7425,14 @@ mod scheduled {
         let fourth = claim(&workspace, "run:4");
         assert_eq!(fourth.attempt, third.attempt + 1);
         assert_eq!(fourth.admission, third.admission);
+        automation(
+            &workspace,
+            "retry-success",
+            AutomationIntent::CompleteLease {
+                lease_id: fourth.lease_id,
+            },
+        );
+        assert_eq!(summary(&workspace.module).inbox_count, 0);
     }
 
     #[test]
@@ -7581,7 +7616,7 @@ mod scheduled {
             AutomationIntent::BeginRun {
                 agent_selection: None,
                 message_id: None,
-                notification_policy: None,
+                notification_policy: Default::default(),
                 run_id: "pending-run".into(),
                 automation_id: "task".into(),
                 dispatch_id: Some(lease.dispatch_id),
@@ -7610,7 +7645,12 @@ mod scheduled {
             AutomationIntent::FailLease {
                 lease_id: lease.lease_id,
                 retry_delay_ms: None,
-                reason_code: "message_deleted".into(),
+                failure: nodex_core_contracts::automation::AutomationFailure {
+                    stage: nodex_core_contracts::automation::AutomationFailureStage::Admission,
+                    code: nodex_core_contracts::automation::AutomationFailureCode::Unknown,
+                    params: Default::default(),
+                    detail: Some("message_deleted".into()),
+                },
             },
         );
         assert_eq!(next_run(&workspace), scheduled);
@@ -7823,6 +7863,91 @@ mod scheduled {
     }
 
     #[test]
+    fn automation_settlement_follows_the_work_page_and_respects_person_status() {
+        for (state, manual, expected) in [
+            (AutomationRunState::Quiet, false, "done"),
+            (AutomationRunState::Reported, false, "review"),
+            (AutomationRunState::Quiet, true, "canceled"),
+        ] {
+            let workspace = seeded_workspace();
+            let mut input = task_input();
+            let policy = if state == AutomationRunState::Reported {
+                AutomationNotificationPolicy::EveryRun
+            } else {
+                AutomationNotificationPolicy::WhenReported
+            };
+            input.notification_policy = Some(policy);
+            setup(&workspace, input);
+            confirm(&workspace);
+            let lease = claim(&workspace, "claim-execution");
+            automation(
+                &workspace,
+                "begin",
+                AutomationIntent::BeginRun {
+                    agent_selection: None,
+                    message_id: None,
+                    notification_policy: policy,
+                    run_id: "run:task".into(),
+                    automation_id: "task".into(),
+                    dispatch_id: Some(lease.dispatch_id),
+                    session_id: None,
+                    session_title: None,
+                    source_cwd: None,
+                },
+            );
+            create_session_thread(
+                &workspace.module,
+                "execution",
+                "session:task",
+                "thread:task",
+                None,
+                1,
+            );
+            automation(
+                &workspace,
+                "bind",
+                AutomationIntent::BindRunSession {
+                    run_id: "run:task".into(),
+                    session_id: "session:task".into(),
+                    expected_revision: 1,
+                },
+            );
+
+            if manual {
+                set_status_by_hand(&workspace, "page:firing", "canceled");
+            }
+            automation(
+                &workspace,
+                "settle",
+                AutomationIntent::SettleRun {
+                    run_id: "run:task".into(),
+                    expected_revision: 2,
+                    state,
+                    summary: Some("Report prepared".into()),
+                },
+            );
+            automation(
+                &workspace,
+                "complete",
+                AutomationIntent::CompleteLease {
+                    lease_id: lease.lease_id,
+                },
+            );
+            assert_eq!(
+                status_of(&workspace, "page:firing").as_deref(),
+                Some(expected)
+            );
+            if state == AutomationRunState::Reported {
+                workspace.kernel.readers().read_default(|c| {
+                    let report:String=c.query_row("SELECT report_summary FROM project_session_pages WHERE page_id='page:firing' AND session_id='session:task' AND report_outcome='ready'",[],|row|row.get(0))?;
+                    assert_eq!(report,"Report prepared");
+                    Ok(())
+                }).unwrap();
+            }
+        }
+    }
+
+    #[test]
     fn run_session_links_the_message_and_runbook_and_attributes_reports_to_the_task() {
         let workspace = seeded_workspace();
         super::super::test_support::create_library_page(&workspace, "page:runbook", PROJECT);
@@ -7860,7 +7985,7 @@ mod scheduled {
             AutomationIntent::BeginRun {
                 agent_selection: None,
                 message_id: None,
-                notification_policy: None,
+                notification_policy: Default::default(),
                 run_id: "run:task".into(),
                 automation_id: "task".into(),
                 dispatch_id: Some(lease.dispatch_id),

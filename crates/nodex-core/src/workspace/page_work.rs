@@ -103,6 +103,7 @@ pub(super) fn apply(
         launch_id,
         accepted_at,
         rejection,
+        failure,
     } = intent
     {
         if accepted_at.is_some() == rejection.is_some()
@@ -119,6 +120,11 @@ pub(super) fn apply(
         }
         let value =
             launch(connection, launch_id)?.ok_or_else(|| invalid("Work launch is absent"))?;
+        if failure.is_some() && (value.automation_decision_id.is_none() || rejection.is_none()) {
+            return Err(invalid(
+                "Only a rejected Automation launch accepts failure evidence",
+            ));
+        }
         if (value.accepted_at.is_some() || value.rejection.is_some())
             && (&value.accepted_at != accepted_at || &value.rejection != rejection)
         {
@@ -128,9 +134,19 @@ pub(super) fn apply(
             "UPDATE page_work_launches SET accepted_at=?2,rejection=?3 WHERE launch_id=?1",
             params![launch_id, accepted_at, rejection],
         )?;
-        if value.automation_decision_id.is_some() {
-            connection.execute("UPDATE automation_decisions SET status=?2,failure_message=?3,updated_at_ms=CAST(unixepoch(?4,'subsec')*1000 AS INTEGER) WHERE dispatch_id=?1 AND status='admitted'",params![value.automation_decision_id,if rejection.is_some(){"failed"}else{"admitted"},rejection,now])?;
-        }
+        let opened = if let Some(dispatch) = &value.automation_decision_id {
+            super::inbox::event_automation::settle_launch(
+                connection,
+                library,
+                dispatch,
+                &value.session_id,
+                rejection.as_deref(),
+                failure.as_ref(),
+                &now,
+            )?
+        } else {
+            Vec::new()
+        };
         return super::session_lifecycle::finish_lifecycle_mutation(
             connection,
             library,
@@ -146,7 +162,8 @@ pub(super) fn apply(
             None,
             &[],
             now,
-        );
+        )
+        .map(|result| result.with_automation_problems(opened));
     }
     let ProjectWorkspaceIntent::StartPageWork {
         page_id,

@@ -1,5 +1,6 @@
 //! Event proposals share ordinary intake Pages and the Page-start owner.
 use super::*;
+use nodex_core_contracts::workspace::AutomationProblemNotification;
 use nodex_core_contracts::{automation::*, automation_assessment::*};
 use serde_json::json;
 
@@ -57,6 +58,7 @@ pub(in crate::workspace) fn admit(
         [now],
         |row| row.get(0),
     )?;
+    let evidence_at:i64=c.query_row("SELECT COALESCE(min(t.received_at_ms),?3) FROM source_triggers t JOIN automation_assessment_triggers l ON l.trigger_id=t.id WHERE l.request_id=?1 AND l.generation=?2",params![r.request_id,r.generation,at],|row|row.get(0))?;
     let mut effects = simple_effects("inbox_automation_assessment", now);
     for a in assessments {
         let automation = r
@@ -66,7 +68,7 @@ pub(in crate::workspace) fn admit(
             .ok_or_else(|| invalid("Unknown Automation"))?;
         let id = decision_id(r, &a.automation_id);
         let audit = json!({"request_id":r.request_id,"generation":r.generation,"thread_id":r.thread_id,"matched":a.matched,"evidence_ids":a.evidence_ids});
-        c.execute("INSERT INTO automation_decisions(dispatch_id,automation_id,automation_name,status,automation_revision,mode,reason,frozen_action_json,frozen_authority_json,first_scheduled_for_ms,last_scheduled_for_ms,hold_basis_json,created_at_ms,updated_at_ms,assessment_json,decision_session_id) VALUES(?1,?2,?3,'completed',?4,?5,?6,?7,?8,?9,?9,'{}',?9,?9,?10,?11)",params![id,automation.automation_id,automation.name,automation.automation_revision,mode_text(automation.mode),a.reason,serde_json::to_string(automation).map_err(|_|invalid("Invalid Automation"))?,json!({"owner_member_id":automation.owner_member_id,"mode":automation.mode,"automation_revision":automation.automation_revision}).to_string(),at,audit.to_string(),r.decision_session_id])?;
+        c.execute("INSERT INTO automation_decisions(dispatch_id,automation_id,automation_name,status,automation_revision,mode,reason,frozen_action_json,frozen_authority_json,first_scheduled_for_ms,last_scheduled_for_ms,hold_basis_json,created_at_ms,updated_at_ms,assessment_json,decision_session_id,trigger,settled_at_ms) VALUES(?1,?2,?3,'completed',?4,?5,?6,?7,?8,?12,?12,'{}',?9,?9,?10,?11,'event',?9)",params![id,automation.automation_id,automation.name,automation.automation_revision,mode_text(automation.mode),a.reason,serde_json::to_string(automation).map_err(|_|invalid("Invalid Automation"))?,json!({"owner_member_id":automation.owner_member_id,"mode":automation.mode,"automation_revision":automation.automation_revision}).to_string(),at,audit.to_string(),r.decision_session_id,evidence_at])?;
         for trigger in &r.trigger_ids {
             c.execute(
                 "INSERT INTO automation_decision_source_triggers(dispatch_id,trigger_id) VALUES(?1,?2)",
@@ -320,6 +322,13 @@ fn start(
         None,
         now,
     )?;
+    let execution_id = crate::automation::clock::stable_execution_identity(
+        "run",
+        &json!([automation.automation_id, dispatch, 0]),
+    );
+    c.execute("INSERT INTO automation_execution_runs(run_id,automation_id,dispatch_id,page_id,session_id,message_id,agent_selection_json,notification_policy,source_cwd,state,created_at,updated_at,admission_hash)
+      SELECT ?1,?2,?3,page_id,session_id,message_id,selection_json,?4,?5,'starting',CAST(unixepoch(created_at,'subsec')*1000 AS INTEGER),CAST(unixepoch(created_at,'subsec')*1000 AS INTEGER),?6 FROM page_work_launches WHERE launch_id=?7",
+      params![execution_id,automation.automation_id,dispatch,automation.notification_policy.as_str(),automation.cwds.first(),crate::document::sha256(launch.as_bytes()),launch])?;
     if let Some(id) = automation.runbook_page_id {
         super::super::page_chat::validate_initial_page_ids(c, library, std::slice::from_ref(&id))?;
         super::super::page_chat::link_pages(c, &session, std::slice::from_ref(&id), now)?;
@@ -412,4 +421,143 @@ pub(super) fn confirm(
         &mut effects,
     )?;
     Ok(effects)
+}
+
+/// A matched event runs through Page work. Its durable launch and observation
+/// describe the same occurrence, including when several judgments share it.
+pub(in crate::workspace) fn settle_event(
+    c: &Connection,
+    library: &str,
+    dispatch: &str,
+    failure: Option<&AutomationFailure>,
+    now: &str,
+) -> Result<Vec<AutomationProblemNotification>, StoreError> {
+    let rows=c.prepare("UPDATE automation_decisions SET status=?2,failure_json=?3,updated_at_ms=CAST(unixepoch(?4,'subsec')*1000 AS INTEGER),settled_at_ms=CAST(unixepoch(?4,'subsec')*1000 AS INTEGER)
+  WHERE mode<>'dry_run' AND (dispatch_id=?1 OR json_extract(assessment_json,'$.action_decision_id')=?1)
+  RETURNING dispatch_id")?.query_map(params![dispatch,if failure.is_some(){"failed"}else{"completed"},failure.map(|f|json!(f).to_string()),now],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut opened = Vec::new();
+    for id in rows {
+        opened.extend(crate::workspace::settle_automation_problem(
+            c, library, &id, failure,
+        )?);
+    }
+    Ok(opened)
+}
+
+pub(in crate::workspace) fn settle_launch(
+    c: &Connection,
+    library: &str,
+    dispatch: &str,
+    session: &str,
+    rejection: Option<&str>,
+    failure: Option<&AutomationFailure>,
+    now: &str,
+) -> Result<Vec<AutomationProblemNotification>, StoreError> {
+    let changed=c.execute("UPDATE automation_execution_runs SET state=CASE WHEN ?3 THEN 'failed' ELSE 'running' END,
+    settled_at_ms=CASE WHEN ?3 THEN CAST(unixepoch(?4,'subsec')*1000 AS INTEGER) END,updated_at=CAST(unixepoch(?4,'subsec')*1000 AS INTEGER),run_revision=run_revision+1
+    WHERE dispatch_id=?1 AND session_id=?2 AND state='starting'",params![dispatch,session,rejection.is_some(),now])?;
+    let Some(reason) = rejection.filter(|_| changed != 0) else {
+        return Ok(Vec::new());
+    };
+    let failure = match failure {
+        Some(f) if f.stage == AutomationFailureStage::Running => {
+            return Err(invalid("A rejected launch did not start a Turn"));
+        }
+        Some(f) => crate::automation::failure::normalize(f)?,
+        None => AutomationFailure {
+            stage: AutomationFailureStage::Preparation,
+            code: AutomationFailureCode::Unknown,
+            params: Default::default(),
+            detail: crate::automation::failure::bounded_detail(reason),
+        },
+    };
+    settle_event(c, library, dispatch, Some(&failure), now)
+}
+
+pub(in crate::workspace) fn observe_event(
+    c: &Connection,
+    context: &BoundModuleContext,
+    operation: &str,
+    session: &str,
+    observation: &nodex_core_contracts::workspace::SessionExecutionObservation,
+    opened: &mut Vec<AutomationProblemNotification>,
+    now: &str,
+) -> Result<Option<nodex_core_contracts::database::DatabaseReceipt>, StoreError> {
+    use nodex_core_contracts::workspace::SessionExecutionTerminalStatus as Terminal;
+    let Some(status) = observation.terminal_status.as_ref() else {
+        return Ok(None);
+    };
+    let row=c.query_row("SELECT r.dispatch_id,r.page_id,r.notification_policy='every_run',p.report_outcome,p.report_summary
+    FROM automation_execution_runs r JOIN automation_decisions d USING(dispatch_id)
+    JOIN project_session_pages p ON p.page_id=r.page_id AND p.session_id=r.session_id
+    WHERE r.session_id=?1 AND d.assessment_json IS NOT NULL AND d.status='admitted' AND r.state IN ('starting','running')",
+    [session],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,bool>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,Option<String>>(4)?))).optional()?;
+    let Some((dispatch, page, every, report, summary)) = row else {
+        return Ok(None);
+    };
+    let summary = summary
+        .or_else(|| observation.last_reply_excerpt.clone())
+        .map(|s| s.chars().take(2000).collect::<String>());
+    let state = match status {
+        _ if observation.person_stopped => AutomationRunState::Stopped,
+        Terminal::Completed
+            if every || matches!(report.as_deref(), Some("ready" | "blocked" | "failed")) =>
+        {
+            AutomationRunState::Reported
+        }
+        Terminal::Completed => AutomationRunState::Quiet,
+        _ => AutomationRunState::Failed,
+    };
+    let failure = (state == AutomationRunState::Failed).then(|| AutomationFailure {
+        stage: AutomationFailureStage::Running,
+        code: if *status == Terminal::Interrupted {
+            AutomationFailureCode::Interrupted
+        } else {
+            AutomationFailureCode::TurnFailed
+        },
+        params: Default::default(),
+        detail: observation
+            .failure_reason
+            .as_deref()
+            .and_then(crate::automation::failure::bounded_detail),
+    });
+    c.execute("UPDATE automation_execution_runs SET state=?2,summary=?3,settled_at_ms=CAST(unixepoch(?4,'subsec')*1000 AS INTEGER),
+    updated_at=CAST(unixepoch(?4,'subsec')*1000 AS INTEGER),read_at=CASE WHEN ?2<>'reported' THEN CAST(unixepoch(?4,'subsec')*1000 AS INTEGER) END,run_revision=run_revision+1 WHERE dispatch_id=?1",params![dispatch,json!(state).as_str(),summary,now])?;
+    opened.extend(settle_event(
+        c,
+        &context.library_id.0,
+        &dispatch,
+        failure.as_ref(),
+        now,
+    )?);
+    super::scheduled::finish_work_page(
+        c,
+        context,
+        operation,
+        &page,
+        session,
+        state,
+        every,
+        summary.as_deref(),
+        now,
+    )
+}
+
+/// A Page launch or Session observation can change multiple Automations that shared a match.
+pub(in crate::workspace) fn record_execution_changes(
+    scope: &crate::infrastructure::durable_mutation::DurableMutationScope<'_>,
+    context: &BoundModuleContext,
+    operation: &str,
+    sessions: &[String],
+) -> Result<bool, StoreError> {
+    let ids=scope.connection().prepare(
+        "SELECT DISTINCT d.automation_id FROM automation_execution_runs r
+         JOIN automation_decisions d ON d.dispatch_id=r.dispatch_id OR json_extract(d.assessment_json,'$.action_decision_id')=r.dispatch_id
+         WHERE r.session_id IN (SELECT value FROM json_each(?1)) AND d.trigger='event'
+           AND r.updated_at=CAST(unixepoch(?2,'subsec')*1000 AS INTEGER)
+         ORDER BY d.automation_id")?
+        .query_map(params![json!(sessions).to_string(),scope.committed_at()],|r|r.get::<_,String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    crate::automation::firing::record_automation_changes(scope, context, operation, &ids)?;
+    Ok(!ids.is_empty())
 }

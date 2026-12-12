@@ -1419,7 +1419,7 @@ export interface components {
             readonly mode: components["schemas"]["AutomationMode"];
             readonly model?: string | null;
             readonly name: string;
-            readonly notification_policy?: components["schemas"]["AutomationNotificationPolicy"] | null;
+            readonly notification_policy: components["schemas"]["AutomationNotificationPolicy"];
             readonly owner_member_id: string;
             readonly project_id?: string | null;
             readonly prompt: string;
@@ -1553,6 +1553,12 @@ export interface components {
         };
         /** @enum {string} */
         readonly AutomationAssessmentResource: "triggers" | "thread" | "automations" | "pages" | "follows" | "decisions";
+        readonly AutomationAttention: {
+            readonly automation_id: string;
+            readonly problem?: components["schemas"]["AutomationProblemSummary"] | null;
+            readonly running: boolean;
+            readonly unread_runs: readonly components["schemas"]["AutomationUnreadRun"][];
+        };
         /**
          * @description Lifecycle of a decision that went through the Inbox.
          * @enum {string}
@@ -1598,6 +1604,18 @@ export interface components {
         readonly AutomationExecutionEnvironment: "local" | "worktree";
         /** @enum {string} */
         readonly AutomationExecutionKind: "cron" | "heartbeat";
+        readonly AutomationFailure: {
+            readonly code: components["schemas"]["AutomationFailureCode"];
+            readonly detail?: string | null;
+            readonly params: {
+                readonly [key: string]: string;
+            };
+            readonly stage: components["schemas"]["AutomationFailureStage"];
+        };
+        /** @enum {string} */
+        readonly AutomationFailureCode: "model_off" | "model_unavailable" | "agent_unavailable" | "no_folder" | "folder_missing" | "project_unavailable" | "runbook_missing" | "chat_unavailable" | "chat_agent_mismatch" | "owner_unavailable" | "automation_changed" | "workspace_failed" | "turn_failed" | "usage_limited" | "needs_input" | "timed_out" | "interrupted" | "unknown";
+        /** @enum {string} */
+        readonly AutomationFailureStage: "admission" | "preparation" | "running";
         /** @description An Ask first decision waiting in the Inbox. Later occurrences append to it. */
         readonly AutomationHeldDecision: {
             readonly dispatch_id: string;
@@ -1615,12 +1633,31 @@ export interface components {
             /** @description The Inbox message that holds the decision. */
             readonly page_id: string;
         };
+        /** @description Historical outcomes enter read and never change the current Problem streak. */
+        readonly AutomationHistoricalOutcome: {
+            /** @enum {string} */
+            readonly kind: "quiet";
+        } | {
+            /** @enum {string} */
+            readonly kind: "reported";
+            readonly summary: string;
+        } | {
+            readonly failure: components["schemas"]["AutomationFailure"];
+            /** @enum {string} */
+            readonly kind: "failed";
+        };
         /** @description A finished clock Cron run with a Session already present in the Library. */
         readonly AutomationHistoricalRunInput: {
             readonly automation_id: string;
             /** Format: int64 */
             readonly created_at_ms: number;
+            readonly outcome?: components["schemas"]["AutomationHistoricalOutcome"] | null;
             readonly run_id: string;
+            /**
+             * Format: int64
+             * @description A late start keeps the clock instant distinct from the time work actually began.
+             */
+            readonly scheduled_for_ms?: number | null;
             readonly session_id: string;
             readonly session_title?: string | null;
             readonly source_cwd?: string | null;
@@ -1667,7 +1704,7 @@ export interface components {
             readonly mode?: components["schemas"]["AutomationMode"] | null;
             readonly model?: string | null;
             readonly name: string;
-            readonly notification_policy?: components["schemas"]["AutomationNotificationPreference"];
+            readonly notification_policy?: components["schemas"]["AutomationNotificationPolicy"] | null;
             readonly owner_member_id?: string | null;
             readonly project_id?: string | null;
             readonly prompt?: string | null;
@@ -1741,10 +1778,10 @@ export interface components {
             readonly kind: "complete_lease";
             readonly lease_id: string;
         } | {
+            readonly failure: components["schemas"]["AutomationFailure"];
             /** @enum {string} */
             readonly kind: "fail_lease";
             readonly lease_id: string;
-            readonly reason_code: string;
             /** Format: int64 */
             readonly retry_delay_ms?: number | null;
         } | {
@@ -1754,7 +1791,7 @@ export interface components {
             /** @enum {string} */
             readonly kind: "begin_run";
             readonly message_id?: string | null;
-            readonly notification_policy?: components["schemas"]["AutomationNotificationPolicy"] | null;
+            readonly notification_policy?: components["schemas"]["AutomationNotificationPolicy"];
             readonly run_id: string;
             readonly session_id?: string | null;
             readonly session_title?: string | null;
@@ -1780,26 +1817,11 @@ export interface components {
         } | {
             /** Format: int64 */
             readonly expected_revision: number;
-            readonly inbox_summary?: string | null;
-            readonly inbox_title?: string | null;
             /** @enum {string} */
-            readonly kind: "complete_run_for_review";
-            readonly quiet?: boolean;
+            readonly kind: "settle_run";
             readonly run_id: string;
-        } | {
-            /** Format: int64 */
-            readonly expected_revision: number;
-            readonly inbox_summary?: string | null;
-            readonly inbox_title?: string | null;
-            /** @enum {string} */
-            readonly kind: "set_run_inbox_item";
-            readonly run_id: string;
-        } | {
-            /** Format: int64 */
-            readonly expected_revision: number;
-            /** @enum {string} */
-            readonly kind: "accept_run";
-            readonly run_id: string;
+            readonly state: components["schemas"]["AutomationRunState"];
+            readonly summary?: string | null;
         } | {
             /** Format: int64 */
             readonly expected_revision: number;
@@ -1811,21 +1833,13 @@ export interface components {
             /** @enum {string} */
             readonly kind: "mark_all_runs_read";
         } | {
-            readonly archived_assistant_message?: string | null;
-            readonly archived_reason?: string | null;
-            readonly archived_user_message?: string | null;
-            /** Format: int64 */
-            readonly expected_revision: number;
+            readonly dispatch_id: string;
             /** @enum {string} */
-            readonly kind: "archive_run";
-            readonly quiet?: boolean;
-            readonly run_id: string;
+            readonly kind: "archive_occurrence";
         } | {
-            /** Format: int64 */
-            readonly expected_revision: number;
+            readonly dispatch_id: string;
             /** @enum {string} */
-            readonly kind: "unarchive_run";
-            readonly run_id: string;
+            readonly kind: "unarchive_occurrence";
         } | {
             /** Format: int64 */
             readonly expected_revision: number;
@@ -1923,14 +1937,70 @@ export interface components {
          */
         readonly AutomationMode: "run" | "ask_first" | "dry_run";
         /** @enum {string} */
-        readonly AutomationNotificationPolicy: "failed_runs_only";
-        readonly AutomationNotificationPreference: {
-            /** @enum {string} */
-            readonly kind: "preserve";
-        } | {
-            /** @enum {string} */
-            readonly kind: "set";
-            readonly value?: components["schemas"]["AutomationNotificationPolicy"] | null;
+        readonly AutomationNotificationPolicy: "when_reported" | "every_run";
+        readonly AutomationOccurrence: {
+            /** Format: int64 */
+            readonly archived_at_ms?: number | null;
+            /** Format: int32 */
+            readonly attempts: number;
+            readonly automation_id: string;
+            /** Format: int64 */
+            readonly created_at_ms: number;
+            readonly dispatch_id: string;
+            readonly failure?: components["schemas"]["AutomationFailure"] | null;
+            /** Format: int64 */
+            readonly first_due_at_ms?: number | null;
+            /** Format: int64 */
+            readonly last_due_at_ms?: number | null;
+            readonly matched?: boolean | null;
+            /** Format: int32 */
+            readonly missed_count: number;
+            readonly mode: components["schemas"]["AutomationMode"];
+            /** Format: int64 */
+            readonly occurred_at_ms: number;
+            readonly outcome: components["schemas"]["AutomationOccurrenceOutcome"];
+            readonly page_id?: string | null;
+            readonly reason?: string | null;
+            readonly runs: readonly components["schemas"]["AutomationOccurrenceRun"][];
+            /** Format: int64 */
+            readonly settled_at_ms?: number | null;
+            readonly trigger: components["schemas"]["AutomationTriggerKind"];
+        };
+        /** @enum {string} */
+        readonly AutomationOccurrenceOutcome: "waiting" | "starting" | "running" | "reported" | "quiet" | "stopped" | "did_not_start" | "failed" | "skipped" | "withdrawn" | "not_matched" | "dry_run";
+        readonly AutomationOccurrenceRun: {
+            /** Format: int64 */
+            readonly created_at_ms: number;
+            readonly page_id?: string | null;
+            /** Format: int64 */
+            readonly read_at_ms?: number | null;
+            readonly run_id: string;
+            readonly session_id?: string | null;
+            /** Format: int64 */
+            readonly settled_at_ms?: number | null;
+            readonly source_cwd?: string | null;
+            readonly state: components["schemas"]["AutomationRunState"];
+            readonly summary?: string | null;
+        };
+        /**
+         * @description Workspace commits can settle several Automations sharing a single event.
+         *     Include the failure and name as observed at commit time for desktop notifications.
+         */
+        readonly AutomationProblemNotification: components["schemas"]["AutomationProblemOpened"] & {
+            readonly automation_name: string;
+            readonly failure: components["schemas"]["AutomationFailure"];
+        };
+        readonly AutomationProblemOpened: {
+            readonly automation_id: string;
+            readonly problem_id: string;
+        };
+        readonly AutomationProblemSummary: {
+            /** Format: int32 */
+            readonly consecutive_failures: number;
+            readonly failure: components["schemas"]["AutomationFailure"];
+            /** Format: int64 */
+            readonly last_failure_at_ms: number;
+            readonly problem_id: string;
         };
         readonly AutomationProposedAction: {
             readonly automation_ids: readonly string[];
@@ -1944,19 +2014,13 @@ export interface components {
         readonly AutomationReadResponse: components["schemas"]["ResponseEnvelope_ModuleReadSnapshot_AutomationReadValue"];
         readonly AutomationRun: {
             readonly agent_selection?: components["schemas"]["AgentWorkSelection"] | null;
-            readonly archived_assistant_message?: string | null;
-            readonly archived_reason?: string | null;
-            readonly archived_user_message?: string | null;
             readonly automation_id: string;
             /** Format: int64 */
             readonly created_at_ms: number;
             /** @description The decision this Run executes. */
             readonly dispatch_id?: string | null;
-            readonly inbox_summary?: string | null;
-            readonly inbox_title?: string | null;
+            readonly notification_policy: components["schemas"]["AutomationNotificationPolicy"];
             readonly page_id?: string | null;
-            /** @description This run settled without asking for attention. */
-            readonly quiet?: boolean;
             /** Format: int64 */
             readonly read_at_ms?: number | null;
             readonly run_id: string;
@@ -1964,26 +2028,21 @@ export interface components {
             readonly run_revision: number;
             readonly session_id?: string | null;
             readonly session_title?: string | null;
+            /** Format: int64 */
+            readonly settled_at_ms?: number | null;
             readonly source_cwd?: string | null;
-            readonly status: components["schemas"]["AutomationRunStatus"];
+            readonly state: components["schemas"]["AutomationRunState"];
+            readonly summary?: string | null;
             /** Format: int64 */
             readonly updated_at_ms: number;
         };
         readonly AutomationRunBulkResult: {
             /** Format: int32 */
-            readonly archived_pending_count: number;
-            /** Format: int32 */
             readonly changed_count: number;
             readonly has_more: boolean;
-            /** Format: int32 */
-            readonly pending_review_count: number;
         };
         /** @enum {string} */
-        readonly AutomationRunStatus: "IN_PROGRESS" | "PENDING_REVIEW" | "ACCEPTED" | "ARCHIVED";
-        readonly AutomationRunUnreadCounts: {
-            /** Format: int32 */
-            readonly total: number;
-        };
+        readonly AutomationRunState: "starting" | "running" | "reported" | "quiet" | "stopped" | "failed";
         readonly AutomationScope: {
             /** @enum {string} */
             readonly kind: "space";
@@ -2032,6 +2091,12 @@ export interface components {
             readonly filter: components["schemas"]["AutomationEventFilter"];
             /** @enum {string} */
             readonly kind: "event";
+        };
+        /** @enum {string} */
+        readonly AutomationTriggerKind: "schedule" | "manual" | "inbox" | "event";
+        readonly AutomationUnreadRun: {
+            readonly run_id: string;
+            readonly session_id?: string | null;
         };
         readonly BackupCapacity: {
             /** Format: int64 */
@@ -2212,7 +2277,7 @@ export interface components {
                 readonly mode: components["schemas"]["AutomationMode"];
                 readonly model?: string | null;
                 readonly name: string;
-                readonly notification_policy?: components["schemas"]["AutomationNotificationPolicy"] | null;
+                readonly notification_policy: components["schemas"]["AutomationNotificationPolicy"];
                 readonly owner_member_id: string;
                 readonly project_id?: string | null;
                 readonly prompt: string;
@@ -2227,63 +2292,6 @@ export interface components {
                 readonly trigger: components["schemas"]["AutomationTrigger"];
                 /** Format: int64 */
                 readonly updated_at_ms: number;
-            }[];
-            readonly next_cursor?: string | null;
-        };
-        readonly CollectionWindow_AutomationDecision: {
-            readonly authority: components["schemas"]["CollectionWindowAuthority"];
-            readonly items: readonly {
-                readonly automation_id: string;
-                /** Format: int64 */
-                readonly automation_revision: number;
-                /** Format: int64 */
-                readonly created_at_ms: number;
-                readonly decision_id: string;
-                readonly dispatch_id: string;
-                /** Format: int64 */
-                readonly first_scheduled_for_ms: number;
-                readonly frozen_action: unknown;
-                readonly frozen_authority: unknown;
-                /** @description Retained Trigger evidence and a manual request instant when known. */
-                readonly inputs: unknown;
-                /** Format: int64 */
-                readonly last_scheduled_for_ms: number;
-                /** Format: int32 */
-                readonly missed_count: number;
-                readonly mode: components["schemas"]["AutomationMode"];
-                /** Format: int64 */
-                readonly occurred_at_ms: number;
-                readonly page_id?: string | null;
-                readonly proposal_id?: string | null;
-                readonly reason: string;
-                readonly session_id?: string | null;
-                readonly status: components["schemas"]["AutomationDecisionStatus"];
-                readonly trigger_ids: readonly string[];
-                /** Format: int64 */
-                readonly updated_at_ms: number;
-            }[];
-            readonly next_cursor?: string | null;
-        };
-        readonly CollectionWindow_AutomationInboxItem: {
-            readonly authority: components["schemas"]["CollectionWindowAuthority"];
-            readonly items: readonly {
-                readonly archived_assistant_message?: string | null;
-                readonly archived_reason?: string | null;
-                readonly archived_user_message?: string | null;
-                readonly automation_id: string;
-                readonly automation_name?: string | null;
-                /** Format: int64 */
-                readonly created_at_ms: number;
-                readonly description?: string | null;
-                /** @description This run settled without asking for attention. */
-                readonly quiet?: boolean;
-                /** Format: int64 */
-                readonly read_at_ms?: number | null;
-                readonly run_id: string;
-                readonly session_id?: string | null;
-                readonly source_cwd?: string | null;
-                readonly status: components["schemas"]["AutomationRunStatus"];
-                readonly title?: string | null;
             }[];
             readonly next_cursor?: string | null;
         };
@@ -2315,23 +2323,49 @@ export interface components {
             }[];
             readonly next_cursor?: string | null;
         };
+        readonly CollectionWindow_AutomationOccurrence: {
+            readonly authority: components["schemas"]["CollectionWindowAuthority"];
+            readonly items: readonly {
+                /** Format: int64 */
+                readonly archived_at_ms?: number | null;
+                /** Format: int32 */
+                readonly attempts: number;
+                readonly automation_id: string;
+                /** Format: int64 */
+                readonly created_at_ms: number;
+                readonly dispatch_id: string;
+                readonly failure?: components["schemas"]["AutomationFailure"] | null;
+                /** Format: int64 */
+                readonly first_due_at_ms?: number | null;
+                /** Format: int64 */
+                readonly last_due_at_ms?: number | null;
+                readonly matched?: boolean | null;
+                /** Format: int32 */
+                readonly missed_count: number;
+                readonly mode: components["schemas"]["AutomationMode"];
+                /** Format: int64 */
+                readonly occurred_at_ms: number;
+                readonly outcome: components["schemas"]["AutomationOccurrenceOutcome"];
+                readonly page_id?: string | null;
+                readonly reason?: string | null;
+                readonly runs: readonly components["schemas"]["AutomationOccurrenceRun"][];
+                /** Format: int64 */
+                readonly settled_at_ms?: number | null;
+                readonly trigger: components["schemas"]["AutomationTriggerKind"];
+            }[];
+            readonly next_cursor?: string | null;
+        };
         readonly CollectionWindow_AutomationRun: {
             readonly authority: components["schemas"]["CollectionWindowAuthority"];
             readonly items: readonly {
                 readonly agent_selection?: components["schemas"]["AgentWorkSelection"] | null;
-                readonly archived_assistant_message?: string | null;
-                readonly archived_reason?: string | null;
-                readonly archived_user_message?: string | null;
                 readonly automation_id: string;
                 /** Format: int64 */
                 readonly created_at_ms: number;
                 /** @description The decision this Run executes. */
                 readonly dispatch_id?: string | null;
-                readonly inbox_summary?: string | null;
-                readonly inbox_title?: string | null;
+                readonly notification_policy: components["schemas"]["AutomationNotificationPolicy"];
                 readonly page_id?: string | null;
-                /** @description This run settled without asking for attention. */
-                readonly quiet?: boolean;
                 /** Format: int64 */
                 readonly read_at_ms?: number | null;
                 readonly run_id: string;
@@ -2339,8 +2373,11 @@ export interface components {
                 readonly run_revision: number;
                 readonly session_id?: string | null;
                 readonly session_title?: string | null;
+                /** Format: int64 */
+                readonly settled_at_ms?: number | null;
                 readonly source_cwd?: string | null;
-                readonly status: components["schemas"]["AutomationRunStatus"];
+                readonly state: components["schemas"]["AutomationRunState"];
+                readonly summary?: string | null;
                 /** Format: int64 */
                 readonly updated_at_ms: number;
             }[];
@@ -8293,10 +8330,10 @@ export interface components {
                 readonly kind: "complete_lease";
                 readonly lease_id: string;
             } | {
+                readonly failure: components["schemas"]["AutomationFailure"];
                 /** @enum {string} */
                 readonly kind: "fail_lease";
                 readonly lease_id: string;
-                readonly reason_code: string;
                 /** Format: int64 */
                 readonly retry_delay_ms?: number | null;
             } | {
@@ -8306,7 +8343,7 @@ export interface components {
                 /** @enum {string} */
                 readonly kind: "begin_run";
                 readonly message_id?: string | null;
-                readonly notification_policy?: components["schemas"]["AutomationNotificationPolicy"] | null;
+                readonly notification_policy?: components["schemas"]["AutomationNotificationPolicy"];
                 readonly run_id: string;
                 readonly session_id?: string | null;
                 readonly session_title?: string | null;
@@ -8332,26 +8369,11 @@ export interface components {
             } | {
                 /** Format: int64 */
                 readonly expected_revision: number;
-                readonly inbox_summary?: string | null;
-                readonly inbox_title?: string | null;
                 /** @enum {string} */
-                readonly kind: "complete_run_for_review";
-                readonly quiet?: boolean;
+                readonly kind: "settle_run";
                 readonly run_id: string;
-            } | {
-                /** Format: int64 */
-                readonly expected_revision: number;
-                readonly inbox_summary?: string | null;
-                readonly inbox_title?: string | null;
-                /** @enum {string} */
-                readonly kind: "set_run_inbox_item";
-                readonly run_id: string;
-            } | {
-                /** Format: int64 */
-                readonly expected_revision: number;
-                /** @enum {string} */
-                readonly kind: "accept_run";
-                readonly run_id: string;
+                readonly state: components["schemas"]["AutomationRunState"];
+                readonly summary?: string | null;
             } | {
                 /** Format: int64 */
                 readonly expected_revision: number;
@@ -8363,21 +8385,13 @@ export interface components {
                 /** @enum {string} */
                 readonly kind: "mark_all_runs_read";
             } | {
-                readonly archived_assistant_message?: string | null;
-                readonly archived_reason?: string | null;
-                readonly archived_user_message?: string | null;
-                /** Format: int64 */
-                readonly expected_revision: number;
+                readonly dispatch_id: string;
                 /** @enum {string} */
-                readonly kind: "archive_run";
-                readonly quiet?: boolean;
-                readonly run_id: string;
+                readonly kind: "archive_occurrence";
             } | {
-                /** Format: int64 */
-                readonly expected_revision: number;
+                readonly dispatch_id: string;
                 /** @enum {string} */
-                readonly kind: "unarchive_run";
-                readonly run_id: string;
+                readonly kind: "unarchive_occurrence";
             } | {
                 /** Format: int64 */
                 readonly expected_revision: number;
@@ -8885,6 +8899,7 @@ export interface components {
                 readonly session_id: string;
             } | {
                 readonly accepted_at?: string | null;
+                readonly failure?: components["schemas"]["AutomationFailure"] | null;
                 /** @enum {string} */
                 readonly kind: "settle_page_work_launch";
                 readonly launch_id: string;
@@ -9962,9 +9977,13 @@ export interface components {
                 readonly kind: "automation_notification_policy";
                 readonly message_id: string;
             } | {
-                readonly automation_id: string;
                 /** @enum {string} */
-                readonly kind: "automation_decisions";
+                readonly kind: "automation_attention";
+            } | {
+                readonly automation_id: string;
+                readonly include_archived: boolean;
+                /** @enum {string} */
+                readonly kind: "automation_history";
                 readonly window: components["schemas"]["CollectionWindowRequest"];
             } | {
                 /** @enum {string} */
@@ -10010,10 +10029,6 @@ export interface components {
                 readonly include_archived?: boolean | null;
                 /** @enum {string} */
                 readonly kind: "runs";
-                readonly window: components["schemas"]["CollectionWindowRequest"];
-            } | {
-                /** @enum {string} */
-                readonly kind: "inbox";
                 readonly window: components["schemas"]["CollectionWindowRequest"];
             } | {
                 /** @enum {string} */
@@ -11475,7 +11490,7 @@ export interface components {
             readonly store_epoch: string;
         };
         /** @enum {string} */
-        readonly ProblemFix: "reconnect" | "retry" | "open_card";
+        readonly ProblemFix: "reconnect" | "retry" | "open_card" | "open_automation";
         readonly ProjectAppearance: {
             readonly color: components["schemas"]["ProjectMarkerColor"];
             readonly marker: components["schemas"]["ProjectMarker"];
@@ -11812,6 +11827,7 @@ export interface components {
             readonly updated_at: number;
         };
         readonly ProjectWorkspaceCommitValue: {
+            readonly additional_problems_opened?: readonly components["schemas"]["AutomationProblemNotification"][];
             readonly affected_project_ids: readonly string[];
             readonly affected_session_ids: readonly string[];
             readonly affected_thread_ids: readonly string[];
@@ -11823,6 +11839,7 @@ export interface components {
             readonly inbox_tidy?: components["schemas"]["InboxTidyResult"] | null;
             readonly inbox_undo_token?: string | null;
             readonly inbox_write?: components["schemas"]["InboxWriteResult"] | null;
+            readonly problem_opened?: components["schemas"]["AutomationProblemNotification"] | null;
             readonly replaced_chat_folder?: components["schemas"]["ChatFolder"] | null;
         };
         readonly ProjectWorkspaceCreatedPage: {
@@ -12456,6 +12473,7 @@ export interface components {
             readonly session_id: string;
         } | {
             readonly accepted_at?: string | null;
+            readonly failure?: components["schemas"]["AutomationFailure"] | null;
             /** @enum {string} */
             readonly kind: "settle_page_work_launch";
             readonly launch_id: string;
@@ -14372,7 +14390,9 @@ export interface components {
                     readonly automations: readonly components["schemas"]["Automation"][];
                     readonly claimed_leases: readonly components["schemas"]["AutomationLease"][];
                     readonly deleted_run_ids: readonly string[];
+                    readonly dispatch_id?: string | null;
                     readonly page_occurrence_mutation?: components["schemas"]["PageOccurrenceMutationResult"] | null;
+                    readonly problem_opened?: components["schemas"]["AutomationProblemOpened"] | null;
                     readonly reminder_leases: readonly components["schemas"]["ReminderLease"][];
                     readonly reminder_snoozes: readonly components["schemas"]["ReminderSnooze"][];
                     readonly run_bulk?: components["schemas"]["AutomationRunBulkResult"] | null;
@@ -14397,7 +14417,9 @@ export interface components {
                     readonly automations: readonly components["schemas"]["Automation"][];
                     readonly claimed_leases: readonly components["schemas"]["AutomationLease"][];
                     readonly deleted_run_ids: readonly string[];
+                    readonly dispatch_id?: string | null;
                     readonly page_occurrence_mutation?: components["schemas"]["PageOccurrenceMutationResult"] | null;
+                    readonly problem_opened?: components["schemas"]["AutomationProblemOpened"] | null;
                     readonly reminder_leases: readonly components["schemas"]["ReminderLease"][];
                     readonly reminder_snoozes: readonly components["schemas"]["ReminderSnooze"][];
                     readonly run_bulk?: components["schemas"]["AutomationRunBulkResult"] | null;
@@ -14668,6 +14690,7 @@ export interface components {
                 readonly commit: components["schemas"]["CommitIdentity"];
                 readonly delivery?: components["schemas"]["AuthorizedDeliveryPacket"] | null;
                 readonly outcome: {
+                    readonly additional_problems_opened?: readonly components["schemas"]["AutomationProblemNotification"][];
                     readonly affected_project_ids: readonly string[];
                     readonly affected_session_ids: readonly string[];
                     readonly affected_thread_ids: readonly string[];
@@ -14679,6 +14702,7 @@ export interface components {
                     readonly inbox_tidy?: components["schemas"]["InboxTidyResult"] | null;
                     readonly inbox_undo_token?: string | null;
                     readonly inbox_write?: components["schemas"]["InboxWriteResult"] | null;
+                    readonly problem_opened?: components["schemas"]["AutomationProblemNotification"] | null;
                     readonly replaced_chat_folder?: components["schemas"]["ChatFolder"] | null;
                 };
                 readonly receipt: components["schemas"]["ModuleMutationReceipt"] & {
@@ -14690,6 +14714,7 @@ export interface components {
             } | {
                 readonly observed: components["schemas"]["StoreObservation"];
                 readonly outcome: {
+                    readonly additional_problems_opened?: readonly components["schemas"]["AutomationProblemNotification"][];
                     readonly affected_project_ids: readonly string[];
                     readonly affected_session_ids: readonly string[];
                     readonly affected_thread_ids: readonly string[];
@@ -14701,6 +14726,7 @@ export interface components {
                     readonly inbox_tidy?: components["schemas"]["InboxTidyResult"] | null;
                     readonly inbox_undo_token?: string | null;
                     readonly inbox_write?: components["schemas"]["InboxWriteResult"] | null;
+                    readonly problem_opened?: components["schemas"]["AutomationProblemNotification"] | null;
                     readonly replaced_chat_folder?: components["schemas"]["ChatFolder"] | null;
                 };
                 readonly receipt: components["schemas"]["ModuleMutationReceipt"] & {
@@ -14778,9 +14804,15 @@ export interface components {
                     readonly kind: "automation_notification_policy";
                     readonly policy?: components["schemas"]["AutomationNotificationPolicy"] | null;
                 } | {
+                    readonly items: readonly components["schemas"]["AutomationAttention"][];
                     /** @enum {string} */
-                    readonly kind: "automation_decisions";
-                    readonly window: components["schemas"]["CollectionWindow_AutomationDecision"];
+                    readonly kind: "automation_attention";
+                    /** Format: int32 */
+                    readonly unread_total: number;
+                } | {
+                    /** @enum {string} */
+                    readonly kind: "automation_history";
+                    readonly window: components["schemas"]["CollectionWindow_AutomationOccurrence"];
                 } | {
                     /** @enum {string} */
                     readonly kind: "due_work";
@@ -14805,11 +14837,6 @@ export interface components {
                     /** @enum {string} */
                     readonly kind: "runs";
                     readonly window: components["schemas"]["CollectionWindow_AutomationRun"];
-                } | {
-                    /** @enum {string} */
-                    readonly kind: "inbox";
-                    readonly unread_counts: components["schemas"]["AutomationRunUnreadCounts"];
-                    readonly window: components["schemas"]["CollectionWindow_AutomationInboxItem"];
                 } | {
                     /** @enum {string} */
                     readonly kind: "occurrences";

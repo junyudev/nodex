@@ -36,6 +36,7 @@ pub(crate) mod page_workspace;
 #[cfg(test)]
 mod page_workspace_tests;
 mod problems;
+pub(crate) use problems::settle_automation_problem;
 mod sources;
 #[cfg(test)]
 mod sources_tests;
@@ -117,6 +118,19 @@ use crate::infrastructure::writer::{StoreReaders, StoreWriter};
 pub struct ProjectWorkspaceApplyOutcome {
     pub committed: crate::ModuleWriterResult<ProjectWorkspaceCommitValue, ProjectWorkspaceReceipt>,
     pub event: Option<CommittedCoreModuleEvent>,
+}
+
+impl ProjectWorkspaceApplyOutcome {
+    // Attach only to the fresh response. A replay of the sealed receipt must not notify again.
+    fn with_automation_problems(
+        mut self,
+        opened: Vec<nodex_core_contracts::workspace::AutomationProblemNotification>,
+    ) -> Self {
+        let mut openings = opened.into_iter();
+        self.committed.value.problem_opened = openings.next();
+        self.committed.value.additional_problems_opened = openings.collect();
+        self
+    }
 }
 
 pub struct ProjectWorkspaceModule {

@@ -618,6 +618,7 @@ fn remote_members_start_and_accept_work_but_cannot_claim_host_or_agent_authority
             message: None,
         },
         ProjectWorkspaceIntent::SettlePageWorkLaunch {
+            failure: None,
             launch_id: format!("launch:{page}"),
             accepted_at: Some("today".into()),
             rejection: None,

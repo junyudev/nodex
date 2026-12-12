@@ -1798,6 +1798,19 @@ pub(super) fn seal_mutation_with_result(
             &effects.page_ids,
         )?;
     }
+    let event_settled = if matches!(
+        effects.operation_kind,
+        "record_session_execution" | "settle_page_work_launch"
+    ) {
+        super::inbox::event_automation::record_execution_changes(
+            scope,
+            context,
+            operation_id,
+            &effects.session_ids,
+        )?
+    } else {
+        false
+    };
     let target_session_lifecycle = match effects.operation_kind {
         "archive_session" => Some(crate::automation::TargetSessionLifecycle::Archived),
         "delete_session" => Some(crate::automation::TargetSessionLifecycle::Deleted),
@@ -1823,7 +1836,7 @@ pub(super) fn seal_mutation_with_result(
         "threadIds": effects.thread_ids,
         "sessionSummaryScopes": effects.session_summary_scopes,
         "sessionDetailIds": effects.session_detail_ids,
-        "inboxChanged": effects.operation_kind.starts_with("inbox_"),
+        "inboxChanged": event_settled || effects.operation_kind.starts_with("inbox_"),
     });
     let projection_impact = expand_database_coordinates(
         connection,

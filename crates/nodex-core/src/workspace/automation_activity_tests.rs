@@ -212,7 +212,7 @@ fn clock_modes_share_decisions_filter_scope_and_frozen_name_and_subject() {
                 label: name.into()
             })
         );
-        assert!(row.reason.as_ref().is_some_and(|reason| !reason.is_empty()));
+        assert!(row.reason.is_none());
         assert!(row.evidence.get("frozen_action").is_none());
         assert!(row.evidence.get("prompt").is_none());
     }
@@ -319,12 +319,16 @@ fn held_and_confirmed_automation_work_are_each_one_activity_transition() {
         "The Automation fact replaces its generic routing proposal"
     );
     let proposal = automation_row(&held, "ask").clone();
-    automation(
+    let admission = automation(
         &w,
         "confirm-held",
         AutomationIntent::DispatchNow {
             automation_id: "ask".into(),
         },
+    );
+    assert_eq!(
+        admission.committed.value.dispatch_id.as_deref(),
+        proposal.evidence["decision_id"].as_str()
     );
     let confirmed = decisions(&w);
     assert_eq!(confirmed, vec![proposal]);
@@ -339,6 +343,81 @@ fn held_and_confirmed_automation_work_are_each_one_activity_transition() {
             .map(|item| item.page_id.as_str()),
         Some("page:ask")
     );
+    let AutomationReadValue::DueWork { plan } =
+        AutomationModule::new("profile-1", "library-1", &w.kernel)
+            .read(
+                &context(),
+                ModuleReadRequest {
+                    contract_version: AUTOMATION_CONTRACT_VERSION,
+                    read: AutomationRead::DueWork {
+                        lane: nodex_core_contracts::automation::AutomationDueWorkLane::Automations,
+                    },
+                },
+            )
+            .unwrap()
+            .value
+    else {
+        panic!("due")
+    };
+    let lease = automation(
+        &w,
+        "claim-confirmed",
+        AutomationIntent::ClaimDue {
+            work_token: plan.work_token.unwrap(),
+            limit: 1,
+            lease_duration_ms: 60000,
+        },
+    )
+    .committed
+    .value
+    .claimed_leases
+    .remove(0);
+    let result = automation(
+        &w,
+        "fail-confirmed",
+        AutomationIntent::FailLease {
+            lease_id: lease.lease_id,
+            retry_delay_ms: None,
+            failure: nodex_core_contracts::automation::AutomationFailure {
+                stage: nodex_core_contracts::automation::AutomationFailureStage::Admission,
+                code: nodex_core_contracts::automation::AutomationFailureCode::NoFolder,
+                params: Default::default(),
+                detail: None,
+            },
+        },
+    );
+    let opened = result.committed.value.problem_opened.unwrap();
+    let problems = || {
+        activity(
+            &w,
+            ProjectWorkspaceInboxScope::All,
+            ActivityFilter::Problems,
+            None,
+            10,
+        )
+        .items
+    };
+    assert!(problems().is_empty());
+    let facts = decisions(&w);
+    let failed = settlement(&facts, "ask");
+    assert_eq!(failed.evidence["failure"]["code"], "no_folder");
+    assert!(failed.reason.is_some());
+    automation(
+        &w,
+        "delete-failed",
+        AutomationIntent::DeleteAutomation {
+            automation_id: "ask".into(),
+            expected_revision: 1,
+        },
+    );
+    let resolved = problems();
+    assert_eq!(resolved.len(), 1);
+    assert_eq!(
+        resolved[0].id,
+        format!("problem-resolved:{}", opened.problem_id)
+    );
+    assert_eq!(resolved[0].description, "Problem resolved");
+    assert!(resolved[0].reason.is_some());
 }
 
 #[test]
@@ -443,7 +522,8 @@ fn a_renamed_automation_keeps_the_original_proposal_label_after_confirmation() {
             &context(),
             ModuleReadRequest {
                 contract_version: AUTOMATION_CONTRACT_VERSION,
-                read: AutomationRead::AutomationDecisions {
+                read: AutomationRead::AutomationHistory {
+                    include_archived: false,
                     automation_id: "ask".into(),
                     window: CollectionWindowRequest {
                         after: None,
@@ -453,11 +533,17 @@ fn a_renamed_automation_keeps_the_original_proposal_label_after_confirmation() {
             },
         )
         .unwrap();
-    let AutomationReadValue::AutomationDecisions { window } = snapshot.value else {
+    let AutomationReadValue::AutomationHistory { window } = snapshot.value else {
         panic!("Automation decision")
     };
-    assert_eq!(window.items[0].frozen_action["name"], "Renamed review");
-    assert_eq!(window.items[0].automation_revision, 2);
+    assert_eq!(
+        window.items[0].dispatch_id,
+        proposed.evidence["decision_id"]
+    );
+    assert_eq!(
+        window.items[0].trigger,
+        nodex_core_contracts::automation::AutomationTriggerKind::Inbox
+    );
 }
 
 #[test]
@@ -499,7 +585,7 @@ fn a_confirmed_automation_start_hydrates_the_bound_runs_chat_and_title() {
                 effort: None,
             }),
             message_id: None,
-            notification_policy: None,
+            notification_policy: Default::default(),
             run_id: "confirmed-run".into(),
             automation_id: "ask".into(),
             dispatch_id: Some(dispatch.into()),

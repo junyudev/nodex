@@ -4836,12 +4836,12 @@ CREATE TABLE problems (
   page_id TEXT REFERENCES pages(block_id) ON DELETE CASCADE,
   project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
   scope TEXT NOT NULL,
-  kind TEXT NOT NULL CHECK(kind IN ('source_failing','delivery_failing','delivery_unresolved','channel_failing','credential_invalid')),
+  kind TEXT NOT NULL CHECK(kind IN ('source_failing','delivery_failing','delivery_unresolved','channel_failing','credential_invalid','automation_failing')),
   first_failure_at_ms INTEGER NOT NULL,
   last_failure_at_ms INTEGER NOT NULL,
   consecutive_failures INTEGER NOT NULL CHECK(consecutive_failures>0),
   summary TEXT NOT NULL,
-  fix TEXT NOT NULL CHECK(fix IN ('reconnect','retry','open_card')),
+  fix TEXT NOT NULL CHECK(fix IN ('reconnect','retry','open_card','open_automation')),
   evidence_json TEXT NOT NULL CHECK(json_valid(evidence_json)),
   opened_at_ms INTEGER,
   resolved_at_ms INTEGER
@@ -5369,7 +5369,7 @@ CREATE TABLE automations (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   automation_revision INTEGER NOT NULL DEFAULT 1 CHECK (automation_revision >= 1),
-  notification_policy TEXT CHECK (notification_policy IS NULL OR notification_policy = 'failed_runs_only'),
+  notification_policy TEXT NOT NULL DEFAULT 'when_reported' CHECK(notification_policy IN ('when_reported','every_run')),
   project_id TEXT CHECK (project_id IS NULL OR (project_id = trim(project_id) AND length(project_id) BETWEEN 1 AND 512)),
   agent_backend_driver TEXT NOT NULL DEFAULT 'codex' CHECK (agent_backend_driver = trim(agent_backend_driver) AND length(agent_backend_driver) BETWEEN 1 AND 64),
   agent_backend_instance_id TEXT NOT NULL DEFAULT 'codex' CHECK (agent_backend_instance_id = trim(agent_backend_instance_id) AND length(agent_backend_instance_id) BETWEEN 1 AND 64),
@@ -5408,28 +5408,25 @@ CREATE TABLE automation_execution_runs (
   agent_selection_json TEXT CHECK(agent_selection_json IS NULL OR json_valid(agent_selection_json)),
   page_id TEXT REFERENCES pages(block_id) ON DELETE SET NULL,
   message_id TEXT,
-  notification_policy TEXT CHECK(notification_policy IS NULL OR notification_policy='failed_runs_only'),
+  notification_policy TEXT NOT NULL DEFAULT 'when_reported' CHECK(notification_policy IN ('when_reported','every_run')),
   run_id TEXT PRIMARY KEY,
   automation_id TEXT NOT NULL,
   session_id TEXT,
-  status TEXT NOT NULL,
+  state TEXT NOT NULL CHECK(state IN ('starting','running','quiet','reported','failed','stopped')),
   read_at INTEGER,
   session_title TEXT,
   source_cwd TEXT,
-  inbox_title TEXT,
-  inbox_summary TEXT,
-  archived_user_message TEXT,
-  archived_assistant_message TEXT,
-  archived_reason TEXT,
+  settled_at_ms INTEGER,
+  summary TEXT CHECK(summary IS NULL OR length(summary)<=2000),
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   run_revision INTEGER NOT NULL DEFAULT 1 CHECK (run_revision >= 1),
   admission_hash TEXT NOT NULL CHECK (length(admission_hash) = 64 AND admission_hash NOT GLOB '*[^0-9a-f]*'),
   dispatch_id TEXT,
-  quiet INTEGER NOT NULL DEFAULT 0 CHECK (quiet IN (0, 1) AND (quiet = 0 OR (read_at IS NOT NULL AND status <> 'IN_PROGRESS'))),
   CHECK (length(run_id) BETWEEN 1 AND 512 AND run_id = trim(run_id)),
   CHECK (session_id IS NULL OR (length(session_id) BETWEEN 1 AND 512 AND session_id = trim(session_id))),
-  CHECK (status IN ('IN_PROGRESS', 'PENDING_REVIEW', 'ACCEPTED', 'ARCHIVED'))
+  CHECK (state <> 'quiet' OR read_at IS NOT NULL),
+  CHECK ((state IN ('starting','running')) = (settled_at_ms IS NULL))
 ) WITHOUT ROWID, STRICT;
 CREATE TABLE automation_decisions (
   dispatch_id TEXT PRIMARY KEY,
@@ -5439,7 +5436,8 @@ CREATE TABLE automation_decisions (
   page_id TEXT,
   automation_revision INTEGER NOT NULL DEFAULT 1,
   mode TEXT NOT NULL DEFAULT 'ask_first' CHECK(mode IN ('dry_run','ask_first','run')),
-  reason TEXT NOT NULL DEFAULT 'Clock condition matched',
+  trigger TEXT NOT NULL DEFAULT 'schedule' CHECK(trigger IN ('manual','schedule','inbox','event')),
+  reason TEXT,
   frozen_action_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(frozen_action_json)),
   frozen_authority_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(frozen_authority_json)),
   inbox_project_id TEXT,
@@ -5451,7 +5449,9 @@ CREATE TABLE automation_decisions (
   admission_agent_json TEXT CHECK (admission_agent_json IS NULL OR json_valid(admission_agent_json)),
   admitted_at_ms INTEGER,
   due_at_ms INTEGER,
-  failure_message TEXT,
+  failure_json TEXT CHECK(failure_json IS NULL OR json_valid(failure_json)),
+  archived_at_ms INTEGER,
+  settled_at_ms INTEGER,
   created_at_ms INTEGER NOT NULL,
   updated_at_ms INTEGER NOT NULL
 , waiting_in_inbox INTEGER NOT NULL DEFAULT 0
@@ -5549,9 +5549,20 @@ CREATE INDEX idx_inbox_entries_source_session ON inbox_entries(library_id, sourc
 CREATE INDEX idx_inbox_proposals_state ON inbox_proposals(library_id, state, confirmed_at);
 CREATE INDEX idx_inbox_proposals_dispatch_session ON inbox_proposals(dispatch_session_id)
   WHERE dispatch_session_id IS NOT NULL;
-CREATE INDEX automation_execution_runs_definition_status_created
-  ON automation_execution_runs(automation_id, status, created_at DESC);
-CREATE INDEX automation_execution_runs_unread ON automation_execution_runs(read_at, status, updated_at);
+CREATE INDEX automation_execution_runs_definition_state_created
+  ON automation_execution_runs(automation_id, state, created_at DESC);
+CREATE INDEX automation_execution_runs_unread ON automation_execution_runs(automation_id,created_at DESC,run_id) WHERE read_at IS NULL AND state='reported';
+CREATE INDEX automation_execution_runs_page ON automation_execution_runs(page_id) WHERE page_id IS NOT NULL;
+CREATE INDEX automation_decisions_history ON automation_decisions(automation_id,CASE WHEN trigger IN ('inbox','manual') THEN COALESCE(admitted_at_ms,created_at_ms) ELSE first_scheduled_for_ms END DESC,dispatch_id);
+CREATE TRIGGER automation_decision_settled AFTER UPDATE OF status ON automation_decisions WHEN NEW.status<>OLD.status
+BEGIN
+ UPDATE automation_decisions SET settled_at_ms=CASE WHEN NEW.status IN ('completed','failed','withdrawn','skipped') THEN NEW.updated_at_ms END WHERE dispatch_id=NEW.dispatch_id;
+END;
+CREATE TRIGGER automation_problem_resolve_on_edit AFTER UPDATE OF automation_revision ON automations WHEN NEW.automation_revision<>OLD.automation_revision
+BEGIN
+ UPDATE problems SET resolved_at_ms=NEW.updated_at,evidence_json=json_set(evidence_json,'$.resolution',CASE NEW.status WHEN 'DELETED' THEN 'Automation deleted' WHEN 'PAUSED' THEN 'Automation paused' ELSE 'Automation updated' END)
+ WHERE kind='automation_failing' AND scope=NEW.automation_id AND resolved_at_ms IS NULL;
+END;
 CREATE INDEX automation_execution_runs_session_created
   ON automation_execution_runs(session_id, created_at DESC, run_id);
 CREATE TRIGGER automation_run_identity_guard
@@ -5670,6 +5681,9 @@ JOIN activity_page_scopes scope ON scope.page_id=page.block_id
 LEFT JOIN projects project ON project.id=scope.project_id
 WHERE json_extract(episode.signature,'$[0].kind')='member'
   AND (scope.project_id IS NULL OR project.lifecycle='active')
+  AND NOT (json_extract(episode.signature,'$[1]')='failed' AND (
+    EXISTS(SELECT 1 FROM automation_execution_runs run WHERE run.page_id=page.block_id AND run.state='failed')
+    OR EXISTS(SELECT 1 FROM automation_decisions d WHERE d.page_id=page.block_id AND d.status='failed')))
   AND (json_extract(episode.signature,'$[1]') IN ('question','approval','review','blocked','failed','stalled','reply')
        OR (json_extract(episode.signature,'$[1]')='ready_to_start' AND EXISTS(
          SELECT 1 FROM data_source_page_memberships membership JOIN data_source_relation_edges edge ON edge.source_membership_id=membership.id AND edge.property_id='blocked_by'
@@ -5690,7 +5704,7 @@ CREATE TRIGGER automations_owner_removed AFTER UPDATE OF lifecycle ON members WH
 BEGIN
  UPDATE automations SET status='DELETED',next_run_at=NULL,automation_revision=automation_revision+1,updated_at=MAX(updated_at,CAST(unixepoch('subsec')*1000 AS INTEGER)) WHERE owner_member_id=NEW.id AND status<>'DELETED';
  UPDATE automation_execution_leases SET status='cancelled',settled_at_ms=MAX(claimed_at_ms,CAST(unixepoch('subsec')*1000 AS INTEGER)),reason_code='automation_owner_removed' WHERE status='claimed' AND (automation_id IN(SELECT automation_id FROM automations WHERE owner_member_id=NEW.id) OR dispatch_id IN(SELECT dispatch_id FROM automation_decisions WHERE json_extract(frozen_authority_json,'$.owner_member_id')=NEW.id));
- UPDATE automation_decisions SET status='withdrawn',waiting_in_inbox=0,due_at_ms=NULL,reason='Automation Owner is unavailable',updated_at_ms=MAX(created_at_ms,CAST(unixepoch('subsec')*1000 AS INTEGER)) WHERE (status IN('held','admitted') OR waiting_in_inbox=1) AND (automation_id IN(SELECT automation_id FROM automations WHERE owner_member_id=NEW.id) OR dispatch_id IN(SELECT dispatch_id FROM automation_decisions WHERE json_extract(frozen_authority_json,'$.owner_member_id')=NEW.id));
+ UPDATE automation_decisions SET status='withdrawn',waiting_in_inbox=0,due_at_ms=NULL,updated_at_ms=MAX(created_at_ms,CAST(unixepoch('subsec')*1000 AS INTEGER)) WHERE (status IN('held','admitted') OR waiting_in_inbox=1) AND (automation_id IN(SELECT automation_id FROM automations WHERE owner_member_id=NEW.id) OR dispatch_id IN(SELECT dispatch_id FROM automation_decisions WHERE json_extract(frozen_authority_json,'$.owner_member_id')=NEW.id));
 END;
 CREATE TRIGGER automation_decisions_name_immutable BEFORE UPDATE OF automation_name ON automation_decisions WHEN OLD.automation_name<>'' AND NEW.automation_name IS NOT OLD.automation_name BEGIN SELECT RAISE(ABORT,'Automation decision names are immutable'); END;
 CREATE TRIGGER intake_disposition_confirmed AFTER UPDATE OF confirmed_at ON inbox_proposals
@@ -5784,17 +5798,17 @@ SELECT 'handback:'||h.receipt_id||':'||link.page_id,d.library_id,link.page_id,s.
 FROM chat_message_handbacks h JOIN chat_message_deliveries d ON d.delivery_id=h.delivery_id JOIN chat_message_handback_pages link ON link.receipt_id=h.receipt_id JOIN activity_page_scopes s ON s.page_id=link.page_id
 UNION ALL
 SELECT 'problem-open:'||p.id,p.library_id,p.page_id,p.project_id,strftime('%Y-%m-%dT%H:%M:%fZ',p.opened_at_ms/1000.0,'unixepoch'),json_object('type','service','kind','sources'),p.summary,json_extract(p.evidence_json,'$.reason'),NULL,json_extract(p.evidence_json,'$.url'),json_object('problem_id',p.id,'kind',p.kind,'fix',p.fix,'source_id',p.source_id,'count',p.consecutive_failures,'scope',p.scope),'problems'
-FROM problems p WHERE p.opened_at_ms IS NOT NULL
+FROM problems p WHERE p.opened_at_ms IS NOT NULL AND p.kind<>'automation_failing'
 UNION ALL
-SELECT 'problem-resolved:'||p.id,p.library_id,p.page_id,p.project_id,strftime('%Y-%m-%dT%H:%M:%fZ',p.resolved_at_ms/1000.0,'unixepoch'),json_object('type','service','kind','sources'),'Resolved: '||p.summary,'Recovered successfully',NULL,json_extract(p.evidence_json,'$.url'),json_object('problem_id',p.id,'kind',p.kind,'source_id',p.source_id,'count',p.consecutive_failures,'scope',p.scope),'problems'
+SELECT 'problem-resolved:'||p.id,p.library_id,p.page_id,p.project_id,strftime('%Y-%m-%dT%H:%M:%fZ',p.resolved_at_ms/1000.0,'unixepoch'),json_object('type','service','kind','sources'),'Resolved: '||p.summary,COALESCE(json_extract(p.evidence_json,'$.resolution'),'Recovered successfully'),NULL,json_extract(p.evidence_json,'$.url'),json_object('problem_id',p.id,'kind',p.kind,'source_id',p.source_id,'count',p.consecutive_failures,'scope',p.scope),'problems'
 FROM problems p WHERE p.opened_at_ms IS NOT NULL AND p.resolved_at_ms IS NOT NULL
 UNION ALL
 SELECT phase.kind||':'||decision.dispatch_id,owner.library_id,decision.page_id,automation.scope_project_id,
  strftime('%Y-%m-%dT%H:%M:%fZ',(CASE phase.kind WHEN 'automation' THEN decision.created_at_ms ELSE decision.updated_at_ms END)/1000.0,'unixepoch'),
  decision.actor_json,'Automation decision',
  CASE WHEN phase.kind='automation' AND decision.status IN ('skipped','withdrawn','failed') THEN NULL
-   ELSE COALESCE(decision.failure_message,NULLIF(decision.reason,'')) END,NULL,NULL,
- json_object('decision_id',decision.dispatch_id,'automation_id',decision.automation_id,
+   ELSE decision.reason END,NULL,NULL,
+ json_object('decision_id',decision.dispatch_id,'automation_id',decision.automation_id,'failure',json(CASE WHEN phase.kind='automation-settlement' THEN decision.failure_json END),
    'mode',decision.mode,'manual',json(CASE WHEN decision.admitted_at_ms IS NOT NULL AND decision.page_id IS NULL THEN 'true' ELSE 'false' END),'status',CASE WHEN phase.kind='automation' AND decision.admitted_at_ms IS NOT NULL AND decision.page_id IS NULL THEN 'admitted' WHEN phase.kind='automation' THEN CASE decision.mode WHEN 'dry_run' THEN 'completed' WHEN 'ask_first' THEN 'held' ELSE 'admitted' END ELSE decision.status END,'automation_revision',decision.automation_revision,
    'first_due_at_ms',decision.first_scheduled_for_ms,'last_due_at_ms',decision.last_scheduled_for_ms,
    'missed_count',decision.missed_count),'decisions'
@@ -5802,7 +5816,7 @@ FROM automation_decisions decision JOIN automations automation ON automation.aut
 JOIN members owner ON owner.id=automation.owner_member_id
 JOIN (SELECT 'automation' AS kind UNION ALL SELECT 'automation-settlement') phase
   ON phase.kind='automation' OR decision.status IN ('skipped','withdrawn','failed')
-WHERE decision.assessment_json IS NULL AND (phase.kind='automation-settlement'
+WHERE (decision.assessment_json IS NULL OR (phase.kind='automation-settlement' AND decision.status='failed')) AND (phase.kind='automation-settlement'
  OR (decision.mode='dry_run' AND decision.status='completed')
  OR decision.admitted_at_ms IS NOT NULL
  OR decision.page_id IS NOT NULL
@@ -5909,7 +5923,9 @@ WHERE (rows.row_kind='turn' AND member.id=json_extract(episode.signature,'$[0].m
         json_extract(episode.signature,'$[0].kind')='members' OR member.id=json_extract(episode.signature,'$[0].member_id')
       ELSE member.id IN (entry.author_member_id,json_extract(work.value_json,'$.owner'))
         OR NOT EXISTS(SELECT 1 FROM members owner WHERE owner.id=json_extract(work.value_json,'$.owner') AND owner.lifecycle='active') END)
- OR rows.row_kind='problem';
+ OR (rows.row_kind='problem' AND NOT EXISTS(
+   SELECT 1 FROM problems p JOIN automations a ON a.automation_id=p.scope
+   WHERE p.id=rows.page_id AND p.kind='automation_failing' AND a.owner_member_id<>member.id));
 CREATE TABLE inbox_deferrals (
   page_id TEXT NOT NULL REFERENCES pages(block_id) ON DELETE CASCADE,
   member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
@@ -6223,4 +6239,4 @@ CREATE INDEX library_import_items_by_parent ON library_import_items(import_id, p
 CREATE UNIQUE INDEX library_import_items_by_dependency ON library_import_items(import_id, dependency_key)
   WHERE dependency_key IS NOT NULL;
 
-PRAGMA user_version=230;
+PRAGMA user_version=231;

@@ -145,6 +145,7 @@ pub enum ProblemFix {
     Reconnect,
     Retry,
     OpenCard,
+    OpenAutomation,
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 pub struct ChannelOutboxItem {

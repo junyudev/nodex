@@ -42,6 +42,7 @@ pub(super) fn apply(
     let mut sessions = Vec::new();
     let mut pages = Vec::new();
     let mut status_receipt = None;
+    let mut opened = Vec::new();
     let mut catalog_changed = true;
     if !matches!(
         intent,
@@ -311,6 +312,17 @@ pub(super) fn apply(
             status_receipt = supersede_ready_reports(
                 connection, library, context, operation, session_id, &captures, &now,
             )?;
+            if let Some(receipt) = super::inbox::event_automation::observe_event(
+                connection,
+                context,
+                operation,
+                session_id,
+                observation,
+                &mut opened,
+                &now,
+            )? {
+                status_receipt = Some(receipt);
+            }
             catalog_changed |= status_receipt.is_some();
             sessions.push(session_id.clone());
         }
@@ -355,6 +367,7 @@ pub(super) fn apply(
         effects.absorb_database(receipt);
     }
     finish_mutation(connection, context, epoch, operation, hash, effects)
+        .map(|result| result.with_automation_problems(opened))
 }
 
 fn validate_observation(observation: &SessionExecutionObservation) -> Result<(), StoreError> {

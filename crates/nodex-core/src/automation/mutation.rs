@@ -6,9 +6,9 @@ use nodex_core_contracts::automation::{
     Automation, AutomationCommitValue, AutomationDueWorkPlan, AutomationEvent, AutomationEventKind,
     AutomationExecutionEnvironment, AutomationExecutionKind, AutomationInitialStatus,
     AutomationInput, AutomationIntent, AutomationLease, AutomationLeaseStatus, AutomationMode,
-    AutomationNotificationPolicy, AutomationNotificationPreference, AutomationReceipt,
-    AutomationRun, AutomationRunBulkResult, AutomationStatus, AutomationTrigger,
-    AutomationTriggerInput, PageOccurrenceMutationResult, ReminderLease, ReminderSnooze,
+    AutomationNotificationPolicy, AutomationReceipt, AutomationRun, AutomationRunBulkResult,
+    AutomationStatus, AutomationTrigger, AutomationTriggerInput, PageOccurrenceMutationResult,
+    ReminderLease, ReminderSnooze,
 };
 use nodex_core_contracts::{
     AdapterKind, BoundModuleContext, CoreModuleEventPayload, ModuleApplyRequest,
@@ -43,7 +43,6 @@ const MAX_CWDS: usize = 128;
 const MAX_PATH_BYTES: usize = 16 * 1024;
 const MAX_MODEL_BYTES: usize = 512;
 const MAX_REASONING_EFFORT_BYTES: usize = 64;
-const MAX_REASON_CODE_BYTES: usize = 128;
 const MAX_CLAIM_LIMIT: u32 = 100;
 const MAX_ACTIVE_DEFINITIONS: usize = 200;
 const MIN_LEASE_DURATION_MS: u64 = 1_000;
@@ -54,7 +53,7 @@ struct NormalizedDefinition {
     kind: AutomationExecutionKind,
     project_id: Option<String>,
     target_session_id: Option<String>,
-    notification_policy: Option<AutomationNotificationPolicy>,
+    notification_policy: AutomationNotificationPolicy,
     name: String,
     prompt: String,
     model: Option<String>,
@@ -67,6 +66,8 @@ struct NormalizedDefinition {
 }
 
 struct MutationEffects {
+    dispatch_id: Option<String>,
+    problem_opened: Option<nodex_core_contracts::automation::AutomationProblemOpened>,
     operation_kind: &'static str,
     automation_ids: Vec<String>,
     definitions: Vec<Automation>,
@@ -214,6 +215,18 @@ pub(super) fn apply(
                 intent,
                 matches!(&request.intent, AutomationIntent::AgentCommand { .. }),
             )?;
+            if matches!(
+                intent,
+                AutomationIntent::ArchiveOccurrence { .. }
+                    | AutomationIntent::UnarchiveOccurrence { .. }
+            ) && !matches!(context.actor, nodex_core_contracts::Actor::Member { .. })
+            {
+                return Err(StoreError::new(
+                    StoreErrorCode::Unauthorized,
+                    "Only a person can archive an Automation occurrence",
+                    false,
+                ));
+            }
             // Current Turn authority is revalidated above; retries bind the semantic
             // command to its actor Project, not to a particular Turn episode.
             let fingerprint =
@@ -271,6 +284,7 @@ pub(super) fn apply(
                 >(stored.result)
                 .map_err(|_| corrupt("Stored Automation receipt is invalid"))?;
                 committed.receipt.mutation.duplicate = true;
+                committed.value.problem_opened = None;
                 if let Some(result) = committed.value.page_occurrence_mutation.as_mut() {
                     result.duplicate = true;
                 }
@@ -325,7 +339,7 @@ pub(super) fn apply(
                         kind: current.kind,
                         project_id: current.project_id,
                         target_session_id: current.target_session_id,
-                        notification_policy: AutomationNotificationPreference::Preserve,
+                        notification_policy: None,
                         mode: None,
                         runbook_page_id: current.runbook_page_id,
                         name: current.name,
@@ -438,7 +452,7 @@ pub(super) fn apply(
                 AutomationIntent::FailLease {
                     lease_id,
                     retry_delay_ms,
-                    reason_code,
+                    failure,
                 } => settle_lease(
                     transaction,
                     &library_id,
@@ -448,7 +462,7 @@ pub(super) fn apply(
                     &request_hash,
                     lease_id,
                     *retry_delay_ms,
-                    Some(reason_code),
+                    Some(failure),
                 ),
                 intent @ (AutomationIntent::SnoozeReminder { .. }
                 | AutomationIntent::ClaimDueReminders { .. }
@@ -469,6 +483,8 @@ pub(super) fn apply(
                         &request.operation_id,
                         &request_hash,
                         MutationEffects {
+                            dispatch_id: None,
+                            problem_opened: None,
                             operation_kind: effects.operation_kind,
                             automation_ids: Vec::new(),
                             definitions: Vec::new(),
@@ -533,6 +549,8 @@ pub(super) fn apply(
                                 &context,
                                 &request.operation_id,
                                 MutationEffects {
+                                    dispatch_id: None,
+                                    problem_opened: None,
                                     operation_kind: effects.operation_kind,
                                     automation_ids: Vec::new(),
                                     definitions: Vec::new(),
@@ -562,13 +580,11 @@ pub(super) fn apply(
                 | AutomationIntent::RecordHistoricalRun { .. }
                 | AutomationIntent::BindRunSession { .. }
                 | AutomationIntent::SetRunSessionTitle { .. }
-                | AutomationIntent::CompleteRunForReview { .. }
-                | AutomationIntent::SetRunInboxItem { .. }
-                | AutomationIntent::AcceptRun { .. }
+                | AutomationIntent::SettleRun { .. }
                 | AutomationIntent::SetRunReadState { .. }
                 | AutomationIntent::MarkAllRunsRead
-                | AutomationIntent::ArchiveRun { .. }
-                | AutomationIntent::UnarchiveRun { .. }
+                | AutomationIntent::ArchiveOccurrence { .. }
+                | AutomationIntent::UnarchiveOccurrence { .. }
                 | AutomationIntent::DeleteRun { .. }
                 | AutomationIntent::SettleInterruptedRuns) => {
                     let mut chat_list_sessions = match intent {
@@ -596,6 +612,8 @@ pub(super) fn apply(
                         &request.operation_id,
                         &request_hash,
                         MutationEffects {
+                            dispatch_id: None,
+                            problem_opened: None,
                             operation_kind: effects.operation_kind,
                             automation_ids: effects.automation_ids,
                             definitions: Vec::new(),
@@ -693,6 +711,8 @@ fn reschedule_definition(
         operation_id,
         request_hash,
         MutationEffects {
+            dispatch_id: None,
+            problem_opened: None,
             operation_kind: "reschedule_definition",
             automation_ids: vec![automation_id.to_owned()],
             definitions: vec![stored],
@@ -737,11 +757,17 @@ fn dispatch_now(
     };
     let held = definition.held_decision.is_some();
     let (now_ms, committed_at) = core_now(connection)?;
+    let dispatch = definition
+        .held_decision
+        .as_ref()
+        .map(|d| d.dispatch_id.clone())
+        .unwrap_or_else(|| {
+            format!(
+                "automation-manual:{}",
+                sha256(format!("{operation_id}:{automation_id}").as_bytes())
+            )
+        });
     if !held {
-        let dispatch = format!(
-            "automation-manual:{}",
-            sha256(format!("{operation_id}:{automation_id}").as_bytes())
-        );
         super::clock::record_manual(connection, &context.actor, &definition, &dispatch, now_ms)?;
         let next = if definition.status == AutomationStatus::Active {
             scheduled_next_for_stored(connection, &definition, now_ms)?
@@ -763,6 +789,8 @@ fn dispatch_now(
         operation_id,
         request_hash,
         MutationEffects {
+            dispatch_id: Some(dispatch),
+            problem_opened: None,
             operation_kind: if held {
                 "dispatch_held_automation"
             } else {
@@ -904,6 +932,8 @@ fn create_definition(
         operation_id,
         request_hash,
         MutationEffects {
+            dispatch_id: None,
+            problem_opened: None,
             operation_kind,
             automation_ids: vec![stored_id],
             definitions: vec![stored],
@@ -993,7 +1023,7 @@ fn insert_definition(
             definition.local_environment_config_path,
             trigger.next_run_at,
             now_ms,
-            definition.notification_policy.map(|_| "failed_runs_only"),
+            definition.notification_policy.as_str(),
             definition.project_id,
             mode_literal(mode),
             input.runbook_page_id,
@@ -1050,8 +1080,12 @@ fn update_definition(
     if current.status == AutomationStatus::Deleted {
         require_active_definition_capacity(connection)?;
     }
-    let definition =
-        normalize_definition(connection, library_id, input, current.notification_policy)?;
+    let definition = normalize_definition(
+        connection,
+        library_id,
+        input,
+        Some(current.notification_policy),
+    )?;
     require_unique_active_heartbeat(connection, automation_id, status, &definition)?;
     let (now_ms, committed_at) = core_now(connection)?;
     let trigger = prepare_trigger(
@@ -1103,7 +1137,7 @@ fn update_definition(
             now_ms,
             automation_id,
             expected_revision,
-            definition.notification_policy.map(|_| "failed_runs_only"),
+            definition.notification_policy.as_str(),
             definition.project_id,
             mode_literal(input.mode.unwrap_or(current.mode)),
             input.runbook_page_id,
@@ -1148,6 +1182,8 @@ fn update_definition(
         operation_id,
         request_hash,
         MutationEffects {
+            dispatch_id: None,
+            problem_opened: None,
             operation_kind: "update_definition",
             automation_ids: vec![automation_id.to_owned()],
             definitions: vec![stored],
@@ -1216,6 +1252,8 @@ fn delete_definition(
         operation_id,
         request_hash,
         MutationEffects {
+            dispatch_id: None,
+            problem_opened: None,
             operation_kind: "delete_definition",
             automation_ids: vec![automation_id.to_owned()],
             definitions: vec![stored],
@@ -1437,6 +1475,8 @@ fn claim_due(
         operation_id,
         request_hash,
         MutationEffects {
+            dispatch_id: None,
+            problem_opened: None,
             operation_kind: "claim_due",
             automation_ids,
             definitions,
@@ -1470,12 +1510,21 @@ fn settle_lease(
     request_hash: &str,
     lease_id: &str,
     retry_delay_ms: Option<u64>,
-    reason_code: Option<&String>,
+    failure: Option<&nodex_core_contracts::automation::AutomationFailure>,
 ) -> Result<AutomationApplyOutcome, StoreError> {
     validate_id("lease_id", lease_id)?;
-    let reason_code = reason_code
-        .map(|value| normalize_reason_code(value))
-        .transpose()?;
+    let failure = failure.map(super::failure::normalize).transpose()?;
+    let failure_json = failure
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|_| invalid("Invalid Automation failure"))?;
+    let reason_code = failure
+        .as_ref()
+        .map(|f| serde_json::to_value(f.code))
+        .transpose()
+        .map_err(|_| invalid("Invalid Automation failure code"))?;
+    let reason_code = reason_code.as_ref().and_then(serde_json::Value::as_str);
     if retry_delay_ms.is_some_and(|delay| delay > MAX_RETRY_DELAY_MS) {
         return Err(invalid("Automation retry delay exceeds its bound"));
     }
@@ -1527,7 +1576,7 @@ fn settle_lease(
             &lease.dispatch_id,
             failed,
             retry_at_ms,
-            reason_code.as_deref(),
+            failure.as_ref(),
             now_ms,
             &committed_at,
         )?;
@@ -1559,7 +1608,21 @@ fn settle_lease(
             params![next_run, failed, now_ms, lease.automation_id],
         )?;
     }
-    connection.execute("UPDATE automation_decisions SET status=?2,updated_at_ms=?3 WHERE dispatch_id=?1 AND page_id IS NULL AND admitted_at_ms IS NULL",params![lease.dispatch_id,if failed {"failed"} else {"completed"},now_ms])?;
+    if lease.purpose == nodex_core_contracts::automation::AutomationLeasePurpose::Hold {
+        super::clock::record_failed_hold(connection, &definition, &lease, now_ms)?;
+    }
+    connection.execute("UPDATE automation_decisions SET status=?2,updated_at_ms=?3,failure_json=?4 WHERE dispatch_id=?1 AND page_id IS NULL AND admitted_at_ms IS NULL",params![lease.dispatch_id,if failed {"failed"} else {"completed"},now_ms,failure_json])?;
+    let problem_opened = if retry_at_ms.is_none() {
+        crate::workspace::settle_automation_problem(
+            connection,
+            library_id,
+            &lease.dispatch_id,
+            failure.as_ref(),
+        )?
+        .map(|notification| notification.opened)
+    } else {
+        None
+    };
     let stored = read_definition(connection, &lease.automation_id)?
         .ok_or_else(|| corrupt("Settled Automation definition is unavailable"))?;
     finish_mutation(
@@ -1570,6 +1633,8 @@ fn settle_lease(
         operation_id,
         request_hash,
         MutationEffects {
+            dispatch_id: None,
+            problem_opened,
             operation_kind: if failed {
                 "fail_lease"
             } else {
@@ -1650,6 +1715,7 @@ fn automation_commit_result(
             ..
         } => {
             committed.receipt.mutation.duplicate = true;
+            committed.value.problem_opened = None;
             if let Some(result) = committed.value.page_occurrence_mutation.as_mut() {
                 result.duplicate = true;
             }
@@ -1712,6 +1778,20 @@ fn seal_mutation(
         effects.page_ids.extend(pages);
         effects.document_ids.extend(documents);
         effects.database_ids.extend(databases);
+    }
+    if effects.operation_kind == "settle_run" {
+        for run in &mut effects.runs {
+            let changed = crate::workspace::inbox::scheduled::settle_run_page(
+                connection,
+                context,
+                operation_id,
+                run,
+                scope.committed_at(),
+            )?;
+            effects.page_ids.extend(changed.pages);
+            effects.document_ids.extend(changed.documents);
+            effects.database_ids.extend(changed.databases);
+        }
     }
     let store_epoch = scope.store_epoch();
     let commit = scope.evidence();
@@ -1784,6 +1864,8 @@ fn seal_mutation(
     }
     let committed = crate::ModuleWriterResult {
         value: AutomationCommitValue {
+            dispatch_id: effects.dispatch_id,
+            problem_opened: effects.problem_opened,
             affected_automation_ids: effects.automation_ids.clone(),
             automations: effects.definitions,
             claimed_leases: effects.claimed_leases,
@@ -1838,6 +1920,8 @@ fn seal_unchanged_mutation(
     let commit_seq = crate::infrastructure::local_commit::head(connection)?;
     let committed = crate::ModuleWriterResult {
         value: AutomationCommitValue {
+            dispatch_id: effects.dispatch_id,
+            problem_opened: effects.problem_opened,
             affected_automation_ids: effects.automation_ids.clone(),
             automations: effects.definitions,
             claimed_leases: Vec::new(),
@@ -1893,6 +1977,8 @@ fn seal_occurrence_rejection(
     let commit_seq = crate::infrastructure::local_commit::head(connection)?;
     let committed = crate::ModuleWriterResult {
         value: AutomationCommitValue {
+            dispatch_id: None,
+            problem_opened: None,
             affected_automation_ids: Vec::new(),
             automations: Vec::new(),
             claimed_leases: Vec::new(),
@@ -2044,10 +2130,10 @@ fn normalize_definition(
         kind: input.kind,
         project_id,
         target_session_id,
-        notification_policy: match input.notification_policy {
-            AutomationNotificationPreference::Preserve => current_notification_policy,
-            AutomationNotificationPreference::Set { value } => value,
-        },
+        notification_policy: input
+            .notification_policy
+            .or(current_notification_policy)
+            .unwrap_or_default(),
         name: name.to_owned(),
         prompt: prompt.to_owned(),
         model,
@@ -2447,6 +2533,14 @@ pub(super) fn cancel_claimed_leases(
             .query_map([automation_id], |row| row.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?
     };
+    // A cancelled lease with no accepted chat has no worker left to settle its decision.
+    connection.execute(
+        "UPDATE automation_decisions SET status='withdrawn',updated_at_ms=?2,due_at_ms=NULL
+         WHERE automation_id=?1 AND status='admitted' AND trigger='schedule'
+           AND EXISTS(SELECT 1 FROM automation_execution_leases l WHERE l.dispatch_id=automation_decisions.dispatch_id AND l.status='claimed')
+           AND NOT EXISTS(SELECT 1 FROM automation_execution_runs r WHERE r.dispatch_id=automation_decisions.dispatch_id AND r.session_id IS NOT NULL)",
+        params![automation_id,now_ms],
+    )?;
     connection.execute(
         "UPDATE automation_execution_leases SET status = 'cancelled', settled_at_ms = ?1, \
            reason_code = ?2 WHERE automation_id = ?3 AND status = 'claimed'",
@@ -2528,13 +2622,11 @@ fn require_trusted_host(
             | AutomationIntent::RecordHistoricalRun { .. }
             | AutomationIntent::BindRunSession { .. }
             | AutomationIntent::SetRunSessionTitle { .. }
-            | AutomationIntent::CompleteRunForReview { .. }
-            | AutomationIntent::SetRunInboxItem { .. }
-            | AutomationIntent::AcceptRun { .. }
+            | AutomationIntent::SettleRun { .. }
             | AutomationIntent::SetRunReadState { .. }
             | AutomationIntent::MarkAllRunsRead
-            | AutomationIntent::ArchiveRun { .. }
-            | AutomationIntent::UnarchiveRun { .. }
+            | AutomationIntent::ArchiveOccurrence { .. }
+            | AutomationIntent::UnarchiveOccurrence { .. }
             | AutomationIntent::DeleteRun { .. }
             | AutomationIntent::SettleInterruptedRuns
             | AutomationIntent::ClaimDueReminders { .. }
@@ -2554,14 +2646,6 @@ fn require_trusted_host(
         "Automation execution and run transitions require a trusted Host Adapter",
         false,
     ))
-}
-
-fn normalize_reason_code(value: &str) -> Result<String, StoreError> {
-    let value = value.trim();
-    if value.is_empty() || value.len() > MAX_REASON_CODE_BYTES {
-        return Err(invalid("Automation failure reason code is invalid"));
-    }
-    Ok(value.to_owned())
 }
 
 fn validate_id(label: &str, value: &str) -> Result<(), StoreError> {
@@ -2643,10 +2727,10 @@ mod tests {
     use nodex_core_contracts::agent::AgentBackendBinding;
     use nodex_core_contracts::automation::{
         Automation, AutomationDueWorkLane, AutomationExecutionEnvironment, AutomationExecutionKind,
-        AutomationInput, AutomationIntent, AutomationLeaseStatus, AutomationNotificationPreference,
-        AutomationRead, AutomationReadValue, AutomationRunStatus, AutomationStatus,
-        AutomationTrigger, AutomationTriggerInput, PageOccurrenceSchedulePatch,
-        PageOccurrenceUpdateScope, ReminderLeaseStatus,
+        AutomationInput, AutomationIntent, AutomationLeaseStatus, AutomationRead,
+        AutomationReadValue, AutomationRunState, AutomationStatus, AutomationTrigger,
+        AutomationTriggerInput, PageOccurrenceSchedulePatch, PageOccurrenceUpdateScope,
+        ReminderLeaseStatus,
     };
     use nodex_core_contracts::automation::{AutomationMode, AutomationNotificationPolicy};
     use nodex_core_contracts::database::{
@@ -2786,7 +2870,7 @@ mod tests {
             kind: AutomationExecutionKind::Cron,
             project_id: Some("project:default".to_owned()),
             target_session_id: None,
-            notification_policy: AutomationNotificationPreference::Preserve,
+            notification_policy: None,
             name: "Daily report".to_owned(),
             prompt: Some("Prepare the report".to_owned()),
             model: Some("claude-opus-4-1".to_owned()),
@@ -2854,27 +2938,40 @@ mod tests {
     fn decisions(
         harness: &Harness,
         automation_id: &str,
-    ) -> Vec<nodex_core_contracts::automation::AutomationDecision> {
+    ) -> Vec<nodex_core_contracts::automation::AutomationOccurrence> {
+        history(harness, automation_id, 10, None, false).items
+    }
+
+    fn history(
+        harness: &Harness,
+        automation_id: &str,
+        first: u32,
+        after: Option<String>,
+        include_archived: bool,
+    ) -> nodex_core_contracts::collection::CollectionWindow<
+        nodex_core_contracts::automation::AutomationOccurrence,
+    > {
         let snapshot = harness
             .module
             .read(
                 &harness.context,
                 ModuleReadRequest {
                     contract_version: AUTOMATION_CONTRACT_VERSION,
-                    read: AutomationRead::AutomationDecisions {
+                    read: AutomationRead::AutomationHistory {
+                        include_archived,
                         automation_id: automation_id.into(),
                         window: nodex_core_contracts::collection::CollectionWindowRequest {
-                            first: Some(10),
-                            after: None,
+                            first: Some(first),
+                            after,
                         },
                     },
                 },
             )
             .unwrap();
-        let AutomationReadValue::AutomationDecisions { window } = snapshot.value else {
+        let AutomationReadValue::AutomationHistory { window } = snapshot.value else {
             panic!("Automation decisions response")
         };
-        window.items
+        window
     }
 
     fn definition_work_token(harness: &Harness) -> String {
@@ -3259,6 +3356,8 @@ mod tests {
         };
         assert_eq!(listed_chats(), ["session:other"]);
         let input = AutomationHistoricalRunInput {
+            scheduled_for_ms: None,
+            outcome: None,
             run_id: "run:historical".into(),
             automation_id: "daily-report".into(),
             session_id: "session:historical".into(),
@@ -3274,6 +3373,16 @@ mod tests {
                 AutomationIntent::RecordHistoricalRun { run },
             )
         };
+        assert!(
+            record(
+                "future-due",
+                AutomationHistoricalRunInput {
+                    scheduled_for_ms: Some(11),
+                    ..input.clone()
+                }
+            )
+            .is_err()
+        );
         let imported = record("history-1", input.clone()).unwrap();
         assert!(imported.event.is_some());
         assert!(!listed_chats().contains(&"session:historical".to_owned()));
@@ -3282,14 +3391,13 @@ mod tests {
             ["run:historical"]
         );
         let run = &imported.committed.value.runs[0];
-        assert_eq!(run.status, AutomationRunStatus::Accepted);
-        assert!(run.quiet);
+        assert_eq!(run.state, AutomationRunState::Quiet);
         assert_eq!(run.read_at_ms, Some(20));
         assert_eq!(run.created_at_ms, 10);
         assert_eq!(run.updated_at_ms, 20);
         assert_eq!(run.session_title, input.session_title);
         assert_eq!(run.source_cwd, input.source_cwd);
-        assert!(run.dispatch_id.is_none());
+        assert!(run.dispatch_id.is_some());
         let retried = record(
             "history-2",
             AutomationHistoricalRunInput {
@@ -3334,27 +3442,8 @@ mod tests {
             panic!("expected Automation runs");
         };
         assert_eq!(window.items.as_slice(), std::slice::from_ref(run));
-        let inbox = harness
-            .module
-            .read(
-                &harness.context,
-                ModuleReadRequest {
-                    contract_version: AUTOMATION_CONTRACT_VERSION,
-                    read: AutomationRead::Inbox {
-                        window: CollectionWindowRequest::default(),
-                    },
-                },
-            )
-            .unwrap();
-        let AutomationReadValue::Inbox {
-            window,
-            unread_counts,
-        } = inbox.value
-        else {
-            panic!("expected Automation Inbox");
-        };
-        assert_eq!(window.items[0].read_at_ms, Some(20));
-        assert_eq!(unread_counts.total, 0);
+        let item = decisions(&harness, "daily-report").remove(0);
+        assert_eq!(item.runs[0].read_at_ms, Some(20));
     }
 
     #[test]
@@ -3474,7 +3563,7 @@ mod tests {
                     source_cwd: None,
                     dispatch_id: None,
                     agent_selection: None,
-                    notification_policy: None,
+                    notification_policy: Default::default(),
                 },
             )
             .unwrap();
@@ -3958,7 +4047,7 @@ mod tests {
         let begin = |run_id: &str, session_id: Option<&str>| AutomationIntent::BeginRun {
             agent_selection: None,
             message_id: None,
-            notification_policy: None,
+            notification_policy: Default::default(),
             dispatch_id: None,
             run_id: run_id.to_owned(),
             automation_id: "heartbeat".to_owned(),
@@ -4024,13 +4113,11 @@ mod tests {
     }
 
     #[test]
-    fn notification_preferences_round_trip_and_can_be_cleared() {
+    fn notification_policy_round_trips_and_omission_preserves_it() {
         use nodex_core_contracts::automation::AutomationNotificationPolicy;
         let harness = harness();
         let mut muted = definition();
-        muted.notification_policy = AutomationNotificationPreference::Set {
-            value: Some(AutomationNotificationPolicy::FailedRunsOnly),
-        };
+        muted.notification_policy = Some(AutomationNotificationPolicy::EveryRun);
         let created = apply(
             &harness,
             "create-muted",
@@ -4042,7 +4129,7 @@ mod tests {
         .expect("create muted automation");
         assert_eq!(
             created.committed.value.automations[0].notification_policy,
-            Some(AutomationNotificationPolicy::FailedRunsOnly)
+            AutomationNotificationPolicy::EveryRun
         );
         let reopened = AutomationModule::new("profile-1", "library-1", &harness.kernel);
         let snapshot = reopened
@@ -4061,7 +4148,7 @@ mod tests {
         };
         assert_eq!(
             saved.notification_policy,
-            Some(AutomationNotificationPolicy::FailedRunsOnly)
+            AutomationNotificationPolicy::EveryRun
         );
         let preserved = apply(
             &harness,
@@ -4076,10 +4163,10 @@ mod tests {
         .expect("preserve preference");
         assert_eq!(
             preserved.committed.value.automations[0].notification_policy,
-            Some(AutomationNotificationPolicy::FailedRunsOnly)
+            AutomationNotificationPolicy::EveryRun
         );
         let mut clear = definition();
-        clear.notification_policy = AutomationNotificationPreference::Set { value: None };
+        clear.notification_policy = Some(AutomationNotificationPolicy::WhenReported);
         let unmuted = apply(
             &harness,
             "unmute",
@@ -4093,7 +4180,7 @@ mod tests {
         .expect("clear preference");
         assert_eq!(
             unmuted.committed.value.automations[0].notification_policy,
-            None
+            AutomationNotificationPolicy::WhenReported
         );
     }
 
@@ -4465,7 +4552,7 @@ mod tests {
                     intent: AutomationIntent::BeginRun {
                         agent_selection: None,
                         message_id: None,
-                        notification_policy: None,
+                        notification_policy: Default::default(),
                         dispatch_id: None,
                         session_id: None,
                         run_id: "pending:untrusted".to_owned(),
@@ -4656,6 +4743,192 @@ mod tests {
     }
 
     #[test]
+    fn automation_history_pages_failures_and_tracks_one_problem_until_recovery() {
+        use nodex_core_contracts::automation::*;
+        let harness = harness();
+        create(&harness);
+        let id = "daily-report";
+        let attention = || {
+            let snapshot = harness
+                .module
+                .read(
+                    &harness.context,
+                    ModuleReadRequest {
+                        contract_version: AUTOMATION_CONTRACT_VERSION,
+                        read: AutomationRead::AutomationAttention,
+                    },
+                )
+                .unwrap();
+            let AutomationReadValue::AutomationAttention { mut items, .. } = snapshot.value else {
+                panic!("attention")
+            };
+            items.remove(0)
+        };
+        let claim = |op: &str| {
+            let dispatch = if op == "schedule" {
+                harness
+                    .kernel
+                    .writer()
+                    .call(|c| {
+                        c.execute("UPDATE automations SET next_run_at=0", [])?;
+                        Ok(())
+                    })
+                    .unwrap();
+                None
+            } else {
+                let result = apply(
+                    &harness,
+                    &format!("request-{op}"),
+                    AutomationIntent::DispatchNow {
+                        automation_id: id.into(),
+                    },
+                )
+                .unwrap();
+                Some(result.committed.value.dispatch_id.unwrap())
+            };
+            let lease = apply(
+                &harness,
+                &format!("claim-{op}"),
+                AutomationIntent::ClaimDue {
+                    work_token: definition_work_token(&harness),
+                    limit: 1,
+                    lease_duration_ms: 60000,
+                },
+            )
+            .unwrap()
+            .committed
+            .value
+            .claimed_leases
+            .remove(0);
+            if let Some(dispatch) = dispatch {
+                assert_eq!(lease.dispatch_id, dispatch);
+            }
+            assert!(attention().running);
+            lease
+        };
+        let failure = AutomationFailure {
+            stage: AutomationFailureStage::Admission,
+            code: AutomationFailureCode::ModelOff,
+            params: [
+                ("agent".into(), "Codex".into()),
+                ("model".into(), "Sol".into()),
+            ]
+            .into(),
+            detail: Some("猫".repeat(700)),
+        };
+        let fail = |op: &str, lease: &AutomationLease, failure: AutomationFailure| {
+            let intent = AutomationIntent::FailLease {
+                lease_id: lease.lease_id.clone(),
+                failure,
+                retry_delay_ms: None,
+            };
+            let result = apply(&harness, op, intent.clone()).unwrap().committed.value;
+            assert!(
+                apply(&harness, op, intent)
+                    .unwrap()
+                    .committed
+                    .value
+                    .problem_opened
+                    .is_none()
+            );
+            assert!(!attention().running);
+            result.problem_opened
+        };
+        let first = claim("schedule");
+        let opened = fail("first", &first, failure.clone()).unwrap();
+        assert_eq!(opened.automation_id, id);
+        let second = claim("manual");
+        assert!(fail("second", &second, failure.clone()).is_none());
+        let problem = attention().problem.unwrap();
+        assert_eq!(opened.problem_id, problem.problem_id);
+        assert_eq!(problem.consecutive_failures, 2);
+        let window = history(&harness, id, 1, None, false);
+        let newest = &window.items[0];
+        assert_eq!(newest.dispatch_id, second.dispatch_id);
+        assert_eq!(newest.trigger, AutomationTriggerKind::Manual);
+        assert_eq!(newest.outcome, AutomationOccurrenceOutcome::DidNotStart);
+        assert_eq!(newest.failure.as_ref(), Some(&problem.failure));
+        assert_eq!(problem.failure.detail.unwrap().len(), 1998);
+        assert!(newest.settled_at_ms.is_some());
+        assert_eq!(newest.attempts, 1);
+        let older = history(&harness, id, 1, Some(window.next_cursor.unwrap()), false);
+        assert_eq!(older.items[0].dispatch_id, first.dispatch_id);
+        assert_eq!(older.items[0].trigger, AutomationTriggerKind::Schedule);
+        assert_eq!(older.items[0].failure, newest.failure);
+        assert!(older.next_cursor.is_none());
+        apply(
+            &harness,
+            "archive",
+            AutomationIntent::ArchiveOccurrence {
+                dispatch_id: second.dispatch_id.clone(),
+            },
+        )
+        .unwrap();
+        assert_eq!(decisions(&harness, id), older.items);
+        assert!(
+            history(&harness, id, 1, None, true).items[0]
+                .archived_at_ms
+                .is_some()
+        );
+        assert!(attention().problem.is_some());
+        apply(
+            &harness,
+            "unarchive",
+            AutomationIntent::UnarchiveOccurrence {
+                dispatch_id: second.dispatch_id,
+            },
+        )
+        .unwrap();
+        assert_eq!(decisions(&harness, id).len(), 2);
+
+        let interrupted = claim("interrupt");
+        assert!(
+            fail(
+                "failed-interrupted",
+                &interrupted,
+                AutomationFailure {
+                    code: AutomationFailureCode::Interrupted,
+                    stage: AutomationFailureStage::Running,
+                    params: Default::default(),
+                    detail: None
+                }
+            )
+            .is_none()
+        );
+        assert_eq!(attention().problem.unwrap().consecutive_failures, 2);
+        assert!(
+            decisions(&harness, id)
+                .iter()
+                .any(|d| d.dispatch_id == interrupted.dispatch_id
+                    && d.outcome == AutomationOccurrenceOutcome::Failed)
+        );
+        let success = claim("recovery");
+        apply(
+            &harness,
+            "complete",
+            AutomationIntent::CompleteLease {
+                lease_id: success.lease_id,
+            },
+        )
+        .unwrap();
+        assert!(attention().problem.is_none());
+        let after = claim("after");
+        let reopened = fail("again", &after, failure).unwrap();
+        assert_ne!(opened.problem_id, reopened.problem_id);
+        apply(
+            &harness,
+            "pause",
+            AutomationIntent::SetAutomationStatus {
+                automation_id: id.into(),
+                status: AutomationStatus::Paused,
+                expected_revision: 1,
+            },
+        )
+        .unwrap();
+        assert!(attention().problem.is_none());
+    }
+
+    #[test]
     fn failed_lease_records_reason_and_bounded_retry_without_last_run() {
         let harness = harness();
         create(&harness);
@@ -4688,7 +4961,12 @@ mod tests {
             AutomationIntent::FailLease {
                 lease_id: lease_id.clone(),
                 retry_delay_ms: Some(5_000),
-                reason_code: "host_unavailable".to_owned(),
+                failure: nodex_core_contracts::automation::AutomationFailure {
+                    stage: nodex_core_contracts::automation::AutomationFailureStage::Admission,
+                    code: nodex_core_contracts::automation::AutomationFailureCode::Unknown,
+                    params: Default::default(),
+                    detail: Some("host_unavailable".into()),
+                },
             },
         )
         .expect("fail lease");
@@ -4701,7 +4979,7 @@ mod tests {
             .expect("failed lease")
             .expect("lease exists");
         assert_eq!(lease.status, AutomationLeaseStatus::Failed);
-        assert_eq!(lease.reason_code.as_deref(), Some("host_unavailable"));
+        assert_eq!(lease.reason_code.as_deref(), Some("unknown"));
         assert!(lease.retry_at_ms.is_some());
     }
 
@@ -4743,7 +5021,12 @@ mod tests {
             AutomationIntent::FailLease {
                 lease_id: first.lease_id.clone(),
                 retry_delay_ms: Some(0),
-                reason_code: "provider_unavailable".to_owned(),
+                failure: nodex_core_contracts::automation::AutomationFailure {
+                    stage: nodex_core_contracts::automation::AutomationFailureStage::Admission,
+                    code: nodex_core_contracts::automation::AutomationFailureCode::Unknown,
+                    params: Default::default(),
+                    detail: Some("provider_unavailable".into()),
+                },
             },
         )
         .unwrap();
@@ -4758,7 +5041,12 @@ mod tests {
             AutomationIntent::FailLease {
                 lease_id: retry.lease_id.clone(),
                 retry_delay_ms: Some(0),
-                reason_code: "provider_unavailable".to_owned(),
+                failure: nodex_core_contracts::automation::AutomationFailure {
+                    stage: nodex_core_contracts::automation::AutomationFailureStage::Admission,
+                    code: nodex_core_contracts::automation::AutomationFailureCode::Unknown,
+                    params: Default::default(),
+                    detail: Some("provider_unavailable".into()),
+                },
             },
         )
         .unwrap();
@@ -4794,7 +5082,7 @@ mod tests {
                     automation_id: "daily-report".to_owned(),
                     agent_selection: None,
                     message_id: None,
-                    notification_policy: None,
+                    notification_policy: Default::default(),
                     dispatch_id: None,
                     session_id: None,
                     session_title: None,
@@ -4802,28 +5090,24 @@ mod tests {
                 },
             )
             .unwrap();
-            let intent = if run_id == "quiet-interrupted" {
-                AutomationIntent::ArchiveRun {
-                    run_id: run_id.to_owned(),
-                    expected_revision: 1,
-                    quiet: true,
-                    archived_user_message: None,
-                    archived_assistant_message: None,
-                    archived_reason: Some("auto".to_owned()),
-                }
-            } else {
-                AutomationIntent::CompleteRunForReview {
-                    run_id: run_id.to_owned(),
-                    expected_revision: 1,
-                    quiet: run_id == "quiet-completed",
-                    inbox_title: None,
-                    inbox_summary: None,
-                }
+            let state = match run_id {
+                "ordinary" => AutomationRunState::Reported,
+                "quiet-interrupted" => AutomationRunState::Stopped,
+                _ => AutomationRunState::Quiet,
+            };
+            let intent = AutomationIntent::SettleRun {
+                run_id: run_id.into(),
+                expected_revision: 1,
+                state,
+                summary: None,
             };
             let settlement = apply(&harness, &format!("settle-{run_id}"), intent).unwrap();
             let run = &settlement.committed.value.runs[0];
-            assert_eq!(run.quiet, run_id != "ordinary");
-            assert_eq!(run.read_at_ms.is_some(), run.quiet);
+            assert_eq!(run.state, state);
+            assert_eq!(
+                run.read_at_ms.is_some(),
+                state != AutomationRunState::Reported
+            );
         }
         let attempt = apply(
             &harness,
@@ -4837,43 +5121,60 @@ mod tests {
         .unwrap();
         assert!(attempt.committed.value.runs[0].read_at_ms.is_some());
 
-        let inbox = harness
+        let snapshot = harness
             .module
             .read(
                 &harness.context,
                 ModuleReadRequest {
                     contract_version: AUTOMATION_CONTRACT_VERSION,
-                    read: AutomationRead::Inbox {
-                        window: Default::default(),
-                    },
+                    read: AutomationRead::AutomationAttention,
                 },
             )
             .unwrap();
-        let AutomationReadValue::Inbox {
-            window,
-            unread_counts,
-        } = inbox.value
+        let AutomationReadValue::AutomationAttention {
+            items,
+            unread_total,
+        } = snapshot.value
         else {
-            panic!("inbox snapshot");
+            panic!("attention")
         };
-        assert_eq!(unread_counts.total, 1);
-        assert_eq!(window.items.len(), 3);
-        assert!(
-            window
-                .items
-                .iter()
-                .filter(|item| item.quiet)
-                .all(|item| item.read_at_ms.is_some())
-        );
-        assert_eq!(
-            window
-                .items
-                .iter()
-                .filter(|item| item.read_at_ms.is_none())
-                .map(|item| item.run_id.as_str())
-                .collect::<Vec<_>>(),
-            vec!["ordinary"],
-        );
+        assert_eq!(unread_total, 1);
+        assert_eq!(items[0].unread_runs[0].run_id, "ordinary");
+        // Attention covers the entire ledger even when history needs multiple windows.
+        harness.kernel.writer().call(|c|{
+            c.execute_batch("WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<205)
+                INSERT INTO automation_decisions(dispatch_id,automation_id,status,mode,first_scheduled_for_ms,last_scheduled_for_ms,hold_basis_json,created_at_ms,updated_at_ms,settled_at_ms)
+                SELECT 'scheduled:'||n,'daily-report','completed','run',n,n,'{}',n,n,n FROM ids;
+                INSERT INTO automation_execution_runs(run_id,automation_id,dispatch_id,state,created_at,updated_at,settled_at_ms,admission_hash)
+                SELECT 'run:'||dispatch_id,automation_id,dispatch_id,'reported',created_at_ms,updated_at_ms,settled_at_ms,lower(hex(randomblob(32))) FROM automation_decisions;")?;
+            Ok(())
+        }).unwrap();
+        let snapshot = harness
+            .module
+            .read(
+                &harness.context,
+                ModuleReadRequest {
+                    contract_version: AUTOMATION_CONTRACT_VERSION,
+                    read: AutomationRead::AutomationAttention,
+                },
+            )
+            .unwrap();
+        let AutomationReadValue::AutomationAttention {
+            items,
+            unread_total,
+        } = snapshot.value
+        else {
+            panic!("attention")
+        };
+        assert_eq!(unread_total, 206);
+        assert_eq!(items[0].unread_runs.len(), 206);
+        let recent = history(&harness, "daily-report", 200, None, false);
+        let rest = history(&harness, "daily-report", 200, recent.next_cursor, false);
+        assert_eq!(recent.items.len(), 200);
+        assert_eq!(rest.items.len(), 5);
+        assert_eq!(rest.items.last().unwrap().occurred_at_ms, 1);
+        assert!(rest.items.iter().all(|item| item.outcome
+            == nodex_core_contracts::automation::AutomationOccurrenceOutcome::Reported));
     }
 
     #[test]
@@ -4886,7 +5187,7 @@ mod tests {
             AutomationIntent::BeginRun {
                 agent_selection: None,
                 message_id: None,
-                notification_policy: None,
+                notification_policy: Default::default(),
                 dispatch_id: None,
                 session_id: None,
                 run_id: "run:review".to_owned(),
@@ -4898,8 +5199,8 @@ mod tests {
         .expect("begin pending run");
         assert_eq!(begun.committed.value.runs[0].run_revision, 1);
         assert_eq!(
-            begun.committed.value.runs[0].status,
-            AutomationRunStatus::InProgress
+            begun.committed.value.runs[0].state,
+            AutomationRunState::Starting
         );
         let replay = apply(
             &harness,
@@ -4907,7 +5208,7 @@ mod tests {
             AutomationIntent::BeginRun {
                 agent_selection: None,
                 message_id: None,
-                notification_policy: None,
+                notification_policy: Default::default(),
                 dispatch_id: None,
                 session_id: None,
                 run_id: "run:review".to_owned(),
@@ -4957,117 +5258,40 @@ mod tests {
         let completed = apply(
             &harness,
             "complete-run",
-            AutomationIntent::CompleteRunForReview {
-                quiet: false,
+            AutomationIntent::SettleRun {
+                state: AutomationRunState::Reported,
                 run_id: "run:review".to_owned(),
                 expected_revision: 3,
-                inbox_title: Some("Report ready".to_owned()),
-                inbox_summary: Some("Review the generated summary.".to_owned()),
+                summary: Some("Review the generated summary.".to_owned()),
             },
         )
         .expect("complete run");
         assert_eq!(completed.committed.value.runs[0].run_revision, 4);
         assert_eq!(
-            completed.committed.value.runs[0].status,
-            AutomationRunStatus::PendingReview
+            completed.committed.value.runs[0].state,
+            AutomationRunState::Reported
         );
-        let inbox_updated = apply(
-            &harness,
-            "update-run-inbox",
-            AutomationIntent::SetRunInboxItem {
-                run_id: "run:review".to_owned(),
-                expected_revision: 4,
-                inbox_title: Some("Report delivered".to_owned()),
-                inbox_summary: Some("Review the generated summary.".to_owned()),
-            },
-        )
-        .expect("update run inbox");
-        assert_eq!(inbox_updated.committed.value.runs[0].run_revision, 5);
-
-        let inbox = harness
-            .module
-            .read(
-                &harness.context,
-                ModuleReadRequest {
-                    contract_version: AUTOMATION_CONTRACT_VERSION,
-                    read: AutomationRead::Inbox {
-                        window: Default::default(),
-                    },
-                },
-            )
-            .expect("read run inbox");
-        let AutomationReadValue::Inbox {
-            window,
-            unread_counts,
-        } = inbox.value
-        else {
-            panic!("inbox snapshot");
-        };
-        let items = window.items;
-        assert_eq!(items[0].title.as_deref(), Some("Daily report"));
         assert_eq!(
-            items[0].description.as_deref(),
+            completed.committed.value.runs[0].summary.as_deref(),
             Some("Review the generated summary.")
         );
-        assert_eq!(unread_counts.total, 1);
-
         let read = apply(
             &harness,
             "read-run",
             AutomationIntent::SetRunReadState {
                 run_id: "run:review".to_owned(),
-                expected_revision: 5,
+                expected_revision: 4,
                 read: true,
             },
         )
         .expect("read run");
         assert!(read.committed.value.runs[0].read_at_ms.is_some());
-        let accepted = apply(
-            &harness,
-            "accept-run",
-            AutomationIntent::AcceptRun {
-                run_id: "run:review".to_owned(),
-                expected_revision: 6,
-            },
-        )
-        .expect("accept run");
-        assert_eq!(
-            accepted.committed.value.runs[0].status,
-            AutomationRunStatus::Accepted
-        );
-        let archived = apply(
-            &harness,
-            "archive-run",
-            AutomationIntent::ArchiveRun {
-                quiet: false,
-                run_id: "run:review".to_owned(),
-                expected_revision: 7,
-                archived_user_message: None,
-                archived_assistant_message: Some("Done".to_owned()),
-                archived_reason: Some("manual".to_owned()),
-            },
-        )
-        .expect("archive run");
-        assert_eq!(archived.committed.value.runs[0].run_revision, 8);
-        let restored = apply(
-            &harness,
-            "unarchive-run",
-            AutomationIntent::UnarchiveRun {
-                run_id: "run:review".to_owned(),
-                expected_revision: 8,
-            },
-        )
-        .expect("restore run");
-        assert_eq!(
-            restored.committed.value.runs[0].status,
-            AutomationRunStatus::Accepted
-        );
         let deleted = apply(
             &harness,
             "delete-run",
             AutomationIntent::DeleteRun {
                 run_id: "run:review".to_owned(),
-                expected_revision: 9,
+                expected_revision: 5,
             },
         )
         .expect("delete run");
@@ -5102,7 +5326,7 @@ mod tests {
         let begin = AutomationIntent::BeginRun {
             agent_selection: None,
             message_id: None,
-            notification_policy: None,
+            notification_policy: Default::default(),
             dispatch_id: None,
             run_id: "run:stable".to_owned(),
             automation_id: "daily-report".to_owned(),
@@ -5173,13 +5397,13 @@ mod tests {
     }
 
     #[test]
-    fn unbound_run_retries_after_restart_but_bound_or_explicitly_archived_runs_do_not() {
+    fn unbound_run_retries_after_restart_but_a_bound_run_does_not() {
         let harness = harness();
         create(&harness);
         let begin = AutomationIntent::BeginRun {
             agent_selection: None,
             message_id: None,
-            notification_policy: None,
+            notification_policy: Default::default(),
             dispatch_id: None,
             run_id: "run:retry".to_owned(),
             automation_id: "daily-report".to_owned(),
@@ -5207,8 +5431,8 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            resumed.committed.value.runs[0].status,
-            AutomationRunStatus::InProgress
+            resumed.committed.value.runs[0].state,
+            AutomationRunState::Starting
         );
         assert_eq!(resumed.committed.value.runs[0].run_revision, 3);
         assert_eq!(
@@ -5234,40 +5458,9 @@ mod tests {
         .unwrap();
         let bound = apply(&harness, "repeat-bound-admission", begin).unwrap();
         assert_eq!(
-            bound.committed.value.runs[0].status,
-            AutomationRunStatus::PendingReview
+            bound.committed.value.runs[0].state,
+            AutomationRunState::Failed
         );
-        let explicit = AutomationIntent::BeginRun {
-            agent_selection: None,
-            message_id: None,
-            notification_policy: None,
-            dispatch_id: None,
-            run_id: "run:user-archived".to_owned(),
-            automation_id: "daily-report".to_owned(),
-            session_id: None,
-            session_title: None,
-            source_cwd: None,
-        };
-        apply(&harness, "admit-explicit", explicit.clone()).unwrap();
-        apply(
-            &harness,
-            "user-archive",
-            AutomationIntent::ArchiveRun {
-                quiet: false,
-                run_id: "run:user-archived".to_owned(),
-                expected_revision: 1,
-                archived_user_message: None,
-                archived_assistant_message: None,
-                archived_reason: Some("user".to_owned()),
-            },
-        )
-        .unwrap();
-        let retained = apply(&harness, "repeat-user-archived", explicit).unwrap();
-        assert_eq!(
-            retained.committed.value.runs[0].status,
-            AutomationRunStatus::Archived
-        );
-        assert!(retained.event.is_none());
     }
 
     #[test]
@@ -5314,7 +5507,7 @@ mod tests {
             AutomationIntent::BeginRun {
                 agent_selection: None,
                 message_id: None,
-                notification_policy: None,
+                notification_policy: Default::default(),
                 dispatch_id: None,
                 run_id: "run:guarded".to_owned(),
                 automation_id: "daily-report".to_owned(),
@@ -5387,7 +5580,7 @@ mod tests {
                 AutomationIntent::BeginRun {
                     agent_selection: None,
                     message_id: None,
-                    notification_policy: None,
+                    notification_policy: Default::default(),
                     dispatch_id: None,
                     session_id: (thread_id == "thread:interrupted")
                         .then(|| "session:interrupted".to_owned()),
@@ -5412,8 +5605,6 @@ mod tests {
             .as_ref()
             .expect("bulk result");
         assert_eq!(bulk.changed_count, 2);
-        assert_eq!(bulk.archived_pending_count, 1);
-        assert_eq!(bulk.pending_review_count, 1);
         assert!(!bulk.has_more);
         assert_eq!(
             settled
@@ -5421,17 +5612,11 @@ mod tests {
                 .value
                 .runs
                 .iter()
-                .map(|run| (run.run_id.clone(), run.status))
+                .map(|run| (run.run_id.clone(), run.state))
                 .collect::<Vec<_>>(),
             vec![
-                (
-                    "pending:interrupted".to_owned(),
-                    AutomationRunStatus::Archived
-                ),
-                (
-                    "thread:interrupted".to_owned(),
-                    AutomationRunStatus::PendingReview
-                ),
+                ("pending:interrupted".to_owned(), AutomationRunState::Failed),
+                ("thread:interrupted".to_owned(), AutomationRunState::Failed),
             ]
         );
         let replay = apply(
@@ -5456,22 +5641,14 @@ mod tests {
                 .as_ref()
                 .expect("mark-all result")
                 .changed_count,
-            2
-        );
-        assert!(
-            marked
-                .committed
-                .value
-                .runs
-                .iter()
-                .all(|run| run.read_at_ms.is_some() && run.run_revision == 3)
+            0
         );
         let stale = apply(
             &harness,
             "stale-run-read",
             AutomationIntent::SetRunReadState {
                 run_id: "thread:interrupted".to_owned(),
-                expected_revision: 2,
+                expected_revision: 1,
                 read: false,
             },
         )
@@ -6766,12 +6943,10 @@ mod tests {
         assert!(result.committed.value.claimed_leases.is_empty());
         assert_eq!(result.committed.value.automations.len(), 1);
         let decision = decisions(&harness, "observe").remove(0);
+        assert_eq!(decision.first_due_at_ms, Some(0));
         assert_eq!(
-            decision.inputs,
-            serde_json::json!({
-                "clock_occurrences":[{"trigger_id":decision.trigger_ids[0],"schedule_revision":1,"due_at_ms":0}],
-                "coalesced_clock":{"first_due_at_ms":0,"last_due_at_ms":0,"missed_count":0}
-            })
+            decision.outcome,
+            nodex_core_contracts::automation::AutomationOccurrenceOutcome::DryRun
         );
         harness.kernel.writer().call(move |c| {
             assert_eq!(c.query_row("SELECT count(*) FROM automation_decisions WHERE automation_id='observe' AND mode='dry_run' AND status='completed'",[],|r|r.get::<_,i64>(0))?,1);
@@ -6835,7 +7010,7 @@ mod tests {
                     session_title: None,
                     source_cwd: None,
                     message_id: None,
-                    notification_policy: None,
+                    notification_policy: Default::default(),
                     agent_selection: None,
                 },
             )
@@ -6915,11 +7090,11 @@ mod tests {
                 .duplicate
         );
         let decision = decisions(&harness, "manual").remove(0);
-        assert_eq!(decision.inputs["clock_occurrences"], serde_json::json!([]));
         assert_eq!(
-            decision.inputs["manual_requested_at_ms"],
-            decision.occurred_at_ms
+            decision.trigger,
+            nodex_core_contracts::automation::AutomationTriggerKind::Manual
         );
+        assert_eq!(decision.first_due_at_ms, None);
         assert!(decision.occurred_at_ms > 0);
         let claim = apply(
             &harness,
@@ -6953,7 +7128,7 @@ mod tests {
                 session_title: None,
                 source_cwd: None,
                 message_id: Some("message:manual".into()),
-                notification_policy: Some(AutomationNotificationPolicy::FailedRunsOnly),
+                notification_policy: AutomationNotificationPolicy::WhenReported,
             },
         )
         .unwrap();
@@ -6981,7 +7156,7 @@ mod tests {
                 session_title: None,
                 source_cwd: None,
                 message_id: Some("message:manual".into()),
-                notification_policy: Some(AutomationNotificationPolicy::FailedRunsOnly),
+                notification_policy: AutomationNotificationPolicy::WhenReported,
             },
         )
         .unwrap_err();
@@ -7012,7 +7187,7 @@ mod tests {
         assert!(matches!(
             policy.value,
             AutomationReadValue::AutomationNotificationPolicy {
-                policy: Some(AutomationNotificationPolicy::FailedRunsOnly)
+                policy: Some(AutomationNotificationPolicy::WhenReported)
             }
         ));
         let admission = |lease_id: String| {
@@ -7061,6 +7236,31 @@ mod tests {
             admission(lease.lease_id.clone()),
             AutomationReadValue::AutomationExecutionAdmission { valid: true }
         ));
+        let failed = apply(
+            &harness,
+            "manual-unbound-failure",
+            AutomationIntent::SettleRun {
+                run_id: "manual-run".into(),
+                expected_revision: 1,
+                state: AutomationRunState::Failed,
+                summary: None,
+            },
+        )
+        .unwrap();
+        assert!(failed.committed.value.runs[0].page_id.is_none());
+        let erased = begun.committed.value.runs[0].page_id.clone().unwrap();
+        harness
+            .kernel
+            .readers()
+            .read_default(move |c| {
+                assert!(!c.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM blocks WHERE id=?1 AND lifecycle='active')",
+                    [erased],
+                    |r| r.get::<_, bool>(0)
+                )?);
+                Ok(())
+            })
+            .unwrap();
         apply(
             &harness,
             "pause-manual",

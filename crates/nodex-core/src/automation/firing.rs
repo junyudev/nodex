@@ -83,7 +83,7 @@ pub(crate) fn item(
     connection: &Connection,
     page: &str,
 ) -> Result<Option<AutomationInboxDecision>, StoreError> {
-    let row=connection.query_row("SELECT automation_id,dispatch_id,status,first_scheduled_for_ms,last_scheduled_for_ms,missed_count,failure_message FROM automation_decisions WHERE page_id=?1",[page],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?))).optional()?;
+    let row=connection.query_row("SELECT automation_id,dispatch_id,status,first_scheduled_for_ms,last_scheduled_for_ms,missed_count,failure_json FROM automation_decisions WHERE page_id=?1",[page],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get::<_,Option<String>>(6)?))).optional()?;
     row.map(
         |(
             automation_id,
@@ -109,7 +109,19 @@ pub(crate) fn item(
                 first_scheduled_for_ms,
                 last_scheduled_for_ms,
                 missed_count,
-                failure_message,
+                failure_message: failure_message
+                    .as_deref()
+                    .map(serde_json::from_str)
+                    .transpose()
+                    .map_err(|_| {
+                        StoreError::new(
+                            StoreErrorCode::StoreCorrupt,
+                            "Invalid Automation failure",
+                            false,
+                        )
+                    })?
+                    .as_ref()
+                    .map(super::failure::reason),
             })
         },
     )
@@ -276,7 +288,7 @@ pub(super) fn settle(
     dispatch: &str,
     failed: bool,
     retry: Option<i64>,
-    reason: Option<&str>,
+    failure: Option<&nodex_core_contracts::automation::AutomationFailure>,
     now: i64,
     iso: &str,
 ) -> Result<(), StoreError> {
@@ -316,11 +328,11 @@ pub(super) fn settle(
             connection.execute("UPDATE automation_decisions SET missed_count=missed_count+?2+1,last_scheduled_for_ms=MAX(last_scheduled_for_ms,?3) WHERE dispatch_id=?1",params![dispatch,successor.missed_count,successor.last_scheduled_for_ms])?;
         }
     }
-    let changed = connection.execute("UPDATE automation_decisions SET status=?2,waiting_in_inbox=?6,due_at_ms=?3,failure_message=?4,updated_at_ms=?5 WHERE dispatch_id=?1 AND status='admitted'",params![dispatch,status,retry,reason,now,waiting])?;
+    let changed = connection.execute("UPDATE automation_decisions SET status=?2,waiting_in_inbox=?6,due_at_ms=?3,failure_json=?4,updated_at_ms=?5 WHERE dispatch_id=?1 AND status='admitted'",params![dispatch,status,retry,failure.map(|f|serde_json::json!(f).to_string()),now,waiting])?;
     if changed == 0 || !waiting {
         return Ok(());
     }
-    connection.execute("UPDATE inbox_proposals SET state='failed',failure_kind='rejected',failure_message=?2,revision=revision+1,updated_at=?3 WHERE proposal_id IN (SELECT current_proposal_id FROM inbox_entries WHERE page_id=(SELECT page_id FROM automation_decisions WHERE dispatch_id=?1))",params![dispatch,reason.unwrap_or("The scheduled run could not start"),iso])?;
+    connection.execute("UPDATE inbox_proposals SET state='failed',failure_kind='rejected',failure_message=?2,revision=revision+1,updated_at=?3 WHERE proposal_id IN (SELECT current_proposal_id FROM inbox_entries WHERE page_id=(SELECT page_id FROM automation_decisions WHERE dispatch_id=?1))",params![dispatch,failure.map(super::failure::reason).unwrap_or_else(||"The scheduled run could not start".into()).chars().take(2000).collect::<String>(),iso])?;
     Ok(())
 }
 pub(crate) fn withdraw_definition(

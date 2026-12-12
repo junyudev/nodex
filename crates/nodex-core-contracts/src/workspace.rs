@@ -16,7 +16,7 @@ use crate::inbox::{
 };
 use crate::{ModuleMutationReceipt, ModuleName, VersionedModuleContract};
 
-pub const PROJECT_WORKSPACE_CONTRACT_VERSION: u32 = 95;
+pub const PROJECT_WORKSPACE_CONTRACT_VERSION: u32 = 97;
 
 /// Retry-key admission shared by the application tools and native CLI.
 pub const RETRY_KEY_MAX_SCALARS: usize = 128;
@@ -2346,6 +2346,9 @@ pub enum ProjectWorkspaceIntent {
         launch_id: String,
         accepted_at: Option<String>,
         rejection: Option<String>,
+        /// Structured rejection of a matched Automation's Page launch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failure: Option<crate::automation::AutomationFailure>,
     },
     /// Accepts reviewed work for a Member: the person, or the Member an Agent acts for.
     AcceptPageWork {
@@ -3170,8 +3173,22 @@ pub struct InboxWriteResult {
     pub replay: bool,
 }
 
+/// Workspace commits can settle several Automations sharing a single event.
+/// Include the failure and name as observed at commit time for desktop notifications.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+pub struct AutomationProblemNotification {
+    #[serde(flatten)]
+    pub opened: crate::automation::AutomationProblemOpened,
+    pub automation_name: String,
+    pub failure: crate::automation::AutomationFailure,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 pub struct ProjectWorkspaceCommitValue {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem_opened: Option<AutomationProblemNotification>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub additional_problems_opened: Vec<AutomationProblemNotification>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_folder: Option<ChatFolder>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -189,16 +189,16 @@ fn database_policy(read: &DatabaseRead) -> ReadBudgetPolicy {
 
 fn automation_policy(read: &AutomationRead) -> ReadBudgetPolicy {
     match read {
-        AutomationRead::AutomationDecisions { .. }
+        AutomationRead::AutomationHistory { .. }
         | AutomationRead::Automations { .. }
         | AutomationRead::AgentAutomations { .. }
         | AutomationRead::Leases { .. }
         | AutomationRead::Runs { .. }
-        | AutomationRead::Inbox { .. }
         | AutomationRead::Occurrences { .. }
         | AutomationRead::ReminderLeases { .. }
         | AutomationRead::ReminderSnoozes { .. } => ReadBudgetPolicy::CollectionWindow,
-        AutomationRead::AutomationExecutionAdmission { .. }
+        AutomationRead::AutomationAttention
+        | AutomationRead::AutomationExecutionAdmission { .. }
         | AutomationRead::AutomationNotificationPolicy { .. }
         | AutomationRead::DueWork { .. }
         | AutomationRead::Automation { .. }
@@ -330,7 +330,9 @@ fn every_read_variant_has_an_explicit_budget_policy() {
         ReadBudgetPolicy::CollectionWindow
     );
     assert_eq!(
-        automation_policy(&AutomationRead::Inbox {
+        automation_policy(&AutomationRead::AutomationHistory {
+            automation_id: "audit".to_owned(),
+            include_archived: false,
             window: Default::default(),
         }),
         ReadBudgetPolicy::CollectionWindow

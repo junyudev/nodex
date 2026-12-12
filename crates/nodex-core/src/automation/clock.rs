@@ -1,6 +1,8 @@
 //! Clock occurrences are immutable evidence; decisions own admission and retries.
 use crate::infrastructure::sqlite::{StoreError, StoreErrorCode};
-use nodex_core_contracts::automation::{Automation, AutomationMode, AutomationTrigger};
+use nodex_core_contracts::automation::{
+    Automation, AutomationMode, AutomationTrigger, AutomationTriggerKind,
+};
 use rusqlite::{Connection, OptionalExtension, params};
 
 pub(super) fn record_occurrence(
@@ -16,7 +18,7 @@ pub(super) fn record_occurrence(
         |r| r.get(0),
     )?;
     if existing {
-        connection.execute("UPDATE automation_decisions SET status='admitted',updated_at_ms=?2 WHERE dispatch_id=?1 AND status='failed'",params![dispatch,now])?;
+        connection.execute("UPDATE automation_decisions SET status=CASE mode WHEN 'ask_first' THEN 'held' ELSE 'admitted' END,failure_json=NULL,updated_at_ms=?2 WHERE dispatch_id=?1 AND status='failed'",params![dispatch,now])?;
         return Ok(());
     }
     let revision: i64 = connection.query_row(
@@ -40,7 +42,7 @@ pub(super) fn record_occurrence(
             dispatch,
             due,
             now,
-            reason: "Clock condition matched",
+            trigger: AutomationTriggerKind::Schedule,
             completed: automation.mode == AutomationMode::DryRun,
         },
     )?;
@@ -50,13 +52,42 @@ pub(super) fn record_occurrence(
     )?;
     Ok(())
 }
-/// One decision an Automation records: when it was due and decided, why, and whether it
+/// A failed Hold cannot rely on the Inbox transaction to materialize its decision.
+pub(super) fn record_failed_hold(
+    connection: &Connection,
+    automation: &Automation,
+    lease: &nodex_core_contracts::automation::AutomationLease,
+    now: i64,
+) -> Result<(), StoreError> {
+    record_decision(
+        connection,
+        &nodex_core_contracts::Actor::Service {
+            kind: nodex_core_contracts::ServiceKind::Automations,
+        },
+        automation,
+        DecisionRecord {
+            dispatch: &lease.dispatch_id,
+            due: lease.scheduled_for_ms,
+            now,
+            trigger: AutomationTriggerKind::Schedule,
+            completed: false,
+        },
+    )?;
+    attach_hold(
+        connection,
+        &lease.dispatch_id,
+        automation,
+        lease.scheduled_for_ms,
+    )
+}
+
+/// One decision an Automation records: when it was due and decided, its trigger, and whether it
 /// settled at once (a dry run or an unavailable Owner) instead of waiting to run.
 struct DecisionRecord<'a> {
     dispatch: &'a str,
     due: i64,
     now: i64,
-    reason: &'a str,
+    trigger: AutomationTriggerKind,
     completed: bool,
 }
 
@@ -70,7 +101,7 @@ fn record_decision(
         dispatch,
         due,
         now,
-        reason,
+        trigger,
         completed,
     } = decision;
     let frozen = serde_json::to_string(automation)
@@ -82,9 +113,9 @@ fn record_decision(
         |r| r.get(0),
     )?;
     if current {
-        connection.execute("INSERT OR IGNORE INTO automation_decisions(dispatch_id,automation_id,status,page_id,automation_revision,mode,reason,frozen_action_json,frozen_authority_json,first_scheduled_for_ms,last_scheduled_for_ms,hold_basis_json,due_at_ms,created_at_ms,updated_at_ms,automation_name,actor_json) VALUES(?1,?2,?3,NULL,?4,?5,?6,?7,?8,?9,?9,'{}',NULL,?10,?10,?11,?12)",params![dispatch,automation.automation_id,if completed{"completed"}else{"admitted"},automation.automation_revision,super::mutation::mode_literal(automation.mode),reason,frozen,authority.to_string(),due,now,automation.name,crate::infrastructure::actors::encode(actor)?])?;
+        connection.execute("INSERT OR IGNORE INTO automation_decisions(dispatch_id,automation_id,status,page_id,automation_revision,mode,trigger,frozen_action_json,frozen_authority_json,first_scheduled_for_ms,last_scheduled_for_ms,hold_basis_json,due_at_ms,created_at_ms,updated_at_ms,automation_name,actor_json,settled_at_ms) VALUES(?1,?2,?3,NULL,?4,?5,?6,?7,?8,?9,?9,'{}',NULL,?10,?10,?11,?12,?13)",params![dispatch,automation.automation_id,if completed{"completed"}else{"admitted"},automation.automation_revision,super::mutation::mode_literal(automation.mode),serde_json::json!(trigger).as_str(),frozen,authority.to_string(),due,now,automation.name,crate::infrastructure::actors::encode(actor)?,completed.then_some(now)])?;
     } else {
-        connection.execute("INSERT OR IGNORE INTO automation_decisions(dispatch_id,automation_id,status,page_id,automation_revision,mode,reason,frozen_action_json,frozen_authority_json,first_scheduled_for_ms,last_scheduled_for_ms,hold_basis_json,due_at_ms,created_at_ms,updated_at_ms,automation_name) VALUES(?1,?2,?3,NULL,?4,?5,?6,?7,?8,?9,?9,'{}',NULL,?10,?10,?11)",params![dispatch,automation.automation_id,if completed{"completed"}else{"admitted"},automation.automation_revision,super::mutation::mode_literal(automation.mode),reason,frozen,authority.to_string(),due,now,automation.name])?;
+        connection.execute("INSERT OR IGNORE INTO automation_decisions(dispatch_id,automation_id,status,page_id,automation_revision,mode,reason,frozen_action_json,frozen_authority_json,first_scheduled_for_ms,last_scheduled_for_ms,hold_basis_json,due_at_ms,created_at_ms,updated_at_ms,automation_name) VALUES(?1,?2,?3,NULL,?4,?5,?6,?7,?8,?9,?9,'{}',NULL,?10,?10,?11)",params![dispatch,automation.automation_id,if completed{"completed"}else{"admitted"},automation.automation_revision,super::mutation::mode_literal(automation.mode),"Retained execution",frozen,authority.to_string(),due,now,automation.name])?;
     }
     Ok(())
 }
@@ -103,7 +134,7 @@ pub(super) fn record_manual(
             dispatch,
             due: now,
             now,
-            reason: "Manual run",
+            trigger: AutomationTriggerKind::Manual,
             completed: automation.mode == AutomationMode::DryRun,
         },
     )?;
@@ -179,7 +210,7 @@ pub(crate) fn backfill_snapshots(connection: &Connection) -> Result<(), StoreErr
                 dispatch: &dispatch,
                 due: created,
                 now: created,
-                reason: "Retained execution",
+                trigger: AutomationTriggerKind::Schedule,
                 completed: status != "IN_PROGRESS",
             },
         )?;
@@ -232,7 +263,7 @@ pub(crate) fn backfill_snapshots(connection: &Connection) -> Result<(), StoreErr
             } else {
                 stable_execution_identity("message", &ids)
             };
-            connection.execute("UPDATE automation_execution_runs SET message_id=?2,notification_policy=?3 WHERE run_id=?1",params![run,message,automation.notification_policy.map(|_|"failed_runs_only")])?;
+            connection.execute("UPDATE automation_execution_runs SET message_id=?2,notification_policy=?3 WHERE run_id=?1",params![run,message,(automation.notification_policy==nodex_core_contracts::automation::AutomationNotificationPolicy::WhenReported).then_some("failed_runs_only")])?;
             break;
         }
     }
@@ -296,7 +327,7 @@ pub(super) fn record_unavailable_owner(
             dispatch,
             due,
             now,
-            reason: "Automation Owner is unavailable",
+            trigger: AutomationTriggerKind::Schedule,
             completed: true,
         },
     )?;
