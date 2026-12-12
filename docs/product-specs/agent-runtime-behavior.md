@@ -294,7 +294,7 @@ and Library. Parent Agents, delegated children and background work use the same 
 and may operate across Projects and Sessions. Plan changes planning interaction and
 permits content writes. Native execution follows the Session's permission mode, and native
 permission requests wait for the person as specified in
-[Agent Permissions and Approvals](agent-permissions-behavior.md). Blocking information questions and optional message-capable questions remain open until answered or explicitly settled. Native nonblocking synchronous questions follow the host's inactivity and snooze policy.
+[Agent Permissions and Approvals](agent-permissions-behavior.md). Blocking information questions remain open until answered or explicitly settled. An ordinary message from the person dismisses earlier optional questions waiting on them in that chat. Native nonblocking synchronous questions follow the host's inactivity and snooze policy.
 Standard ACP information questions belong to the live Session, with Run left null;
 they can arrive after foreground completion or while another Run executes.
 
@@ -404,7 +404,7 @@ Every command resolves the Session's immutable root before accessing an engine T
 explicit targets resolve their own Session and Thread identity. Responses carry the exact pending request
 and its original Run, or null when the source is a native Session. A stale card cannot
 answer a newer request. Session-origin Dismiss answers that request without stopping
-an unrelated foreground Run. Runtime questions use this Session interface. Optional replies carry a stable submission identity for each answer batch; retries replay that batch receipt, while later answers and revisions use another identity. Controls address the exact original request and Run without hydrating transcript bodies, including after the request is completed. Native nonblocking synchronous questions share the host-owned inactivity and snooze controls; blocking and optional message-capable questions do not auto-resolve.
+an unrelated foreground Run. Runtime questions use this Session interface. Optional replies carry a stable submission identity for each answer batch; retries replay that batch receipt, while later answers and revisions use another identity. Controls address the exact original request and Run without hydrating transcript bodies, including after the request is completed. Native nonblocking synchronous questions share the host-owned inactivity and snooze controls; blocking and optional questions have no inactivity deadline.
 
 Every Member input to a Runtime chat is admitted in Core under its message identity before the
 Runtime commits the message or schedules a Run. This includes queued and steered input, question
@@ -1218,7 +1218,10 @@ bookkeeping such as pending questions, approvals and interrupt requests stays ou
 transcript; pending questions remain answerable from their request card. Optional questions
 the Agent asks while it keeps working are the exception: they read as the message that asked
 them, open the question panel above the ordinary Composer without replacing it, and stay
-answerable until explicitly settled, even after completion, Stop, provider loss or restart. Answering only part of a question batch retains its unanswered siblings. Non-secret authored drafts survive view release, reconnect and restart; private text remains memory-only. Answers and their attachments reach Codex in its question-reply envelope, steered into the running Turn or kept as the next message, and read as question/answer content even when they open a later Run.
+answerable across completion, Stop, provider loss and restart until answered, dismissed or
+superseded by the person's own message in that chat. When the chat accepts that message,
+including a steer or a message from the queue, it dismisses only questions asked before the
+person wrote it. Answering or revising one question leaves its siblings open. Non-secret authored drafts survive view release, reconnect and restart; private text remains memory-only. Answers and their attachments reach Codex in its question-reply envelope, steered into the running Turn or kept as the next message, and read as question/answer content even when they open a later Run.
 
 Answer admission records cumulative per-question answers and a separate message identity for each submission batch. Delivery distinguishes pending, unknown and accepted. An uncertain transport result never blindly queues another copy. Exact native client-message receipts, including bounded resumed history evidence after process recovery, settle the original message without appending another row. Accepted delivery cannot be downgraded by a late unknown receipt. Missing evidence remains unconfirmed rather than guessed. Pending input in a failed or interrupted reply shows Not sent; it never remains Sending after settlement. An unknown native delivery remains unconfirmed.
 
@@ -1611,7 +1614,9 @@ asynchronous questions wait only while it has no preparing, starting or running 
 Run has ended its provider turn and only drains effects. A pending secret card waits only while
 its own Run is live. Delegated conversations roll up approvals, including MCP elicitation,
 while their Run is live, and pending questions handed to the person even while the task
-continues working. Agent-owned questions stay out of person attention. Root Session details,
+continues working. The person's own message dismisses earlier optional questions in that
+chat, including those handed to them by delegated tasks. Agent-owned questions stay out
+of person attention. Root Session details,
 Page Turns and Inbox use the same tree attention policy as Session activity. Provider-native
 children's live information requests, including informational MCP elicitations, belong to the
 native tree's root conversation and Run; answers resume the originating child callback.
@@ -1621,7 +1626,8 @@ authentication refreshes never count as user attention.
 
 Side chats have independent execution roots and no catalog row. Their questions,
 secret cards and approvals also reach their source Session whenever their own conversation
-would wait; nested side chats follow the source chain. Their execution activity remains
+would wait; nested side chats follow the source chain. A message in either chat leaves the
+other chat's questions open. Their execution activity remains
 independent. The Host observes the same execution tree for Page Turns and the sidebar.
 A Session is otherwise running while its root or a delegated conversation has a
 live Run, and background while delegated or native background work is live or a delegated

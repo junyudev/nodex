@@ -1,3 +1,6 @@
+import { readRootActivity } from "./ExecutionActivity.ts";
+import { readSessionAttention } from "./SessionAttention.ts";
+import { seedOptionalQuestion } from "./testkit/OptionalQuestion.ts";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
@@ -712,7 +715,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     ProviderAdapterRegistry.layerSingle(adapter),
     { runEffectWorker: false, useThreadManagement: options.useThreadManagement === true },
   );
-  const submitFirstTurn = Effect.gen(function* () {
+  const createThread = Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projectId = ProjectId.make(`project:${name}`);
     const threadId = ThreadId.make(`thread:${name}`);
@@ -730,6 +733,11 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
       createdBy: "user",
       creationSource: "web",
     });
+    return { threadId, projectId };
+  });
+  const submitFirstTurn = Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const { threadId, projectId } = yield* createThread;
     yield* orchestrator.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make("first"),
@@ -760,8 +768,167 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     yield* Fiber.join(running);
     return threadId;
   });
-  return { events, started, steered, layer, submitFirstTurn, startFirstTurn };
+  return { events, started, steered, layer, createThread, submitFirstTurn, startFirstTurn };
 });
+
+it.effect.each(["start", "steer", "queue", "promote"] as const)(
+  "dismisses only earlier optional questions waiting on the person when a message enters the chat (%s)",
+  (mode) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { layer, createThread, startFirstTurn, started } = yield* nextTurnSelectionHarness(
+          "questions-" + mode,
+        );
+        yield* Effect.gen(function* () {
+          const writer = yield* Orchestrator.OrchestratorV2;
+          const store = yield* ProjectionStoreV2;
+          const threadId =
+            mode === "start" ? (yield* createThread).threadId : yield* startFirstTurn;
+          const root = yield* store.getThread(threadId);
+          const child = ThreadId.make("child");
+          const side = ThreadId.make("side");
+          for (const id of [child, side]) {
+            yield* store.apply({
+              id: EventId.make("create:" + id),
+              type: "thread.created",
+              threadId: id,
+              occurredAt: yield* DateTime.now,
+              payload: {
+                ...root,
+                id,
+                activeProviderThreadId: null,
+                lineage:
+                  id === child
+                    ? {
+                        rootThreadId: threadId,
+                        parentThreadId: threadId,
+                        relationshipToParent: "subagent",
+                      }
+                    : { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
+                ...(id === side
+                  ? { sideChat: { sourceThreadId: threadId, sourceRunId: null, nativeFork: false } }
+                  : {}),
+              },
+            });
+          }
+          const own = yield* seedOptionalQuestion(threadId, "own");
+          const handed = yield* seedOptionalQuestion(child, "handed");
+          yield* writer.dispatch({
+            type: "delegated_task.question-handoff",
+            commandId: CommandId.make("handoff"),
+            threadId: child,
+            requestId: handed.requestId,
+            reason: "unresolved",
+          });
+          const delegated = yield* seedOptionalQuestion(child, "agent-owned");
+          const separate = yield* seedOptionalQuestion(side, "separate");
+          const response = (question: typeof own) =>
+            store.getRuntimeResponseContext(question.threadId, question.requestId);
+          const activity = readRootActivity({ rootThreadIds: [threadId] }).pipe(
+            Effect.map((page) => page.items[0]!),
+          );
+          yield* TestClock.adjust("1 second");
+          const message = {
+            type: "message.dispatch" as const,
+            threadId,
+            commandId: CommandId.make("continue"),
+            messageId: MessageId.make("continue"),
+            text: "Take another approach",
+            attachments: [],
+            createdBy: "user" as const,
+            creationSource: "web" as const,
+            dispatchMode:
+              mode === "start"
+                ? { type: "start_immediately" as const }
+                : mode === "steer"
+                  ? { type: "steer_active" as const, targetRunId: started[0]!.runId }
+                  : { type: "queue_after_active" as const },
+          };
+          if (mode === "steer") {
+            yield* writer.dispatch({
+              ...message,
+              commandId: CommandId.make("relay"),
+              messageId: MessageId.make("relay"),
+              createdBy: "agent",
+              creationSource: "mcp",
+            });
+            yield* writer.dispatch({
+              type: "runtime-request.respond",
+              commandId: CommandId.make("partial"),
+              threadId,
+              requestId: own.requestId,
+              answers: { first: "Use the screenshot" },
+            });
+            assert.equal((yield* response(own)).request?.status, "pending");
+            assert.equal((yield* response(handed)).request?.status, "pending");
+          }
+          assert.deepEqual((yield* activity).activeFlags, ["waitingOnUserInput"]);
+          const admitted = yield* writer.dispatch(message);
+          if (mode === "queue" || mode === "promote") {
+            assert.equal((yield* response(own)).request?.status, "pending");
+            yield* TestClock.adjust("1 second");
+            const later = yield* seedOptionalQuestion(threadId, "later");
+            yield* TestClock.adjust("1 second");
+            const { runs } = yield* store.getThreadRecords(threadId, ["runs"]);
+            const queued = runs.find((run) => run.userMessageId === message.messageId)!;
+            const running = runs.find((run) => run.id === started[0]!.runId)!;
+            if (mode === "promote") {
+              yield* writer.dispatch({
+                type: "queued-message.promote-to-steer",
+                threadId,
+                commandId: CommandId.make("promote"),
+                queuedRunId: queued.id,
+                targetRunId: running.id,
+              });
+            } else {
+              const now = yield* DateTime.now;
+              yield* store.apply({
+                type: "run.updated",
+                threadId,
+                id: EventId.make("finished"),
+                occurredAt: now,
+                payload: { ...running, status: "completed", completedAt: now },
+              });
+              yield* writer.resumeThreadQueue(threadId);
+            }
+            assert.equal((yield* response(later)).request?.status, "pending");
+          } else {
+            assert.sameMembers(
+              admitted.storedEvents.flatMap(({ event }) =>
+                event.type === "runtime-request.updated" ? [event.payload.id] : [],
+              ),
+              [own.requestId, handed.requestId],
+            );
+          }
+          for (const question of [own, handed]) {
+            const { request, node, item } = yield* response(question);
+            assert.equal(request?.status, "resolved");
+            assert.equal(request?.decision, "cancel");
+            assert.equal(node?.status, "cancelled");
+            assert.equal(item?.status, "cancelled");
+          }
+          assert.equal((yield* response(delegated)).request?.status, "pending");
+          assert.equal((yield* response(separate)).request?.status, "pending");
+          // The side chat still contributes attention to its source until answered there.
+          yield* writer.dispatch({
+            ...message,
+            threadId: side,
+            commandId: CommandId.make("side-message"),
+            messageId: MessageId.make("side-message"),
+            dispatchMode: { type: "start_immediately" },
+          });
+          assert.equal((yield* response(separate)).request?.decision, "cancel");
+          assert.deepEqual((yield* activity).activeFlags, []);
+          if (mode === "start" || mode === "steer") {
+            assert.isFalse((yield* readSessionAttention([threadId])).has(threadId));
+            const next = yield* seedOptionalQuestion(threadId, "after");
+            yield* writer.dispatch(message);
+            assert.equal((yield* response(next)).request?.status, "pending");
+          }
+        }).pipe(Effect.provide(Layer.merge(layer, SqlitePersistence.layerMemory)));
+      }),
+    ),
+);
 
 it.effect.each([false, true])(
   "keeps messages sent before a Turn starts (start fails=%s)",

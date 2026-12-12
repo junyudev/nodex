@@ -1,3 +1,4 @@
+import { seedOptionalQuestion } from "./testkit/OptionalQuestion.ts";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
@@ -13,11 +14,11 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
-  TurnItemId,
 } from "@nodex/runtime-contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { pendingUserQuestionIds } from "../nodex/PendingUserQuestions.ts";
 import { readSessionAttention } from "./SessionAttention.ts";
 import { ProviderRuntimeRecoveryService } from "./ProviderRuntimeRecoveryService.ts";
@@ -138,89 +139,10 @@ const seedQuestion = (suffix: string, running = false) =>
           ...event,
         });
     }
-    const requestId = RuntimeRequestId.make(`question:${suffix}`);
-    const nodeId = NodeId.make(`question:${suffix}`);
-    const itemId = TurnItemId.make(`question:${suffix}`);
-    yield* projections.apply({
-      id: EventId.make(`request:${suffix}`),
-      type: "runtime-request.updated",
-      threadId,
-      occurredAt: now,
-      payload: {
-        id: requestId,
-        nodeId,
-        providerTurnId,
-        nativeRequestRef: null,
-        kind: "user_input",
-        status: "pending",
-        responseCapability: { type: "message", replyFormat: "codex_question_reply" },
-        createdAt: now,
-        resolvedAt: null,
-      },
-    });
-    yield* projections.apply({
-      id: EventId.make(`node:${suffix}`),
-      type: "node.updated",
-      threadId,
-      occurredAt: now,
-      payload: {
-        id: nodeId,
-        threadId,
-        runId,
-        parentNodeId: null,
-        rootNodeId: nodeId,
-        kind: "user_input_request",
-        status: "waiting",
-        countsForRun: false,
-        providerThreadId,
-        providerTurnId,
-        nativeItemRef: null,
-        runtimeRequestId: requestId,
-        checkpointScopeId: null,
-        startedAt: now,
-        completedAt: null,
-      },
-    });
-    yield* projections.apply({
-      id: EventId.make(`item:${suffix}`),
-      type: "turn-item.updated",
-      threadId,
-      occurredAt: now,
-      payload: {
-        id: itemId,
-        threadId,
-        runId,
-        nodeId,
-        providerThreadId,
-        providerTurnId,
-        nativeItemRef: null,
-        parentItemId: null,
-        ordinal: 100,
-        status: "waiting",
-        title: null,
-        startedAt: now,
-        completedAt: null,
-        updatedAt: now,
-        type: "user_input_request",
-        requestId,
-        responseMode: "message",
-        questions: [
-          {
-            id: "first",
-            header: "First",
-            question: "Which screenshot?",
-            options: [],
-            required: false,
-          },
-          {
-            id: "second",
-            header: "Second",
-            question: "Which branch?",
-            options: [],
-            required: false,
-          },
-        ],
-      },
+    const { requestId, itemId } = yield* seedOptionalQuestion(threadId, suffix, {
+      runId,
+      providerThreadId,
+      providerTurnId,
     });
     return { orchestrator, projections, threadId, requestId, runId, itemId };
   });
@@ -333,6 +255,8 @@ it.effect("startup expires only unanswerable questions and records the repair on
 it.effect("keeps unanswered siblings pending and records each answer batch exactly once", () =>
   Effect.gen(function* () {
     const fixture = yield* seedQuestion("partial");
+    const sibling = yield* seedOptionalQuestion(fixture.threadId, "other-request");
+    yield* TestClock.adjust("1 second");
     const first = {
       type: "runtime-request.respond" as const,
       commandId: CommandId.make("answer:partial:first"),
@@ -363,6 +287,10 @@ it.effect("keeps unanswered siblings pending and records each answer batch exact
       fixture.requestId,
     );
     assert.equal(completed.request?.status, "resolved");
+    assert.equal(
+      (yield* fixture.projections.getRuntimeRequest(fixture.threadId, sibling.requestId))?.status,
+      "pending",
+    );
     assert.deepEqual(completed.request?.answers, { first: "Use the screenshot", second: "main" });
     assert.equal(completed.node?.status, "completed");
     assert.ok(completed.item?.type === "user_input_request");

@@ -156,8 +156,10 @@ Live delegated approvals and questions
 handed to the person count alongside root requests. Questions still owned by a delegating
 Agent stay out of person attention. Page Turns and Inbox share this rollup.
 
-A pending question remains Attention until it is answered, cancelled or can no longer be
-answered. Ending its Run alone does not resolve it. A turn that ends with a question still
+A pending question remains Attention until answered, dismissed or no longer answerable.
+An ordinary message from the person dismisses earlier optional questions waiting on them
+in that chat, including those handed to them by delegated tasks. Ending a Run alone leaves
+its questions open. A turn that ends with a question still
 waiting on the person produces no unreported-turn update.
 
 Nodex reads each chat's current state, without its transcript, when the chat changes, whenever

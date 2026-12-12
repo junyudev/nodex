@@ -1,3 +1,5 @@
+import { RuntimeRequestId, ThreadId } from "@nodex/runtime-contracts";
+import * as DateTime from "effect/DateTime";
 import type { ThreadActiveFlag } from "@nodex/codex-app-server-protocol/v2";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -127,9 +129,11 @@ export const readSessionAttention = Effect.fn("SessionAttention.read")(function*
 export const OWN_ATTENTION_PREDICATE = `facts.thread_id = json_extract(thread.payload_json, '$.lineage.rootThreadId')
       AND (${AWAITS_PERSON_PREDICATE})`;
 
+const DELEGATED_THREAD = `json_extract(thread.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+      AND json_extract(thread.payload_json, '$.creationSource') IS NOT 'provider'`;
+
 /** Child approvals and questions handed to the person share one tree attention policy. */
-export const CHILD_ATTENTION_PREDICATE = `json_extract(thread.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-      AND json_extract(thread.payload_json, '$.creationSource') IS NOT 'provider'
+export const CHILD_ATTENTION_PREDICATE = `${DELEGATED_THREAD}
       AND ((facts.kind = '${ATTENTION_KINDS.approval}'
       AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs AS live
         INDEXED BY orchestration_v2_projection_runs_thread_status_idx
@@ -138,6 +142,39 @@ export const CHILD_ATTENTION_PREDICATE = `json_extract(thread.payload_json, '$.l
         AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests AS handed
           WHERE handed.thread_id = facts.thread_id AND handed.runtime_request_id = facts.request_id
             AND json_type(handed.payload_json, '$.questionHandoff') = 'object')))`;
+
+/** An ordinary message reaches this chat's questions even during a working Run.
+ * Side chats share attention with their source, but never share responses. */
+export const readQuestionsBeforeMessage = (
+  sql: SqlClient.SqlClient,
+  threadId: ThreadId,
+  createdAt: DateTime.Utc,
+) =>
+  sql<{ thread_id: string; runtime_request_id: string }>`
+    WITH questions AS (
+      SELECT thread_id, runtime_request_id, json_type(payload_json, '$.questionHandoff') = 'object' AS handed
+      FROM orchestration_v2_projection_runtime_requests
+      WHERE status = 'pending' AND ${sql.literal(ASYNC_QUESTION_PREDICATE)}
+        AND created_at < ${DateTime.formatIso(createdAt)}
+    )
+    SELECT questions.thread_id, questions.runtime_request_id
+    FROM questions JOIN orchestration_v2_projection_threads thread ON thread.thread_id = questions.thread_id
+    WHERE thread.deleted_at IS NULL AND (
+      (thread.thread_id = ${threadId} AND json_extract(thread.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent')
+      OR (questions.handed AND ${sql.literal(DELEGATED_THREAD)}
+        AND (thread.thread_id = ${threadId} OR (
+          json_extract(thread.payload_json, '$.lineage.rootThreadId') = ${threadId}
+          AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_threads root
+            WHERE root.thread_id = ${threadId} AND json_type(root.payload_json, '$.sideChat') = 'object')
+        )))
+    )`.pipe(
+    Effect.map((rows) =>
+      rows.map((row) => ({
+        threadId: ThreadId.make(row.thread_id),
+        requestId: RuntimeRequestId.make(row.runtime_request_id),
+      })),
+    ),
+  );
 
 /**
  * A side chat has its own execution root but no catalog row. Its user attention also reaches

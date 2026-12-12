@@ -273,6 +273,7 @@ it.effect(
           getNode: () => Effect.die("unused getNode"),
           getRunningTurnContext: () => Effect.die("unused getRunningTurnContext"),
           getThreadProviderContext: () => Effect.die("unused getThreadProviderContext"),
+          getQuestionsBeforeMessage: () => Effect.die("unused getQuestionsBeforeMessage"),
           getRuntimeResponseContext: () => Effect.die("unused getRuntimeResponseContext"),
           getPendingNativeRequests: () => Effect.die("unused getPendingNativeRequests"),
           getProviderControlContext: (_threadId, target) =>
