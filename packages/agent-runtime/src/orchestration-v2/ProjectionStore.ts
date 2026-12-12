@@ -1,3 +1,4 @@
+import { readQuestionsBeforeMessage } from "./SessionAttention.ts";
 import { capturedSideChatForHandoff } from "../nodex/SideChat.ts";
 import { summarizeWorkflowRun } from "./workflowRunPresentation.ts";
 import { SUBAGENT_OVERVIEW_BATCH_LIMIT } from "../nodex/ActivityLimits.ts";
@@ -1415,6 +1416,13 @@ export interface ProjectionStoreV2Shape {
     requestId: TurnItemId,
     resultId: TurnItemId,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
+  readonly getQuestionsBeforeMessage: (
+    threadId: ThreadId,
+    createdAt: DateTime.Utc,
+  ) => Effect.Effect<
+    readonly { readonly threadId: ThreadId; readonly requestId: RuntimeRequestId }[],
+    ProjectionStoreV2Error
+  >;
   readonly getRuntimeRequest: (
     threadId: ThreadId,
     requestId: RuntimeRequestId,
@@ -10655,6 +10663,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getExecutionRetirementContext,
       getRunningTurnContext,
       getThreadProviderContext,
+      getQuestionsBeforeMessage: (threadId, createdAt) =>
+        readQuestionsBeforeMessage(sql, threadId, createdAt).pipe(
+          Effect.mapError(controlReadError(threadId)),
+        ),
       getRuntimeResponseContext,
       getCheckpointContext,
       getCheckpointCaptureContext,
@@ -10745,6 +10757,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getExecutionRetirementContext: readOnReader(service.getExecutionRetirementContext),
       getRunningTurnContext: readOnReader(service.getRunningTurnContext),
       getThreadProviderContext: readOnReader(service.getThreadProviderContext),
+      getQuestionsBeforeMessage: readOnReader(service.getQuestionsBeforeMessage),
       getRuntimeResponseContext: readOnReader(service.getRuntimeResponseContext),
       getCheckpointContext: readOnReader(service.getCheckpointContext),
       getCheckpointCaptureContext: readOnReader(service.getCheckpointCaptureContext),
@@ -11497,6 +11510,31 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
                       thread.id === target?.id,
                   ),
           };
+        }),
+      getQuestionsBeforeMessage: (threadId, createdAt) =>
+        Effect.gen(function* () {
+          const { projections } = yield* Ref.get(replayState);
+          const sideChat = projections.get(threadId)?.thread.sideChat;
+          return [...projections.values()].flatMap(({ thread, runtimeRequests }) => {
+            if (thread.deletedAt !== null) return [];
+            const delegated = thread.lineage.relationshipToParent === "subagent";
+            if (delegated && thread.creationSource === "provider") return [];
+            if (
+              thread.id !== threadId &&
+              (!delegated || sideChat || thread.lineage.rootThreadId !== threadId)
+            )
+              return [];
+            return runtimeRequests
+              .filter(
+                (request) =>
+                  request.kind === "user_input" &&
+                  request.status === "pending" &&
+                  request.responseCapability.type === "message" &&
+                  DateTime.isLessThan(request.createdAt, createdAt) &&
+                  (!delegated || request.questionHandoff !== undefined),
+              )
+              .map((request) => ({ threadId: thread.id, requestId: request.id }));
+          });
         }),
       getRuntimeResponseContext: (threadId, requestId) =>
         Effect.gen(function* () {

@@ -92,6 +92,7 @@ import {
   type ProviderSessionId,
   type ProviderDriverKind,
   RunId,
+  type RuntimeRequestId,
   ThreadLinkedPullRequest,
   ThreadId,
   TurnItemId,
@@ -880,6 +881,26 @@ function isHandoffSourceRun(run: OrchestrationV2Run): boolean {
   return run.status === "completed" || run.status === "failed" || run.status === "interrupted";
 }
 
+/** A queued placeholder has not entered the conversation yet. A steer promotion
+ * (including one at expiry) admits the original input. Delivery retries do neither. */
+function admittedChatMessage(
+  command: OrchestrationV2ServerCommand,
+  events: readonly OrchestrationV2DomainEvent[],
+): OrchestrationV2ConversationMessage | undefined {
+  if (command.type === "message.dispatch") {
+    if (command.continuationOfRunId || command.restartContinuationOfRunId || command.steerMiss)
+      return;
+    if (events.some((event) => event.type === "run.created" && event.payload.status === "queued"))
+      return;
+  } else if (
+    command.type !== "queued-message.promote-to-steer" &&
+    command.type !== "pending-steer.expire"
+  )
+    return;
+  const input = events.find((event) => event.type === "message.updated");
+  return input?.payload;
+}
+
 const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(function* () {
   const checkpointService = yield* CheckpointServiceV2;
   const commandPolicy = yield* CommandPolicyV2;
@@ -1233,7 +1254,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ) =>
     Effect.gen(function* () {
       const withIds = yield* Effect.forEach(events, (event) =>
-        makeSystemEvent(event as Omit<OrchestrationV2DomainEvent, "id">),
+        "id" in event
+          ? Effect.succeed(event as OrchestrationV2DomainEvent)
+          : makeSystemEvent(event),
       );
       yield* eventSink.writeWithEffects({
         events: withIds,
@@ -2216,8 +2239,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       const timing = yield* MessageDeliveryTiming;
       timing?.markQueued(threadId, queuedMessage.id);
+      const dismissals =
+        existingUserItem && existingUserItem.inputIntent !== "pending_steer"
+          ? []
+          : yield* messageQuestionDismissals(commandId, queuedMessage);
       yield* writeSystemEvents(
         [
+          ...dismissals,
           ...(selectionChanged
             ? [
                 {
@@ -5213,6 +5241,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }) =>
         Effect.gen(function* () {
           if (input.retainInput) return;
+          const original = input.projection.messages.find(
+            (message) => message.id === input.messageId,
+          );
           const message: OrchestrationV2ConversationMessage = {
             createdBy: input.createdBy,
             creationSource: input.creationSource,
@@ -5230,9 +5261,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(input.senderThreadId === undefined ? {} : { senderThreadId: input.senderThreadId }),
             ...(input.respondedBy === undefined ? {} : { respondedBy: input.respondedBy }),
             id: input.messageId,
-            delivery:
-              input.projection.messages.find((message) => message.id === input.messageId)
-                ?.delivery ?? "pending",
+            delivery: original?.delivery ?? "pending",
             threadId: input.command.threadId,
             runId: messageInput.runId,
             nodeId: messageInput.nodeId,
@@ -5245,7 +5274,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             attachments: input.attachments,
             ...(input.context ? { context: input.context } : {}),
             streaming: false,
-            createdAt: now,
+            createdAt: original?.createdAt ?? now,
             updatedAt: now,
           };
           const turnItem: OrchestrationV2TurnItem = {
@@ -5272,9 +5301,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: now,
             type: "user_message",
             messageId: input.messageId,
-            delivery:
-              input.projection.messages.find((message) => message.id === input.messageId)
-                ?.delivery ?? "pending",
+            delivery: original?.delivery ?? "pending",
             inputIntent:
               input.command.type === "queued-message.promote-to-steer"
                 ? "promoted_queued_to_steer"
@@ -9395,7 +9422,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       const messageResponse = runtimeRequest.responseCapability.type === "message";
       const cancelled = command.decision === "decline" || command.decision === "cancel";
-      if (messageResponse && approvalTurnItem?.type !== "user_input_request") {
+      // A request can arrive before its card. Cancellation needs no answer fields.
+      if (messageResponse && !cancelled && approvalTurnItem?.type !== "user_input_request") {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -9743,6 +9771,60 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         effects,
       );
     });
+
+  // Ordinary input enters the transcript through a command or the queue scheduler.
+  // Both commit the same cancellation events alongside the admitted message, before
+  // provider delivery. Panel and Inbox answers are server-created user messages.
+  // Dismissal is a consequence of the person's message, never a condition for it: a
+  // question that cannot be dismissed stays open and the message is still accepted.
+  const messageQuestionDismissals = Effect.fnUntraced(function* (
+    commandId: CommandId,
+    message: OrchestrationV2ConversationMessage,
+  ): Effect.fn.Return<readonly OrchestrationV2DomainEvent[]> {
+    if (
+      message.role !== "user" ||
+      message.createdBy !== "user" ||
+      (message.creationSource !== "web" && message.creationSource !== "mobile") ||
+      message.senderThreadId !== undefined ||
+      message.scheduledTaskId !== undefined ||
+      message.delivery === "accepted" ||
+      isRuntimeDeliveryMessage(message) ||
+      isNativeMaintenanceCommand(message)
+    )
+      return [];
+    const keepOpen = (cause: unknown, requestId?: RuntimeRequestId) =>
+      Effect.logWarning("A question the person moved past stays open", {
+        threadId: message.threadId,
+        messageId: message.id,
+        requestId,
+        cause,
+      });
+    const questions = yield* projectionStore
+      .getQuestionsBeforeMessage(message.threadId, message.createdAt)
+      .pipe(Effect.catch((cause) => keepOpen(cause).pipe(Effect.as([]))));
+    const dismissals: Array<OrchestrationV2DomainEvent> = [];
+    for (const question of questions) {
+      // Each question commits whole or not at all; one failure leaves its siblings unaffected.
+      const events = yield* Ref.make<Array<OrchestrationV2DomainEvent>>([]);
+      const effects = yield* Ref.make<Array<PendingOrchestrationEffectV2>>([]);
+      const dismissed = yield* dispatchRuntimeRequestRespond(
+        {
+          type: "runtime-request.respond",
+          commandId,
+          ...question,
+          decision: "cancel",
+          requirePending: true,
+        },
+        events,
+        effects,
+      ).pipe(
+        Effect.as(true),
+        Effect.catch((cause) => keepOpen(cause, question.requestId).pipe(Effect.as(false))),
+      );
+      if (dismissed) dismissals.push(...(yield* Ref.get(events)));
+    }
+    return dismissals;
+  });
 
   const dispatchThreadUserInputDismiss = (
     command: Extract<OrchestrationV2Command, { readonly type: "thread.user-input.dismiss" }>,
@@ -14818,6 +14900,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return yield* dispatchUnsupported(command);
     }
     const plannedEvents = yield* Ref.get(events);
+    const message = admittedChatMessage(command, plannedEvents);
+    const dismissals = message ? yield* messageQuestionDismissals(command.commandId, message) : [];
     const clearedRunIds = plannedEvents.flatMap((event) =>
       event.type === "run.updated" && event.payload.recovery === undefined
         ? [event.payload.id]
@@ -14849,7 +14933,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       };
     }
     return {
-      events: plannedEvents,
+      events: dismissals.length ? [...dismissals, ...plannedEvents] : plannedEvents,
       effects: yield* Ref.get(effects),
       ...(cancelUnsettledEffects === undefined ? {} : { cancelUnsettledEffects }),
       ...(updateDelegatedCompletionOnlyRunId === undefined
@@ -15211,9 +15295,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // use the same source-before-child lock order as parent-owned commands.
       if (command.type === "thread.fork" && command.sourceThreadId !== command.targetThreadId)
         return yield* threadDispatch.withLock(command.sourceThreadId, dispatch);
+      // A message in the root can resolve a handed question at any depth.
+      // Serialize child answers, dismissals and handoffs with that root before
+      // taking the usual parent and child locks.
+      if (
+        command.type === "runtime-request.respond" ||
+        command.type === "thread.user-input.dismiss" ||
+        command.type === "delegated_task.question-handoff" ||
+        command.type === "thread.settle"
+      ) {
+        const { lineage } = yield* projectionStore
+          .getThread(command.threadId)
+          .pipe(mapDispatchError(command));
+        if (
+          lineage.relationshipToParent !== "subagent" ||
+          lineage.rootThreadId === command.threadId
+        )
+          return yield* dispatch;
+        const parent = lineage.parentThreadId;
+        const childDispatch =
+          command.type === "runtime-request.respond" &&
+          parent !== null &&
+          parent !== lineage.rootThreadId
+            ? threadDispatch.withLock(parent, dispatch)
+            : dispatch;
+        return yield* threadDispatch.withLock(lineage.rootThreadId, childDispatch);
+      }
       if (
         command.type !== "queue.resume" &&
-        command.type !== "runtime-request.respond" &&
         (command.type !== "message.dispatch" || !canRecordSubagentFollowup(command))
       )
         return yield* dispatch;
