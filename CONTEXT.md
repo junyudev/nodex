@@ -999,8 +999,8 @@ A new episode or loss of membership retires the deferral.
 
 ### Dispatch proposal
 
-A Dispatch proposal is one typed action for one or more Inbox entries: keep, later,
-new chat, send to chat, move to Project, plan, or run an Automation's held
+A Dispatch proposal is one typed action for one or more Inbox entries: keep, mark done,
+later, new chat, send to chat, fork chat, move to Project, plan, or run an Automation's held
 decision. A plan names several Pages to create across Projects, each with its Agent
 work and Prerequisites. A new chat may also name the Agent it
 runs on. A chat action's prompt holds what the user asked for; its optional additions hold what the suggestion added on
@@ -1011,14 +1011,42 @@ the request. It is versioned and records the
 message it was written for, its Markdown body and Library images; once that message changes it is outdated, still
 reviewable and confirmable, never withdrawn or replaced on its own. A proposal is advice. Only the user's
 confirmation, a user-written dispatch, or the user's consent to start work
-makes it Dispatch work. That consent can apply to one message sent with a routed start request or to the user's own clear requests when their Inbox preference is on. Nodex marks each chat proposal that answers a request the user themselves clearly
-made; under that consent the Host confirms such a proposal for the user's own unchanged messages, and the
-confirmation records that Nodex made it. Deferring the message makes its advice wait for review.
-Plans, Add to Todo, Save to Notes, Later and filing always wait for the user. Confirmed chat
+makes it Dispatch work. That consent can apply to one message sent with a routed start request,
+or to the kinds of decision the user lets Nodex make without asking (see Auto-handle). Nodex marks
+each chat proposal that answers a request the user themselves clearly made; under that consent the
+Host confirms such a proposal for the user's own unchanged messages, and the confirmation records
+that Nodex made it. Deferring the message makes its advice wait for review. Plans and Later always
+wait for the user. Confirmed chat
 work stays in the `dispatching` state until the Desktop Host delivers it. A
 Automation writes the proposal for its own decision; Nodex never does.
 
 _Avoid_: task, job, routing rule.
+
+### Turn advice
+
+Turn advice is Nodex's recommendation for one Member's Turn episode: one of the moves the
+Turn offers (reply, accept, start, snooze) or none, with a line saying what the Member must
+decide. It is advice only. Confirming takes the Turn's own move under its episode fence and
+records the advice; a new episode retires it. Turns are advised only when the Member asks, by
+tidying up or with Suggest.
+
+### Tidy
+
+A Tidy asks Nodex to advise the rows a Member can decide in one Inbox, from Nodex's line or by
+telling Nodex in the composer, optionally under one instruction in the Member's words that
+outranks their standing routing preferences. It is a set of ordinary suggestion requests, each
+from one Inbox; what Nodex can then handle is confirmed together from its line.
+
+_Avoid_: triage sweep, inbox zero, auto-clean.
+
+### Auto-handle
+
+The kinds of decision a Member lets Nodex make without asking: start the Member's own clear
+requests, return Agent follow-ups to their chats, file messages, and answer chats waiting on the
+Member. Each is the Member's own consent, off by default and checked by Core when Nodex confirms.
+Accepting and starting work, plans and Snooze are never among them.
+
+_Avoid_: autopilot, auto-confirm setting.
 
 ### Automation
 
@@ -1582,6 +1610,9 @@ idempotency, projections, and post-commit events behind `read` and `apply`.
 - `docs/adr/0090-nodex-decides-in-single-purpose-runs.md`: Nodex is behavior, not a chat;
   each routing or assessment decision runs on its own, Core derives and notifies Turns by rule,
   and work chats reply to their origin.
+- `docs/adr/0093-nodex-advises-every-row-it-is-asked-about.md`: Turn advice on request, tidy
+  requests under the person's instruction, consent by kind of decision, and Agents deciding
+  the Inbox through the same commands.
 - `docs/adr/0078-nodex-coordinates-managed-work.md`: Pages carry Agent work, Prerequisites and
   Work reports without a second task authority; its persistent Coordinator chat is superseded by
   ADR 0090.
