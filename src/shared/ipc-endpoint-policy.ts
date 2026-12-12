@@ -111,6 +111,7 @@ type QueryEndpointPolicy =
   | "agent-runtime:session:control"
   | "agent-runtime:session:inspect"
   | "agent-runtime:thread:identity"
+  | "agent-runtime:thread:latest-activity"
   | "agent-runtime:session:overview"
   | "agent-runtime:session:delegation"
   | "agent-runtime:session:background-output"
