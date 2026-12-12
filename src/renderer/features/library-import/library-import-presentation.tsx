@@ -1,13 +1,14 @@
 import { useState, type ComponentType } from "react";
 import {
   ActivitySpinnerIcon,
-  ArchiveIcon,
-  FolderIcon,
-  NfmSideMenuChevronRightIcon,
-  NoteIcon,
-  PageIcon,
+  EvernoteIcon,
   InfoIcon,
+  MarkdownIcon,
+  NfmSideMenuChevronRightIcon,
+  ObsidianIcon,
+  PageIcon,
 } from "@/components/shared/icons";
+import { WebsiteNotionIcon } from "@/components/shared/icons/website-icons";
 import { useIntl } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type {
@@ -22,23 +23,17 @@ import {
   sourcePathLeaf,
 } from "./library-import-model";
 
-const SOURCE_ICONS: Record<LibraryImportSourceKind, ComponentType<{ className?: string }>> = {
-  obsidian: FolderIcon,
-  notion: ArchiveIcon,
-  evernote: NoteIcon,
-  markdown: PageIcon,
+const SOURCE_MARKS: Record<LibraryImportSourceKind, ComponentType<{ className?: string }>> = {
+  obsidian: ObsidianIcon,
+  notion: WebsiteNotionIcon,
+  evernote: EvernoteIcon,
+  markdown: MarkdownIcon,
 };
 
-/** The glyph of what a person picks for each source: a vault, an export, notebooks, notes. */
-export function LibraryImportSourceIcon({
-  kind,
-  className,
-}: {
-  readonly kind: LibraryImportSourceKind;
-  readonly className?: string;
-}) {
-  const Icon = SOURCE_ICONS[kind];
-  return <Icon className={cn("icon-xs shrink-0", className)} />;
+/** Each source's own mark, so a person finds their app by sight before reading its name. */
+export function LibraryImportSourceIcon({ kind }: { readonly kind: LibraryImportSourceKind }) {
+  const Mark = SOURCE_MARKS[kind];
+  return <Mark className="size-5 shrink-0 text-token-text-primary" />;
 }
 
 /** A thin determinate bar, or a moving one while Nodex is still reading the source. */

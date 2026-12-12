@@ -116,7 +116,7 @@ function RecentImportRow({
         onClick={onShow}
         className="flex min-w-0 flex-1 cursor-interaction items-center gap-3 text-left outline-hidden after:absolute after:inset-0"
       >
-        <LibraryImportSourceIcon kind={summary.kind} className="text-token-text-secondary" />
+        <LibraryImportSourceIcon kind={summary.kind} />
         <span className="flex min-w-0 flex-col gap-0.5">
           <span className="truncate text-sm text-token-text-primary">{summary.sourceName}</span>
           <span className="truncate text-xs text-token-description-foreground">

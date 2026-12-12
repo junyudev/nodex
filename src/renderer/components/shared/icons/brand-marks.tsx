@@ -3,10 +3,11 @@ import workBuddyMark from "@/assets/agent-marks/workbuddy.svg";
 import { cn } from "@/lib/utils";
 
 /*
- * Brand marks for model providers and Agents Nodex connects, in their own colors where the brand
- * has them; single-color parts follow the text color so they read in either appearance. Vector
- * paths from Lobe Icons (MIT, https://github.com/lobehub/lobe-icons); the marks belong to their
- * owners and identify their products.
+ * Brand marks for the model providers, Agents and apps Nodex works with, in their own colors where
+ * the brand has them; single-color parts follow the text color so they read in either appearance.
+ * Vector paths from Lobe Icons (MIT, https://github.com/lobehub/lobe-icons) and Simple Icons (CC0,
+ * https://github.com/simple-icons/simple-icons); the marks belong to their owners and identify
+ * their products.
  */
 
 interface BrandMarkProps {
@@ -316,6 +317,47 @@ export function AntigravityIcon({ className }: BrandMarkProps) {
           <feGaussianBlur result="effect1_foregroundBlur_977_115" stdDeviation="3.303" />
         </filter>
       </defs>
+    </svg>
+  );
+}
+
+/*
+ * Apps Nodex imports notes from. Their viewBox leaves the same margin as the website glyphs, so
+ * they sit beside Notion's at one weight.
+ */
+
+/** Obsidian. Its purple gem. */
+export function ObsidianIcon({ className }: BrandMarkProps) {
+  return (
+    <svg viewBox="-2 -2 28 28" aria-hidden="true" className={cn("size-4 shrink-0", className)}>
+      <path
+        d="M19.355 18.538a68.967 68.959 0 0 0 1.858-2.954.81.81 0 0 0-.062-.9c-.516-.685-1.504-2.075-2.042-3.362-.553-1.321-.636-3.375-.64-4.377a1.707 1.707 0 0 0-.358-1.05l-3.198-4.064a3.744 3.744 0 0 1-.076.543c-.106.503-.307 1.004-.536 1.5-.134.29-.29.6-.446.914l-.31.626c-.516 1.068-.997 2.227-1.132 3.59-.124 1.26.046 2.73.815 4.481.128.011.257.025.386.044a6.363 6.363 0 0 1 3.326 1.505c.916.79 1.744 1.922 2.415 3.5zM8.199 22.569c.073.012.146.02.22.02.78.024 2.095.092 3.16.29.87.16 2.593.64 4.01 1.055 1.083.316 2.198-.548 2.355-1.664.114-.814.33-1.735.725-2.58l-.01.005c-.67-1.87-1.522-3.078-2.416-3.849a5.295 5.295 0 0 0-2.778-1.257c-1.54-.216-2.952.19-3.84.45.532 2.218.368 4.829-1.425 7.531zM5.533 9.938c-.023.1-.056.197-.098.29L2.82 16.059a1.602 1.602 0 0 0 .313 1.772l4.116 4.24c2.103-3.101 1.796-6.02.836-8.3-.728-1.73-1.832-3.081-2.55-3.831zM9.32 14.01c.615-.183 1.606-.465 2.745-.534-.683-1.725-.848-3.233-.716-4.577.154-1.552.7-2.847 1.235-3.95.113-.235.223-.454.328-.664.149-.297.288-.577.419-.86.217-.47.379-.885.46-1.27.08-.38.08-.72-.014-1.043-.095-.325-.297-.675-.68-1.06a1.6 1.6 0 0 0-1.475.36l-4.95 4.452a1.602 1.602 0 0 0-.513.952l-.427 2.83c.672.59 2.328 2.316 3.335 4.711.09.21.175.43.253.653z"
+        fill="#7C3AED"
+      />
+    </svg>
+  );
+}
+
+/** Evernote. Its green elephant. */
+export function EvernoteIcon({ className }: BrandMarkProps) {
+  return (
+    <svg viewBox="-2 -2 28 28" aria-hidden="true" className={cn("size-4 shrink-0", className)}>
+      <path
+        d="M8.222 5.393c0 .239-.02.637-.256.895-.257.24-.652.259-.888.259H4.552c-.73 0-1.165 0-1.46.04-.159.02-.356.1-.455.14-.04.019-.04 0-.02-.02L8.38.796c.02-.02.04-.02.02.02-.04.099-.118.298-.138.457-.04.298-.04.736-.04 1.472v2.647zm5.348 17.869c-.67-.438-1.026-1.015-1.164-1.373a2.924 2.924 0 01-.217-1.095 3.007 3.007 0 013-3.004c.493 0 .888.398.888.895a.88.88 0 01-.454.776c-.099.06-.237.1-.336.12-.098.02-.473.06-.65.218-.198.16-.356.418-.356.697 0 .298.118.577.316.776.355.358.829.557 1.342.557a2.436 2.436 0 002.427-2.447c0-1.214-.809-2.29-1.875-2.766-.158-.08-.414-.14-.651-.2a8.04 8.04 0 00-.592-.1c-.829-.1-2.901-.755-3.04-2.605 0 0-.611 2.785-1.835 3.54-.118.06-.276.12-.454.16-.177.04-.374.06-.434.06-1.993.12-4.105-.517-5.565-2.03 0 0-.987-.815-1.5-3.103-.118-.558-.355-1.553-.493-2.488-.06-.338-.08-.597-.099-.836 0-.975.592-1.631 1.342-1.73h4.026c.69 0 1.086-.18 1.342-.42.336-.317.415-.775.415-1.312V1.354C9.05.617 9.703 0 10.669 0h.474c.197 0 .434.02.651.04.158.02.296.06.533.12 1.204.298 1.46 1.532 1.46 1.532s2.27.398 3.415.597c1.085.199 3.77.378 4.282 3.104 1.204 6.487.474 12.775.415 12.775-.849 6.129-5.901 5.83-5.901 5.83a4.1 4.1 0 01-2.428-.736zm4.54-13.034c-.652-.06-1.204.2-1.402.697-.04.1-.079.219-.059.278.02.06.06.08.099.1.237.12.631.179 1.204.239.572.06.967.1 1.223.06.04 0 .08-.02.119-.08.04-.06.02-.18.02-.28-.06-.536-.553-.934-1.204-1.014z"
+        fill="#00A82D"
+      />
+    </svg>
+  );
+}
+
+/** Markdown. The M and down arrow, in the text color. */
+export function MarkdownIcon({ className }: BrandMarkProps) {
+  return (
+    <svg viewBox="-2 -2 28 28" aria-hidden="true" className={cn("size-4 shrink-0", className)}>
+      <path
+        d="M22.27 19.385H1.73A1.73 1.73 0 010 17.655V6.345a1.73 1.73 0 011.73-1.73h20.54A1.73 1.73 0 0124 6.345v11.308a1.73 1.73 0 01-1.73 1.731zM5.769 15.923v-4.5l2.308 2.885 2.307-2.885v4.5h2.308V8.078h-2.308l-2.307 2.885-2.308-2.885H3.46v7.847zM21.232 12h-2.309V8.077h-2.307V12h-2.308l3.461 4.039z"
+        fill="currentColor"
+      />
     </svg>
   );
 }

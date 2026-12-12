@@ -27,7 +27,7 @@ export function LibraryImportSourceRows({
   const intl = useIntl();
   return LIBRARY_IMPORT_SOURCE_KINDS.map((kind) => (
     <div key={kind} className="flex min-h-12 items-center gap-3 py-2">
-      <LibraryImportSourceIcon kind={kind} className="text-token-text-secondary" />
+      <LibraryImportSourceIcon kind={kind} />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="text-sm font-medium text-token-text-primary">
           {librarySourceLabel(kind, intl)}
