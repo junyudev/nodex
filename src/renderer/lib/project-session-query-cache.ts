@@ -25,6 +25,12 @@ import {
   withinProjectSessionSummaryWindow,
 } from "./project-session-summary-window";
 import { librarySessionSummaryLaneInput, readSessionSummaryLane } from "./session-summary-lanes";
+import {
+  decisionOnTurn,
+  settlesWhenAccepted,
+  type ReviewDecisions,
+  type ReviewTurn,
+} from "./review-decision";
 
 export function sortProjectSessionSummariesForSidebar(
   summaries: readonly ProjectSessionSummary[],
@@ -151,6 +157,104 @@ export function seedProjectSessionDetail(
   return installed;
 }
 
+/** What settling changes on a chat: it leaves every lane it was waiting in. */
+function settledSessionPatch(settledAt: number) {
+  return {
+    settledAt,
+    pinned: false,
+    pinnedOrder: null,
+    snoozedUntil: null,
+    snoozedAt: null,
+    wokeAt: null,
+    unread: false,
+  } satisfies Partial<ProjectSessionSummary>;
+}
+
+/** Every chat list the two catalog query owners hold, with the Core lane each one reads. */
+function cachedCatalogWindows(queryClient: QueryClient) {
+  const projectRoot = [...queryKeys.projectSessions.all(), "summaries"];
+  return [projectRoot, queryKeys.projectSessions.librarySummariesAll()].flatMap((prefix) =>
+    queryClient
+      .getQueriesData<ProjectSessionSummaryWindow>({ queryKey: prefix })
+      .map(([key, window]) => ({ key, window, lane: catalogLane(key) })),
+  );
+}
+
+/** The chats the reader sees awaiting this review, as their lists and details last read them. */
+export function findSessionsAwaitingReview(
+  queryClient: QueryClient,
+  turn: ReviewTurn,
+): ProjectSessionSummary[] {
+  const awaits = (session: ProjectSessionSummary | ProjectSession) =>
+    session.pageTurn?.reason === "review" &&
+    session.pageTurn.page_id === turn.page_id &&
+    session.pageTurn.episode === turn.episode;
+  const awaiting = new Map<string, ProjectSessionSummary>();
+  for (const { window } of cachedCatalogWindows(queryClient)) {
+    for (const summary of window?.items ?? [])
+      if (awaits(summary)) awaiting.set(summary.id, summary);
+  }
+  const details = queryClient.getQueriesData<ProjectSession | null>({
+    queryKey: [...queryKeys.projectSessions.all(), "detail"],
+  });
+  for (const [, detail] of details) {
+    if (detail && awaits(detail) && !awaiting.has(detail.id))
+      awaiting.set(detail.id, projectSessionToSummary(detail));
+  }
+  return [...awaiting.values()];
+}
+
+/**
+ * One chat list as the reader's accepted reviews leave it, before and while Core lists them. A
+ * chat no longer asks for a review the reader accepted. The chat Core settles on accepting leaves
+ * the lists of open chats at once and heads the unsearched settled ones until the list reads past
+ * Core's commit, when Core's own rows take over.
+ */
+export function presentReviewDecisions(
+  key: QueryKey,
+  window: ProjectSessionSummaryWindow,
+  decisions: ReviewDecisions,
+): ProjectSessionSummaryWindow {
+  if (decisions.size === 0) return window;
+  const lane = catalogLane(key);
+  const { lifecycle = "all", query } = lane.input;
+  const items = window.items.flatMap((item) => {
+    const decision = decisionOnTurn(decisions, item.pageTurn);
+    if (!decision) return [item];
+    if (!settlesWhenAccepted(item)) return [{ ...item, pageTurn: null }];
+    if (lifecycle === "open") return [];
+    return [{ ...item, ...settledSessionPatch(decision.decidedAt), pageTurn: null }];
+  });
+  if (lifecycle === "settled" && query === undefined) {
+    // A list that has read Core's commit already holds the chats it settled.
+    const readThrough = Math.max(
+      window.projectionRevision,
+      window.minimumContinuationRevision ?? 0,
+    );
+    const listed = new Set(items.map((item) => item.id));
+    const arrivals = [...decisions.values()]
+      .filter(({ commit }) => commit === null || readThrough < commit.commitSeq)
+      .sort((left, right) => right.decidedAt - left.decidedAt)
+      .flatMap(({ awaiting, decidedAt }) =>
+        awaiting
+          .filter(
+            (session) =>
+              !listed.has(session.id) &&
+              settlesWhenAccepted(session) &&
+              laneIncludesProject(lane, session.projectId),
+          )
+          .map((session) => {
+            listed.add(session.id);
+            return { ...session, ...settledSessionPatch(decidedAt), pageTurn: null };
+          }),
+      );
+    items.unshift(...arrivals);
+  }
+  if (items.length === window.items.length && items.every((item, i) => item === window.items[i]))
+    return window;
+  return { ...window, items, totalCount: window.totalCount + items.length - window.items.length };
+}
+
 /**
  * Shows a chat's settlement, or its removal, in every chat list at once, before Core confirms it.
  * A settled chat leaves the lists of open chats and heads the settled ones; a reopened chat leaves
@@ -163,27 +267,10 @@ export function applyProjectSessionSettled(
 ): () => void {
   const ids = new Set(sessionIds);
   const settled = settledAt !== null;
-  const patch = {
-    settledAt,
-    ...(settled
-      ? {
-          pinned: false,
-          pinnedOrder: null,
-          snoozedUntil: null,
-          snoozedAt: null,
-          wokeAt: null,
-          unread: false,
-        }
-      : {}),
-  };
+  const patch = settled ? settledSessionPatch(settledAt) : { settledAt };
   const shouldChange = (session: ProjectSessionSummary) =>
     ids.has(session.id) && !session.archived && (session.settledAt != null) !== settled;
-  const projectRoot = [...queryKeys.projectSessions.all(), "summaries"];
-  const lists = [projectRoot, queryKeys.projectSessions.librarySummariesAll()].flatMap((prefix) =>
-    queryClient
-      .getQueriesData<ProjectSessionSummaryWindow>({ queryKey: prefix })
-      .map(([key, window]) => ({ key, window, lane: catalogLane(key) })),
-  );
+  const lists = cachedCatalogWindows(queryClient);
   const changes = new Map<string, ProjectSessionSummary>();
   for (const { window } of lists) {
     for (const summary of window?.items ?? []) {

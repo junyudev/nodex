@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
+import { committedLocalCommit } from "../../../../shared/testing/local-commit";
 import type { PageTurn } from "../../../../shared/page-turn";
 import { REMOTE_AGENT_REASON } from "../../../../shared/space-connection";
 import { renderWithQuery as render } from "@/test/query";
@@ -9,7 +10,8 @@ const state = vi.hoisted(() => ({
   reason: "ready_to_start" as PageTurn["reason"],
   actor: { kind: "member", member_id: "me" } as PageTurn["actor"],
   start: vi.fn(),
-  accept: vi.fn(),
+  accept: vi.fn<typeof import("@/lib/page-turn-runtime").acceptPageWork>(),
+  episode: "episode",
   hold: null as PageTurn["hold"],
   resume: vi.fn(),
   hostAvailable: true,
@@ -22,7 +24,7 @@ vi.mock("@/lib/page-turn-runtime", () => ({
         actor: state.actor,
         reason: state.reason,
         since: "now",
-        episode: "episode",
+        episode: state.episode,
         hold: state.hold,
       },
       activeChat: { session_id: "chat" },
@@ -54,7 +56,11 @@ beforeEach(() => {
   state.hostAvailable = true;
   state.resume.mockReset().mockResolvedValue({});
   state.start.mockReset().mockResolvedValue({});
-  state.accept.mockReset().mockResolvedValue({});
+  state.episode = "episode";
+  state.accept.mockReset().mockResolvedValue({
+    value: undefined,
+    acknowledgement: committedLocalCommit("epoch:one", 2),
+  });
 });
 const click = async (name: string) => {
   await act(async () => {
@@ -105,6 +111,7 @@ test("accepting a review waits out its Undo, then accepts the episode the reader
 });
 test("another Member's review is accepted without holding it to an episode", async () => {
   state.reason = "review";
+  state.episode = "episode-alice";
   state.actor = { kind: "member", member_id: "alice" };
   render(<PageStatusTurn pageId="page" />);
   await click("Accept");

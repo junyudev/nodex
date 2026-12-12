@@ -1,5 +1,6 @@
 import { getIntl, useIntl, type IntlShape } from "@/lib/i18n";
 import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { PageTurn } from "../../../../shared/page-turn";
 import type { ExecutionHoldScope } from "../../../../shared/work-application";
 import { SPACE_ACTION_REASON_MESSAGES } from "../../../../shared/space-connection";
@@ -87,6 +88,7 @@ export function PageStatusTurn({
   readonly onOpenChat?: (sessionId: string) => void | Promise<void>;
 }) {
   const intl = useIntl();
+  const queryClient = useQueryClient();
   const { data } = usePageTurn(pageId);
   const [pending, setPending] = useState(false);
   const hostAvailable = useSpaceHostAvailable();
@@ -118,7 +120,10 @@ export function PageStatusTurn({
     if (action?.kind === "resume") run(() => setExecutionHold(action.scope, false));
     // A review that asks the reader is held to the episode they see; another Member's is not.
     else if (action?.kind === "accept")
-      acceptReviewWithUndo(turn, { fenced: holder.you || turn.actor.kind === "members" });
+      acceptReviewWithUndo(turn, {
+        queryClient,
+        fenced: holder.you || turn.actor.kind === "members",
+      });
     else if (action?.kind === "start") run(() => startWork({ pageId, again: false }));
     else if (action?.kind === "open_chat" && chat) void onOpenChat?.(chat);
   };

@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { NODEX_BUTTON_COLOR_CLASS } from "@/components/ui/button";
 import { PageTurnPhraseView } from "@/components/workbench/page-turn-chip";
 import { useIntl } from "@/lib/i18n";
@@ -53,6 +53,7 @@ export function ComposerReviewRail({
   placement: "attached" | "inset";
 }) {
   const intl = useIntl();
+  const queryClient = useQueryClient();
   const { turn, phrase, page } = review;
   const pageName = page ? [page.pageKey, page.title].filter(Boolean).join(" ") : null;
   const pageReference = useNodexReferenceInteraction({
@@ -95,7 +96,7 @@ export function ComposerReviewRail({
           "h-6 shrink-0 cursor-interaction rounded-full px-2.5 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-token-focus-border",
         )}
         data-composer-review-accept=""
-        onClick={() => acceptReviewWithUndo(turn)}
+        onClick={() => acceptReviewWithUndo(turn, { queryClient })}
       >
         {intl.formatMessage({
           id: "conversation.composerReviewRail.accept",

@@ -42,7 +42,9 @@ import {
   applyProjectSessionChangeBatch,
   applyProjectSessionSettled,
   invalidateProjectSessionScope,
+  presentReviewDecisions,
 } from "./project-session-query-cache";
+import { reviewKey, type ReviewDecision } from "./review-decision";
 import { appendProjectSessionSummaryWindow } from "./project-session-summary-window";
 import { agentRuntimeRuntime } from "./agent-runtime-runtime";
 
@@ -1392,6 +1394,92 @@ describe("useWorkbenchSessionCatalog", () => {
     });
 
     expect(presentation.domain.id).toBe("session:page-chat");
+  });
+});
+
+describe("accepted reviews in chat lists", () => {
+  const turn = {
+    page_id: "page:login",
+    episode: "episode:login",
+    actor: { kind: "members" },
+    reason: "review",
+    since: "2026-01-01T00:00:00.000Z",
+    hold: null,
+  } as const;
+  const chat = makeSummary("login", "alpha", { pageTurn: turn });
+  const open = queryKeys.projectSessions.summaries("alpha", "all", "attention", "open");
+  const scope = homeScopeFilter(homeScope(["alpha"]));
+  const settled = queryKeys.projectSessions.librarySummaries(scope, "settlement", "settled");
+  const decisions = (awaiting = [chat], commit: ReviewDecision["commit"] = null) =>
+    new Map([[reviewKey(turn), { turn, decidedAt: 100, awaiting, commit }]]);
+
+  test("keeps the same window when no review was decided", () => {
+    const window = makeWindow([chat]);
+    expect(presentReviewDecisions(open, window, new Map())).toBe(window);
+  });
+
+  test("removes the accepted chat from open chats and counts it as settled in the full list", () => {
+    const other = makeSummary("other", "alpha");
+    const window = makeWindow([chat, other], { totalCount: 12, hasMore: true });
+    expect(presentReviewDecisions(open, window, decisions())).toMatchObject({
+      items: [other],
+      totalCount: 11,
+    });
+    const all = queryKeys.projectSessions.summaries("alpha");
+    expect(presentReviewDecisions(all, window, decisions())).toMatchObject({
+      items: [{ id: chat.id, settledAt: 100, pageTurn: null }, other],
+      totalCount: 12,
+    });
+  });
+
+  test.each(["pinned", "unread"] as const)(
+    "keeps a %s chat open without the accepted review",
+    (flag) => {
+      const kept = { ...chat, [flag]: true };
+      const accepted = decisions([kept]);
+      expect(presentReviewDecisions(open, makeWindow([kept]), accepted)).toEqual(
+        makeWindow([{ ...kept, pageTurn: null }]),
+      );
+      expect(presentReviewDecisions(settled, makeWindow([]), accepted).items).toEqual([]);
+    },
+  );
+
+  test("prepends an awaiting chat once, only to unsearched settled lists in scope", () => {
+    const older = makeSummary("older", "alpha", { settledAt: 50 });
+    const window = makeWindow([older]);
+    const accepted = decisions();
+    expect(presentReviewDecisions(settled, window, accepted)).toMatchObject({
+      items: [{ id: chat.id, settledAt: 100, pageTurn: null }, older],
+      totalCount: 2,
+    });
+
+    const listed = makeWindow([older, makeSummary(chat.id, "alpha", { settledAt: 40 })]);
+    expect(presentReviewDecisions(settled, listed, accepted)).toEqual(listed);
+    const outside = queryKeys.projectSessions.librarySummaries(
+      homeScopeFilter(homeScope(["beta"])),
+      "settlement",
+      "settled",
+    );
+    const searched = queryKeys.projectSessions.librarySummaries(
+      scope,
+      "settlement",
+      "settled",
+      "older",
+    );
+    expect(presentReviewDecisions(outside, makeWindow([]), accepted).items).toEqual([]);
+    expect(presentReviewDecisions(searched, window, accepted)).toEqual(window);
+  });
+
+  test("leaves settled results to Core once the head or continuation covers the commit", () => {
+    const accepted = decisions([chat], { storeEpoch: "epoch:one", commitSeq: 8 });
+    const behind = makeWindow([], { projectionRevision: 7 });
+    expect(presentReviewDecisions(settled, behind, accepted).items.map(({ id }) => id)).toEqual([
+      chat.id,
+    ]);
+    for (const covered of [{ projectionRevision: 8 }, { minimumContinuationRevision: 8 }]) {
+      const window = { ...behind, ...covered };
+      expect(presentReviewDecisions(settled, window, accepted)).toEqual(window);
+    }
   });
 });
 

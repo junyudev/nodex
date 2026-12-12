@@ -1,0 +1,1 @@
+Accepting work now takes effect the moment you click **Accept**: the chat leaves your open chats for the top of the Settled shelf and its Page shows Done right away, instead of a few seconds later once the Undo window ended. Undo still puts everything back exactly, and the review no longer flashes back for an instant when the accept goes through.

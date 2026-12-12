@@ -319,6 +319,8 @@ import {
   type SidebarOptionalShelf,
   type SidebarOrganize,
 } from "@/lib/sidebar-chat-lifecycle";
+import { useReviewDecisions } from "@/lib/page-accept-undo";
+import { settledByReviewDecision } from "@/lib/review-decision";
 import { workspaceSessionCommands } from "@/lib/workspace-catalog-commands";
 import type { SidebarChatLifecycle } from "./workbench-session-sidebar";
 import {
@@ -2823,16 +2825,18 @@ export function WorkbenchRuntime({
     setHomeScopePickerOpen(true);
   };
   const homeScopeNarrowed = !homeScopeShowsAll(homeScope);
+  const reviewDecisions = useReviewDecisions();
   const toggleHomeScope = () => {
     if (homeScopeNarrowed) workbenchWindow.setHomeScope(ALL_HOME_SCOPE);
     else if (workbenchWindow.lastHomeScope)
       workbenchWindow.setHomeScope(workbenchWindow.lastHomeScope);
   };
-  // The chat on screen keeps a row while the scope leaves its place out.
+  // The chat on screen keeps a row while the scope leaves its place out, until it settles.
   const visitingSession =
     activeSession &&
     !activeSession.archived &&
     activeSession.settledAt == null &&
+    !settledByReviewDecision(reviewDecisions, activeSession) &&
     !homeScopeIncludes(homeScope, activeSession.projectId)
       ? activeSession
       : null;

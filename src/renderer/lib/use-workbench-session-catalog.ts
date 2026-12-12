@@ -5,7 +5,7 @@ import type { ChatSearchReveal } from "./chat-search-reveal";
 import { runWithCleanup } from "./run-with-cleanup";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { dispatchWorkbenchCodexNavigation } from "../features/local-conversation/use-workbench-codex-navigation";
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import type {
   Project,
   ProjectSession,
@@ -30,6 +30,7 @@ import {
   applyProjectSessionSettled,
   getCachedProjectSessionDetail,
   prefetchProjectSessionDetail,
+  presentReviewDecisions,
   readCurrentProjectSessionDetail,
   projectSessionToSummary,
   seedProjectSessionDetail,
@@ -50,6 +51,8 @@ import {
 } from "./query-options";
 import { queryKeys } from "./query-keys";
 import { librarySessionSummaryLaneInput } from "./session-summary-lanes";
+import { useReviewDecisions } from "./page-accept-undo";
+import type { ReviewDecisions } from "./review-decision";
 import {
   presentWorkbenchSession,
   projectSessionSummaryToDomain,
@@ -223,11 +226,19 @@ function sessionCollectionErrorMessage(error: unknown): string {
   });
 }
 
-/** One list's rows with how far its read has got. */
+/**
+ * One list's rows with how far its read has got. The reader's accepted reviews show in it before
+ * Core lists them.
+ */
 function buildSessionCollection(
-  query: WorkbenchSessionSummaryQueryState | undefined,
+  queryKey: QueryKey,
+  rawQuery: WorkbenchSessionSummaryQueryState | undefined,
+  decisions: ReviewDecisions,
   presentSummary: (summary: ProjectSessionSummary) => WorkbenchSessionPresentation,
 ): WorkbenchSessionCollection {
+  const query = rawQuery?.data
+    ? { ...rawQuery, data: presentReviewDecisions(queryKey, rawQuery.data, decisions) }
+    : rawQuery;
   const presentations = (query?.data?.items ?? []).map(presentSummary);
   const projections = presentations.map(presentWorkbenchSession);
 
@@ -352,25 +363,22 @@ export function useWorkbenchSessionCollections({
     [queryClient, resolveScene],
   );
 
+  const decisions = useReviewDecisions();
   const buildCollection = useCallback(
-    (query: WorkbenchSessionSummaryQueryState | undefined): WorkbenchSessionCollection =>
-      buildSessionCollection(query, presentSummary),
-    [presentSummary],
+    (projectId: string | null): WorkbenchSessionCollection =>
+      buildSessionCollection(
+        queryKeys.projectSessions.summaries(projectId, placementScope, order, lifecycle),
+        summaryState.queriesByScope[scopeKey(projectId)],
+        decisions,
+        presentSummary,
+      ),
+    [decisions, lifecycle, order, placementScope, presentSummary, summaryState.queriesByScope],
   );
   const collectionsByProject = useMemo<Record<string, WorkbenchSessionCollection>>(
-    () =>
-      Object.fromEntries(
-        projects.map((project) => [
-          project.id,
-          buildCollection(summaryState.queriesByScope[project.id]),
-        ]),
-      ),
-    [buildCollection, projects, summaryState.queriesByScope],
+    () => Object.fromEntries(projects.map((project) => [project.id, buildCollection(project.id)])),
+    [buildCollection, projects],
   );
-  const projectlessCollection = useMemo(
-    () => buildCollection(summaryState.queriesByScope[PROJECTLESS_SCOPE_KEY]),
-    [buildCollection, summaryState.queriesByScope],
-  );
+  const projectlessCollection = useMemo(() => buildCollection(null), [buildCollection]);
   const refreshThrough = useCallback(
     async (
       projectId: string | null,
@@ -543,15 +551,18 @@ export function useWorkbenchLibrarySessionLane({
     },
     [queryClient, resolveScene],
   );
+  const decisions = useReviewDecisions();
   const collection = useMemo(
     () =>
       enabled
         ? buildSessionCollection(
+            queryKey,
             { data: query.data, error: query.error, isFetching: query.isFetching },
+            decisions,
             presentSummary,
           )
         : IDLE_LIBRARY_SESSION_COLLECTION,
-    [enabled, presentSummary, query.data, query.error, query.isFetching],
+    [decisions, enabled, presentSummary, query.data, query.error, query.isFetching, queryKey],
   );
   const loadMore = useCallback(async (): Promise<void> => {
     if (!enabled || loadingRef.current.has(laneKey)) return;

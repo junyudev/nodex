@@ -1,9 +1,19 @@
 import { useSyncExternalStore } from "react";
+import type { QueryClient } from "@tanstack/react-query";
 import { toast } from "@/components/ui/toast";
 import { getIntl } from "@/lib/i18n";
 import { acceptPageWork } from "./page-turn-runtime";
-import { decideInboxTurn } from "./inbox-runtime";
+import { commitInboxTurnDecision } from "./inbox-runtime";
+import { findSessionsAwaitingReview } from "./project-session-query-cache";
 import { createBoundedOperationId } from "../../shared/operation-identity";
+import type { LocalCommitApply } from "../../shared/local-commit-delivery";
+import type { ProjectionCursor } from "../../shared/projection-stream";
+import {
+  reviewKey,
+  type ReviewDecision,
+  type ReviewDecisions,
+  type ReviewTurn,
+} from "./review-decision";
 
 /**
  * How long an accept waits before it commits. Accepting finishes the Page, which can start the
@@ -12,32 +22,44 @@ import { createBoundedOperationId } from "../../shared/operation-identity";
  */
 export const ACCEPT_UNDO_WINDOW_MS = 6_000;
 
-/** The review an accept decides: its Page and the episode the reader saw. */
-export interface ReviewTurn {
-  readonly page_id: string;
-  readonly episode: string;
+interface Entry {
+  readonly decision: ReviewDecision;
+  readonly state:
+    | {
+        readonly kind: "waiting";
+        readonly timer: ReturnType<typeof setTimeout>;
+        /** Sends the accept now instead of when the window ends. */
+        readonly send: () => void;
+      }
+    | { readonly kind: "sending" }
+    | { readonly kind: "accepted" };
 }
 
-/** Names one review: the Page and the episode the reader saw. */
-export const reviewKey = (turn: ReviewTurn) => `${turn.page_id}\u0000${turn.episode}`;
+/**
+ * Accepted reviews stay decided after Core answers: its projections catch up at their own pace,
+ * and an episode once accepted never asks again. The oldest are forgotten past this many.
+ */
+const RETAINED_ACCEPTS = 32;
 
-interface PendingAccept {
-  readonly timer: ReturnType<typeof setTimeout>;
-  readonly commit: () => void;
-}
-
-/** Accepts waiting out their Undo window. */
-const waiting = new Map<string, PendingAccept>();
-/** Accepts sent to Core whose result has not come back yet. */
-const sending = new Set<string>();
+const entries = new Map<string, Entry>();
 const listeners = new Set<() => void>();
-/** A snapshot of pending operations, rebuilt when an Undo or Core result settles one. */
-let decided: ReadonlySet<string> = new Set();
+/** A snapshot of the decisions, rebuilt whenever one is made, sent, answered or undone. */
+let decisions: ReviewDecisions = new Map();
 let flushesOnLeave = false;
 
 function publish() {
-  decided = new Set([...waiting.keys(), ...sending]);
+  const accepted = [...entries].filter(([, entry]) => entry.state.kind === "accepted");
+  for (const [key] of accepted.slice(0, Math.max(0, accepted.length - RETAINED_ACCEPTS)))
+    entries.delete(key);
+  decisions = new Map([...entries].map(([key, entry]) => [key, entry.decision]));
   for (const listener of listeners) listener();
+}
+
+/** Re-inserting moves an entry to the end, so retention forgets the oldest accept first. */
+function settle(key: string, entry: Entry) {
+  entries.delete(key);
+  entries.set(key, entry);
+  publish();
 }
 
 /** A window closing mid-window still sends the reader's decision. */
@@ -47,34 +69,56 @@ function flushOnLeave() {
   window.addEventListener("pagehide", flushPendingAccepts);
 }
 
-/**
- * Accepts a review after the Undo window, unless the returned `undo` runs first. `onSent`
- * reports Core's answer once the accept has been sent.
- */
-export function scheduleAccept(
-  turn: ReviewTurn,
-  onSent: (result: { ok: true } | { ok: false; error: unknown }) => void = () => {},
+const committedThrough = (acknowledgement: LocalCommitApply): ProjectionCursor =>
+  acknowledgement.status === "committed"
+    ? {
+        storeEpoch: acknowledgement.commit.store_epoch,
+        commitSeq: acknowledgement.commit.commit_seq,
+      }
+    : {
+        storeEpoch: acknowledgement.observed.store_epoch,
+        commitSeq: acknowledgement.observed.commit_head,
+      };
+
+export interface ScheduleAcceptOptions {
+  /** The chat lists the decision presents itself in until Core lists the accept. */
+  readonly queryClient: QueryClient;
+  /** Reports Core's answer once the accept has been sent. */
+  readonly onSent?: (result: { ok: true } | { ok: false; error: unknown }) => void;
   /**
    * Holds the accept to the episode the reader saw, so newer work is not accepted unseen. Core
    * fences only a review that asks the reader, so another Member's review is accepted unfenced.
    */
-  fenced = true,
+  readonly fenced?: boolean;
   /** The Inbox advice this accept confirms, which the accept then records. */
-  adviceId: string | null = null,
+  readonly adviceId?: string | null;
+}
+
+/** Accepts a review after the Undo window, unless the returned `undo` runs first. */
+export function scheduleAccept(
+  turn: ReviewTurn,
+  { queryClient, onSent = () => {}, fenced = true, adviceId = null }: ScheduleAcceptOptions,
 ): { readonly undo: () => boolean; readonly commit: () => void } {
   const key = reviewKey(turn);
-  const existing = waiting.get(key);
-  if (existing || sending.has(key)) return { undo: () => false, commit: () => existing?.commit() };
-  const commit = () => {
-    const entry = waiting.get(key);
-    if (!entry) return;
-    clearTimeout(entry.timer);
-    waiting.delete(key);
-    sending.add(key);
-    publish();
+  const existing = entries.get(key);
+  if (existing) {
+    const { state } = existing;
+    return { undo: () => false, commit: state.kind === "waiting" ? state.send : () => {} };
+  }
+  const decision: ReviewDecision = {
+    turn: { page_id: turn.page_id, episode: turn.episode },
+    decidedAt: Date.now(),
+    awaiting: findSessionsAwaitingReview(queryClient, turn),
+    commit: null,
+  };
+  const send = () => {
+    const entry = entries.get(key);
+    if (entry?.state.kind !== "waiting") return;
+    clearTimeout(entry.state.timer);
+    settle(key, { decision, state: { kind: "sending" } });
     void (
       adviceId
-        ? decideInboxTurn({
+        ? commitInboxTurnDecision({
             operationId: createBoundedOperationId("inbox.turn-accept"),
             pageId: turn.page_id,
             episode: turn.episode,
@@ -82,27 +126,35 @@ export function scheduleAccept(
             decision: { type: "accept" },
           })
         : acceptPageWork(turn.page_id, fenced ? turn.episode : undefined)
-    )
-      .then(
-        () => onSent({ ok: true }),
-        (error: unknown) => onSent({ ok: false, error }),
-      )
-      .finally(() => {
-        // The review stays decided until Core's answer, so nothing offers it again meanwhile.
-        sending.delete(key);
+    ).then(
+      ({ acknowledgement }) => {
+        // The review stays decided while projections catch up with Core's commit.
+        settle(key, {
+          decision: { ...decision, commit: committedThrough(acknowledgement) },
+          state: { kind: "accepted" },
+        });
+        onSent({ ok: true });
+      },
+      (error: unknown) => {
+        entries.delete(key);
         publish();
-      });
+        onSent({ ok: false, error });
+      },
+    );
   };
-  waiting.set(key, { timer: setTimeout(commit, ACCEPT_UNDO_WINDOW_MS), commit });
+  entries.set(key, {
+    decision,
+    state: { kind: "waiting", timer: setTimeout(send, ACCEPT_UNDO_WINDOW_MS), send },
+  });
   flushOnLeave();
   publish();
   return {
-    commit,
+    commit: send,
     undo: () => {
-      const entry = waiting.get(key);
-      if (!entry) return false;
-      clearTimeout(entry.timer);
-      waiting.delete(key);
+      const entry = entries.get(key);
+      if (entry?.state.kind !== "waiting") return false;
+      clearTimeout(entry.state.timer);
+      entries.delete(key);
       publish();
       return true;
     },
@@ -111,7 +163,7 @@ export function scheduleAccept(
 
 /** Sends every accept still waiting out its window. */
 export function flushPendingAccepts(): void {
-  for (const entry of [...waiting.values()]) entry.commit();
+  for (const { state } of [...entries.values()]) if (state.kind === "waiting") state.send();
 }
 
 function subscribe(listener: () => void) {
@@ -120,20 +172,20 @@ function subscribe(listener: () => void) {
 }
 
 /**
- * Whether the reader has accepted this review, sent or still within its Undo window. Every
- * surface treats such a review as decided, so none offers it again.
+ * The reviews the reader has decided, for lists that check many at once: the map keeps its
+ * identity until a decision changes, and `reviewKey` names a review in it.
  */
-export function useReviewAccepted(turn: ReviewTurn | null | undefined): boolean {
-  const accepted = useSyncExternalStore(subscribe, () => decided);
-  return turn ? accepted.has(reviewKey(turn)) : false;
+export function useReviewDecisions(): ReviewDecisions {
+  return useSyncExternalStore(subscribe, () => decisions);
 }
 
 /**
- * The reviews the reader has decided, for lists that check many at once: the set keeps its
- * identity until a decision changes, and `reviewKey` names a review in it.
+ * Whether the reader has accepted this review, within its Undo window, sent, or answered by
+ * Core. Every surface treats such a review as decided, so none offers it again.
  */
-export function useAcceptedReviews(): ReadonlySet<string> {
-  return useSyncExternalStore(subscribe, () => decided);
+export function useReviewAccepted(turn: ReviewTurn | null | undefined): boolean {
+  const decided = useReviewDecisions();
+  return turn ? decided.has(reviewKey(turn)) : false;
 }
 
 /**
@@ -143,14 +195,17 @@ export function useAcceptedReviews(): ReadonlySet<string> {
 export function acceptReviewWithUndo(
   turn: ReviewTurn,
   {
+    queryClient,
     fenced = true,
     adviceId = null,
-  }: { readonly fenced?: boolean; readonly adviceId?: string | null } = {},
+  }: Pick<ScheduleAcceptOptions, "queryClient" | "fenced" | "adviceId">,
 ): void {
   const intl = getIntl();
-  const accept = scheduleAccept(
-    turn,
-    (result) => {
+  const accept = scheduleAccept(turn, {
+    queryClient,
+    fenced,
+    adviceId,
+    onSent: (result) => {
       if (result.ok) return;
       toast.danger(
         intl.formatMessage({
@@ -159,9 +214,7 @@ export function acceptReviewWithUndo(
         }),
       );
     },
-    fenced,
-    adviceId,
-  );
+  });
   const confirmation = toast.success(
     intl.formatMessage({ id: "lib.pageAcceptUndo.accepted", defaultMessage: "Accepted" }),
     {

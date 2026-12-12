@@ -19,6 +19,7 @@ import { sessionForkDestinations } from "./session-fork";
 import type { ProjectSessionsChangeEvent } from "../../shared/ipc-api";
 import type { ProjectionScope, ProjectionStreamMessage } from "../../shared/projection-stream";
 import { ProjectionInvalidationRegistry } from "./projection-invalidation-registry";
+import { presentLinkedPageDecision, reviewKey, type ReviewDecision } from "./review-decision";
 import { createSessionLinkedPageStore, type SessionLinkedPage } from "./session-linked-page";
 import { createIntl } from "react-intl";
 import { NEW_CHAT_TITLE } from "../../shared/session-title";
@@ -379,6 +380,24 @@ describe("session linked page", () => {
     },
   });
 
+  test("an accepted linked Page reads Done until its own read covers the commit", () => {
+    const review = { ...page(), status: { optionId: "review", label: "Review" } };
+    const turn = { page_id: review.pageId, episode: "review-1" };
+    const decisions = (commit: ReviewDecision["commit"]) =>
+      new Map([[reviewKey(turn), { turn, decidedAt: 100, awaiting: [], commit }]]);
+    const before = { storeEpoch: "epoch:one", commitSeq: 7 };
+    const commit = { ...before, commitSeq: 8 };
+    const sent = decisions(commit);
+    const other = { ...review, pageId: "page:two" };
+
+    expect(presentLinkedPageDecision(review, before, decisions(null))?.status?.optionId).toBe(
+      "done",
+    );
+    expect(presentLinkedPageDecision(review, before, sent)?.status?.optionId).toBe("done");
+    expect(presentLinkedPageDecision(review, commit, sent)).toBe(review);
+    expect(presentLinkedPageDecision(other, before, sent)).toBe(other);
+  });
+
   describe("Session Linked Page store", () => {
     test("coalesces rows from different lanes, caches each Session, and releases shared subscriptions", async () => {
       const f = fixture();
@@ -412,6 +431,31 @@ describe("session linked page", () => {
       expect(f.read.mock.calls.map(([input]) => input.sessionIds.length)).toEqual([200, 1]);
       expect(f.store.read("session:200")).toEqual(page());
       releases.forEach((release) => release());
+      await settle();
+      f.registry.dispose();
+    });
+
+    test("tells readers when a read covers a later commit, even when the Page reads the same", async () => {
+      const f = fixture();
+      const review = { ...page(), status: { optionId: "review", label: "Review" } };
+      f.read.mockResolvedValue(result(["session:a"], review, 1));
+      const listener = vi.fn();
+      const release = f.store.subscribeSession("session:a", listener);
+      await settle();
+      const first = f.store.read("session:a");
+      listener.mockClear();
+      // A new review after an accept reads like the old one; only the commit it covers differs.
+      f.read.mockResolvedValue(result(["session:a"], { ...review }, 3));
+      f.sessionChange(["session:a"]);
+      await settle();
+      expect(listener).toHaveBeenCalledOnce();
+      expect(f.store.read("session:a")).toBe(first);
+      expect(f.store.readThrough?.("session:a")).toEqual({ storeEpoch: "epoch:one", commitSeq: 3 });
+      listener.mockClear();
+      f.sessionChange(["session:a"]);
+      await settle();
+      expect(listener).not.toHaveBeenCalled();
+      release();
       await settle();
       f.registry.dispose();
     });

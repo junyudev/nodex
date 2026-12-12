@@ -10,7 +10,8 @@ import {
 import { useInboxClock } from "./use-inbox-clock";
 import { consumeInboxEntryOpen, useInboxEntryOpen } from "../../lib/inbox-entry-navigation";
 import { InboxTurnRow } from "./inbox-turn-row";
-import { reviewKey, useAcceptedReviews } from "@/lib/page-accept-undo";
+import { useReviewDecisions } from "@/lib/page-accept-undo";
+import { decisionOnTurn } from "@/lib/review-decision";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
@@ -575,10 +576,9 @@ export function InboxRoute({
   const agents = useInboxAgents();
   const settings = agents.settings;
   // A review the reader accepted leaves at once, while its Undo is still offered.
-  const acceptedReviews = useAcceptedReviews();
+  const reviewDecisions = useReviewDecisions();
   const streamItems = stream.items.filter(
-    (item) =>
-      !(item.turn?.turn.reason === "review" && acceptedReviews.has(reviewKey(item.turn.turn))),
+    (item) => !decisionOnTurn(reviewDecisions, item.turn?.turn),
   );
   // A message decided here shows where it went in its place before it leaves the Inbox.
   const departures = useInboxDepartures(view === "inbox" ? streamItems : []);

@@ -824,7 +824,7 @@ export function useInboxActions(
       if (!turn) return Promise.resolve(false);
       // An accept finishes the work, so it waits out its Undo window before Core hears of it.
       if (decision.type === "accept") {
-        acceptReviewWithUndo(turn, { adviceId });
+        acceptReviewWithUndo(turn, { queryClient, adviceId });
         return Promise.resolve(true);
       }
       return run(
@@ -910,11 +910,13 @@ export function useInboxActions(
           accepts.push(
             scheduleAccept(
               { page_id: item.pageId, episode },
-              (result) => {
-                if (!result.ok) toast.danger(readableIpcError(result.error, fallback));
+              {
+                queryClient,
+                adviceId: advice.advice_id,
+                onSent: (result) => {
+                  if (!result.ok) toast.danger(readableIpcError(result.error, fallback));
+                },
               },
-              true,
-              advice.advice_id,
             ),
           );
           return;

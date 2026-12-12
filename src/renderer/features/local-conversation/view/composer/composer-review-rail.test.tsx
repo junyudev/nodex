@@ -1,13 +1,17 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NodexTooltipProvider } from "@/components/ui/tooltip";
 import { flushPendingAccepts } from "@/lib/page-accept-undo";
 import { pageTurnPhrase } from "@/lib/page-turn-phrase";
+import { renderWithQuery as render } from "@/test/query";
+import { committedLocalCommit } from "../../../../../shared/testing/local-commit";
 import type { PageTurn } from "../../../../../shared/page-turn";
 import { createTestNodexReferenceRouter } from "@/test/nodex-reference-router";
 import { ComposerReviewRail } from "./composer-review-rail";
 
-const acceptPageWork = vi.hoisted(() => vi.fn(async () => undefined));
+const acceptPageWork = vi.hoisted(() =>
+  vi.fn<typeof import("@/lib/page-turn-runtime").acceptPageWork>(),
+);
 vi.mock("@/lib/page-turn-runtime", () => ({ acceptPageWork }));
 
 const turn: PageTurn = {
@@ -40,8 +44,11 @@ function renderReview() {
 }
 
 describe("ComposerReviewRail", () => {
-  afterEach(() => {
-    flushPendingAccepts();
+  afterEach(async () => {
+    await act(async () => {
+      flushPendingAccepts();
+      await Promise.resolve();
+    });
     acceptPageWork.mockClear();
   });
 
@@ -62,6 +69,10 @@ describe("ComposerReviewRail", () => {
   });
 
   it("accepts the episode the reader is looking at once its Undo window passes", async () => {
+    acceptPageWork.mockResolvedValueOnce({
+      value: undefined,
+      acknowledgement: committedLocalCommit("epoch:one", 2),
+    });
     renderReview();
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Accept" }));

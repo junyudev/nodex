@@ -1065,10 +1065,10 @@ export function useWorkbenchSidebarController({
               session.id,
             )
           : null;
-      acceptReviewWithUndo(turn);
+      acceptReviewWithUndo(turn, { queryClient });
       void openChatById(successor);
     },
-    [activeSessionId, openChatById],
+    [activeSessionId, openChatById, queryClient],
   );
 
   const setSessionSnooze = useCallback(

@@ -1,6 +1,8 @@
 import { useCallback, useSyncExternalStore } from "react";
 import type { ProjectSessionsChangeEvent } from "../../shared/ipc-api";
 import { projectionCursorCovers, type ProjectionCursor } from "../../shared/projection-stream";
+import { useReviewDecisions } from "./page-accept-undo";
+import { presentLinkedPageDecision } from "./review-decision";
 import type {
   SessionLinkedPage,
   SessionLinkedPageSummaryInput,
@@ -19,6 +21,8 @@ export type { SessionLinkedPage } from "../../shared/types";
 
 export interface SessionLinkedPageStore {
   readonly read: (sessionId: string) => SessionLinkedPage | null;
+  /** How far Core's commits the Session's last read covers. */
+  readonly readThrough?: (sessionId: string) => ProjectionCursor | null;
   readonly isResolved?: (sessionId: string) => boolean;
   readonly subscribeSession: (sessionId: string, listener: () => void) => () => void;
 }
@@ -143,10 +147,13 @@ export function createSessionLinkedPageStore(
           continue;
         }
         const wasResolved = entry.cursor !== null;
-        entry.cursor = observed;
+        // A read that covers a later commit tells readers so even when the Page reads the same:
+        // a decision presented over it may now give way to Core's own value.
+        const advanced = !wasResolved || !projectionCursorCovers(entry.cursor, observed);
+        if (advanced) entry.cursor = observed;
         const next = pages.get(sessionId) ?? null;
-        if (wasResolved && samePage(entry.page, next)) continue;
-        entry.page = next;
+        if (!wasResolved || !samePage(entry.page, next)) entry.page = next;
+        else if (!advanced) continue;
         notify(entry);
       }
       if (entries.size > 0) observeProjection(result.libraryId);
@@ -175,6 +182,7 @@ export function createSessionLinkedPageStore(
 
   return {
     read: (sessionId) => entries.get(sessionId)?.page ?? null,
+    readThrough: (sessionId) => entries.get(sessionId)?.cursor ?? null,
     isResolved: (sessionId) => entries.get(sessionId)?.cursor != null,
     subscribeSession: (sessionId, listener) => {
       const entry = entries.get(sessionId) ?? {
@@ -227,7 +235,10 @@ export const sessionLinkedPageStore = createSessionLinkedPageStore({
     getRendererProjectionInvalidationRegistry().register(registration),
 });
 
-/** The earliest-linked live Page, or null when no Page is eligible or the read is pending. */
+/**
+ * The earliest-linked live Page, or null when no Page is eligible or the read is pending. A Page
+ * whose review the reader accepted reads Done until a read past Core's commit shows its status.
+ */
 export function useSessionLinkedPage(
   sessionId: string | null,
   store: SessionLinkedPageStore = sessionLinkedPageStore,
@@ -236,7 +247,11 @@ export function useSessionLinkedPage(
     (listener: () => void) => (sessionId ? store.subscribeSession(sessionId, listener) : () => {}),
     [sessionId, store],
   );
-  return useSyncExternalStore(subscribe, () => (sessionId ? store.read(sessionId) : null));
+  const page = useSyncExternalStore(subscribe, () => (sessionId ? store.read(sessionId) : null));
+  const readThrough = useSyncExternalStore(subscribe, () =>
+    sessionId ? (store.readThrough?.(sessionId) ?? null) : null,
+  );
+  return presentLinkedPageDecision(page, readThrough, useReviewDecisions());
 }
 
 /** True once the Session's linked-Page query has resolved at least once (or for synchronous test stores). */

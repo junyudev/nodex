@@ -529,9 +529,13 @@ each eligible Member under the same rules as
 [idle settlement](./workbench-shell.md#layout). The chat row's `Accept` accepts the same
 review episode. Accept, wherever the person chooses it (the Inbox, the Page's Status,
 the chat or its row), waits six seconds behind an `Accepted · Undo` confirmation
-before it reaches Core, because Done can start the work that waited on the Page. The
-review reads as decided everywhere meanwhile: its Inbox row leaves, the Page's Status
-stops asking, and Undo takes it back exactly. A window that closes within those seconds
+before it reaches Core, because Done can start the work that waited on the Page. For
+the person who accepted, the decision takes effect at once and holds until Core's own
+lists show it: its Inbox row leaves, the Page's Status stops asking, the chat's linked
+Page reads Done, and the Active chat Core will settle leaves the open chats for the top
+of the Settled shelf. A chat Core would not settle, such as a pinned, unread or working
+one, keeps its place and only stops asking. Undo takes all of it back exactly, and a
+rejected accept puts it back with an error. A window that closes within those seconds
 still sends it. A review that asks the reader is accepted at the episode they saw; the
 Page's Status may also accept another Member's review, which Core accepts as it stands. The chat stays on
 screen when it is accepted from the chat, and the row moves on to the next chat when it

@@ -155,7 +155,8 @@ import {
   useSnoozedLanePresentation,
 } from "./use-sidebar-chat-lanes";
 import { pageTurnPhrase, type PageTurnHolder } from "@/lib/page-turn-phrase";
-import { reviewKey, useAcceptedReviews } from "@/lib/page-accept-undo";
+import { useReviewDecisions } from "@/lib/page-accept-undo";
+import { decisionOnTurn } from "@/lib/review-decision";
 import { sidebarSectionChatIds } from "@/lib/sidebar-section-navigation";
 import { SidebarChatsSectionMenu } from "./sidebar-chats-section-menu";
 import { SidebarAttentionViewToggle, SidebarLaneViewMenu } from "./sidebar-view-menu";
@@ -1089,15 +1090,13 @@ function SidebarThreadOrganizerSections({
     [homeScope, visitingChatMember, visitingSceneProjectId],
   );
   // A review the reader accepted asks nothing more, even while its Undo window is open.
-  const acceptedReviews = useAcceptedReviews();
+  const reviewDecisions = useReviewDecisions();
   const readerTurn = useCallback(
     (session: ProjectSessionDomain | null | undefined) => {
       const turn = session?.pageTurn ?? null;
-      return turn && !(turn.reason === "review" && acceptedReviews.has(reviewKey(turn)))
-        ? turn
-        : null;
+      return turn && !decisionOnTurn(reviewDecisions, turn) ? turn : null;
     },
-    [acceptedReviews],
+    [reviewDecisions],
   );
   const onToggleSessionSettled = lifecycle.onToggleSessionSettled;
   const onSnoozeSession = lifecycle.onSnoozeSession;

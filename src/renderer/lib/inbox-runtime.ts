@@ -146,8 +146,11 @@ export async function requestInboxTidy(input: InboxTidyInput): Promise<InboxTidy
   const { value } = await invokeLocalCommitCommand(requestTidyCommand, input);
   return value;
 }
+/** Decides an Inbox Turn, answering with Core's commit as well as the decision's result. */
+export const commitInboxTurnDecision = (input: InboxDecideTurnInput) =>
+  invokeLocalCommitCommand(decideTurnCommand, input);
 export async function decideInboxTurn(input: InboxDecideTurnInput): Promise<InboxDecideTurnResult> {
-  const { value } = await invokeLocalCommitCommand(decideTurnCommand, input);
+  const { value } = await commitInboxTurnDecision(input);
   return value;
 }
 export const requestInboxSuggestion = (input: InboxSuggestionRequestInput) =>
