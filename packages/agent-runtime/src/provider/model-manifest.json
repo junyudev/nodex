@@ -1,8 +1,9 @@
 {
   "version": 1,
-  "updatedAt": "2026-11-18T00:00:00Z",
+  "updatedAt": "2026-12-12T00:00:00Z",
   "currentModels": {
     "codex": [
+      "gpt-6.3-astra",
       "gpt-6.2-astra",
       "gpt-6.2-sol",
       "gpt-6-luna",
@@ -23,6 +24,12 @@
     "codex": {
       "profiles": {},
       "models": [
+        {
+          "slug": "gpt-6.3-astra",
+          "name": "GPT-6.3 Astra",
+          "status": "current",
+          "adapter": { "codex": { "minVersion": "0.177.1" } }
+        },
         {
           "slug": "gpt-6.2-astra",
           "name": "GPT-6.2 Astra",
