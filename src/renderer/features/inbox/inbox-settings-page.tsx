@@ -2,6 +2,7 @@ import { FormattedMessage, useIntl } from "@/lib/i18n";
 import { useState } from "react";
 import {
   DEFAULT_INBOX_SETTINGS,
+  INBOX_AUTO_HANDLES,
   MAX_INBOX_INSTRUCTIONS_CHARS,
   MAX_INBOX_SUGGESTION_CONCURRENCY,
   clampInboxSuggestionConcurrency,
@@ -27,6 +28,11 @@ import {
 } from "./inbox-agent-picker";
 import { InboxSuggestionModePicker } from "./inbox-suggestion-mode-picker";
 import { INBOX_ROUTING_PREFERENCES_PLACEHOLDER } from "./inbox-presentation";
+import {
+  INBOX_AUTO_HANDLE_HINTS,
+  INBOX_AUTO_HANDLE_LABELS,
+  toggleInboxAutoHandle,
+} from "./inbox-auto-handle";
 
 /** Saved once it is left or confirmed, so typing 12 never first asks for 1. */
 function SuggestionConcurrencyInput({
@@ -171,29 +177,6 @@ export function InboxSettingsPage() {
         </SettingRow>
         <SettingRow
           label={intl.formatMessage({
-            id: "inbox.inboxSettingsPage.letNodexStartChatsFor",
-            defaultMessage: "Let Nodex start chats for me",
-          })}
-          description={intl.formatMessage({
-            id: "inbox.inboxSettingsPage.whenYouClearlyAskFor",
-            defaultMessage:
-              "When you clearly ask for something to be done, Nodex starts it instead of suggesting it. Notes, plans, filing, and anything an Agent or an automation sent still wait for you.",
-          })}
-        >
-          <NodexSwitch
-            ariaLabel={intl.formatMessage({
-              id: "inbox.inboxSettingsPage.letNodexStartChatsFor",
-              defaultMessage: "Let Nodex start chats for me",
-            })}
-            checked={settings.dispatchMode === "act_on_requests"}
-            disabled={settings.suggestions === "off"}
-            onCheckedChange={(start) =>
-              save({ dispatchMode: start ? "act_on_requests" : "suggest" })
-            }
-          />
-        </SettingRow>
-        <SettingRow
-          label={intl.formatMessage({
             id: "inbox.inboxSettingsPage.nodexRunsOn",
             defaultMessage: "Nodex runs on",
           })}
@@ -253,6 +236,34 @@ export function InboxSettingsPage() {
             onCommit={(instructions) => saveAsync({ instructions })}
           />
         </NodexSettingsStackedRow>
+      </SectionBlock>
+      <SectionBlock
+        title={intl.formatMessage({
+          id: "inbox.inboxSettingsPage.withoutAsking",
+          defaultMessage: "Nodex may, without asking",
+        })}
+        footnote={intl.formatMessage({
+          id: "inbox.inboxSettingsPage.withoutAskingFootnote",
+          defaultMessage:
+            "Everything else waits for you; accepting and starting work always do. Activity shows each decision Nodex makes, with Undo where it can be taken back.",
+        })}
+      >
+        {INBOX_AUTO_HANDLES.map((kind) => (
+          <SettingRow
+            key={kind}
+            label={intl.formatMessage(INBOX_AUTO_HANDLE_LABELS[kind])}
+            description={intl.formatMessage(INBOX_AUTO_HANDLE_HINTS[kind])}
+          >
+            <NodexSwitch
+              ariaLabel={intl.formatMessage(INBOX_AUTO_HANDLE_LABELS[kind])}
+              checked={settings.autoHandle.includes(kind)}
+              disabled={settings.suggestions === "off"}
+              onCheckedChange={(on) =>
+                save({ autoHandle: toggleInboxAutoHandle(settings.autoHandle, kind, on) })
+              }
+            />
+          </SettingRow>
+        ))}
       </SectionBlock>
       <SectionBlock
         title={intl.formatMessage({

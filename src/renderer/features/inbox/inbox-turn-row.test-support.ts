@@ -55,8 +55,5 @@ export const turnRowHandlers = () => ({
   onOpenPage: vi.fn(),
   onOpenChat: vi.fn(),
   onReply: vi.fn(),
-  onAnswer: vi.fn().mockResolvedValue(undefined),
-  onAccept: vi.fn().mockResolvedValue(undefined),
-  onStart: vi.fn().mockResolvedValue(undefined),
-  onSnooze: vi.fn(),
+  onDecide: vi.fn().mockResolvedValue(undefined),
 });

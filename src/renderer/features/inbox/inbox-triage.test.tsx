@@ -1,4 +1,5 @@
 import * as rendererSpace from "@/lib/renderer-space";
+import { InboxTriageWithRowEdits } from "./inbox-triage.test-support";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, test, vi } from "vite-plus/test";
@@ -9,7 +10,6 @@ import type { InboxItem, InboxProposal } from "../../../shared/inbox";
 import type { Project } from "../../../shared/types";
 import { draftForInboxItem } from "./inbox-dispatch-editor";
 import { InboxMessage } from "./inbox-message";
-import { InboxTriage } from "./inbox-triage";
 import type { InboxActions } from "./use-inbox-actions";
 import { inboxAgentsFixture } from "./inbox-agents.test-support";
 
@@ -95,20 +95,23 @@ const actions = (): InboxActions => ({
   requestSuggestion: vi.fn(async () => true),
   stopSuggestion: vi.fn(async () => true),
   retryDispatch: vi.fn(async () => true),
+  requestTidy: vi.fn(async () => null),
+  decideTurn: vi.fn(async () => true),
+  confirmMoves: vi.fn(async () => ({ failed: [] })),
 });
 
 /** Whether the last rendered row already opens the message's chat. */
 let rowOpensChat = false;
 
 const renderTriage = (
-  overrides: Partial<Parameters<typeof InboxTriage>[0]> = {},
+  overrides: Partial<Parameters<typeof InboxTriageWithRowEdits>[0]> = {},
   commands: InboxActions = actions(),
 ) => {
   renderWithAppMaitai(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      <InboxTriage
+      <InboxTriageWithRowEdits
         item={item()}
         projects={[project("project:nodex", "Nodex"), project("project:site", "Site")]}
         agents={inboxAgentsFixture()}
@@ -131,7 +134,7 @@ const renderTriage = (
             </>
           );
         }}
-      </InboxTriage>
+      </InboxTriageWithRowEdits>
     </QueryClientProvider>,
   );
   return commands;
@@ -154,7 +157,7 @@ describe("InboxTriage", () => {
   test("keeps the opening edit basis when another view changes the message", async () => {
     const commands = { ...actions(), edit: vi.fn(async () => false) };
     const view = (message: InboxItem) => (
-      <InboxTriage
+      <InboxTriageWithRowEdits
         item={message}
         projects={[]}
         agents={inboxAgentsFixture()}
@@ -173,7 +176,7 @@ describe("InboxTriage", () => {
             {controls}
           </>
         )}
-      </InboxTriage>
+      </InboxTriageWithRowEdits>
     );
     const rendered = renderWithAppMaitai(
       <TestQueryProvider>{view(item({ body: "A" }))}</TestQueryProvider>,
@@ -471,7 +474,7 @@ describe("InboxTriage", () => {
     const outdated = proposal({ outdated: true });
     const { unmount } = renderWithAppMaitai(
       <TestQueryProvider>
-        <InboxTriage
+        <InboxTriageWithRowEdits
           item={item({ proposal: outdated, suggestionState: "pending" })}
           projects={[project("project:nodex", "Nodex")]}
           agents={inboxAgentsFixture()}
@@ -488,7 +491,7 @@ describe("InboxTriage", () => {
               {row}
             </>
           )}
-        </InboxTriage>
+        </InboxTriageWithRowEdits>
       </TestQueryProvider>,
     );
     expect(screen.getByRole("status", { name: "Finding where this goes" })).toBeTruthy();

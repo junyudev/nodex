@@ -208,8 +208,8 @@ test("shows Nodex's Inbox, managed work and the work graph", async ({}, testInfo
       const settings = page.getByRole("dialog", { name: "Inbox settings" });
       await expect(settings.getByRole("heading", { name: "Nodex", exact: true })).toBeVisible();
       await expect(
-        settings.getByRole("switch", { name: "Let Nodex start chats for me", exact: true }),
-      ).toBeVisible();
+        settings.getByRole("button", { name: "Without asking", exact: true }),
+      ).toHaveText("1 of 4");
       await screenshot("05-inbox-settings");
       await page.keyboard.press("Escape");
       await result.getByRole("button", { name: "Reply", exact: true }).click();

@@ -108,6 +108,7 @@ export function InboxComposer({
   onTitleOpenChange,
   visible = true,
   dictateToken,
+  instructing,
 }: {
   readonly onSend: () => Promise<unknown>;
   /** What the text field is for; an Inbox's composer messages that Inbox. */
@@ -154,6 +155,15 @@ export function InboxComposer({
   readonly visible?: boolean;
   /** Changing this value starts dictation, for a host's own Dictate control. */
   readonly dictateToken?: number;
+  /**
+   * Set while the text is addressed to Nodex instead of the Inbox: one sentence on how to handle
+   * the rows named, which Nodex follows when it advises them again. Nothing is captured.
+   */
+  readonly instructing?: {
+    /** The rows the instruction is for, such as `the Inbox` or `4 selected`. */
+    readonly rows: string;
+    readonly onStop: () => void;
+  };
 }) {
   const intl = useIntl();
   const observedDestination = useInboxReplyDestination(draft.replyTo?.pageId, draft.text);
@@ -175,7 +185,8 @@ export function InboxComposer({
     replyDestination?.kind !== "unavailable" &&
     !input.importing &&
     !isEmptyInboxDraft(draft);
-  const alternateOffered = alternate !== undefined && !draft.replyTo;
+  // A reply goes to its chat and an instruction to Nodex; only a new message can also start work.
+  const alternateOffered = alternate !== undefined && !draft.replyTo && !instructing;
   const sendDisabled = disabled || readOnly || input.importing;
 
   const focusedTokenRef = useRef<{ token: number | undefined } | null>(null);
@@ -293,16 +304,17 @@ export function InboxComposer({
       dictation.cancelDictation();
       return;
     }
-    // Escape in an empty reply lets go of the post it answers, the way it was taken up.
+    // Escape in an empty reply or instruction lets go of whom it addresses, the way it was taken up.
     if (
       event.key === "Escape" &&
-      draft.replyTo &&
+      (draft.replyTo || instructing) &&
       draft.text === "" &&
       !event.nativeEvent.isComposing
     ) {
       event.preventDefault();
       event.stopPropagation();
-      stopReplying();
+      if (instructing) instructing.onStop();
+      else stopReplying();
       return;
     }
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
@@ -339,7 +351,40 @@ export function InboxComposer({
         input.dropActive && COMPOSER_DROP_TARGET_CLASS_NAME,
       )}
     >
-      {draft.replyTo ? (
+      {instructing ? (
+        <div
+          data-testid="inbox-composer-instructing"
+          className="flex min-w-0 items-center gap-1.5 pt-0.5 pr-1 pl-3 text-xs text-token-description-foreground"
+        >
+          <NodexLogoMarkIcon monochrome className="size-3.5 shrink-0" />
+          <span className="min-w-0 truncate">
+            {intl.formatMessage({
+              id: "inbox.inboxComposer.tellingNodexHowToHandle",
+              defaultMessage: "Telling Nodex how to handle",
+            })}{" "}
+            <span className="text-token-foreground">{instructing.rows}</span>
+          </span>
+          <NodexTooltip
+            tooltipContent={intl.formatMessage({
+              id: "inbox.inboxComposer.stopTellingNodex",
+              defaultMessage: "Back to the Inbox",
+            })}
+            side="top"
+          >
+            <button
+              type="button"
+              aria-label={intl.formatMessage({
+                id: "inbox.inboxComposer.stopTellingNodex",
+                defaultMessage: "Back to the Inbox",
+              })}
+              onClick={instructing.onStop}
+              className="cursor-interaction ml-auto flex size-5 shrink-0 items-center justify-center rounded-full hover:bg-token-foreground/5 hover:text-token-foreground"
+            >
+              <CloseIcon className="icon-2xs" />
+            </button>
+          </NodexTooltip>
+        </div>
+      ) : draft.replyTo ? (
         <div
           data-testid="inbox-composer-reply"
           className="flex min-w-0 items-center gap-1.5 pt-0.5 pr-1 pl-3 text-xs text-token-description-foreground"
@@ -443,21 +488,26 @@ export function InboxComposer({
               readOnly={readOnly}
               value={draft.text}
               placeholder={
-                draft.replyTo?.turnEpisode
+                instructing
                   ? intl.formatMessage({
-                      id: "inbox.inboxComposer.replyToChat",
-                      defaultMessage: "Reply to chat…",
+                      id: "inbox.inboxComposer.howShouldNodexHandle",
+                      defaultMessage: "Say how, such as: send CI follow-ups back to their chats",
                     })
-                  : draft.replyTo
+                  : draft.replyTo?.turnEpisode
                     ? intl.formatMessage({
-                        id: "inbox.inboxComposer.replyToNodex",
-                        defaultMessage: "Reply to Nodex…",
+                        id: "inbox.inboxComposer.replyToChat",
+                        defaultMessage: "Reply to chat…",
                       })
-                    : (placeholder ??
-                      intl.formatMessage({
-                        id: "inbox.inboxComposer.dropAThoughtTaskOr",
-                        defaultMessage: "Drop a thought, task, or question…",
-                      }))
+                    : draft.replyTo
+                      ? intl.formatMessage({
+                          id: "inbox.inboxComposer.replyToNodex",
+                          defaultMessage: "Reply to Nodex…",
+                        })
+                      : (placeholder ??
+                        intl.formatMessage({
+                          id: "inbox.inboxComposer.dropAThoughtTaskOr",
+                          defaultMessage: "Drop a thought, task, or question…",
+                        }))
               }
               onChange={(event) => {
                 const textarea = event.currentTarget;
@@ -488,7 +538,8 @@ export function InboxComposer({
         leadingControls={
           showBufferedDictation ? null : (
             <div className="flex min-w-0 items-center gap-1">
-              {images ? (
+              {/* An instruction to Nodex is one sentence; it carries no images. */}
+              {images && !instructing ? (
                 <MessageImagePicker
                   onFiles={input.add}
                   choose={images.chooseImages}
@@ -507,7 +558,7 @@ export function InboxComposer({
                 : "flex items-center justify-end gap-2"
             }
           >
-            {agentChoice && !draft.replyTo && !showBufferedDictation ? (
+            {agentChoice && !draft.replyTo && !instructing && !showBufferedDictation ? (
               <InboxMessageAgentPicker
                 agents={agentChoice.agents}
                 sends={agentChoice.sends}

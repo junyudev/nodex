@@ -3,6 +3,7 @@ import type { ComponentType } from "react";
 import type { InboxDispatchAction, InboxEntryKind } from "../../../shared/inbox";
 import {
   AutomationRunNowIcon,
+  CheckmarkIcon,
   ClockIcon,
   ForkIcon,
   MoveToIcon,
@@ -22,6 +23,7 @@ export type InboxIcon = ComponentType<{ readonly className?: string }>;
 export const INBOX_ACTION_ICONS: Readonly<Record<InboxDispatchAction["type"], InboxIcon>> = {
   plan: TodoIcon,
   keep: TodoIcon,
+  mark_done: CheckmarkIcon,
   save_to_notes: NoteIcon,
   snooze: ClockIcon,
   new_chat: NewChatIcon,

@@ -3,61 +3,89 @@ import { FormattedMessage, useIntl, defineMessage } from "@/lib/i18n";
 import { useState, type ReactNode } from "react";
 import { useSpaceHostAvailable } from "@/lib/space-host-runtime";
 import { SPACE_ACTION_REASON_MESSAGES } from "../../../shared/space-connection";
-import type { InboxItem } from "../../../shared/inbox";
+import type { InboxItem, InboxTurnAdvice, InboxTurnDecision } from "../../../shared/inbox";
 import { PageTurnChip } from "@/components/workbench/page-turn-chip";
-import { ChatIcon, ClockIcon, OpenExternalIcon } from "@/components/shared/icons";
-import { Reply } from "@/components/shared/icons/generic-icons";
-import { InboxIconAction } from "./inbox-icon-action";
-import { describeBackFromSnooze } from "./inbox-snooze";
+import {
+  ChatIcon,
+  CheckmarkIcon,
+  ClockIcon,
+  CompactChevronDownIcon,
+  NewChatIcon,
+  OpenExternalIcon,
+  RefreshIcon,
+} from "@/components/shared/icons";
+import { Reply, SendIcon } from "@/components/shared/icons/generic-icons";
+import { InboxIconAction, InboxIconActions } from "./inbox-icon-action";
 import { SnoozeMenu } from "@/components/shared/snooze-menu";
 import { useInboxClock } from "./use-inbox-clock";
 import { FileReadBoundary } from "@/components/board/editor/file-runtime";
 import { BriefText } from "@/components/message/brief-text";
+import { MessageText } from "@/components/message/message-document";
 import { FileReferenceIntentProvider } from "@/lib/file-reference-intent";
 import { useLibraryFileReadAuthority } from "@/lib/use-library-navigation";
 import { NodexButton } from "@/components/ui/button";
+import { NodexCheckbox } from "@/components/ui/settings";
 import { NodexDropdownItem, NodexDropdownMenu } from "@/components/ui/dropdown";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { readMarkdown } from "../../../shared/nodex-markdown";
 import { readableIpcError } from "@/lib/ipc-error-message";
+import { cn } from "@/lib/utils";
+import { describeBackFromSnooze, formatInboxSnoozeTime } from "./inbox-snooze";
+import { inboxCurrentTurnAdvice, inboxTurnDecisionOf } from "./inbox-tidy";
+import { AdviceSpinner, Decision, Notice, Settle, SolidIconAction } from "./inbox-row-parts";
 
 /** An Inbox turn is always the reader's own. */
 const READER = defineMessage({ id: "inbox.inboxTurnRow.readerName", defaultMessage: "You" });
 
-/** The row explains Core's current episode and submits its exact action fence. */
+const sameLabel = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
+ * The row explains Core's current episode and submits its exact action fence. Nodex's advice, when
+ * the reader asked for it, sits beneath what the Turn says, as a message's suggestion does, and its
+ * move becomes the decision at the end of the row.
+ */
 export function InboxTurnRow({
   item,
   project = null,
+  selected = false,
+  highlighted = false,
+  selectionActive = false,
+  suggestionsOffered = false,
+  onToggleSelected,
   onOpenPage,
   onOpenChat,
   onReply,
-  onAnswer,
-  onAccept,
-  onStart,
-  onSnooze,
+  onDecide,
+  onSuggest,
+  onStopSuggestion,
 }: {
   readonly item: InboxItem;
   /** Names the work's Project, where rows from every Project share the stream. */
   readonly project?: ReactNode;
+  readonly selected?: boolean;
+  /** Lit while the reader points at the kind of move this row's advice is, in Nodex's line. */
+  readonly highlighted?: boolean;
+  /** While any row is selected, every row shows its checkbox. */
+  readonly selectionActive?: boolean;
+  /** Whether Nodex can be asked for advice here. */
+  readonly suggestionsOffered?: boolean;
+  readonly onToggleSelected?: () => void;
   readonly onOpenPage: () => void;
   readonly onOpenChat: () => void;
-  readonly onReply: () => void;
-  readonly onAnswer: (label: string) => Promise<unknown>;
-  readonly onAccept: () => Promise<unknown>;
-  readonly onStart: () => Promise<unknown>;
-  /** Sets this move aside until a time; a new reason to need the reader shows at once. */
-  readonly onSnooze: (until: string) => void;
+  /** Opens the composer to reply, starting from the advised words when there are some. */
+  readonly onReply: (draft?: string) => void;
+  /** Takes one of the Turn's moves; `adviceId` names the advice it confirms. */
+  readonly onDecide: (decision: InboxTurnDecision, adviceId: string | null) => Promise<unknown>;
+  readonly onSuggest?: () => void;
+  readonly onStopSuggestion?: () => void;
 }) {
   const intl = useIntl();
   const routeLink = useRoutedWebLink();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const hostAvailable = useSpaceHostAvailable();
-  const backFromSnooze = describeBackFromSnooze(
-    item.snooze,
-    new Date(useInboxClock()),
-    intl.locale,
-  );
+  const nowMs = useInboxClock();
+  const backFromSnooze = describeBackFromSnooze(item.snooze, new Date(nowMs), intl.locale);
   const data = item.turn;
   if (!data) return null;
   const reason = data.turn.reason;
@@ -87,7 +115,26 @@ export function InboxTurnRow({
     reason === "failed" ||
     reason === "stalled";
   const unavailable = replyable && !data.active_chat;
-  const openChatAsIcon = reason === "question" && data.options.length > 0;
+
+  const advising = item.suggestionState === "pending" || item.suggestionState === "waiting";
+  const adviceFailed = !advising && item.suggestionState === "failed";
+  const advice = advising ? null : inboxCurrentTurnAdvice(item);
+  const decision = advice ? inboxTurnDecisionOf(advice) : null;
+  const adviceId = advice?.advice_id ?? null;
+  const advisedReply = decision?.type === "reply" ? decision.body : null;
+  // A question's advised answer is one of its options: that option becomes the decision.
+  const advisedOption =
+    reason === "question" && advisedReply !== null
+      ? (data.options.find((option) => sameLabel(option, advisedReply)) ?? null)
+      : null;
+  const decide = (move: InboxTurnDecision, confirms: boolean) =>
+    act(() => onDecide(move, confirms ? adviceId : null));
+  const snoozeTimePassed = decision?.type === "snooze" && Date.parse(decision.until) <= nowMs;
+  const why = advice ? <AdviceWhy advice={advice} /> : null;
+
+  // With a decision of its own, the row keeps one solid step: everything else steps back.
+  const hasDecision = decision !== null;
+  const openChatAsIcon = (reason === "question" && data.options.length > 0) || hasDecision;
   // A pending question is the Agent's exact words; everything else is written as Markdown.
   const exactQuestion = reason === "question";
   const problem =
@@ -99,8 +146,78 @@ export function InboxTurnRow({
           defaultMessage: "No active chat can receive a reply.",
         })
       : null);
+
+  const strip = advising ? null : adviceFailed ? (
+    <Settle id="advice-failed">
+      <Notice tone="error">
+        <FormattedMessage
+          id="inbox.inboxTriage.couldnTSuggest"
+          defaultMessage="Couldn’t suggest —"
+        />{" "}
+        {item.suggestionError}
+      </Notice>
+    </Settle>
+  ) : advice ? (
+    <Settle id={advice.advice_id}>
+      <div data-testid="inbox-turn-advice" className="flex min-w-0 flex-col gap-1.5">
+        {advisedReply !== null && advisedOption === null ? (
+          // The reply it will send, read like the Turn above it.
+          <div className="min-w-0 text-token-foreground">
+            <MessageText text={advisedReply} brief />
+          </div>
+        ) : (
+          <p
+            className={cn(
+              "min-w-0 text-sm leading-snug",
+              decision ? "text-token-foreground" : "text-token-description-foreground",
+            )}
+          >
+            {advice.summary}
+          </p>
+        )}
+      </div>
+    </Settle>
+  ) : null;
+
+  const snoozeIcon =
+    decision?.type === "snooze" ? null : (
+      <SnoozeMenu onChoose={(until) => decide({ type: "snooze", until }, false)} />
+    );
+  const suggestIcon =
+    !suggestionsOffered || adviceFailed ? null : advising ? (
+      onStopSuggestion ? (
+        <AdviceSpinner onStop={onStopSuggestion} />
+      ) : null
+    ) : onSuggest ? (
+      <InboxIconAction
+        label={
+          advice
+            ? intl.formatMessage({
+                id: "inbox.inboxTriage.suggestAgain",
+                defaultMessage: "Suggest again",
+              })
+            : intl.formatMessage({ id: "inbox.inboxTriage.suggest", defaultMessage: "Suggest" })
+        }
+        icon={RefreshIcon}
+        onClick={onSuggest}
+      />
+    ) : null;
+
+  const optionButton = (label: string, advised: boolean) => (
+    <NodexButton
+      key={label}
+      size="xs"
+      variant={advised ? "primary" : "outline"}
+      disabled={pending}
+      onClick={() => decide({ type: "reply", body: label }, advised)}
+    >
+      {label}
+    </NodexButton>
+  );
+  const otherOptions = data.options.filter((option) => option !== advisedOption);
+
   return (
-    <div className="flex flex-col items-start gap-1">
+    <div className="group/message flex flex-col items-start gap-1">
       {backFromSnooze ? (
         <p
           data-testid="inbox-back-from-snooze"
@@ -111,136 +228,314 @@ export function InboxTurnRow({
         </p>
       ) : null}
       {project ? <div className="flex max-w-[80%] min-w-0 px-1">{project}</div> : null}
-      {/* One object, as a message is: what the Turn says on top and, joined to it, what to do
-          about it. It keeps to its own words' width, so the reply never drifts away from what it
-          answers. */}
-      <article
-        data-inbox-turn={reason}
-        data-inbox-page-id={item.pageId}
-        className="flex w-fit max-w-[80%] min-w-[min(18rem,80%)] flex-col overflow-hidden rounded-2xl border border-token-border"
-      >
-        <div className="flex flex-col gap-1 border-b border-token-border px-3 py-2">
-          {/* A narrow card moves its state below the title rather than cutting the title short. */}
-          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5">
-            <button
-              type="button"
-              className="cursor-interaction min-w-0 flex-[1_1_10rem] truncate text-left text-sm font-medium decoration-token-description-foreground underline-offset-2 hover:underline"
-              onClick={onOpenPage}
-            >
-              {item.title}
-            </button>
-            <PageTurnChip
-              turn={data.turn}
-              holder={{ you: true, name: intl.formatMessage(READER) }}
+      <div className="flex w-full flex-row-reverse items-start justify-end gap-1">
+        {onToggleSelected ? (
+          <span
+            className={cn(
+              "mt-1.5 flex size-6 shrink-0 items-center justify-center transition-opacity",
+              selected || selectionActive
+                ? "opacity-100"
+                : "opacity-0 group-hover/message:opacity-100 focus-within:opacity-100",
+            )}
+          >
+            <NodexCheckbox
+              ariaLabel={
+                selected
+                  ? intl.formatMessage({
+                      id: "inbox.inboxTurnRow.deselect",
+                      defaultMessage: "Deselect",
+                    })
+                  : intl.formatMessage({
+                      id: "inbox.inboxTurnRow.select",
+                      defaultMessage: "Select",
+                    })
+              }
+              checked={selected}
+              onCheckedChange={onToggleSelected}
             />
-          </div>
-          <div className="min-w-0 text-sm">
-            <TurnBody body={item.body} markdown={!exactQuestion} />
-          </div>
-        </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2">
-          {problem ? (
-            <p role="status" className="min-w-0 flex-[1_1_12rem] text-xs text-danger">
-              {problem}
-            </p>
-          ) : null}
-          <div className="ml-auto flex min-h-6 flex-wrap items-center justify-end gap-1.5">
-            <SnoozeMenu onChoose={onSnooze} />
-            {openChatAsIcon ? (
-              <InboxIconAction
-                label={intl.formatMessage({
-                  id: "inbox.inboxTurnRow.openChat",
-                  defaultMessage: "Open chat",
-                })}
-                icon={ChatIcon}
-                onClick={onOpenChat}
-              />
-            ) : null}
-            {reason === "review" && data.pull_request_url ? (
-              <InboxIconAction
-                label={intl.formatMessage({
-                  id: "inbox.inboxTurnRow.openPR",
-                  defaultMessage: "Open PR",
-                })}
-                icon={OpenExternalIcon}
-                {...routeLink({
-                  url: data.pull_request_url,
-                  initiator: "inbox_review_pull_request",
-                })}
-              />
-            ) : null}
-            {replyable && data.active_chat ? (
-              <NodexButton size="xs" variant="outline" className="gap-1.5" onClick={onReply}>
-                <Reply className="icon-xs shrink-0" />
-                <FormattedMessage id="inbox.inboxTurnRow.reply" defaultMessage="Reply" />
-              </NodexButton>
-            ) : null}
-            {reason !== "ready_to_start" && !openChatAsIcon ? (
-              <NodexButton
-                size="xs"
-                variant={reason === "review" ? "outline" : "primary"}
-                className="gap-1.5"
-                onClick={onOpenChat}
+          </span>
+        ) : null}
+        {/* One object, as a message is: what the Turn says on top, what Nodex made of it beneath,
+            and joined to both, what to do about it. It keeps to its own words' width, so the reply
+            never drifts away from what it answers. */}
+        <article
+          data-inbox-turn={reason}
+          data-inbox-page-id={item.pageId}
+          className={cn(
+            "flex w-fit max-w-[80%] min-w-[min(18rem,80%)] flex-col overflow-hidden rounded-2xl border border-token-border",
+            selected
+              ? "outline-2 -outline-offset-1 outline-token-focus-border"
+              : highlighted && "outline-2 -outline-offset-1 outline-token-focus-border/40",
+          )}
+        >
+          <div className="flex flex-col gap-1 border-b border-token-border px-3 py-2">
+            {/* A narrow card moves its state below the title rather than cutting the title short. */}
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5">
+              <button
+                type="button"
+                className="cursor-interaction min-w-0 flex-[1_1_10rem] truncate text-left text-sm font-medium decoration-token-description-foreground underline-offset-2 hover:underline"
+                onClick={onOpenPage}
               >
-                {reason === "review" ? <ChatIcon className="icon-xs shrink-0" /> : null}
-                <FormattedMessage id="inbox.inboxTurnRow.openChat" defaultMessage="Open chat" />
-              </NodexButton>
+                {item.title}
+              </button>
+              <PageTurnChip
+                turn={data.turn}
+                holder={{ you: true, name: intl.formatMessage(READER) }}
+              />
+            </div>
+            <div className="min-w-0 text-sm">
+              <TurnBody body={item.body} markdown={!exactQuestion} />
+            </div>
+          </div>
+          {strip ? <div className="border-b border-token-border px-3 py-2.5">{strip}</div> : null}
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2">
+            {problem ? (
+              <p role="status" className="min-w-0 flex-[1_1_12rem] text-xs text-danger">
+                {problem}
+              </p>
             ) : null}
-            {reason === "question" ? (
-              <>
-                {data.options.slice(0, 4).map((label) => (
-                  <NodexButton
-                    key={label}
-                    size="xs"
-                    variant="outline"
-                    disabled={pending}
-                    onClick={() => act(() => onAnswer(label))}
-                  >
-                    {label}
-                  </NodexButton>
-                ))}
-                {data.options.length > 4 ? (
-                  <NodexDropdownMenu
-                    align="end"
-                    triggerButton={
-                      <NodexButton size="xs" variant="ghost" disabled={pending}>
-                        <FormattedMessage id="inbox.inboxTurnRow.more" defaultMessage="More…" />
-                      </NodexButton>
-                    }
-                  >
-                    {data.options.slice(4).map((label) => (
-                      <NodexDropdownItem key={label} onSelect={() => act(() => onAnswer(label))}>
-                        {label}
-                      </NodexDropdownItem>
-                    ))}
-                  </NodexDropdownMenu>
+            <div className="ml-auto flex min-h-6 flex-wrap items-center justify-end gap-1.5">
+              <InboxIconActions>
+                {suggestIcon}
+                {snoozeIcon}
+                {reason === "review" && data.pull_request_url ? (
+                  <InboxIconAction
+                    label={intl.formatMessage({
+                      id: "inbox.inboxTurnRow.openPR",
+                      defaultMessage: "Open PR",
+                    })}
+                    icon={OpenExternalIcon}
+                    {...routeLink({
+                      url: data.pull_request_url,
+                      initiator: "inbox_review_pull_request",
+                    })}
+                  />
                 ) : null}
-              </>
-            ) : reason === "review" ? (
-              <NodexButton
-                size="xs"
-                variant="primary"
-                disabled={pending}
-                onClick={() => act(onAccept)}
-              >
-                <FormattedMessage id="inbox.inboxTurnRow.accept" defaultMessage="Accept" />
-              </NodexButton>
-            ) : reason === "ready_to_start" ? (
-              <NodexButton
-                size="xs"
-                variant="primary"
-                disabled={pending || !hostAvailable}
-                onClick={() => act(onStart)}
-              >
-                {hostAvailable
-                  ? intl.formatMessage({ id: "inbox.inboxTurnRow.start", defaultMessage: "Start" })
-                  : intl.formatMessage(SPACE_ACTION_REASON_MESSAGES.remoteAgent)}
-              </NodexButton>
-            ) : null}
+                {openChatAsIcon ? (
+                  <InboxIconAction
+                    label={intl.formatMessage({
+                      id: "inbox.inboxTurnRow.openChat",
+                      defaultMessage: "Open chat",
+                    })}
+                    icon={ChatIcon}
+                    onClick={onOpenChat}
+                  />
+                ) : null}
+              </InboxIconActions>
+              {replyable && data.active_chat ? (
+                <NodexButton
+                  size="xs"
+                  variant="outline"
+                  className="gap-1.5"
+                  onClick={() =>
+                    onReply(advisedOption === null ? (advisedReply ?? undefined) : undefined)
+                  }
+                >
+                  <Reply className="icon-xs shrink-0" />
+                  <FormattedMessage id="inbox.inboxTurnRow.reply" defaultMessage="Reply" />
+                </NodexButton>
+              ) : null}
+              {reason !== "ready_to_start" && !openChatAsIcon ? (
+                <NodexButton
+                  size="xs"
+                  variant={reason === "review" ? "outline" : "primary"}
+                  className="gap-1.5"
+                  onClick={onOpenChat}
+                >
+                  {reason === "review" ? <ChatIcon className="icon-xs shrink-0" /> : null}
+                  <FormattedMessage id="inbox.inboxTurnRow.openChat" defaultMessage="Open chat" />
+                </NodexButton>
+              ) : null}
+              {reason === "question" ? (
+                <>
+                  {otherOptions
+                    .slice(0, advisedOption ? 3 : 4)
+                    .map((label) => optionButton(label, false))}
+                  {otherOptions.length > (advisedOption ? 3 : 4) ? (
+                    <NodexDropdownMenu
+                      align="end"
+                      triggerButton={
+                        <NodexButton size="xs" variant="ghost" disabled={pending}>
+                          <FormattedMessage id="inbox.inboxTurnRow.more" defaultMessage="More…" />
+                        </NodexButton>
+                      }
+                    >
+                      {otherOptions.slice(advisedOption ? 3 : 4).map((label) => (
+                        <NodexDropdownItem
+                          key={label}
+                          onSelect={() => decide({ type: "reply", body: label }, false)}
+                        >
+                          {label}
+                        </NodexDropdownItem>
+                      ))}
+                    </NodexDropdownMenu>
+                  ) : null}
+                </>
+              ) : null}
+              {reason === "review" && decision?.type !== "accept" ? (
+                <NodexButton
+                  size="xs"
+                  variant={hasDecision ? "outline" : "primary"}
+                  disabled={pending}
+                  onClick={() => decide({ type: "accept" }, false)}
+                >
+                  <FormattedMessage id="inbox.inboxTurnRow.accept" defaultMessage="Accept" />
+                </NodexButton>
+              ) : null}
+              {reason === "ready_to_start" && (decision?.type !== "start" || !hostAvailable) ? (
+                <NodexButton
+                  size="xs"
+                  variant={hasDecision ? "outline" : "primary"}
+                  disabled={pending || !hostAvailable}
+                  onClick={() => decide({ type: "start" }, false)}
+                >
+                  {hostAvailable
+                    ? intl.formatMessage({
+                        id: "inbox.inboxTurnRow.start",
+                        defaultMessage: "Start",
+                      })
+                    : intl.formatMessage(SPACE_ACTION_REASON_MESSAGES.remoteAgent)}
+                </NodexButton>
+              ) : null}
+              {/* The advised move ends the row, where every row keeps its recommended step. */}
+              {advisedOption !== null ? optionButton(advisedOption, true) : null}
+              {decision?.type === "reply" && advisedOption === null ? (
+                <Decision
+                  label={
+                    reason === "question"
+                      ? intl.formatMessage({
+                          id: "inbox.inboxTurnRow.sendAnswer",
+                          defaultMessage: "Send answer",
+                        })
+                      : intl.formatMessage({
+                          id: "inbox.inboxTurnRow.sendReply",
+                          defaultMessage: "Send reply",
+                        })
+                  }
+                  target={null}
+                  icon={SendIcon}
+                  why={why}
+                  disabledReason={
+                    !data.active_chat
+                      ? intl.formatMessage({
+                          id: "inbox.inboxTurnRow.noActiveChatCanReceive",
+                          defaultMessage: "No active chat can receive a reply.",
+                        })
+                      : undefined
+                  }
+                  onClick={() => decide(decision, true)}
+                />
+              ) : null}
+              {decision?.type === "start" && reason === "ready_to_start" && hostAvailable ? (
+                <Decision
+                  label={intl.formatMessage({
+                    id: "inbox.inboxTurnRow.start",
+                    defaultMessage: "Start",
+                  })}
+                  target={null}
+                  icon={NewChatIcon}
+                  why={why}
+                  onClick={() => decide(decision, true)}
+                />
+              ) : null}
+              {decision?.type === "accept" ? (
+                <Decision
+                  label={
+                    reason === "review"
+                      ? intl.formatMessage({
+                          id: "inbox.inboxTurnRow.accept",
+                          defaultMessage: "Accept",
+                        })
+                      : intl.formatMessage({
+                          id: "inbox.inboxTurnRow.markDone",
+                          defaultMessage: "Mark done",
+                        })
+                  }
+                  target={null}
+                  icon={CheckmarkIcon}
+                  why={why}
+                  onClick={() => decide(decision, true)}
+                />
+              ) : null}
+              {decision?.type === "snooze" ? (
+                <Decision
+                  label={intl.formatMessage({
+                    id: "inbox.inboxPresentation.snooze",
+                    defaultMessage: "Snooze",
+                  })}
+                  target={intl.formatMessage(
+                    { id: "inbox.inboxPresentation.snoozeAt", defaultMessage: "Snooze · {time}" },
+                    { time: formatInboxSnoozeTime(decision.until, new Date(nowMs)) },
+                  )}
+                  icon={ClockIcon}
+                  why={why}
+                  disabledReason={
+                    snoozeTimePassed
+                      ? intl.formatMessage({
+                          id: "inbox.inboxTriage.thatTimeHasPassedChoose",
+                          defaultMessage: "That time has passed. Choose another.",
+                        })
+                      : undefined
+                  }
+                  menu={
+                    <SnoozeMenu
+                      label={intl.formatMessage({
+                        id: "inbox.inboxTriage.chooseAnotherTime",
+                        defaultMessage: "Choose another time",
+                      })}
+                      current={snoozeTimePassed ? undefined : decision.until}
+                      onChoose={(until) => decide({ type: "snooze", until }, false)}
+                      trigger={
+                        <NodexButton
+                          size="xs"
+                          variant="primary"
+                          aria-label={intl.formatMessage({
+                            id: "inbox.inboxTriage.chooseAnotherTime",
+                            defaultMessage: "Choose another time",
+                          })}
+                          className="rounded-s-none px-1.5"
+                        >
+                          <CompactChevronDownIcon className="icon-2xs shrink-0" />
+                        </NodexButton>
+                      }
+                    />
+                  }
+                  onClick={() => decide(decision, true)}
+                />
+              ) : null}
+              {adviceFailed && onSuggest ? (
+                <SolidIconAction
+                  label={intl.formatMessage({
+                    id: "inbox.inboxTriage.retry",
+                    defaultMessage: "Retry",
+                  })}
+                  icon={RefreshIcon}
+                  onClick={onSuggest}
+                />
+              ) : null}
+            </div>
           </div>
-        </div>
-      </article>
+        </article>
+      </div>
     </div>
+  );
+}
+
+/** What the advice does and why, a hover away, apart from the Agent that wrote it. */
+function AdviceWhy({ advice }: { readonly advice: InboxTurnAdvice }) {
+  return (
+    <>
+      {advice.action?.type === "reply" ? <span>{advice.summary}</span> : null}
+      {advice.rationale ? (
+        <span className="text-token-description-foreground">{advice.rationale}</span>
+      ) : null}
+      {advice.produced_by ? (
+        <span className="text-token-description-foreground">
+          <FormattedMessage id="inbox.inboxTriage.suggestedBy" defaultMessage="Suggested by" />{" "}
+          {advice.produced_by}
+        </span>
+      ) : null}
+    </>
   );
 }
 

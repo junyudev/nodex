@@ -106,24 +106,33 @@ describe("the Inbox's settings panel", () => {
     expect(agents.save).toHaveBeenCalledWith({ suggestions: "on_request" });
   });
 
-  test("lets Nodex start the person's clear requests, but only while it routes", async () => {
-    const agents = inboxAgentsFixture();
+  test("lets Nodex decide kinds of advice on its own, keeping the ones already chosen", async () => {
+    const agents = inboxAgentsFixture({
+      settings: { ...DEFAULT_INBOX_SETTINGS, autoHandle: ["start_my_requests"] },
+    });
     render(<InboxAgentsPopover agents={agents} onOpenSettings={vi.fn()} />);
     await click(screen.getByRole("button", { name: "Inbox settings" }));
-    await click(await screen.findByRole("switch", { name: "Let Nodex start chats for me" }));
-    expect(agents.save).toHaveBeenLastCalledWith({ dispatchMode: "act_on_requests" });
+    const withoutAsking = await screen.findByRole("button", { name: "Without asking" });
+    expect(withoutAsking.textContent).toBe("1 of 4");
+    await click(withoutAsking);
+    await click(await screen.findByRole("menuitem", { name: /^Return follow-ups to their chats/ }));
+    // Settings keeps the kinds in its own order, whatever order they were chosen in.
+    expect(agents.save).toHaveBeenLastCalledWith({
+      autoHandle: ["start_my_requests", "return_follow_ups"],
+    });
   });
 
-  test("nothing starts on its own while suggestions are off", async () => {
+  test("nothing is decided on its own while suggestions are off", async () => {
     const agents = inboxAgentsFixture({
       settings: { ...DEFAULT_INBOX_SETTINGS, suggestions: "off" },
     });
     render(<InboxAgentsPopover agents={agents} onOpenSettings={vi.fn()} />);
     await click(screen.getByRole("button", { name: "Inbox settings" }));
-    const start = await screen.findByRole("switch", { name: "Let Nodex start chats for me" });
-    expect(start.hasAttribute("disabled") || start.getAttribute("aria-disabled") === "true").toBe(
-      true,
-    );
+    const withoutAsking = await screen.findByRole("button", { name: "Without asking" });
+    expect(
+      withoutAsking.hasAttribute("disabled") ||
+        withoutAsking.getAttribute("aria-disabled") === "true",
+    ).toBe(true);
   });
 
   test("sets where new chats work and what opens beside them, even while suggestions are off", async () => {

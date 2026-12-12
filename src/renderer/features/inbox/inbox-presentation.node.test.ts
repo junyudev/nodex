@@ -23,6 +23,13 @@ import {
   isInboxItemHandled,
 } from "./inbox-presentation";
 import {
+  describeInboxMoveBreakdown,
+  inboxConfirmableMove,
+  inboxConfirmableMoves,
+  inboxUnadvisedRows,
+} from "./inbox-tidy";
+import { getIntl } from "@/lib/i18n";
+import {
   describeBackFromSnooze,
   describeInboxSnoozeConfirmation,
   describeInboxSnoozedOutcome,
@@ -1059,5 +1066,207 @@ describe("activityDecisionSessionId", () => {
     expect(activityDecisionSessionId({ evidence: { decision_session_id: "" } })).toBeNull();
     expect(activityDecisionSessionId({ evidence: { proposal_id: "p" } })).toBeNull();
     expect(activityDecisionSessionId({ evidence: null })).toBeNull();
+  });
+});
+
+describe("tidy moves", () => {
+  const NOW = Date.parse("2026-12-10T12:00:00.000Z");
+  const base: InboxItem = {
+    pageId: "page:1",
+    rowKind: "intake",
+    agent: null,
+    snooze: null,
+    turn: null,
+    basis: { pageId: "page:1", contentHash: "content:1" },
+    pageKey: "IN-1",
+    pageStatus: null,
+    title: "Message",
+    titleProvisional: false,
+    body: "Message",
+    bodyTruncated: false,
+    bodyEditable: true,
+    submittedAt: "2026-12-10T10:00:00.000Z",
+    source: { kind: "user" },
+    replyToPageId: null,
+    kind: null,
+    important: false,
+    waiting: true,
+    suggestionState: "settled",
+    suggestionError: null,
+    automationDecision: null,
+    scope: { kind: "library" },
+    location: { kind: "inbox" },
+    proposal: null,
+    revision: 1,
+  };
+  const suggested = (
+    pageId: string,
+    action: InboxProposal["action"],
+    overrides: Partial<InboxProposal> = {},
+  ): InboxItem => ({
+    ...base,
+    pageId,
+    proposal: {
+      proposalId: `proposal:${pageId}`,
+      revision: 1,
+      origin: "agent",
+      state: "open",
+      pageIds: [pageId],
+      basis: [{ pageId, contentHash: "content" }],
+      outdated: false,
+      explicitRequest: false,
+      confirmedBy: null,
+      action,
+      kind: null,
+      summary: "",
+      rationale: null,
+      producedBy: null,
+      targetProjectName: null,
+      chat: null,
+      failureMessage: null,
+      failureKind: null,
+      createdAt: "2026-12-10T11:00:00.000Z",
+      updatedAt: "2026-12-10T11:00:00.000Z",
+      ...overrides,
+    },
+  });
+  const turn = (
+    pageId: string,
+    reason: "review" | "reply" | "question" | "ready_to_start" | "approval",
+    action: NonNullable<NonNullable<InboxItem["turn"]>["advice"]>["action"],
+    adviceEpisode = "episode",
+  ): InboxItem => ({
+    ...base,
+    pageId,
+    rowKind: "turn",
+    turn: {
+      turn: {
+        page_id: pageId,
+        actor: { kind: "member", member_id: "member" },
+        reason,
+        since: "2026-12-10T10:00:00.000Z",
+        episode: "episode",
+      },
+      options: [],
+      active_chat: {
+        session_id: "chat",
+        display_title: "Work chat",
+        project_id: null,
+        project_name: null,
+        thread_id: "thread",
+        status: null,
+        unread: false,
+        archived: false,
+      },
+      pull_request_url: null,
+      delivery_error: null,
+      advice: {
+        advice_id: `advice:${pageId}`,
+        episode: adviceEpisode,
+        action,
+        summary: "",
+        created_at: "2026-12-10T11:00:00.000Z",
+      },
+    },
+  });
+
+  test("only advice the reader could confirm as it stands is a move", () => {
+    expect(inboxConfirmableMove(suggested("a", { type: "keep" }), NOW)?.verb).toBe("keep");
+    // Outdated, still being rewritten, or already decided: nothing to confirm.
+    expect(
+      inboxConfirmableMove(suggested("a", { type: "keep" }, { outdated: true }), NOW),
+    ).toBeNull();
+    expect(
+      inboxConfirmableMove(
+        { ...suggested("a", { type: "keep" }), suggestionState: "pending" },
+        NOW,
+      ),
+    ).toBeNull();
+    expect(
+      inboxConfirmableMove(suggested("a", { type: "keep" }, { state: "dispatching" }), NOW),
+    ).toBeNull();
+    // A suggested time that has passed needs another one.
+    expect(
+      inboxConfirmableMove(
+        suggested("a", { type: "snooze", snoozedUntil: "2026-12-10T11:00:00.000Z" }),
+        NOW,
+      ),
+    ).toBeNull();
+  });
+
+  test("Turn advice is a move only for its own episode and a move its Turn offers", () => {
+    expect(inboxConfirmableMove(turn("t", "review", { type: "accept" }), NOW)?.verb).toBe("accept");
+    expect(
+      inboxConfirmableMove(turn("t", "question", { type: "reply", body: "Yes" }), NOW)?.verb,
+    ).toBe("answer");
+    expect(
+      inboxConfirmableMove(turn("t", "review", { type: "accept" }, "earlier"), NOW),
+    ).toBeNull();
+    // Accept finishes reviewed work only; start begins ready work only.
+    expect(inboxConfirmableMove(turn("t", "question", { type: "accept" }), NOW)).toBeNull();
+    expect(inboxConfirmableMove(turn("t", "review", { type: "start" }), NOW)).toBeNull();
+    // Advice that leaves the move to the reader confirms nothing.
+    expect(inboxConfirmableMove(turn("t", "approval", null), NOW)).toBeNull();
+  });
+
+  test("a grouped suggestion is one move, and the breakdown reads in order", () => {
+    const grouped = suggested(
+      "a",
+      { type: "mark_done" },
+      { proposalId: "group", pageIds: ["a", "b"] },
+    );
+    const moves = inboxConfirmableMoves(
+      [
+        grouped,
+        { ...grouped, pageId: "b" },
+        suggested("c", { type: "keep" }),
+        turn("t", "reply", { type: "reply", body: "Land it" }),
+        suggested("d", {
+          type: "new_chat",
+          projectId: null,
+          prompt: "Fix it",
+          agent: null,
+          additions: [],
+        }),
+      ],
+      NOW,
+    );
+    expect(moves).toHaveLength(4);
+    expect(describeInboxMoveBreakdown(moves, getIntl())).toEqual([
+      "Start a chat",
+      "Reply to a chat",
+      "Add one to Todo",
+      "Mark one done",
+    ]);
+  });
+
+  test("rows Nodex has not advised are the ones it can still be asked about", () => {
+    const fresh = { ...base, pageId: "fresh", suggestionState: "none" as const };
+    const outdated = suggested("outdated", { type: "keep" }, { outdated: true });
+    const running = { ...base, pageId: "running", suggestionState: "pending" as const };
+    const post = {
+      ...base,
+      pageId: "post",
+      source: {
+        kind: "nodex" as const,
+        purpose: "answer" as const,
+        subjectSessionId: null,
+        subjectPageId: null,
+      },
+    };
+    const unadvisedTurn = turn("turn", "reply", null, "earlier");
+    const approval = turn("approval", "approval", null, "earlier");
+    expect(
+      inboxUnadvisedRows([
+        fresh,
+        outdated,
+        running,
+        post,
+        suggested("advised", { type: "keep" }),
+        unadvisedTurn,
+        approval,
+        turn("advisedTurn", "reply", { type: "accept" }),
+      ]).map((item) => item.pageId),
+    ).toEqual(["fresh", "outdated", "turn"]);
   });
 });

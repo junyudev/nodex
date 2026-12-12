@@ -573,6 +573,10 @@ export class RendererIpcSeedAdapter implements ScenarioSeedPort {
   async settleRoutingSuggestion(): Promise<never> {
     throw new Error("Routing suggestions are seeded only through Core");
   }
+  async settleTurnAdvice(): Promise<never> {
+    throw new Error("Turn advice requires Core scenario seeding");
+  }
+
   async setInboxRoutingConsent(): Promise<never> {
     throw new Error("Member consent scenarios must seed through Core");
   }
