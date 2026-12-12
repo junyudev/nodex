@@ -5476,11 +5476,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 "Asynchronous user questions require a native root thread.",
               );
             const createdAt = yield* DateTime.now;
-            const requestId = yield* idAllocator.allocate.runtimeRequest({
+            const identity = {
               driver: CODEX_PROVIDER,
               providerTurnId: owner.providerTurnId,
               nativeRequestId: input.nativeRequestId,
-            });
+            };
+            const requestId =
+              input.responseMode === "message"
+                ? idAllocator.derive.asyncQuestion(identity)
+                : yield* idAllocator.allocate.runtimeRequest(identity);
             const providerSessionId = owner.input.providerThread.providerSessionId;
             if (providerSessionId === null) {
               return yield* toProtocolError(

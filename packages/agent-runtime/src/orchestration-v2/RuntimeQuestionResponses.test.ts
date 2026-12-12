@@ -17,6 +17,11 @@ import {
 } from "@nodex/runtime-contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
+import { pendingUserQuestionIds } from "../nodex/PendingUserQuestions.ts";
+import { readSessionAttention } from "./SessionAttention.ts";
+import { ProviderRuntimeRecoveryService } from "./ProviderRuntimeRecoveryService.ts";
+import * as EventStore from "./EventStore.ts";
 import { readWaiting } from "./RunAdmission.ts";
 import * as Layer from "effect/Layer";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -48,7 +53,7 @@ const adapter = {
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerTest = Layer.mergeAll(
   layerDatabase,
-  ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+  Layer.merge(ProjectionStore.layer, EventStore.layer).pipe(Layer.provide(layerDatabase)),
   ProviderReplayHarness.layerWithRegistry(
     { name: "question-responses" },
     ProviderAdapterRegistry.layerFromAdapters([adapter]),
@@ -84,7 +89,7 @@ const seedQuestion = (suffix: string, running = false) =>
     });
     let runId: RunId | null = null;
     let providerThreadId: ProviderThreadId | null = null;
-    let providerTurnId: ProviderTurnId | null = null;
+    const providerTurnId = ProviderTurnId.make(`turn:${suffix}`);
     if (running) {
       yield* orchestrator.dispatch({
         type: "message.dispatch",
@@ -102,7 +107,6 @@ const seedQuestion = (suffix: string, running = false) =>
       const attempt = projection.attempts[0]!;
       runId = run.id;
       providerThreadId = run.providerThreadId;
-      providerTurnId = ProviderTurnId.make(`turn:${suffix}`);
       for (const event of [
         {
           type: "run.updated" as const,
@@ -220,6 +224,111 @@ const seedQuestion = (suffix: string, running = false) =>
     });
     return { orchestrator, projections, threadId, requestId, runId, itemId };
   });
+
+it.effect("replaying a question cannot undo a partial answer or revive a dismissal", () =>
+  Effect.gen(function* () {
+    const { threadId, requestId, projections, orchestrator } = yield* seedQuestion("replay");
+    const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+    const context = () => projections.getRuntimeResponseContext(threadId, requestId);
+    const { request, node, item } = yield* context();
+    assert.ok(request && node && item?.type === "user_input_request");
+    const driver = adapter.driver;
+    const replay = (id = requestId) =>
+      Effect.forEach(
+        [
+          { type: "node.updated", driver, node: { ...node, runtimeRequestId: id } },
+          { type: "turn_item.updated", driver, turnItem: { ...item, requestId: id } },
+          { type: "runtime_request.updated", driver, runtimeRequest: { ...request, id } },
+        ] satisfies ProviderAdapter.ProviderAdapterV2Event[],
+        (event) =>
+          ingestor.ingestNormalized({
+            providerSessionId: ProviderSessionId.make("replay-session"),
+            providerInstanceId: instanceId,
+            threadId,
+            event,
+          }),
+      ).pipe(Effect.map((batches) => batches.flat()));
+    const pending = projections
+      .getThreadRecords(threadId, ["runtimeRequests"], { pendingUserQuestions: true })
+      .pipe(Effect.map((records) => pendingUserQuestionIds(records.runtimeRequests)));
+    assert.isEmpty(yield* replay());
+    assert.deepEqual(yield* pending, [requestId]);
+    assert.deepEqual((yield* readSessionAttention([threadId])).get(threadId)?.requestIds, [
+      requestId,
+    ]);
+    yield* orchestrator.dispatch({
+      type: "runtime-request.respond",
+      commandId: CommandId.make("answer:replay"),
+      threadId,
+      requestId,
+      answers: { first: "Keep this" },
+    });
+    const partial = yield* context();
+    assert.ok(partial.item?.type === "user_input_request");
+    assert.deepEqual(partial.item.questionAnswer?.answers, { first: "Keep this" });
+    assert.isEmpty(yield* replay());
+    assert.deepEqual(yield* context(), partial);
+    yield* orchestrator.dispatch({
+      type: "thread.user-input.dismiss",
+      commandId: CommandId.make("dismiss:replay"),
+      threadId,
+      requestId,
+    });
+    assert.isEmpty(yield* replay());
+    // A card persisted with a random id must also survive the first deterministic replay.
+    assert.isEmpty(yield* replay(RuntimeRequestId.make("new-id-for-same-native-question")));
+    const dismissed = yield* context();
+    assert.equal(dismissed.request?.status, "resolved");
+    assert.equal(dismissed.node?.status, "cancelled");
+    assert.equal(dismissed.item?.status, "cancelled");
+    assert.isEmpty(yield* pending);
+    assert.isFalse((yield* readSessionAttention([threadId])).has(threadId));
+  }).pipe(Effect.provide(layerReceipt)),
+);
+
+it.effect("startup expires only unanswerable questions and records the repair once", () =>
+  Effect.gen(function* () {
+    const { threadId, requestId, projections } = yield* seedQuestion("orphans");
+    const recovery = yield* ProviderRuntimeRecoveryService;
+    const store = yield* EventStore.EventStoreV2;
+    const canonical = yield* projections.getRuntimeResponseContext(threadId, requestId);
+    const request = canonical.request;
+    assert.ok(request);
+    const orphans = [
+      { ...request, id: RuntimeRequestId.make("superseded") },
+      { ...request, id: RuntimeRequestId.make("missing"), nodeId: NodeId.make("no-card") },
+    ];
+    for (const orphan of orphans) {
+      yield* projections.apply({
+        id: EventId.make(orphan.id),
+        threadId,
+        type: "runtime-request.updated",
+        occurredAt: request.createdAt,
+        payload: orphan,
+      });
+    }
+    assert.equal((yield* recovery.recover).closedRequests, 2);
+    assert.equal((yield* recovery.recover).closedRequests, 0);
+    assert.equal((yield* recovery.reconcile("shutdown")).closedRequests, 0);
+    assert.deepEqual(yield* projections.getRuntimeResponseContext(threadId, requestId), canonical);
+    assert.deepEqual((yield* readSessionAttention([threadId])).get(threadId)?.requestIds, [
+      requestId,
+    ]);
+    const repairs = yield* store
+      .read({ threadId, eventType: "runtime-request.updated" })
+      .pipe(Stream.runCollect);
+    assert.sameMembers(
+      repairs.flatMap(({ event }) => {
+        if (event.type !== "runtime-request.updated") return [];
+        assert.equal(event.payload.status, "expired");
+        assert.equal(event.payload.responseCapability.type, "not_resumable");
+        assert.isNotNull(event.payload.resolvedAt);
+        return [event.payload.id];
+      }),
+      orphans.map((orphan) => orphan.id),
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
 
 it.effect("keeps unanswered siblings pending and records each answer batch exactly once", () =>
   Effect.gen(function* () {

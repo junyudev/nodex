@@ -2448,6 +2448,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             exitCode: 0,
             durationMs: 1,
           },
+          {
+            type: "agentMessage",
+            id: "snapshot-question",
+            text: "Which branch?",
+            delivery: "async",
+            questions: [{ title: "Which branch?" }],
+          },
           item,
         ];
         const collect = (snapshot: boolean) =>
@@ -2581,9 +2588,15 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           );
         assert.deepEqual(
           items(snapshot).map((item) => item.type),
-          ["reasoning", "command_execution", "assistant_message"],
+          ["reasoning", "command_execution", "user_input_request", "assistant_message"],
         );
         assert.deepEqual(items(snapshot), items(live));
+        const questions = (events: readonly ProviderAdapter.ProviderAdapterV2Event[]) =>
+          events.flatMap((event) =>
+            event.type === "runtime_request.updated" ? [event.runtimeRequest.id] : [],
+          );
+        assert.lengthOf(questions(live), 1);
+        assert.deepEqual(questions(snapshot), questions(live));
       }).pipe(
         Effect.scoped,
         Effect.provide(

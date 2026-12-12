@@ -91,6 +91,31 @@ type ThreadSnapshotEvent = Extract<
 const isThreadSnapshotEvent = (event: OrchestrationV2DomainEvent): event is ThreadSnapshotEvent =>
   event.type.startsWith("thread.") && "runtimeMode" in event.payload;
 
+function providerRequestArtifact(event: OrchestrationV2DomainEvent) {
+  if (event.type === "node.updated") {
+    const node = event.payload;
+    if (node.kind !== "approval_request" && node.kind !== "user_input_request") return;
+    if (node.runtimeRequestId === null) return;
+    return {
+      requestId: node.runtimeRequestId,
+      nodeId: node.id,
+      kind: node.kind,
+      providerTurnId: node.providerTurnId,
+      status: node.status,
+    };
+  }
+  if (event.type !== "turn-item.updated") return;
+  const item = event.payload;
+  if (item.type !== "approval_request" && item.type !== "user_input_request") return;
+  return {
+    requestId: item.requestId,
+    nodeId: item.nodeId,
+    kind: item.type,
+    providerTurnId: item.providerTurnId,
+    status: item.status,
+  };
+}
+
 const sameNode = Schema.toEquivalence(OrchestrationV2ExecutionNode);
 
 export interface EventSinkV2Shape {
@@ -318,6 +343,27 @@ const layerBase: Layer.Layer<
           );
       });
 
+    // Reconciliation delivers the node, card and request in separate transactions.
+    // Older questions have a random request id, but the provider item still owns the same node.
+    const existingQuestion = Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      requestId: RuntimeRequestId,
+      nodeId: NodeId | null,
+      providerTurnId: ProviderTurnId | null,
+    ) {
+      const current = yield* projectionStore.getRuntimeRequest(threadId, requestId);
+      if (current !== undefined || nodeId === null || providerTurnId === null) return current;
+      const node = yield* projectionStore.getNode(threadId, nodeId);
+      if (
+        node?.providerTurnId !== providerTurnId ||
+        node.runtimeRequestId === null ||
+        node.runtimeRequestId === requestId
+      )
+        return;
+      const prior = yield* projectionStore.getRuntimeRequest(threadId, node.runtimeRequestId);
+      if (prior?.kind === "user_input" && prior.responseCapability.type === "message") return prior;
+    });
+
     // Native cleanup and late provider events cannot erase a person's recorded decision.
     const guardProviderRequests = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =>
       Effect.gen(function* () {
@@ -334,16 +380,23 @@ const layerBase: Layer.Layer<
         const staleNodes = new Set<NodeId>();
         for (const event of events) {
           if (event.type !== "runtime-request.updated") continue;
-          const current = yield* projectionStore.getRuntimeRequest(
-            event.threadId,
-            event.payload.id,
-          );
+          const request = event.payload;
+          const asyncQuestion =
+            request.kind === "user_input" && request.responseCapability.type === "message";
+          const current = asyncQuestion
+            ? yield* existingQuestion(
+                event.threadId,
+                request.id,
+                request.nodeId,
+                request.providerTurnId,
+              )
+            : yield* projectionStore.getRuntimeRequest(event.threadId, request.id);
           const resolvedApproval =
             current?.status === "resolved" && Schema.is(ProviderRequestKind)(current.kind);
-          const reopened =
+          const repeated =
             current !== undefined &&
-            current.status !== "pending" &&
-            event.payload.status === "pending";
+            (asyncQuestion || current.status !== "pending") &&
+            request.status === "pending";
           const staleCancellation =
             event.payload.status === "cancelled" &&
             (current?.status !== "pending" ||
@@ -354,7 +407,7 @@ const layerBase: Layer.Layer<
             automaticDeclines.has(event.payload.id) &&
             current !== undefined &&
             current.status !== "pending";
-          if (!resolvedApproval && !reopened && !staleCancellation && !staleAutomaticDecline)
+          if (!resolvedApproval && !repeated && !staleCancellation && !staleAutomaticDecline)
             continue;
           staleRequests.add(event.payload.id);
           staleNodes.add(event.payload.nodeId);
@@ -364,32 +417,23 @@ const layerBase: Layer.Layer<
           if (event.type === "runtime-request.updated" && staleRequests.has(event.payload.id))
             continue;
           if (event.type === "node.updated" && staleNodes.has(event.payload.id)) continue;
-          const requestId =
-            event.type === "node.updated" && event.payload.kind === "approval_request"
-              ? event.payload.runtimeRequestId
-              : event.type === "turn-item.updated" && event.payload.type === "approval_request"
-                ? event.payload.requestId
-                : null;
-          if (requestId !== null) {
+          const artifact = providerRequestArtifact(event);
+          if (artifact !== undefined) {
+            const { requestId, nodeId, providerTurnId, kind, status } = artifact;
             if (staleRequests.has(requestId)) continue;
-            const current = yield* projectionStore.getRuntimeRequest(event.threadId, requestId);
+            const current =
+              kind === "user_input_request"
+                ? yield* existingQuestion(event.threadId, requestId, nodeId, providerTurnId)
+                : yield* projectionStore.getRuntimeRequest(event.threadId, requestId);
+            if (current?.status === "resolved" || current?.responseCapability.type === "message")
+              continue;
             if (
-              current?.status === "resolved" ||
-              (current !== undefined &&
-                current.status !== "pending" &&
-                (event.type === "node.updated" || event.type === "turn-item.updated") &&
-                (event.payload.status === "waiting" || event.payload.status === "pending"))
+              current !== undefined &&
+              current.status !== "pending" &&
+              (status === "waiting" || status === "pending")
             )
               continue;
           }
-          // Question cancellation shares the same transaction fence.
-          if (
-            event.type === "turn-item.updated" &&
-            event.payload.type === "user_input_request" &&
-            event.payload.status === "cancelled" &&
-            staleRequests.has(event.payload.requestId)
-          )
-            continue;
           guarded.push(event);
         }
         return guarded;

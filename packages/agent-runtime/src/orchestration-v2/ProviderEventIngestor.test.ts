@@ -2299,9 +2299,6 @@ it.effect("provider request refreshes retain the Runtime's durable question hand
       (yield* store.getRuntimeRequest(thread.threadId, request.id))?.questionHandoff,
       handoff,
     );
-    const event = stored[0]?.event;
-    assert.isTrue(event?.type === "runtime-request.updated");
-    if (event?.type === "runtime-request.updated")
-      assert.deepEqual(event.payload.questionHandoff, handoff);
+    assert.isEmpty(stored);
   }).pipe(Effect.provide(layerTest)),
 );
