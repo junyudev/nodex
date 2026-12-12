@@ -560,8 +560,10 @@ the disposable repository freely; deleting the home removes it too.
 
 Both `landing/*` seeds use `<home>/workspace/tinyboard`, copied from the committed
 Tinyboard fixture with a working task list and its source tree. Other seeds get a
-small repository named after the seed id, with `/` replaced by `-`. All Projects in
-the same recipe share that source. Reopening preserves manual edits. Seeded homes created before source
+small repository named after the seed id, with `/` replaced by `-`. Projects in
+one recipe share that repository. A recipe that runs Agents across Projects gives
+each Project its own source directory inside it. Reopening preserves manual edits.
+Seeded homes created before source
 isolation, or whose source repository was removed or redirected, are refused;
 create a fresh home instead.
 
@@ -701,6 +703,27 @@ an outdated suggestion after a Page edit, a message with no advice requested, a
 suggestion grouping two related messages, a suggestion that failed, and a message
 that opens with a Library image before its text. It uses Core operations without starting
 an Agent: `vp run dev --home "$HOME/repo/nodex/runs.local/inbox-suggestion-spend" --seed inbox/suggestion-spend`.
+
+`agents/fleet` starts a live fleet for [Aerial view](product-specs/aerial-view-behavior.md).
+Use a fresh development home.
+
+```bash
+vp run dev --home "$HOME/repo/nodex/runs.local/aerial-fleet-seed" --seed agents/fleet
+```
+
+Open **Aerial view** from the Library Inbox to see all three Projects and a chat
+without a Project. The launcher connects to the verified development window over
+Playwright and starts the seeded chats through the Session launch command.
+Scripted Claude Code and Codex peers run locally without credentials or model calls.
+The checkout audit has 25 subagents, the release chat runs two workflows in the
+background, and the reconnect investigation delegates two levels deep. The webhook
+investigation starts two more chats with automatic work limited to one at a time,
+so the second waits in the queue. Four completed chats appear in Recent.
+
+The peers leave live work open for inspection. Stop work in Nodex or quit the
+instance. Reopening keeps the history and does not start the fleet again.
+Repeat the command with a new home such as `"$HOME/repo/nodex/runs.local/aerial-fleet-seed-02"`
+to start another fleet.
 
 `agent/cross-provider-delegation` creates the fictional `lumen-web` Project with
 two empty chats and credential-free Claude Code, Codex, and OpenCode peers:

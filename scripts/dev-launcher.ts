@@ -1,4 +1,6 @@
 import { withoutAgentShell } from "../src/main/platform/node/agent-shell-environment";
+import { FLEET_SCENARIO_ID } from "./scenarios/scenarios/agents-fleet";
+import type { ScenarioManifest } from "./scenarios/contracts";
 import { SKILLS_PAGES_SCENARIO_ID } from "./scenarios/scenarios/skills-pages";
 import { nativeExecutableName } from "./desktop-build-target";
 import { vitePlusCommand } from "./vite-plus-command";
@@ -342,8 +344,10 @@ export const createDevLaunchPlan = (input: {
             ]),
         );
   const scenarioId = input.arguments.seed ?? input.home.manifest.seed?.id;
+  const disableTelemetry = usesProfileSnapshot || scenarioId === FLEET_SCENARIO_ID;
   const usesSkillsSeed = scenarioId === SKILLS_PAGES_SCENARIO_ID;
   const usesScriptedRuntime =
+    scenarioId === FLEET_SCENARIO_ID ||
     scenarioId === CROSS_PROVIDER_SCENARIO_ID ||
     scenarioId === CLAUDE_WORKFLOW_SCENARIO_ID ||
     scenarioId === RELEASE_CAPTURE_SCENARIO_ID;
@@ -404,8 +408,8 @@ export const createDevLaunchPlan = (input: {
     NODEX_REMOTE_DEBUGGING_PORT: remoteDebuggingPort,
     // electron-vite would append this inherited override after the forwarded Electron arguments.
     REMOTE_DEBUGGING_PORT: undefined,
-    NODEX_SENTRY_ENABLED: usesProfileSnapshot ? "false" : "true",
-    ...(usesProfileSnapshot
+    NODEX_SENTRY_ENABLED: disableTelemetry ? "false" : "true",
+    ...(disableTelemetry
       ? {
           NODEX_SENTRY_REPLAY_ENABLED: "false",
           NODEX_SENTRY_REPLAYS_SESSION_SAMPLE_RATE: "0",
@@ -795,7 +799,7 @@ const prepareEnvironment = async (input: {
   readonly environment: NodeJS.ProcessEnv;
   readonly home: DevelopmentEnvironmentHome;
   readonly seedRevision?: number;
-}): Promise<void> => {
+}): Promise<ScenarioManifest | undefined> => {
   const current = await refreshDevelopmentEnvironmentHome(input.home);
   if (current.manifest.seed) {
     await assertSeededSourceFolder(current.root, current.manifest.seed.id);
@@ -852,6 +856,7 @@ const prepareEnvironment = async (input: {
   process.stdout.write(
     `Initialized ${current.root} with seed ${seedInitialization.seed.id}@${seedInitialization.seed.revision}\n`,
   );
+  return manifest;
 };
 
 export const runDevLauncher = (input: {
@@ -963,6 +968,22 @@ export const runDevLauncher = (input: {
       return 0;
     }
 
+    let startFleet: ((manifest: ScenarioManifest) => void) | undefined;
+    if (recipe?.id === FLEET_SCENARIO_ID && !home.manifest.initializedAt) {
+      const prepared = new Promise<ScenarioManifest>((resolve) => {
+        startFleet = resolve;
+      });
+      yield* Effect.tryPromise(async (signal) => {
+        const manifest = await prepared;
+        const { launchFleet } = await import("./scenarios/runtime/agents-fleet");
+        await launchFleet(home.root, manifest, signal);
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.sync(() => console.error("Fleet launch failed", error.cause)),
+        ),
+        Effect.forkChild,
+      );
+    }
     let environmentPreparationFailed = false;
     const result = yield* superviseIsolatedRun({
       command: plan.application,
@@ -971,12 +992,13 @@ export const runDevLauncher = (input: {
       repositoryRoot: home.repositoryRealpath,
       prepare: async () => {
         try {
-          await prepareEnvironment({
+          const seeded = await prepareEnvironment({
             arguments: arguments_,
             environment: plan.environment,
             home,
             seedRevision: recipe?.revision,
           });
+          if (seeded) startFleet?.(seeded);
         } catch (error) {
           environmentPreparationFailed = true;
           throw error;

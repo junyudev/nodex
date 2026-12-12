@@ -175,7 +175,7 @@ function isWorkbenchUrl(value: unknown): value is string {
   );
 }
 
-async function discoverTarget(home: string) {
+export async function discoverTarget(home: string) {
   if (!(await lstat(home)).isDirectory())
     throw new Error("--home must be a real development directory");
   const manifest = parseDevelopmentHomeManifest(
@@ -240,7 +240,12 @@ async function discoverTarget(home: string) {
   }
   if (matches.length > 1)
     throw new Error("Close extra Nodex windows in this development instance before capturing");
-  return { target, socket, lockPath: path.join(home, `capture-${claim.runId}.lock`) };
+  return {
+    target,
+    socket,
+    seed: manifest.seed.id,
+    lockPath: path.join(home, `capture-${claim.runId}.lock`),
+  };
 }
 
 async function languageSettings(
@@ -496,6 +501,29 @@ async function captureWindow(
   return { light: imagePath("light"), dark: imagePath("dark") };
 }
 
+export async function withWorkbench<T>(
+  { target, socket }: Pick<Awaited<ReturnType<typeof discoverTarget>>, "target" | "socket">,
+  run: (page: Page, cdp: CDPSession) => Promise<T>,
+) {
+  const browser = await chromium.connectOverCDP(socket, { noDefaults: true, timeout });
+  try {
+    const page = browser
+      .contexts()
+      .flatMap((context) => context.pages())
+      .find((page) => page.url() === target.url);
+    if (!page) throw new Error("The verified workbench closed before capture");
+    const cdp = await page.context().newCDPSession(page);
+    const { targetInfo } = (await cdp.send("Target.getTargetInfo")) as {
+      targetInfo: { targetId: string };
+    };
+    if (targetInfo.targetId !== target.id)
+      throw new Error("The workbench target changed before capture");
+    return await run(page, cdp);
+  } finally {
+    await browser.close();
+  }
+}
+
 async function capture(options: Options, signal: AbortSignal) {
   const out = options.hero ? await heroOutput(options.hero.file) : path.resolve(options.out!);
   const { target, socket, lockPath } = await discoverTarget(options.home);
@@ -510,23 +538,9 @@ async function capture(options: Options, signal: AbortSignal) {
   });
   let images: Awaited<ReturnType<typeof captureWindow>>;
   try {
-    const browser = await chromium.connectOverCDP(socket, { noDefaults: true, timeout });
-    try {
-      const page = browser
-        .contexts()
-        .flatMap((context) => context.pages())
-        .find((page) => page.url() === target.url);
-      if (!page) throw new Error("The verified workbench closed before capture");
-      const cdp = await page.context().newCDPSession(page);
-      const { targetInfo } = (await cdp.send("Target.getTargetInfo")) as {
-        targetInfo: { targetId: string };
-      };
-      if (targetInfo.targetId !== target.id)
-        throw new Error("The workbench target changed before capture");
-      images = await captureWindow(page, cdp, options, out, signal);
-    } finally {
-      await browser.close();
-    }
+    images = await withWorkbench({ target, socket }, (page, cdp) =>
+      captureWindow(page, cdp, options, out, signal),
+    );
   } finally {
     await lock.close();
     await rm(lockPath, { force: true });
@@ -569,7 +583,8 @@ async function main() {
   }
 }
 
-main().catch((error: unknown) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))
+  main().catch((error: unknown) => {
+    console.error(error);
+    process.exitCode = 1;
+  });

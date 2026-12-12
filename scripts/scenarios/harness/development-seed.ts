@@ -11,6 +11,7 @@ import { materializeScenario } from "../seed/scenario-seed";
 import { materializeSeededSourceFolder } from "../seed/source-folder";
 import { RELEASE_CAPTURE_SCENARIO_ID } from "../scenarios/nodex-coordination";
 import { CLAUDE_WORKFLOW_SCENARIO_ID } from "../scenarios/agent-claude-workflow-run";
+import { FLEET_SCENARIO_ID } from "../scenarios/agents-fleet";
 import { CROSS_PROVIDER_SCENARIO_ID } from "../scenarios/agent-cross-provider-delegation";
 
 export const materializeDevelopmentSeed = async (input: {
@@ -67,6 +68,10 @@ export const materializeDevelopmentSeed = async (input: {
       path.join(path.dirname(input.nodexHome), "scenario-manifest.json"),
       JSON.stringify(manifest, null, 2) + "\n",
     );
+  }
+  if (input.scenarioId === FLEET_SCENARIO_ID) {
+    const { prepareFleet } = await import("../runtime/agents-fleet");
+    prepareFleet(input.nodexHome, manifest);
   }
   if (input.scenarioId === CROSS_PROVIDER_SCENARIO_ID) {
     const { prepareCrossProviderDelegationRuntime } =
