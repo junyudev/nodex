@@ -1,8 +1,9 @@
-import { FormattedMessage, useIntl } from "@/lib/i18n";
+import { defineMessages, FormattedMessage, useIntl } from "@/lib/i18n";
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { AgentProviderIcon, NodexLogoMarkIcon } from "@/components/shared/icons";
 import { agentDefinition } from "../../../shared/agents/registry";
 import { NodexSwitch } from "@/components/ui/button";
+import { NodexOptionPicker, NodexSettingsDropdownTrigger } from "@/components/ui/dropdown";
 import {
   NodexDialog,
   NodexDialogAction,
@@ -26,9 +27,17 @@ import { creditWorkStoppedBy, type StoppedCreditWork } from "@/lib/model-policy-
 import { cn } from "@/lib/utils";
 import { formatAgentCreditMultiplier } from "@/lib/agent-model-selection";
 import { refreshWorkBuddyCatalog } from "@/lib/agent-catalog-refresh";
+import { useSetPersistedAtom } from "@/lib/maitai";
 import {
+  agentRuntimeNewChatChoiceAtom,
+  withNewChatDefault,
+} from "@/features/local-conversation/agent-runtime-composer-choices";
+import {
+  chosenDefaultModel,
   isModelOn,
   isWorkBuddy,
+  resolveDefaultModel,
+  setDefaultModel,
   isFreeModel,
   isModelSwitchOn,
   setModelOn,
@@ -729,10 +738,102 @@ function modelsOnPreview(
   )}`;
 }
 
+const RECOMMENDED = "recommended";
+const modelValue = (slug: string) => `model:${slug}`;
+
 /**
- * An Agent instance's models inside its card: one row saying which are on, opening to the list
- * with its whole-list moves beside the row's Hide. Absent until the Agent advertises models, such
- * as before it signs in.
+ * The model this Agent's default runs wherever work names none: the Agent's recommendation until
+ * the person chooses one. A chosen model that is off or gone keeps its place, and the row says
+ * what runs meanwhile.
+ */
+function DefaultModelRow({
+  provider,
+  variant,
+}: {
+  readonly provider: CatalogProvider;
+  readonly variant: "default" | "nested";
+}) {
+  const intl = useIntl();
+  const { policy, apply } = useAgentModels();
+  const setNewChatChoice = useSetPersistedAtom(agentRuntimeNewChatChoiceAtom());
+  const usable = (model: CatalogProvider["models"][number]) =>
+    providerModelIsOn(policy, provider, model);
+  const on = provider.models.filter(usable);
+  if (on.length < 2) return null;
+  const chosen = chosenDefaultModel(policy, provider);
+  const recommended = resolveDefaultModel(provider.models, undefined, usable);
+  const runs = resolveDefaultModel(provider.models, chosen, usable);
+  const chosenModel = provider.models.find((model) => model.slug === chosen);
+  const label = intl.formatMessage(DEFAULT_MODEL_MESSAGES.label);
+  const recommendedLabel = intl.formatMessage(DEFAULT_MODEL_MESSAGES.recommended);
+  const choose = (model: string | null) => {
+    apply(setDefaultModel(policy, provider, model));
+    const next = model ?? recommended?.slug;
+    if (next)
+      void setNewChatChoice((current) => withNewChatDefault(current, provider.instanceId, next));
+  };
+  return (
+    <NodexSettingsRow
+      label={label}
+      variant={variant}
+      description={
+        chosen === undefined || !runs || runs.slug === chosen
+          ? undefined
+          : chosenModel
+            ? intl.formatMessage(
+                {
+                  id: "modelPolicy.defaultModel.chosenOff",
+                  defaultMessage: "{chosen} is off, so {runs} runs for now.",
+                },
+                { chosen: chosenModel.name, runs: runs.name },
+              )
+            : intl.formatMessage(
+                {
+                  id: "modelPolicy.defaultModel.chosenGone",
+                  defaultMessage: "{chosen} is no longer offered, so {runs} runs for now.",
+                },
+                { chosen, runs: runs.name },
+              )
+      }
+    >
+      <NodexOptionPicker
+        search={on.length > 10 ? "filter" : "none"}
+        align="end"
+        value={chosen === undefined ? RECOMMENDED : modelValue(chosen)}
+        options={[
+          { value: RECOMMENDED, label: recommendedLabel, detail: recommended?.name },
+          ...on.map((model) => ({
+            value: modelValue(model.slug),
+            label: model.name,
+            searchText: `${model.name} ${model.slug}`,
+          })),
+        ]}
+        onValueChange={(value) =>
+          choose(value === RECOMMENDED ? null : value.slice(modelValue("").length))
+        }
+        triggerButton={
+          <NodexSettingsDropdownTrigger aria-label={label} className="min-w-48 justify-between">
+            <span className="truncate">
+              {chosen === undefined
+                ? `${recommendedLabel} · ${recommended?.name ?? ""}`
+                : (chosenModel?.name ?? chosen)}
+            </span>
+          </NodexSettingsDropdownTrigger>
+        }
+      />
+    </NodexSettingsRow>
+  );
+}
+
+const DEFAULT_MODEL_MESSAGES = defineMessages({
+  label: { id: "modelPolicy.defaultModel.label", defaultMessage: "Default model" },
+  recommended: { id: "modelPolicy.defaultModel.recommended", defaultMessage: "Recommended" },
+});
+
+/**
+ * An Agent instance's models inside its card: its default model, then one row saying which are
+ * on, opening to the list with its whole-list moves beside the row's Hide. Absent until the Agent
+ * advertises models, such as before it signs in.
  */
 export function InstanceModels({
   instanceId,
@@ -750,27 +851,32 @@ export function InstanceModels({
   if (!models || !provider) return null;
   const { policy } = models;
   return (
-    <NodexSettingsRevealRow
-      variant={variant}
-      label={intl.formatMessage({
-        id: "modelPolicy.agentModels.models",
-        defaultMessage: "Models",
-      })}
-      description={
-        expanded ? modelsOnSummary(policy, provider, intl) : modelsOnPreview(policy, provider, intl)
-      }
-      open={expanded}
-      onOpenChange={(open) => {
-        setExpanded(open);
-        if (open && isWorkBuddy(provider) && provider.auth.status === "authenticated")
-          refreshWorkBuddyCatalog([instanceId]);
-      }}
-      actions={expanded ? <ProviderModelActions provider={provider} /> : null}
-    >
-      <div className="pb-2">
-        <ProviderModelGrid provider={provider} />
-      </div>
-    </NodexSettingsRevealRow>
+    <>
+      <DefaultModelRow provider={provider} variant={variant} />
+      <NodexSettingsRevealRow
+        variant={variant}
+        label={intl.formatMessage({
+          id: "modelPolicy.agentModels.models",
+          defaultMessage: "Models",
+        })}
+        description={
+          expanded
+            ? modelsOnSummary(policy, provider, intl)
+            : modelsOnPreview(policy, provider, intl)
+        }
+        open={expanded}
+        onOpenChange={(open) => {
+          setExpanded(open);
+          if (open && isWorkBuddy(provider) && provider.auth.status === "authenticated")
+            refreshWorkBuddyCatalog([instanceId]);
+        }}
+        actions={expanded ? <ProviderModelActions provider={provider} /> : null}
+      >
+        <div className="pb-2">
+          <ProviderModelGrid provider={provider} />
+        </div>
+      </NodexSettingsRevealRow>
+    </>
   );
 }
 

@@ -20,7 +20,7 @@ import {
 } from "@/components/ui/settings";
 import { toast } from "@/components/ui/toast";
 import { ToolbarButton } from "@/components/ui/toolbar-button";
-import { useAgentRuntimeProviders } from "@/lib/use-agent-runtime-providers";
+import { useCurrentAgentRuntimeProviders } from "@/lib/use-current-agent-runtime-providers";
 import { cn } from "@/lib/utils";
 import {
   AGENT_INSTRUCTION_NOTE_MAX_LENGTH,
@@ -435,7 +435,7 @@ export function InstructionPage({
   const intl = useIntl();
   const { navigation, onTitleChange } = host;
   const model = useAgentInstructions();
-  const providers = useAgentRuntimeProviders().data ?? [];
+  const providers = useCurrentAgentRuntimeProviders().data ?? [];
   const agents = instructionTargetAgents(providers);
   const instruction = model.settings.instructions.find(({ id }) => id === instructionId);
   const title = instruction ? instructionTitle(instruction, providers, intl) : null;

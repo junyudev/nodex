@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
-import type { CodexModelOption, Automation } from "@/lib/types";
+import type { Automation } from "@/lib/types";
 import {
   buildAutomationCreateInput,
   buildAutomationUpdateInput,
@@ -11,48 +11,10 @@ import {
   hasWorkbenchAutomationCreateDraftChanges,
   isWorkbenchAutomationDraftDirty,
   parseWorkbenchAutomationCwds,
-  resolveWorkbenchAutomationDraftModelSettings,
   validateWorkbenchAutomationDraft,
   workbenchAutomationClockTrigger,
   type WorkbenchAutomationDraft,
 } from "./workbench-automation-draft";
-
-const MODELS: CodexModelOption[] = [
-  {
-    id: "gpt-5.5",
-    model: "gpt-5.5",
-    displayName: "GPT-5.5",
-    description: "Default coding model",
-    hidden: false,
-    supportedReasoningEfforts: [
-      { reasoningEffort: "medium", description: "Balanced" },
-      { reasoningEffort: "high", description: "Deep" },
-    ],
-    defaultReasoningEffort: "medium",
-    inputModalities: ["text", "image"],
-    multiAgentVersion: null,
-    serviceTiers: [],
-    defaultServiceTier: null,
-    isDefault: true,
-  },
-  {
-    id: "gpt-5.4",
-    model: "gpt-5.4",
-    displayName: "GPT-5.4",
-    description: "Previous coding model",
-    hidden: false,
-    supportedReasoningEfforts: [
-      { reasoningEffort: "high", description: "Deep" },
-      { reasoningEffort: "xhigh", description: "Extra deep" },
-    ],
-    defaultReasoningEffort: "high",
-    inputModalities: ["text", "image"],
-    multiAgentVersion: null,
-    serviceTiers: [],
-    defaultServiceTier: null,
-    isDefault: false,
-  },
-];
 
 const clockTrigger = {
   ...workbenchAutomationClockTrigger("FREQ=DAILY"),
@@ -195,12 +157,11 @@ describe("workbench automation draft", () => {
         backendBinding: binding,
       }),
     });
-    const resolved = resolveWorkbenchAutomationDraftModelSettings({ draft, models: MODELS });
 
-    expect(resolved).toMatchObject({ backendBinding: binding, model: "", reasoningEffort: "" });
+    expect(draft).toMatchObject({ backendBinding: binding, model: "", reasoningEffort: "" });
   });
 
-  test("preserves a reviewed Claude profile and its Default intent when Codex models reload", () => {
+  test("saves a reviewed Claude profile with an unset model and effort", () => {
     const draft = createWorkbenchAutomationDraftFromCreateInput({
       kind: "cron",
       backendBinding: { driver: "claudeAgent", instanceId: "gateway" },
@@ -211,12 +172,10 @@ describe("workbench automation draft", () => {
       cwds: ["/workspace"],
       executionEnvironment: "local",
     });
-    const resolved = resolveWorkbenchAutomationDraftModelSettings({ draft, models: MODELS });
-    expect(resolved).toBe(draft);
-    expect(buildAutomationCreateInput({ draft: resolved })).toMatchObject({
+    expect(buildAutomationCreateInput({ draft })).toMatchObject({
       backendBinding: { driver: "claudeAgent", instanceId: "gateway" },
-      model: "default",
-      reasoningEffort: "default",
+      model: null,
+      reasoningEffort: null,
       serviceTier: null,
     });
     const definition = makeAutomation({
@@ -237,9 +196,7 @@ describe("workbench automation draft", () => {
         existing: inherited,
       }),
     ).toBe(false);
-    expect(
-      resolveWorkbenchAutomationDraftModelSettings({ draft: edit, models: MODELS }).model,
-    ).toBe("vendor-sonnet");
+    expect(edit).toMatchObject({ model: "vendor-sonnet", reasoningEffort: "max" });
     edit.backendBinding = { driver: "claudeAgent", instanceId: "other" };
     expect(isWorkbenchAutomationDraftDirty({ draft: edit, existing: definition })).toBe(true);
   });
@@ -371,58 +328,13 @@ describe("workbench automation draft", () => {
     expect(payload?.reasoningEffort).toBe("high");
   });
 
-  test("starts cron drafts without a concrete model fallback", () => {
+  test("saves a new Codex Automation with an unset model", () => {
     const draft = createWorkbenchAutomationDraft({ id: "automation-new" });
 
-    expect(draft.model).toBe("");
-    expect(draft.reasoningEffort).toBe("medium");
     expect(hasWorkbenchAutomationCreateDraftChanges(draft)).toBe(false);
-  });
-
-  test("resolves cron draft model settings from visible runtime models", () => {
-    const draft = createWorkbenchAutomationDraft({ id: "automation-new" });
-
-    const resolved = resolveWorkbenchAutomationDraftModelSettings({
-      draft,
-      models: MODELS,
-    });
-
-    expect(resolved.model).toBe("gpt-5.5");
-    expect(resolved.reasoningEffort).toBe("medium");
-  });
-
-  test("does not count runtime-resolved default model settings as create draft changes", () => {
-    const draft = resolveWorkbenchAutomationDraftModelSettings({
-      draft: createWorkbenchAutomationDraft({ id: "automation-new" }),
-      models: MODELS,
-    });
-    const baseline = resolveWorkbenchAutomationDraftModelSettings({
-      draft: createWorkbenchAutomationDraft({ id: "automation-baseline" }),
-      models: MODELS,
-    });
-
-    expect(hasWorkbenchAutomationCreateDraftChanges(draft, baseline)).toBe(false);
-  });
-
-  test("falls back from unavailable cron draft models to the visible default", () => {
-    const draft = createWorkbenchAutomationDraft({
-      automation: makeAutomation({
-        kind: "cron",
-        targetSessionId: null,
-        model: "unavailable-model",
-        reasoningEffort: "max",
-        projectId: "project",
-        cwds: ["/tmp/project"],
-      }),
-    });
-
-    const resolved = resolveWorkbenchAutomationDraftModelSettings({
-      draft,
-      models: MODELS,
-    });
-
-    expect(resolved.model).toBe("gpt-5.5");
-    expect(resolved.reasoningEffort).toBe("medium");
+    expect(
+      buildAutomationCreateInput({ draft: { ...draft, name: "Triage", prompt: "Check progress" } }),
+    ).toMatchObject({ model: null, reasoningEffort: null, serviceTier: null });
   });
 
   test("builds update payloads and detects dirty edits", () => {
@@ -544,7 +456,7 @@ describe("workbench automation draft", () => {
     },
   );
 
-  test("validates required name, prompt, project, chat, and model", () => {
+  test("validates required name, prompt, project, and chat", () => {
     const draft = createWorkbenchAutomationDraft({ id: "automation-new" });
     draft.name = " ";
     expect(validateWorkbenchAutomationDraft(draft).canSave).toBe(false);
@@ -554,15 +466,10 @@ describe("workbench automation draft", () => {
     expect(validateWorkbenchAutomationDraft(draft).canSave).toBe(false);
 
     draft.prompt = "Run the report.";
-    draft.cwds = [];
-    expect(validateWorkbenchAutomationDraft(draft).canSave).toBe(false);
-
     draft.projectId = "project";
-    draft.cwds = ["/tmp/project"];
-    draft.model = "";
     expect(validateWorkbenchAutomationDraft(draft).canSave).toBe(false);
 
-    draft.model = "gpt-5.5";
+    draft.cwds = ["/tmp/project"];
     expect(validateWorkbenchAutomationDraft(draft).canSave).toBe(true);
 
     draft.kind = "heartbeat";
@@ -582,7 +489,7 @@ describe("workbench automation draft", () => {
         draft,
         action: "create",
       }),
-    ).toBe("Create title, add prompt, choose a model, and fix the schedule to create");
+    ).toBe("Create title, add prompt, and fix the schedule to create");
 
     draft.name = "Weekly triage";
     draft.prompt = "Run the report.";
@@ -596,7 +503,7 @@ describe("workbench automation draft", () => {
         draft,
         action: "save",
       }),
-    ).toBe("Choose a model to save");
+    ).toBe(null);
 
     draft.kind = "heartbeat";
     draft.model = "";
@@ -685,7 +592,7 @@ test("an ACP task keeps its exact instance and sends only options its model adve
   });
   // No model is chosen for an ACP Agent; Codex's effort default never applies to it.
   expect(draft).toMatchObject({ model: "", reasoningEffort: "" });
-  expect(validateWorkbenchAutomationDraft(draft).missingRequirements).toContain("model");
+  expect(validateWorkbenchAutomationDraft(draft).canSave).toBe(true);
   draft.model = "dfmodel";
   expect(buildAutomationCreateInput({ draft })).toMatchObject({
     backendBinding: { driver: "acpRegistry", instanceId: "qoder-work" },

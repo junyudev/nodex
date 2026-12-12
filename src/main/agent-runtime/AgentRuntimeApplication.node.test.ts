@@ -6,6 +6,8 @@ import {
   ApplicationSettings,
   make as makeApplicationSettings,
 } from "../settings/ApplicationSettings";
+import { makeTestApplicationSettings } from "../settings/ApplicationSettings.test-support";
+import { DEFAULT_AGENT_RUNTIME_SETTINGS } from "../../shared/agent-runtime-settings";
 import { exceededDispatchModeLimit } from "@nodex/agent-runtime/orchestration/DispatchModeLimit";
 import {
   AgentRuntimeProcessError,
@@ -91,6 +93,7 @@ import { make as makeProviderCatalog } from "./AgentRuntimeProviderCatalog";
 import {
   DEFAULT_MODEL_POLICY,
   projectModelPolicyCatalog,
+  setDefaultModel,
   setModelOn,
 } from "../../shared/model-policy";
 
@@ -9686,25 +9689,41 @@ it.effect("asks to sign in to an Antigravity profile that offers no models yet",
 );
 
 it.effect.each([true, false])(
-  "imports Antigravity history into its destination profile and selects an enabled model (default enabled: %s)",
+  "imports Antigravity history using the destination profile's current default (choice on: %s)",
   (defaultOn) =>
     Effect.gen(function* () {
       const instanceConfigId = "my-antigravity";
       const instanceId = instanceConfigId;
+      const provider = { instanceId, driver: "antigravity" };
       const home = "/native/.gemini";
       const fixture = setup({}, [
         {
-          instanceId,
-          driver: "antigravity",
+          ...provider,
           enabled: true,
           models: [
             { slug: "alternate" },
-            { slug: "default-model", isDefault: true, policy: { on: defaultOn } },
+            { slug: "default-model", isDefault: true },
+            { slug: "chosen-model" },
           ],
         },
       ] as unknown as AgentRuntimeOperations["providers.read"]["output"]);
+      const chosen = setDefaultModel(DEFAULT_MODEL_POLICY, provider, "chosen-model");
+      const modelPolicy = setModelOn(chosen, provider, "chosen-model", defaultOn);
+      const settings = makeTestApplicationSettings();
       fixture.state.nativeImportSourceHome = home;
-      const owner = yield* fixture.owner;
+      const owner = yield* fixture.owner.pipe(
+        Effect.provideService(ApplicationSettings, {
+          ...settings,
+          snapshot: () =>
+            settings.snapshot().pipe(
+              Effect.map((snapshot) => ({
+                ...snapshot,
+                modelPolicy,
+                agentRuntime: DEFAULT_AGENT_RUNTIME_SETTINGS,
+              })),
+            ),
+        }),
+      );
       const input = {
         ...codexImport,
         backendKind: "antigravity" as const,
@@ -9735,7 +9754,7 @@ it.effect.each([true, false])(
       assert.equal(copied?.cwd, input.cwd);
       assert.deepEqual(copied?.modelSelection, {
         instanceId,
-        model: defaultOn ? "default-model" : "alternate",
+        model: defaultOn ? "chosen-model" : "default-model",
       });
 
       const message =

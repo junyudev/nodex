@@ -1,4 +1,3 @@
-import { readModelCatalogForHost } from "../features/local-conversation/renderer-native-catalog";
 import { DEFAULT_CODEX_HOST_ID } from "../../shared/codex-host";
 import type { HomeScopeFilter } from "../../shared/home-scope";
 import {
@@ -262,14 +261,6 @@ export function automationRunsInboxQueryOptions(limit = 200) {
     queryFn: () =>
       invoke("automations:runs:inbox-items", limit) as Promise<AutomationRunsInboxResponse>,
     staleTime: 30_000,
-  });
-}
-
-export function codexModelsListQueryOptions() {
-  return queryOptions({
-    queryKey: queryKeys.codexModels.list(),
-    queryFn: ({ signal }) => readModelCatalogForHost(DEFAULT_CODEX_HOST_ID, signal),
-    staleTime: 60_000,
   });
 }
 

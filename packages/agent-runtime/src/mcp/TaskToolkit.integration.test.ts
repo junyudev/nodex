@@ -1,7 +1,11 @@
 import { RuntimeModelPolicy, make as makeModelPolicy } from "../nodex/ModelPolicy.ts";
 import * as Delegation from "../nodex/Delegation.ts";
 import { DELEGATION_REFUSAL_MESSAGE } from "../nodex/Delegation.ts";
-import { DEFAULT_MODEL_POLICY, setModelOn } from "../../../../src/shared/model-policy.ts";
+import {
+  DEFAULT_MODEL_POLICY,
+  setDefaultModel,
+  setModelOn,
+} from "../../../../src/shared/model-policy.ts";
 import { TASK_RESULT_DELIVERY_META } from "./TaskResultDelivery.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
@@ -95,6 +99,8 @@ const creditInstanceId = ProviderInstanceId.make("nodex_codex_000000000000000000
 const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
 const codexModel = "gpt-5.4";
 const claudeModel = "claude-sonnet-4-6";
+const claudeFirstModel = "claude-haiku-4-5";
+const claudeRecommendedModel = "claude-opus-4-7";
 const parentPrompt = "Keep this parent turn active while task tools are tested.";
 const delegatedPrompt = "Inspect the delegated API boundary and return the result.";
 const delegatedResult = "Delegated API boundary inspected.";
@@ -562,6 +568,11 @@ describe("task tools", () => {
             { id: "high", label: "High" },
           ],
         };
+        const claudeSnapshot = makeProviderSnapshot({
+          instanceId: claudeInstanceId,
+          driver: ProviderDriverKind.make("claudeAgent"),
+          model: claudeModel,
+        });
         const layerProviderRegistry = ProviderRegistryMock.layer([
           {
             ...makeProviderSnapshot({
@@ -577,11 +588,25 @@ describe("task tools", () => {
             model: codexModel,
             optionDescriptors: [reasoning],
           }),
-          makeProviderSnapshot({
-            instanceId: claudeInstanceId,
-            driver: ProviderDriverKind.make("claudeAgent"),
-            model: claudeModel,
-          }),
+          {
+            ...claudeSnapshot,
+            models: [
+              {
+                slug: claudeFirstModel,
+                name: claudeFirstModel,
+                isCustom: false,
+                capabilities: null,
+              },
+              ...claudeSnapshot.models,
+              {
+                slug: claudeRecommendedModel,
+                name: claudeRecommendedModel,
+                isCustom: false,
+                capabilities: null,
+                isDefault: true,
+              },
+            ],
+          },
           makeProviderSnapshot({
             instanceId: ProviderInstanceId.make("opencode"),
             driver: ProviderDriverKind.make("opencode"),
@@ -732,17 +757,36 @@ describe("task tools", () => {
             }),
           );
           expect(deniedCredit).toMatchObject({ code: "credit_requires_person" });
+          const creditChoice = setDefaultModel(
+            DEFAULT_MODEL_POLICY,
+            { instanceId: creditInstanceId, driver: "codex" },
+            "gpt-6.1-sol",
+          );
+          yield* policyOwner.replace({ policy: creditChoice, providers: {} });
+          expect(
+            declaredFailure(
+              yield* invoke("delegate_task", {
+                task: "Must not choose a credit model",
+                target: { providerInstanceId: creditInstanceId },
+              }),
+            ),
+          ).toMatchObject({ code: "model_unavailable" });
           yield* orchestrator.dispatch({
             type: "thread.model-selection.set",
             commandId: CommandId.make("caller-next-turn-native"),
             threadId: parentThreadId,
             modelSelection: codexSelection,
           });
-          const claudeOff = setModelOn(
+          const claudePolicyProvider = { instanceId: claudeInstanceId, driver: "claudeAgent" };
+          const claudeChosen = setDefaultModel(
             DEFAULT_MODEL_POLICY,
-            { instanceId: claudeInstanceId, driver: "claudeAgent" },
+            claudePolicyProvider,
             claudeModel,
-            false,
+          );
+          const choiceOff = setModelOn(claudeChosen, claudePolicyProvider, claudeModel, false);
+          const claudeOff = [claudeFirstModel, claudeRecommendedModel].reduce(
+            (policy, model) => setModelOn(policy, claudePolicyProvider, model, false),
+            choiceOff,
           );
           yield* policyOwner.replace({ policy: claudeOff, providers: {} });
           const deniedExplicit = declaredFailure(
@@ -766,11 +810,11 @@ describe("task tools", () => {
             }),
           );
           expect(deniedDriver).toMatchObject({ code: "provider_unavailable" });
-          yield* policyOwner.replace({ policy: DEFAULT_MODEL_POLICY, providers: {} });
+          yield* policyOwner.replace({ policy: claudeChosen, providers: {} });
           // Async delegation, then an explicit wait for its result.
           const delegateArgs = {
             task: delegatedPrompt,
-            target: { providerInstanceId: claudeInstanceId, model: claudeModel },
+            target: { providerInstanceId: claudeInstanceId },
             idempotencyKey: "delegate-boundary",
           };
           const started = yield* decodeTaskView(yield* call("delegate_task", delegateArgs)).pipe(
@@ -1128,6 +1172,7 @@ describe("task tools", () => {
           });
 
           // A bounded wait returns without cancelling; cancel stops the task.
+          yield* policyOwner.replace({ policy: choiceOff, providers: {} });
           const blocking = yield* decodeTaskView(
             yield* call("delegate_task", {
               task: cancellationPrompt,
@@ -1137,7 +1182,12 @@ describe("task tools", () => {
               idempotencyKey: "delegate-blocking",
             }),
           ).pipe(Effect.orDie);
-          expect(blocking).toMatchObject({ waitTimedOut: true, workState: "working" });
+          expect(blocking).toMatchObject({
+            model: claudeRecommendedModel,
+            waitTimedOut: true,
+            workState: "working",
+          });
+          yield* policyOwner.replace({ policy: DEFAULT_MODEL_POLICY, providers: {} });
           const blockingChild = yield* childThreadOf(orchestrator, blocking.taskId);
           const claude = yield* waitForProjection(orchestrator, blockingChild, (projection) =>
             projection.providerTurns.some((turn) => turn.status === "running"),

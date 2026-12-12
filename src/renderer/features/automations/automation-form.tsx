@@ -14,7 +14,7 @@ import { ChevronDownIcon } from "@/components/shared/icons";
 import { NodexSwitch } from "@/components/ui/button";
 import { NodexOptionPicker } from "@/components/ui/dropdown";
 import { NodexTooltip } from "@/components/ui/tooltip";
-import type { AgentModelOption, AutomationEventFilter, Project } from "@/lib/types";
+import type { AutomationEventFilter, Project } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useLocalMember, useMembers } from "@/lib/members-runtime";
 import {
@@ -23,10 +23,8 @@ import {
   useAutomationAgent,
 } from "@/components/workbench/workbench-automation-intelligence";
 import {
-  defaultAutomationIntelligence,
+  DEFAULT_AUTOMATION_INTELLIGENCE,
   defaultWorkbenchAutomationTrigger,
-  DEFAULT_WORKBENCH_AUTOMATION_REASONING_EFFORT,
-  resolveWorkbenchAutomationDraftModelSettings,
   workbenchAutomationTriggerForKind,
   type WorkbenchAutomationDraft,
   type WorkbenchAutomationTriggerDraft,
@@ -52,7 +50,6 @@ export interface AutomationFormProps {
   readonly onDraftChange: Dispatch<SetStateAction<WorkbenchAutomationDraft>>;
   readonly projects: readonly Project[];
   readonly chats: readonly AutomationChatOption[];
-  readonly codexModels: readonly AgentModelOption[];
   readonly disabled: boolean;
   readonly readOnly?: boolean;
   readonly nameInputRef?: Ref<HTMLInputElement>;
@@ -94,7 +91,6 @@ const WORKSPACE_CHOICES = [
 function withNewChatEachRun(
   draft: WorkbenchAutomationDraft,
   newChatEachRun: boolean,
-  codexModels: readonly AgentModelOption[],
 ): WorkbenchAutomationDraft {
   if (!newChatEachRun) {
     return {
@@ -103,31 +99,19 @@ function withNewChatEachRun(
       trigger: workbenchAutomationTriggerForKind("heartbeat", draft.trigger),
       projectId: null,
       cwds: [],
-      model: "",
-      reasoningEffort: "",
-      serviceTier: "",
+      ...DEFAULT_AUTOMATION_INTELLIGENCE,
       executionEnvironment: "worktree",
       localEnvironmentConfigPath: "",
     };
   }
-  const defaults = defaultAutomationIntelligence(draft.backendBinding);
-  const modelSource = agentDefinition(draft.backendBinding.driver).capabilities.automation
-    ?.modelSource;
-  const next: WorkbenchAutomationDraft = {
+  return {
     ...draft,
-    ...defaults,
+    ...DEFAULT_AUTOMATION_INTELLIGENCE,
     kind: "cron",
     targetSessionId: "",
     executionEnvironment: "local",
     localEnvironmentConfigPath: "",
-    reasoningEffort:
-      modelSource === "account"
-        ? DEFAULT_WORKBENCH_AUTOMATION_REASONING_EFFORT
-        : defaults.reasoningEffort,
   };
-  return codexModels.length > 0
-    ? resolveWorkbenchAutomationDraftModelSettings({ draft: next, models: codexModels })
-    : next;
 }
 
 /** Rows that share a card are separated by inset hairlines. */
@@ -144,17 +128,15 @@ function AdvancedCard({ children }: { children: ReactNode }) {
 /** The Agent a task runs with and, when each run starts a new chat, that Agent's model. */
 function AutomationAgentFields({
   draft,
-  codexModels,
   disabled,
   onChange,
 }: {
   readonly draft: WorkbenchAutomationDraft;
-  readonly codexModels: readonly AgentModelOption[];
   readonly disabled: boolean;
   readonly onChange: (draft: WorkbenchAutomationDraft) => void;
 }) {
   const intl = useIntl();
-  const agent = useAutomationAgent({ draft, codexModels, onChange });
+  const agent = useAutomationAgent({ draft, onChange });
   return (
     <>
       <AutomationFieldRow
@@ -178,7 +160,6 @@ function AutomationAgentFields({
             <AutomationModelPicker
               agent={agent}
               draft={draft}
-              codexModels={codexModels}
               disabled={disabled}
               onChange={onChange}
             />
@@ -200,7 +181,6 @@ export function AutomationForm({
   onDraftChange,
   projects,
   chats,
-  codexModels,
   disabled: pending,
   readOnly = false,
   nameInputRef,
@@ -571,9 +551,7 @@ export function AutomationForm({
                             checked={isCron}
                             disabled={disabled || kindLocked}
                             onCheckedChange={(checked) =>
-                              onDraftChange((current) =>
-                                withNewChatEachRun(current, checked, codexModels),
-                              )
+                              onDraftChange((current) => withNewChatEachRun(current, checked))
                             }
                           />
                         </span>
@@ -691,7 +669,6 @@ export function AutomationForm({
                   <AdvancedCard>
                     <AutomationAgentFields
                       draft={draft}
-                      codexModels={codexModels}
                       disabled={disabled}
                       onChange={(next) => onDraftChange(next)}
                     />

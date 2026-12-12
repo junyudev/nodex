@@ -12,6 +12,10 @@ import {
   modelPolicyFailure,
   projectModelPolicyCatalog,
   automaticModelCatalog,
+  automaticDefaultModel,
+  chosenDefaultModel,
+  isRecommendedModel,
+  setDefaultModel,
   withFreeModelsOn,
 } from "./model-policy";
 import {
@@ -165,6 +169,53 @@ describe("model policy", () => {
           provider.models.map((model) => model.slug),
         ),
       ).toEqual([["luna"]]);
+    });
+    it("runs the person's default while it is on and the recommendation otherwise", () => {
+      const models = [{ slug: "astra", isDefault: true }, { slug: "sol" }, { slug: "luna" }];
+      const defaultOf = (policy: typeof defaults) =>
+        projectModelPolicyCatalog([{ ...native, models }], policy)[0]!.models.flatMap((model) =>
+          model.isDefault ? [model.slug] : [],
+        );
+      expect(defaultOf(defaults)).toEqual(["astra"]);
+      const chosen = setDefaultModel(defaults, native, "sol");
+      expect(defaultOf(chosen)).toEqual(["sol"]);
+      expect(defaultOf(setModelOn(chosen, native, "sol", false))).toEqual(["astra"]);
+      expect(
+        defaultOf(setModelOn(setModelOn(chosen, native, "sol", false), native, "astra", false)),
+      ).toEqual(["luna"]);
+      // A catalog projected again keeps the Agent's recommendation, not the earlier resolution.
+      const projected = projectModelPolicyCatalog([{ ...native, models }], chosen);
+      const again = projectModelPolicyCatalog(projected, defaults)[0]!.models;
+      expect(
+        again.map((model) => [model.slug, model.isDefault, isRecommendedModel(model)]),
+      ).toEqual([
+        ["astra", true, true],
+        ["sol", false, false],
+        ["luna", false, false],
+      ]);
+      expect(defaultOf(setDefaultModel(chosen, native, null))).toEqual(["astra"]);
+      expect(setDefaultModel(chosen, native, null)).toEqual(defaults);
+    });
+    it("keeps a Nodex default across accounts and out of automatic work", () => {
+      const chosen = setDefaultModel(defaults, credit, "sol");
+      expect(chosenDefaultModel(chosen, { ...credit, instanceId: "nodex_codex_bob" })).toBe("sol");
+      expect(chosenDefaultModel(chosen, { ...credit, driver: "claudeAgent" })).toBeUndefined();
+      expect(
+        automaticDefaultModel(chosen, { ...credit, models: [{ slug: "sol", isDefault: true }] }),
+      ).toBeUndefined();
+      const native2 = setDefaultModel(defaults, native, "luna");
+      expect(
+        automaticDefaultModel(native2, {
+          ...native,
+          models: [{ slug: "astra", isDefault: true }, { slug: "luna" }],
+        })?.slug,
+      ).toBe("luna");
+      expect(
+        automaticDefaultModel(setModelOn(native2, native, "luna", false), {
+          ...native,
+          models: [{ slug: "astra", isDefault: true }, { slug: "luna" }],
+        })?.slug,
+      ).toBe("astra");
     });
     it("rejects malformed policy without defaulting open", () => {
       expect(

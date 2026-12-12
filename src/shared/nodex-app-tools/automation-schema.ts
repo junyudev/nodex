@@ -91,7 +91,7 @@ const cronFields = {
   trigger: automationTriggerInputSchema.describe("A clock schedule or matching GitHub events."),
   projectId: id.nullable().describe("Project, or null for a projectless local run."),
   executionEnvironment: z.enum(["local", "worktree"]),
-  model: boundedText(512).optional().describe("Omit for the Agent's first model."),
+  model: boundedText(512).optional().describe("Omit for the Agent's default model."),
   reasoningEffort: boundedText(64).optional().describe("Omit when the model offers none."),
   serviceTier: boundedText(64).optional().describe("Omit when the model offers none."),
   cwds: z

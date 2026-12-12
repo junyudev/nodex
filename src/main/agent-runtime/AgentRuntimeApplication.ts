@@ -32,7 +32,9 @@ import {
   automaticModelCatalog,
   DEFAULT_MODEL_POLICY,
   modelIsOn,
+  projectModelPolicyCatalog,
   readModelPolicyFailure,
+  resolveDefaultModel,
 } from "../../shared/model-policy";
 import { make as makeSessionOrdering } from "./AgentRuntimeSessionOrdering";
 import { ApplicationSettings } from "../settings/ApplicationSettings";
@@ -685,9 +687,24 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     );
   const ownedWrite = <A, E, R>(operation: string, effect: Effect.Effect<A, E, R>) =>
     owned(operation, options.writing ? options.writing(effect) : effect);
+  const catalogPolicy = Option.isSome(settings)
+    ? settings.value.snapshot().pipe(
+        Effect.map(({ modelPolicy }) => modelPolicy),
+        Effect.orDie,
+      )
+    : Effect.succeed(DEFAULT_MODEL_POLICY);
   const projectCatalog =
     options.providerCatalog?.project ??
-    ((providers: AgentRuntimeOperations["providers.read"]["output"]) => Effect.succeed(providers));
+    ((providers: AgentRuntimeOperations["providers.read"]["output"]) =>
+      catalogPolicy.pipe(
+        Effect.map((modelPolicy) => projectModelPolicyCatalog(providers, modelPolicy)),
+      ));
+  const catalogDefault = (provider: AgentRuntimeOperations["providers.read"]["output"][number]) =>
+    resolveDefaultModel(
+      provider.models,
+      provider.models.find((model) => model.isDefault)?.slug,
+      modelIsOn,
+    );
   /** Reads providers from a running process, holding it meanwhile; a whole catalog is kept. */
   const liveCatalog = (input: AgentRuntimeOperations["providers.read"]["input"]) =>
     Effect.gen(function* () {
@@ -1114,8 +1131,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
       (entry) => entry.enabled && !entry.checkPending && entry.models.length > 0,
     );
     const provider = selectable.find((entry) => entry.instanceId === "codex") ?? selectable[0];
-    const model =
-      provider?.models.find((entry) => entry.isDefault)?.slug ?? provider?.models[0]?.slug;
+    const model = provider && catalogDefault(provider)?.slug;
     if (!provider || !model)
       return yield* failure("thread", "No Agent model is available to open this conversation");
     return { instanceId: provider.instanceId, model };
@@ -2560,8 +2576,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     const provider = providers.find(
       (entry) => entry.instanceId === input.instanceId && entry.enabled,
     );
-    const model =
-      provider?.models.find((entry) => entry.isDefault)?.slug ?? provider?.models[0]?.slug;
+    const model = provider && catalogDefault(provider)?.slug;
     if (!provider || !model)
       return yield* importRefusal(
         "This Agent has no available model. Check Agent settings, then try again.",
@@ -2721,11 +2736,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
     const sourceModel = provider?.models.find(
       (entry) => entry.slug === input.model && (input.adoption || modelIsOn(entry)),
     );
-    const eligibleModels = provider?.models.filter(modelIsOn);
-    const model =
-      sourceModel?.slug ??
-      eligibleModels?.find((entry) => entry.isDefault)?.slug ??
-      eligibleModels?.[0]?.slug;
+    const model = sourceModel?.slug ?? (provider && catalogDefault(provider)?.slug);
     // A profile not yet signed in offers no models; say what unblocks the copy.
     if (provider && !model && provider.auth.status !== "authenticated")
       return yield* importRefusal(
@@ -3013,8 +3024,7 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
           model.slug ===
           (selection?.model ?? codexSettings?.model ?? native.executionProfile?.modelId),
       ) ??
-      provider?.models.find((model) => modelIsOn(model) && model.isDefault) ??
-      provider?.models.find(modelIsOn);
+      (provider && catalogDefault(provider));
     if (!provider || !model)
       return yield* failure("create-side-chat", "The source Agent has no available model");
     const sourceHome = yield* options.nativeImportSourceHome(

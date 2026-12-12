@@ -28,6 +28,7 @@ import { agentRuntimeRuntime } from "@/lib/agent-runtime-runtime";
 import { newChatAgentTeam } from "@/lib/agent-team";
 import { appScope, useScopeHandle, usePersistedAtomValue } from "@/lib/maitai";
 import { queryKeys } from "@/lib/query-keys";
+import { useCurrentAgentRuntimeProviders } from "@/lib/use-current-agent-runtime-providers";
 import { useAgentRuntimeProviders } from "@/lib/use-agent-runtime-providers";
 import { nodexCreditBalance } from "../../../shared/nodex-account";
 import { withFreeModelsOn } from "../../../shared/model-policy";
@@ -64,7 +65,7 @@ export interface FirstRunTeam {
 
 /** The two Agents the first task can put to work together; null until two that differ are ready. */
 export function useFirstRunTeam(): FirstRunTeam | null {
-  const providers = useAgentRuntimeProviders().data;
+  const providers = useCurrentAgentRuntimeProviders().data;
   const remembered = usePersistedAtomValue(agentRuntimeNewChatChoiceAtom());
   const team = newChatAgentTeam(providers ?? [], {
     remembered: remembered.status === "ready" ? remembered.value : null,

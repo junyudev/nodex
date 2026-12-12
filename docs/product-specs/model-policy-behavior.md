@@ -29,21 +29,48 @@ is independent and grants no model access.
 | Automatic model selection                  | Skips off models | Skipped    | Never chosen                     |
 
 Run admission keeps the exact selected model and refuses it when policy disallows it. Driver-only delegation, another
-instance's first-model selection, planner candidates, Mobile fallback, Refine fallback,
-automation first-model selection, and native-import fallback exclude Nodex credit.
+instance's default-model selection, planner candidates, Mobile fallback, Refine fallback,
+an Automation's default model, and native-import fallback exclude Nodex credit.
 Runtime source-control utilities resolve their automatic defaults from on, non-credit models,
 including when a Project's default is off. Writing uses on models and falls back from the
 saved preference to the originating chat's Agent and then to the default eligible Agent.
 It can spend credit on the exact model the person selected for writing or for the chat.
+
+## Default model
+
+Each Agent has one default model: the one the person chose for it, otherwise the model the
+Agent itself recommends, otherwise its first model. The recommendation is the Agent's own
+wherever it has one: the model Codex's catalog lists first, the newest Claude Code model in
+the family the bundled catalog names, the current model an ACP Agent reports, or an API key
+preset's recommended model, such as DeepSeek V4.1 Flash for DeepSeek. Nodex keeps no ranking
+of its own over a catalog that recommends a model, so a provider's new recommendation reaches
+new work without a Nodex update.
+
+Every place that offers **Default model**, or starts work without naming a model, resolves it
+by this rule when the work starts: a standing instruction's hand-off or review, a delegated
+task on another Agent, an Automation that names no model, Inbox chats, a new chat on an
+Agent the composer remembers no model for, and imports. Resolution takes the first of the
+person's choice, the recommendation and the Agent's first model that the initiator may start,
+so an off choice falls back without being forgotten and automatic work never lands on Nodex
+credit. A picker's **Default model** row names the model that would run.
+
+The Profile stores each choice under the Agent's policy key, the one its model switches use,
+so a choice outlives a Nodex account change. Choosing a default in Settings also moves new
+chats the composer would start on that Agent onto it, because it is the person's newest
+intent for that Agent.
 
 ## Settings and pickers
 
 Settings → Agents shows models where each Agent is set up. For someone signed in to Nodex, a
 Nodex card comes first, with its switch, **Let Agents choose Nodex models**, its models and a
 link to prices and Top up. Each other Agent's card, and each profile, API key connection and
-ACP instance inside it, has a **Models** row counting what is on (`8 of 13 on`); opening it
-shows the models with their own switches and whole-list moves (All on, All off, and Free only
-for OpenCode). The row is absent until the Agent advertises models. **Filter models** in the
+ACP instance inside it, has a **Default model** row once two or more of its models are on,
+reading `Recommended · GPT-6.3 Astra` until the person chooses a model. **Recommended** returns
+to following the Agent. A chosen model that is off or no longer offered keeps its place, and
+the row says which model runs meanwhile. A **Models** row follows, counting what is on
+(`8 of 13 on`); opening it shows the models with their own switches and whole-list moves (All
+on, All off, and Free only for OpenCode). Both rows are absent until the Agent advertises
+models. **Filter models** in the
 page header replaces the cards with every matching model, under Nodex or the Agent that runs
 it. A discounted Nodex model carries its rate mark, as in Model prices. WorkBuddy shows the
 reported credit rate beside each model in Settings and in the model picker's tooltip. Settings identifies same-name models by their native IDs. **Enable free models** only enables zero-rate models.

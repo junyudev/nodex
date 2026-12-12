@@ -9,7 +9,11 @@ import {
 } from "../orchestration-v2/DelegatedTaskQuestions.ts";
 import { RuntimeModelPolicy } from "../nodex/ModelPolicy.ts";
 import * as Delegation from "../nodex/Delegation.ts";
-import { canStartModel } from "../../../../src/shared/model-policy.ts";
+import {
+  automaticDefaultModel,
+  canStartModel,
+  modelHasAutomaticRate,
+} from "../../../../src/shared/model-policy.ts";
 import { recordTaskResult } from "./TaskResultDelivery.ts";
 import { pendingUserQuestionIds, readUserQuestion } from "../nodex/PendingUserQuestions.ts";
 import {
@@ -824,6 +828,11 @@ export const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const policyOwner = yield* RuntimeModelPolicy;
       const { policy } = yield* policyOwner.current;
+      const defaultModel = (provider: ServerProvider) =>
+        automaticDefaultModel(policy, {
+          ...provider,
+          models: provider.models.filter((model) => modelHasAutomaticRate(provider, model)),
+        });
       const origin = yield* policyOwner.origin(true, input.callerSelection.instanceId);
       const requestedInstanceId = input.target?.providerInstanceId;
       const requestedDriver = input.target?.driverKind;
@@ -843,12 +852,9 @@ export const make = Effect.gen(function* () {
       if (instanceId === undefined && requestedDriver !== undefined) {
         const candidates = input.providers.filter(
           (provider) =>
-            provider.source !== "nodex" &&
-            provider.models.some((model) =>
-              canStartModel(policy, provider, model.slug, "automatic"),
-            ) &&
             provider.driver === requestedDriver &&
-            orchestrationCapableInstanceIds.has(provider.instanceId),
+            orchestrationCapableInstanceIds.has(provider.instanceId) &&
+            defaultModel(provider) !== undefined,
         );
         if (candidates.length === 0) {
           return yield* failure(
@@ -929,13 +935,11 @@ export const make = Effect.gen(function* () {
         requestedModel ??
         (instanceId === inheritedSelection.instanceId
           ? inheritedSelection.model
-          : provider?.models.find((model) =>
-              canStartModel(policy, provider, model.slug, "automatic"),
-            )?.slug);
+          : defaultModel(provider)?.slug);
       if (model === undefined) {
         return yield* failure(
           "model_unavailable",
-          `Provider ${instanceId} has no model available for inheritance.`,
+          `Provider ${instanceId} has no model available for automatic delegation.`,
         );
       }
       yield* policyOwner

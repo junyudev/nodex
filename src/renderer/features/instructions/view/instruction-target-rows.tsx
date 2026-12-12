@@ -11,7 +11,7 @@ import {
   type InstructionModelOption,
   type InstructionTargetAgent,
 } from "../instruction-catalog";
-import { DEFAULT_MODEL_LABEL } from "../instruction-presentation";
+import { DEFAULT_MODEL_LABEL, defaultModelPresentation } from "@/lib/default-model-presentation";
 
 const SEPARATOR = "\u0000";
 const keyOf = (instanceId: string, model: string | null) =>
@@ -113,8 +113,7 @@ export function InstructionTargetRows({
       {
         group: candidate.label,
         value: keyOf(candidate.instanceId, null),
-        label: defaultModel,
-        detail: fallback?.name,
+        ...defaultModelPresentation(intl, fallback?.name),
         searchText: `${candidate.label} ${defaultModel}`,
         leftSlot: (
           <AgentInstanceIcon

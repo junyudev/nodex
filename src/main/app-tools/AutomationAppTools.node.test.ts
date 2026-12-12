@@ -943,7 +943,7 @@ describe("AutomationAppTools", () => {
         assert.deepEqual(retired.content, [
           {
             type: "text",
-            text: "The selected Agent doesn't offer this model. Omit model to use its first available model.",
+            text: "The selected Agent doesn't offer this model. Omit model to use the Agent's default.",
           },
         ]);
         enabled = false;

@@ -4,9 +4,12 @@ import { agentDefinition } from "../../shared/agents/registry";
 import { getIntl, type IntlShape } from "@/lib/i18n";
 import { agentReadinessView } from "@/lib/agent-readiness-view";
 import {
+  isRecommendedModel,
   modelHasAllowedRate,
   modelHasAutomaticRate,
   modelIsOn,
+  resolveDefaultModel,
+  type DefaultModelCandidate,
   spendsNodexCredit,
 } from "../../shared/model-policy";
 import {
@@ -45,6 +48,12 @@ export function isAgentRuntimeProviderAvailable(provider: Provider): boolean {
     !readiness || (readiness.problem.kind === "signed-out" && definition.setup?.models !== "choose")
   );
 }
+
+/** Resolve from the current policy projection and retain the Agent's recommendation as a fallback. */
+export const resolveProjectedDefaultModel = <Model extends DefaultModelCandidate>(
+  models: readonly Model[],
+): Model | undefined =>
+  resolveDefaultModel(models, models.find((model) => model.isDefault)?.slug, () => true);
 
 /**
  * A new chat without its own choice starts on the remembered one while its Agent offers it; a
@@ -129,10 +138,8 @@ export function defaultAgentRuntimeModelSelection(
     available.find((entry) => entry.instanceId === CODEX_BINDING.instanceId) ??
     available[0];
   if (!provider) return null;
-  return starting(
-    provider,
-    provider.models.find((entry) => entry.isDefault) ?? provider.models[0]!,
-  );
+  const model = resolveProjectedDefaultModel(provider.models);
+  return model ? starting(provider, model) : null;
 }
 
 /** The session default is the one alias that may resolve to a different model ID in chat. */
@@ -146,7 +153,7 @@ export function resolveAgentRuntimeChatModel(
     provider?.models.find(
       (entry) =>
         entry.slug !== ANTIGRAVITY_DEFAULT_MODEL &&
-        (entry.aliases?.includes(ANTIGRAVITY_DEFAULT_MODEL) || entry.isDefault) &&
+        (entry.aliases?.includes(ANTIGRAVITY_DEFAULT_MODEL) || isRecommendedModel(entry)) &&
         modelIsOn(entry),
     )?.slug ?? ""
   );

@@ -100,11 +100,6 @@ const PROBLEMS: Record<InstructionTargetProblem, MessageDescriptor> = defineMess
   },
 });
 
-export const DEFAULT_MODEL_LABEL = defineMessage({
-  id: "instructions.target.defaultModel",
-  defaultMessage: "Default model",
-});
-
 /** The Agent named by a target, even when it can no longer run. */
 export function targetAgentLabel(
   providers: readonly InstructionTargetProvider[],

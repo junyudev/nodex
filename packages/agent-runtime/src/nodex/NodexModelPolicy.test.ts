@@ -32,6 +32,35 @@ describe("Nodex model policy", () => {
     });
     expect(nodexCreditFailure("codex", failure)).toBe(failure);
   });
+  it.each(["codex", "claudeAgent"])(
+    "flags a declared recommendation on %s in declared order",
+    (driver) => {
+      const snapshot = {
+        instanceId: "key_deepseek_saved",
+        models: [
+          { slug: "deepseek-flash" },
+          { slug: "deepseek-v4-pro", isDefault: true },
+          { slug: "unrelated" },
+        ],
+      } as unknown as ServerProvider;
+      const declaration = {
+        driver,
+        modelAllowlist: ["deepseek-v4-pro", "deepseek-flash"],
+        defaultModel: "deepseek-flash",
+      } as unknown as ProviderInstanceConfig;
+      expect(constrainProviderCatalog(snapshot, declaration).models).toEqual([
+        { slug: "deepseek-v4-pro", isDefault: false },
+        { slug: "deepseek-flash", isDefault: true },
+      ]);
+      expect(
+        constrainProviderCatalog(snapshot, {
+          ...declaration,
+          modelAllowlist: ["deepseek-v4-pro"],
+          defaultModel: "deepseek-v4-pro",
+        }).models,
+      ).toEqual([{ slug: "deepseek-v4-pro", isDefault: true }]);
+    },
+  );
   it.each([
     { code: "INSUFFICIENT_BALANCE", message: "Insufficient account balance" },
     {

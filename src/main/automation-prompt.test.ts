@@ -4,9 +4,8 @@ import {
   buildCodexProjectlessThreadInstructions,
   buildAutomationRunPrompt,
   parseAutomationInboxItemDirective,
-  resolveAutomationModelSettings,
 } from "./automation-prompt";
-import type { CodexModelOption, Automation } from "../shared/types";
+import type { Automation } from "../shared/types";
 
 function makeAutomation(overrides: Partial<Automation> = {}): Automation {
   return {
@@ -42,27 +41,6 @@ function makeAutomation(overrides: Partial<Automation> = {}): Automation {
     lastRunAt: null,
     createdAt: 1,
     updatedAt: 1,
-    ...overrides,
-  };
-}
-
-function makeModel(overrides: Partial<CodexModelOption> = {}): CodexModelOption {
-  return {
-    id: "gpt-5",
-    model: "gpt-5",
-    displayName: "GPT-5",
-    description: "",
-    hidden: false,
-    supportedReasoningEfforts: [
-      { reasoningEffort: "medium", description: "" },
-      { reasoningEffort: "high", description: "" },
-    ],
-    defaultReasoningEffort: "high",
-    inputModalities: ["text", "image"],
-    multiAgentVersion: null,
-    serviceTiers: [],
-    defaultServiceTier: null,
-    isDefault: true,
     ...overrides,
   };
 }
@@ -154,42 +132,5 @@ describe("codex clock Automation runtime helpers", () => {
       true,
     );
     expect(instructions.includes("Do not write directly in the home directory")).toBe(true);
-  });
-
-  test("uses the requested available model and reasoning effort", () => {
-    const settings = resolveAutomationModelSettings({
-      automation: makeAutomation({
-        model: "gpt-5.1",
-        reasoningEffort: "medium",
-      }),
-      models: [
-        makeModel({ id: "gpt-5", model: "gpt-5", isDefault: true }),
-        makeModel({ id: "gpt-5.1-id", model: "gpt-5.1", isDefault: false }),
-      ],
-    });
-
-    expect(settings.model).toBe("gpt-5.1");
-    expect(settings.reasoningEffort).toBe("medium");
-  });
-
-  test("falls back to the default model and default effort when the requested model is unavailable", () => {
-    const settings = resolveAutomationModelSettings({
-      automation: makeAutomation({
-        model: "retired-model",
-        reasoningEffort: "max",
-      }),
-      models: [
-        makeModel({
-          id: "gpt-5",
-          model: "gpt-5",
-          isDefault: true,
-          supportedReasoningEfforts: [{ reasoningEffort: "high", description: "" }],
-          defaultReasoningEffort: "high",
-        }),
-      ],
-    });
-
-    expect(settings.model).toBe("gpt-5");
-    expect(settings.reasoningEffort).toBe("high");
   });
 });

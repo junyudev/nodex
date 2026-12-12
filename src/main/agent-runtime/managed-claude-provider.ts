@@ -10,6 +10,8 @@ export function managedClaudeProvider(input: {
   readonly homePath: string;
   readonly displayName: string;
   readonly models: readonly { readonly slug: string; readonly name: string }[];
+  /** The listed model to recommend, when the connection recommends one. */
+  readonly defaultModel?: string | undefined;
   readonly key: Redacted.Redacted | undefined;
   readonly baseUrl: string;
   /** Further settings, such as which models Claude Code's own model names resolve to. */
@@ -21,6 +23,7 @@ export function managedClaudeProvider(input: {
     displayName: input.displayName,
     enabled: key !== undefined,
     modelAllowlist: input.models.map(({ slug }) => slug),
+    ...(input.defaultModel ? { defaultModel: input.defaultModel } : {}),
     environment: key
       ? declaredProviderEnvironment(
           {

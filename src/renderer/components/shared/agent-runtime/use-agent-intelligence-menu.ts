@@ -1,16 +1,7 @@
 import { CODEX_AGENT_BACKEND_BINDING } from "../../../../shared/agent-backend";
-import { QueryClientContext, QueryObserver } from "@tanstack/react-query";
-import {
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type Dispatch,
-  type SetStateAction,
-} from "react";
-import { modelPolicyOwnerFor } from "@/features/model-policy/model-policy";
+import { useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { isHostedChat } from "@/lib/hosted-chat";
+import { useObservedModelPolicy } from "@/lib/use-observed-model-policy";
 import {
   agentModelKey,
   agentRuntimeQualifier,
@@ -146,47 +137,20 @@ export interface AgentIntelligenceMenu {
 }
 
 const CODEX_AGENT = { binding: CODEX_AGENT_BACKEND_BINDING, label: "Codex" } as const;
-const subscribeToNoPolicy = () => () => {};
-const readNoPolicy = () => null;
-
-/** Uses the supplied catalog, or projects a plain list through the shared Profile policy. */
+/** Uses the supplied catalog, or filters a plain list through the shared Profile policy. */
 export function useAgentModelCatalog(
   props: AgentIntelligenceDropdownProps,
 ): AgentModelCatalogPresentation {
-  const queryClient = useContext(QueryClientContext);
   const supplied = props.provider?.modelCatalog;
-  const owner = queryClient && !supplied ? modelPolicyOwnerFor(queryClient) : null;
-  const snapshot = useSyncExternalStore(
-    owner?.subscribe ?? subscribeToNoPolicy,
-    owner?.getSnapshot ?? readNoPolicy,
-    owner?.getSnapshot ?? readNoPolicy,
-  );
-  // Observe the same query as useModelPolicy, including invalidations from other windows.
-  // The owner publishes the canonical value through its snapshot subscription above.
-  useEffect(() => {
-    if (!queryClient || !owner) return;
-    const observer = new QueryObserver(queryClient, {
-      queryKey: ["settings", "modelPolicy"],
-      queryFn: owner.readCanonical,
-      retry: false,
-      staleTime: 0,
-      refetchOnMount: "always",
-    });
-    return observer.subscribe(() => {});
-  }, [queryClient, owner]);
-  useLayoutEffect(() => {
-    if (snapshot?.renderToken != null) owner?.markRendered(snapshot.renderToken);
-  }, [owner, snapshot?.renderToken]);
-
+  const policy = useObservedModelPolicy(!supplied && !isHostedChat());
   if (supplied) return supplied;
   const agent = props.agent ?? CODEX_AGENT;
   const provider = agent.binding;
   const models =
-    snapshot && provider
+    policy && provider
       ? props.models.filter(
           // A saved choice stays visible, so turning it off never changes it silently.
-          (model) =>
-            isModelOn(snapshot.value, provider, model.id) || model.id === props.selection.model,
+          (model) => isModelOn(policy, provider, model.id) || model.id === props.selection.model,
         )
       : props.models;
   return listedModelCatalog({

@@ -68,8 +68,10 @@ export interface ProviderKeyPreset {
   readonly name: string;
   /** The first endpoint is the default; a custom connection names its own. */
   readonly endpoints: readonly ProviderKeyEndpoint[];
-  /** Models offered, best first, when the provider doesn't list its own. */
+  /** Known models in strongest-first order, also offered when discovery returns no list. */
   readonly models: readonly ProviderKeyModel[];
+  /** Recommended model ID, when different from the first model in the connection. */
+  readonly recommended?: string;
   /** Which listed model ids are this provider's chat models; others (embeddings, audio) are left out. */
   readonly includes: RegExp;
   /** How the provider's keys begin, when they share a prefix. */
@@ -93,6 +95,7 @@ export const PROVIDER_KEY_PRESETS: readonly ProviderKeyPreset[] = [
   {
     id: "deepseek",
     name: "DeepSeek",
+    recommended: "deepseek-flash",
     endpoints: [
       {
         id: "international",
@@ -484,8 +487,8 @@ export type ProviderKeyListedModel = Omit<ProviderKeyModel, "name"> & {
 
 /**
  * The models a connection offers from what the provider listed: its chat models, the preset's
- * known ones first in their order, then the rest as listed. What the provider says about a model
- * wins over what Nodex knows of it.
+ * known ones first in strongest-first order, then the rest as listed. The preset's recommendation
+ * is separate. What the provider says about a model wins over what Nodex knows of it.
  */
 export function providerKeyModels(
   presetId: ProviderKeyPresetId,
@@ -528,19 +531,33 @@ export function providerKeyModels(
     .slice(0, PROVIDER_KEY_MODEL_LIMIT);
 }
 
+/** A connection recommends the preset's preference when offered, or its strongest model. */
+export function providerKeyRecommendedModel(
+  presetId: ProviderKeyPresetId,
+  modelIds: readonly string[],
+): string | undefined {
+  const { recommended } = providerKeyPreset(presetId);
+  return recommended && modelIds.includes(recommended) ? recommended : modelIds[0];
+}
+
 /**
  * Claude Code asks for Opus, Sonnet and Haiku by name for its own work, such as subagents and
- * quick summaries; these point each at a model the provider serves. The first model leads, and
- * the lightest-sounding one does quick work.
+ * quick summaries. Opus, Sonnet and subagents use the strongest model, Haiku uses the lightest,
+ * and new conversations start on the connection's recommendation.
  */
 export function providerKeyClaudeModelEnvironment(
   models: readonly ProviderKeyModel[],
+  presetId: ProviderKeyPresetId = "custom",
 ): Readonly<Record<string, string>> {
   const main = models[0]?.id;
   if (!main) return {};
   const quick = providerKeyQuickModel(models)?.id;
   return {
-    ANTHROPIC_MODEL: main,
+    ANTHROPIC_MODEL:
+      providerKeyRecommendedModel(
+        presetId,
+        models.map(({ id }) => id),
+      ) ?? main,
     ANTHROPIC_DEFAULT_OPUS_MODEL: main,
     ANTHROPIC_DEFAULT_SONNET_MODEL: main,
     ANTHROPIC_DEFAULT_HAIKU_MODEL: quick ?? main,

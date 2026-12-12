@@ -1,5 +1,4 @@
 import { CODEX_AGENT_BACKEND_BINDING } from "../../../shared/agent-backend";
-import { agentDefinition } from "../../../shared/agents/registry";
 import { getIntl } from "@/lib/i18n";
 import type {
   Automation,
@@ -7,7 +6,6 @@ import type {
   AutomationExecutionEnvironment,
   AutomationExecutionKind,
   AutomationMode,
-  AgentModelOption,
   AutomationCreateInput,
   AutomationReasoningEffort,
   AutomationStatus,
@@ -15,12 +13,15 @@ import type {
   AutomationTriggerInput,
   AutomationUpdateInput,
 } from "@/lib/types";
-import { getVisibleCodexModels, resolveCodexModelSelection } from "@/lib/codex-thread-settings";
 import { hasAutomationRruleFrequency } from "@/lib/automation-rrule";
 import type { AgentBackendBinding } from "../../../shared/agent-backend";
 
 export const DEFAULT_WORKBENCH_AUTOMATION_RRULE = "FREQ=DAILY;BYHOUR=9;BYMINUTE=0";
-export const DEFAULT_WORKBENCH_AUTOMATION_REASONING_EFFORT = "medium";
+export const DEFAULT_AUTOMATION_INTELLIGENCE = {
+  model: "",
+  reasoningEffort: "",
+  serviceTier: "",
+} as const;
 export const DEFAULT_WORKBENCH_AUTOMATION_EVENT_FILTER: AutomationEventFilter = {
   sourceId: null,
   repositories: [],
@@ -89,10 +90,6 @@ export function workbenchAutomationTriggerForKind(
     : trigger;
 }
 
-function isAutomationReasoningEffort(value: string): value is AutomationReasoningEffort {
-  return value.length > 0 && value.length <= 64 && !/[\u0000-\u001f\u007f-\u009f]/u.test(value);
-}
-
 export interface WorkbenchAutomationDraft {
   id: string | null;
   backendBinding: AgentBackendBinding;
@@ -134,7 +131,6 @@ export type WorkbenchAutomationDraftRequirement =
   | "cwd"
   | "thread"
   | "executionEnvironment"
-  | "model"
   | "schedule"
   | "condition"
   | "events"
@@ -157,18 +153,6 @@ function normalizeExecutionEnvironment(
   executionEnvironment: AutomationExecutionEnvironment | null | undefined,
 ): AutomationExecutionEnvironment {
   return executionEnvironment === "local" ? "local" : "worktree";
-}
-
-export function defaultAutomationIntelligence(binding: AgentBackendBinding): {
-  model: string;
-  reasoningEffort: AutomationReasoningEffort | "";
-} {
-  const source = agentDefinition(binding.driver).capabilities.automation?.modelSource;
-  if (source === "native") return { model: "default", reasoningEffort: "default" };
-  return {
-    model: "",
-    reasoningEffort: source === "appServer" ? DEFAULT_WORKBENCH_AUTOMATION_REASONING_EFFORT : "",
-  };
 }
 
 export function createAutomationId(
@@ -194,7 +178,6 @@ export function createWorkbenchAutomationDraft(
   const { automation } = input;
   const kind = normalizeKind(automation?.kind ?? "cron");
   const backendBinding = automation?.backendBinding ?? CODEX_AGENT_BACKEND_BINDING;
-  const defaults = defaultAutomationIntelligence(backendBinding);
   return {
     id: automation?.id ?? input.id ?? createAutomationId(),
     expectedRevision: automation?.automationRevision,
@@ -215,9 +198,8 @@ export function createWorkbenchAutomationDraft(
     runbookTitle: automation?.runbookTitle ?? null,
     name: automation?.name ?? "",
     prompt: automation?.prompt ?? "",
-    model: kind === "cron" ? (automation?.model ?? defaults.model) : "",
-    reasoningEffort:
-      kind === "cron" ? (automation?.reasoningEffort ?? defaults.reasoningEffort) : "",
+    model: kind === "cron" ? (automation?.model ?? "") : "",
+    reasoningEffort: kind === "cron" ? (automation?.reasoningEffort ?? "") : "",
     serviceTier: kind === "cron" ? (automation?.serviceTier ?? "") : "",
     cwds: kind === "cron" ? [...(automation?.cwds ?? [])] : [],
     executionEnvironment: automation?.executionEnvironment ?? "local",
@@ -231,7 +213,6 @@ export function createWorkbenchAutomationDraftFromCreateInput(
 ): WorkbenchAutomationDraft {
   const kind = normalizeKind(input.kind);
   const backendBinding = input.backendBinding ?? CODEX_AGENT_BACKEND_BINDING;
-  const defaults = defaultAutomationIntelligence(backendBinding);
   return {
     id: createAutomationId(),
     backendBinding,
@@ -249,8 +230,8 @@ export function createWorkbenchAutomationDraftFromCreateInput(
     runbookTitle: null,
     name: input.name ?? "",
     prompt: input.prompt ?? "",
-    model: kind === "cron" ? (input.model ?? defaults.model) : "",
-    reasoningEffort: kind === "cron" ? (input.reasoningEffort ?? defaults.reasoningEffort) : "",
+    model: kind === "cron" ? (input.model ?? "") : "",
+    reasoningEffort: kind === "cron" ? (input.reasoningEffort ?? "") : "",
     serviceTier: kind === "cron" ? (input.serviceTier ?? "") : "",
     cwds: kind === "cron" ? [...(input.cwds ?? [])] : [],
     executionEnvironment: input.executionEnvironment ?? (input.projectId ? "worktree" : "local"),
@@ -270,6 +251,17 @@ export function createWorkbenchAutomationDraftFromUpdateInput(input: {
         ? createWorkbenchAutomationDraft({ automation })
         : createWorkbenchAutomationDraft({ id: update.id });
   const kind = normalizeKind(update.kind ?? base.kind);
+  // An explicit null clears an override. A partial update may omit it.
+  const override = (value: string | null | undefined, existing: string) =>
+    value === undefined ? existing : (value ?? "");
+  const intelligence =
+    kind === "cron"
+      ? {
+          model: override(update.model, base.model),
+          reasoningEffort: override(update.reasoningEffort, base.reasoningEffort),
+          serviceTier: override(update.serviceTier, base.serviceTier),
+        }
+      : DEFAULT_AUTOMATION_INTELLIGENCE;
   return {
     ...base,
     id: update.id,
@@ -299,14 +291,7 @@ export function createWorkbenchAutomationDraftFromUpdateInput(input: {
     targetSessionId: kind === "heartbeat" ? (update.targetSessionId ?? base.targetSessionId) : "",
     name: update.name ?? base.name,
     prompt: update.prompt ?? base.prompt,
-    model: kind === "cron" ? (update.model ?? base.model) : "",
-    reasoningEffort:
-      kind === "cron"
-        ? (update.reasoningEffort ??
-          base.reasoningEffort ??
-          DEFAULT_WORKBENCH_AUTOMATION_REASONING_EFFORT)
-        : "",
-    serviceTier: kind === "cron" ? (update.serviceTier ?? base.serviceTier) : "",
+    ...intelligence,
     cwds: kind === "cron" ? [...(update.cwds ?? base.cwds)] : [],
     executionEnvironment:
       kind === "cron"
@@ -314,56 +299,6 @@ export function createWorkbenchAutomationDraftFromUpdateInput(input: {
         : "worktree",
     localEnvironmentConfigPath:
       kind === "cron" ? (update.localEnvironmentConfigPath ?? base.localEnvironmentConfigPath) : "",
-  };
-}
-
-export function resolveWorkbenchAutomationDraftModelSettings(input: {
-  draft: WorkbenchAutomationDraft;
-  models: readonly AgentModelOption[];
-}): WorkbenchAutomationDraft {
-  if (
-    agentDefinition(input.draft.backendBinding.driver).capabilities.automation?.modelSource !==
-    "appServer"
-  )
-    return input.draft;
-  if (input.draft.kind !== "cron") {
-    if (
-      input.draft.model === "" &&
-      input.draft.reasoningEffort === "" &&
-      input.draft.serviceTier === ""
-    ) {
-      return input.draft;
-    }
-    return {
-      ...input.draft,
-      model: "",
-      reasoningEffort: "",
-      serviceTier: "",
-    };
-  }
-
-  if (getVisibleCodexModels(input.models).length === 0) {
-    return input.draft;
-  }
-
-  const selection = resolveCodexModelSelection({
-    model: input.draft.model,
-    reasoningEffort: input.draft.reasoningEffort,
-    models: input.models,
-    fallbackReasoningEffort: DEFAULT_WORKBENCH_AUTOMATION_REASONING_EFFORT,
-  });
-  const reasoningEffort = isAutomationReasoningEffort(selection.reasoningEffort)
-    ? selection.reasoningEffort
-    : DEFAULT_WORKBENCH_AUTOMATION_REASONING_EFFORT;
-
-  if (input.draft.model === selection.model && input.draft.reasoningEffort === reasoningEffort) {
-    return input.draft;
-  }
-
-  return {
-    ...input.draft,
-    model: selection.model,
-    reasoningEffort,
   };
 }
 
@@ -431,10 +366,6 @@ export function resolveWorkbenchAutomationDraftMissingRequirements(
     missingRequirements.push("executionEnvironment");
   }
 
-  if (draft.kind === "cron" && !normalizeOptionalText(draft.model)) {
-    missingRequirements.push("model");
-  }
-
   if (draft.trigger.kind === "event") {
     if (draft.cwds.length > 1) missingRequirements.push("workspace");
     if (!draft.projectId && !missingRequirements.includes("cwd")) missingRequirements.push("cwd");
@@ -490,11 +421,6 @@ function formatWorkbenchAutomationDraftRequirementError(
     return intl.formatMessage({
       id: "workbench.workbenchAutomationDraft.projectRequired",
       defaultMessage: "Project is required.",
-    });
-  if (requirement === "model")
-    return intl.formatMessage({
-      id: "workbench.workbenchAutomationDraft.modelRequired",
-      defaultMessage: "Model is required.",
     });
   return intl.formatMessage({
     id: "workbench.workbenchAutomationDraft.environmentRequired",
@@ -564,14 +490,6 @@ function formatWorkbenchAutomationDraftRequirementLabel(
       { position },
     );
   }
-  if (requirement === "model")
-    return intl.formatMessage(
-      {
-        id: "workbench.workbenchAutomationDraft.selectModel",
-        defaultMessage: "{position, select, initial {Choose a model} other {choose a model}}",
-      },
-      { position },
-    );
   return intl.formatMessage(
     {
       id: "workbench.workbenchAutomationDraft.fixSchedule",
@@ -715,8 +633,6 @@ export function isWorkbenchAutomationDraftDirty(input: {
 }): boolean {
   const { draft, existing } = input;
   if (!existing) return true;
-  const defaults =
-    draft.kind === "cron" ? defaultAutomationIntelligence(existing.backendBinding) : null;
 
   return (
     JSON.stringify(draft.backendBinding) !== JSON.stringify(existing.backendBinding) ||
@@ -735,10 +651,8 @@ export function isWorkbenchAutomationDraftDirty(input: {
     draft.runbookPageId !== existing.runbookPageId ||
     normalizeOptionalText(draft.name) !== existing.name ||
     normalizeOptionalText(draft.prompt) !== existing.prompt ||
-    (draft.kind === "cron" ? normalizeOptionalText(draft.model) : null) !==
-      (existing.model ?? (defaults?.model || null)) ||
-    (draft.kind === "cron" ? draft.reasoningEffort || null : null) !==
-      (existing.reasoningEffort ?? (defaults?.reasoningEffort || null)) ||
+    (draft.kind === "cron" ? normalizeOptionalText(draft.model) : null) !== existing.model ||
+    (draft.kind === "cron" ? draft.reasoningEffort || null : null) !== existing.reasoningEffort ||
     (draft.kind === "cron" ? normalizeOptionalText(draft.serviceTier) : null) !==
       existing.serviceTier ||
     (draft.kind === "cron"
@@ -799,8 +713,7 @@ export function hasWorkbenchAutomationCreateDraftChanges(
     normalizeOptionalText(draft.name) !== null ||
     normalizeOptionalText(draft.prompt) !== null ||
     normalizeOptionalText(draft.model) !== null ||
-    (draft.reasoningEffort !== "" &&
-      draft.reasoningEffort !== DEFAULT_WORKBENCH_AUTOMATION_REASONING_EFFORT) ||
+    draft.reasoningEffort !== "" ||
     normalizeOptionalText(draft.serviceTier) !== null ||
     draft.cwds.length > 0 ||
     normalizeExecutionEnvironment(draft.executionEnvironment) !== "local" ||

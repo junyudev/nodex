@@ -4,7 +4,7 @@ import { automationNotificationDecision } from "../../shared/automation-notifica
 import { quietAutomationTurnReason } from "../../shared/codex-thread-notification";
 import { parseCodexHeartbeatAssistantMessage } from "../../shared/codex-turn-notification";
 import { readAutomationTurnPolicy } from "./AutomationTurnPolicy";
-import { modelIsOn, spendsNodexCredit } from "../../shared/model-policy";
+import { automaticDefaultModel, modelHasAutomaticRate } from "../../shared/model-policy";
 import { isManagedRuntimeInstanceId } from "../../shared/managed-runtime-instances";
 import { createHash } from "node:crypto";
 import * as Clock from "effect/Clock";
@@ -42,6 +42,7 @@ import {
   type AutomationHeartbeatRunContext,
 } from "../../main/host-runtime/ClockAutomationPolicy";
 import { ProjectWorkspace } from "../../main/project-application/ProjectWorkspace";
+import { ApplicationSettings } from "../../main/settings/ApplicationSettings";
 import { AgentBackendRegistry } from "../../main/agent-backend/AgentBackendRegistry";
 import { AutomationApplication } from "./AutomationApplication";
 import type { AutomationAdmission } from "./AutomationApplication";
@@ -133,6 +134,7 @@ export const live: Layer.Layer<
   | AgentRuntimeSupervisor
   | ProjectWorkspace
   | AgentBackendRegistry
+  | ApplicationSettings
   | CoreModules
 > = Layer.effect(
   AutomationExecution,
@@ -142,6 +144,7 @@ export const live: Layer.Layer<
     const supervisor = yield* AgentRuntimeSupervisor;
     const workspace = yield* ProjectWorkspace;
     const backends = yield* AgentBackendRegistry;
+    const settings = yield* ApplicationSettings;
     const core = yield* CoreModules;
     const protect = <A, E>(operation: string, effect: Effect.Effect<A, E>) =>
       effect.pipe(Effect.mapError((cause) => new AutomationExecutionError({ operation, cause })));
@@ -178,7 +181,10 @@ export const live: Layer.Layer<
         );
       const model =
         definition.model ??
-        (!spendsNodexCredit(provider) ? provider.models.find(modelIsOn)?.slug : undefined);
+        automaticDefaultModel((yield* settings.snapshot()).modelPolicy, {
+          ...provider,
+          models: provider.models.filter((candidate) => modelHasAutomaticRate(provider, candidate)),
+        })?.slug;
       if (!model)
         return yield* fail(
           "model",
@@ -250,15 +256,22 @@ export const live: Layer.Layer<
                 "A heartbeat runs on its chat's Agent. Choose the Agent this chat uses.",
               );
           }
+          // Validate today's selection. An omitted model floats with the Agent's default, except
+          // that an event trigger keeps an exact model, so saving one fixes today's default.
           const selected = yield* selection({
             backendBinding:
               input.backendBinding ?? current?.backendBinding ?? CODEX_AGENT_BACKEND_BINDING,
-            model: input.model ?? current?.model ?? null,
-            reasoningEffort: input.reasoningEffort ?? current?.reasoningEffort ?? null,
+            model: input.model ?? null,
+            reasoningEffort:
+              input.reasoningEffort !== undefined
+                ? input.reasoningEffort
+                : (current?.reasoningEffort ?? null),
             serviceTier:
               input.serviceTier !== undefined ? input.serviceTier : (current?.serviceTier ?? null),
           });
-          return { ...input, model: selected.model };
+          return input.trigger.kind === "event" && !input.model
+            ? { ...input, model: selected.model }
+            : input;
         }),
       );
     const wait = Effect.fn("AutomationExecution.wait")(function* (

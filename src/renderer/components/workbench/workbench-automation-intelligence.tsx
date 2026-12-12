@@ -1,7 +1,16 @@
 import { CODEX_AGENT_BACKEND_BINDING } from "../../../shared/agent-backend";
 import { agentDefinition } from "../../../shared/agents/registry";
 import { FormattedMessage, useIntl } from "@/lib/i18n";
-import { AgentIntelligenceDropdown } from "@/components/shared/agent-runtime/agent-intelligence-dropdown";
+import { AgentModelPicker } from "@/components/shared/agent-runtime/agent-model-picker";
+import type { AgentIntelligenceDropdownProps } from "@/components/shared/agent-runtime/agent-intelligence-dropdown";
+import { defaultModelPresentation } from "@/lib/default-model-presentation";
+import { listedModelCatalog } from "@/lib/listed-agent-model-catalog";
+import {
+  projectAgentRuntimeModel,
+  resolveProjectedDefaultModel,
+} from "@/lib/agent-runtime-model-selection";
+import { useCurrentAgentRuntimeProviders } from "@/lib/use-current-agent-runtime-providers";
+import { automaticModelCatalog } from "../../../shared/model-policy";
 import {
   NodexDropdownMenu,
   NodexDropdownItem,
@@ -9,27 +18,19 @@ import {
   NodexSettingsDropdownTrigger,
 } from "@/components/ui/dropdown";
 import { useAgentInstances } from "@/features/local-conversation/use-agent-instances";
-import { useAcpAutomationModels } from "@/features/acp-agents/use-acp-automation-models";
-import { projectNativeModelOption } from "@/lib/native-model-option";
-import { resolveNativeIntelligenceSelection } from "@/lib/native-intelligence-selection";
-import { isClaudeEffortLevel } from "../../../shared/claude-models";
-import { useClaudeModelCatalog } from "@/features/local-conversation/use-claude-model-catalog";
-import type { AgentModelOption } from "../../../shared/types";
 import {
-  defaultAutomationIntelligence,
-  resolveWorkbenchAutomationDraftModelSettings,
+  DEFAULT_AUTOMATION_INTELLIGENCE,
   type WorkbenchAutomationDraft,
 } from "./workbench-automation-draft";
 import { normalizeCodexServiceTier } from "../../../shared/codex-service-tier";
 
 interface AutomationDraftEditor {
   readonly draft: WorkbenchAutomationDraft;
-  readonly codexModels: readonly AgentModelOption[];
   readonly onChange: (draft: WorkbenchAutomationDraft) => void;
 }
 
 /** The Agents an automation can run with, and switching between them. */
-export function useAutomationAgent({ draft, codexModels, onChange }: AutomationDraftEditor) {
+export function useAutomationAgent({ draft, onChange }: AutomationDraftEditor) {
   const intl = useIntl();
   const { instances } = useAgentInstances();
   const binding = draft.backendBinding;
@@ -67,14 +68,12 @@ export function useAutomationAgent({ draft, codexModels, onChange }: AutomationD
         ? defaultBinding
         : scheduled.find((instance) => instance.binding.instanceId === next)?.binding;
     if (!backendBinding) return;
-    const changed = {
+    onChange({
       ...draft,
       backendBinding,
-      ...defaultAutomationIntelligence(backendBinding),
-      serviceTier: "",
+      ...DEFAULT_AUTOMATION_INTELLIGENCE,
       localEnvironmentConfigPath: "",
-    };
-    onChange(resolveWorkbenchAutomationDraftModelSettings({ draft: changed, models: codexModels }));
+    });
   };
   return { label, value, options, select };
 }
@@ -120,84 +119,72 @@ export function AutomationAgentDropdown({
 export function AutomationModelPicker({
   agent,
   draft,
-  codexModels,
   disabled,
   onChange,
 }: AutomationDraftEditor & { readonly agent: AutomationAgent; readonly disabled: boolean }) {
+  const intl = useIntl();
+  const inventory = useCurrentAgentRuntimeProviders();
   const binding = draft.backendBinding;
   const modelSource = agentDefinition(binding.driver).capabilities.automation?.modelSource;
-  const usesNativeIntelligence = modelSource === "native";
-  const usesRuntimeCatalog = modelSource === "discovery" || modelSource === "account";
   const usesAppServer = modelSource === "appServer";
-  const runtime = useAcpAutomationModels(binding);
-  const catalog = useClaudeModelCatalog(
-    usesNativeIntelligence
-      ? { kind: "project", instanceConfigId: binding.instanceId, projectId: draft.projectId }
-      : null,
-  );
-  const intelligence = resolveNativeIntelligenceSelection(
-    {
-      model: draft.model || "default",
-      effort: isClaudeEffortLevel(draft.reasoningEffort) ? draft.reasoningEffort : "default",
-    },
-    catalog.discovery?.intelligence,
-    true,
-  );
-  const models = usesNativeIntelligence
-    ? catalog.options.map((option) =>
-        projectNativeModelOption(option, option.value === catalog.discovery?.intelligence.model),
-      )
-    : usesRuntimeCatalog
-      ? runtime.models
-      : usesAppServer
-        ? codexModels
-        : [];
-  /** Retain only a thinking level the selected model offers. */
-  const runtimeEffort = (model: string, effort: string) => {
-    const efforts = runtime.models.find((option) => option.id === model)?.supportedReasoningEfforts;
-    if (!efforts?.length) return "";
-    return efforts.some((option) => option.reasoningEffort === effort)
-      ? effort
-      : (runtime.models.find((option) => option.id === model)?.defaultReasoningEffort ?? "");
+  const provider = inventory.data?.find(({ instanceId }) => instanceId === binding.instanceId);
+  const discovered =
+    modelSource === "account"
+      ? Boolean(provider?.models.length && provider.auth.status !== "unauthenticated")
+      : modelSource !== "discovery" || provider?.discovery?.status === "ready";
+  const offered =
+    provider && discovered ? (automaticModelCatalog([provider])[0]?.models ?? []) : [];
+  const models = provider ? offered.map((model) => projectAgentRuntimeModel(provider, model)) : [];
+  const defaultModel = resolveProjectedDefaultModel(offered);
+  const defaultChoice = defaultModelPresentation(intl, defaultModel?.name);
+  // An event trigger keeps an exact model; saving one without a choice fixes today's default.
+  const floats = draft.trigger.kind !== "event";
+  const model = draft.model || (floats ? "" : (defaultModel?.slug ?? ""));
+  const selection = {
+    kind: binding.driver,
+    model,
+    reasoningEffort: draft.reasoningEffort || "default",
+    serviceTier: usesAppServer ? normalizeCodexServiceTier(draft.serviceTier) : null,
+  };
+  const onSelectionChange: AgentIntelligenceDropdownProps["onSelectionChange"] = (next) => {
+    const model = models.find(({ id }) => id === next.model);
+    if (!model) return;
+    const effort = [next.reasoningEffort, model.defaultReasoningEffort].find((reasoningEffort) =>
+      model.supportedReasoningEfforts.some((option) => option.reasoningEffort === reasoningEffort),
+    );
+    onChange({
+      ...draft,
+      model: next.model,
+      reasoningEffort: effort ?? "",
+      serviceTier: usesAppServer ? (next.serviceTier ?? "") : "",
+    });
   };
   const picker = (
-    <AgentIntelligenceDropdown
+    <AgentModelPicker
       disabled={disabled}
       models={models}
+      catalog={{
+        ...listedModelCatalog({
+          binding,
+          label: agent.label,
+          models,
+          selection,
+          onSelectionChange,
+        }),
+        loading: inventory.isPending,
+      }}
+      options={models.some(({ id }) => id === model) ? "all" : "none"}
       triggerStyle="settings"
-      agent={{ binding, label: agent.label }}
-      selection={{
-        kind: binding.driver,
-        model: usesNativeIntelligence
-          ? intelligence.model
-          : usesRuntimeCatalog
-            ? draft.model
-            : usesAppServer
-              ? draft.model || "default"
-              : draft.model,
-        reasoningEffort: usesNativeIntelligence
-          ? intelligence.effort
-          : usesRuntimeCatalog
-            ? draft.reasoningEffort || "default"
-            : usesAppServer
-              ? draft.reasoningEffort || "medium"
-              : draft.reasoningEffort,
-        serviceTier: usesAppServer ? normalizeCodexServiceTier(draft.serviceTier) : null,
-      }}
-      onSelectionChange={(next, change) => {
-        const model = change === "model" ? next.model : draft.model;
-        onChange({
-          ...draft,
-          model,
-          reasoningEffort: usesRuntimeCatalog
-            ? runtimeEffort(model, next.reasoningEffort)
-            : next.reasoningEffort,
-          serviceTier: usesAppServer ? (next.serviceTier ?? "") : "",
-        });
-      }}
+      selection={selection}
+      onSelectionChange={onSelectionChange}
+      allowInherit={floats}
+      inheritance={model === "" ? "inherited" : "explicit"}
+      inheritLabel={defaultChoice.label}
+      inheritHint={defaultChoice.detail}
+      onInherit={() => onChange({ ...draft, ...DEFAULT_AUTOMATION_INTELLIGENCE })}
     />
   );
-  if (!usesRuntimeCatalog || runtime.loading || runtime.discovered) return picker;
+  if (inventory.isPending || discovered) return picker;
   return (
     <span className="flex min-w-0 flex-col items-end gap-1">
       {picker}

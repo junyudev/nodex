@@ -173,7 +173,12 @@ revision-fenced action changes refresh its text; afterward their text wins.
 
 ## Execution
 
-Automations retain exact Agent instance, model, effort and service tier. A missing,
+Automations retain exact Agent instance, effort and service tier, and the model the person
+chose. An Automation that names no model runs its Agent's
+[default model](model-policy-behavior.md#default-model) as it is when each run starts; an
+event trigger keeps an exact model, so saving one without a choice keeps that day's default.
+The editor offers **Default model**, naming the model it would run, wherever a model may
+float. A missing,
 disabled or mismatched instance cannot admit work and never falls back to a
 different backend. Readability does not depend on Agent availability. Automation
 scope and execution Project remain explicit even when Projects share a folder.

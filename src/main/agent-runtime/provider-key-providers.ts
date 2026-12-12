@@ -5,6 +5,7 @@ import { claudeAgent } from "../../shared/agents/claude";
 import {
   providerKeyBaseUrl,
   providerKeyClaudeModelEnvironment,
+  providerKeyRecommendedModel,
   providerKeyRuntimeInstanceId,
   providerKeyTarget,
   type ProviderKeyConnection,
@@ -46,6 +47,10 @@ export function providerKeyProviders(
     const homePath = providerKeyHome(input.home, connection);
     const baseUrl = providerKeyBaseUrl(providerKeyTarget(connection));
     const customModels = models.map(({ id, name }) => ({ slug: id, name }));
+    const defaultModel = providerKeyRecommendedModel(
+      connection.preset,
+      models.map((model) => model.id),
+    );
     if (connection.agent === codexAgent.driver) {
       const catalog = providerKeyCodexCatalog(homePath, connection.preset, models);
       if (catalog && key)
@@ -58,6 +63,7 @@ export function providerKeyProviders(
           codexSearchPath: input.codexSearchPath,
           homePath,
           displayName,
+          defaultModel,
           models: models.map((model) => {
             const entry = { slug: model.id, name: model.name };
             if (
@@ -113,10 +119,11 @@ export function providerKeyProviders(
       managedClaudeProvider({
         homePath,
         displayName,
+        defaultModel,
         models: customModels,
         key,
         baseUrl,
-        settings: providerKeyClaudeModelEnvironment(models),
+        settings: providerKeyClaudeModelEnvironment(models, connection.preset),
       }),
     ] as const;
   });

@@ -78,7 +78,7 @@ it("declares isolated bundled Claude providers with their own models and credent
   }
 });
 
-it("launches Codex with the connection's catalog, private credentials, and quick reviewer", () => {
+it("starts saved DeepSeek connections with Flash and keeps Pro first", () => {
   const connection = {
     id: "deepseek-1",
     preset: "deepseek",
@@ -105,11 +105,13 @@ it("launches Codex with the connection's catalog, private credentials, and quick
     codexSearchPath: "/bundled/codex-path:/bin",
     connections: [
       connection,
+      { ...connection, id: "claude-deepseek", agent: "claudeAgent" },
       { ...connection, id: "missing" },
       { ...connection, id: "off", enabled: false },
     ],
     keys: new Map([
       [connection.id, Redacted.make("test-secret")],
+      ["claude-deepseek", Redacted.make("claude-secret")],
       ["off", Redacted.make("off-secret")],
     ]),
   });
@@ -119,6 +121,7 @@ it("launches Codex with the connection's catalog, private credentials, and quick
     enabled: true,
     componentUnavailable,
     modelAllowlist: ["deepseek-v4-pro", "deepseek-flash"],
+    defaultModel: "deepseek-flash",
     config: { setupMode: "existing", isolated: true, homePath: home, binaryPath: "/bundled/codex" },
   });
   if (provider?.driver !== "codex") throw new Error("Expected a Codex declaration");
@@ -142,7 +145,7 @@ it("launches Codex with the connection's catalog, private credentials, and quick
     cli_auth_credentials_store: "ephemeral",
     sqlite_home: home,
     model_catalog_json: catalogs[0]!.path,
-    model: "deepseek-v4-pro",
+    model: "deepseek-flash",
     review_model: "deepseek-flash",
     web_search: "disabled",
     features: {
@@ -166,6 +169,17 @@ it("launches Codex with the connection's catalog, private credentials, and quick
   for (const id of ["missing", "off"]) {
     expect(providers[`key_deepseek_${id}`]).toMatchObject({ enabled: false, environment: [] });
   }
+  const claude = providers["key_deepseek_claude-deepseek"]!;
+  expect(claude.modelAllowlist).toEqual(["deepseek-v4-pro", "deepseek-flash"]);
+  expect(claude.defaultModel).toBe("deepseek-flash");
+  expect(
+    Object.fromEntries(claude.environment.map(({ name, value }) => [name, value])),
+  ).toMatchObject({
+    ANTHROPIC_MODEL: "deepseek-flash",
+    ANTHROPIC_DEFAULT_OPUS_MODEL: "deepseek-v4-pro",
+    ANTHROPIC_DEFAULT_SONNET_MODEL: "deepseek-v4-pro",
+    CLAUDE_CODE_SUBAGENT_MODEL: "deepseek-v4-pro",
+  });
 });
 
 it("preserves provider model metadata and a metadata-only change reloads Codex", () => {
@@ -212,6 +226,9 @@ it("preserves provider model metadata and a metadata-only change reloads Codex",
   expect(providerKeyCodexCatalog("codex", "deepseek", models)?.path).toBe(catalog.path);
   const updated = [{ ...models[0]!, contextWindow: 500_000 }, models[1]!];
   expect(providerKeyCodexCatalog("codex", "deepseek", updated)?.path).not.toBe(catalog.path);
+  expect(providerKeyCodexCatalog("codex", "deepseek", models.slice(1))?.model).toBe(
+    "deepseek-v4-pro",
+  );
 });
 
 it("offers no invented reasoning levels for an unknown model", () => {

@@ -1,7 +1,6 @@
 import { FormattedMessage, useIntl } from "@/lib/i18n";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useQuery } from "@tanstack/react-query";
 import {
   NodexDialog,
   NodexDialogAction,
@@ -13,7 +12,6 @@ import {
   NodexDialogTitle,
 } from "@/components/ui/dialog";
 import { NodexTooltip } from "@/components/ui/tooltip";
-import { codexModelsListQueryOptions } from "@/lib/query-options";
 import type { Automation, Project } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useLocalMember } from "@/lib/members-runtime";
@@ -24,7 +22,6 @@ import {
   formatWorkbenchAutomationDraftSaveTooltip,
   hasWorkbenchAutomationCreateDraftChanges,
   isWorkbenchAutomationDraftDirty,
-  resolveWorkbenchAutomationDraftModelSettings,
   validateWorkbenchAutomationDraft,
   type WorkbenchAutomationDraft,
 } from "@/components/workbench/workbench-automation-draft";
@@ -124,19 +121,10 @@ function AutomationEditor({
   readonly instructionsRef: React.RefObject<HTMLTextAreaElement | null>;
 }) {
   const intl = useIntl();
-  const modelsQuery = useQuery(codexModelsListQueryOptions());
   const localMember = useLocalMember();
-  const [baseline, setBaseline] = useState(() => initialDraft(request, projects));
+  const [baseline] = useState(() => initialDraft(request, projects));
   const [draft, setDraft] = useState(baseline);
   const [saving, setSaving] = useState(false);
-  // Model defaults resolve once the model catalog arrives, for both the draft and its baseline.
-  const models = modelsQuery.data;
-  const [resolvedModels, setResolvedModels] = useState<typeof models>(undefined);
-  if (models && models !== resolvedModels) {
-    setResolvedModels(models);
-    setBaseline(resolveWorkbenchAutomationDraftModelSettings({ draft: baseline, models }));
-    setDraft(resolveWorkbenchAutomationDraftModelSettings({ draft, models }));
-  }
   const editedTask = request.kind === "edit" ? request.task : null;
   const liveTask = editedTask
     ? (tasks.tasks.find((task) => task.id === editedTask.id) ?? editedTask)
@@ -218,7 +206,6 @@ function AutomationEditor({
           onDraftChange={setDraft}
           projects={projects}
           chats={chats}
-          codexModels={modelsQuery.data ?? []}
           disabled={busy}
           readOnly={readOnly}
           nameInputRef={nameInputRef}

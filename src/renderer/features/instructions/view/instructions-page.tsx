@@ -20,7 +20,8 @@ import { SearchablePageLayout } from "@/components/ui/searchable-page-layout";
 import { PageSection } from "@/components/ui/section-header";
 import { ToolbarButton } from "@/components/ui/toolbar-button";
 import { NodexTooltip } from "@/components/ui/tooltip";
-import { useAgentRuntimeProviders } from "@/lib/use-agent-runtime-providers";
+import { DEFAULT_MODEL_LABEL } from "@/lib/default-model-presentation";
+import { useCurrentAgentRuntimeProviders } from "@/lib/use-current-agent-runtime-providers";
 import { cn } from "@/lib/utils";
 import {
   newHandOffInstruction,
@@ -45,12 +46,10 @@ import {
 import {
   instructionTargetAgents,
   targetLine,
-  targetModel,
   type InstructionTargetAgent,
 } from "../instruction-catalog";
 import {
   agentInstructionsTitle,
-  DEFAULT_MODEL_LABEL,
   instructionSummary,
   instructionTitle,
   targetProblem,
@@ -278,10 +277,9 @@ function AddInstructionMenu({
         </NodexDropdownItem>
       ))
     );
-  // A new hand-off names a model, so its options can be tuned right away.
   const targetOf = (agent: InstructionTargetAgent) => ({
     providerInstanceId: agent.instanceId,
-    model: targetModel(agent, null)?.slug ?? null,
+    model: null,
     options: {},
   });
   return (
@@ -414,7 +412,7 @@ export function InstructionsPage({
 }) {
   const intl = useIntl();
   const model = useAgentInstructions();
-  const providers = useAgentRuntimeProviders().data ?? [];
+  const providers = useCurrentAgentRuntimeProviders().data ?? [];
   const agents = instructionTargetAgents(providers);
   const files = useInstructionFiles(context);
   const [lens, setLens] = useState<string | null>(null);

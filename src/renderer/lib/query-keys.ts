@@ -302,10 +302,6 @@ export const queryKeys = {
     snapshot: () => spaceQueryKey(["codexSidebar", "snapshot"] as const),
     pinnedThreads: () => spaceQueryKey(["codexSidebar", "pinnedThreads"] as const),
   },
-  codexModels: {
-    all: () => spaceQueryKey(["codexModels"] as const),
-    list: () => spaceQueryKey(["codexModels", "list"] as const),
-  },
   codexComposerPlugins: {
     all: () => spaceQueryKey(["codexComposerPlugins"] as const),
     list: (cwds: readonly string[], hostId = DEFAULT_CODEX_HOST_ID) =>

@@ -3,6 +3,7 @@ import { act, useState } from "react";
 import { expect, test, vi } from "vite-plus/test";
 import { NodexTooltipProvider } from "@/components/ui/tooltip";
 import { renderWithMaitai } from "@/test/thread-maitai";
+import { agentRuntimeProviderFixture } from "../../../shared/testing/agent-runtime-snapshot";
 import {
   AutomationAgentDropdown,
   AutomationModelPicker,
@@ -13,19 +14,6 @@ import {
   type WorkbenchAutomationDraft,
 } from "./workbench-automation-draft";
 
-const discovery = vi.hoisted(() =>
-  vi.fn(() => ({
-    options: [
-      { value: "vendor-sonnet", name: "Gateway Sonnet", reasoningEfforts: ["high", "max"] },
-    ],
-    discovery: {
-      intelligence: { model: "vendor-sonnet", effort: "high", fast: false, thinking: true },
-    },
-  })),
-);
-vi.mock("@/features/local-conversation/use-claude-model-catalog", () => ({
-  useClaudeModelCatalog: discovery,
-}));
 vi.mock("@/features/local-conversation/use-agent-instances", () => ({
   useAgentInstances: () => ({
     loading: false,
@@ -56,45 +44,52 @@ vi.mock("@/features/local-conversation/use-agent-instances", () => ({
     ],
   }),
 }));
-const runtimeModels = vi.hoisted(() =>
-  vi.fn((binding: { driver: string }) =>
-    binding.driver === "acpRegistry" || binding.driver === "antigravity"
-      ? {
-          loading: false,
-          discovered: true,
-          models: [
-            {
-              id: "scripted-fast",
-              model: "scripted-fast",
-              displayName: "scripted-fast",
-              description: "",
-              hidden: false,
-              supportedReasoningEfforts: [],
-              defaultReasoningEffort: "default",
-              inputModalities: [],
-              isDefault: false,
-            },
-            {
-              id: "scripted-deep",
-              model: "scripted-deep",
-              displayName: "scripted-deep",
-              description: "",
-              hidden: false,
-              supportedReasoningEfforts: [
-                { reasoningEffort: "low", description: "Low" },
-                { reasoningEffort: "high", description: "High" },
-              ],
-              defaultReasoningEffort: "low",
-              inputModalities: [],
-              isDefault: false,
-            },
-          ],
-        }
-      : { loading: false, discovered: false, models: [] },
-  ),
-);
-vi.mock("@/features/acp-agents/use-acp-automation-models", () => ({
-  useAcpAutomationModels: runtimeModels,
+const effort = (id: string, currentValue: string, levels: readonly string[]) => ({
+  id,
+  label: "Effort",
+  type: "select" as const,
+  currentValue,
+  options: levels.map((id) => ({ id, label: id })),
+});
+const scriptedModels = [
+  { slug: "scripted-fast", name: "scripted-fast", isCustom: false, capabilities: {} },
+  {
+    slug: "scripted-deep",
+    name: "scripted-deep",
+    isCustom: false,
+    isDefault: true,
+    capabilities: { optionDescriptors: [effort("effort", "low", ["low", "high"])] },
+  },
+];
+const providers = [
+  agentRuntimeProviderFixture(),
+  agentRuntimeProviderFixture({
+    instanceId: "gateway",
+    driver: "claudeAgent",
+    models: [
+      {
+        slug: "vendor-sonnet",
+        name: "Gateway Sonnet",
+        isDefault: true,
+        isCustom: false,
+        capabilities: { optionDescriptors: [effort("effort", "high", ["high", "max"])] },
+      },
+    ],
+  }),
+  agentRuntimeProviderFixture({
+    instanceId: "acp-work",
+    driver: "acpRegistry",
+    discovery: { status: "ready", checkedAt: "2026-11-04T12:00:00Z" },
+    models: scriptedModels,
+  }),
+  agentRuntimeProviderFixture({
+    instanceId: "google-work",
+    driver: "antigravity",
+    models: scriptedModels,
+  }),
+];
+vi.mock("@/lib/use-current-agent-runtime-providers", () => ({
+  useCurrentAgentRuntimeProviders: () => ({ data: providers, isPending: false }),
 }));
 
 function AgentAndModel({
@@ -104,18 +99,12 @@ function AgentAndModel({
   readonly draft: WorkbenchAutomationDraft;
   readonly onChange: (draft: WorkbenchAutomationDraft) => void;
 }) {
-  const agent = useAutomationAgent({ draft, codexModels: [], onChange });
+  const agent = useAutomationAgent({ draft, onChange });
   return (
     <>
       <AutomationAgentDropdown agent={agent} disabled={false} />
       {draft.kind === "cron" ? (
-        <AutomationModelPicker
-          agent={agent}
-          draft={draft}
-          codexModels={[]}
-          disabled={false}
-          onChange={onChange}
-        />
+        <AutomationModelPicker agent={agent} draft={draft} disabled={false} onChange={onChange} />
       ) : null}
     </>
   );
@@ -163,25 +152,18 @@ test("automations select the exact enabled Claude profile, concrete model and ad
   await click(await view.findByRole("menuitem", { name: "Gateway" }));
   expect(changed.mock.lastCall?.[0]).toMatchObject({
     backendBinding: { driver: "claudeAgent", instanceId: "gateway" },
-    model: "default",
-    reasoningEffort: "default",
+    model: "",
+    reasoningEffort: "",
     serviceTier: "",
     localEnvironmentConfigPath: "",
   });
-  await waitFor(() =>
-    expect(discovery).toHaveBeenLastCalledWith({
-      kind: "project",
-      instanceConfigId: "gateway",
-      projectId: "project",
-    }),
-  );
   await waitFor(() =>
     expect(view.getByRole("button", { name: "Automations agent" }).textContent).toBe("Gateway"),
   );
 
   await click(view.getByRole("button", { name: "Agent intelligence" }));
   expect(view.queryByRole("button", { name: "Fast" })).toBeNull();
-  await click(await view.findByRole("option", { name: /Gateway Sonnet/u }));
+  await click(await view.findByRole("option", { name: /^Gateway Sonnet/u }));
   expect(changed.mock.lastCall?.[0]).toMatchObject({
     model: "vendor-sonnet",
     reasoningEffort: "high",
@@ -204,6 +186,14 @@ test("automations select the exact enabled Claude profile, concrete model and ad
     await Promise.resolve();
   });
   await waitFor(() => expect(view.queryByRole("listbox")).toBeNull());
+
+  await click(view.getByRole("button", { name: "Agent intelligence" }));
+  await click(await view.findByRole("option", { name: /Default model.*Gateway Sonnet/u }));
+  expect(changed.mock.lastCall?.[0]).toMatchObject({
+    model: "",
+    reasoningEffort: "",
+    serviceTier: "",
+  });
 
   const acceptedChanges = changed.mock.calls.length;
   await click(view.getByRole("button", { name: "Automations agent" }));
@@ -231,7 +221,7 @@ test("automations can run an ACP instance with its exact advertised model and op
   });
   const trigger = view.getByRole("button", { name: "Agent intelligence" });
   await click(trigger);
-  await click(await view.findByRole("option", { name: /scripted.deep/iu }));
+  await click(await view.findByRole("option", { name: /^scripted.deep/iu }));
   expect(changed.mock.lastCall?.[0]).toMatchObject({
     model: "scripted-deep",
     reasoningEffort: "low",
@@ -271,7 +261,7 @@ test("scheduled Antigravity chats choose a real model and its thinking level", a
     reasoningEffort: "",
   });
   await click(view.getByRole("button", { name: "Agent intelligence" }));
-  await click(await view.findByRole("option", { name: /scripted.deep/iu }));
+  await click(await view.findByRole("option", { name: /^scripted.deep/iu }));
   expect(changed.mock.lastCall?.[0]).toMatchObject({
     model: "scripted-deep",
     reasoningEffort: "low",
