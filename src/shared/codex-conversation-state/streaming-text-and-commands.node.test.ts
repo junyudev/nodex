@@ -145,6 +145,7 @@ describe("codex background terminal cleanup", () => {
       gitInfo: null,
       name: "background terminals",
       daybreakEnabled: null,
+      daybreakProgramPropagationEnrolled: null,
       turns: [...turns],
     };
     return createCodexCanonicalConversationState(thread, {
@@ -156,6 +157,7 @@ describe("codex background terminal cleanup", () => {
   };
 
   const turn = (id: string, status: Turn["status"]): Turn => ({
+    clientTurnId: null,
     rootTurnId: null,
     id,
     items: [command(`command-${id}`)],
@@ -291,8 +293,10 @@ describe("codex command execution stream", () => {
       gitInfo: null,
       name: "C-05 command stream fixture",
       daybreakEnabled: null,
+      daybreakProgramPropagationEnrolled: null,
       turns: [
         {
+          clientTurnId: null,
           rootTurnId: null,
           id: TURN_ID,
           items,
@@ -982,8 +986,10 @@ describe("codex file change stream", () => {
       gitInfo: null,
       name: "C-06 file stream fixture",
       daybreakEnabled: null,
+      daybreakProgramPropagationEnrolled: null,
       turns: [
         {
+          clientTurnId: null,
           rootTurnId: null,
           id: TURN_ID,
           items,
@@ -2241,8 +2247,10 @@ describe("codex frame text delta", () => {
       gitInfo: null,
       name: "C-04 delta fixture",
       daybreakEnabled: null,
+      daybreakProgramPropagationEnrolled: null,
       turns: [
         {
+          clientTurnId: null,
           rootTurnId: null,
           id: TURN_ID,
           items,

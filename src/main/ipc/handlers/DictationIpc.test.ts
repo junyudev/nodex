@@ -180,7 +180,6 @@ describe("DictationIpc", () => {
         on: () => Effect.void,
       });
       const media = CodexMedia.of({
-        readRealtimeVoicePreference: () => Effect.succeed(null),
         realtimeVoiceProductPolicy: Effect.succeed(EMPTY_REALTIME_VOICE_PRODUCT_POLICY),
         realtimeVoicePolicyChanges: Stream.empty,
         dictationState: Effect.die("unused"),

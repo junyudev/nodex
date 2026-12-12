@@ -4,6 +4,7 @@ import type { Turn } from "@nodex/codex-app-server-protocol/v2";
 export const buildTranscriptPerformanceCorpus = (turnCount: number): Turn[] =>
   Array.from({ length: turnCount }, (_, index) => ({
     id: `history-turn-${index.toString().padStart(4, "0")}`,
+    clientTurnId: null,
     rootTurnId: null,
     itemsView: "full",
     status: "completed",

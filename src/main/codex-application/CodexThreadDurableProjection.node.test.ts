@@ -109,6 +109,7 @@ describe("CodexThreadDurableProjection", () => {
     gitInfo: null,
     name: "Thread A",
     daybreakEnabled: null,
+    daybreakProgramPropagationEnrolled: null,
     ...overrides,
     turns: [...turns],
   });
@@ -511,6 +512,7 @@ describe("CodexThreadDurableProjection", () => {
         ),
       );
       const poisonTurn: Turn = {
+        clientTurnId: null,
         rootTurnId: null,
         id: "turn-poison",
         items: Array.from({ length: 1_000 }, (_, index) => ({

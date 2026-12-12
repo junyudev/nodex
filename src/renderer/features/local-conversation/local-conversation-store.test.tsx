@@ -53,6 +53,7 @@ import { createGeneratedCodexSchema } from "../../../shared/generated-codex-sche
 import type {
   Thread,
   ThreadGoal,
+  ThreadTurnsListResponse,
   Turn,
   TurnStartResponse,
 } from "@nodex/codex-app-server-protocol/v2";
@@ -131,9 +132,7 @@ let resumeThreadOwnerClientId = "renderer-owner";
 let resumeThreadRevision = 0;
 let resumeThreadGeneration = 1;
 let ownerEditRevertResult: ThreadRevertResponse | null = null;
-let nativeTurnsListResult:
-  | import("@nodex/codex-app-server-protocol/v2").ThreadTurnsListResponse
-  | null = null;
+let nativeTurnsListResult: ThreadTurnsListResponse | null = null;
 let nativeTurnsReadGate: Promise<void> | null = null;
 let ownerTurnStartResult: TurnStartResponse | null = null;
 let ownerTurnStartError: Error | null = null;
@@ -856,6 +855,7 @@ vi.mock("./local-conversation-deps", () => ({
           const turnId = "turn-owner-start";
           return {
             turn: {
+              clientTurnId: null,
               rootTurnId: null,
               id: turnId,
               items: [],
@@ -1408,6 +1408,7 @@ function buildAssistantMessage(
 
 function buildProtocolTurn(overrides: Pick<Turn, "id"> & Partial<Turn>): Turn {
   return {
+    clientTurnId: null,
     rootTurnId: null,
     items: [],
     itemsView: "full",
@@ -1418,6 +1419,12 @@ function buildProtocolTurn(overrides: Pick<Turn, "id"> & Partial<Turn>): Turn {
     durationMs: null,
     ...overrides,
   };
+}
+
+function buildProtocolHistoryTurn(
+  overrides: Pick<Turn, "id"> & Partial<Turn>,
+): ThreadTurnsListResponse["data"][number] {
+  return { ...buildProtocolTurn(overrides), metadata: null };
 }
 
 function buildUserMessage(
@@ -1629,7 +1636,7 @@ describe("complete-history admission lifetime", () => {
       releasePage = accept;
     });
     nativeTurnsListResult = {
-      data: [buildProtocolTurn({ id: "older", status: "completed", startedAt: 1 })],
+      data: [buildProtocolHistoryTurn({ id: "older", status: "completed", startedAt: 1 })],
       nextCursor: null,
       backwardsCursor: null,
     };
@@ -1760,7 +1767,7 @@ describe("complete-history admission lifetime", () => {
         releaseCurrent = accept;
       });
       nativeTurnsListResult = {
-        data: [buildProtocolTurn({ id: "current", status: "completed", startedAt: 1 })],
+        data: [buildProtocolHistoryTurn({ id: "current", status: "completed", startedAt: 1 })],
         nextCursor: null,
         backwardsCursor: null,
       };
@@ -2345,7 +2352,7 @@ describe("local-conversation-store", () => {
         },
       };
       nativeTurnsListResult = {
-        data: [buildProtocolTurn({ id: "older-turn", status: "completed" })],
+        data: [buildProtocolHistoryTurn({ id: "older-turn", status: "completed" })],
         nextCursor: null,
         backwardsCursor: null,
       };
@@ -4242,6 +4249,7 @@ describe("local-conversation-store", () => {
       ownerEditRevertResult = buildRevertResponseFromConversation(revertConversation);
       ownerTurnStartResult = {
         turn: {
+          clientTurnId: null,
           rootTurnId: null,
           id: "turn-replacement",
           items: [],
@@ -4486,6 +4494,7 @@ describe("local-conversation-store", () => {
       }
       ownerTurnStartResult = {
         turn: {
+          clientTurnId: null,
           rootTurnId: null,
           id: "turn-normal",
           items: [],
@@ -5878,6 +5887,7 @@ describe("local-conversation-store", () => {
     const threadId = "paginated-first-response";
     const clientUserMessageId = "01991e60-b800-7000-8000-000000000012";
     const nativeTurn: Turn = {
+      clientTurnId: null,
       rootTurnId: null,
       id: "turn-first-response",
       items: [],
@@ -8002,6 +8012,7 @@ describe("local-conversation-store", () => {
               gitInfo: null,
               name: "Started title",
               daybreakEnabled: null,
+              daybreakProgramPropagationEnrolled: null,
               turns: [],
             },
           },
@@ -20094,7 +20105,7 @@ describe("local-conversation-store", () => {
       if (retirement === "replaced-during-read") nativeTurnsReadGate = gatePromise;
       nativeTurnsListResult = {
         data: [
-          buildProtocolTurn({
+          buildProtocolHistoryTurn({
             id: "turn-older",
             status: "completed",
             startedAt: 1,
@@ -20210,7 +20221,7 @@ describe("local-conversation-store", () => {
     };
     nativeTurnsListResult = {
       data: [
-        buildProtocolTurn({
+        buildProtocolHistoryTurn({
           id: "turn-older",
           status: "completed",
           startedAt: 1,

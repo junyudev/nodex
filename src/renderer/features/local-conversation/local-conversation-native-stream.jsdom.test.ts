@@ -1617,6 +1617,7 @@ test("an inactive owner retires its native subscription after the final follower
         params: {
           threadId,
           turn: {
+            clientTurnId: null,
             rootTurnId: null,
             id: turnId,
             items: [],

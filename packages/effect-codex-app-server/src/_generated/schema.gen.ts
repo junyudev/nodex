@@ -243,7 +243,7 @@ export const ClientRequest__ApprovalsReviewer = Schema.Literals([
   "guardian_subagent",
 ]).annotate({
   description:
-    "Configures who approval requests are routed to for review. Examples include sandbox escapes, blocked network access, MCP approval prompts, and ARC escalations. Defaults to `user`. `auto_review` uses a carefully prompted subagent to gather relevant context and apply a risk-based decision framework before approving or denying the request. The legacy value `guardian_subagent` is accepted for compatibility.",
+    "Configures who approval requests are routed to for review. Examples include sandbox escapes, blocked network access, MCP approval prompts, and ARC escalations. Eligible OpenAI sessions default to `auto_review`. `user` requests manual review. `auto_review` uses a carefully prompted subagent to gather relevant context and apply a risk-based decision framework before approving or denying the request. The legacy value `guardian_subagent` is accepted for compatibility.",
   identifier: "ClientRequest__ApprovalsReviewer",
 });
 
@@ -252,6 +252,7 @@ export type ClientRequest__DynamicToolNamespaceTool = {
   readonly description: string;
   readonly inputSchema: Schema.Json;
   readonly name: string;
+  readonly outputSchema?: Schema.Json;
   readonly type: "function";
 } & { readonly [x: string]: CodexJsonExtension };
 export const ClientRequest__DynamicToolNamespaceTool = Schema.Union(
@@ -262,6 +263,13 @@ export const ClientRequest__DynamicToolNamespaceTool = Schema.Union(
         description: Schema.String,
         inputSchema: Schema.Json.annotate({ expected: "JSON value" }),
         name: Schema.String,
+        outputSchema: Schema.optionalKey(
+          Schema.Json.annotate({
+            expected: "JSON value",
+            description:
+              "JSON Schema for the `structuredContent` payload. Supply this for tools that return `structuredContent` on success and `errorMessage` on failure in Code Mode.",
+          }),
+        ),
         type: Schema.Literal("function").annotate({
           title: "FunctionDynamicToolNamespaceToolType",
         }),
@@ -622,11 +630,22 @@ export const ClientRequest__ThreadArchiveParams = Schema.StructWithRest(
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ identifier: "ClientRequest__ThreadArchiveParams" });
 
-export type ClientRequest__ThreadDeleteParams = { readonly threadId: string } & {
-  readonly [x: string]: CodexJsonExtension;
-};
+export type ClientRequest__ThreadDeleteParams = {
+  readonly savedSideChatIds?: ReadonlyArray<string> | null;
+  readonly threadId: string;
+} & { readonly [x: string]: CodexJsonExtension };
 export const ClientRequest__ThreadDeleteParams = Schema.StructWithRest(
-  Schema.Struct({ threadId: Schema.String }),
+  Schema.Struct({
+    savedSideChatIds: Schema.optionalKey(
+      Schema.Union([
+        Schema.Array(Schema.String).annotate({
+          description: "Verified saved TUI side chats to include in the same deletion.",
+        }),
+        Schema.Null,
+      ]),
+    ),
+    threadId: Schema.String,
+  }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ identifier: "ClientRequest__ThreadDeleteParams" });
 
@@ -1437,6 +1456,54 @@ export const ClientRequest__ThreadReadStateOperation = Schema.Union(
   { mode: "oneOf" },
 ).annotate({ identifier: "ClientRequest__ThreadReadStateOperation" });
 
+export type ClientRequest__ThreadMetadataListParams = {
+  readonly cursor?: string | null;
+  readonly limit?: number | null;
+  readonly threadId: string;
+  readonly turnId?: string | null;
+} & { readonly [x: string]: CodexJsonExtension };
+export const ClientRequest__ThreadMetadataListParams = Schema.StructWithRest(
+  Schema.Struct({
+    cursor: Schema.optionalKey(
+      Schema.Union([
+        Schema.String.annotate({
+          description:
+            "Continuation from this list or from the specified turn's summary metadata page.",
+        }),
+        Schema.Null,
+      ]),
+    ),
+    limit: Schema.optionalKey(
+      Schema.Union([
+        Schema.Number.annotate({
+          description: "Maximum number of records to return, defaulting to 128 and capped at 128.",
+          format: "uint32",
+        })
+          .check(Schema.isInt().annotate({ expected: "an integer" }))
+          .check(
+            Schema.isGreaterThanOrEqualTo(0).annotate({
+              expected: "a value greater than or equal to 0",
+            }),
+          ),
+        Schema.Null,
+      ]),
+    ),
+    threadId: Schema.String,
+    turnId: Schema.optionalKey(
+      Schema.Union([
+        Schema.String.annotate({
+          description: "Scope the list to one turn. Repeat the same scope on subsequent pages.",
+        }),
+        Schema.Null,
+      ]),
+    ),
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({
+  description: "List metadata records for a thread or a single visible turn.",
+  identifier: "ClientRequest__ThreadMetadataListParams",
+});
+
 export type ClientRequest__ThreadItemsListAnchor = {
   readonly itemId: string;
   readonly type: "item";
@@ -1494,17 +1561,25 @@ export const ClientRequest__ThreadItemsReadParams = Schema.StructWithRest(
   identifier: "ClientRequest__ThreadItemsReadParams",
 });
 
-export type ClientRequest__ThreadGuardianReviewParams = { readonly threadId: string } & {
-  readonly [x: string]: CodexJsonExtension;
-};
-export const ClientRequest__ThreadGuardianReviewParams = Schema.StructWithRest(
-  Schema.Struct({ threadId: Schema.String }),
-  [Schema.Record(Schema.String, CodexJsonExtension)],
-).annotate({
-  description:
-    "Calling `thread/guardianReview` subscribes the connection to the thread. The subscription remains after the review completes, keeping the thread loaded until the client calls `thread/unsubscribe` or disconnects. Sequential calls on the same loaded thread can reuse Guardian history across direct reviews and live approvals. The reviewer keeps a separate conversation from the actor and follows the parent thread's normal persistence settings. A retry evaluates the final call again under the current policy.",
-  identifier: "ClientRequest__ThreadGuardianReviewParams",
-});
+export type ClientRequest__GuardianRootEvidenceMessage =
+  | ({ readonly role: "user"; readonly text: string } & {
+      readonly [x: string]: CodexJsonExtension;
+    })
+  | ({ readonly role: "assistant"; readonly text: string } & {
+      readonly [x: string]: CodexJsonExtension;
+    });
+export const ClientRequest__GuardianRootEvidenceMessage = Schema.Union(
+  [
+    Schema.StructWithRest(Schema.Struct({ role: Schema.Literal("user"), text: Schema.String }), [
+      Schema.Record(Schema.String, CodexJsonExtension),
+    ]),
+    Schema.StructWithRest(
+      Schema.Struct({ role: Schema.Literal("assistant"), text: Schema.String }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ),
+  ],
+  { mode: "oneOf" },
+).annotate({ identifier: "ClientRequest__GuardianRootEvidenceMessage" });
 
 export type ClientRequest__ThreadInjectItemsParams = {
   readonly items: ReadonlyArray<Schema.Json>;
@@ -1832,6 +1907,42 @@ export const ClientRequest__AppsInstalledParams = Schema.StructWithRest(
   identifier: "ClientRequest__AppsInstalledParams",
 });
 
+export type ClientRequest__FsCreateUniqueDirectoryParams = {
+  readonly path: string;
+  readonly resolveSymlinksThrough?: string | null;
+  readonly subdirectories?: ReadonlyArray<string> | null;
+} & { readonly [x: string]: CodexJsonExtension };
+export const ClientRequest__FsCreateUniqueDirectoryParams = Schema.StructWithRest(
+  Schema.Struct({
+    path: Schema.String.annotate({
+      description:
+        "Preferred absolute path. Missing ancestors are created. The final component can be up to 218 UTF-8 bytes. Collisions try `-2` through `-100`, then UUID suffixes.",
+    }),
+    resolveSymlinksThrough: Schema.optionalKey(
+      Schema.Union([
+        Schema.String.annotate({
+          description:
+            "Absolute ancestor of `path` through which symlinks may be resolved. By default, all components are traversed without following symlinks.",
+        }),
+        Schema.Null,
+      ]),
+    ),
+    subdirectories: Schema.optionalKey(
+      Schema.Union([
+        Schema.Array(Schema.String).annotate({
+          description:
+            "Up to 16 distinct immediate child directories to create after claiming the name.",
+        }),
+        Schema.Null,
+      ]),
+    ),
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({
+  description: "Claim a new directory at the preferred path, adding a suffix on collision.",
+  identifier: "ClientRequest__FsCreateUniqueDirectoryParams",
+});
+
 export type ClientRequest__FsUnwatchParams = { readonly watchId: string } & {
   readonly [x: string]: CodexJsonExtension;
 };
@@ -1955,80 +2066,6 @@ export const ClientRequest__RealtimeConversationVersion = Schema.Literals([
   "v2",
   "v3",
 ]).annotate({ identifier: "ClientRequest__RealtimeConversationVersion" });
-
-export type ClientRequest__RealtimeVoice =
-  | "alloy"
-  | "arbor"
-  | "ash"
-  | "aube"
-  | "ballad"
-  | "breeze"
-  | "bubbie"
-  | "cedar"
-  | "coral"
-  | "cove"
-  | "echo"
-  | "ember"
-  | "haetsal"
-  | "hanul"
-  | "himari"
-  | "juniper"
-  | "leher"
-  | "maple"
-  | "marin"
-  | "miko"
-  | "neer"
-  | "porto"
-  | "rindo"
-  | "rio"
-  | "rivage"
-  | "sage"
-  | "selva"
-  | "shimmer"
-  | "sol"
-  | "sonna"
-  | "spruce"
-  | "tinta"
-  | "vale"
-  | "verse"
-  | "viola";
-export const ClientRequest__RealtimeVoice = Schema.Literals([
-  "alloy",
-  "arbor",
-  "ash",
-  "aube",
-  "ballad",
-  "breeze",
-  "bubbie",
-  "cedar",
-  "coral",
-  "cove",
-  "echo",
-  "ember",
-  "haetsal",
-  "hanul",
-  "himari",
-  "juniper",
-  "leher",
-  "maple",
-  "marin",
-  "miko",
-  "neer",
-  "porto",
-  "rindo",
-  "rio",
-  "rivage",
-  "sage",
-  "selva",
-  "shimmer",
-  "sol",
-  "sonna",
-  "spruce",
-  "tinta",
-  "vale",
-  "verse",
-  "viola",
-]).annotate({ identifier: "ClientRequest__RealtimeVoice" });
 
 export type ClientRequest__ThreadRealtimeAudioChunk = {
   readonly data: string;
@@ -2289,29 +2326,19 @@ export const ClientRequest__GatewayOAuthReadParams = Schema.StructWithRest(
   identifier: "ClientRequest__GatewayOAuthReadParams",
 });
 
-export type ClientRequest__GatewayOAuthLoginParams = {
-  readonly deviceAuth?: boolean;
-  readonly modelProvider?: string | null;
-} & { readonly [x: string]: CodexJsonExtension };
-export const ClientRequest__GatewayOAuthLoginParams = Schema.StructWithRest(
-  Schema.Struct({
-    deviceAuth: Schema.optionalKey(
-      Schema.Boolean.annotate({
-        description: "Select device authorization when the server advertises support for it.",
-      }),
-    ),
-    modelProvider: Schema.optionalKey(
-      Schema.Union([
-        Schema.String.annotate({ description: "Defaults to the current provider when omitted." }),
-        Schema.Null,
-      ]),
-    ),
-  }),
-  [Schema.Record(Schema.String, CodexJsonExtension)],
+export type ClientRequest__GatewayOAuthTarget = { readonly kind: "configServer" } & {
+  readonly [x: string]: CodexJsonExtension;
+};
+export const ClientRequest__GatewayOAuthTarget = Schema.Union(
+  [
+    Schema.StructWithRest(Schema.Struct({ kind: Schema.Literal("configServer") }), [
+      Schema.Record(Schema.String, CodexJsonExtension),
+    ]).annotate({ title: "ConfigServerGatewayOAuthTarget" }),
+  ],
+  { mode: "oneOf" },
 ).annotate({
-  description:
-    "Authorize a configured provider without changing the default or any thread's provider.",
-  identifier: "ClientRequest__GatewayOAuthLoginParams",
+  description: "An explicit service to authorize instead of the selected model provider.",
+  identifier: "ClientRequest__GatewayOAuthTarget",
 });
 
 export type ClientRequest__ModelProviderListParams = { readonly [x: string]: Schema.Json };
@@ -2666,36 +2693,6 @@ export const ClientRequest__BedrockDiscoverParams = Schema.Record(
   Schema.Json.annotate({ expected: "JSON value" }),
 ).annotate({ identifier: "ClientRequest__BedrockDiscoverParams" });
 
-export type ClientRequest__BedrockSetupParams =
-  | ({ readonly profile: string; readonly region: string; readonly type: "profile" } & {
-      readonly [x: string]: CodexJsonExtension;
-    })
-  | ({ readonly region: string; readonly type: "environment" } & {
-      readonly [x: string]: CodexJsonExtension;
-    });
-export const ClientRequest__BedrockSetupParams = Schema.Union(
-  [
-    Schema.StructWithRest(
-      Schema.Struct({
-        profile: Schema.String,
-        region: Schema.String,
-        type: Schema.Literal("profile").annotate({ title: "ProfileBedrockSetupParamsType" }),
-      }),
-      [Schema.Record(Schema.String, CodexJsonExtension)],
-    ).annotate({ title: "ProfileBedrockSetupParams" }),
-    Schema.StructWithRest(
-      Schema.Struct({
-        region: Schema.String,
-        type: Schema.Literal("environment").annotate({
-          title: "EnvironmentBedrockSetupParamsType",
-        }),
-      }),
-      [Schema.Record(Schema.String, CodexJsonExtension)],
-    ).annotate({ title: "EnvironmentBedrockSetupParams" }),
-  ],
-  { mode: "oneOf" },
-).annotate({ identifier: "ClientRequest__BedrockSetupParams" });
-
 export type ClientRequest__GcpSetupParams = {
   readonly credentialFile?: string | null;
   readonly location?: string | null;
@@ -2775,6 +2772,7 @@ export const ClientRequest__AccountSessionsSwitchParams = Schema.StructWithRest(
 export type ClientRequest__GetAccountRateLimitsParams = {
   readonly excludeResetCreditDetails?: boolean;
   readonly supportsLunaReserve?: boolean;
+  readonly threadId?: string | null;
 } & { readonly [x: string]: CodexJsonExtension };
 export const ClientRequest__GetAccountRateLimitsParams = Schema.StructWithRest(
   Schema.Struct({
@@ -2790,11 +2788,19 @@ export const ClientRequest__GetAccountRateLimitsParams = Schema.StructWithRest(
           "The client supports automatic Luna Reserve fallback. For eligible ChatGPT CLI users, allow the backend to record experiment exposure after ordinary usage is blocked.",
       }),
     ),
+    threadId: Schema.optionalKey(
+      Schema.Union([
+        Schema.String.annotate({
+          description:
+            "Use the loaded thread's provider for this account-wide read. Omit for the default provider.",
+        }),
+        Schema.Null,
+      ]),
+    ),
   }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({
-  description:
-    "Usage-read capabilities of the requesting client, never inferred from its experiment arm.",
+  description: "Provider selection and client capabilities for an account rate-limit read.",
   identifier: "ClientRequest__GetAccountRateLimitsParams",
 });
 
@@ -2838,6 +2844,22 @@ export const ClientRequest__GetAccountTokenUsageParams = Schema.StructWithRest(
   }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ identifier: "ClientRequest__GetAccountTokenUsageParams" });
+
+export type ClientRequest__AccountVoiceSettingsReadParams = {
+  readonly spokenLanguage?: string | null;
+} & { readonly [x: string]: CodexJsonExtension };
+export const ClientRequest__AccountVoiceSettingsReadParams = Schema.StructWithRest(
+  Schema.Struct({ spokenLanguage: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])) }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({ identifier: "ClientRequest__AccountVoiceSettingsReadParams" });
+
+export type ClientRequest__AccountVoiceSettingsWriteParams = { readonly voice: string } & {
+  readonly [x: string]: CodexJsonExtension;
+};
+export const ClientRequest__AccountVoiceSettingsWriteParams = Schema.StructWithRest(
+  Schema.Struct({ voice: Schema.String }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({ identifier: "ClientRequest__AccountVoiceSettingsWriteParams" });
 
 export type ClientRequest__AddCreditsNudgeCreditType = "credits" | "usage_limit";
 export const ClientRequest__AddCreditsNudgeCreditType = Schema.Literals([
@@ -3326,6 +3348,11 @@ export type CommandExecutionRequestApprovalResponse__NetworkPolicyRuleAction =
 export const CommandExecutionRequestApprovalResponse__NetworkPolicyRuleAction =
   ApplyPatchApprovalResponse__NetworkPolicyRuleAction;
 
+export type DynamicToolCallParams__DynamicToolResultFormat = "structuredContent";
+export const DynamicToolCallParams__DynamicToolResultFormat = Schema.Literal(
+  "structuredContent",
+).annotate({ identifier: "DynamicToolCallParams__DynamicToolResultFormat" });
+
 export type DynamicToolCallResponse__DynamicToolCallOutputContentItem =
   | ({ readonly text: string; readonly type: "inputText" } & {
       readonly [x: string]: CodexJsonExtension;
@@ -3792,6 +3819,28 @@ export const ServerNotification__BlockReason = Schema.Union(
   ],
   { mode: "oneOf" },
 ).annotate({ identifier: "ServerNotification__BlockReason" });
+
+export type ServerNotification__PromptWellbeingResult = {
+  readonly inputItemId: string;
+  readonly labels: ReadonlyArray<string>;
+  readonly scores: { readonly [x: string]: number };
+} & { readonly [x: string]: CodexJsonExtension };
+export const ServerNotification__PromptWellbeingResult = Schema.StructWithRest(
+  Schema.Struct({
+    inputItemId: Schema.String,
+    labels: Schema.Array(Schema.String),
+    scores: Schema.Record(
+      Schema.String,
+      Schema.Number.annotate({ format: "double" }).check(
+        Schema.isFinite().annotate({ expected: "a finite number" }),
+      ),
+    ),
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({
+  description: "Wellbeing results for a single scored input item.",
+  identifier: "ServerNotification__PromptWellbeingResult",
+});
 
 export type ServerNotification__MessagePhase = ClientRequest__MessagePhase;
 export const ServerNotification__MessagePhase = ClientRequest__MessagePhase;
@@ -4362,6 +4411,9 @@ export const ServerNotification__TokenUsageBreakdown = Schema.StructWithRest(
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ identifier: "ServerNotification__TokenUsageBreakdown" });
 
+export type ServerNotification__RequestId = ClientRequest__RequestId;
+export const ServerNotification__RequestId = ClientRequest__RequestId;
+
 export type ServerNotification__HookOutputEntryKind =
   | "warning"
   | "stop"
@@ -4634,9 +4686,6 @@ export const ServerNotification__ProcessOutputStream = Schema.Union(
   identifier: "ServerNotification__ProcessOutputStream",
 });
 
-export type ServerNotification__RequestId = ClientRequest__RequestId;
-export const ServerNotification__RequestId = ClientRequest__RequestId;
-
 export type ServerNotification__ProcessExitedNotification = {
   readonly exitCode: number;
   readonly outputDrainTimedOut?: boolean | null;
@@ -4865,6 +4914,9 @@ export type ServerNotification__PlanType =
   | "self_serve_business_usage_based"
   | "business"
   | "ent26"
+  | "hc_consumption"
+  | "law"
+  | "finserv"
   | "enterprise_cbp_automation"
   | "enterprise_cbp_usage_based"
   | "enterprise"
@@ -4886,6 +4938,9 @@ export const ServerNotification__PlanType = Schema.Literals([
   "self_serve_business_usage_based",
   "business",
   "ent26",
+  "hc_consumption",
+  "law",
+  "finserv",
   "enterprise_cbp_automation",
   "enterprise_cbp_usage_based",
   "enterprise",
@@ -4929,25 +4984,10 @@ export const ServerNotification__CreditsSnapshot = Schema.StructWithRest(
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ identifier: "ServerNotification__CreditsSnapshot" });
 
-export type ServerNotification__SpendControlLimitSnapshot = {
-  readonly limit: string;
-  readonly remainingPercent: number;
-  readonly resetsAt: number;
-  readonly used: string;
-} & { readonly [x: string]: CodexJsonExtension };
-export const ServerNotification__SpendControlLimitSnapshot = Schema.StructWithRest(
-  Schema.Struct({
-    limit: Schema.String,
-    remainingPercent: Schema.Number.annotate({ format: "int32" }).check(
-      Schema.isInt().annotate({ expected: "an integer" }),
-    ),
-    resetsAt: Schema.Number.annotate({ format: "int64" }).check(
-      Schema.isInt().annotate({ expected: "an integer" }),
-    ),
-    used: Schema.String,
-  }),
-  [Schema.Record(Schema.String, CodexJsonExtension)],
-).annotate({ identifier: "ServerNotification__SpendControlLimitSnapshot" });
+export type ServerNotification__SpendControlUnit = "credit" | "usd";
+export const ServerNotification__SpendControlUnit = Schema.Literals(["credit", "usd"]).annotate({
+  identifier: "ServerNotification__SpendControlUnit",
+});
 
 export type ServerNotification__RateLimitWindow = {
   readonly resetsAt?: number | null;
@@ -5363,6 +5403,12 @@ export const ServerNotification__ThreadRealtimeHandoffMode = Schema.Literals([
   "steer",
 ]).annotate({ identifier: "ServerNotification__ThreadRealtimeHandoffMode" });
 
+export type ServerNotification__ThreadRealtimeSessionInputReason = "chunk" | "sessionEnd";
+export const ServerNotification__ThreadRealtimeSessionInputReason = Schema.Literals([
+  "chunk",
+  "sessionEnd",
+]).annotate({ identifier: "ServerNotification__ThreadRealtimeSessionInputReason" });
+
 export type ServerNotification__ThreadRealtimeItemTranscriptDeltaNotification = {
   readonly delta: string;
   readonly itemId: string;
@@ -5601,25 +5647,9 @@ export type ServerRequest__McpElicitationObjectType =
 export const ServerRequest__McpElicitationObjectType =
   McpServerElicitationRequestParams__McpElicitationObjectType;
 
-export type ServerRequest__DynamicToolCallParams = {
-  readonly arguments: Schema.Json;
-  readonly callId: string;
-  readonly namespace?: string | null;
-  readonly threadId: string;
-  readonly tool: string;
-  readonly turnId: string;
-} & { readonly [x: string]: CodexJsonExtension };
-export const ServerRequest__DynamicToolCallParams = Schema.StructWithRest(
-  Schema.Struct({
-    arguments: Schema.Json.annotate({ expected: "JSON value" }),
-    callId: Schema.String,
-    namespace: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
-    threadId: Schema.String,
-    tool: Schema.String,
-    turnId: Schema.String,
-  }),
-  [Schema.Record(Schema.String, CodexJsonExtension)],
-).annotate({ identifier: "ServerRequest__DynamicToolCallParams" });
+export type ServerRequest__DynamicToolResultFormat = DynamicToolCallParams__DynamicToolResultFormat;
+export const ServerRequest__DynamicToolResultFormat =
+  DynamicToolCallParams__DynamicToolResultFormat;
 
 export type ServerRequest__ChatgptAuthTokensRefreshReason =
   ChatgptAuthTokensRefreshParams__ChatgptAuthTokensRefreshReason;
@@ -5676,10 +5706,10 @@ export type V2AccountRateLimitsUpdatedNotification__CreditsSnapshot =
 export const V2AccountRateLimitsUpdatedNotification__CreditsSnapshot =
   ServerNotification__CreditsSnapshot;
 
-export type V2AccountRateLimitsUpdatedNotification__SpendControlLimitSnapshot =
-  ServerNotification__SpendControlLimitSnapshot;
-export const V2AccountRateLimitsUpdatedNotification__SpendControlLimitSnapshot =
-  ServerNotification__SpendControlLimitSnapshot;
+export type V2AccountRateLimitsUpdatedNotification__SpendControlUnit =
+  ServerNotification__SpendControlUnit;
+export const V2AccountRateLimitsUpdatedNotification__SpendControlUnit =
+  ServerNotification__SpendControlUnit;
 
 export type V2AccountRateLimitsUpdatedNotification__PlanType = ServerNotification__PlanType;
 export const V2AccountRateLimitsUpdatedNotification__PlanType = ServerNotification__PlanType;
@@ -5715,6 +5745,24 @@ export type V2AccountUpdatedNotification__AccountUpdateReason =
   ServerNotification__AccountUpdateReason;
 export const V2AccountUpdatedNotification__AccountUpdateReason =
   ServerNotification__AccountUpdateReason;
+
+export type V2AccountVoiceSettingsReadResponse__AccountVoiceOption = {
+  readonly accent?: string | null;
+  readonly description?: string | null;
+  readonly name: string;
+  readonly previewUrl?: string | null;
+  readonly voice: string;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2AccountVoiceSettingsReadResponse__AccountVoiceOption = Schema.StructWithRest(
+  Schema.Struct({
+    accent: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    description: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    name: Schema.String,
+    previewUrl: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    voice: Schema.String,
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({ identifier: "V2AccountVoiceSettingsReadResponse__AccountVoiceOption" });
 
 export type V2AppListUpdatedNotification__AppReview = ServerNotification__AppReview;
 export const V2AppListUpdatedNotification__AppReview = ServerNotification__AppReview;
@@ -5808,6 +5856,9 @@ export const V2BedrockDiscoverResponse__BedrockAwsProfile = Schema.StructWithRes
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ identifier: "V2BedrockDiscoverResponse__BedrockAwsProfile" });
 
+export type V2BedrockSetupParams__BedrockProviderId = ClientRequest__BedrockProviderId;
+export const V2BedrockSetupParams__BedrockProviderId = ClientRequest__BedrockProviderId;
+
 export type V2CancelLoginAccountResponse__CancelLoginAccountStatus = "canceled" | "notFound";
 export const V2CancelLoginAccountResponse__CancelLoginAccountStatus = Schema.Literals([
   "canceled",
@@ -5869,15 +5920,6 @@ export const V2ConfigReadResponse__AllowDenyRequirement = Schema.Literals([
   "allow",
   "deny",
 ]).annotate({ identifier: "V2ConfigReadResponse__AllowDenyRequirement" });
-
-export type V2ConfigReadResponse__WebSearchProvider = "standalone" | "search_mcp";
-export const V2ConfigReadResponse__WebSearchProvider = Schema.Literals([
-  "standalone",
-  "search_mcp",
-]).annotate({
-  description: "Provider preference selected by the resolved model catalog entry.",
-  identifier: "V2ConfigReadResponse__WebSearchProvider",
-});
 
 export type V2ConfigReadResponse__ForcedChatgptWorkspaceIds = string | ReadonlyArray<string>;
 export const V2ConfigReadResponse__ForcedChatgptWorkspaceIds = Schema.Union([
@@ -6105,103 +6147,11 @@ export const V2ConfigRequirementsReadResponse__FeedbackRequirements = Schema.Str
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ identifier: "V2ConfigRequirementsReadResponse__FeedbackRequirements" });
 
-export type V2ConfigRequirementsReadResponse__ConfiguredHookHandler =
-  | ({
-      readonly additionalContextLimit?: number | null;
-      readonly async: boolean;
-      readonly command: string;
-      readonly commandWindows?: string | null;
-      readonly statusMessage?: string | null;
-      readonly timeoutSec?: number | null;
-      readonly type: "command";
-    } & { readonly [x: string]: CodexJsonExtension })
-  | ({
-      readonly input: { readonly [x: string]: Schema.Json };
-      readonly server: string;
-      readonly statusMessage?: string | null;
-      readonly timeoutSec?: number | null;
-      readonly tool: string;
-      readonly type: "mcp_tool";
-    } & { readonly [x: string]: CodexJsonExtension })
-  | ({ readonly type: "prompt" } & { readonly [x: string]: CodexJsonExtension })
-  | ({ readonly type: "agent" } & { readonly [x: string]: CodexJsonExtension });
-export const V2ConfigRequirementsReadResponse__ConfiguredHookHandler = Schema.Union(
-  [
-    Schema.StructWithRest(
-      Schema.Struct({
-        additionalContextLimit: Schema.optionalKey(
-          Schema.Union([
-            Schema.Number.annotate({
-              description:
-                "Approximate token threshold for spilling this hook's `additionalContext` to disk. `null` uses 2,500 tokens; `0` disables spilling for this hook. The threshold is evaluated against the original context; a spilled preview also includes recovery metadata.",
-              format: "uint",
-            })
-              .check(Schema.isInt().annotate({ expected: "an integer" }))
-              .check(
-                Schema.isGreaterThanOrEqualTo(0).annotate({
-                  expected: "a value greater than or equal to 0",
-                }),
-              ),
-            Schema.Null,
-          ]),
-        ),
-        async: Schema.Boolean,
-        command: Schema.String,
-        commandWindows: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
-        statusMessage: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
-        timeoutSec: Schema.optionalKey(
-          Schema.Union([
-            Schema.Number.annotate({ format: "uint64" })
-              .check(Schema.isInt().annotate({ expected: "an integer" }))
-              .check(
-                Schema.isGreaterThanOrEqualTo(0).annotate({
-                  expected: "a value greater than or equal to 0",
-                }),
-              ),
-            Schema.Null,
-          ]),
-        ),
-        type: Schema.Literal("command").annotate({ title: "CommandConfiguredHookHandlerType" }),
-      }),
-      [Schema.Record(Schema.String, CodexJsonExtension)],
-    ).annotate({ title: "CommandConfiguredHookHandler" }),
-    Schema.StructWithRest(
-      Schema.Struct({
-        input: Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" })),
-        server: Schema.String,
-        statusMessage: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
-        timeoutSec: Schema.optionalKey(
-          Schema.Union([
-            Schema.Number.annotate({ format: "uint64" })
-              .check(Schema.isInt().annotate({ expected: "an integer" }))
-              .check(
-                Schema.isGreaterThanOrEqualTo(0).annotate({
-                  expected: "a value greater than or equal to 0",
-                }),
-              ),
-            Schema.Null,
-          ]),
-        ),
-        tool: Schema.String,
-        type: Schema.Literal("mcp_tool").annotate({ title: "McpToolConfiguredHookHandlerType" }),
-      }),
-      [Schema.Record(Schema.String, CodexJsonExtension)],
-    ).annotate({ title: "McpToolConfiguredHookHandler" }),
-    Schema.StructWithRest(
-      Schema.Struct({
-        type: Schema.Literal("prompt").annotate({ title: "PromptConfiguredHookHandlerType" }),
-      }),
-      [Schema.Record(Schema.String, CodexJsonExtension)],
-    ).annotate({ title: "PromptConfiguredHookHandler" }),
-    Schema.StructWithRest(
-      Schema.Struct({
-        type: Schema.Literal("agent").annotate({ title: "AgentConfiguredHookHandlerType" }),
-      }),
-      [Schema.Record(Schema.String, CodexJsonExtension)],
-    ).annotate({ title: "AgentConfiguredHookHandler" }),
-  ],
-  { mode: "oneOf" },
-).annotate({ identifier: "V2ConfigRequirementsReadResponse__ConfiguredHookHandler" });
+export type V2ConfigRequirementsReadResponse__ConfiguredHookFailurePolicy = "continue" | "block";
+export const V2ConfigRequirementsReadResponse__ConfiguredHookFailurePolicy = Schema.Literals([
+  "continue",
+  "block",
+]).annotate({ identifier: "V2ConfigRequirementsReadResponse__ConfiguredHookFailurePolicy" });
 
 export type V2ConfigRequirementsReadResponse__InAppBrowserRequirements = {
   readonly allowExternalBrowserSettingsImport?: boolean | null;
@@ -6506,6 +6456,9 @@ export const V2FsCopyParams__AbsolutePathBuf = ClientRequest__AbsolutePathBuf;
 export type V2FsCreateDirectoryParams__AbsolutePathBuf = ClientRequest__AbsolutePathBuf;
 export const V2FsCreateDirectoryParams__AbsolutePathBuf = ClientRequest__AbsolutePathBuf;
 
+export type V2FsCreateUniqueDirectoryResponse__AbsolutePathBuf = ClientRequest__AbsolutePathBuf;
+export const V2FsCreateUniqueDirectoryResponse__AbsolutePathBuf = ClientRequest__AbsolutePathBuf;
+
 export type V2FsGetMetadataParams__AbsolutePathBuf = ClientRequest__AbsolutePathBuf;
 export const V2FsGetMetadataParams__AbsolutePathBuf = ClientRequest__AbsolutePathBuf;
 
@@ -6594,10 +6547,9 @@ export const V2GetAccountRateLimitsResponse__RateLimitResetCreditStatus = Schema
 export type V2GetAccountRateLimitsResponse__CreditsSnapshot = ServerNotification__CreditsSnapshot;
 export const V2GetAccountRateLimitsResponse__CreditsSnapshot = ServerNotification__CreditsSnapshot;
 
-export type V2GetAccountRateLimitsResponse__SpendControlLimitSnapshot =
-  ServerNotification__SpendControlLimitSnapshot;
-export const V2GetAccountRateLimitsResponse__SpendControlLimitSnapshot =
-  ServerNotification__SpendControlLimitSnapshot;
+export type V2GetAccountRateLimitsResponse__SpendControlUnit = ServerNotification__SpendControlUnit;
+export const V2GetAccountRateLimitsResponse__SpendControlUnit =
+  ServerNotification__SpendControlUnit;
 
 export type V2GetAccountRateLimitsResponse__PlanType = ServerNotification__PlanType;
 export const V2GetAccountRateLimitsResponse__PlanType = ServerNotification__PlanType;
@@ -6883,6 +6835,11 @@ export const V2ItemCompletedNotification__AnswerReplacement = ServerNotification
 export type V2ItemCompletedNotification__BlockReason = ServerNotification__BlockReason;
 export const V2ItemCompletedNotification__BlockReason = ServerNotification__BlockReason;
 
+export type V2ItemCompletedNotification__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
+export const V2ItemCompletedNotification__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
+
 export type V2ItemCompletedNotification__MessagePhase = ClientRequest__MessagePhase;
 export const V2ItemCompletedNotification__MessagePhase = ClientRequest__MessagePhase;
 
@@ -7092,6 +7049,11 @@ export const V2ItemStartedNotification__AnswerReplacement = ServerNotification__
 
 export type V2ItemStartedNotification__BlockReason = ServerNotification__BlockReason;
 export const V2ItemStartedNotification__BlockReason = ServerNotification__BlockReason;
+
+export type V2ItemStartedNotification__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
+export const V2ItemStartedNotification__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
 
 export type V2ItemStartedNotification__MessagePhase = ClientRequest__MessagePhase;
 export const V2ItemStartedNotification__MessagePhase = ClientRequest__MessagePhase;
@@ -7332,6 +7294,9 @@ export const V2ListMcpServerStatusResponse__Tool = Schema.StructWithRest(
 export type V2LoginAccountParams__LoginAppBrand = ClientRequest__LoginAppBrand;
 export const V2LoginAccountParams__LoginAppBrand = ClientRequest__LoginAppBrand;
 
+export type V2LoginAccountParams__BedrockProviderId = ClientRequest__BedrockProviderId;
+export const V2LoginAccountParams__BedrockProviderId = ClientRequest__BedrockProviderId;
+
 export type V2MarketplaceAddResponse__AbsolutePathBuf = ClientRequest__AbsolutePathBuf;
 export const V2MarketplaceAddResponse__AbsolutePathBuf = ClientRequest__AbsolutePathBuf;
 
@@ -7420,6 +7385,21 @@ export const V2ModelListResponse__ModelAvailabilityNux = Schema.StructWithRest(
 
 export type V2ModelListResponse__CyberAccessProgram = ClientRequest__CyberAccessProgram;
 export const V2ModelListResponse__CyberAccessProgram = ClientRequest__CyberAccessProgram;
+
+export type V2ModelListResponse__DaybreakAvailability =
+  | "available"
+  | "enrollmentRequired"
+  | "unavailableForModel"
+  | "default";
+export const V2ModelListResponse__DaybreakAvailability = Schema.Literals([
+  "available",
+  "enrollmentRequired",
+  "unavailableForModel",
+  "default",
+]).annotate({
+  description: "Server-resolved Daybreak availability for this caller and model.",
+  identifier: "V2ModelListResponse__DaybreakAvailability",
+});
 
 export type V2ModelListResponse__ReasoningEffort = ClientRequest__ReasoningEffort;
 export const V2ModelListResponse__ReasoningEffort = ClientRequest__ReasoningEffort;
@@ -7537,10 +7517,15 @@ export type V2ModelVerificationNotification__ModelVerification =
 export const V2ModelVerificationNotification__ModelVerification =
   ServerNotification__ModelVerification;
 
-export type V2NullableGatewayOAuthLoginParams__GatewayOAuthLoginParams =
-  ClientRequest__GatewayOAuthLoginParams;
-export const V2NullableGatewayOAuthLoginParams__GatewayOAuthLoginParams =
-  ClientRequest__GatewayOAuthLoginParams;
+export type V2NullableAccountVoiceSettingsReadParams__AccountVoiceSettingsReadParams =
+  ClientRequest__AccountVoiceSettingsReadParams;
+export const V2NullableAccountVoiceSettingsReadParams__AccountVoiceSettingsReadParams =
+  ClientRequest__AccountVoiceSettingsReadParams;
+
+export type V2NullableGatewayOAuthLoginParams__GatewayOAuthTarget =
+  ClientRequest__GatewayOAuthTarget;
+export const V2NullableGatewayOAuthLoginParams__GatewayOAuthTarget =
+  ClientRequest__GatewayOAuthTarget;
 
 export type V2NullableGatewayOAuthReadParams__GatewayOAuthReadParams =
   ClientRequest__GatewayOAuthReadParams;
@@ -8205,6 +8190,11 @@ export const V2ReviewStartResponse__AnswerReplacement = ServerNotification__Answ
 export type V2ReviewStartResponse__BlockReason = ServerNotification__BlockReason;
 export const V2ReviewStartResponse__BlockReason = ServerNotification__BlockReason;
 
+export type V2ReviewStartResponse__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
+export const V2ReviewStartResponse__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
+
 export type V2ReviewStartResponse__MessagePhase = ClientRequest__MessagePhase;
 export const V2ReviewStartResponse__MessagePhase = ClientRequest__MessagePhase;
 
@@ -8418,6 +8408,16 @@ export const V2SkillsListResponse__SkillScope = Schema.Literals([
   "admin",
 ]).annotate({ identifier: "V2SkillsListResponse__SkillScope" });
 
+export type V2StartupGatewayOAuthChangedNotification__GatewayOAuthStatus =
+  ServerNotification__GatewayOAuthStatus;
+export const V2StartupGatewayOAuthChangedNotification__GatewayOAuthStatus =
+  ServerNotification__GatewayOAuthStatus;
+
+export type V2StartupGatewayOAuthChangedNotification__GatewayOAuthTarget =
+  ClientRequest__GatewayOAuthTarget;
+export const V2StartupGatewayOAuthChangedNotification__GatewayOAuthTarget =
+  ClientRequest__GatewayOAuthTarget;
+
 export type V2ThreadAttachmentAddResponse__ThreadAttachment = {
   readonly attachmentType: string;
   readonly createdAt: number;
@@ -8481,6 +8481,11 @@ export const V2ThreadAttachmentUpdatedNotification__ThreadAttachmentOperation =
 export type V2ThreadBackgroundTerminalsListResponse__LegacyAppPathString =
   ClientRequest__LegacyAppPathString;
 export const V2ThreadBackgroundTerminalsListResponse__LegacyAppPathString =
+  ClientRequest__LegacyAppPathString;
+
+export type V2ThreadEnvironmentAttachParams__LegacyAppPathString =
+  ClientRequest__LegacyAppPathString;
+export const V2ThreadEnvironmentAttachParams__LegacyAppPathString =
   ClientRequest__LegacyAppPathString;
 
 export type V2ThreadForkParams__AskForApproval = ClientRequest__AskForApproval;
@@ -8581,6 +8586,10 @@ export const V2ThreadForkResponse__AnswerReplacement = ServerNotification__Answe
 export type V2ThreadForkResponse__BlockReason = ServerNotification__BlockReason;
 export const V2ThreadForkResponse__BlockReason = ServerNotification__BlockReason;
 
+export type V2ThreadForkResponse__PromptWellbeingResult = ServerNotification__PromptWellbeingResult;
+export const V2ThreadForkResponse__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
+
 export type V2ThreadForkResponse__MessagePhase = ClientRequest__MessagePhase;
 export const V2ThreadForkResponse__MessagePhase = ClientRequest__MessagePhase;
 
@@ -8680,6 +8689,51 @@ export const V2ThreadGoalSetResponse__ThreadGoalStatus = ClientRequest__ThreadGo
 export type V2ThreadGoalUpdatedNotification__ThreadGoalStatus = ClientRequest__ThreadGoalStatus;
 export const V2ThreadGoalUpdatedNotification__ThreadGoalStatus = ClientRequest__ThreadGoalStatus;
 
+export type V2ThreadGuardianReviewParams__GuardianRootEvidenceMessage =
+  ClientRequest__GuardianRootEvidenceMessage;
+export const V2ThreadGuardianReviewParams__GuardianRootEvidenceMessage =
+  ClientRequest__GuardianRootEvidenceMessage;
+
+export type V2ThreadGuardianReviewParams__ImageDetail = ClientRequest__ImageDetail;
+export const V2ThreadGuardianReviewParams__ImageDetail = ClientRequest__ImageDetail;
+
+export type V2ThreadGuardianReviewParams__InternalChatMessageMetadataPassthrough =
+  ClientRequest__InternalChatMessageMetadataPassthrough;
+export const V2ThreadGuardianReviewParams__InternalChatMessageMetadataPassthrough =
+  ClientRequest__InternalChatMessageMetadataPassthrough;
+
+export type V2ThreadGuardianReviewParams__MessagePhase = ClientRequest__MessagePhase;
+export const V2ThreadGuardianReviewParams__MessagePhase = ClientRequest__MessagePhase;
+
+export type V2ThreadGuardianReviewParams__AgentMessageInputContent =
+  ClientRequest__AgentMessageInputContent;
+export const V2ThreadGuardianReviewParams__AgentMessageInputContent =
+  ClientRequest__AgentMessageInputContent;
+
+export type V2ThreadGuardianReviewParams__ReasoningItemContent =
+  ClientRequest__ReasoningItemContent;
+export const V2ThreadGuardianReviewParams__ReasoningItemContent =
+  ClientRequest__ReasoningItemContent;
+
+export type V2ThreadGuardianReviewParams__ReasoningItemReasoningSummary =
+  ClientRequest__ReasoningItemReasoningSummary;
+export const V2ThreadGuardianReviewParams__ReasoningItemReasoningSummary =
+  ClientRequest__ReasoningItemReasoningSummary;
+
+export type V2ThreadGuardianReviewParams__LocalShellAction = ClientRequest__LocalShellAction;
+export const V2ThreadGuardianReviewParams__LocalShellAction = ClientRequest__LocalShellAction;
+
+export type V2ThreadGuardianReviewParams__LocalShellStatus = ClientRequest__LocalShellStatus;
+export const V2ThreadGuardianReviewParams__LocalShellStatus = ClientRequest__LocalShellStatus;
+
+export type V2ThreadGuardianReviewParams__ResponsesApiWebSearchAction =
+  ClientRequest__ResponsesApiWebSearchAction;
+export const V2ThreadGuardianReviewParams__ResponsesApiWebSearchAction =
+  ClientRequest__ResponsesApiWebSearchAction;
+
+export type V2ThreadGuardianReviewParams__ReasoningEffort = ClientRequest__ReasoningEffort;
+export const V2ThreadGuardianReviewParams__ReasoningEffort = ClientRequest__ReasoningEffort;
+
 export type V2ThreadGuardianReviewResponse__GuardianAssessmentOutcome = "allow" | "deny";
 export const V2ThreadGuardianReviewResponse__GuardianAssessmentOutcome = Schema.Literals([
   "allow",
@@ -8740,6 +8794,11 @@ export const V2ThreadItemsListResponse__AnswerReplacement = ServerNotification__
 
 export type V2ThreadItemsListResponse__BlockReason = ServerNotification__BlockReason;
 export const V2ThreadItemsListResponse__BlockReason = ServerNotification__BlockReason;
+
+export type V2ThreadItemsListResponse__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
+export const V2ThreadItemsListResponse__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
 
 export type V2ThreadItemsListResponse__MessagePhase = ClientRequest__MessagePhase;
 export const V2ThreadItemsListResponse__MessagePhase = ClientRequest__MessagePhase;
@@ -8855,6 +8914,11 @@ export const V2ThreadItemsReadResponse__AnswerReplacement = ServerNotification__
 
 export type V2ThreadItemsReadResponse__BlockReason = ServerNotification__BlockReason;
 export const V2ThreadItemsReadResponse__BlockReason = ServerNotification__BlockReason;
+
+export type V2ThreadItemsReadResponse__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
+export const V2ThreadItemsReadResponse__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
 
 export type V2ThreadItemsReadResponse__MessagePhase = ClientRequest__MessagePhase;
 export const V2ThreadItemsReadResponse__MessagePhase = ClientRequest__MessagePhase;
@@ -9018,6 +9082,10 @@ export const V2ThreadListResponse__AnswerReplacement = ServerNotification__Answe
 export type V2ThreadListResponse__BlockReason = ServerNotification__BlockReason;
 export const V2ThreadListResponse__BlockReason = ServerNotification__BlockReason;
 
+export type V2ThreadListResponse__PromptWellbeingResult = ServerNotification__PromptWellbeingResult;
+export const V2ThreadListResponse__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
+
 export type V2ThreadListResponse__MessagePhase = ClientRequest__MessagePhase;
 export const V2ThreadListResponse__MessagePhase = ClientRequest__MessagePhase;
 
@@ -9100,6 +9168,27 @@ export const V2ThreadListResponse__ThreadUnreadPosition = ServerNotification__Th
 
 export type V2ThreadMemoryModeSetParams__ThreadMemoryMode = ClientRequest__ThreadMemoryMode;
 export const V2ThreadMemoryModeSetParams__ThreadMemoryMode = ClientRequest__ThreadMemoryMode;
+
+export type V2ThreadMetadataListResponse__ByteRange = ClientRequest__ByteRange;
+export const V2ThreadMetadataListResponse__ByteRange = ClientRequest__ByteRange;
+
+export type V2ThreadMetadataListResponse__ImageDetail = ClientRequest__ImageDetail;
+export const V2ThreadMetadataListResponse__ImageDetail = ClientRequest__ImageDetail;
+
+export type V2ThreadMetadataListResponse__LegacyAppPathString = ClientRequest__LegacyAppPathString;
+export const V2ThreadMetadataListResponse__LegacyAppPathString = ClientRequest__LegacyAppPathString;
+
+export type V2ThreadMetadataListResponse__ThreadTurnSearchLink = {
+  readonly title?: string | null;
+  readonly url: string;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2ThreadMetadataListResponse__ThreadTurnSearchLink = Schema.StructWithRest(
+  Schema.Struct({
+    title: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    url: Schema.String,
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({ identifier: "V2ThreadMetadataListResponse__ThreadTurnSearchLink" });
 
 export type V2ThreadMetadataUpdateParams__ThreadMetadataGitInfoUpdateParams =
   ClientRequest__ThreadMetadataGitInfoUpdateParams;
@@ -9188,6 +9277,11 @@ export const V2ThreadMetadataUpdateResponse__AnswerReplacement =
 
 export type V2ThreadMetadataUpdateResponse__BlockReason = ServerNotification__BlockReason;
 export const V2ThreadMetadataUpdateResponse__BlockReason = ServerNotification__BlockReason;
+
+export type V2ThreadMetadataUpdateResponse__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
+export const V2ThreadMetadataUpdateResponse__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
 
 export type V2ThreadMetadataUpdateResponse__MessagePhase = ClientRequest__MessagePhase;
 export const V2ThreadMetadataUpdateResponse__MessagePhase = ClientRequest__MessagePhase;
@@ -9342,6 +9436,11 @@ export const V2ThreadQueueStartResponse__AnswerReplacement = ServerNotification_
 
 export type V2ThreadQueueStartResponse__BlockReason = ServerNotification__BlockReason;
 export const V2ThreadQueueStartResponse__BlockReason = ServerNotification__BlockReason;
+
+export type V2ThreadQueueStartResponse__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
+export const V2ThreadQueueStartResponse__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
 
 export type V2ThreadQueueStartResponse__MessagePhase = ClientRequest__MessagePhase;
 export const V2ThreadQueueStartResponse__MessagePhase = ClientRequest__MessagePhase;
@@ -9514,6 +9613,10 @@ export const V2ThreadReadResponse__AnswerReplacement = ServerNotification__Answe
 export type V2ThreadReadResponse__BlockReason = ServerNotification__BlockReason;
 export const V2ThreadReadResponse__BlockReason = ServerNotification__BlockReason;
 
+export type V2ThreadReadResponse__PromptWellbeingResult = ServerNotification__PromptWellbeingResult;
+export const V2ThreadReadResponse__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
+
 export type V2ThreadReadResponse__MessagePhase = ClientRequest__MessagePhase;
 export const V2ThreadReadResponse__MessagePhase = ClientRequest__MessagePhase;
 
@@ -9636,6 +9739,11 @@ export type V2ThreadRealtimeItemCompletedNotification__ThreadRealtimeHandoffMode
 export const V2ThreadRealtimeItemCompletedNotification__ThreadRealtimeHandoffMode =
   ServerNotification__ThreadRealtimeHandoffMode;
 
+export type V2ThreadRealtimeItemCompletedNotification__ThreadRealtimeSessionInputReason =
+  ServerNotification__ThreadRealtimeSessionInputReason;
+export const V2ThreadRealtimeItemCompletedNotification__ThreadRealtimeSessionInputReason =
+  ServerNotification__ThreadRealtimeSessionInputReason;
+
 export type V2ThreadRealtimeItemStartedNotification__ThreadRealtimeTranscriptRole =
   ServerNotification__ThreadRealtimeTranscriptRole;
 export const V2ThreadRealtimeItemStartedNotification__ThreadRealtimeTranscriptRole =
@@ -9655,6 +9763,11 @@ export type V2ThreadRealtimeItemStartedNotification__ThreadRealtimeHandoffMode =
   ServerNotification__ThreadRealtimeHandoffMode;
 export const V2ThreadRealtimeItemStartedNotification__ThreadRealtimeHandoffMode =
   ServerNotification__ThreadRealtimeHandoffMode;
+
+export type V2ThreadRealtimeItemStartedNotification__ThreadRealtimeSessionInputReason =
+  ServerNotification__ThreadRealtimeSessionInputReason;
+export const V2ThreadRealtimeItemStartedNotification__ThreadRealtimeSessionInputReason =
+  ServerNotification__ThreadRealtimeSessionInputReason;
 
 export type V2ThreadRealtimeListParams__ThreadRealtimeOrder = ClientRequest__ThreadRealtimeOrder;
 export const V2ThreadRealtimeListParams__ThreadRealtimeOrder = ClientRequest__ThreadRealtimeOrder;
@@ -9689,8 +9802,84 @@ export type V2ThreadRealtimeListResponse__ThreadRealtimeHandoffMode =
 export const V2ThreadRealtimeListResponse__ThreadRealtimeHandoffMode =
   ServerNotification__ThreadRealtimeHandoffMode;
 
-export type V2ThreadRealtimeListVoicesResponse__RealtimeVoice = ClientRequest__RealtimeVoice;
-export const V2ThreadRealtimeListVoicesResponse__RealtimeVoice = ClientRequest__RealtimeVoice;
+export type V2ThreadRealtimeListResponse__ThreadRealtimeSessionInputReason =
+  ServerNotification__ThreadRealtimeSessionInputReason;
+export const V2ThreadRealtimeListResponse__ThreadRealtimeSessionInputReason =
+  ServerNotification__ThreadRealtimeSessionInputReason;
+
+export type V2ThreadRealtimeListVoicesResponse__RealtimeVoice =
+  | "alloy"
+  | "arbor"
+  | "ash"
+  | "aube"
+  | "ballad"
+  | "breeze"
+  | "bubbie"
+  | "cedar"
+  | "coral"
+  | "cove"
+  | "echo"
+  | "ember"
+  | "haetsal"
+  | "hanul"
+  | "himari"
+  | "juniper"
+  | "leher"
+  | "maple"
+  | "marin"
+  | "miko"
+  | "neer"
+  | "porto"
+  | "rindo"
+  | "rio"
+  | "rivage"
+  | "sage"
+  | "selva"
+  | "shimmer"
+  | "sol"
+  | "sonna"
+  | "spruce"
+  | "tinta"
+  | "vale"
+  | "verse"
+  | "viola";
+export const V2ThreadRealtimeListVoicesResponse__RealtimeVoice = Schema.Literals([
+  "alloy",
+  "arbor",
+  "ash",
+  "aube",
+  "ballad",
+  "breeze",
+  "bubbie",
+  "cedar",
+  "coral",
+  "cove",
+  "echo",
+  "ember",
+  "haetsal",
+  "hanul",
+  "himari",
+  "juniper",
+  "leher",
+  "maple",
+  "marin",
+  "miko",
+  "neer",
+  "porto",
+  "rindo",
+  "rio",
+  "rivage",
+  "sage",
+  "selva",
+  "shimmer",
+  "sol",
+  "sonna",
+  "spruce",
+  "tinta",
+  "vale",
+  "verse",
+  "viola",
+]).annotate({ identifier: "V2ThreadRealtimeListVoicesResponse__RealtimeVoice" });
 
 export type V2ThreadRealtimeOutputAudioDeltaNotification__ThreadRealtimeAudioChunk =
   ClientRequest__ThreadRealtimeAudioChunk;
@@ -9725,9 +9914,6 @@ export type V2ThreadRealtimeStartParams__RealtimeConversationVersion =
   ClientRequest__RealtimeConversationVersion;
 export const V2ThreadRealtimeStartParams__RealtimeConversationVersion =
   ClientRequest__RealtimeConversationVersion;
-
-export type V2ThreadRealtimeStartParams__RealtimeVoice = ClientRequest__RealtimeVoice;
-export const V2ThreadRealtimeStartParams__RealtimeVoice = ClientRequest__RealtimeVoice;
 
 export type V2ThreadResumeParams__AskForApproval = ClientRequest__AskForApproval;
 export const V2ThreadResumeParams__AskForApproval = ClientRequest__AskForApproval;
@@ -9842,6 +10028,11 @@ export const V2ThreadResumeResponse__AnswerReplacement = ServerNotification__Ans
 
 export type V2ThreadResumeResponse__BlockReason = ServerNotification__BlockReason;
 export const V2ThreadResumeResponse__BlockReason = ServerNotification__BlockReason;
+
+export type V2ThreadResumeResponse__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
+export const V2ThreadResumeResponse__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
 
 export type V2ThreadResumeResponse__MessagePhase = ClientRequest__MessagePhase;
 export const V2ThreadResumeResponse__MessagePhase = ClientRequest__MessagePhase;
@@ -10028,6 +10219,11 @@ export const V2ThreadRevertResponse__AnswerReplacement = ServerNotification__Ans
 export type V2ThreadRevertResponse__BlockReason = ServerNotification__BlockReason;
 export const V2ThreadRevertResponse__BlockReason = ServerNotification__BlockReason;
 
+export type V2ThreadRevertResponse__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
+export const V2ThreadRevertResponse__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
+
 export type V2ThreadRevertResponse__MessagePhase = ClientRequest__MessagePhase;
 export const V2ThreadRevertResponse__MessagePhase = ClientRequest__MessagePhase;
 
@@ -10116,6 +10312,9 @@ export const V2ThreadSampleParams__ReasoningEffort = ClientRequest__ReasoningEff
 
 export type V2ThreadSampleParams__ThreadSource = ClientRequest__ThreadSource;
 export const V2ThreadSampleParams__ThreadSource = ClientRequest__ThreadSource;
+
+export type V2ThreadSampleTextDeltaNotification__RequestId = ClientRequest__RequestId;
+export const V2ThreadSampleTextDeltaNotification__RequestId = ClientRequest__RequestId;
 
 export type V2ThreadSearchCancelParams__RequestId = ClientRequest__RequestId;
 export const V2ThreadSearchCancelParams__RequestId = ClientRequest__RequestId;
@@ -10250,6 +10449,11 @@ export const V2ThreadSearchPartialNotification__AnswerReplacement =
 
 export type V2ThreadSearchPartialNotification__BlockReason = ServerNotification__BlockReason;
 export const V2ThreadSearchPartialNotification__BlockReason = ServerNotification__BlockReason;
+
+export type V2ThreadSearchPartialNotification__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
+export const V2ThreadSearchPartialNotification__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
 
 export type V2ThreadSearchPartialNotification__MessagePhase = ClientRequest__MessagePhase;
 export const V2ThreadSearchPartialNotification__MessagePhase = ClientRequest__MessagePhase;
@@ -10422,6 +10626,11 @@ export const V2ThreadSearchResponse__AnswerReplacement = ServerNotification__Ans
 
 export type V2ThreadSearchResponse__BlockReason = ServerNotification__BlockReason;
 export const V2ThreadSearchResponse__BlockReason = ServerNotification__BlockReason;
+
+export type V2ThreadSearchResponse__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
+export const V2ThreadSearchResponse__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
 
 export type V2ThreadSearchResponse__MessagePhase = ClientRequest__MessagePhase;
 export const V2ThreadSearchResponse__MessagePhase = ClientRequest__MessagePhase;
@@ -10674,6 +10883,11 @@ export const V2ThreadStartedNotification__AnswerReplacement = ServerNotification
 export type V2ThreadStartedNotification__BlockReason = ServerNotification__BlockReason;
 export const V2ThreadStartedNotification__BlockReason = ServerNotification__BlockReason;
 
+export type V2ThreadStartedNotification__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
+export const V2ThreadStartedNotification__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
+
 export type V2ThreadStartedNotification__MessagePhase = ClientRequest__MessagePhase;
 export const V2ThreadStartedNotification__MessagePhase = ClientRequest__MessagePhase;
 
@@ -10876,6 +11090,11 @@ export const V2ThreadStartResponse__AnswerReplacement = ServerNotification__Answ
 export type V2ThreadStartResponse__BlockReason = ServerNotification__BlockReason;
 export const V2ThreadStartResponse__BlockReason = ServerNotification__BlockReason;
 
+export type V2ThreadStartResponse__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
+export const V2ThreadStartResponse__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
+
 export type V2ThreadStartResponse__MessagePhase = ClientRequest__MessagePhase;
 export const V2ThreadStartResponse__MessagePhase = ClientRequest__MessagePhase;
 
@@ -10994,6 +11213,11 @@ export const V2ThreadTimelineListResponse__AnswerReplacement =
 export type V2ThreadTimelineListResponse__BlockReason = ServerNotification__BlockReason;
 export const V2ThreadTimelineListResponse__BlockReason = ServerNotification__BlockReason;
 
+export type V2ThreadTimelineListResponse__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
+export const V2ThreadTimelineListResponse__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
+
 export type V2ThreadTimelineListResponse__MessagePhase = ClientRequest__MessagePhase;
 export const V2ThreadTimelineListResponse__MessagePhase = ClientRequest__MessagePhase;
 
@@ -11102,6 +11326,11 @@ export type V2ThreadTimelineListResponse__ThreadRealtimeHandoffMode =
 export const V2ThreadTimelineListResponse__ThreadRealtimeHandoffMode =
   ServerNotification__ThreadRealtimeHandoffMode;
 
+export type V2ThreadTimelineListResponse__ThreadRealtimeSessionInputReason =
+  ServerNotification__ThreadRealtimeSessionInputReason;
+export const V2ThreadTimelineListResponse__ThreadRealtimeSessionInputReason =
+  ServerNotification__ThreadRealtimeSessionInputReason;
+
 export type V2ThreadTimelineListResponse__NonSteerableTurnKind =
   ServerNotification__NonSteerableTurnKind;
 export const V2ThreadTimelineListResponse__NonSteerableTurnKind =
@@ -11163,6 +11392,11 @@ export const V2ThreadTurnsListResponse__AnswerReplacement = ServerNotification__
 
 export type V2ThreadTurnsListResponse__BlockReason = ServerNotification__BlockReason;
 export const V2ThreadTurnsListResponse__BlockReason = ServerNotification__BlockReason;
+
+export type V2ThreadTurnsListResponse__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
+export const V2ThreadTurnsListResponse__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
 
 export type V2ThreadTurnsListResponse__MessagePhase = ClientRequest__MessagePhase;
 export const V2ThreadTurnsListResponse__MessagePhase = ClientRequest__MessagePhase;
@@ -11251,6 +11485,11 @@ export const V2ThreadTurnsListResponse__AbsolutePathBuf = ClientRequest__Absolut
 export type V2ThreadTurnsListResponse__TurnItemsView = ClientRequest__TurnItemsView;
 export const V2ThreadTurnsListResponse__TurnItemsView = ClientRequest__TurnItemsView;
 
+export type V2ThreadTurnsListResponse__ThreadTurnSearchLink =
+  V2ThreadMetadataListResponse__ThreadTurnSearchLink;
+export const V2ThreadTurnsListResponse__ThreadTurnSearchLink =
+  V2ThreadMetadataListResponse__ThreadTurnSearchLink;
+
 export type V2ThreadTurnsListResponse__TurnStatus = ServerNotification__TurnStatus;
 export const V2ThreadTurnsListResponse__TurnStatus = ServerNotification__TurnStatus;
 
@@ -11327,6 +11566,11 @@ export const V2ThreadUnarchiveResponse__AnswerReplacement = ServerNotification__
 
 export type V2ThreadUnarchiveResponse__BlockReason = ServerNotification__BlockReason;
 export const V2ThreadUnarchiveResponse__BlockReason = ServerNotification__BlockReason;
+
+export type V2ThreadUnarchiveResponse__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
+export const V2ThreadUnarchiveResponse__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
 
 export type V2ThreadUnarchiveResponse__MessagePhase = ClientRequest__MessagePhase;
 export const V2ThreadUnarchiveResponse__MessagePhase = ClientRequest__MessagePhase;
@@ -11459,6 +11703,11 @@ export const V2TurnCompletedNotification__AnswerReplacement = ServerNotification
 
 export type V2TurnCompletedNotification__BlockReason = ServerNotification__BlockReason;
 export const V2TurnCompletedNotification__BlockReason = ServerNotification__BlockReason;
+
+export type V2TurnCompletedNotification__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
+export const V2TurnCompletedNotification__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
 
 export type V2TurnCompletedNotification__MessagePhase = ClientRequest__MessagePhase;
 export const V2TurnCompletedNotification__MessagePhase = ClientRequest__MessagePhase;
@@ -11621,6 +11870,11 @@ export const V2TurnStartedNotification__AnswerReplacement = ServerNotification__
 
 export type V2TurnStartedNotification__BlockReason = ServerNotification__BlockReason;
 export const V2TurnStartedNotification__BlockReason = ServerNotification__BlockReason;
+
+export type V2TurnStartedNotification__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
+export const V2TurnStartedNotification__PromptWellbeingResult =
+  ServerNotification__PromptWellbeingResult;
 
 export type V2TurnStartedNotification__MessagePhase = ClientRequest__MessagePhase;
 export const V2TurnStartedNotification__MessagePhase = ClientRequest__MessagePhase;
@@ -11786,6 +12040,9 @@ export const V2TurnStartResponse__AnswerReplacement = ServerNotification__Answer
 
 export type V2TurnStartResponse__BlockReason = ServerNotification__BlockReason;
 export const V2TurnStartResponse__BlockReason = ServerNotification__BlockReason;
+
+export type V2TurnStartResponse__PromptWellbeingResult = ServerNotification__PromptWellbeingResult;
+export const V2TurnStartResponse__PromptWellbeingResult = ServerNotification__PromptWellbeingResult;
 
 export type V2TurnStartResponse__MessagePhase = ClientRequest__MessagePhase;
 export const V2TurnStartResponse__MessagePhase = ClientRequest__MessagePhase;
@@ -12033,6 +12290,7 @@ export type ClientRequest__DynamicToolSpec =
       readonly description: string;
       readonly inputSchema: Schema.Json;
       readonly name: string;
+      readonly outputSchema?: Schema.Json;
       readonly type: "function";
     } & { readonly [x: string]: CodexJsonExtension })
   | ({
@@ -12049,6 +12307,13 @@ export const ClientRequest__DynamicToolSpec = Schema.Union(
         description: Schema.String,
         inputSchema: Schema.Json.annotate({ expected: "JSON value" }),
         name: Schema.String,
+        outputSchema: Schema.optionalKey(
+          Schema.Json.annotate({
+            expected: "JSON value",
+            description:
+              "JSON Schema for the `structuredContent` payload. Supply this for tools that return `structuredContent` on success and `errorMessage` on failure in Code Mode.",
+          }),
+        ),
         type: Schema.Literal("function").annotate({ title: "FunctionDynamicToolSpecType" }),
       }),
       [Schema.Record(Schema.String, CodexJsonExtension)],
@@ -12086,6 +12351,25 @@ export const ClientRequest__TurnEnvironmentParams = Schema.StructWithRest(
   }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ identifier: "ClientRequest__TurnEnvironmentParams" });
+
+export type ClientRequest__ThreadEnvironmentAttachParams = {
+  readonly cwd: ClientRequest__LegacyAppPathString;
+  readonly environmentId: string;
+  readonly threadId: string;
+  readonly turnId: string;
+} & { readonly [x: string]: CodexJsonExtension };
+export const ClientRequest__ThreadEnvironmentAttachParams = Schema.StructWithRest(
+  Schema.Struct({
+    cwd: ClientRequest__LegacyAppPathString,
+    environmentId: Schema.String,
+    threadId: Schema.String,
+    turnId: Schema.String,
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({
+  description: "Add a prepared environment to a thread during the specified active turn.",
+  identifier: "ClientRequest__ThreadEnvironmentAttachParams",
+});
 
 export type ClientRequest__FeedbackSaveParams = {
   readonly classification: string;
@@ -12427,6 +12711,7 @@ export type ClientRequest__ThreadForkParams = {
   readonly serviceTier?: string | null;
   readonly threadId: string;
   readonly threadSource?: ClientRequest__ThreadSource | null;
+  readonly useSearchMcp?: boolean | null;
 } & { readonly [x: string]: CodexJsonExtension };
 export const ClientRequest__ThreadForkParams = Schema.StructWithRest(
   Schema.Struct({
@@ -12537,6 +12822,15 @@ export const ClientRequest__ThreadForkParams = Schema.StructWithRest(
         description:
           "Optional client-supplied analytics source classification for this forked thread.",
       }),
+    ),
+    useSearchMcp: Schema.optionalKey(
+      Schema.Union([
+        Schema.Boolean.annotate({
+          description:
+            "Select MCP with true or native web search with false. If Apps is unavailable or managed settings require standalone search, Core uses native routing, including its existing hosted fallback. Omit to use existing routing.",
+        }),
+        Schema.Null,
+      ]),
     ),
   }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
@@ -12760,8 +13054,10 @@ export type ClientRequest__ThreadSampleParams = {
   readonly effort?: ClientRequest__ReasoningEffort | null;
   readonly expectedTurnId: string;
   readonly interruptOnCancel?: boolean | null;
+  readonly model?: string | null;
   readonly prompt: string;
   readonly responsesapiClientMetadata?: { readonly [x: string]: string } | null;
+  readonly stream?: boolean;
   readonly threadId: string;
   readonly threadSource?: ClientRequest__ThreadSource | null;
   readonly turnTrigger?: string | null;
@@ -12798,6 +13094,15 @@ export const ClientRequest__ThreadSampleParams = Schema.StructWithRest(
         Schema.Null,
       ]),
     ),
+    model: Schema.optionalKey(
+      Schema.Union([
+        Schema.String.annotate({
+          description:
+            "Override the model for this sample. Omit or pass `null` to inherit the source thread's model.",
+        }),
+        Schema.Null,
+      ]),
+    ),
     prompt: Schema.String,
     responsesapiClientMetadata: Schema.optionalKey(
       Schema.Union([
@@ -12806,6 +13111,12 @@ export const ClientRequest__ThreadSampleParams = Schema.StructWithRest(
         }),
         Schema.Null,
       ]),
+    ),
+    stream: Schema.optionalKey(
+      Schema.Boolean.annotate({
+        description:
+          "Send provisional assistant text via `thread/sample/textDelta` before the RPC completes.",
+      }),
     ),
     threadId: Schema.String,
     threadSource: Schema.optionalKey(Schema.Union([ClientRequest__ThreadSource, Schema.Null])),
@@ -12885,7 +13196,8 @@ export const ClientRequest__ThreadTurnsListParams = Schema.StructWithRest(
     ),
     itemsView: Schema.optionalKey(
       Schema.Union([ClientRequest__TurnItemsView, Schema.Null]).annotate({
-        description: "How much item detail to include for each returned turn; defaults to summary.",
+        description:
+          "How much item detail to include for each returned turn; defaults to summary. With experimental API enabled, summary turns can also carry saved metadata.",
       }),
     ),
     limit: Schema.optionalKey(
@@ -13464,6 +13776,26 @@ export const ClientRequest__ThreadItemsListCursor = Schema.Union([
   identifier: "ClientRequest__ThreadItemsListCursor",
 });
 
+export type ClientRequest__GuardianRootEvidence = {
+  readonly messages: ReadonlyArray<ClientRequest__GuardianRootEvidenceMessage>;
+  readonly missingAssistantContext: boolean;
+  readonly missingUserInstructions: boolean;
+} & { readonly [x: string]: CodexJsonExtension };
+export const ClientRequest__GuardianRootEvidence = Schema.StructWithRest(
+  Schema.Struct({
+    messages: Schema.Array(ClientRequest__GuardianRootEvidenceMessage).annotate({
+      description: "Bounded parent messages in recorded order.",
+    }),
+    missingAssistantContext: Schema.Boolean,
+    missingUserInstructions: Schema.Boolean,
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({
+  description:
+    "Parent evidence is scoped to this review. Inject the worker history with thread/inject_items.",
+  identifier: "ClientRequest__GuardianRootEvidence",
+});
+
 export type ClientRequest__PluginListParams = {
   readonly cwds?: ReadonlyArray<ClientRequest__AbsolutePathBuf> | null;
   readonly forceRefetch?: boolean;
@@ -13737,6 +14069,82 @@ export const ClientRequest__ReviewStartParams = Schema.StructWithRest(
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ identifier: "ClientRequest__ReviewStartParams" });
 
+export type ClientRequest__GatewayOAuthLoginParams = {
+  readonly deviceAuth?: boolean;
+  readonly modelProvider?: string | null;
+  readonly target?: ClientRequest__GatewayOAuthTarget | null;
+} & { readonly [x: string]: CodexJsonExtension };
+export const ClientRequest__GatewayOAuthLoginParams = Schema.StructWithRest(
+  Schema.Struct({
+    deviceAuth: Schema.optionalKey(
+      Schema.Boolean.annotate({
+        description: "Select device authorization when the server advertises support for it.",
+      }),
+    ),
+    modelProvider: Schema.optionalKey(
+      Schema.Union([
+        Schema.String.annotate({ description: "Defaults to the current provider when omitted." }),
+        Schema.Null,
+      ]),
+    ),
+    target: Schema.optionalKey(
+      Schema.Union([ClientRequest__GatewayOAuthTarget, Schema.Null]).annotate({
+        description:
+          "Available only on `--startup-oauth`. Mutually exclusive with `modelProvider`.",
+      }),
+    ),
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({
+  description: "Authorize a configured service without changing the selected model provider.",
+  identifier: "ClientRequest__GatewayOAuthLoginParams",
+});
+
+export type ClientRequest__BedrockSetupParams =
+  | ({
+      readonly profile: string;
+      readonly providerId?: ClientRequest__BedrockProviderId | null;
+      readonly region: string;
+      readonly type: "profile";
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({
+      readonly providerId?: ClientRequest__BedrockProviderId | null;
+      readonly region: string;
+      readonly type: "environment";
+    } & { readonly [x: string]: CodexJsonExtension });
+export const ClientRequest__BedrockSetupParams = Schema.Union(
+  [
+    Schema.StructWithRest(
+      Schema.Struct({
+        profile: Schema.String,
+        providerId: Schema.optionalKey(
+          Schema.Union([ClientRequest__BedrockProviderId, Schema.Null]).annotate({
+            description: "Defaults to Amazon Bedrock Mantle when omitted.",
+          }),
+        ),
+        region: Schema.String,
+        type: Schema.Literal("profile").annotate({ title: "ProfileBedrockSetupParamsType" }),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "ProfileBedrockSetupParams" }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        providerId: Schema.optionalKey(
+          Schema.Union([ClientRequest__BedrockProviderId, Schema.Null]).annotate({
+            description: "Defaults to Amazon Bedrock Mantle when omitted.",
+          }),
+        ),
+        region: Schema.String,
+        type: Schema.Literal("environment").annotate({
+          title: "EnvironmentBedrockSetupParamsType",
+        }),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "EnvironmentBedrockSetupParams" }),
+  ],
+  { mode: "oneOf" },
+).annotate({ identifier: "ClientRequest__BedrockSetupParams" });
+
 export type ClientRequest__ProviderSettingsPatch =
   | ({
       readonly baseUrl?: string | null;
@@ -13936,6 +14344,7 @@ export const ClientRequest__McpServerOauthLoginParams = Schema.StructWithRest(
 ).annotate({ identifier: "ClientRequest__McpServerOauthLoginParams" });
 
 export type ClientRequest__ListMcpServerStatusParams = {
+  readonly connectorId?: string | null;
   readonly cursor?: string | null;
   readonly detail?: ClientRequest__McpServerStatusDetail | null;
   readonly environmentId?: string | null;
@@ -13945,6 +14354,15 @@ export type ClientRequest__ListMcpServerStatusParams = {
 } & { readonly [x: string]: CodexJsonExtension };
 export const ClientRequest__ListMcpServerStatusParams = Schema.StructWithRest(
   Schema.Struct({
+    connectorId: Schema.optionalKey(
+      Schema.Union([
+        Schema.String.annotate({
+          description:
+            "Return only tools whose `_meta.connector_id` or `_meta.connectorId` equals this ID. Selected servers with no matching tools still appear on the page.",
+        }),
+        Schema.Null,
+      ]),
+    ),
     cursor: Schema.optionalKey(
       Schema.Union([
         Schema.String.annotate({
@@ -14076,11 +14494,15 @@ export type ClientRequest__LoginAccountParams =
       readonly chatgptPlanType?: string | null;
       readonly type: "chatgptAuthTokens";
     } & { readonly [x: string]: CodexJsonExtension })
-  | ({ readonly apiKey: string; readonly region: string; readonly type: "amazonBedrock" } & {
-      readonly [x: string]: CodexJsonExtension;
-    })
+  | ({
+      readonly apiKey: string;
+      readonly providerId?: ClientRequest__BedrockProviderId | null;
+      readonly region: string;
+      readonly type: "amazonBedrock";
+    } & { readonly [x: string]: CodexJsonExtension })
   | ({
       readonly accessKeyId: string;
+      readonly providerId?: ClientRequest__BedrockProviderId | null;
       readonly region: string;
       readonly secretAccessKey: string;
       readonly sessionToken?: string | null;
@@ -14143,6 +14565,11 @@ export const ClientRequest__LoginAccountParams = Schema.Union(
     Schema.StructWithRest(
       Schema.Struct({
         apiKey: Schema.String,
+        providerId: Schema.optionalKey(
+          Schema.Union([ClientRequest__BedrockProviderId, Schema.Null]).annotate({
+            description: "Defaults to Amazon Bedrock Mantle when omitted.",
+          }),
+        ),
         region: Schema.String,
         type: Schema.Literal("amazonBedrock").annotate({
           title: "AmazonBedrockLoginAccountParamsType",
@@ -14156,6 +14583,11 @@ export const ClientRequest__LoginAccountParams = Schema.Union(
     Schema.StructWithRest(
       Schema.Struct({
         accessKeyId: Schema.String,
+        providerId: Schema.optionalKey(
+          Schema.Union([ClientRequest__BedrockProviderId, Schema.Null]).annotate({
+            description: "Defaults to Amazon Bedrock Mantle when omitted.",
+          }),
+        ),
         region: Schema.String,
         secretAccessKey: Schema.String,
         sessionToken: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
@@ -14810,31 +15242,10 @@ export type McpServerElicitationRequestParams__McpElicitationNumberSchema = {
 } & { readonly [x: string]: CodexJsonExtension };
 export const McpServerElicitationRequestParams__McpElicitationNumberSchema = Schema.StructWithRest(
   Schema.Struct({
-    default: Schema.optionalKey(
-      Schema.Union([
-        Schema.Number.annotate({ format: "double" }).check(
-          Schema.isFinite().annotate({ expected: "a finite number" }),
-        ),
-        Schema.Null,
-      ]),
-    ),
+    default: Schema.optionalKey(Schema.Union([Schema.Finite, Schema.Null])),
     description: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
-    maximum: Schema.optionalKey(
-      Schema.Union([
-        Schema.Number.annotate({ format: "double" }).check(
-          Schema.isFinite().annotate({ expected: "a finite number" }),
-        ),
-        Schema.Null,
-      ]),
-    ),
-    minimum: Schema.optionalKey(
-      Schema.Union([
-        Schema.Number.annotate({ format: "double" }).check(
-          Schema.isFinite().annotate({ expected: "a finite number" }),
-        ),
-        Schema.Null,
-      ]),
-    ),
+    maximum: Schema.optionalKey(Schema.Union([Schema.Finite, Schema.Null])),
+    minimum: Schema.optionalKey(Schema.Union([Schema.Finite, Schema.Null])),
     title: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     type: McpServerElicitationRequestParams__McpElicitationNumberType,
   }),
@@ -14871,6 +15282,9 @@ export type ServerNotification__CodexErrorInfo =
   | "contextWindowExceeded"
   | "sessionBudgetExceeded"
   | "usageLimitExceeded"
+  | "apiKeySpendLimitExceeded"
+  | "projectSpendLimitExceeded"
+  | "organizationSpendLimitExceeded"
   | "rateLimitExceeded"
   | "flexUnavailable"
   | "serverOverloaded"
@@ -14919,6 +15333,9 @@ export const ServerNotification__CodexErrorInfo = Schema.Union([
     "contextWindowExceeded",
     "sessionBudgetExceeded",
     "usageLimitExceeded",
+    "apiKeySpendLimitExceeded",
+    "projectSpendLimitExceeded",
+    "organizationSpendLimitExceeded",
     "rateLimitExceeded",
     "flexUnavailable",
     "serverOverloaded",
@@ -15103,23 +15520,6 @@ export const ServerNotification__MisalignmentErrorDetails = Schema.StructWithRes
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ identifier: "ServerNotification__MisalignmentErrorDetails" });
 
-export type ServerNotification__ImageGenerationInputImage = {
-  readonly path: ServerNotification__AbsolutePathBuf;
-  readonly sha256: string;
-} & { readonly [x: string]: CodexJsonExtension };
-export const ServerNotification__ImageGenerationInputImage = Schema.StructWithRest(
-  Schema.Struct({
-    path: ServerNotification__AbsolutePathBuf,
-    sha256: Schema.String.annotate({
-      description: "Lowercase SHA-256 of the file bytes read before image normalization.",
-    }),
-  }),
-  [Schema.Record(Schema.String, CodexJsonExtension)],
-).annotate({
-  description: "A local image file successfully read for this exact image-generation request.",
-  identifier: "ServerNotification__ImageGenerationInputImage",
-});
-
 export type ServerNotification__FsChangedNotification = {
   readonly changedPaths: ReadonlyArray<ServerNotification__AbsolutePathBuf>;
   readonly watchId: string;
@@ -15160,6 +15560,24 @@ export type ServerNotification__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
 export const ServerNotification__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
+
+export type ServerNotification__ImageGenerationInputImage = {
+  readonly path: ServerNotification__LegacyAppPathString;
+  readonly sha256: string;
+} & { readonly [x: string]: CodexJsonExtension };
+export const ServerNotification__ImageGenerationInputImage = Schema.StructWithRest(
+  Schema.Struct({
+    path: ServerNotification__LegacyAppPathString,
+    sha256: Schema.String.annotate({
+      description: "Lowercase SHA-256 of the file bytes read before image normalization.",
+    }),
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({
+  description:
+    "An image file read for this request, with the path as it appears on the source computer.",
+  identifier: "ServerNotification__ImageGenerationInputImage",
+});
 
 export type ServerNotification__FileSystemSpecialPath =
   CommandExecutionRequestApprovalParams__FileSystemSpecialPath;
@@ -15476,6 +15894,32 @@ export const ServerNotification__ThreadTokenUsage = Schema.StructWithRest(
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ identifier: "ServerNotification__ThreadTokenUsage" });
 
+export type ServerNotification__ThreadSampleTextDeltaNotification = {
+  readonly delta: string;
+  readonly requestId: ServerNotification__RequestId;
+} & { readonly [x: string]: CodexJsonExtension };
+export const ServerNotification__ThreadSampleTextDeltaNotification = Schema.StructWithRest(
+  Schema.Struct({
+    delta: Schema.String.annotate({
+      description:
+        "Provisional text. The final RPC response determines whether the sample is usable.",
+    }),
+    requestId: Schema.suspend(
+      (): Schema.Codec<ServerNotification__RequestId> => ServerNotification__RequestId,
+    ).annotate({ description: "The ID of the `thread/sample` request on this connection." }),
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({ identifier: "ServerNotification__ThreadSampleTextDeltaNotification" });
+
+export type ServerNotification__ServerRequestResolvedNotification = {
+  readonly requestId: ServerNotification__RequestId;
+  readonly threadId: string;
+} & { readonly [x: string]: CodexJsonExtension };
+export const ServerNotification__ServerRequestResolvedNotification = Schema.StructWithRest(
+  Schema.Struct({ requestId: ServerNotification__RequestId, threadId: Schema.String }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({ identifier: "ServerNotification__ServerRequestResolvedNotification" });
+
 export type ServerNotification__HookOutputEntry = {
   readonly kind: ServerNotification__HookOutputEntryKind;
   readonly text: string;
@@ -15574,16 +16018,8 @@ export const ServerNotification__ProcessOutputDeltaNotification = Schema.StructW
   identifier: "ServerNotification__ProcessOutputDeltaNotification",
 });
 
-export type ServerNotification__ServerRequestResolvedNotification = {
-  readonly requestId: ServerNotification__RequestId;
-  readonly threadId: string;
-} & { readonly [x: string]: CodexJsonExtension };
-export const ServerNotification__ServerRequestResolvedNotification = Schema.StructWithRest(
-  Schema.Struct({ requestId: ServerNotification__RequestId, threadId: Schema.String }),
-  [Schema.Record(Schema.String, CodexJsonExtension)],
-).annotate({ identifier: "ServerNotification__ServerRequestResolvedNotification" });
-
 export type ServerNotification__McpServerStatusUpdatedNotification = {
+  readonly durationMs?: number | null;
   readonly environmentId?: string | null;
   readonly error?: string | null;
   readonly failureReason?: ServerNotification__McpServerStartupFailureReason | null;
@@ -15593,6 +16029,22 @@ export type ServerNotification__McpServerStatusUpdatedNotification = {
 } & { readonly [x: string]: CodexJsonExtension };
 export const ServerNotification__McpServerStatusUpdatedNotification = Schema.StructWithRest(
   Schema.Struct({
+    durationMs: Schema.optionalKey(
+      Schema.Union([
+        Schema.Number.annotate({
+          description:
+            "Elapsed startup time for a measured attempt. Older servers omit this field.",
+          format: "uint64",
+        })
+          .check(Schema.isInt().annotate({ expected: "an integer" }))
+          .check(
+            Schema.isGreaterThanOrEqualTo(0).annotate({
+              expected: "a value greater than or equal to 0",
+            }),
+          ),
+        Schema.Null,
+      ]),
+    ),
     environmentId: Schema.optionalKey(
       Schema.Union([
         Schema.String.annotate({
@@ -15673,53 +16125,39 @@ export const ServerNotification__GatewayOAuthChangedNotification = Schema.Struct
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ identifier: "ServerNotification__GatewayOAuthChangedNotification" });
 
-export type ServerNotification__RateLimitSnapshot = {
-  readonly credits?: ServerNotification__CreditsSnapshot | null;
-  readonly individualLimit?: ServerNotification__SpendControlLimitSnapshot | null;
-  readonly limitId?: string | null;
-  readonly limitName?: string | null;
-  readonly normalModelSlug?: string | null;
-  readonly planType?: ServerNotification__PlanType | null;
-  readonly primary?: ServerNotification__RateLimitWindow | null;
-  readonly rateLimitReachedType?: ServerNotification__RateLimitReachedType | null;
-  readonly secondary?: ServerNotification__RateLimitWindow | null;
-  readonly spendControlReached?: boolean | null;
+export type ServerNotification__SpendControlLimitSnapshot = {
+  readonly limit: string;
+  readonly remainingPercent: number;
+  readonly resetsAt: number;
+  readonly unit?: ServerNotification__SpendControlUnit;
+  readonly used: string;
 } & { readonly [x: string]: CodexJsonExtension };
-export const ServerNotification__RateLimitSnapshot = Schema.StructWithRest(
+export const ServerNotification__SpendControlLimitSnapshot = Schema.StructWithRest(
   Schema.Struct({
-    credits: Schema.optionalKey(Schema.Union([ServerNotification__CreditsSnapshot, Schema.Null])),
-    individualLimit: Schema.optionalKey(
-      Schema.Union([ServerNotification__SpendControlLimitSnapshot, Schema.Null]),
+    limit: Schema.String.annotate({
+      description: 'Decimal amount, or "unlimited" when the provider has no spend cap.',
+    }),
+    remainingPercent: Schema.Number.annotate({
+      description:
+        "For an unlimited cap this is 100 for compatibility. Ignore it for display and warnings.",
+      format: "int32",
+    }).check(Schema.isInt().annotate({ expected: "an integer" })),
+    resetsAt: Schema.Number.annotate({ format: "int64" }).check(
+      Schema.isInt().annotate({ expected: "an integer" }),
     ),
-    limitId: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
-    limitName: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
-    normalModelSlug: Schema.optionalKey(
-      Schema.Union([
-        Schema.String.annotate({
-          description:
-            "Normal model whose display name and reasoning options describe this quota alias.",
-        }),
-        Schema.Null,
-      ]),
+    unit: Schema.optionalKey(
+      Schema.suspend(
+        (): Schema.Codec<ServerNotification__SpendControlUnit> =>
+          ServerNotification__SpendControlUnit,
+      ).annotate({
+        description: "Unit of `used` and any numeric `limit`. Older servers omit this for credits.",
+        default: "credit",
+      }),
     ),
-    planType: Schema.optionalKey(Schema.Union([ServerNotification__PlanType, Schema.Null])),
-    primary: Schema.optionalKey(Schema.Union([ServerNotification__RateLimitWindow, Schema.Null])),
-    rateLimitReachedType: Schema.optionalKey(
-      Schema.Union([ServerNotification__RateLimitReachedType, Schema.Null]),
-    ),
-    secondary: Schema.optionalKey(Schema.Union([ServerNotification__RateLimitWindow, Schema.Null])),
-    spendControlReached: Schema.optionalKey(
-      Schema.Union([
-        Schema.Boolean.annotate({
-          description:
-            "Backend-reported spend-control state. `None` is unavailable, not a sparse-update recovery.",
-        }),
-        Schema.Null,
-      ]),
-    ),
+    used: Schema.String,
   }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
-).annotate({ identifier: "ServerNotification__RateLimitSnapshot" });
+).annotate({ identifier: "ServerNotification__SpendControlLimitSnapshot" });
 
 export type ServerNotification__AppMetadata = {
   readonly categories?: ReadonlyArray<string> | null;
@@ -16001,6 +16439,32 @@ export type ServerRequest__McpElicitationBooleanSchema =
 export const ServerRequest__McpElicitationBooleanSchema =
   McpServerElicitationRequestParams__McpElicitationBooleanSchema;
 
+export type ServerRequest__DynamicToolCallParams = {
+  readonly arguments: Schema.Json;
+  readonly callId: string;
+  readonly namespace?: string | null;
+  readonly supportedResultFormat?: ServerRequest__DynamicToolResultFormat | null;
+  readonly threadId: string;
+  readonly tool: string;
+  readonly turnId: string;
+} & { readonly [x: string]: CodexJsonExtension };
+export const ServerRequest__DynamicToolCallParams = Schema.StructWithRest(
+  Schema.Struct({
+    arguments: Schema.Json.annotate({ expected: "JSON value" }),
+    callId: Schema.String,
+    namespace: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    supportedResultFormat: Schema.optionalKey(
+      Schema.Union([ServerRequest__DynamicToolResultFormat, Schema.Null]).annotate({
+        description: "Optional response format supported by the runtime serving this call.",
+      }),
+    ),
+    threadId: Schema.String,
+    tool: Schema.String,
+    turnId: Schema.String,
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({ identifier: "ServerRequest__DynamicToolCallParams" });
+
 export type ServerRequest__ChatgptAuthTokensRefreshParams = {
   readonly previousAccountId?: string | null;
   readonly reason: ServerRequest__ChatgptAuthTokensRefreshReason;
@@ -16092,10 +16556,10 @@ export type ToolRequestUserInputParams__ToolRequestUserInputQuestion =
 export const ToolRequestUserInputParams__ToolRequestUserInputQuestion =
   ServerRequest__ToolRequestUserInputQuestion;
 
-export type V2AccountRateLimitsUpdatedNotification__RateLimitSnapshot =
-  ServerNotification__RateLimitSnapshot;
-export const V2AccountRateLimitsUpdatedNotification__RateLimitSnapshot =
-  ServerNotification__RateLimitSnapshot;
+export type V2AccountRateLimitsUpdatedNotification__SpendControlLimitSnapshot =
+  ServerNotification__SpendControlLimitSnapshot;
+export const V2AccountRateLimitsUpdatedNotification__SpendControlLimitSnapshot =
+  ServerNotification__SpendControlLimitSnapshot;
 
 export type V2AccountSessionsResponse__AccountSessionWorkspace = {
   readonly accountId: string;
@@ -16584,17 +17048,134 @@ export const V2ConfigRequirementsReadResponse__BrowserUseExtensionRequirements =
     [Schema.Record(Schema.String, CodexJsonExtension)],
   ).annotate({ identifier: "V2ConfigRequirementsReadResponse__BrowserUseExtensionRequirements" });
 
-export type V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup = {
-  readonly hooks: ReadonlyArray<V2ConfigRequirementsReadResponse__ConfiguredHookHandler>;
-  readonly matcher?: string | null;
-} & { readonly [x: string]: CodexJsonExtension };
-export const V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup = Schema.StructWithRest(
-  Schema.Struct({
-    hooks: Schema.Array(V2ConfigRequirementsReadResponse__ConfiguredHookHandler),
-    matcher: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
-  }),
-  [Schema.Record(Schema.String, CodexJsonExtension)],
-).annotate({ identifier: "V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup" });
+export type V2ConfigRequirementsReadResponse__ConfiguredHookHandler =
+  | ({
+      readonly additionalContextLimit?: number | null;
+      readonly async: boolean;
+      readonly command: string;
+      readonly commandWindows?: string | null;
+      readonly onFailure?: V2ConfigRequirementsReadResponse__ConfiguredHookFailurePolicy | null;
+      readonly statusMessage?: string | null;
+      readonly timeoutSec?: number | null;
+      readonly type: "command";
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({
+      readonly additionalContextLimit?: number | null;
+      readonly input: { readonly [x: string]: Schema.Json };
+      readonly onFailure?: V2ConfigRequirementsReadResponse__ConfiguredHookFailurePolicy | null;
+      readonly server: string;
+      readonly statusMessage?: string | null;
+      readonly timeoutSec?: number | null;
+      readonly tool: string;
+      readonly type: "mcp_tool";
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({ readonly type: "prompt" } & { readonly [x: string]: CodexJsonExtension })
+  | ({ readonly type: "agent" } & { readonly [x: string]: CodexJsonExtension });
+export const V2ConfigRequirementsReadResponse__ConfiguredHookHandler = Schema.Union(
+  [
+    Schema.StructWithRest(
+      Schema.Struct({
+        additionalContextLimit: Schema.optionalKey(
+          Schema.Union([
+            Schema.Number.annotate({
+              description:
+                "Approximate token threshold for spilling this hook's `additionalContext` to disk. `null` uses 2,500 tokens; `0` disables spilling for this hook. The threshold is evaluated against the original context; a spilled preview also includes recovery metadata.",
+              format: "uint",
+            })
+              .check(Schema.isInt().annotate({ expected: "an integer" }))
+              .check(
+                Schema.isGreaterThanOrEqualTo(0).annotate({
+                  expected: "a value greater than or equal to 0",
+                }),
+              ),
+            Schema.Null,
+          ]),
+        ),
+        async: Schema.Boolean,
+        command: Schema.String,
+        commandWindows: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+        onFailure: Schema.optionalKey(
+          Schema.Union([
+            V2ConfigRequirementsReadResponse__ConfiguredHookFailurePolicy,
+            Schema.Null,
+          ]),
+        ),
+        statusMessage: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+        timeoutSec: Schema.optionalKey(
+          Schema.Union([
+            Schema.Number.annotate({ format: "uint64" })
+              .check(Schema.isInt().annotate({ expected: "an integer" }))
+              .check(
+                Schema.isGreaterThanOrEqualTo(0).annotate({
+                  expected: "a value greater than or equal to 0",
+                }),
+              ),
+            Schema.Null,
+          ]),
+        ),
+        type: Schema.Literal("command").annotate({ title: "CommandConfiguredHookHandlerType" }),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "CommandConfiguredHookHandler" }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        additionalContextLimit: Schema.optionalKey(
+          Schema.Union([
+            Schema.Number.annotate({
+              description:
+                "Approximate token threshold for spilling plaintext `additionalContext` to disk. Defaults to 2,500. For MCP hooks, `0` and values above 10,000 trigger a warning and use 10,000. Command hooks can disable spilling with `0` or set a higher threshold. The MCP ceiling mirrors the current default tool-output budget and may change in the future. Encrypted hook output has a separate byte limit.",
+              format: "uint",
+            })
+              .check(Schema.isInt().annotate({ expected: "an integer" }))
+              .check(
+                Schema.isGreaterThanOrEqualTo(0).annotate({
+                  expected: "a value greater than or equal to 0",
+                }),
+              ),
+            Schema.Null,
+          ]),
+        ),
+        input: Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" })),
+        onFailure: Schema.optionalKey(
+          Schema.Union([
+            V2ConfigRequirementsReadResponse__ConfiguredHookFailurePolicy,
+            Schema.Null,
+          ]),
+        ),
+        server: Schema.String,
+        statusMessage: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+        timeoutSec: Schema.optionalKey(
+          Schema.Union([
+            Schema.Number.annotate({ format: "uint64" })
+              .check(Schema.isInt().annotate({ expected: "an integer" }))
+              .check(
+                Schema.isGreaterThanOrEqualTo(0).annotate({
+                  expected: "a value greater than or equal to 0",
+                }),
+              ),
+            Schema.Null,
+          ]),
+        ),
+        tool: Schema.String,
+        type: Schema.Literal("mcp_tool").annotate({ title: "McpToolConfiguredHookHandlerType" }),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "McpToolConfiguredHookHandler" }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        type: Schema.Literal("prompt").annotate({ title: "PromptConfiguredHookHandlerType" }),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "PromptConfiguredHookHandler" }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        type: Schema.Literal("agent").annotate({ title: "AgentConfiguredHookHandlerType" }),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "AgentConfiguredHookHandler" }),
+  ],
+  { mode: "oneOf" },
+).annotate({ identifier: "V2ConfigRequirementsReadResponse__ConfiguredHookHandler" });
 
 export type V2ConfigRequirementsReadResponse__NewThreadModelDefaults = {
   readonly model?: string | null;
@@ -16731,6 +17312,7 @@ export const V2ConfigRequirementsReadResponse__NetworkRequirements = Schema.Stru
 export type V2ConfigRequirementsReadResponse__OtelExporter =
   | "none"
   | "statsig"
+  | "gateway"
   | ({
       readonly "otlp-http": {
         readonly endpoint: string;
@@ -16749,6 +17331,9 @@ export type V2ConfigRequirementsReadResponse__OtelExporter =
 export const V2ConfigRequirementsReadResponse__OtelExporter = Schema.Union(
   [
     Schema.Literals(["none", "statsig"]),
+    Schema.Literal("gateway").annotate({
+      description: "Binary OTLP/HTTP to the managed inference gateway using its saved OAuth login.",
+    }),
     Schema.StructWithRest(
       Schema.Struct({
         "otlp-http": Schema.StructWithRest(
@@ -17008,10 +17593,10 @@ export const V2GetAccountRateLimitsResponse__RateLimitResetCredit = Schema.Struc
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ identifier: "V2GetAccountRateLimitsResponse__RateLimitResetCredit" });
 
-export type V2GetAccountRateLimitsResponse__RateLimitSnapshot =
-  ServerNotification__RateLimitSnapshot;
-export const V2GetAccountRateLimitsResponse__RateLimitSnapshot =
-  ServerNotification__RateLimitSnapshot;
+export type V2GetAccountRateLimitsResponse__SpendControlLimitSnapshot =
+  ServerNotification__SpendControlLimitSnapshot;
+export const V2GetAccountRateLimitsResponse__SpendControlLimitSnapshot =
+  ServerNotification__SpendControlLimitSnapshot;
 
 export type V2GetAccountResponse__Account =
   | ({ readonly type: "apiKey" } & { readonly [x: string]: CodexJsonExtension })
@@ -17257,7 +17842,7 @@ export const V2HooksListResponse__HookMetadata = Schema.Union(
           Schema.Union([
             Schema.Number.annotate({
               description:
-                "Configured `additionalContext` spill threshold. `null` uses 2,500 tokens; `0` disables spilling.",
+                "Configured `additionalContext` spill threshold. `null` uses 2,500 approximate tokens. Only command hooks support `0` (no spill) or values above 10,000.",
               format: "uint",
             })
               .check(Schema.isInt().annotate({ expected: "an integer" }))
@@ -17311,7 +17896,7 @@ export const V2HooksListResponse__HookMetadata = Schema.Union(
           Schema.Union([
             Schema.Number.annotate({
               description:
-                "Configured `additionalContext` spill threshold. `null` uses 2,500 tokens; `0` disables spilling.",
+                "Configured `additionalContext` spill threshold. `null` uses 2,500 approximate tokens. Only command hooks support `0` (no spill) or values above 10,000.",
               format: "uint",
             })
               .check(Schema.isInt().annotate({ expected: "an integer" }))
@@ -17365,7 +17950,7 @@ export const V2HooksListResponse__HookMetadata = Schema.Union(
           Schema.Union([
             Schema.Number.annotate({
               description:
-                "Configured `additionalContext` spill threshold. `null` uses 2,500 tokens; `0` disables spilling.",
+                "Configured `additionalContext` spill threshold. `null` uses 2,500 approximate tokens. Only command hooks support `0` (no spill) or values above 10,000.",
               format: "uint",
             })
               .check(Schema.isInt().annotate({ expected: "an integer" }))
@@ -17417,7 +18002,7 @@ export const V2HooksListResponse__HookMetadata = Schema.Union(
           Schema.Union([
             Schema.Number.annotate({
               description:
-                "Configured `additionalContext` spill threshold. `null` uses 2,500 tokens; `0` disables spilling.",
+                "Configured `additionalContext` spill threshold. `null` uses 2,500 approximate tokens. Only command hooks support `0` (no spill) or values above 10,000.",
               format: "uint",
             })
               .check(Schema.isInt().annotate({ expected: "an integer" }))
@@ -17489,6 +18074,11 @@ export type V2ItemCompletedNotification__CommandAction =
 export const V2ItemCompletedNotification__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
 
+export type V2ItemCompletedNotification__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+export const V2ItemCompletedNotification__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+
 export type V2ItemCompletedNotification__FileUpdateChange = ServerNotification__FileUpdateChange;
 export const V2ItemCompletedNotification__FileUpdateChange = ServerNotification__FileUpdateChange;
 
@@ -17497,11 +18087,6 @@ export const V2ItemCompletedNotification__McpAppUi = ServerNotification__McpAppU
 
 export type V2ItemCompletedNotification__CollabAgentState = ServerNotification__CollabAgentState;
 export const V2ItemCompletedNotification__CollabAgentState = ServerNotification__CollabAgentState;
-
-export type V2ItemCompletedNotification__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-export const V2ItemCompletedNotification__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
 
 export type V2ItemGuardianApprovalReviewCompletedNotification__FileSystemSpecialPath =
   CommandExecutionRequestApprovalParams__FileSystemSpecialPath;
@@ -17542,6 +18127,11 @@ export type V2ItemStartedNotification__CommandAction =
 export const V2ItemStartedNotification__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
 
+export type V2ItemStartedNotification__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+export const V2ItemStartedNotification__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+
 export type V2ItemStartedNotification__FileUpdateChange = ServerNotification__FileUpdateChange;
 export const V2ItemStartedNotification__FileUpdateChange = ServerNotification__FileUpdateChange;
 
@@ -17551,15 +18141,11 @@ export const V2ItemStartedNotification__McpAppUi = ServerNotification__McpAppUi;
 export type V2ItemStartedNotification__CollabAgentState = ServerNotification__CollabAgentState;
 export const V2ItemStartedNotification__CollabAgentState = ServerNotification__CollabAgentState;
 
-export type V2ItemStartedNotification__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-export const V2ItemStartedNotification__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-
 export type V2ListMcpServerStatusResponse__McpServerStatus = {
   readonly authStatus: V2ListMcpServerStatusResponse__McpAuthStatus;
   readonly environmentId?: string | null;
   readonly httpOrigin?: string | null;
+  readonly httpUrl?: string | null;
   readonly name: string;
   readonly pluginId?: string | null;
   readonly resourceTemplates: ReadonlyArray<V2ListMcpServerStatusResponse__ResourceTemplate>;
@@ -17588,6 +18174,15 @@ export const V2ListMcpServerStatusResponse__McpServerStatus = Schema.StructWithR
         Schema.String.annotate({
           description:
             "HTTP origin of the effective configured endpoint, including plugin servers. Excludes credentials, path, query, and fragment; null for non-HTTP transports.",
+        }),
+        Schema.Null,
+      ]),
+    ),
+    httpUrl: Schema.optionalKey(
+      Schema.Union([
+        Schema.String.annotate({
+          description:
+            "Full configured HTTP endpoint URL, including any path and query. Null for stdio. Older servers omit this field.",
         }),
         Schema.Null,
       ]),
@@ -17638,16 +18233,26 @@ export const V2ListMcpServerStatusResponse__McpServerStatus = Schema.StructWithR
 
 export type V2ModelListResponse__ModelAccessPrograms = {
   readonly cyber: ReadonlyArray<V2ModelListResponse__CyberAccessProgram>;
+  readonly daybreakAvailability?: V2ModelListResponse__DaybreakAvailability;
 } & { readonly [x: string]: CodexJsonExtension };
 export const V2ModelListResponse__ModelAccessPrograms = Schema.StructWithRest(
   Schema.Struct({
     cyber: Schema.Array(V2ModelListResponse__CyberAccessProgram).annotate({
       description: "Accepted explicit selections.",
     }),
+    daybreakAvailability: Schema.optionalKey(
+      Schema.suspend(
+        (): Schema.Codec<V2ModelListResponse__DaybreakAvailability> =>
+          V2ModelListResponse__DaybreakAvailability,
+      ).annotate({
+        description: "Server-resolved Daybreak availability for this caller and model.",
+        default: "default",
+      }),
+    ),
   }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({
-  description: "Caller-specific explicit access programs advertised by model discovery.",
+  description: "Caller-specific access programs and Daybreak availability from model discovery.",
   identifier: "V2ModelListResponse__ModelAccessPrograms",
 });
 
@@ -17734,6 +18339,11 @@ export type V2ModelProviderListResponse__ProviderSettings =
   V2ModelProviderConfigWriteResponse__ProviderSettings;
 export const V2ModelProviderListResponse__ProviderSettings =
   V2ModelProviderConfigWriteResponse__ProviderSettings;
+
+export type V2NullableGatewayOAuthLoginParams__GatewayOAuthLoginParams =
+  ClientRequest__GatewayOAuthLoginParams;
+export const V2NullableGatewayOAuthLoginParams__GatewayOAuthLoginParams =
+  ClientRequest__GatewayOAuthLoginParams;
 
 export type V2PluginInstalledResponse__MarketplaceLoadErrorInfo = {
   readonly marketplacePath: V2PluginInstalledResponse__AbsolutePathBuf;
@@ -18186,6 +18796,11 @@ export type V2ReviewStartResponse__CommandAction =
 export const V2ReviewStartResponse__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
 
+export type V2ReviewStartResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+export const V2ReviewStartResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+
 export type V2ReviewStartResponse__FileUpdateChange = ServerNotification__FileUpdateChange;
 export const V2ReviewStartResponse__FileUpdateChange = ServerNotification__FileUpdateChange;
 
@@ -18194,11 +18809,6 @@ export const V2ReviewStartResponse__McpAppUi = ServerNotification__McpAppUi;
 
 export type V2ReviewStartResponse__CollabAgentState = ServerNotification__CollabAgentState;
 export const V2ReviewStartResponse__CollabAgentState = ServerNotification__CollabAgentState;
-
-export type V2ReviewStartResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-export const V2ReviewStartResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
 
 export type V2SkillsListResponse__SkillDependencies = {
   readonly tools: ReadonlyArray<V2SkillsListResponse__SkillToolDependency>;
@@ -18263,11 +18873,6 @@ export const V2ThreadBackgroundTerminalsListResponse__ThreadBackgroundTerminal =
     [Schema.Record(Schema.String, CodexJsonExtension)],
   ).annotate({ identifier: "V2ThreadBackgroundTerminalsListResponse__ThreadBackgroundTerminal" });
 
-export type V2ThreadForkResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-export const V2ThreadForkResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-
 export type V2ThreadForkResponse__ThreadEnvironment = ServerNotification__ThreadEnvironment;
 export const V2ThreadForkResponse__ThreadEnvironment = ServerNotification__ThreadEnvironment;
 
@@ -18275,6 +18880,11 @@ export type V2ThreadForkResponse__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
 export const V2ThreadForkResponse__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
+
+export type V2ThreadForkResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+export const V2ThreadForkResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
 
 export type V2ThreadForkResponse__SandboxPolicy = ClientRequest__SandboxPolicy;
 export const V2ThreadForkResponse__SandboxPolicy = ClientRequest__SandboxPolicy;
@@ -18328,6 +18938,24 @@ export const V2ThreadGoalSetResponse__ThreadGoal = ServerNotification__ThreadGoa
 export type V2ThreadGoalUpdatedNotification__ThreadGoal = ServerNotification__ThreadGoal;
 export const V2ThreadGoalUpdatedNotification__ThreadGoal = ServerNotification__ThreadGoal;
 
+export type V2ThreadGuardianReviewParams__GuardianRootEvidence =
+  ClientRequest__GuardianRootEvidence;
+export const V2ThreadGuardianReviewParams__GuardianRootEvidence =
+  ClientRequest__GuardianRootEvidence;
+
+export type V2ThreadGuardianReviewParams__ContentItem = ClientRequest__ContentItem;
+export const V2ThreadGuardianReviewParams__ContentItem = ClientRequest__ContentItem;
+
+export type V2ThreadGuardianReviewParams__FunctionCallOutputContentItem =
+  ClientRequest__FunctionCallOutputContentItem;
+export const V2ThreadGuardianReviewParams__FunctionCallOutputContentItem =
+  ClientRequest__FunctionCallOutputContentItem;
+
+export type V2ThreadGuardianReviewParams__ConfigurationReasoning =
+  ClientRequest__ConfigurationReasoning;
+export const V2ThreadGuardianReviewParams__ConfigurationReasoning =
+  ClientRequest__ConfigurationReasoning;
+
 export type V2ThreadGuardianReviewResponse__ThreadGuardianAssessment = {
   readonly outcome: V2ThreadGuardianReviewResponse__GuardianAssessmentOutcome;
   readonly rationale: string;
@@ -18366,6 +18994,11 @@ export type V2ThreadItemsListResponse__CommandAction =
 export const V2ThreadItemsListResponse__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
 
+export type V2ThreadItemsListResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+export const V2ThreadItemsListResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+
 export type V2ThreadItemsListResponse__FileUpdateChange = ServerNotification__FileUpdateChange;
 export const V2ThreadItemsListResponse__FileUpdateChange = ServerNotification__FileUpdateChange;
 
@@ -18374,11 +19007,6 @@ export const V2ThreadItemsListResponse__McpAppUi = ServerNotification__McpAppUi;
 
 export type V2ThreadItemsListResponse__CollabAgentState = ServerNotification__CollabAgentState;
 export const V2ThreadItemsListResponse__CollabAgentState = ServerNotification__CollabAgentState;
-
-export type V2ThreadItemsListResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-export const V2ThreadItemsListResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
 
 export type V2ThreadItemsReadResponse__TextElement = ClientRequest__TextElement;
 export const V2ThreadItemsReadResponse__TextElement = ClientRequest__TextElement;
@@ -18399,6 +19027,11 @@ export type V2ThreadItemsReadResponse__CommandAction =
 export const V2ThreadItemsReadResponse__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
 
+export type V2ThreadItemsReadResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+export const V2ThreadItemsReadResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+
 export type V2ThreadItemsReadResponse__FileUpdateChange = ServerNotification__FileUpdateChange;
 export const V2ThreadItemsReadResponse__FileUpdateChange = ServerNotification__FileUpdateChange;
 
@@ -18408,16 +19041,6 @@ export const V2ThreadItemsReadResponse__McpAppUi = ServerNotification__McpAppUi;
 export type V2ThreadItemsReadResponse__CollabAgentState = ServerNotification__CollabAgentState;
 export const V2ThreadItemsReadResponse__CollabAgentState = ServerNotification__CollabAgentState;
 
-export type V2ThreadItemsReadResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-export const V2ThreadItemsReadResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-
-export type V2ThreadListResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-export const V2ThreadListResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-
 export type V2ThreadListResponse__ThreadEnvironment = ServerNotification__ThreadEnvironment;
 export const V2ThreadListResponse__ThreadEnvironment = ServerNotification__ThreadEnvironment;
 
@@ -18425,6 +19048,11 @@ export type V2ThreadListResponse__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
 export const V2ThreadListResponse__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
+
+export type V2ThreadListResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+export const V2ThreadListResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
 
 export type V2ThreadListResponse__ThreadSection = ServerNotification__ThreadSection;
 export const V2ThreadListResponse__ThreadSection = ServerNotification__ThreadSection;
@@ -18469,10 +19097,8 @@ export const V2ThreadListResponse__CollabAgentState = ServerNotification__Collab
 export type V2ThreadListResponse__ThreadReadState = ServerNotification__ThreadReadState;
 export const V2ThreadListResponse__ThreadReadState = ServerNotification__ThreadReadState;
 
-export type V2ThreadMetadataUpdateResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-export const V2ThreadMetadataUpdateResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
+export type V2ThreadMetadataListResponse__TextElement = ClientRequest__TextElement;
+export const V2ThreadMetadataListResponse__TextElement = ClientRequest__TextElement;
 
 export type V2ThreadMetadataUpdateResponse__ThreadEnvironment =
   ServerNotification__ThreadEnvironment;
@@ -18483,6 +19109,11 @@ export type V2ThreadMetadataUpdateResponse__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
 export const V2ThreadMetadataUpdateResponse__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
+
+export type V2ThreadMetadataUpdateResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+export const V2ThreadMetadataUpdateResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
 
 export type V2ThreadMetadataUpdateResponse__ThreadSection = ServerNotification__ThreadSection;
 export const V2ThreadMetadataUpdateResponse__ThreadSection = ServerNotification__ThreadSection;
@@ -18563,6 +19194,11 @@ export type V2ThreadQueueStartResponse__CommandAction =
 export const V2ThreadQueueStartResponse__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
 
+export type V2ThreadQueueStartResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+export const V2ThreadQueueStartResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+
 export type V2ThreadQueueStartResponse__FileUpdateChange = ServerNotification__FileUpdateChange;
 export const V2ThreadQueueStartResponse__FileUpdateChange = ServerNotification__FileUpdateChange;
 
@@ -18571,11 +19207,6 @@ export const V2ThreadQueueStartResponse__McpAppUi = ServerNotification__McpAppUi
 
 export type V2ThreadQueueStartResponse__CollabAgentState = ServerNotification__CollabAgentState;
 export const V2ThreadQueueStartResponse__CollabAgentState = ServerNotification__CollabAgentState;
-
-export type V2ThreadQueueStartResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-export const V2ThreadQueueStartResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
 
 export type V2ThreadQueueUpdateParams__TextElement = ClientRequest__TextElement;
 export const V2ThreadQueueUpdateParams__TextElement = ClientRequest__TextElement;
@@ -18586,11 +19217,6 @@ export const V2ThreadQueueUpdateResponse__TextElement = ClientRequest__TextEleme
 export type V2ThreadReadResponse__ThreadReadState = ServerNotification__ThreadReadState;
 export const V2ThreadReadResponse__ThreadReadState = ServerNotification__ThreadReadState;
 
-export type V2ThreadReadResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-export const V2ThreadReadResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-
 export type V2ThreadReadResponse__ThreadEnvironment = ServerNotification__ThreadEnvironment;
 export const V2ThreadReadResponse__ThreadEnvironment = ServerNotification__ThreadEnvironment;
 
@@ -18598,6 +19224,11 @@ export type V2ThreadReadResponse__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
 export const V2ThreadReadResponse__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
+
+export type V2ThreadReadResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+export const V2ThreadReadResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
 
 export type V2ThreadReadResponse__ThreadSection = ServerNotification__ThreadSection;
 export const V2ThreadReadResponse__ThreadSection = ServerNotification__ThreadSection;
@@ -18706,11 +19337,6 @@ export const V2ThreadResumeParams__ThreadResumeInitialTurnsPageParams =
 export type V2ThreadResumeResponse__Settings = ClientRequest__Settings;
 export const V2ThreadResumeResponse__Settings = ClientRequest__Settings;
 
-export type V2ThreadResumeResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-export const V2ThreadResumeResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-
 export type V2ThreadResumeResponse__CodexErrorInfo = ServerNotification__CodexErrorInfo;
 export const V2ThreadResumeResponse__CodexErrorInfo = ServerNotification__CodexErrorInfo;
 
@@ -18738,6 +19364,11 @@ export type V2ThreadResumeResponse__CommandAction =
 export const V2ThreadResumeResponse__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
 
+export type V2ThreadResumeResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+export const V2ThreadResumeResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+
 export type V2ThreadResumeResponse__ThreadEnvironment = ServerNotification__ThreadEnvironment;
 export const V2ThreadResumeResponse__ThreadEnvironment = ServerNotification__ThreadEnvironment;
 
@@ -18762,11 +19393,6 @@ export const V2ThreadResumeResponse__SubAgentSource = ServerNotification__SubAge
 export type V2ThreadResumeResponse__ThreadStatus = ServerNotification__ThreadStatus;
 export const V2ThreadResumeResponse__ThreadStatus = ServerNotification__ThreadStatus;
 
-export type V2ThreadRevertResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-export const V2ThreadRevertResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-
 export type V2ThreadRevertResponse__ThreadEnvironment = ServerNotification__ThreadEnvironment;
 export const V2ThreadRevertResponse__ThreadEnvironment = ServerNotification__ThreadEnvironment;
 
@@ -18774,6 +19400,11 @@ export type V2ThreadRevertResponse__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
 export const V2ThreadRevertResponse__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
+
+export type V2ThreadRevertResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+export const V2ThreadRevertResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
 
 export type V2ThreadRevertResponse__ThreadSection = ServerNotification__ThreadSection;
 export const V2ThreadRevertResponse__ThreadSection = ServerNotification__ThreadSection;
@@ -18841,11 +19472,6 @@ export const V2ThreadSearchOccurrencesResponse__ThreadSearchOccurrence = Schema.
   identifier: "V2ThreadSearchOccurrencesResponse__ThreadSearchOccurrence",
 });
 
-export type V2ThreadSearchPartialNotification__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-export const V2ThreadSearchPartialNotification__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-
 export type V2ThreadSearchPartialNotification__ThreadEnvironment =
   ServerNotification__ThreadEnvironment;
 export const V2ThreadSearchPartialNotification__ThreadEnvironment =
@@ -18855,6 +19481,11 @@ export type V2ThreadSearchPartialNotification__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
 export const V2ThreadSearchPartialNotification__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
+
+export type V2ThreadSearchPartialNotification__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+export const V2ThreadSearchPartialNotification__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
 
 export type V2ThreadSearchPartialNotification__ThreadSection = ServerNotification__ThreadSection;
 export const V2ThreadSearchPartialNotification__ThreadSection = ServerNotification__ThreadSection;
@@ -18902,11 +19533,6 @@ export type V2ThreadSearchPartialNotification__CollabAgentState =
 export const V2ThreadSearchPartialNotification__CollabAgentState =
   ServerNotification__CollabAgentState;
 
-export type V2ThreadSearchResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-export const V2ThreadSearchResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-
 export type V2ThreadSearchResponse__ThreadEnvironment = ServerNotification__ThreadEnvironment;
 export const V2ThreadSearchResponse__ThreadEnvironment = ServerNotification__ThreadEnvironment;
 
@@ -18914,6 +19540,11 @@ export type V2ThreadSearchResponse__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
 export const V2ThreadSearchResponse__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
+
+export type V2ThreadSearchResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+export const V2ThreadSearchResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
 
 export type V2ThreadSearchResponse__ThreadSection = ServerNotification__ThreadSection;
 export const V2ThreadSearchResponse__ThreadSection = ServerNotification__ThreadSection;
@@ -18986,11 +19617,6 @@ export const V2ThreadSettingsUpdateParams__TurnEnvironmentParams =
 export type V2ThreadSettingsUpdateParams__SandboxPolicy = ClientRequest__SandboxPolicy;
 export const V2ThreadSettingsUpdateParams__SandboxPolicy = ClientRequest__SandboxPolicy;
 
-export type V2ThreadStartedNotification__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-export const V2ThreadStartedNotification__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-
 export type V2ThreadStartedNotification__ThreadEnvironment = ServerNotification__ThreadEnvironment;
 export const V2ThreadStartedNotification__ThreadEnvironment = ServerNotification__ThreadEnvironment;
 
@@ -18998,6 +19624,11 @@ export type V2ThreadStartedNotification__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
 export const V2ThreadStartedNotification__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
+
+export type V2ThreadStartedNotification__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+export const V2ThreadStartedNotification__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
 
 export type V2ThreadStartedNotification__ThreadSection = ServerNotification__ThreadSection;
 export const V2ThreadStartedNotification__ThreadSection = ServerNotification__ThreadSection;
@@ -19048,11 +19679,6 @@ export const V2ThreadStartParams__TurnEnvironmentParams = ClientRequest__TurnEnv
 export type V2ThreadStartParams__SelectedCapabilityRoot = ClientRequest__SelectedCapabilityRoot;
 export const V2ThreadStartParams__SelectedCapabilityRoot = ClientRequest__SelectedCapabilityRoot;
 
-export type V2ThreadStartResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-export const V2ThreadStartResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-
 export type V2ThreadStartResponse__ThreadEnvironment = ServerNotification__ThreadEnvironment;
 export const V2ThreadStartResponse__ThreadEnvironment = ServerNotification__ThreadEnvironment;
 
@@ -19060,6 +19686,11 @@ export type V2ThreadStartResponse__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
 export const V2ThreadStartResponse__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
+
+export type V2ThreadStartResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+export const V2ThreadStartResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
 
 export type V2ThreadStartResponse__SandboxPolicy = ClientRequest__SandboxPolicy;
 export const V2ThreadStartResponse__SandboxPolicy = ClientRequest__SandboxPolicy;
@@ -19126,6 +19757,11 @@ export type V2ThreadTimelineListResponse__CommandAction =
 export const V2ThreadTimelineListResponse__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
 
+export type V2ThreadTimelineListResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+export const V2ThreadTimelineListResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+
 export type V2ThreadTimelineListResponse__FileUpdateChange = ServerNotification__FileUpdateChange;
 export const V2ThreadTimelineListResponse__FileUpdateChange = ServerNotification__FileUpdateChange;
 
@@ -19134,11 +19770,6 @@ export const V2ThreadTimelineListResponse__McpAppUi = ServerNotification__McpApp
 
 export type V2ThreadTimelineListResponse__CollabAgentState = ServerNotification__CollabAgentState;
 export const V2ThreadTimelineListResponse__CollabAgentState = ServerNotification__CollabAgentState;
-
-export type V2ThreadTimelineListResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-export const V2ThreadTimelineListResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
 
 export type V2ThreadTimelineListResponse__ThreadRealtimeVoiceTranscript =
   ServerNotification__ThreadRealtimeVoiceTranscript;
@@ -19185,6 +19816,11 @@ export type V2ThreadTurnsListResponse__CommandAction =
 export const V2ThreadTurnsListResponse__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
 
+export type V2ThreadTurnsListResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+export const V2ThreadTurnsListResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+
 export type V2ThreadTurnsListResponse__FileUpdateChange = ServerNotification__FileUpdateChange;
 export const V2ThreadTurnsListResponse__FileUpdateChange = ServerNotification__FileUpdateChange;
 
@@ -19194,16 +19830,6 @@ export const V2ThreadTurnsListResponse__McpAppUi = ServerNotification__McpAppUi;
 export type V2ThreadTurnsListResponse__CollabAgentState = ServerNotification__CollabAgentState;
 export const V2ThreadTurnsListResponse__CollabAgentState = ServerNotification__CollabAgentState;
 
-export type V2ThreadTurnsListResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-export const V2ThreadTurnsListResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-
-export type V2ThreadUnarchiveResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-export const V2ThreadUnarchiveResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-
 export type V2ThreadUnarchiveResponse__ThreadEnvironment = ServerNotification__ThreadEnvironment;
 export const V2ThreadUnarchiveResponse__ThreadEnvironment = ServerNotification__ThreadEnvironment;
 
@@ -19211,6 +19837,11 @@ export type V2ThreadUnarchiveResponse__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
 export const V2ThreadUnarchiveResponse__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
+
+export type V2ThreadUnarchiveResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+export const V2ThreadUnarchiveResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
 
 export type V2ThreadUnarchiveResponse__ThreadSection = ServerNotification__ThreadSection;
 export const V2ThreadUnarchiveResponse__ThreadSection = ServerNotification__ThreadSection;
@@ -19279,6 +19910,11 @@ export type V2TurnCompletedNotification__CommandAction =
 export const V2TurnCompletedNotification__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
 
+export type V2TurnCompletedNotification__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+export const V2TurnCompletedNotification__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+
 export type V2TurnCompletedNotification__FileUpdateChange = ServerNotification__FileUpdateChange;
 export const V2TurnCompletedNotification__FileUpdateChange = ServerNotification__FileUpdateChange;
 
@@ -19287,11 +19923,6 @@ export const V2TurnCompletedNotification__McpAppUi = ServerNotification__McpAppU
 
 export type V2TurnCompletedNotification__CollabAgentState = ServerNotification__CollabAgentState;
 export const V2TurnCompletedNotification__CollabAgentState = ServerNotification__CollabAgentState;
-
-export type V2TurnCompletedNotification__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-export const V2TurnCompletedNotification__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
 
 export type V2TurnPlanUpdatedNotification__TurnPlanStep = ServerNotification__TurnPlanStep;
 export const V2TurnPlanUpdatedNotification__TurnPlanStep = ServerNotification__TurnPlanStep;
@@ -19328,6 +19959,11 @@ export type V2TurnStartedNotification__CommandAction =
 export const V2TurnStartedNotification__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
 
+export type V2TurnStartedNotification__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+export const V2TurnStartedNotification__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+
 export type V2TurnStartedNotification__FileUpdateChange = ServerNotification__FileUpdateChange;
 export const V2TurnStartedNotification__FileUpdateChange = ServerNotification__FileUpdateChange;
 
@@ -19336,11 +19972,6 @@ export const V2TurnStartedNotification__McpAppUi = ServerNotification__McpAppUi;
 
 export type V2TurnStartedNotification__CollabAgentState = ServerNotification__CollabAgentState;
 export const V2TurnStartedNotification__CollabAgentState = ServerNotification__CollabAgentState;
-
-export type V2TurnStartedNotification__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-export const V2TurnStartedNotification__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
 
 export type V2TurnStartParams__AdditionalContextEntry = ClientRequest__AdditionalContextEntry;
 export const V2TurnStartParams__AdditionalContextEntry = ClientRequest__AdditionalContextEntry;
@@ -19389,6 +20020,11 @@ export type V2TurnStartResponse__CommandAction =
 export const V2TurnStartResponse__CommandAction =
   CommandExecutionRequestApprovalParams__CommandAction;
 
+export type V2TurnStartResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+export const V2TurnStartResponse__ImageGenerationInputImage =
+  ServerNotification__ImageGenerationInputImage;
+
 export type V2TurnStartResponse__FileUpdateChange = ServerNotification__FileUpdateChange;
 export const V2TurnStartResponse__FileUpdateChange = ServerNotification__FileUpdateChange;
 
@@ -19397,11 +20033,6 @@ export const V2TurnStartResponse__McpAppUi = ServerNotification__McpAppUi;
 
 export type V2TurnStartResponse__CollabAgentState = ServerNotification__CollabAgentState;
 export const V2TurnStartResponse__CollabAgentState = ServerNotification__CollabAgentState;
-
-export type V2TurnStartResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
-export const V2TurnStartResponse__ImageGenerationInputImage =
-  ServerNotification__ImageGenerationInputImage;
 
 export type V2TurnSteerParams__AdditionalContextEntry = ClientRequest__AdditionalContextEntry;
 export const V2TurnSteerParams__AdditionalContextEntry = ClientRequest__AdditionalContextEntry;
@@ -19686,6 +20317,7 @@ export type ClientRequest__ThreadStartParams = {
   readonly config?: { readonly [x: string]: Schema.Json } | null;
   readonly cwd?: string | null;
   readonly daybreakEnabled?: boolean | null;
+  readonly daybreakProgramPropagationEnrolled?: boolean | null;
   readonly developerInstructions?: string | null;
   readonly dynamicTools?: ReadonlyArray<ClientRequest__DynamicToolSpec> | null;
   readonly environments?: ReadonlyArray<ClientRequest__TurnEnvironmentParams> | null;
@@ -19706,6 +20338,7 @@ export type ClientRequest__ThreadStartParams = {
   readonly serviceTier?: string | null;
   readonly sessionStartSource?: ClientRequest__ThreadStartSource | null;
   readonly threadSource?: ClientRequest__ThreadSource | null;
+  readonly useSearchMcp?: boolean | null;
 } & { readonly [x: string]: CodexJsonExtension };
 export const ClientRequest__ThreadStartParams = Schema.StructWithRest(
   Schema.Struct({
@@ -19739,6 +20372,15 @@ export const ClientRequest__ThreadStartParams = Schema.StructWithRest(
         Schema.Null,
       ]),
     ),
+    daybreakProgramPropagationEnrolled: Schema.optionalKey(
+      Schema.Union([
+        Schema.Boolean.annotate({
+          description:
+            "False opts this new root out of Daybreak propagation unless managed policy requires it. Omitted, null, or true uses the configured enrollment rule.",
+        }),
+        Schema.Null,
+      ]),
+    ),
     developerInstructions: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     dynamicTools: Schema.optionalKey(
       Schema.Union([Schema.Array(ClientRequest__DynamicToolSpec), Schema.Null]),
@@ -19747,7 +20389,7 @@ export const ClientRequest__ThreadStartParams = Schema.StructWithRest(
       Schema.Union([
         Schema.Array(ClientRequest__TurnEnvironmentParams).annotate({
           description:
-            "Optional sticky environments for this thread.\n\nOmitted selects the default environment when environment access is enabled. Empty disables environment access for turns that do not provide a turn override. Non-empty selects the first environment as the current turn environment.",
+            "Optional sticky environments for this thread.\n\nOmitted selects the default environment when environment access is enabled. Empty disables environment access for turns that do not provide a turn override. Only a sole selection is the default.",
         }),
         Schema.Null,
       ]),
@@ -19829,6 +20471,15 @@ export const ClientRequest__ThreadStartParams = Schema.StructWithRest(
       Schema.Union([ClientRequest__ThreadSource, Schema.Null]).annotate({
         description: "Optional client-supplied analytics source classification for this thread.",
       }),
+    ),
+    useSearchMcp: Schema.optionalKey(
+      Schema.Union([
+        Schema.Boolean.annotate({
+          description:
+            "Select MCP with true or native web search with false. If Apps is unavailable or managed settings require standalone search, Core uses native routing, including its existing hosted fallback. Omit to use existing routing.",
+        }),
+        Schema.Null,
+      ]),
     ),
   }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
@@ -20214,7 +20865,6 @@ export type ClientRequest__ThreadRealtimeStartParams = {
   readonly threadId: string;
   readonly transport?: ClientRequest__ThreadRealtimeStartTransport | null;
   readonly version?: ClientRequest__RealtimeConversationVersion | null;
-  readonly voice?: ClientRequest__RealtimeVoice | null;
   readonly voiceSessionId?: string | null;
 } & { readonly [x: string]: CodexJsonExtension };
 export const ClientRequest__ThreadRealtimeStartParams = Schema.StructWithRest(
@@ -20314,10 +20964,7 @@ export const ClientRequest__ThreadRealtimeStartParams = Schema.StructWithRest(
     outputModality: Schema.suspend(
       (): Schema.Codec<ClientRequest__RealtimeOutputModality> =>
         ClientRequest__RealtimeOutputModality,
-    ).annotate({
-      description:
-        "Selects text or audio output for the realtime session. Transport and voice stay independent so clients can choose how they connect separately from what the model emits.",
-    }),
+    ).annotate({ description: "Selects text or audio output for the realtime session." }),
     prompt: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     realtimeEndInstructions: Schema.optionalKey(
       Schema.Union([
@@ -20347,7 +20994,6 @@ export const ClientRequest__ThreadRealtimeStartParams = Schema.StructWithRest(
         description: "Overrides the configured realtime protocol version for this session only.",
       }),
     ),
-    voice: Schema.optionalKey(Schema.Union([ClientRequest__RealtimeVoice, Schema.Null])),
     voiceSessionId: Schema.optionalKey(
       Schema.Union([
         Schema.String.annotate({
@@ -20917,17 +21563,53 @@ export const ServerNotification__TurnPlanUpdatedNotification = Schema.StructWith
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ identifier: "ServerNotification__TurnPlanUpdatedNotification" });
 
-export type ServerNotification__AccountRateLimitsUpdatedNotification = {
-  readonly rateLimits: ServerNotification__RateLimitSnapshot;
+export type ServerNotification__RateLimitSnapshot = {
+  readonly credits?: ServerNotification__CreditsSnapshot | null;
+  readonly individualLimit?: ServerNotification__SpendControlLimitSnapshot | null;
+  readonly limitId?: string | null;
+  readonly limitName?: string | null;
+  readonly normalModelSlug?: string | null;
+  readonly planType?: ServerNotification__PlanType | null;
+  readonly primary?: ServerNotification__RateLimitWindow | null;
+  readonly rateLimitReachedType?: ServerNotification__RateLimitReachedType | null;
+  readonly secondary?: ServerNotification__RateLimitWindow | null;
+  readonly spendControlReached?: boolean | null;
 } & { readonly [x: string]: CodexJsonExtension };
-export const ServerNotification__AccountRateLimitsUpdatedNotification = Schema.StructWithRest(
-  Schema.Struct({ rateLimits: ServerNotification__RateLimitSnapshot }),
+export const ServerNotification__RateLimitSnapshot = Schema.StructWithRest(
+  Schema.Struct({
+    credits: Schema.optionalKey(Schema.Union([ServerNotification__CreditsSnapshot, Schema.Null])),
+    individualLimit: Schema.optionalKey(
+      Schema.Union([ServerNotification__SpendControlLimitSnapshot, Schema.Null]),
+    ),
+    limitId: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    limitName: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    normalModelSlug: Schema.optionalKey(
+      Schema.Union([
+        Schema.String.annotate({
+          description:
+            "Normal model whose display name and reasoning options describe this quota alias.",
+        }),
+        Schema.Null,
+      ]),
+    ),
+    planType: Schema.optionalKey(Schema.Union([ServerNotification__PlanType, Schema.Null])),
+    primary: Schema.optionalKey(Schema.Union([ServerNotification__RateLimitWindow, Schema.Null])),
+    rateLimitReachedType: Schema.optionalKey(
+      Schema.Union([ServerNotification__RateLimitReachedType, Schema.Null]),
+    ),
+    secondary: Schema.optionalKey(Schema.Union([ServerNotification__RateLimitWindow, Schema.Null])),
+    spendControlReached: Schema.optionalKey(
+      Schema.Union([
+        Schema.Boolean.annotate({
+          description:
+            "Backend-reported spend-control state. `None` is unavailable, not a sparse-update recovery.",
+        }),
+        Schema.Null,
+      ]),
+    ),
+  }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
-).annotate({
-  description:
-    "Sparse rolling rate-limit update.\n\nClients should merge available values into the most recent `account/rateLimits/read` response or refetch that snapshot. Nullable account metadata may be unavailable in a rolling update and does not clear a previously observed value.",
-  identifier: "ServerNotification__AccountRateLimitsUpdatedNotification",
-});
+).annotate({ identifier: "ServerNotification__RateLimitSnapshot" });
 
 export type ServerNotification__AppInfo = {
   readonly appMetadata?: ServerNotification__AppMetadata | null;
@@ -21050,7 +21732,7 @@ export const ServerNotification__ThreadRealtimeFrameChannels = Schema.StructWith
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({
   description:
-    "A frame holds one or more payloads, at most one per channel. They share one ID, observation time, and seal. V1 requires its only channel, `voice_transcript`.",
+    "A frame holds one or more payloads, at most one per channel. They share one ID, observation time, and seal. Currently, `voice_transcript` is required.",
   identifier: "ServerNotification__ThreadRealtimeFrameChannels",
 });
 
@@ -21113,6 +21795,11 @@ export type ServerRequest__McpElicitationTitledMultiSelectEnumSchema =
   McpServerElicitationRequestParams__McpElicitationTitledMultiSelectEnumSchema;
 export const ServerRequest__McpElicitationTitledMultiSelectEnumSchema =
   McpServerElicitationRequestParams__McpElicitationTitledMultiSelectEnumSchema;
+
+export type V2AccountRateLimitsUpdatedNotification__RateLimitSnapshot =
+  ServerNotification__RateLimitSnapshot;
+export const V2AccountRateLimitsUpdatedNotification__RateLimitSnapshot =
+  ServerNotification__RateLimitSnapshot;
 
 export type V2AccountSessionsResponse__AccountSession = {
   readonly displayName?: string | null;
@@ -21321,61 +22008,17 @@ export const V2ConfigRequirementsReadResponse__BrowserUseRequirements = Schema.S
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ identifier: "V2ConfigRequirementsReadResponse__BrowserUseRequirements" });
 
-export type V2ConfigRequirementsReadResponse__ManagedHooksRequirements = {
-  readonly Interrupt?: ReadonlyArray<V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup>;
-  readonly PermissionRequest: ReadonlyArray<V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup>;
-  readonly PostCompact: ReadonlyArray<V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup>;
-  readonly PostModelRequest?: ReadonlyArray<V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup>;
-  readonly PostToolUse: ReadonlyArray<V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup>;
-  readonly PreCompact: ReadonlyArray<V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup>;
-  readonly PreModelRequest?: ReadonlyArray<V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup>;
-  readonly PreToolUse: ReadonlyArray<V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup>;
-  readonly SessionEnd?: ReadonlyArray<V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup>;
-  readonly SessionStart: ReadonlyArray<V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup>;
-  readonly Stop: ReadonlyArray<V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup>;
-  readonly SubagentStart: ReadonlyArray<V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup>;
-  readonly SubagentStop: ReadonlyArray<V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup>;
-  readonly UserPromptSubmit: ReadonlyArray<V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup>;
-  readonly managedDir?: string | null;
-  readonly windowsManagedDir?: string | null;
+export type V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup = {
+  readonly hooks: ReadonlyArray<V2ConfigRequirementsReadResponse__ConfiguredHookHandler>;
+  readonly matcher?: string | null;
 } & { readonly [x: string]: CodexJsonExtension };
-export const V2ConfigRequirementsReadResponse__ManagedHooksRequirements = Schema.StructWithRest(
+export const V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup = Schema.StructWithRest(
   Schema.Struct({
-    Interrupt: Schema.optionalKey(
-      Schema.Array(V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup).annotate({
-        default: [],
-      }),
-    ),
-    PermissionRequest: Schema.Array(V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup),
-    PostCompact: Schema.Array(V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup),
-    PostModelRequest: Schema.optionalKey(
-      Schema.Array(V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup).annotate({
-        default: [],
-      }),
-    ),
-    PostToolUse: Schema.Array(V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup),
-    PreCompact: Schema.Array(V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup),
-    PreModelRequest: Schema.optionalKey(
-      Schema.Array(V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup).annotate({
-        default: [],
-      }),
-    ),
-    PreToolUse: Schema.Array(V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup),
-    SessionEnd: Schema.optionalKey(
-      Schema.Array(V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup).annotate({
-        default: [],
-      }),
-    ),
-    SessionStart: Schema.Array(V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup),
-    Stop: Schema.Array(V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup),
-    SubagentStart: Schema.Array(V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup),
-    SubagentStop: Schema.Array(V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup),
-    UserPromptSubmit: Schema.Array(V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup),
-    managedDir: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
-    windowsManagedDir: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    hooks: Schema.Array(V2ConfigRequirementsReadResponse__ConfiguredHookHandler),
+    matcher: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
   }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
-).annotate({ identifier: "V2ConfigRequirementsReadResponse__ManagedHooksRequirements" });
+).annotate({ identifier: "V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup" });
 
 export type V2ConfigRequirementsReadResponse__ModelsRequirements = {
   readonly newThread?: V2ConfigRequirementsReadResponse__NewThreadModelDefaults | null;
@@ -21529,6 +22172,11 @@ export const V2GetAccountRateLimitsResponse__RateLimitResetCreditsSummary = Sche
   }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ identifier: "V2GetAccountRateLimitsResponse__RateLimitResetCreditsSummary" });
+
+export type V2GetAccountRateLimitsResponse__RateLimitSnapshot =
+  ServerNotification__RateLimitSnapshot;
+export const V2GetAccountRateLimitsResponse__RateLimitSnapshot =
+  ServerNotification__RateLimitSnapshot;
 
 export type V2HookCompletedNotification__HookRunSummary = ServerNotification__HookRunSummary;
 export const V2HookCompletedNotification__HookRunSummary = ServerNotification__HookRunSummary;
@@ -21919,6 +22567,11 @@ export const V2ThreadForkResponse__FunctionCallOutputBody = ClientRequest__Funct
 export type V2ThreadForkResponse__AgentMessageDisplay = ServerNotification__AgentMessageDisplay;
 export const V2ThreadForkResponse__AgentMessageDisplay = ServerNotification__AgentMessageDisplay;
 
+export type V2ThreadGuardianReviewParams__FunctionCallOutputBody =
+  ClientRequest__FunctionCallOutputBody;
+export const V2ThreadGuardianReviewParams__FunctionCallOutputBody =
+  ClientRequest__FunctionCallOutputBody;
+
 export type V2ThreadItemsListResponse__UserInput = ClientRequest__UserInput;
 export const V2ThreadItemsListResponse__UserInput = ClientRequest__UserInput;
 
@@ -21959,6 +22612,9 @@ export const V2ThreadListResponse__FunctionCallOutputBody = ClientRequest__Funct
 
 export type V2ThreadListResponse__AgentMessageDisplay = ServerNotification__AgentMessageDisplay;
 export const V2ThreadListResponse__AgentMessageDisplay = ServerNotification__AgentMessageDisplay;
+
+export type V2ThreadMetadataListResponse__UserInput = ClientRequest__UserInput;
+export const V2ThreadMetadataListResponse__UserInput = ClientRequest__UserInput;
 
 export type V2ThreadMetadataUpdateResponse__SessionSource = ServerNotification__SessionSource;
 export const V2ThreadMetadataUpdateResponse__SessionSource = ServerNotification__SessionSource;
@@ -22871,7 +23527,7 @@ export const ClientRequest__TurnSteerParams = Schema.StructWithRest(
       Schema.Union([
         Schema.Record(Schema.String, ClientRequest__AdditionalContextEntry).annotate({
           description:
-            "Optional client-provided context fragments keyed by an opaque source identifier.",
+            "Client-provided context fragments keyed by an opaque source identifier. Omit this field or pass `null` to keep the current set. Pass a map to replace the set when the input is delivered, or `{}` to clear it. Clearing the set leaves previously recorded messages in the conversation history.",
         }),
         Schema.Null,
       ]),
@@ -23050,7 +23706,7 @@ export const ServerNotification__ThreadSettings = Schema.StructWithRest(
       Schema.Union([
         Schema.Array(ServerNotification__ThreadEnvironment).annotate({
           description:
-            "Environments configured for future turns, in priority order, primary first. `null` means the server does not expose the selection; [] means none are selected.",
+            "Environments configured for future turns. Only a sole selection is the default. `null` means the server does not expose the selection; [] means none are selected.",
         }),
         Schema.Null,
       ]),
@@ -23081,6 +23737,7 @@ export const ServerNotification__ThreadSettings = Schema.StructWithRest(
 export type ServerNotification__AgentMessageModeration = {
   readonly display?: ServerNotification__AgentMessageDisplay | null;
   readonly moderated: boolean;
+  readonly promptWellbeingResults?: ReadonlyArray<ServerNotification__PromptWellbeingResult> | null;
 } & { readonly [x: string]: CodexJsonExtension };
 export const ServerNotification__AgentMessageModeration = Schema.StructWithRest(
   Schema.Struct({
@@ -23088,6 +23745,9 @@ export const ServerNotification__AgentMessageModeration = Schema.StructWithRest(
       Schema.Union([ServerNotification__AgentMessageDisplay, Schema.Null]),
     ),
     moderated: Schema.Boolean,
+    promptWellbeingResults: Schema.optionalKey(
+      Schema.Union([Schema.Array(ServerNotification__PromptWellbeingResult), Schema.Null]),
+    ),
   }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ identifier: "ServerNotification__AgentMessageModeration" });
@@ -23119,6 +23779,18 @@ export const ServerNotification__HookCompletedNotification = Schema.StructWithRe
   }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ identifier: "ServerNotification__HookCompletedNotification" });
+
+export type ServerNotification__AccountRateLimitsUpdatedNotification = {
+  readonly rateLimits: ServerNotification__RateLimitSnapshot;
+} & { readonly [x: string]: CodexJsonExtension };
+export const ServerNotification__AccountRateLimitsUpdatedNotification = Schema.StructWithRest(
+  Schema.Struct({ rateLimits: ServerNotification__RateLimitSnapshot }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({
+  description:
+    "Sparse rolling rate-limit update.\n\nClients should merge available values into the most recent `account/rateLimits/read` response or refetch that snapshot. Nullable account metadata may be unavailable in a rolling update and does not clear a previously observed value.",
+  identifier: "ServerNotification__AccountRateLimitsUpdatedNotification",
+});
 
 export type ServerNotification__AppListUpdatedNotification = {
   readonly data: ReadonlyArray<ServerNotification__AppInfo>;
@@ -23199,12 +23871,12 @@ export type ServerNotification__ThreadRealtimeItem =
       readonly id: string;
       readonly observedAtMs?: number | null;
       readonly realtimeSessionId: string;
-      readonly handoff_id: string;
+      readonly handoffId: string;
       readonly input: string;
-      readonly input_item_id: string;
+      readonly inputItemId: string;
       readonly mode: ServerNotification__ThreadRealtimeHandoffMode;
-      readonly source_event_ids: ReadonlyArray<string>;
-      readonly turn_id: string;
+      readonly sourceEventIds: ReadonlyArray<string>;
+      readonly turnId: string;
       readonly type: "turnInputAccepted";
     } & { readonly [x: string]: CodexJsonExtension })
   | ({
@@ -23212,9 +23884,10 @@ export type ServerNotification__ThreadRealtimeItem =
       readonly observedAtMs?: number | null;
       readonly realtimeSessionId: string;
       readonly input: string;
-      readonly input_item_id: string;
-      readonly source_event_ids: ReadonlyArray<string>;
-      readonly type: "sessionEndInputSaved";
+      readonly inputItemId: string;
+      readonly reason: ServerNotification__ThreadRealtimeSessionInputReason;
+      readonly sourceEventIds: ReadonlyArray<string>;
+      readonly type: "sessionInputSaved";
     } & { readonly [x: string]: CodexJsonExtension });
 export const ServerNotification__ThreadRealtimeItem = Schema.Union(
   [
@@ -23352,12 +24025,12 @@ export const ServerNotification__ThreadRealtimeItem = Schema.Union(
           ]),
         ),
         realtimeSessionId: Schema.String,
-        handoff_id: Schema.String,
+        handoffId: Schema.String,
         input: Schema.String,
-        input_item_id: Schema.String,
+        inputItemId: Schema.String,
         mode: ServerNotification__ThreadRealtimeHandoffMode,
-        source_event_ids: Schema.Array(Schema.String),
-        turn_id: Schema.String,
+        sourceEventIds: Schema.Array(Schema.String),
+        turnId: Schema.String,
         type: Schema.Literal("turnInputAccepted").annotate({
           title: "TurnInputAcceptedThreadRealtimeItemType",
         }),
@@ -23382,15 +24055,16 @@ export const ServerNotification__ThreadRealtimeItem = Schema.Union(
         ),
         realtimeSessionId: Schema.String,
         input: Schema.String,
-        input_item_id: Schema.String,
-        source_event_ids: Schema.Array(Schema.String),
-        type: Schema.Literal("sessionEndInputSaved").annotate({
-          title: "SessionEndInputSavedThreadRealtimeItemType",
+        inputItemId: Schema.String,
+        reason: ServerNotification__ThreadRealtimeSessionInputReason,
+        sourceEventIds: Schema.Array(Schema.String),
+        type: Schema.Literal("sessionInputSaved").annotate({
+          title: "SessionInputSavedThreadRealtimeItemType",
         }),
       }),
       [Schema.Record(Schema.String, CodexJsonExtension)],
     ).annotate({
-      title: "SessionEndInputSavedThreadRealtimeItem",
+      title: "SessionInputSavedThreadRealtimeItem",
       description: "EXPERIMENTAL - a thread-scoped realtime item in the canonical timeline.",
     }),
   ],
@@ -23450,6 +24124,62 @@ export const V2ConfigRequirementsReadResponse__ComputerUseRequirements = Schema.
   }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ identifier: "V2ConfigRequirementsReadResponse__ComputerUseRequirements" });
+
+export type V2ConfigRequirementsReadResponse__ManagedHooksRequirements = {
+  readonly Interrupt?: ReadonlyArray<V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup>;
+  readonly PermissionRequest: ReadonlyArray<V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup>;
+  readonly PostCompact: ReadonlyArray<V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup>;
+  readonly PostModelRequest?: ReadonlyArray<V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup>;
+  readonly PostToolUse: ReadonlyArray<V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup>;
+  readonly PreCompact: ReadonlyArray<V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup>;
+  readonly PreModelRequest?: ReadonlyArray<V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup>;
+  readonly PreToolUse: ReadonlyArray<V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup>;
+  readonly SessionEnd?: ReadonlyArray<V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup>;
+  readonly SessionStart: ReadonlyArray<V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup>;
+  readonly Stop: ReadonlyArray<V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup>;
+  readonly SubagentStart: ReadonlyArray<V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup>;
+  readonly SubagentStop: ReadonlyArray<V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup>;
+  readonly UserPromptSubmit: ReadonlyArray<V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup>;
+  readonly managedDir?: string | null;
+  readonly windowsManagedDir?: string | null;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2ConfigRequirementsReadResponse__ManagedHooksRequirements = Schema.StructWithRest(
+  Schema.Struct({
+    Interrupt: Schema.optionalKey(
+      Schema.Array(V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup).annotate({
+        default: [],
+      }),
+    ),
+    PermissionRequest: Schema.Array(V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup),
+    PostCompact: Schema.Array(V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup),
+    PostModelRequest: Schema.optionalKey(
+      Schema.Array(V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup).annotate({
+        default: [],
+      }),
+    ),
+    PostToolUse: Schema.Array(V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup),
+    PreCompact: Schema.Array(V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup),
+    PreModelRequest: Schema.optionalKey(
+      Schema.Array(V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup).annotate({
+        default: [],
+      }),
+    ),
+    PreToolUse: Schema.Array(V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup),
+    SessionEnd: Schema.optionalKey(
+      Schema.Array(V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup).annotate({
+        default: [],
+      }),
+    ),
+    SessionStart: Schema.Array(V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup),
+    Stop: Schema.Array(V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup),
+    SubagentStart: Schema.Array(V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup),
+    SubagentStop: Schema.Array(V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup),
+    UserPromptSubmit: Schema.Array(V2ConfigRequirementsReadResponse__ConfiguredHookMatcherGroup),
+    managedDir: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    windowsManagedDir: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({ identifier: "V2ConfigRequirementsReadResponse__ManagedHooksRequirements" });
 
 export type V2ConfigWriteResponse__OverriddenMetadata = {
   readonly effectiveValue: Schema.Json;
@@ -23627,6 +24357,9 @@ export type V2ThreadForkResponse__AgentMessageModeration =
 export const V2ThreadForkResponse__AgentMessageModeration =
   ServerNotification__AgentMessageModeration;
 
+export type V2ThreadGuardianReviewParams__ResponseItem = ClientRequest__ResponseItem;
+export const V2ThreadGuardianReviewParams__ResponseItem = ClientRequest__ResponseItem;
+
 export type V2ThreadItemsListResponse__AgentMessageModeration =
   ServerNotification__AgentMessageModeration;
 export const V2ThreadItemsListResponse__AgentMessageModeration =
@@ -23641,6 +24374,118 @@ export type V2ThreadListResponse__AgentMessageModeration =
   ServerNotification__AgentMessageModeration;
 export const V2ThreadListResponse__AgentMessageModeration =
   ServerNotification__AgentMessageModeration;
+
+export type V2ThreadMetadataListResponse__ThreadTurnMetadataRecord =
+  | ({
+      readonly clientId?: string | null;
+      readonly contentIndex: number;
+      readonly input: V2ThreadMetadataListResponse__UserInput;
+      readonly type: "steer";
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({
+      readonly clientId?: string | null;
+      readonly contentIndex: number;
+      readonly type: "steerInlineImage";
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({
+      readonly path: V2ThreadMetadataListResponse__LegacyAppPathString;
+      readonly type: "attachment";
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({
+      readonly links: ReadonlyArray<V2ThreadMetadataListResponse__ThreadTurnSearchLink>;
+      readonly queries: ReadonlyArray<string>;
+      readonly query?: string | null;
+      readonly type: "webSearch";
+      readonly viewedUrl?: string | null;
+    } & { readonly [x: string]: CodexJsonExtension });
+export const V2ThreadMetadataListResponse__ThreadTurnMetadataRecord = Schema.Union(
+  [
+    Schema.StructWithRest(
+      Schema.Struct({
+        clientId: Schema.optionalKey(
+          Schema.Union([
+            Schema.String.annotate({
+              description:
+                "Original message ID supplied by the client, only at content index zero.",
+            }),
+            Schema.Null,
+          ]),
+        ),
+        contentIndex: Schema.Number.annotate({ format: "uint32" })
+          .check(Schema.isInt().annotate({ expected: "an integer" }))
+          .check(
+            Schema.isGreaterThanOrEqualTo(0).annotate({
+              expected: "a value greater than or equal to 0",
+            }),
+          ),
+        input: V2ThreadMetadataListResponse__UserInput,
+        type: Schema.Literal("steer").annotate({ title: "SteerThreadTurnMetadataRecordType" }),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "SteerThreadTurnMetadataRecord" }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        clientId: Schema.optionalKey(
+          Schema.Union([
+            Schema.String.annotate({
+              description:
+                "Original message ID supplied by the client, only at content index zero.",
+            }),
+            Schema.Null,
+          ]),
+        ),
+        contentIndex: Schema.Number.annotate({ format: "uint32" })
+          .check(Schema.isInt().annotate({ expected: "an integer" }))
+          .check(
+            Schema.isGreaterThanOrEqualTo(0).annotate({
+              expected: "a value greater than or equal to 0",
+            }),
+          ),
+        type: Schema.Literal("steerInlineImage").annotate({
+          title: "SteerInlineImageThreadTurnMetadataRecordType",
+        }),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({
+      title: "SteerInlineImageThreadTurnMetadataRecord",
+      description: "Read the original steering input at this index for preview bytes.",
+    }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        path: V2ThreadMetadataListResponse__LegacyAppPathString,
+        type: Schema.Literal("attachment").annotate({
+          title: "AttachmentThreadTurnMetadataRecordType",
+        }),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "AttachmentThreadTurnMetadataRecord" }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        links: Schema.Array(V2ThreadMetadataListResponse__ThreadTurnSearchLink),
+        queries: Schema.Array(Schema.String),
+        query: Schema.optionalKey(
+          Schema.Union([
+            Schema.String.annotate({
+              description:
+                "The search action's singular query, carried only on the item's first record.",
+            }),
+            Schema.Null,
+          ]),
+        ),
+        type: Schema.Literal("webSearch").annotate({
+          title: "WebSearchThreadTurnMetadataRecordType",
+        }),
+        viewedUrl: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({
+      title: "WebSearchThreadTurnMetadataRecord",
+      description:
+        "Search occurrences and result links can span multiple entries for the same item.",
+    }),
+  ],
+  { mode: "oneOf" },
+).annotate({ identifier: "V2ThreadMetadataListResponse__ThreadTurnMetadataRecord" });
 
 export type V2ThreadMetadataUpdateResponse__AgentMessageModeration =
   ServerNotification__AgentMessageModeration;
@@ -23754,6 +24599,11 @@ export type V2ThreadTimelineListResponse__ThreadRealtimeItem =
 export const V2ThreadTimelineListResponse__ThreadRealtimeItem =
   ServerNotification__ThreadRealtimeItem;
 
+export type V2ThreadTurnsListResponse__ThreadTurnMetadataRecord =
+  V2ThreadMetadataListResponse__ThreadTurnMetadataRecord;
+export const V2ThreadTurnsListResponse__ThreadTurnMetadataRecord =
+  V2ThreadMetadataListResponse__ThreadTurnMetadataRecord;
+
 export type V2ThreadTurnsListResponse__AgentMessageModeration =
   ServerNotification__AgentMessageModeration;
 export const V2ThreadTurnsListResponse__AgentMessageModeration =
@@ -23801,6 +24651,7 @@ export type ClientRequest__ThreadResumeParams = {
   readonly sandbox?: ClientRequest__SandboxMode | null;
   readonly serviceTier?: string | null;
   readonly threadId: string;
+  readonly useSearchMcp?: boolean | null;
 } & { readonly [x: string]: CodexJsonExtension };
 export const ClientRequest__ThreadResumeParams = Schema.StructWithRest(
   Schema.Struct({
@@ -23885,12 +24736,49 @@ export const ClientRequest__ThreadResumeParams = Schema.StructWithRest(
     sandbox: Schema.optionalKey(Schema.Union([ClientRequest__SandboxMode, Schema.Null])),
     serviceTier: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     threadId: Schema.String,
+    useSearchMcp: Schema.optionalKey(
+      Schema.Union([
+        Schema.Boolean.annotate({
+          description:
+            "Select MCP with true or native web search with false. If Apps is unavailable or managed settings require standalone search, Core uses native routing, including its existing hosted fallback. Omit to use existing routing.",
+        }),
+        Schema.Null,
+      ]),
+    ),
   }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({
   description:
     "There are three ways to resume a thread: 1. By thread_id: load the thread from disk by thread_id and resume it. 2. By history: instantiate the thread from memory and resume it. 3. By path: load the thread from disk by path and resume it.\n\nFor non-running threads, the precedence is: history > non-empty path > thread_id. If using history or a non-empty path for a non-running thread, the thread_id param will be ignored.\n\nIf thread_id identifies a running thread, app-server rejoins that thread and treats a non-empty path as a consistency check against the active rollout path. Empty string path values are treated as absent.\n\nPrefer using thread_id whenever possible.",
   identifier: "ClientRequest__ThreadResumeParams",
+});
+
+export type ClientRequest__ThreadGuardianReviewParams = {
+  readonly rootEvidence?: ClientRequest__GuardianRootEvidence | null;
+  readonly threadId: string;
+  readonly toolCall: ClientRequest__ResponseItem;
+} & { readonly [x: string]: CodexJsonExtension };
+export const ClientRequest__ThreadGuardianReviewParams = Schema.StructWithRest(
+  Schema.Struct({
+    rootEvidence: Schema.optionalKey(
+      Schema.Union([ClientRequest__GuardianRootEvidence, Schema.Null]).annotate({
+        description:
+          "Supply parent evidence for the injected worker history on an ephemeral thread.",
+      }),
+    ),
+    threadId: Schema.String,
+    toolCall: Schema.suspend(
+      (): Schema.Codec<ClientRequest__ResponseItem> => ClientRequest__ResponseItem,
+    ).annotate({
+      description:
+        "A plaintext Responses API function_call or custom_tool_call to assess against the idle thread's history. The call is neither appended nor executed.",
+    }),
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({
+  description:
+    "Calling `thread/guardianReview` subscribes the connection to the thread. The subscription remains after the review completes, keeping the thread loaded until the client calls `thread/unsubscribe` or disconnects. Sequential calls on the same loaded thread can reuse Guardian history across direct reviews and live approvals. The reviewer keeps a separate conversation from the actor and follows the parent thread's normal persistence settings. A retry evaluates the supplied call again under the current policy.",
+  identifier: "ClientRequest__ThreadGuardianReviewParams",
 });
 
 export type ClientRequest__TurnStartParams = {
@@ -23931,7 +24819,7 @@ export const ClientRequest__TurnStartParams = Schema.StructWithRest(
       Schema.Union([
         Schema.Record(Schema.String, ClientRequest__AdditionalContextEntry).annotate({
           description:
-            "Optional client-provided context fragments keyed by an opaque source identifier.",
+            "Client-provided context fragments keyed by an opaque source identifier. Omit this field or pass `null` to keep the current set. Pass a map to replace the set when the input is delivered, or `{}` to clear it. Clearing the set leaves previously recorded messages in the conversation history.",
         }),
         Schema.Null,
       ]),
@@ -23986,7 +24874,7 @@ export const ClientRequest__TurnStartParams = Schema.StructWithRest(
       Schema.Union([
         Schema.Array(ClientRequest__TurnEnvironmentParams).annotate({
           description:
-            "Optional environments for this turn and subsequent turns.\n\nOmitted uses the thread sticky environments. Empty disables environment access for this turn. Non-empty selects the first environment as the current turn environment for this turn.",
+            "Optional environments for this turn and subsequent turns.\n\nOmitted uses the thread sticky environments. Empty disables environment access for this turn. Only a sole selection is the default.",
         }),
         Schema.Null,
       ]),
@@ -24361,6 +25249,7 @@ export type ServerNotification__ThreadItem =
       readonly failure?: ServerNotification__ImageGenerationFailure | null;
       readonly generationId?: string | null;
       readonly id: string;
+      readonly imageMetadata?: { readonly [x: string]: Schema.Json };
       readonly inputImages?: ReadonlyArray<ServerNotification__ImageGenerationInputImage>;
       readonly revisedPrompt?: string | null;
       readonly savedPath?: ServerNotification__AbsolutePathBuf | null;
@@ -24375,6 +25264,7 @@ export type ServerNotification__ThreadItem =
       readonly failure?: ServerNotification__ImageGenerationFailure | null;
       readonly generationId?: string | null;
       readonly id: string;
+      readonly imageMetadata?: { readonly [x: string]: Schema.Json };
       readonly inputImages?: ReadonlyArray<ServerNotification__ImageGenerationInputImage>;
       readonly revisedPrompt?: string | null;
       readonly savedPath?: ServerNotification__AbsolutePathBuf | null;
@@ -25121,10 +26011,18 @@ export const ServerNotification__ThreadItem = Schema.Union(
             ]),
           ),
           id: Schema.String,
+          imageMetadata: Schema.optionalKey(
+            Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" })).annotate(
+              {
+                description:
+                  "Per-image metadata selected by the backend for the receiving surface.",
+              },
+            ),
+          ),
           inputImages: Schema.optionalKey(
             Schema.Array(ServerNotification__ImageGenerationInputImage).annotate({
               description:
-                "Observed local inputs for a completed generation, absent on older items.",
+                "Observed file inputs for a completed generation, absent on older items.",
             }),
           ),
           revisedPrompt: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
@@ -25177,10 +26075,18 @@ export const ServerNotification__ThreadItem = Schema.Union(
             ]),
           ),
           id: Schema.String,
+          imageMetadata: Schema.optionalKey(
+            Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" })).annotate(
+              {
+                description:
+                  "Per-image metadata selected by the backend for the receiving surface.",
+              },
+            ),
+          ),
           inputImages: Schema.optionalKey(
             Schema.Array(ServerNotification__ImageGenerationInputImage).annotate({
               description:
-                "Observed local inputs for a completed generation, absent on older items.",
+                "Observed file inputs for a completed generation, absent on older items.",
             }),
           ),
           revisedPrompt: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
@@ -25340,7 +26246,6 @@ export type V2ConfigReadResponse__Config = {
   readonly approvals_reviewer?: V2ConfigReadResponse__ApprovalsReviewer | null;
   readonly apps?: V2ConfigReadResponse__AppsConfig | null;
   readonly browser_use?: V2ConfigReadResponse__BrowserUseConfig | null;
-  readonly client_search_provider?: V2ConfigReadResponse__WebSearchProvider | null;
   readonly compact_prompt?: string | null;
   readonly computer_use?: V2ConfigReadResponse__ComputerUseConfig | null;
   readonly desktop?: { readonly [x: string]: Schema.Json } | null;
@@ -25380,12 +26285,6 @@ export const V2ConfigReadResponse__Config = Schema.StructWithRest(
     apps: Schema.optionalKey(Schema.Union([V2ConfigReadResponse__AppsConfig, Schema.Null])),
     browser_use: Schema.optionalKey(
       Schema.Union([V2ConfigReadResponse__BrowserUseConfig, Schema.Null]),
-    ),
-    client_search_provider: Schema.optionalKey(
-      Schema.Union([V2ConfigReadResponse__WebSearchProvider, Schema.Null]).annotate({
-        description:
-          "Effective tools.client_search_provider hint. Model-selected providers take precedence.",
-      }),
     ),
     compact_prompt: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     computer_use: Schema.optionalKey(
@@ -25455,12 +26354,14 @@ export type V2ConfigRequirementsReadResponse__ConfigRequirements = {
   readonly additionalDeveloperInstructions?: string | null;
   readonly allowAppshots?: boolean | null;
   readonly allowBrowserAndComputerUse?: boolean | null;
+  readonly allowLocal?: boolean;
   readonly allowLoginShell?: boolean | null;
   readonly allowManagedHooksOnly?: boolean | null;
   readonly allowRemoteControl?: boolean | null;
   readonly allowedApprovalPolicies?: ReadonlyArray<V2ConfigRequirementsReadResponse__AskForApproval> | null;
   readonly allowedApprovalsReviewers?: ReadonlyArray<V2ConfigRequirementsReadResponse__ApprovalsReviewer> | null;
   readonly allowedLoginMethods?: ReadonlyArray<V2ConfigRequirementsReadResponse__ForcedLoginMethod> | null;
+  readonly allowedModelProviders?: ReadonlyArray<string> | null;
   readonly allowedPermissionProfiles?: { readonly [x: string]: boolean } | null;
   readonly allowedSandboxModes?: ReadonlyArray<V2ConfigRequirementsReadResponse__SandboxMode> | null;
   readonly allowedWebSearchModes?: ReadonlyArray<V2ConfigRequirementsReadResponse__WebSearchMode> | null;
@@ -25492,6 +26393,13 @@ export const V2ConfigRequirementsReadResponse__ConfigRequirements = Schema.Struc
     additionalDeveloperInstructions: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     allowAppshots: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Null])),
     allowBrowserAndComputerUse: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Null])),
+    allowLocal: Schema.optionalKey(
+      Schema.Boolean.annotate({
+        description:
+          "Whether managed requirements allow local Codex sessions. Defaults to true, including when an older server omits this field.",
+        default: true,
+      }),
+    ),
     allowLoginShell: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Null])),
     allowManagedHooksOnly: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Null])),
     allowRemoteControl: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Null])),
@@ -25509,6 +26417,14 @@ export const V2ConfigRequirementsReadResponse__ConfigRequirements = Schema.Struc
         Schema.Array(V2ConfigRequirementsReadResponse__ForcedLoginMethod).annotate({
           description:
             "Effective login methods after managed, forced-login, and workspace restrictions. An empty list permits no login method. Older servers may omit this field.",
+        }),
+        Schema.Null,
+      ]),
+    ),
+    allowedModelProviders: Schema.optionalKey(
+      Schema.Union([
+        Schema.Array(Schema.String).annotate({
+          description: "Permitted inference provider IDs. An empty list permits no inference.",
         }),
         Schema.Null,
       ]),
@@ -25723,6 +26639,33 @@ export const V2ThreadItemsReadResponse__ThreadItem = ServerNotification__ThreadI
 export type V2ThreadListResponse__ThreadItem = ServerNotification__ThreadItem;
 export const V2ThreadListResponse__ThreadItem = ServerNotification__ThreadItem;
 
+export type V2ThreadMetadataListResponse__ThreadMetadataEntry = {
+  readonly firstSeenOrdinal: number;
+  readonly record: V2ThreadMetadataListResponse__ThreadTurnMetadataRecord;
+  readonly sourceItemId?: string | null;
+  readonly turnId: string;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2ThreadMetadataListResponse__ThreadMetadataEntry = Schema.StructWithRest(
+  Schema.Struct({
+    firstSeenOrdinal: Schema.Number.annotate({
+      description: "Rollout ordinal of the originating item or completion event.",
+      format: "int64",
+    }).check(Schema.isInt().annotate({ expected: "an integer" })),
+    record: V2ThreadMetadataListResponse__ThreadTurnMetadataRecord,
+    sourceItemId: Schema.optionalKey(
+      Schema.Union([
+        Schema.String.annotate({
+          description:
+            "Original history item for disclosure. Null for facts captured at turn completion.",
+        }),
+        Schema.Null,
+      ]),
+    ),
+    turnId: Schema.String,
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({ identifier: "V2ThreadMetadataListResponse__ThreadMetadataEntry" });
+
 export type V2ThreadMetadataUpdateResponse__ThreadItem = ServerNotification__ThreadItem;
 export const V2ThreadMetadataUpdateResponse__ThreadItem = ServerNotification__ThreadItem;
 
@@ -25770,6 +26713,11 @@ export const V2ThreadStartResponse__ThreadItem = ServerNotification__ThreadItem;
 
 export type V2ThreadTimelineListResponse__ThreadItem = ServerNotification__ThreadItem;
 export const V2ThreadTimelineListResponse__ThreadItem = ServerNotification__ThreadItem;
+
+export type V2ThreadTurnsListResponse__ThreadMetadataEntry =
+  V2ThreadMetadataListResponse__ThreadMetadataEntry;
+export const V2ThreadTurnsListResponse__ThreadMetadataEntry =
+  V2ThreadMetadataListResponse__ThreadMetadataEntry;
 
 export type V2ThreadTurnsListResponse__ThreadItem = ServerNotification__ThreadItem;
 export const V2ThreadTurnsListResponse__ThreadItem = ServerNotification__ThreadItem;
@@ -25865,6 +26813,7 @@ export const ServerNotification__RequestPermissionProfile =
   PermissionsRequestApprovalParams__RequestPermissionProfile;
 
 export type ServerNotification__Turn = {
+  readonly clientTurnId?: string | null;
   readonly completedAt?: number | null;
   readonly durationMs?: number | null;
   readonly error?: ServerNotification__TurnError | null;
@@ -25877,6 +26826,14 @@ export type ServerNotification__Turn = {
 } & { readonly [x: string]: CodexJsonExtension };
 export const ServerNotification__Turn = Schema.StructWithRest(
   Schema.Struct({
+    clientTurnId: Schema.optionalKey(
+      Schema.Union([
+        Schema.String.annotate({
+          description: "Opaque identifier supplied by the caller when starting this turn, if any.",
+        }),
+        Schema.Null,
+      ]),
+    ),
     completedAt: Schema.optionalKey(
       Schema.Union([
         Schema.Number.annotate({
@@ -26232,8 +27189,28 @@ export const V2ThreadTimelineListResponse__ThreadTimelineEntry = Schema.Union(
   identifier: "V2ThreadTimelineListResponse__ThreadTimelineEntry",
 });
 
-export type V2ThreadTurnsListResponse__Turn = ServerNotification__Turn;
-export const V2ThreadTurnsListResponse__Turn = ServerNotification__Turn;
+export type V2ThreadTurnsListResponse__ThreadTurnMetadataPage = {
+  readonly data: ReadonlyArray<V2ThreadTurnsListResponse__ThreadMetadataEntry>;
+  readonly nextCursor?: string | null;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2ThreadTurnsListResponse__ThreadTurnMetadataPage = Schema.StructWithRest(
+  Schema.Struct({
+    data: Schema.Array(V2ThreadTurnsListResponse__ThreadMetadataEntry),
+    nextCursor: Schema.optionalKey(
+      Schema.Union([
+        Schema.String.annotate({
+          description:
+            "Continue with `thread/metadata/list` in the same scope. Null marks the end.",
+        }),
+        Schema.Null,
+      ]),
+    ),
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({
+  description: "A page of facts. Multiple entries can refer to the same original item.",
+  identifier: "V2ThreadTurnsListResponse__ThreadTurnMetadataPage",
+});
 
 export type V2ThreadUnarchiveResponse__Turn = ServerNotification__Turn;
 export const V2ThreadUnarchiveResponse__Turn = ServerNotification__Turn;
@@ -26422,6 +27399,7 @@ export type ServerNotification__Thread = {
   readonly createdAt: number;
   readonly cwd: ServerNotification__AbsolutePathBuf;
   readonly daybreakEnabled?: boolean | null;
+  readonly daybreakProgramPropagationEnrolled?: boolean | null;
   readonly environments?: ReadonlyArray<ServerNotification__ThreadEnvironment> | null;
   readonly ephemeral: boolean;
   readonly extra?: ServerNotification__ThreadExtra | null;
@@ -26503,11 +27481,20 @@ export const ServerNotification__Thread = Schema.StructWithRest(
         Schema.Null,
       ]),
     ),
+    daybreakProgramPropagationEnrolled: Schema.optionalKey(
+      Schema.Union([
+        Schema.Boolean.annotate({
+          description:
+            "Whether the live thread joined the Daybreak propagation experiment at startup. Null when only stored metadata is available. Older servers can omit this field.",
+        }),
+        Schema.Null,
+      ]),
+    ),
     environments: Schema.optionalKey(
       Schema.Union([
         Schema.Array(ServerNotification__ThreadEnvironment).annotate({
           description:
-            "Current environments for a loaded thread, in priority order, primary first. `null` means the thread is not loaded or the server does not expose its selection. An empty list means no environments are selected. This does not report connection status.",
+            "Current environments for a loaded thread. Only a sole selection is the default. `null` means the thread is not loaded or the server does not expose its selection. An empty list means no environments are selected. This does not report connection status.",
         }),
         Schema.Null,
       ]),
@@ -26874,6 +27861,96 @@ export const V2ThreadStartedNotification__Thread = ServerNotification__Thread;
 
 export type V2ThreadStartResponse__Thread = ServerNotification__Thread;
 export const V2ThreadStartResponse__Thread = ServerNotification__Thread;
+
+export type V2ThreadTurnsListResponse__ThreadTurnsListTurn = {
+  readonly clientTurnId?: string | null;
+  readonly completedAt?: number | null;
+  readonly durationMs?: number | null;
+  readonly error?: V2ThreadTurnsListResponse__TurnError | null;
+  readonly id: string;
+  readonly items: ReadonlyArray<V2ThreadTurnsListResponse__ThreadItem>;
+  readonly itemsView?: V2ThreadTurnsListResponse__TurnItemsView;
+  readonly metadata?: V2ThreadTurnsListResponse__ThreadTurnMetadataPage | null;
+  readonly rootTurnId?: string | null;
+  readonly startedAt?: number | null;
+  readonly status: V2ThreadTurnsListResponse__TurnStatus;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2ThreadTurnsListResponse__ThreadTurnsListTurn = Schema.StructWithRest(
+  Schema.Struct({
+    clientTurnId: Schema.optionalKey(
+      Schema.Union([
+        Schema.String.annotate({
+          description: "Opaque identifier supplied by the caller when starting this turn, if any.",
+        }),
+        Schema.Null,
+      ]),
+    ),
+    completedAt: Schema.optionalKey(
+      Schema.Union([
+        Schema.Number.annotate({
+          description: "Unix timestamp (in seconds) when the turn completed.",
+          format: "int64",
+        }).check(Schema.isInt().annotate({ expected: "an integer" })),
+        Schema.Null,
+      ]),
+    ),
+    durationMs: Schema.optionalKey(
+      Schema.Union([
+        Schema.Number.annotate({
+          description: "Duration between turn start and completion in milliseconds, if known.",
+          format: "int64",
+        }).check(Schema.isInt().annotate({ expected: "an integer" })),
+        Schema.Null,
+      ]),
+    ),
+    error: Schema.optionalKey(
+      Schema.Union([V2ThreadTurnsListResponse__TurnError, Schema.Null]).annotate({
+        description: "Error associated with a failed or interrupted turn.",
+      }),
+    ),
+    id: Schema.String.annotate({
+      description: "Identifier for this turn. Codex-generated turn IDs are UUIDv7.",
+    }),
+    items: Schema.Array(V2ThreadTurnsListResponse__ThreadItem).annotate({
+      description: "Thread items currently included in this turn payload.",
+    }),
+    itemsView: Schema.optionalKey(
+      Schema.suspend(
+        (): Schema.Codec<V2ThreadTurnsListResponse__TurnItemsView> =>
+          V2ThreadTurnsListResponse__TurnItemsView,
+      ).annotate({
+        description: "Describes how much of `items` has been loaded for this turn.",
+        default: "full",
+      }),
+    ),
+    metadata: Schema.optionalKey(
+      Schema.Union([V2ThreadTurnsListResponse__ThreadTurnMetadataPage, Schema.Null]).annotate({
+        description:
+          "First page of metadata for this turn. Null means metadata is unavailable. An empty page with no continuation means extraction found no records. Continue via `thread/metadata/list` with this turn ID and the page's cursor.",
+      }),
+    ),
+    rootTurnId: Schema.optionalKey(
+      Schema.Union([
+        Schema.String.annotate({
+          description:
+            "ID of the first turn in the chain of work that led to this turn. Pass this as `rootTurnId` when starting work on behalf of this turn. May be null in older history or a `review/start` response.",
+        }),
+        Schema.Null,
+      ]),
+    ),
+    startedAt: Schema.optionalKey(
+      Schema.Union([
+        Schema.Number.annotate({
+          description: "Unix timestamp (in seconds) when the turn started.",
+          format: "int64",
+        }).check(Schema.isInt().annotate({ expected: "an integer" })),
+        Schema.Null,
+      ]),
+    ),
+    status: V2ThreadTurnsListResponse__TurnStatus,
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({ identifier: "V2ThreadTurnsListResponse__ThreadTurnsListTurn" });
 
 export type V2ThreadUnarchiveResponse__Thread = ServerNotification__Thread;
 export const V2ThreadUnarchiveResponse__Thread = ServerNotification__Thread;
@@ -27493,6 +28570,11 @@ export type ClientRequest =
     } & { readonly [x: string]: CodexJsonExtension })
   | ({
       readonly id: ClientRequest__RequestId;
+      readonly method: "thread/environment/attach";
+      readonly params: ClientRequest__ThreadEnvironmentAttachParams;
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({
+      readonly id: ClientRequest__RequestId;
       readonly method: "thread/settings/update";
       readonly params: ClientRequest__ThreadSettingsUpdateParams;
     } & { readonly [x: string]: CodexJsonExtension })
@@ -27668,6 +28750,11 @@ export type ClientRequest =
     } & { readonly [x: string]: CodexJsonExtension })
   | ({
       readonly id: ClientRequest__RequestId;
+      readonly method: "thread/metadata/list";
+      readonly params: ClientRequest__ThreadMetadataListParams;
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({
+      readonly id: ClientRequest__RequestId;
       readonly method: "thread/items/list";
       readonly params: ClientRequest__ThreadItemsListParams;
     } & { readonly [x: string]: CodexJsonExtension })
@@ -27805,6 +28892,11 @@ export type ClientRequest =
       readonly id: ClientRequest__RequestId;
       readonly method: "fs/createDirectory";
       readonly params: ClientRequest__FsCreateDirectoryParams;
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({
+      readonly id: ClientRequest__RequestId;
+      readonly method: "fs/createUniqueDirectory";
+      readonly params: ClientRequest__FsCreateUniqueDirectoryParams;
     } & { readonly [x: string]: CodexJsonExtension })
   | ({
       readonly id: ClientRequest__RequestId;
@@ -28140,6 +29232,16 @@ export type ClientRequest =
       readonly id: ClientRequest__RequestId;
       readonly method: "account/usage/read";
       readonly params?: ClientRequest__GetAccountTokenUsageParams | null;
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({
+      readonly id: ClientRequest__RequestId;
+      readonly method: "account/voiceSettings/read";
+      readonly params?: ClientRequest__AccountVoiceSettingsReadParams | null;
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({
+      readonly id: ClientRequest__RequestId;
+      readonly method: "account/voiceSettings/write";
+      readonly params: ClientRequest__AccountVoiceSettingsWriteParams;
     } & { readonly [x: string]: CodexJsonExtension })
   | ({
       readonly id: ClientRequest__RequestId;
@@ -28608,6 +29710,19 @@ export const ClientRequest = Schema.Union(
     Schema.StructWithRest(
       Schema.Struct({
         id: ClientRequest__RequestId,
+        method: Schema.Literal("thread/environment/attach").annotate({
+          title: "Thread/environment/attachRequestMethod",
+        }),
+        params: ClientRequest__ThreadEnvironmentAttachParams,
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({
+      title: "Thread/environment/attachRequest",
+      description: "Add a prepared environment to a thread with an active turn (stdio host only).",
+    }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        id: ClientRequest__RequestId,
         method: Schema.Literal("thread/settings/update").annotate({
           title: "Thread/settings/updateRequestMethod",
         }),
@@ -28942,6 +30057,16 @@ export const ClientRequest = Schema.Union(
     Schema.StructWithRest(
       Schema.Struct({
         id: ClientRequest__RequestId,
+        method: Schema.Literal("thread/metadata/list").annotate({
+          title: "Thread/metadata/listRequestMethod",
+        }),
+        params: ClientRequest__ThreadMetadataListParams,
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "Thread/metadata/listRequest" }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        id: ClientRequest__RequestId,
         method: Schema.Literal("thread/items/list").annotate({
           title: "Thread/items/listRequestMethod",
         }),
@@ -28970,7 +30095,8 @@ export const ClientRequest = Schema.Union(
       [Schema.Record(Schema.String, CodexJsonExtension)],
     ).annotate({
       title: "Thread/guardianReviewRequest",
-      description: "Review the idle thread's final injected exec_command without executing it.",
+      description:
+        "Assess a supplied tool call against an idle thread's history without executing it.",
     }),
     Schema.StructWithRest(
       Schema.Struct({
@@ -29206,6 +30332,16 @@ export const ClientRequest = Schema.Union(
       }),
       [Schema.Record(Schema.String, CodexJsonExtension)],
     ).annotate({ title: "Fs/createDirectoryRequest" }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        id: ClientRequest__RequestId,
+        method: Schema.Literal("fs/createUniqueDirectory").annotate({
+          title: "Fs/createUniqueDirectoryRequestMethod",
+        }),
+        params: ClientRequest__FsCreateUniqueDirectoryParams,
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "Fs/createUniqueDirectoryRequest" }),
     Schema.StructWithRest(
       Schema.Struct({
         id: ClientRequest__RequestId,
@@ -29882,6 +31018,28 @@ export const ClientRequest = Schema.Union(
     Schema.StructWithRest(
       Schema.Struct({
         id: ClientRequest__RequestId,
+        method: Schema.Literal("account/voiceSettings/read").annotate({
+          title: "Account/voiceSettings/readRequestMethod",
+        }),
+        params: Schema.optionalKey(
+          Schema.Union([ClientRequest__AccountVoiceSettingsReadParams, Schema.Null]),
+        ),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "Account/voiceSettings/readRequest" }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        id: ClientRequest__RequestId,
+        method: Schema.Literal("account/voiceSettings/write").annotate({
+          title: "Account/voiceSettings/writeRequestMethod",
+        }),
+        params: ClientRequest__AccountVoiceSettingsWriteParams,
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "Account/voiceSettings/writeRequest" }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        id: ClientRequest__RequestId,
         method: Schema.Literal("account/workspaceMessages/read").annotate({
           title: "Account/workspaceMessages/readRequestMethod",
         }),
@@ -30285,6 +31443,7 @@ export type DynamicToolCallParams = {
   readonly arguments: Schema.Json;
   readonly callId: string;
   readonly namespace?: string | null;
+  readonly supportedResultFormat?: DynamicToolCallParams__DynamicToolResultFormat | null;
   readonly threadId: string;
   readonly tool: string;
   readonly turnId: string;
@@ -30294,6 +31453,11 @@ export const DynamicToolCallParams = Schema.StructWithRest(
     arguments: Schema.Json.annotate({ expected: "JSON value" }),
     callId: Schema.String,
     namespace: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    supportedResultFormat: Schema.optionalKey(
+      Schema.Union([DynamicToolCallParams__DynamicToolResultFormat, Schema.Null]).annotate({
+        description: "Optional response format supported by the runtime serving this call.",
+      }),
+    ),
     threadId: Schema.String,
     tool: Schema.String,
     turnId: Schema.String,
@@ -30301,17 +31465,72 @@ export const DynamicToolCallParams = Schema.StructWithRest(
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ title: "DynamicToolCallParams" });
 
-export type DynamicToolCallResponse = {
+export type DynamicToolCallResponse =
+  | ({
+      readonly contentItems: ReadonlyArray<DynamicToolCallResponse__DynamicToolCallOutputContentItem>;
+      readonly success: boolean;
+      readonly structuredContent?: never;
+      readonly errorMessage?: never;
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({
+      readonly structuredContent: Schema.Json;
+      readonly success: boolean;
+      readonly contentItems?: never;
+      readonly errorMessage?: never;
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({
+      readonly errorMessage: string;
+      readonly success: false;
+      readonly contentItems?: never;
+      readonly structuredContent?: never;
+    } & { readonly [x: string]: CodexJsonExtension });
+export const DynamicToolCallResponse = Schema.Union(
+  [
+    Schema.StructWithRest(
+      Schema.Struct({
+        contentItems: Schema.Array(DynamicToolCallResponse__DynamicToolCallOutputContentItem),
+        success: Schema.Boolean,
+        structuredContent: Schema.optionalKey(Schema.Never),
+        errorMessage: Schema.optionalKey(Schema.Never),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ),
+    Schema.StructWithRest(
+      Schema.Struct({
+        structuredContent: Schema.Json.annotate({ expected: "JSON value" }),
+        success: Schema.Boolean,
+        contentItems: Schema.optionalKey(Schema.Never),
+        errorMessage: Schema.optionalKey(Schema.Never),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ),
+    Schema.StructWithRest(
+      Schema.Struct({
+        errorMessage: Schema.String,
+        success: Schema.Literal(false),
+        contentItems: Schema.optionalKey(Schema.Never),
+        structuredContent: Schema.optionalKey(Schema.Never),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ),
+  ],
+  { mode: "oneOf" },
+).annotate({
+  title: "DynamicToolCallResult",
+  description: "A dynamic tool reply carrying content items, structured JSON, or an error message.",
+});
+
+export type DynamicToolCallResponse__DynamicToolCallContentItems = {
   readonly contentItems: ReadonlyArray<DynamicToolCallResponse__DynamicToolCallOutputContentItem>;
   readonly success: boolean;
 } & { readonly [x: string]: CodexJsonExtension };
-export const DynamicToolCallResponse = Schema.StructWithRest(
+export const DynamicToolCallResponse__DynamicToolCallContentItems = Schema.StructWithRest(
   Schema.Struct({
     contentItems: Schema.Array(DynamicToolCallResponse__DynamicToolCallOutputContentItem),
     success: Schema.Boolean,
   }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
-).annotate({ title: "DynamicToolCallResponse" });
+);
 
 export type ExecCommandApprovalParams = {
   readonly approvalId?: string | null;
@@ -31056,6 +32275,11 @@ export type ServerNotification =
       readonly emittedAtMs?: number;
     } & { readonly [x: string]: CodexJsonExtension })
   | ({
+      readonly method: "thread/sample/textDelta";
+      readonly params: ServerNotification__ThreadSampleTextDeltaNotification;
+      readonly emittedAtMs?: number;
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({
       readonly method: "turn/started";
       readonly params: ServerNotification__TurnStartedNotification;
       readonly emittedAtMs?: number;
@@ -31743,6 +32967,22 @@ export const ServerNotification = Schema.Union(
       }),
       [Schema.Record(Schema.String, CodexJsonExtension)],
     ).annotate({ title: "Thread/tokenUsage/updatedNotification" }),
+    Schema.StructWithRest(
+      Schema.Struct({
+        method: Schema.Literal("thread/sample/textDelta").annotate({
+          title: "Thread/sample/textDeltaNotificationMethod",
+        }),
+        params: ServerNotification__ThreadSampleTextDeltaNotification,
+        emittedAtMs: Schema.optionalKey(
+          Schema.Number.annotate({
+            description:
+              "Unix timestamp (in milliseconds) when app-server emitted this notification.",
+            format: "int64",
+          }).check(Schema.isInt().annotate({ expected: "an integer" })),
+        ),
+      }),
+      [Schema.Record(Schema.String, CodexJsonExtension)],
+    ).annotate({ title: "Thread/sample/textDeltaNotification" }),
     Schema.StructWithRest(
       Schema.Struct({
         method: Schema.Literal("turn/started").annotate({
@@ -33191,6 +34431,32 @@ export const V2AccountUpdatedNotification = Schema.StructWithRest(
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ title: "AccountUpdatedNotification" });
 
+export type V2AccountVoiceSettingsReadResponse = {
+  readonly selected: string;
+  readonly voices: ReadonlyArray<V2AccountVoiceSettingsReadResponse__AccountVoiceOption>;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2AccountVoiceSettingsReadResponse = Schema.StructWithRest(
+  Schema.Struct({
+    selected: Schema.String,
+    voices: Schema.Array(V2AccountVoiceSettingsReadResponse__AccountVoiceOption),
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({ title: "AccountVoiceSettingsReadResponse" });
+
+export type V2AccountVoiceSettingsWriteParams = { readonly voice: string } & {
+  readonly [x: string]: CodexJsonExtension;
+};
+export const V2AccountVoiceSettingsWriteParams = Schema.StructWithRest(
+  Schema.Struct({ voice: Schema.String }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({ title: "AccountVoiceSettingsWriteParams" });
+
+export type V2AccountVoiceSettingsWriteResponse = { readonly [x: string]: Schema.Json };
+export const V2AccountVoiceSettingsWriteResponse = Schema.Record(
+  Schema.String,
+  Schema.Json.annotate({ expected: "JSON value" }),
+).annotate({ title: "AccountVoiceSettingsWriteResponse" });
+
 export type V2AgentMessageDeltaNotification = {
   readonly delta: string;
   readonly itemId: string;
@@ -33433,17 +34699,27 @@ export const V2BedrockDiscoverResponse = Schema.StructWithRest(
 ).annotate({ title: "BedrockDiscoverResponse" });
 
 export type V2BedrockSetupParams =
-  | ({ readonly profile: string; readonly region: string; readonly type: "profile" } & {
-      readonly [x: string]: CodexJsonExtension;
-    })
-  | ({ readonly region: string; readonly type: "environment" } & {
-      readonly [x: string]: CodexJsonExtension;
-    });
+  | ({
+      readonly profile: string;
+      readonly providerId?: V2BedrockSetupParams__BedrockProviderId | null;
+      readonly region: string;
+      readonly type: "profile";
+    } & { readonly [x: string]: CodexJsonExtension })
+  | ({
+      readonly providerId?: V2BedrockSetupParams__BedrockProviderId | null;
+      readonly region: string;
+      readonly type: "environment";
+    } & { readonly [x: string]: CodexJsonExtension });
 export const V2BedrockSetupParams = Schema.Union(
   [
     Schema.StructWithRest(
       Schema.Struct({
         profile: Schema.String,
+        providerId: Schema.optionalKey(
+          Schema.Union([V2BedrockSetupParams__BedrockProviderId, Schema.Null]).annotate({
+            description: "Defaults to Amazon Bedrock Mantle when omitted.",
+          }),
+        ),
         region: Schema.String,
         type: Schema.Literal("profile").annotate({ title: "Profilev2::BedrockSetupParamsType" }),
       }),
@@ -33451,6 +34727,11 @@ export const V2BedrockSetupParams = Schema.Union(
     ).annotate({ title: "Profilev2::BedrockSetupParams" }),
     Schema.StructWithRest(
       Schema.Struct({
+        providerId: Schema.optionalKey(
+          Schema.Union([V2BedrockSetupParams__BedrockProviderId, Schema.Null]).annotate({
+            description: "Defaults to Amazon Bedrock Mantle when omitted.",
+          }),
+        ),
         region: Schema.String,
         type: Schema.Literal("environment").annotate({
           title: "Environmentv2::BedrockSetupParamsType",
@@ -33921,12 +35202,16 @@ export const V2ConfigReadResponse__AppLinkConfig = Schema.StructWithRest(
 
 export type V2ConfigReadResponse__AppToolConfig = {
   readonly approval_mode?: V2ConfigReadResponse__AppToolApproval | null;
+  readonly approvals_reviewer?: V2ConfigReadResponse__ApprovalsReviewer | null;
   readonly enabled?: boolean | null;
 } & { readonly [x: string]: CodexJsonExtension };
 export const V2ConfigReadResponse__AppToolConfig = Schema.StructWithRest(
   Schema.Struct({
     approval_mode: Schema.optionalKey(
       Schema.Union([V2ConfigReadResponse__AppToolApproval, Schema.Null]),
+    ),
+    approvals_reviewer: Schema.optionalKey(
+      Schema.Union([V2ConfigReadResponse__ApprovalsReviewer, Schema.Null]),
     ),
     enabled: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Null])),
   }),
@@ -34766,6 +36051,65 @@ export const V2FsCreateDirectoryResponse = Schema.Record(
   description: "Successful response for `fs/createDirectory`.",
 });
 
+export type V2FsCreateUniqueDirectoryParams = {
+  readonly path: string;
+  readonly resolveSymlinksThrough?: string | null;
+  readonly subdirectories?: ReadonlyArray<string> | null;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2FsCreateUniqueDirectoryParams = Schema.StructWithRest(
+  Schema.Struct({
+    path: Schema.String.annotate({
+      description:
+        "Preferred absolute path. Missing ancestors are created. The final component can be up to 218 UTF-8 bytes. Collisions try `-2` through `-100`, then UUID suffixes.",
+    }),
+    resolveSymlinksThrough: Schema.optionalKey(
+      Schema.Union([
+        Schema.String.annotate({
+          description:
+            "Absolute ancestor of `path` through which symlinks may be resolved. By default, all components are traversed without following symlinks.",
+        }),
+        Schema.Null,
+      ]),
+    ),
+    subdirectories: Schema.optionalKey(
+      Schema.Union([
+        Schema.Array(Schema.String).annotate({
+          description:
+            "Up to 16 distinct immediate child directories to create after claiming the name.",
+        }),
+        Schema.Null,
+      ]),
+    ),
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({
+  title: "FsCreateUniqueDirectoryParams",
+  description: "Claim a new directory at the preferred path, adding a suffix on collision.",
+});
+
+export type V2FsCreateUniqueDirectoryResponse = {
+  readonly path: V2FsCreateUniqueDirectoryResponse__AbsolutePathBuf;
+  readonly subdirectoriesCreated: boolean;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2FsCreateUniqueDirectoryResponse = Schema.StructWithRest(
+  Schema.Struct({
+    path: Schema.suspend(
+      (): Schema.Codec<V2FsCreateUniqueDirectoryResponse__AbsolutePathBuf> =>
+        V2FsCreateUniqueDirectoryResponse__AbsolutePathBuf,
+    ).annotate({
+      description: "Absolute path of the newly claimed directory under the resolved parent.",
+    }),
+    subdirectoriesCreated: Schema.Boolean.annotate({
+      description:
+        "True if all requested children were created, including when none were requested. On partial failure, the directory and any successful children are retained.",
+    }),
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({
+  title: "FsCreateUniqueDirectoryResponse",
+  description: "Result of `fs/createUniqueDirectory`.",
+});
+
 export type V2FsGetMetadataParams = { readonly path: V2FsGetMetadataParams__AbsolutePathBuf } & {
   readonly [x: string]: CodexJsonExtension;
 };
@@ -34785,6 +36129,7 @@ export type V2FsGetMetadataResponse = {
   readonly isFile: boolean;
   readonly isSymlink: boolean;
   readonly modifiedAtMs: number;
+  readonly sizeBytes?: number | null;
 } & { readonly [x: string]: CodexJsonExtension };
 export const V2FsGetMetadataResponse = Schema.StructWithRest(
   Schema.Struct({
@@ -34805,6 +36150,22 @@ export const V2FsGetMetadataResponse = Schema.StructWithRest(
       description: "File modification time in Unix milliseconds when available, otherwise `0`.",
       format: "int64",
     }).check(Schema.isInt().annotate({ expected: "an integer" })),
+    sizeBytes: Schema.optionalKey(
+      Schema.Union([
+        Schema.Number.annotate({
+          description:
+            "Size in bytes if the path resolves to a regular file, otherwise null. Older servers omit this field.",
+          format: "uint64",
+        })
+          .check(Schema.isInt().annotate({ expected: "an integer" }))
+          .check(
+            Schema.isGreaterThanOrEqualTo(0).annotate({
+              expected: "a value greater than or equal to 0",
+            }),
+          ),
+        Schema.Null,
+      ]),
+    ),
   }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({
@@ -35466,6 +36827,7 @@ export const V2ItemStartedNotification = Schema.StructWithRest(
 ).annotate({ title: "ItemStartedNotification" });
 
 export type V2ListMcpServerStatusParams = {
+  readonly connectorId?: string | null;
   readonly cursor?: string | null;
   readonly detail?: V2ListMcpServerStatusParams__McpServerStatusDetail | null;
   readonly environmentId?: string | null;
@@ -35475,6 +36837,15 @@ export type V2ListMcpServerStatusParams = {
 } & { readonly [x: string]: CodexJsonExtension };
 export const V2ListMcpServerStatusParams = Schema.StructWithRest(
   Schema.Struct({
+    connectorId: Schema.optionalKey(
+      Schema.Union([
+        Schema.String.annotate({
+          description:
+            "Return only tools whose `_meta.connector_id` or `_meta.connectorId` equals this ID. Selected servers with no matching tools still appear on the page.",
+        }),
+        Schema.Null,
+      ]),
+    ),
     cursor: Schema.optionalKey(
       Schema.Union([
         Schema.String.annotate({
@@ -35564,11 +36935,15 @@ export type V2LoginAccountParams =
       readonly chatgptPlanType?: string | null;
       readonly type: "chatgptAuthTokens";
     } & { readonly [x: string]: CodexJsonExtension })
-  | ({ readonly apiKey: string; readonly region: string; readonly type: "amazonBedrock" } & {
-      readonly [x: string]: CodexJsonExtension;
-    })
+  | ({
+      readonly apiKey: string;
+      readonly providerId?: V2LoginAccountParams__BedrockProviderId | null;
+      readonly region: string;
+      readonly type: "amazonBedrock";
+    } & { readonly [x: string]: CodexJsonExtension })
   | ({
       readonly accessKeyId: string;
+      readonly providerId?: V2LoginAccountParams__BedrockProviderId | null;
       readonly region: string;
       readonly secretAccessKey: string;
       readonly sessionToken?: string | null;
@@ -35633,6 +37008,11 @@ export const V2LoginAccountParams = Schema.Union(
     Schema.StructWithRest(
       Schema.Struct({
         apiKey: Schema.String,
+        providerId: Schema.optionalKey(
+          Schema.Union([V2LoginAccountParams__BedrockProviderId, Schema.Null]).annotate({
+            description: "Defaults to Amazon Bedrock Mantle when omitted.",
+          }),
+        ),
         region: Schema.String,
         type: Schema.Literal("amazonBedrock").annotate({
           title: "AmazonBedrockv2::LoginAccountParamsType",
@@ -35646,6 +37026,11 @@ export const V2LoginAccountParams = Schema.Union(
     Schema.StructWithRest(
       Schema.Struct({
         accessKeyId: Schema.String,
+        providerId: Schema.optionalKey(
+          Schema.Union([V2LoginAccountParams__BedrockProviderId, Schema.Null]).annotate({
+            description: "Defaults to Amazon Bedrock Mantle when omitted.",
+          }),
+        ),
         region: Schema.String,
         secretAccessKey: Schema.String,
         sessionToken: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
@@ -36024,6 +37409,7 @@ export const V2McpServerRefreshResponse = Schema.Record(
 ).annotate({ title: "McpServerRefreshResponse" });
 
 export type V2McpServerStatusUpdatedNotification = {
+  readonly durationMs?: number | null;
   readonly environmentId?: string | null;
   readonly error?: string | null;
   readonly failureReason?: V2McpServerStatusUpdatedNotification__McpServerStartupFailureReason | null;
@@ -36033,6 +37419,22 @@ export type V2McpServerStatusUpdatedNotification = {
 } & { readonly [x: string]: CodexJsonExtension };
 export const V2McpServerStatusUpdatedNotification = Schema.StructWithRest(
   Schema.Struct({
+    durationMs: Schema.optionalKey(
+      Schema.Union([
+        Schema.Number.annotate({
+          description:
+            "Elapsed startup time for a measured attempt. Older servers omit this field.",
+          format: "uint64",
+        })
+          .check(Schema.isInt().annotate({ expected: "an integer" }))
+          .check(
+            Schema.isGreaterThanOrEqualTo(0).annotate({
+              expected: "a value greater than or equal to 0",
+            }),
+          ),
+        Schema.Null,
+      ]),
+    ),
     environmentId: Schema.optionalKey(
       Schema.Union([
         Schema.String.annotate({
@@ -36435,6 +37837,13 @@ export const V2ModelVerificationNotification = Schema.StructWithRest(
   }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ title: "ModelVerificationNotification" });
+
+export type V2NullableAccountVoiceSettingsReadParams =
+  V2NullableAccountVoiceSettingsReadParams__AccountVoiceSettingsReadParams | null;
+export const V2NullableAccountVoiceSettingsReadParams = Schema.Union([
+  V2NullableAccountVoiceSettingsReadParams__AccountVoiceSettingsReadParams,
+  Schema.Null,
+]).annotate({ title: "Nullable_AccountVoiceSettingsReadParams" });
 
 export type V2NullableGatewayOAuthLoginParams =
   V2NullableGatewayOAuthLoginParams__GatewayOAuthLoginParams | null;
@@ -37849,6 +39258,23 @@ export const V2SkillsListResponse = Schema.StructWithRest(
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ title: "SkillsListResponse" });
 
+export type V2StartupGatewayOAuthChangedNotification = {
+  readonly authUrl: string;
+  readonly status: V2StartupGatewayOAuthChangedNotification__GatewayOAuthStatus;
+  readonly target: V2StartupGatewayOAuthChangedNotification__GatewayOAuthTarget;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2StartupGatewayOAuthChangedNotification = Schema.StructWithRest(
+  Schema.Struct({
+    authUrl: Schema.String,
+    status: V2StartupGatewayOAuthChangedNotification__GatewayOAuthStatus,
+    target: V2StartupGatewayOAuthChangedNotification__GatewayOAuthTarget,
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({
+  title: "StartupGatewayOAuthChangedNotification",
+  description: "Browser handoff on the dedicated `--startup-oauth` connection.",
+});
+
 export type V2StrictReviewRequiredNotification = {
   readonly startedAtMs: number;
   readonly threadId: string;
@@ -38254,11 +39680,22 @@ export const V2ThreadDeletedNotification = Schema.StructWithRest(
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ title: "ThreadDeletedNotification" });
 
-export type V2ThreadDeleteParams = { readonly threadId: string } & {
-  readonly [x: string]: CodexJsonExtension;
-};
+export type V2ThreadDeleteParams = {
+  readonly savedSideChatIds?: ReadonlyArray<string> | null;
+  readonly threadId: string;
+} & { readonly [x: string]: CodexJsonExtension };
 export const V2ThreadDeleteParams = Schema.StructWithRest(
-  Schema.Struct({ threadId: Schema.String }),
+  Schema.Struct({
+    savedSideChatIds: Schema.optionalKey(
+      Schema.Union([
+        Schema.Array(Schema.String).annotate({
+          description: "Verified saved TUI side chats to include in the same deletion.",
+        }),
+        Schema.Null,
+      ]),
+    ),
+    threadId: Schema.String,
+  }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ title: "ThreadDeleteParams" });
 
@@ -38267,6 +39704,31 @@ export const V2ThreadDeleteResponse = Schema.Record(
   Schema.String,
   Schema.Json.annotate({ expected: "JSON value" }),
 ).annotate({ title: "ThreadDeleteResponse" });
+
+export type V2ThreadEnvironmentAttachParams = {
+  readonly cwd: V2ThreadEnvironmentAttachParams__LegacyAppPathString;
+  readonly environmentId: string;
+  readonly threadId: string;
+  readonly turnId: string;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2ThreadEnvironmentAttachParams = Schema.StructWithRest(
+  Schema.Struct({
+    cwd: V2ThreadEnvironmentAttachParams__LegacyAppPathString,
+    environmentId: Schema.String,
+    threadId: Schema.String,
+    turnId: Schema.String,
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({
+  title: "ThreadEnvironmentAttachParams",
+  description: "Add a prepared environment to a thread during the specified active turn.",
+});
+
+export type V2ThreadEnvironmentAttachResponse = { readonly [x: string]: Schema.Json };
+export const V2ThreadEnvironmentAttachResponse = Schema.Record(
+  Schema.String,
+  Schema.Json.annotate({ expected: "JSON value" }),
+).annotate({ title: "ThreadEnvironmentAttachResponse" });
 
 export type V2ThreadForkParams = {
   readonly approvalPolicy?: V2ThreadForkParams__AskForApproval | null;
@@ -38292,6 +39754,7 @@ export type V2ThreadForkParams = {
   readonly serviceTier?: string | null;
   readonly threadId: string;
   readonly threadSource?: V2ThreadForkParams__ThreadSource | null;
+  readonly useSearchMcp?: boolean | null;
 } & { readonly [x: string]: CodexJsonExtension };
 export const V2ThreadForkParams = Schema.StructWithRest(
   Schema.Struct({
@@ -38404,6 +39867,15 @@ export const V2ThreadForkParams = Schema.StructWithRest(
         description:
           "Optional client-supplied analytics source classification for this forked thread.",
       }),
+    ),
+    useSearchMcp: Schema.optionalKey(
+      Schema.Union([
+        Schema.Boolean.annotate({
+          description:
+            "Select MCP with true or native web search with false. If Apps is unavailable or managed settings require standalone search, Core uses native routing, including its existing hosted fallback. Omit to use existing routing.",
+        }),
+        Schema.Null,
+      ]),
     ),
   }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
@@ -38593,33 +40065,47 @@ export const V2ThreadGoalUpdatedNotification = Schema.StructWithRest(
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ title: "ThreadGoalUpdatedNotification" });
 
-export type V2ThreadGuardianReviewParams = { readonly threadId: string } & {
-  readonly [x: string]: CodexJsonExtension;
-};
+export type V2ThreadGuardianReviewParams = {
+  readonly rootEvidence?: V2ThreadGuardianReviewParams__GuardianRootEvidence | null;
+  readonly threadId: string;
+  readonly toolCall: V2ThreadGuardianReviewParams__ResponseItem;
+} & { readonly [x: string]: CodexJsonExtension };
 export const V2ThreadGuardianReviewParams = Schema.StructWithRest(
-  Schema.Struct({ threadId: Schema.String }),
+  Schema.Struct({
+    rootEvidence: Schema.optionalKey(
+      Schema.Union([V2ThreadGuardianReviewParams__GuardianRootEvidence, Schema.Null]).annotate({
+        description:
+          "Supply parent evidence for the injected worker history on an ephemeral thread.",
+      }),
+    ),
+    threadId: Schema.String,
+    toolCall: Schema.suspend(
+      (): Schema.Codec<V2ThreadGuardianReviewParams__ResponseItem> =>
+        V2ThreadGuardianReviewParams__ResponseItem,
+    ).annotate({
+      description:
+        "A plaintext Responses API function_call or custom_tool_call to assess against the idle thread's history. The call is neither appended nor executed.",
+    }),
+  }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({
   title: "ThreadGuardianReviewParams",
   description:
-    "Calling `thread/guardianReview` subscribes the connection to the thread. The subscription remains after the review completes, keeping the thread loaded until the client calls `thread/unsubscribe` or disconnects. Sequential calls on the same loaded thread can reuse Guardian history across direct reviews and live approvals. The reviewer keeps a separate conversation from the actor and follows the parent thread's normal persistence settings. A retry evaluates the final call again under the current policy.",
+    "Calling `thread/guardianReview` subscribes the connection to the thread. The subscription remains after the review completes, keeping the thread loaded until the client calls `thread/unsubscribe` or disconnects. Sequential calls on the same loaded thread can reuse Guardian history across direct reviews and live approvals. The reviewer keeps a separate conversation from the actor and follows the parent thread's normal persistence settings. A retry evaluates the supplied call again under the current policy.",
 });
 
 export type V2ThreadGuardianReviewResponse = {
-  readonly assessment?: V2ThreadGuardianReviewResponse__ThreadGuardianAssessment | null;
+  readonly assessment: V2ThreadGuardianReviewResponse__ThreadGuardianAssessment;
   readonly callId: string;
+  readonly usedRootEvidence?: boolean;
 } & { readonly [x: string]: CodexJsonExtension };
 export const V2ThreadGuardianReviewResponse = Schema.StructWithRest(
   Schema.Struct({
-    assessment: Schema.optionalKey(
-      Schema.Union([
-        V2ThreadGuardianReviewResponse__ThreadGuardianAssessment,
-        Schema.Null,
-      ]).annotate({
-        description: "Null when current policy or a remembered approval skips review.",
-      }),
-    ),
+    assessment: V2ThreadGuardianReviewResponse__ThreadGuardianAssessment,
     callId: Schema.String,
+    usedRootEvidence: Schema.optionalKey(
+      Schema.Boolean.annotate({ description: "True if Codex used the supplied root evidence." }),
+    ),
   }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ title: "ThreadGuardianReviewResponse" });
@@ -39122,6 +40608,80 @@ export const V2ThreadMemoryReadResponse = Schema.StructWithRest(
   }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ title: "ThreadMemoryReadResponse" });
+
+export type V2ThreadMetadataListParams = {
+  readonly cursor?: string | null;
+  readonly limit?: number | null;
+  readonly threadId: string;
+  readonly turnId?: string | null;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2ThreadMetadataListParams = Schema.StructWithRest(
+  Schema.Struct({
+    cursor: Schema.optionalKey(
+      Schema.Union([
+        Schema.String.annotate({
+          description:
+            "Continuation from this list or from the specified turn's summary metadata page.",
+        }),
+        Schema.Null,
+      ]),
+    ),
+    limit: Schema.optionalKey(
+      Schema.Union([
+        Schema.Number.annotate({
+          description: "Maximum number of records to return, defaulting to 128 and capped at 128.",
+          format: "uint32",
+        })
+          .check(Schema.isInt().annotate({ expected: "an integer" }))
+          .check(
+            Schema.isGreaterThanOrEqualTo(0).annotate({
+              expected: "a value greater than or equal to 0",
+            }),
+          ),
+        Schema.Null,
+      ]),
+    ),
+    threadId: Schema.String,
+    turnId: Schema.optionalKey(
+      Schema.Union([
+        Schema.String.annotate({
+          description: "Scope the list to one turn. Repeat the same scope on subsequent pages.",
+        }),
+        Schema.Null,
+      ]),
+    ),
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({
+  title: "ThreadMetadataListParams",
+  description: "List metadata records for a thread or a single visible turn.",
+});
+
+export type V2ThreadMetadataListResponse = {
+  readonly data: ReadonlyArray<V2ThreadMetadataListResponse__ThreadMetadataEntry>;
+  readonly nextCursor?: string | null;
+  readonly unavailableTurnIds: ReadonlyArray<string>;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2ThreadMetadataListResponse = Schema.StructWithRest(
+  Schema.Struct({
+    data: Schema.Array(V2ThreadMetadataListResponse__ThreadMetadataEntry).annotate({
+      description: "Newest turns first, in source order within each turn.",
+    }),
+    nextCursor: Schema.optionalKey(
+      Schema.Union([
+        Schema.String.annotate({
+          description:
+            "Continue in the same scope, including when this page contains no records. Null marks the end of the list.",
+        }),
+        Schema.Null,
+      ]),
+    ),
+    unavailableTurnIds: Schema.Array(Schema.String).annotate({
+      description: "Visible turns scanned on this page whose metadata is pending or unavailable.",
+    }),
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({ title: "ThreadMetadataListResponse" });
 
 export type V2ThreadMetadataUpdateParams = {
   readonly daybreakEnabled?: boolean | null;
@@ -39893,7 +41453,6 @@ export type V2ThreadRealtimeStartParams = {
   readonly threadId: string;
   readonly transport?: V2ThreadRealtimeStartParams__ThreadRealtimeStartTransport | null;
   readonly version?: V2ThreadRealtimeStartParams__RealtimeConversationVersion | null;
-  readonly voice?: V2ThreadRealtimeStartParams__RealtimeVoice | null;
   readonly voiceSessionId?: string | null;
 } & { readonly [x: string]: CodexJsonExtension };
 export const V2ThreadRealtimeStartParams = Schema.StructWithRest(
@@ -39993,10 +41552,7 @@ export const V2ThreadRealtimeStartParams = Schema.StructWithRest(
     outputModality: Schema.suspend(
       (): Schema.Codec<V2ThreadRealtimeStartParams__RealtimeOutputModality> =>
         V2ThreadRealtimeStartParams__RealtimeOutputModality,
-    ).annotate({
-      description:
-        "Selects text or audio output for the realtime session. Transport and voice stay independent so clients can choose how they connect separately from what the model emits.",
-    }),
+    ).annotate({ description: "Selects text or audio output for the realtime session." }),
     prompt: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     realtimeEndInstructions: Schema.optionalKey(
       Schema.Union([
@@ -40028,9 +41584,6 @@ export const V2ThreadRealtimeStartParams = Schema.StructWithRest(
       ]).annotate({
         description: "Overrides the configured realtime protocol version for this session only.",
       }),
-    ),
-    voice: Schema.optionalKey(
-      Schema.Union([V2ThreadRealtimeStartParams__RealtimeVoice, Schema.Null]),
     ),
     voiceSessionId: Schema.optionalKey(
       Schema.Union([
@@ -40134,6 +41687,7 @@ export type V2ThreadResumeParams = {
   readonly sandbox?: V2ThreadResumeParams__SandboxMode | null;
   readonly serviceTier?: string | null;
   readonly threadId: string;
+  readonly useSearchMcp?: boolean | null;
 } & { readonly [x: string]: CodexJsonExtension };
 export const V2ThreadResumeParams = Schema.StructWithRest(
   Schema.Struct({
@@ -40223,6 +41777,15 @@ export const V2ThreadResumeParams = Schema.StructWithRest(
     sandbox: Schema.optionalKey(Schema.Union([V2ThreadResumeParams__SandboxMode, Schema.Null])),
     serviceTier: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     threadId: Schema.String,
+    useSearchMcp: Schema.optionalKey(
+      Schema.Union([
+        Schema.Boolean.annotate({
+          description:
+            "Select MCP with true or native web search with false. If Apps is unavailable or managed settings require standalone search, Core uses native routing, including its existing hosted fallback. Omit to use existing routing.",
+        }),
+        Schema.Null,
+      ]),
+    ),
   }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({
@@ -40421,8 +41984,10 @@ export type V2ThreadSampleParams = {
   readonly effort?: V2ThreadSampleParams__ReasoningEffort | null;
   readonly expectedTurnId: string;
   readonly interruptOnCancel?: boolean | null;
+  readonly model?: string | null;
   readonly prompt: string;
   readonly responsesapiClientMetadata?: { readonly [x: string]: string } | null;
+  readonly stream?: boolean;
   readonly threadId: string;
   readonly threadSource?: V2ThreadSampleParams__ThreadSource | null;
   readonly turnTrigger?: string | null;
@@ -40459,6 +42024,15 @@ export const V2ThreadSampleParams = Schema.StructWithRest(
         Schema.Null,
       ]),
     ),
+    model: Schema.optionalKey(
+      Schema.Union([
+        Schema.String.annotate({
+          description:
+            "Override the model for this sample. Omit or pass `null` to inherit the source thread's model.",
+        }),
+        Schema.Null,
+      ]),
+    ),
     prompt: Schema.String,
     responsesapiClientMetadata: Schema.optionalKey(
       Schema.Union([
@@ -40467,6 +42041,12 @@ export const V2ThreadSampleParams = Schema.StructWithRest(
         }),
         Schema.Null,
       ]),
+    ),
+    stream: Schema.optionalKey(
+      Schema.Boolean.annotate({
+        description:
+          "Send provisional assistant text via `thread/sample/textDelta` before the RPC completes.",
+      }),
     ),
     threadId: Schema.String,
     threadSource: Schema.optionalKey(
@@ -40525,6 +42105,24 @@ export const V2ThreadSampleResponse = Schema.StructWithRest(
   }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
 ).annotate({ title: "ThreadSampleResponse" });
+
+export type V2ThreadSampleTextDeltaNotification = {
+  readonly delta: string;
+  readonly requestId: V2ThreadSampleTextDeltaNotification__RequestId;
+} & { readonly [x: string]: CodexJsonExtension };
+export const V2ThreadSampleTextDeltaNotification = Schema.StructWithRest(
+  Schema.Struct({
+    delta: Schema.String.annotate({
+      description:
+        "Provisional text. The final RPC response determines whether the sample is usable.",
+    }),
+    requestId: Schema.suspend(
+      (): Schema.Codec<V2ThreadSampleTextDeltaNotification__RequestId> =>
+        V2ThreadSampleTextDeltaNotification__RequestId,
+    ).annotate({ description: "The ID of the `thread/sample` request on this connection." }),
+  }),
+  [Schema.Record(Schema.String, CodexJsonExtension)],
+).annotate({ title: "ThreadSampleTextDeltaNotification" });
 
 export type V2ThreadSearchCancelParams = {
   readonly requestId: V2ThreadSearchCancelParams__RequestId;
@@ -41134,6 +42732,7 @@ export type V2ThreadStartParams = {
   readonly config?: { readonly [x: string]: Schema.Json } | null;
   readonly cwd?: string | null;
   readonly daybreakEnabled?: boolean | null;
+  readonly daybreakProgramPropagationEnrolled?: boolean | null;
   readonly developerInstructions?: string | null;
   readonly dynamicTools?: ReadonlyArray<V2ThreadStartParams__DynamicToolSpec> | null;
   readonly environments?: ReadonlyArray<V2ThreadStartParams__TurnEnvironmentParams> | null;
@@ -41154,6 +42753,7 @@ export type V2ThreadStartParams = {
   readonly serviceTier?: string | null;
   readonly sessionStartSource?: V2ThreadStartParams__ThreadStartSource | null;
   readonly threadSource?: V2ThreadStartParams__ThreadSource | null;
+  readonly useSearchMcp?: boolean | null;
 } & { readonly [x: string]: CodexJsonExtension };
 export const V2ThreadStartParams = Schema.StructWithRest(
   Schema.Struct({
@@ -41189,6 +42789,15 @@ export const V2ThreadStartParams = Schema.StructWithRest(
         Schema.Null,
       ]),
     ),
+    daybreakProgramPropagationEnrolled: Schema.optionalKey(
+      Schema.Union([
+        Schema.Boolean.annotate({
+          description:
+            "False opts this new root out of Daybreak propagation unless managed policy requires it. Omitted, null, or true uses the configured enrollment rule.",
+        }),
+        Schema.Null,
+      ]),
+    ),
     developerInstructions: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     dynamicTools: Schema.optionalKey(
       Schema.Union([Schema.Array(V2ThreadStartParams__DynamicToolSpec), Schema.Null]),
@@ -41197,7 +42806,7 @@ export const V2ThreadStartParams = Schema.StructWithRest(
       Schema.Union([
         Schema.Array(V2ThreadStartParams__TurnEnvironmentParams).annotate({
           description:
-            "Optional sticky environments for this thread.\n\nOmitted selects the default environment when environment access is enabled. Empty disables environment access for turns that do not provide a turn override. Non-empty selects the first environment as the current turn environment.",
+            "Optional sticky environments for this thread.\n\nOmitted selects the default environment when environment access is enabled. Empty disables environment access for turns that do not provide a turn override. Only a sole selection is the default.",
         }),
         Schema.Null,
       ]),
@@ -41279,6 +42888,15 @@ export const V2ThreadStartParams = Schema.StructWithRest(
       Schema.Union([V2ThreadStartParams__ThreadSource, Schema.Null]).annotate({
         description: "Optional client-supplied analytics source classification for this thread.",
       }),
+    ),
+    useSearchMcp: Schema.optionalKey(
+      Schema.Union([
+        Schema.Boolean.annotate({
+          description:
+            "Select MCP with true or native web search with false. If Apps is unavailable or managed settings require standalone search, Core uses native routing, including its existing hosted fallback. Omit to use existing routing.",
+        }),
+        Schema.Null,
+      ]),
     ),
   }),
   [Schema.Record(Schema.String, CodexJsonExtension)],
@@ -41454,7 +43072,8 @@ export const V2ThreadTurnsListParams = Schema.StructWithRest(
     ),
     itemsView: Schema.optionalKey(
       Schema.Union([V2ThreadTurnsListParams__TurnItemsView, Schema.Null]).annotate({
-        description: "How much item detail to include for each returned turn; defaults to summary.",
+        description:
+          "How much item detail to include for each returned turn; defaults to summary. With experimental API enabled, summary turns can also carry saved metadata.",
       }),
     ),
     limit: Schema.optionalKey(
@@ -41481,7 +43100,7 @@ export const V2ThreadTurnsListParams = Schema.StructWithRest(
 
 export type V2ThreadTurnsListResponse = {
   readonly backwardsCursor?: string | null;
-  readonly data: ReadonlyArray<V2ThreadTurnsListResponse__Turn>;
+  readonly data: ReadonlyArray<V2ThreadTurnsListResponse__ThreadTurnsListTurn>;
   readonly nextCursor?: string | null;
 } & { readonly [x: string]: CodexJsonExtension };
 export const V2ThreadTurnsListResponse = Schema.StructWithRest(
@@ -41495,7 +43114,7 @@ export const V2ThreadTurnsListResponse = Schema.StructWithRest(
         Schema.Null,
       ]),
     ),
-    data: Schema.Array(V2ThreadTurnsListResponse__Turn),
+    data: Schema.Array(V2ThreadTurnsListResponse__ThreadTurnsListTurn),
     nextCursor: Schema.optionalKey(
       Schema.Union([
         Schema.String.annotate({
@@ -41732,7 +43351,7 @@ export const V2TurnStartParams = Schema.StructWithRest(
       Schema.Union([
         Schema.Record(Schema.String, V2TurnStartParams__AdditionalContextEntry).annotate({
           description:
-            "Optional client-provided context fragments keyed by an opaque source identifier.",
+            "Client-provided context fragments keyed by an opaque source identifier. Omit this field or pass `null` to keep the current set. Pass a map to replace the set when the input is delivered, or `{}` to clear it. Clearing the set leaves previously recorded messages in the conversation history.",
         }),
         Schema.Null,
       ]),
@@ -41787,7 +43406,7 @@ export const V2TurnStartParams = Schema.StructWithRest(
       Schema.Union([
         Schema.Array(V2TurnStartParams__TurnEnvironmentParams).annotate({
           description:
-            "Optional environments for this turn and subsequent turns.\n\nOmitted uses the thread sticky environments. Empty disables environment access for this turn. Non-empty selects the first environment as the current turn environment for this turn.",
+            "Optional environments for this turn and subsequent turns.\n\nOmitted uses the thread sticky environments. Empty disables environment access for this turn. Only a sole selection is the default.",
         }),
         Schema.Null,
       ]),
@@ -41941,7 +43560,7 @@ export const V2TurnSteerParams = Schema.StructWithRest(
       Schema.Union([
         Schema.Record(Schema.String, V2TurnSteerParams__AdditionalContextEntry).annotate({
           description:
-            "Optional client-provided context fragments keyed by an opaque source identifier.",
+            "Client-provided context fragments keyed by an opaque source identifier. Omit this field or pass `null` to keep the current set. Pass a map to replace the set when the input is delivered, or `{}` to clear it. Clearing the set leaves previously recorded messages in the conversation history.",
         }),
         Schema.Null,
       ]),

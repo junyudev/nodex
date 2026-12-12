@@ -1,3 +1,4 @@
+import { CODEX_THREAD_TIMELINE_MINIMUM_VERSION } from "../../shared/codex-app-server-version";
 import { describe, expect, test } from "vite-plus/test";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -46,7 +47,7 @@ describe("CodexHistoryTimelineAdapter", () => {
       hostId: options.hostId ?? "local",
       generation: options.generation ?? 7,
       sourceEpoch: options.sourceEpoch ?? "native-7",
-      userAgent: `codex/${options.version ?? "0.162.0-alpha.17.2"}`,
+      userAgent: `codex/${options.version ?? CODEX_THREAD_TIMELINE_MINIMUM_VERSION}`,
     });
     let current = true;
     const requests: Array<{

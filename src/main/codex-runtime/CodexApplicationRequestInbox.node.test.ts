@@ -468,6 +468,7 @@ describe("CodexApplicationRequestInbox", () => {
             params: {
               threadId: "thread-1",
               turn: {
+                clientTurnId: null,
                 rootTurnId: null,
                 id: "turn-1",
                 items: [],
@@ -594,6 +595,7 @@ describe("CodexApplicationRequestInbox", () => {
   });
   const nativeTurn = (id: string, status: "inProgress" | "completed") => ({
     id,
+    clientTurnId: null,
     rootTurnId: null,
     items: [],
     itemsView: "full" as const,

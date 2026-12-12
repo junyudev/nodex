@@ -21,7 +21,6 @@ import { EMPTY_REALTIME_VOICE_PRODUCT_POLICY } from "../dictation/RealtimeVoiceP
 import {
   DEFAULT_REALTIME_VOICE_START_INSTRUCTIONS,
   resolveRealtimeVoiceStartSettings,
-  resolveSupportedRealtimeVoice,
   buildRealtimeVoiceInitialItems,
 } from "./CodexRealtimeVoiceConfiguration";
 import * as TestClock from "effect/testing/TestClock";
@@ -413,14 +412,6 @@ describe("CodexRealtimeVoiceConfiguration", () => {
         DEFAULT_REALTIME_VOICE_START_INSTRUCTIONS,
       );
     });
-  });
-
-  test("uses the native supported V1 voice catalog and maps account-only aliases", () => {
-    const voices = { v1: ["arbor", "sol", "spruce"] as const, defaultV1: "arbor" as const };
-    expect(resolveSupportedRealtimeVoice(voices, "glimmer")).toBe("sol");
-    expect(resolveSupportedRealtimeVoice(voices, "orbit")).toBe("spruce");
-    expect(resolveSupportedRealtimeVoice(voices, "unsupported")).toBe("arbor");
-    expect(resolveSupportedRealtimeVoice({ v1: ["sol"], defaultV1: "arbor" }, null)).toBeNull();
   });
 
   const assistant = (text: string): CodexCanonicalItem => ({

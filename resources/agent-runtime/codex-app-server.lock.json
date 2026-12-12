@@ -1,17 +1,21 @@
 {
-  "appServerRuntimeVersion": "0.171.0",
+  "appServerRuntimeVersion": "0.177.3",
   "builds": {
     "darwin-arm64": {
-      "archiveSha256": "58c88032ec446e72922d911d8f03773102da20c16a6059cf21f6744bce57f210",
-      "archiveSize": 176190739,
-      "unpackedSize": 459844604,
+      "archiveSha256": "5cd7fc4752b7f9043fcbbf006ebe3bc733c7171ee5cdbf116fd43df1949b9736",
+      "archiveSize": 170640825,
+      "assetName": "codex-package-aarch64-apple-darwin.tar.gz",
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.177.3/codex-package-aarch64-apple-darwin.tar.gz",
+      "entrypointSha256": "cc8389183181e651fcab5c92413918be51dfaf8fda5b03fb610dd52546fff377",
+      "runtimeMetadataSha256": "a54b22c9958c502e5c44173827ee8835b504402b304abedfdafbf41104071918",
+      "unpackedSize": 439354876,
       "artifactSizes": {
-        "bin/codex": 298198944,
-        "bin/codex-code-mode-host": 70882304,
-        "bin/codex-exec-server": 64956560,
+        "bin/codex": 286956688,
+        "bin/codex-code-mode-host": 59678784,
+        "bin/codex-exec-server": 66899536,
         "codex-package.json": 241,
-        "codex-path/rg": 4030432,
-        "codex-resources/voice/bin/codex-voice-host": 10118384,
+        "codex-path/rg": 3849760,
+        "codex-resources/voice/bin/codex-voice-host": 10312128,
         "codex-resources/voice/lib/libffi.8.dylib": 136768,
         "codex-resources/voice/lib/libgio-2.0.0.dylib": 1903344,
         "codex-resources/voice/lib/libglib-2.0.0.dylib": 1354064,
@@ -49,33 +53,29 @@
         "codex-resources/voice/runtime.json": 14915,
         "codex-resources/voice/sources.json": 4911
       },
-      "assetName": "codex-package-aarch64-apple-darwin.tar.gz",
-      "url": "https://github.com/openai/codex/releases/download/rust-v0.171.0/codex-package-aarch64-apple-darwin.tar.gz",
-      "entrypointSha256": "fc8d77cf7585aded2b9bc487dad29c4ee2f066123e4e76dd3b17653a8322ce42",
-      "runtimeMetadataSha256": "669484adeb96919a8a37a882a4ba15b1c80a073d7c1d260759211dc3cac9ce73",
       "targetTriple": "aarch64-apple-darwin"
     },
     "linux-arm64": {
-      "archiveSha256": "d8c43bee6cf11b01eb18b95f4d7961092bc40228180808859e70dabb7784c1c9",
-      "archiveSize": 199315347,
+      "archiveSha256": "a2cc80cb84f729216d0c52304acb358cde6f0899b15306bbc81e995ecee55002",
+      "archiveSize": 193788916,
       "assetName": "codex-package-aarch64-unknown-linux-musl.tar.gz",
-      "url": "https://github.com/openai/codex/releases/download/rust-v0.171.0/codex-package-aarch64-unknown-linux-musl.tar.gz",
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.177.3/codex-package-aarch64-unknown-linux-musl.tar.gz",
       "targetTriple": "aarch64-unknown-linux-musl"
     },
     "linux-x64": {
-      "archiveSha256": "8391d67757496bfd14893eca6cbf0c96994bf2627566ff1f018f70600c9ef6b3",
-      "archiveSize": 197763180,
+      "archiveSha256": "385ad23ba6e5c83fecd3dba8e01f03b1aa3f86d183e0828a0e7af8699f0db850",
+      "archiveSize": 191809423,
       "assetName": "codex-package-x86_64-unknown-linux-musl.tar.gz",
-      "url": "https://github.com/openai/codex/releases/download/rust-v0.171.0/codex-package-x86_64-unknown-linux-musl.tar.gz",
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.177.3/codex-package-x86_64-unknown-linux-musl.tar.gz",
       "targetTriple": "x86_64-unknown-linux-musl"
     },
     "win32-arm64": {
-      "archiveSha256": "9715d5b310d05b0d878725763362b837857f5eb90fbe4ac57997f5e8656dc178",
-      "archiveSize": 198311042,
+      "archiveSha256": "1c18df80213e31280a230e0e99025e48bc4036d7c26d1a25043cb8626855ba9c",
+      "archiveSize": 186413045,
       "assetName": "codex-package-aarch64-pc-windows-msvc.tar.gz",
-      "url": "https://github.com/openai/codex/releases/download/rust-v0.171.0/codex-package-aarch64-pc-windows-msvc.tar.gz",
-      "entrypointSha256": "33a3248aa0f0b31b69a987658915517b0faed6498956ad823396353845033730",
-      "runtimeMetadataSha256": "7ef493df01f8c8b1c41d75f08ac4955c5858b1ed2f13d288f4c536648c446f2f",
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.177.3/codex-package-aarch64-pc-windows-msvc.tar.gz",
+      "entrypointSha256": "6c349112a1c3e95cabaea1114cb4ef64b9d300a140cf57ccbbc332ebc3a9bd2b",
+      "runtimeMetadataSha256": "fb838c5d278dde6304c9a3011856e9e50fe30e58c65849939c07570da2058149",
       "requiredArtifacts": [
         "bin/codex-code-mode-host.exe",
         "bin/codex-exec-server.exe",
@@ -124,16 +124,16 @@
         "codex-resources/voice/sources.json",
         "codex-resources/voice/windows-crt.json"
       ],
-      "targetTriple": "aarch64-pc-windows-msvc",
-      "unpackedSize": 537224413
+      "unpackedSize": 498324189,
+      "targetTriple": "aarch64-pc-windows-msvc"
     },
     "win32-x64": {
-      "archiveSha256": "669941eff23dd8470fbf85d919a03d80c4e3d35b441e3fcd361c0f8630945be8",
-      "archiveSize": 214982795,
+      "archiveSha256": "e3998128143b607e284d83064d700ed927c6993615d0124207054b93928a64db",
+      "archiveSize": 201740225,
       "assetName": "codex-package-x86_64-pc-windows-msvc.tar.gz",
-      "url": "https://github.com/openai/codex/releases/download/rust-v0.171.0/codex-package-x86_64-pc-windows-msvc.tar.gz",
-      "entrypointSha256": "cefea4ffee1fff04983a99c0dda99944d8b380e891e740a28b32f4b815a6e0b7",
-      "runtimeMetadataSha256": "2f751e7868481db2ff0f532032b3e604400840ba07a4477ff1e9be260cbf9950",
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.177.3/codex-package-x86_64-pc-windows-msvc.tar.gz",
+      "entrypointSha256": "93964f27dbf1e66e88abb933a8dc31e8e8985228ed3a12d001edff8753d082c2",
+      "runtimeMetadataSha256": "c192577a625d1d3fb5cd3780100a1dbcb886e985ebb9e7895f6e26cfdb70900f",
       "requiredArtifacts": [
         "bin/codex-code-mode-host.exe",
         "bin/codex-exec-server.exe",
@@ -182,8 +182,8 @@
         "codex-resources/voice/sources.json",
         "codex-resources/voice/windows-crt.json"
       ],
-      "targetTriple": "x86_64-pc-windows-msvc",
-      "unpackedSize": 625178849
+      "unpackedSize": 578701537,
+      "targetTriple": "x86_64-pc-windows-msvc"
     }
   },
   "notices": {
@@ -199,17 +199,17 @@
     "pathDir": "codex-path",
     "resourcesDir": "codex-resources",
     "variant": "codex",
-    "version": "0.171.0"
+    "version": "0.177.3"
   },
   "protocolSchema": {
     "experimental": true,
-    "sha256": "638e48fb7211e9391e375c357671ac4ded4b11735d584a3b1e1252852978771a",
+    "sha256": "5d0376ba2d974b6af0c2655314f29e8d70352f83c20376e780c80998f79107aa",
     "tools": {
       "darwin-arm64": {
-        "archiveSha256": "9414c8c967f110b11e8324c0cfa2b20f012094ef890110a561c92ee535a2681a",
-        "archiveSize": 117221737,
+        "archiveSha256": "f6b0aa9a547a3e51c160103e7bc75d5070842e8986d9b134b52d25ee4b70ba34",
+        "archiveSize": 115004227,
         "assetName": "codex-aarch64-apple-darwin.tar.gz",
-        "url": "https://github.com/openai/codex/releases/download/rust-v0.171.0/codex-aarch64-apple-darwin.tar.gz",
+        "url": "https://github.com/openai/codex/releases/download/rust-v0.177.3/codex-aarch64-apple-darwin.tar.gz",
         "entrypoint": "codex-aarch64-apple-darwin",
         "targetTriple": "aarch64-apple-darwin"
       }
@@ -264,13 +264,13 @@
   "upstream": {
     "checksumManifest": {
       "assetName": "codex-package_SHA256SUMS",
-      "sha256": "0161f93375b71a72f6fdb5c65f385578fc94462d390aecec0ed049aec10c77bf",
+      "sha256": "49c98fc76ff03350b86e5880cb689f707999b46af54fcc0ca312ec6d4cb9b9db",
       "size": 1631,
-      "url": "https://github.com/openai/codex/releases/download/rust-v0.171.0/codex-package_SHA256SUMS"
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.177.3/codex-package_SHA256SUMS"
     },
-    "commit": "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e",
+    "commit": "58a34cdec07973026e933ce8ee6d436df11d22b9",
     "repository": "openai/codex",
     "signingTeamId": "2DC432GLL2",
-    "tag": "rust-v0.171.0"
+    "tag": "rust-v0.177.3"
   }
 }

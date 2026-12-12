@@ -204,6 +204,30 @@
       "title": "AccountSessionsSwitchParams",
       "type": "object"
     },
+    "definitions__v2__AccountVoiceSettingsReadParams": {
+      "properties": {
+        "spokenLanguage": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "definitions__v2__AccountVoiceSettingsWriteParams": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "voice": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "voice"
+      ],
+      "title": "AccountVoiceSettingsWriteParams",
+      "type": "object"
+    },
     "definitions__v2__AddCreditsNudgeCreditType": {
       "enum": [
         "credits",
@@ -285,7 +309,7 @@
       ]
     },
     "definitions__v2__ApprovalsReviewer": {
-      "description": "Configures who approval requests are routed to for review. Examples include sandbox escapes, blocked network access, MCP approval prompts, and ARC escalations. Defaults to `user`. `auto_review` uses a carefully prompted subagent to gather relevant context and apply a risk-based decision framework before approving or denying the request. The legacy value `guardian_subagent` is accepted for compatibility.",
+      "description": "Configures who approval requests are routed to for review. Examples include sandbox escapes, blocked network access, MCP approval prompts, and ARC escalations. Eligible OpenAI sessions default to `auto_review`. `user` requests manual review. `auto_review` uses a carefully prompted subagent to gather relevant context and apply a risk-based decision framework before approving or denying the request. The legacy value `guardian_subagent` is accepted for compatibility.",
       "enum": [
         "user",
         "auto_review",
@@ -450,6 +474,17 @@
             "profile": {
               "type": "string"
             },
+            "providerId": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/definitions__v2__BedrockProviderId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Defaults to Amazon Bedrock Mantle when omitted."
+            },
             "region": {
               "type": "string"
             },
@@ -471,6 +506,17 @@
         },
         {
           "properties": {
+            "providerId": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/definitions__v2__BedrockProviderId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Defaults to Amazon Bedrock Mantle when omitted."
+            },
             "region": {
               "type": "string"
             },
@@ -1110,6 +1156,9 @@
             "name": {
               "type": "string"
             },
+            "outputSchema": {
+              "description": "JSON Schema for the `structuredContent` payload. Supply this for tools that return `structuredContent` on success and `errorMessage` on failure in Code Mode."
+            },
             "type": {
               "enum": [
                 "function"
@@ -1142,6 +1191,9 @@
             "inputSchema": true,
             "name": {
               "type": "string"
+            },
+            "outputSchema": {
+              "description": "JSON Schema for the `structuredContent` payload. Supply this for tools that return `structuredContent` on success and `errorMessage` on failure in Code Mode."
             },
             "type": {
               "enum": [
@@ -1757,6 +1809,38 @@
       "title": "FsCreateDirectoryParams",
       "type": "object"
     },
+    "definitions__v2__FsCreateUniqueDirectoryParams": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "description": "Claim a new directory at the preferred path, adding a suffix on collision.",
+      "properties": {
+        "path": {
+          "description": "Preferred absolute path. Missing ancestors are created. The final component can be up to 218 UTF-8 bytes. Collisions try `-2` through `-100`, then UUID suffixes.",
+          "type": "string"
+        },
+        "resolveSymlinksThrough": {
+          "description": "Absolute ancestor of `path` through which symlinks may be resolved. By default, all components are traversed without following symlinks.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "subdirectories": {
+          "description": "Up to 16 distinct immediate child directories to create after claiming the name.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "FsCreateUniqueDirectoryParams",
+      "type": "object"
+    },
     "definitions__v2__FsGetMetadataParams": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "description": "Request metadata for an absolute path.",
@@ -2064,7 +2148,7 @@
       ]
     },
     "definitions__v2__GatewayOAuthLoginParams": {
-      "description": "Authorize a configured provider without changing the default or any thread's provider.",
+      "description": "Authorize a configured service without changing the selected model provider.",
       "properties": {
         "deviceAuth": {
           "description": "Select device authorization when the server advertises support for it.",
@@ -2076,6 +2160,17 @@
             "string",
             "null"
           ]
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/definitions__v2__GatewayOAuthTarget"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Available only on `--startup-oauth`. Mutually exclusive with `modelProvider`."
         }
       },
       "type": "object"
@@ -2092,6 +2187,26 @@
         }
       },
       "type": "object"
+    },
+    "definitions__v2__GatewayOAuthTarget": {
+      "description": "An explicit service to authorize instead of the selected model provider.",
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "configServer"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "title": "ConfigServerGatewayOAuthTarget",
+          "type": "object"
+        }
+      ]
     },
     "definitions__v2__GcpProviderId": {
       "enum": [
@@ -2138,7 +2253,7 @@
       "type": "object"
     },
     "definitions__v2__GetAccountRateLimitsParams": {
-      "description": "Usage-read capabilities of the requesting client, never inferred from its experiment arm.",
+      "description": "Provider selection and client capabilities for an account rate-limit read.",
       "properties": {
         "excludeResetCreditDetails": {
           "description": "Skip the separate reset-credit detail lookup for background usage polls. The usage response still includes the available count; omitted/false preserves detailed reads.",
@@ -2147,6 +2262,13 @@
         "supportsLunaReserve": {
           "description": "The client supports automatic Luna Reserve fallback. For eligible ChatGPT CLI users, allow the backend to record experiment exposure after ordinary usage is blocked.",
           "type": "boolean"
+        },
+        "threadId": {
+          "description": "Use the loaded thread's provider for this account-wide read. Omit for the default provider.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -2162,6 +2284,73 @@
         }
       },
       "type": "object"
+    },
+    "definitions__v2__GuardianRootEvidence": {
+      "additionalProperties": false,
+      "description": "Parent evidence is scoped to this review. Inject the worker history with thread/inject_items.",
+      "properties": {
+        "messages": {
+          "description": "Bounded parent messages in recorded order.",
+          "items": {
+            "$ref": "#/definitions/definitions__v2__GuardianRootEvidenceMessage"
+          },
+          "type": "array"
+        },
+        "missingAssistantContext": {
+          "type": "boolean"
+        },
+        "missingUserInstructions": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "messages",
+        "missingAssistantContext",
+        "missingUserInstructions"
+      ],
+      "type": "object"
+    },
+    "definitions__v2__GuardianRootEvidenceMessage": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "role": {
+              "enum": [
+                "user"
+              ],
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "role",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "role": {
+              "enum": [
+                "assistant"
+              ],
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "role",
+            "text"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "definitions__v2__HookMigration": {
       "properties": {
@@ -2222,6 +2411,13 @@
     "definitions__v2__ListMcpServerStatusParams": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "properties": {
+        "connectorId": {
+          "description": "Return only tools whose `_meta.connector_id` or `_meta.connectorId` equals this ID. Selected servers with no matching tools still appear on the page.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "cursor": {
           "description": "Opaque pagination cursor returned by a previous call.",
           "type": [
@@ -2449,6 +2645,17 @@
             "apiKey": {
               "type": "string"
             },
+            "providerId": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/definitions__v2__BedrockProviderId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Defaults to Amazon Bedrock Mantle when omitted."
+            },
             "region": {
               "type": "string"
             },
@@ -2473,6 +2680,17 @@
           "properties": {
             "accessKeyId": {
               "type": "string"
+            },
+            "providerId": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/definitions__v2__BedrockProviderId"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Defaults to Amazon Bedrock Mantle when omitted."
             },
             "region": {
               "type": "string"
@@ -3992,46 +4210,6 @@
       "enum": [
         "text",
         "audio"
-      ],
-      "type": "string"
-    },
-    "definitions__v2__RealtimeVoice": {
-      "enum": [
-        "alloy",
-        "arbor",
-        "ash",
-        "aube",
-        "ballad",
-        "breeze",
-        "bubbie",
-        "cedar",
-        "coral",
-        "cove",
-        "echo",
-        "ember",
-        "haetsal",
-        "hanul",
-        "himari",
-        "juniper",
-        "leher",
-        "maple",
-        "marin",
-        "miko",
-        "neer",
-        "porto",
-        "rindo",
-        "rio",
-        "rivage",
-        "sage",
-        "selva",
-        "shimmer",
-        "sol",
-        "sonna",
-        "spruce",
-        "tinta",
-        "vale",
-        "verse",
-        "viola"
       ],
       "type": "string"
     },
@@ -5847,6 +6025,16 @@
     "definitions__v2__ThreadDeleteParams": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "properties": {
+        "savedSideChatIds": {
+          "description": "Verified saved TUI side chats to include in the same deletion.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "threadId": {
           "type": "string"
         }
@@ -5855,6 +6043,33 @@
         "threadId"
       ],
       "title": "ThreadDeleteParams",
+      "type": "object"
+    },
+    "definitions__v2__ThreadEnvironmentAttachParams": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "description": "Add a prepared environment to a thread during the specified active turn.",
+      "properties": {
+        "cwd": {
+          "$ref": "#/definitions/definitions__v2__LegacyAppPathString"
+        },
+        "environmentId": {
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string"
+        },
+        "turnId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cwd",
+        "environmentId",
+        "threadId",
+        "turnId"
+      ],
+      "title": "ThreadEnvironmentAttachParams",
       "type": "object"
     },
     "definitions__v2__ThreadForkParams": {
@@ -6011,6 +6226,13 @@
             }
           ],
           "description": "Optional client-supplied analytics source classification for this forked thread."
+        },
+        "useSearchMcp": {
+          "description": "Select MCP with true or native web search with false. If Apps is unavailable or managed settings require standalone search, Core uses native routing, including its existing hosted fallback. Omit to use existing routing.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "required": [
@@ -6124,14 +6346,34 @@
     },
     "definitions__v2__ThreadGuardianReviewParams": {
       "$schema": "http://json-schema.org/draft-07/schema#",
-      "description": "Calling `thread/guardianReview` subscribes the connection to the thread. The subscription remains after the review completes, keeping the thread loaded until the client calls `thread/unsubscribe` or disconnects. Sequential calls on the same loaded thread can reuse Guardian history across direct reviews and live approvals. The reviewer keeps a separate conversation from the actor and follows the parent thread's normal persistence settings. A retry evaluates the final call again under the current policy.",
+      "description": "Calling `thread/guardianReview` subscribes the connection to the thread. The subscription remains after the review completes, keeping the thread loaded until the client calls `thread/unsubscribe` or disconnects. Sequential calls on the same loaded thread can reuse Guardian history across direct reviews and live approvals. The reviewer keeps a separate conversation from the actor and follows the parent thread's normal persistence settings. A retry evaluates the supplied call again under the current policy.",
       "properties": {
+        "rootEvidence": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/definitions__v2__GuardianRootEvidence"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Supply parent evidence for the injected worker history on an ephemeral thread."
+        },
         "threadId": {
           "type": "string"
+        },
+        "toolCall": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/definitions__v2__ResponseItem"
+            }
+          ],
+          "description": "A plaintext Responses API function_call or custom_tool_call to assess against the idle thread's history. The call is neither appended nor executed."
         }
       },
       "required": [
-        "threadId"
+        "threadId",
+        "toolCall"
       ],
       "title": "ThreadGuardianReviewParams",
       "type": "object"
@@ -6579,6 +6821,43 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "definitions__v2__ThreadMetadataListParams": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "description": "List metadata records for a thread or a single visible turn.",
+      "properties": {
+        "cursor": {
+          "description": "Continuation from this list or from the specified turn's summary metadata page.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "description": "Maximum number of records to return, defaulting to 128 and capped at 128.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "threadId": {
+          "type": "string"
+        },
+        "turnId": {
+          "description": "Scope the list to one turn. Repeat the same scope on subsequent pages.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "threadId"
+      ],
+      "title": "ThreadMetadataListParams",
       "type": "object"
     },
     "definitions__v2__ThreadMetadataUpdateParams": {
@@ -7219,7 +7498,7 @@
               "$ref": "#/definitions/definitions__v2__RealtimeOutputModality"
             }
           ],
-          "description": "Selects text or audio output for the realtime session. Transport and voice stay independent so clients can choose how they connect separately from what the model emits."
+          "description": "Selects text or audio output for the realtime session."
         },
         "prompt": {
           "type": [
@@ -7270,16 +7549,6 @@
             }
           ],
           "description": "Overrides the configured realtime protocol version for this session only."
-        },
-        "voice": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/definitions__v2__RealtimeVoice"
-            },
-            {
-              "type": "null"
-            }
-          ]
         },
         "voiceSessionId": {
           "description": "Client-generated identifier for the product voice session. This is distinct from `realtimeSessionId`.",
@@ -7551,6 +7820,13 @@
         },
         "threadId": {
           "type": "string"
+        },
+        "useSearchMcp": {
+          "description": "Select MCP with true or native web search with false. If Apps is unavailable or managed settings require standalone search, Core uses native routing, including its existing hosted fallback. Omit to use existing routing.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "required": [
@@ -7625,6 +7901,13 @@
             "null"
           ]
         },
+        "model": {
+          "description": "Override the model for this sample. Omit or pass `null` to inherit the source thread's model.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "prompt": {
           "type": "string"
         },
@@ -7637,6 +7920,10 @@
             "object",
             "null"
           ]
+        },
+        "stream": {
+          "description": "Send provisional assistant text via `thread/sample/textDelta` before the RPC completes.",
+          "type": "boolean"
         },
         "threadId": {
           "type": "string"
@@ -8217,6 +8504,13 @@
             "null"
           ]
         },
+        "daybreakProgramPropagationEnrolled": {
+          "description": "False opts this new root out of Daybreak propagation unless managed policy requires it. Omitted, null, or true uses the configured enrollment rule.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "developerInstructions": {
           "type": [
             "string",
@@ -8234,7 +8528,7 @@
           ]
         },
         "environments": {
-          "description": "Optional sticky environments for this thread.\n\nOmitted selects the default environment when environment access is enabled. Empty disables environment access for turns that do not provide a turn override. Non-empty selects the first environment as the current turn environment.",
+          "description": "Optional sticky environments for this thread.\n\nOmitted selects the default environment when environment access is enabled. Empty disables environment access for turns that do not provide a turn override. Only a sole selection is the default.",
           "items": {
             "$ref": "#/definitions/definitions__v2__TurnEnvironmentParams"
           },
@@ -8381,6 +8675,13 @@
             }
           ],
           "description": "Optional client-supplied analytics source classification for this thread."
+        },
+        "useSearchMcp": {
+          "description": "Select MCP with true or native web search with false. If Apps is unavailable or managed settings require standalone search, Core uses native routing, including its existing hosted fallback. Omit to use existing routing.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       },
       "title": "ThreadStartParams",
@@ -8440,7 +8741,7 @@
               "type": "null"
             }
           ],
-          "description": "How much item detail to include for each returned turn; defaults to summary."
+          "description": "How much item detail to include for each returned turn; defaults to summary. With experimental API enabled, summary turns can also carry saved metadata."
         },
         "limit": {
           "description": "Optional turn page size.",
@@ -8648,7 +8949,7 @@
           "additionalProperties": {
             "$ref": "#/definitions/definitions__v2__AdditionalContextEntry"
           },
-          "description": "Optional client-provided context fragments keyed by an opaque source identifier.",
+          "description": "Client-provided context fragments keyed by an opaque source identifier. Omit this field or pass `null` to keep the current set. Pass a map to replace the set when the input is delivered, or `{}` to clear it. Clearing the set leaves previously recorded messages in the conversation history.",
           "type": [
             "object",
             "null"
@@ -8733,7 +9034,7 @@
           "description": "Override the reasoning effort for this turn and subsequent turns."
         },
         "environments": {
-          "description": "Optional environments for this turn and subsequent turns.\n\nOmitted uses the thread sticky environments. Empty disables environment access for this turn. Non-empty selects the first environment as the current turn environment for this turn.",
+          "description": "Optional environments for this turn and subsequent turns.\n\nOmitted uses the thread sticky environments. Empty disables environment access for this turn. Only a sole selection is the default.",
           "items": {
             "$ref": "#/definitions/definitions__v2__TurnEnvironmentParams"
           },
@@ -8902,7 +9203,7 @@
           "additionalProperties": {
             "$ref": "#/definitions/definitions__v2__AdditionalContextEntry"
           },
-          "description": "Optional client-provided context fragments keyed by an opaque source identifier.",
+          "description": "Client-provided context fragments keyed by an opaque source identifier. Omit this field or pass `null` to keep the current set. Pass a map to replace the set when the input is delivered, or `{}` to clear it. Clearing the set leaves previously recorded messages in the conversation history.",
           "type": [
             "object",
             "null"
@@ -10120,6 +10421,31 @@
       "type": "object"
     },
     {
+      "description": "Add a prepared environment to a thread with an active turn (stdio host only).",
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/definitions__v2__RequestId"
+        },
+        "method": {
+          "enum": [
+            "thread/environment/attach"
+          ],
+          "title": "Thread/environment/attachRequestMethod",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/definitions/definitions__v2__ThreadEnvironmentAttachParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "title": "Thread/environment/attachRequest",
+      "type": "object"
+    },
+    {
       "properties": {
         "id": {
           "$ref": "#/definitions/definitions__v2__RequestId"
@@ -10967,6 +11293,30 @@
         },
         "method": {
           "enum": [
+            "thread/metadata/list"
+          ],
+          "title": "Thread/metadata/listRequestMethod",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/definitions/definitions__v2__ThreadMetadataListParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "title": "Thread/metadata/listRequest",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/definitions__v2__RequestId"
+        },
+        "method": {
+          "enum": [
             "thread/items/list"
           ],
           "title": "Thread/items/listRequestMethod",
@@ -11009,7 +11359,7 @@
       "type": "object"
     },
     {
-      "description": "Review the idle thread's final injected exec_command without executing it.",
+      "description": "Assess a supplied tool call against an idle thread's history without executing it.",
       "properties": {
         "id": {
           "$ref": "#/definitions/definitions__v2__RequestId"
@@ -11632,6 +11982,30 @@
         "params"
       ],
       "title": "Fs/createDirectoryRequest",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/definitions__v2__RequestId"
+        },
+        "method": {
+          "enum": [
+            "fs/createUniqueDirectory"
+          ],
+          "title": "Fs/createUniqueDirectoryRequestMethod",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/definitions/definitions__v2__FsCreateUniqueDirectoryParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "title": "Fs/createUniqueDirectoryRequest",
       "type": "object"
     },
     {
@@ -13275,6 +13649,60 @@
         "method"
       ],
       "title": "Account/usage/readRequest",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/definitions__v2__RequestId"
+        },
+        "method": {
+          "enum": [
+            "account/voiceSettings/read"
+          ],
+          "title": "Account/voiceSettings/readRequestMethod",
+          "type": "string"
+        },
+        "params": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/definitions__v2__AccountVoiceSettingsReadParams"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "method"
+      ],
+      "title": "Account/voiceSettings/readRequest",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/definitions__v2__RequestId"
+        },
+        "method": {
+          "enum": [
+            "account/voiceSettings/write"
+          ],
+          "title": "Account/voiceSettings/writeRequestMethod",
+          "type": "string"
+        },
+        "params": {
+          "$ref": "#/definitions/definitions__v2__AccountVoiceSettingsWriteParams"
+        }
+      },
+      "required": [
+        "id",
+        "method",
+        "params"
+      ],
+      "title": "Account/voiceSettings/writeRequest",
       "type": "object"
     },
     {

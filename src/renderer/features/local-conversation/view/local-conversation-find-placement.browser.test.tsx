@@ -92,6 +92,7 @@ const disclosureTerm = "A hidden disclosure target";
 function history(index: number): Turn {
   return {
     id: `history-turn-${String(index).padStart(4, "0")}`,
+    clientTurnId: null,
     rootTurnId: null,
     itemsView: "full",
     status: "completed",

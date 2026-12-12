@@ -46,6 +46,7 @@ export const targetThread = (id: string): Thread => ({
   gitInfo: null,
   name: "**Created** chat",
   daybreakEnabled: null,
+  daybreakProgramPropagationEnrolled: null,
   turns: [],
 });
 

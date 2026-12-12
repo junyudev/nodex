@@ -142,6 +142,7 @@ describe("local conversation host bridge", () => {
           threadId: "thread",
           turn: {
             id: "turn",
+            clientTurnId: null,
             rootTurnId: null,
             status: "completed",
             items: [],

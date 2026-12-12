@@ -194,6 +194,7 @@ const normalizeTurn = (
 ): Turn =>
   ({
     ...turn,
+    clientTurnId: turn.clientTurnId ?? null,
     items: [...items],
     itemsView,
     error: turn.error ?? null,

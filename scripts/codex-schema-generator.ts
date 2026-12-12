@@ -129,10 +129,21 @@ const promotedItemFields = {
   turn_id: "turnId",
   item_id: "itemId",
 } satisfies Record<string, keyof Extract<ThreadRealtimeItem, { type: "bemItemPromoted" }>>;
+const savedInputFields = {
+  source_event_ids: "sourceEventIds",
+  input_item_id: "inputItemId",
+} satisfies Record<string, keyof Extract<ThreadRealtimeItem, { type: "sessionInputSaved" }>>;
+const acceptedInputFields = {
+  ...savedInputFields,
+  handoff_id: "handoffId",
+  turn_id: "turnId",
+} satisfies Record<string, keyof Extract<ThreadRealtimeItem, { type: "turnInputAccepted" }>>;
 const nativeRealtimeFields: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   TurnStartedThreadTimelineEntry: timelineStartedFields,
   TurnCompletedThreadTimelineEntry: timelineCompletedFields,
   BemItemPromotedThreadRealtimeItem: promotedItemFields,
+  SessionInputSavedThreadRealtimeItem: savedInputFields,
+  TurnInputAcceptedThreadRealtimeItem: acceptedInputFields,
 };
 
 /** The pinned exporter misses serde's enum field renames; preserve its constraints under the native TypeScript names. */
@@ -197,6 +208,50 @@ export function parseCodexNotificationEntries(
     });
   }
   return entries;
+}
+
+/** Fold the exporter’s result-form presence checks into its typed alternatives. */
+export function normalizeCodexDynamicToolResult(
+  schema: SchemaJson,
+  definitions: Readonly<Record<string, SchemaJson>>,
+): SchemaJson {
+  if (!isSchemaObject(schema) || schema.title !== "DynamicToolCallResult") return schema;
+  const { anyOf, oneOf, ...base } = schema;
+  if (!Array.isArray(anyOf) || !Array.isArray(oneOf) || anyOf.length !== oneOf.length)
+    throw new Error("Expected typed dynamic tool result alternatives with exclusive form checks");
+
+  const fields = new Set(
+    oneOf.map((branch) => {
+      const required = isSchemaObject(branch) ? branch.required : undefined;
+      if (!Array.isArray(required) || required.length !== 1 || typeof required[0] !== "string")
+        throw new Error("Expected one result field per dynamic tool form check");
+      return required[0];
+    }),
+  );
+  return {
+    ...base,
+    oneOf: anyOf.map((branch) => {
+      const ref = isSchemaObject(branch) ? branch.$ref : undefined;
+      const variant =
+        typeof ref === "string" && ref.startsWith("#/definitions/")
+          ? definitions[ref.slice("#/definitions/".length)]
+          : branch;
+      if (!isSchemaObject(variant) || !Array.isArray(variant.required))
+        throw new Error("Expected a dynamic tool result object");
+      const required = variant.required;
+      const matching = [...fields].filter((field) => required.includes(field));
+      if (matching.length !== 1) throw new Error("Expected one dynamic tool result field");
+      return {
+        ...variant,
+        properties: {
+          ...(isSchemaObject(variant.properties) ? variant.properties : {}),
+          ...Object.fromEntries(
+            [...fields].filter((field) => field !== matching[0]).map((field) => [field, false]),
+          ),
+        },
+      };
+    }),
+  };
 }
 
 function isObjectAlternative(value: SchemaJson): boolean {

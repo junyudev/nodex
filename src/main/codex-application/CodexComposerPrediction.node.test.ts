@@ -52,6 +52,7 @@ const input = {
 };
 const completedTurn = {
   id: "prediction-turn",
+  clientTurnId: null,
   rootTurnId: null,
   items: [],
   itemsView: "full",

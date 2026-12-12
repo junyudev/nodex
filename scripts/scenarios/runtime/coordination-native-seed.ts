@@ -35,6 +35,7 @@ export async function seedCoordinationNativeExecution(root: string, manifest: Sc
     agentRole: null,
     gitInfo: null,
     daybreakEnabled: null,
+    daybreakProgramPropagationEnrolled: null,
     createdAt: now,
     updatedAt: now,
     source: { custom: "nodex-e2e" },
@@ -44,6 +45,7 @@ export async function seedCoordinationNativeExecution(root: string, manifest: Sc
     turns: [
       {
         id: "scenario:chainStart",
+        clientTurnId: null,
         rootTurnId: null,
         status: "inProgress",
         items: [],

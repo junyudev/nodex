@@ -122,6 +122,7 @@ const appThread = (threadId: string, turns: Thread["turns"] = []): Thread => ({
   gitInfo: null,
   name: "Hydrated Thread",
   daybreakEnabled: null,
+  daybreakProgramPropagationEnrolled: null,
   turns: [...turns],
 });
 
@@ -536,6 +537,7 @@ it.effect("accepts a concrete paginated start contract without trusting the vers
         Effect.provideService(CoreModules, core),
       );
       const poisonTurn: Turn = {
+        clientTurnId: null,
         rootTurnId: null,
         id: "turn-poison",
         items: Array.from({ length: 1000 }, (_, index) => ({
@@ -666,6 +668,7 @@ it.effect("rejects inline history from metadata observations before durable pers
         Effect.provideService(CoreModules, makeCore(threads)),
       );
       const poisonTurn: Turn = {
+        clientTurnId: null,
         rootTurnId: null,
         id: "turn-inline",
         items: [],
@@ -712,6 +715,7 @@ it.effect("accepts a metadata-only import shell and hydrates only a bounded tail
         readonly params: unknown;
       }> = [];
       const tailTurn: Turn = {
+        clientTurnId: null,
         rootTurnId: null,
         id: "turn-tail",
         items: [],
@@ -860,6 +864,7 @@ it.effect("rejects inline history from an import before it persists or pages", (
         Effect.provideService(CoreModules, core),
       );
       const inlineTurn: Turn = {
+        clientTurnId: null,
         rootTurnId: null,
         id: "turn-inline",
         items: [],
@@ -1236,6 +1241,7 @@ it.effect("hydrates an inactive paginated Thread from a bounded tail without res
         return Effect.succeed({ thread: appThread("thread-a") });
       }) as RequestOnHost);
       const tailTurn: Turn = {
+        clientTurnId: null,
         rootTurnId: null,
         id: "turn-tail",
         items: [],
@@ -1504,6 +1510,7 @@ it.effect.each([
         );
         const pageInputs: unknown[] = [];
         const tailTurn: Turn = {
+          clientTurnId: null,
           rootTurnId: null,
           id: "turn-tail",
           items: [],
@@ -1741,6 +1748,7 @@ it.effect("reads authoritative history when an unversioned resume omits its page
         Effect.provideService(CoreModules, core),
       );
       const residentTurn: Turn = {
+        clientTurnId: null,
         rootTurnId: null,
         id: "turn-resident",
         items: [
@@ -1861,6 +1869,7 @@ it.effect.each([false, true])(
           questions: null,
         });
         const turn = (id: string): Turn => ({
+          clientTurnId: null,
           rootTurnId: null,
           id,
           items: [item(id)],
@@ -2122,6 +2131,7 @@ it.effect.each([false, true])(
         assert.strictEqual(fallback.snapshot?.turnPagination?.hasLoadedOldest, true);
 
         const turn = (id: string): Turn => ({
+          clientTurnId: null,
           rootTurnId: null,
           id,
           items: [

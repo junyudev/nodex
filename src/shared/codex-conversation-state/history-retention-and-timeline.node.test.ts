@@ -639,6 +639,7 @@ describe("codex history item merge", () => {
         memoryCitation: { entries: [], threadIds: ["rollout"] },
         moderation: {
           moderated: true,
+          promptWellbeingResults: null,
           display: { mode: "block", version: 1, reason: { kind: "cyber" } },
         },
       } as CodexCanonicalItem;
@@ -951,6 +952,7 @@ describe("codex history topology", () => {
 
   function turn(id: string, itemsView: Turn["itemsView"] = "full"): Turn {
     return {
+      clientTurnId: null,
       rootTurnId: null,
       id,
       itemsPagination: {

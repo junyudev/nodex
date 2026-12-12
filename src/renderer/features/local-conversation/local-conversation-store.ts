@@ -1656,6 +1656,7 @@ function parseOwnerTurnStartResult(
     protocol: {
       id: turnId,
       rootTurnId: null,
+      clientTurnId: null,
       itemsView: "full",
       status,
       error: null,

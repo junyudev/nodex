@@ -1,4 +1,3 @@
-import type { RealtimeVoice, RealtimeVoicesList } from "@nodex/codex-app-server-protocol";
 import type { CodexRealtimeVoiceStartSettings } from "../../shared/codex-realtime-voice";
 import type { RealtimeVoiceProductPolicy } from "../dictation/RealtimeVoicePolicyState";
 
@@ -111,26 +110,6 @@ export const resolveRealtimeVoiceStartSettings = (
         }
       : {}),
   };
-};
-
-/** The account selection is usable only when the actual native catalog supports it. */
-export const resolveSupportedRealtimeVoice = (
-  voices: {
-    readonly v1: readonly RealtimeVoice[];
-    readonly defaultV1: RealtimeVoicesList["defaultV1"];
-  },
-  preferred: string | null,
-): RealtimeVoice | null => {
-  if (!voices.v1.includes(voices.defaultV1)) return null;
-  const selected =
-    preferred === "fathom"
-      ? "arbor"
-      : preferred === "glimmer"
-        ? "sol"
-        : preferred === "orbit"
-          ? "spruce"
-          : preferred;
-  return voices.v1.find((voice) => voice === selected) ?? voices.defaultV1;
 };
 
 const boundRealtimeText = (text: string, bytes: number, marker: string): string => {

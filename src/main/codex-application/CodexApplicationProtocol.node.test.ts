@@ -471,6 +471,7 @@ it.effect("replays bounded lifecycle metadata after its local materialization co
           params: {
             threadId: "thread-gated",
             turn: {
+              clientTurnId: null,
               rootTurnId: null,
               id: "turn-gated",
               items: boundedTurnItems,

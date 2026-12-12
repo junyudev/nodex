@@ -264,11 +264,12 @@ type RuntimeAnswerModeration = NonNullable<
 /** The Runtime keeps Codex's open verdict; the transcript keeps its exact protocol shape. */
 function protocolAnswerModeration(moderation: RuntimeAnswerModeration): AgentMessageModeration {
   const display = moderation.display;
-  if (!display) return { moderated: moderation.moderated, display: null };
+  const verdict = { moderated: moderation.moderated, promptWellbeingResults: null };
+  if (!display) return { ...verdict, display: null };
   switch (display.mode) {
     case "show":
       return {
-        moderated: moderation.moderated,
+        ...verdict,
         display: {
           mode: "show",
           version: display.version,
@@ -280,7 +281,7 @@ function protocolAnswerModeration(moderation: RuntimeAnswerModeration): AgentMes
       };
     case "hide":
       return {
-        moderated: moderation.moderated,
+        ...verdict,
         display: {
           mode: "hide",
           version: display.version,
@@ -289,7 +290,7 @@ function protocolAnswerModeration(moderation: RuntimeAnswerModeration): AgentMes
       };
     case "block":
       return {
-        moderated: moderation.moderated,
+        ...verdict,
         display: {
           mode: "block",
           version: display.version,

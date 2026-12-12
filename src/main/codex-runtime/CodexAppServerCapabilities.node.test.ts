@@ -92,7 +92,7 @@ describe("Codex app-server capability policy", () => {
       below: "0.150.0-alpha.12.1",
       minimum: "0.150.0-alpha.12.2",
     },
-    { capability: "threadTimeline", below: "0.150.0-alpha.8", minimum: "0.150.0-alpha.9" },
+    { capability: "threadTimeline", below: "0.171.0", minimum: "0.172.0" },
     { capability: "threadItemAnchors", below: "0.159.0-alpha.1", minimum: "0.159.0-alpha.2" },
     {
       capability: "experimentalPredictionForkMode",
@@ -104,7 +104,7 @@ describe("Codex app-server capability policy", () => {
       below: "0.157.0-alpha.10",
       minimum: "0.157.0-alpha.11",
     },
-  ])("enables $capability exactly at its prerelease floor", ({ capability, below, minimum }) => {
+  ])("enables $capability at its version floor", ({ capability, below, minimum }) => {
     const belowSnapshot = createCodexAppServerCapabilitySnapshot({
       hostId: "local",
       generation: 1,

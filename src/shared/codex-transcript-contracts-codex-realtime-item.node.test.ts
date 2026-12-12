@@ -115,6 +115,7 @@ describe("codex transcript accepted mutation", () => {
         turns: [
           {
             id: "turn",
+            clientTurnId: null,
             rootTurnId: null,
             status: "inProgress",
             itemsView: "full",
@@ -341,6 +342,7 @@ describe("codex transcript projection", () => {
         turns: [
           {
             id: "one",
+            clientTurnId: null,
             rootTurnId: null,
             items: [...items],
             itemsView: "full",
@@ -352,6 +354,7 @@ describe("codex transcript projection", () => {
           },
           {
             id: "two",
+            clientTurnId: null,
             rootTurnId: null,
             items: [{ type: "plan", id: "first", text: "second" }],
             itemsView: "full",

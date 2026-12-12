@@ -278,6 +278,7 @@ const makeThread = (
     gitInfo: null,
     name: `Scale-${index}`,
     daybreakEnabled: null,
+    daybreakProgramPropagationEnrolled: null,
     turns: [],
   } as Thread;
 };

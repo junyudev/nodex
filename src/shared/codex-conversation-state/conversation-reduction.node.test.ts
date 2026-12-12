@@ -163,8 +163,10 @@ describe("codex conversation reducer", () => {
       gitInfo: null,
       name: "C-03 lifecycle fixture",
       daybreakEnabled: null,
+      daybreakProgramPropagationEnrolled: null,
       turns: [
         {
+          clientTurnId: null,
           rootTurnId: null,
           id: turnId,
           items,
@@ -409,6 +411,7 @@ describe("codex conversation reducer", () => {
             threadId: THREAD_ID,
             turn: {
               id: TURN_ID,
+              clientTurnId: null,
               rootTurnId: null,
               status,
               itemsView: "full",
@@ -2058,6 +2061,7 @@ describe("codex conversation reducer", () => {
     const reloaded = createCodexCanonicalTurnState(
       {
         id: TURN_ID,
+        clientTurnId: null,
         rootTurnId: null,
         items: [thought, answer],
         itemsView: "full",
@@ -2434,6 +2438,7 @@ describe("codex conversation state", () => {
         const completedAt = startedAt === null ? null : startedAt + 1.25;
         let state = hydrateCanonicalFixtureTurns([
           {
+            clientTurnId: null,
             rootTurnId: null,
             id: "timestamp-roundtrip",
             items: [],
@@ -2456,6 +2461,7 @@ describe("codex conversation state", () => {
             buildAgentActivityV2CorpusThread([]),
           );
           expect(projected.turns[0]).toEqual({
+            clientTurnId: null,
             rootTurnId: null,
             id: "timestamp-roundtrip",
             items: [],
@@ -2492,6 +2498,7 @@ describe("codex conversation state", () => {
 
     test("retains partial turns without requiring a separate item pagination cursor", () => {
       const turn: Turn = {
+        clientTurnId: null,
         rootTurnId: null,
         id: "turn-partial-history",
         items: [],
@@ -2512,6 +2519,7 @@ describe("codex conversation state", () => {
 
     test("hydrates partial turns from their stable opening user input", () => {
       const turn: Turn = {
+        clientTurnId: null,
         rootTurnId: null,
         id: "turn-partial-history",
         items: [],
@@ -2550,6 +2558,7 @@ describe("codex conversation state", () => {
         content: [{ type: "text", text: "prompt", text_elements: [] }],
       };
       const turn: Turn = {
+        clientTurnId: null,
         rootTurnId: null,
         id: "turn-opening",
         items: [{ type: "contextCompaction", id: "compaction" }, user],

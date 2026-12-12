@@ -270,8 +270,9 @@ function synthesizeMissingTurn(
   turnId: string,
   context: CodexConversationReducerContext,
 ): CodexCanonicalTurnState {
+  const { clientTurnId: _clientTurnId, ...previous } = latestTurn;
   return {
-    ...latestTurn,
+    ...previous,
     turnId: turnId,
     status: "inProgress",
     error: null,

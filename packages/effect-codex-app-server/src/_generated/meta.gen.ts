@@ -38,6 +38,7 @@ export const CLIENT_REQUEST_METHODS = {
   "thread/attachmentOwner/list": "thread/attachmentOwner/list",
   "thread/attachment/remove": "thread/attachment/remove",
   "thread/section/move": "thread/section/move",
+  "thread/environment/attach": "thread/environment/attach",
   "thread/settings/update": "thread/settings/update",
   "thread/memoryMode/set": "thread/memoryMode/set",
   "thread/memory/read": "thread/memory/read",
@@ -73,6 +74,7 @@ export const CLIENT_REQUEST_METHODS = {
   "thread/read": "thread/read",
   "thread/readState/update": "thread/readState/update",
   "thread/turns/list": "thread/turns/list",
+  "thread/metadata/list": "thread/metadata/list",
   "thread/items/list": "thread/items/list",
   "thread/items/read": "thread/items/read",
   "thread/guardianReview": "thread/guardianReview",
@@ -101,6 +103,7 @@ export const CLIENT_REQUEST_METHODS = {
   "fs/readFile": "fs/readFile",
   "fs/writeFile": "fs/writeFile",
   "fs/createDirectory": "fs/createDirectory",
+  "fs/createUniqueDirectory": "fs/createUniqueDirectory",
   "fs/getMetadata": "fs/getMetadata",
   "fs/readDirectory": "fs/readDirectory",
   "fs/remove": "fs/remove",
@@ -168,6 +171,8 @@ export const CLIENT_REQUEST_METHODS = {
   "account/rateLimits/read": "account/rateLimits/read",
   "account/rateLimitResetCredit/consume": "account/rateLimitResetCredit/consume",
   "account/usage/read": "account/usage/read",
+  "account/voiceSettings/read": "account/voiceSettings/read",
+  "account/voiceSettings/write": "account/voiceSettings/write",
   "account/workspaceMessages/read": "account/workspaceMessages/read",
   "account/sendAddCreditsNudgeEmail": "account/sendAddCreditsNudgeEmail",
   "feedback/upload": "feedback/upload",
@@ -239,6 +244,7 @@ export const SERVER_NOTIFICATION_METHODS = {
   "thread/environment/disconnected": "thread/environment/disconnected",
   "thread/settings/updated": "thread/settings/updated",
   "thread/tokenUsage/updated": "thread/tokenUsage/updated",
+  "thread/sample/textDelta": "thread/sample/textDelta",
   "turn/started": "turn/started",
   "hook/started": "hook/started",
   "turn/completed": "turn/completed",
@@ -347,6 +353,7 @@ export interface ClientRequestParamsByMethod {
   readonly "thread/attachmentOwner/list": CodexSchema.V2ThreadAttachmentOwnerListParams;
   readonly "thread/attachment/remove": CodexSchema.V2ThreadAttachmentRemoveParams;
   readonly "thread/section/move": CodexSchema.V2ThreadSectionMoveParams;
+  readonly "thread/environment/attach": CodexSchema.V2ThreadEnvironmentAttachParams;
   readonly "thread/settings/update": CodexSchema.V2ThreadSettingsUpdateParams;
   readonly "thread/memoryMode/set": CodexSchema.V2ThreadMemoryModeSetParams;
   readonly "thread/memory/read": CodexSchema.V2ThreadMemoryReadParams;
@@ -382,6 +389,7 @@ export interface ClientRequestParamsByMethod {
   readonly "thread/read": CodexSchema.V2ThreadReadParams;
   readonly "thread/readState/update": CodexSchema.V2ThreadReadStateUpdateParams;
   readonly "thread/turns/list": CodexSchema.V2ThreadTurnsListParams;
+  readonly "thread/metadata/list": CodexSchema.V2ThreadMetadataListParams;
   readonly "thread/items/list": CodexSchema.V2ThreadItemsListParams;
   readonly "thread/items/read": CodexSchema.V2ThreadItemsReadParams;
   readonly "thread/guardianReview": CodexSchema.V2ThreadGuardianReviewParams;
@@ -410,6 +418,7 @@ export interface ClientRequestParamsByMethod {
   readonly "fs/readFile": CodexSchema.V2FsReadFileParams;
   readonly "fs/writeFile": CodexSchema.V2FsWriteFileParams;
   readonly "fs/createDirectory": CodexSchema.V2FsCreateDirectoryParams;
+  readonly "fs/createUniqueDirectory": CodexSchema.V2FsCreateUniqueDirectoryParams;
   readonly "fs/getMetadata": CodexSchema.V2FsGetMetadataParams;
   readonly "fs/readDirectory": CodexSchema.V2FsReadDirectoryParams;
   readonly "fs/remove": CodexSchema.V2FsRemoveParams;
@@ -487,6 +496,8 @@ export interface ClientRequestParamsByMethod {
   readonly "account/usage/read":
     | CodexSchema.V2NullableGetAccountTokenUsageParams__GetAccountTokenUsageParams
     | undefined;
+  readonly "account/voiceSettings/read": CodexSchema.V2NullableAccountVoiceSettingsReadParams__AccountVoiceSettingsReadParams;
+  readonly "account/voiceSettings/write": CodexSchema.V2AccountVoiceSettingsWriteParams;
   readonly "account/workspaceMessages/read": undefined;
   readonly "account/sendAddCreditsNudgeEmail": CodexSchema.V2SendAddCreditsNudgeEmailParams;
   readonly "feedback/upload": CodexSchema.V2FeedbackUploadParams;
@@ -552,6 +563,7 @@ export interface ClientRequestResponsesByMethod {
   readonly "thread/attachmentOwner/list": CodexSchema.V2ThreadAttachmentOwnerListResponse;
   readonly "thread/attachment/remove": CodexSchema.V2ThreadAttachmentRemoveResponse;
   readonly "thread/section/move": CodexSchema.V2ThreadSectionMoveResponse;
+  readonly "thread/environment/attach": CodexSchema.V2ThreadEnvironmentAttachResponse;
   readonly "thread/settings/update": CodexSchema.V2ThreadSettingsUpdateResponse;
   readonly "thread/memoryMode/set": CodexSchema.V2ThreadMemoryModeSetResponse;
   readonly "thread/memory/read": CodexSchema.V2ThreadMemoryReadResponse;
@@ -587,6 +599,7 @@ export interface ClientRequestResponsesByMethod {
   readonly "thread/read": CodexSchema.V2ThreadReadResponse;
   readonly "thread/readState/update": CodexSchema.V2ThreadReadStateUpdateResponse;
   readonly "thread/turns/list": CodexSchema.V2ThreadTurnsListResponse;
+  readonly "thread/metadata/list": CodexSchema.V2ThreadMetadataListResponse;
   readonly "thread/items/list": CodexSchema.V2ThreadItemsListResponse;
   readonly "thread/items/read": CodexSchema.V2ThreadItemsReadResponse;
   readonly "thread/guardianReview": CodexSchema.V2ThreadGuardianReviewResponse;
@@ -615,6 +628,7 @@ export interface ClientRequestResponsesByMethod {
   readonly "fs/readFile": CodexSchema.V2FsReadFileResponse;
   readonly "fs/writeFile": CodexSchema.V2FsWriteFileResponse;
   readonly "fs/createDirectory": CodexSchema.V2FsCreateDirectoryResponse;
+  readonly "fs/createUniqueDirectory": CodexSchema.V2FsCreateUniqueDirectoryResponse;
   readonly "fs/getMetadata": CodexSchema.V2FsGetMetadataResponse;
   readonly "fs/readDirectory": CodexSchema.V2FsReadDirectoryResponse;
   readonly "fs/remove": CodexSchema.V2FsRemoveResponse;
@@ -682,6 +696,8 @@ export interface ClientRequestResponsesByMethod {
   readonly "account/rateLimits/read": CodexSchema.V2GetAccountRateLimitsResponse;
   readonly "account/rateLimitResetCredit/consume": CodexSchema.V2ConsumeAccountRateLimitResetCreditResponse;
   readonly "account/usage/read": CodexSchema.V2GetAccountTokenUsageResponse;
+  readonly "account/voiceSettings/read": CodexSchema.V2AccountVoiceSettingsReadResponse;
+  readonly "account/voiceSettings/write": CodexSchema.V2AccountVoiceSettingsWriteResponse;
   readonly "account/workspaceMessages/read": CodexSchema.V2GetWorkspaceMessagesResponse;
   readonly "account/sendAddCreditsNudgeEmail": CodexSchema.V2SendAddCreditsNudgeEmailResponse;
   readonly "feedback/upload": CodexSchema.V2FeedbackUploadResponse;
@@ -766,6 +782,7 @@ export interface ServerNotificationParamsByMethod {
   readonly "thread/environment/disconnected": CodexSchema.V2EnvironmentConnectionNotification;
   readonly "thread/settings/updated": CodexSchema.V2ThreadSettingsUpdatedNotification;
   readonly "thread/tokenUsage/updated": CodexSchema.V2ThreadTokenUsageUpdatedNotification;
+  readonly "thread/sample/textDelta": CodexSchema.V2ThreadSampleTextDeltaNotification;
   readonly "turn/started": CodexSchema.V2TurnStartedNotification;
   readonly "hook/started": CodexSchema.V2HookStartedNotification;
   readonly "turn/completed": CodexSchema.V2TurnCompletedNotification;
@@ -869,6 +886,7 @@ export const CLIENT_REQUEST_PARAMS = {
   "thread/attachmentOwner/list": CodexSchema.V2ThreadAttachmentOwnerListParams,
   "thread/attachment/remove": CodexSchema.V2ThreadAttachmentRemoveParams,
   "thread/section/move": CodexSchema.V2ThreadSectionMoveParams,
+  "thread/environment/attach": CodexSchema.V2ThreadEnvironmentAttachParams,
   "thread/settings/update": CodexSchema.V2ThreadSettingsUpdateParams,
   "thread/memoryMode/set": CodexSchema.V2ThreadMemoryModeSetParams,
   "thread/memory/read": CodexSchema.V2ThreadMemoryReadParams,
@@ -904,6 +922,7 @@ export const CLIENT_REQUEST_PARAMS = {
   "thread/read": CodexSchema.V2ThreadReadParams,
   "thread/readState/update": CodexSchema.V2ThreadReadStateUpdateParams,
   "thread/turns/list": CodexSchema.V2ThreadTurnsListParams,
+  "thread/metadata/list": CodexSchema.V2ThreadMetadataListParams,
   "thread/items/list": CodexSchema.V2ThreadItemsListParams,
   "thread/items/read": CodexSchema.V2ThreadItemsReadParams,
   "thread/guardianReview": CodexSchema.V2ThreadGuardianReviewParams,
@@ -932,6 +951,7 @@ export const CLIENT_REQUEST_PARAMS = {
   "fs/readFile": CodexSchema.V2FsReadFileParams,
   "fs/writeFile": CodexSchema.V2FsWriteFileParams,
   "fs/createDirectory": CodexSchema.V2FsCreateDirectoryParams,
+  "fs/createUniqueDirectory": CodexSchema.V2FsCreateUniqueDirectoryParams,
   "fs/getMetadata": CodexSchema.V2FsGetMetadataParams,
   "fs/readDirectory": CodexSchema.V2FsReadDirectoryParams,
   "fs/remove": CodexSchema.V2FsRemoveParams,
@@ -1011,6 +1031,9 @@ export const CLIENT_REQUEST_PARAMS = {
   "account/usage/read": Schema.UndefinedOr(
     CodexSchema.V2NullableGetAccountTokenUsageParams__GetAccountTokenUsageParams,
   ),
+  "account/voiceSettings/read":
+    CodexSchema.V2NullableAccountVoiceSettingsReadParams__AccountVoiceSettingsReadParams,
+  "account/voiceSettings/write": CodexSchema.V2AccountVoiceSettingsWriteParams,
   "account/workspaceMessages/read": undefined,
   "account/sendAddCreditsNudgeEmail": CodexSchema.V2SendAddCreditsNudgeEmailParams,
   "feedback/upload": CodexSchema.V2FeedbackUploadParams,
@@ -1077,6 +1100,7 @@ export const CLIENT_REQUEST_RESPONSES = {
   "thread/attachmentOwner/list": CodexSchema.V2ThreadAttachmentOwnerListResponse,
   "thread/attachment/remove": CodexSchema.V2ThreadAttachmentRemoveResponse,
   "thread/section/move": CodexSchema.V2ThreadSectionMoveResponse,
+  "thread/environment/attach": CodexSchema.V2ThreadEnvironmentAttachResponse,
   "thread/settings/update": CodexSchema.V2ThreadSettingsUpdateResponse,
   "thread/memoryMode/set": CodexSchema.V2ThreadMemoryModeSetResponse,
   "thread/memory/read": CodexSchema.V2ThreadMemoryReadResponse,
@@ -1112,6 +1136,7 @@ export const CLIENT_REQUEST_RESPONSES = {
   "thread/read": CodexSchema.V2ThreadReadResponse,
   "thread/readState/update": CodexSchema.V2ThreadReadStateUpdateResponse,
   "thread/turns/list": CodexSchema.V2ThreadTurnsListResponse,
+  "thread/metadata/list": CodexSchema.V2ThreadMetadataListResponse,
   "thread/items/list": CodexSchema.V2ThreadItemsListResponse,
   "thread/items/read": CodexSchema.V2ThreadItemsReadResponse,
   "thread/guardianReview": CodexSchema.V2ThreadGuardianReviewResponse,
@@ -1140,6 +1165,7 @@ export const CLIENT_REQUEST_RESPONSES = {
   "fs/readFile": CodexSchema.V2FsReadFileResponse,
   "fs/writeFile": CodexSchema.V2FsWriteFileResponse,
   "fs/createDirectory": CodexSchema.V2FsCreateDirectoryResponse,
+  "fs/createUniqueDirectory": CodexSchema.V2FsCreateUniqueDirectoryResponse,
   "fs/getMetadata": CodexSchema.V2FsGetMetadataResponse,
   "fs/readDirectory": CodexSchema.V2FsReadDirectoryResponse,
   "fs/remove": CodexSchema.V2FsRemoveResponse,
@@ -1208,6 +1234,8 @@ export const CLIENT_REQUEST_RESPONSES = {
   "account/rateLimits/read": CodexSchema.V2GetAccountRateLimitsResponse,
   "account/rateLimitResetCredit/consume": CodexSchema.V2ConsumeAccountRateLimitResetCreditResponse,
   "account/usage/read": CodexSchema.V2GetAccountTokenUsageResponse,
+  "account/voiceSettings/read": CodexSchema.V2AccountVoiceSettingsReadResponse,
+  "account/voiceSettings/write": CodexSchema.V2AccountVoiceSettingsWriteResponse,
   "account/workspaceMessages/read": CodexSchema.V2GetWorkspaceMessagesResponse,
   "account/sendAddCreditsNudgeEmail": CodexSchema.V2SendAddCreditsNudgeEmailResponse,
   "feedback/upload": CodexSchema.V2FeedbackUploadResponse,
@@ -1294,6 +1322,7 @@ export const SERVER_NOTIFICATION_PARAMS = {
   "thread/environment/disconnected": CodexSchema.V2EnvironmentConnectionNotification,
   "thread/settings/updated": CodexSchema.V2ThreadSettingsUpdatedNotification,
   "thread/tokenUsage/updated": CodexSchema.V2ThreadTokenUsageUpdatedNotification,
+  "thread/sample/textDelta": CodexSchema.V2ThreadSampleTextDeltaNotification,
   "turn/started": CodexSchema.V2TurnStartedNotification,
   "hook/started": CodexSchema.V2HookStartedNotification,
   "turn/completed": CodexSchema.V2TurnCompletedNotification,

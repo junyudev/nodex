@@ -36,6 +36,7 @@ function ownerWithTurns(turnItems: ThreadItem[][]): CodexTranscriptReadOwner {
         id: `turn-${index}`,
         items,
         itemsView: "full",
+        clientTurnId: null,
         rootTurnId: null,
         status: "inProgress",
         error: null,

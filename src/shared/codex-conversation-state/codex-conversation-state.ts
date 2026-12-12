@@ -22,7 +22,7 @@ import {
 import { areStructurallyEqual } from "../structural-equality";
 import { mergeCodexCanonicalHistoryItems } from "./codex-history-item-merge";
 import {
-  CODEX_THREAD_TIMELINE_MINIMUM_VERSION,
+  CODEX_MIXED_HISTORY_FORMAT_MINIMUM_VERSION,
   isCodexAppServerVersionAtLeast,
 } from "../codex-app-server-version";
 import {
@@ -729,11 +729,12 @@ export type CodexCanonicalItem = (
 
 export type CodexCanonicalTurnHeader = Omit<
   Turn,
-  "id" | "items" | "startedAt" | "completedAt" | "rootTurnId"
+  "id" | "items" | "startedAt" | "completedAt" | "rootTurnId" | "clientTurnId"
 > & {
   /** Exact live state can carry one placeholder turn before app-server binding. */
   readonly turnId: Turn["id"] | null;
   readonly rootTurnId?: Turn["rootTurnId"];
+  readonly clientTurnId?: Turn["clientTurnId"];
 };
 export interface CodexCanonicalConversationMetadata {
   readonly id: Thread["id"];
@@ -776,7 +777,7 @@ export function usesCodexCanonicalVoiceHistory(
     thread.forkedFromId === null &&
     thread.historyMode === "paginated" &&
     thread.cliVersion !== "0.0.0" &&
-    isCodexAppServerVersionAtLeast(thread.cliVersion, CODEX_THREAD_TIMELINE_MINIMUM_VERSION)
+    isCodexAppServerVersionAtLeast(thread.cliVersion, CODEX_MIXED_HISTORY_FORMAT_MINIMUM_VERSION)
   );
 }
 
@@ -1014,6 +1015,7 @@ export function projectCodexCanonicalProtocolThread(
         {
           id: turn.turnId,
           rootTurnId: turn.rootTurnId ?? null,
+          clientTurnId: turn.clientTurnId ?? null,
           itemsView: turn.itemsView,
           status: turn.status,
           error: turn.error,
@@ -1374,10 +1376,11 @@ export function createCodexCanonicalTurnState(
   turn: Turn,
   params: CodexCanonicalTurnParams,
 ): CodexCanonicalTurnState {
-  const { id, items, startedAt, completedAt, ...header } = turn;
+  const { id, items, startedAt, completedAt, clientTurnId, ...header } = turn;
 
   const canonical: CodexCanonicalTurnState = {
     ...header,
+    ...(clientTurnId == null ? {} : { clientTurnId }),
     turnId: id,
     items: items.map((item) => materializeCodexCanonicalProtocolItem(item)),
     params,
@@ -1656,6 +1659,9 @@ export function mergeCodexCanonicalTurnState(
           };
   const merged: CodexCanonicalTurnState = {
     ...incoming,
+    ...(incoming.clientTurnId == null && existing.clientTurnId != null
+      ? { clientTurnId: existing.clientTurnId }
+      : {}),
     ...(itemsPagination == null ? {} : { itemsPagination }),
     status:
       terminalRegression && (options.preserveExistingTerminalState || itemsPagination != null)

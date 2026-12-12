@@ -121,6 +121,15 @@
         },
         "moderated": {
           "type": "boolean"
+        },
+        "promptWellbeingResults": {
+          "items": {
+            "$ref": "#/definitions/definitions__PromptWellbeingResult"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "required": [
@@ -740,10 +749,10 @@
       ]
     },
     "definitions__ImageGenerationInputImage": {
-      "description": "A local image file successfully read for this exact image-generation request.",
+      "description": "An image file read for this request, with the path as it appears on the source computer.",
       "properties": {
         "path": {
-          "$ref": "#/definitions/definitions__AbsolutePathBuf"
+          "$ref": "#/definitions/definitions__LegacyAppPathString"
         },
         "sha256": {
           "description": "Lowercase SHA-256 of the file bytes read before image normalization.",
@@ -990,6 +999,33 @@
           "type": "object"
         }
       ]
+    },
+    "definitions__PromptWellbeingResult": {
+      "description": "Wellbeing results for a single scored input item.",
+      "properties": {
+        "inputItemId": {
+          "type": "string"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "scores": {
+          "additionalProperties": {
+            "format": "double",
+            "type": "number"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "inputItemId",
+        "labels",
+        "scores"
+      ],
+      "type": "object"
     },
     "definitions__ReasoningEffort": {
       "description": "A non-empty reasoning effort value advertised by the model.",
@@ -2175,8 +2211,13 @@
         "id": {
           "type": "string"
         },
+        "imageMetadata": {
+          "additionalProperties": true,
+          "description": "Per-image metadata selected by the backend for the receiving surface.",
+          "type": "object"
+        },
         "inputImages": {
-          "description": "Observed local inputs for a completed generation, absent on older items.",
+          "description": "Observed file inputs for a completed generation, absent on older items.",
           "items": {
             "$ref": "#/definitions/definitions__ImageGenerationInputImage"
           },

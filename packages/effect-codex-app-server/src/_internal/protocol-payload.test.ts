@@ -78,3 +78,14 @@ it.effect("requires value guards for extension keys inside declared unions", () 
     assert.equal(imageSource(decoded.input[1]!), "https://example.com/image.png");
   }),
 );
+
+it("accepts exactly one dynamic tool result form", () => {
+  const valid = Schema.is(CodexRpc.SERVER_REQUEST_RESPONSES["item/tool/call"]);
+  assert.isTrue(valid({ success: true, contentItems: [{ type: "inputText", text: "done" }] }));
+  assert.isTrue(valid({ success: true, structuredContent: null, extension: { x: 1 } }));
+  assert.isTrue(valid({ success: false, errorMessage: "Unavailable" }));
+  assert.isFalse(valid({ success: true, errorMessage: "Unavailable" }));
+  assert.isFalse(valid({ success: false }));
+  assert.isFalse(valid({ success: false, errorMessage: "Unavailable", contentItems: null }));
+  assert.isFalse(valid({ success: true, structuredContent: null, contentItems: [] }));
+});

@@ -555,6 +555,7 @@ describe("resolveCodexForkChildThreadTitle", () => {
 
 describe("codex thread wait", () => {
   const turn: Turn = {
+    clientTurnId: null,
     rootTurnId: null,
     id: "turn",
     status: "completed",

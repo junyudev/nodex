@@ -99,6 +99,12 @@ const VERSION_SURFACES: readonly Surface[] = [
     "use timeline queries only for supported native versions",
   ],
   [
+    "src/shared/codex-app-server-version.ts:CODEX_MIXED_HISTORY_FORMAT_MINIMUM_VERSION",
+    "durableFormat",
+    "Codex mixed transcript history",
+    "read canonical mixed history only for Threads their creating version recorded it for",
+  ],
+  [
     "crates/nodex-browser-profile-helper/src/main.rs:SCHEMA_VERSION",
     "runtimeCompatibility",
     "browser Profile helper protocol",

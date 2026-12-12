@@ -865,10 +865,12 @@ describe("CodexSubagentDiscovery", () => {
       gitInfo: null,
       name: id,
       daybreakEnabled: null,
+      daybreakProgramPropagationEnrolled: null,
       turns: [],
     }) satisfies Thread & GatewayThread;
   const turnFixture = (id: string) =>
     ({
+      clientTurnId: null,
       rootTurnId: null,
       id,
       status: "completed",

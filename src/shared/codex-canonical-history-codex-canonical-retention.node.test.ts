@@ -607,6 +607,7 @@ describe("codex prompt rail history", () => {
 
     it("injects the bounded opening prompt and associates the following response", () => {
       const turn = {
+        clientTurnId: null,
         rootTurnId: null,
         id: "turn-1",
         status: "completed",
@@ -654,6 +655,7 @@ describe("codex prompt rail history", () => {
       { name: "ordinary prompt", prompt: "Review progress", expected: false },
     ])("classifies $name in restored prompt history", ({ prompt, expected }) => {
       const turn: Turn = {
+        clientTurnId: null,
         rootTurnId: null,
         id: "turn-1",
         status: "completed",

@@ -31,6 +31,7 @@ describe("codex queued message policy", () => {
       ...buildAgentActivityV2CorpusThread([]),
       turns: [
         {
+          clientTurnId: null,
           rootTurnId: null,
           id: "turn",
           status: "completed",

@@ -112,6 +112,7 @@ const protocolThread = (threadId: string, overrides: Partial<Thread> = {}): Thre
   gitInfo: null,
   name: null,
   daybreakEnabled: null,
+  daybreakProgramPropagationEnrolled: null,
   turns: [],
   ...overrides,
 });

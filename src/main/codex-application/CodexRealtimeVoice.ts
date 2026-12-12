@@ -29,12 +29,8 @@ import type {
 } from "@nodex/effect-codex-app-server/rpc";
 import type { RuntimeVoiceCapture } from "./CodexRuntimeNative";
 import type { TurnCompletedNotification } from "@nodex/codex-app-server-protocol/v2";
-import { CodexMedia } from "./CodexMedia";
 import { residentConversationTurns } from "../../shared/codex-conversation-state/codex-turn-mutation";
-import {
-  buildRealtimeVoiceInitialItems,
-  resolveSupportedRealtimeVoice,
-} from "./CodexRealtimeVoiceConfiguration";
+import { buildRealtimeVoiceInitialItems } from "./CodexRealtimeVoiceConfiguration";
 import { CodexGateway, codexGatewayGenerationFence } from "../codex-runtime/CodexGateway";
 import {
   CodexRuntimeError,
@@ -170,7 +166,6 @@ export const make = Effect.gen(function* () {
   const clients = yield* RendererClientRuntime;
   const conversations = yield* ConversationEntityMap;
   const policy = yield* CodexRealtimeVoicePolicy;
-  const media = yield* CodexMedia;
   const lifetime = yield* Scope.Scope;
   const admission = yield* Semaphore.make(1);
   let current: VoiceAttempt | null = null;
@@ -395,33 +390,6 @@ export const make = Effect.gen(function* () {
           message: "Restore this chat before starting voice",
         });
       const captured = prepared.capabilities;
-      const catalog = runtime
-        ? { voices: runtime.capture.voices }
-        : yield* gateway
-            .requestOnHost(
-              target.hostId,
-              "thread/realtime/listVoices",
-              {},
-              codexGatewayGenerationFence(captured),
-            )
-            .pipe(Effect.mapError(failure));
-      const preferred =
-        prepared.productPolicy.accountId !== null && prepared.productPolicy.userId !== null
-          ? yield* media.readRealtimeVoicePreference({
-              accountId: prepared.productPolicy.accountId,
-              userId: prepared.productPolicy.userId,
-            })
-          : null;
-      const selectedVoice = resolveSupportedRealtimeVoice(catalog.voices, preferred);
-      if (selectedVoice === null)
-        return yield* new CodexRealtimeVoiceError({
-          reason: "unavailable",
-          message: "No supported voice is available",
-        });
-      const policyWithVoice = {
-        ...prepared,
-        nativeStart: { ...prepared.nativeStart, voice: selectedVoice },
-      };
       const executionEpoch = runtime ? 0 : yield* conversations.executionEpoch(target.threadId);
       const settings = yield* dictation.readSettings.pipe(Effect.mapError(failure));
       const label = yield* dictation.readMicrophoneRouteHint.pipe(Effect.mapError(failure));
@@ -455,7 +423,7 @@ export const make = Effect.gen(function* () {
             entity,
             runtime,
             executionEpoch,
-            policy: policyWithVoice,
+            policy: prepared,
             evidence: {
               requestAccepted: false,
               started: false,

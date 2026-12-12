@@ -1476,7 +1476,9 @@ nodeRepl.write(JSON.stringify({ title: await tab.title(), url: await tab.url() }
             (request) => request.hasInputText(promptMarker),
             30_000,
           );
-          const threadIdPromise = sendAgentPrompt(
+          // The Browser start stays held until the chat is out of view, so the prompt can
+          // finish linking its Thread before the page moves to the Library.
+          const threadId = await sendAgentPrompt(
             page,
             draft.projectSessionId,
             `${promptMarker}: open the supplied loopback page in the in-app Browser`,
@@ -1489,7 +1491,6 @@ nodeRepl.write(JSON.stringify({ title: await tab.title(), url: await tab.url() }
           await page.keyboard.press("p");
           await expect(page.getByTestId("library-primary-surface")).toHaveCount(1);
           releaseBrowserStart();
-          const threadId = await threadIdPromise;
           const target = { sessionId: draft.projectSessionId, threadId };
           await waitForAgentThreadExecutionProfile(page, target, selectedProfile);
           await modelServer.waitForRequest((request) => request.hasToolCallOutput(callId), 30_000);

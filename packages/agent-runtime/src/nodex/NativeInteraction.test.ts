@@ -87,8 +87,6 @@ const fixture = Effect.fnUntraced(function* () {
     request: (method, params) =>
       Effect.gen(function* () {
         requests.push({ method, params });
-        if (method === "thread/realtime/listVoices")
-          return { voices: { v1: ["arbor"], defaultV1: "arbor" } };
         if (method === "experimentalFeature/list")
           return featurePages[featurePage++] ?? { data: [], nextCursor: null };
         if (method === "thread/realtime/stop" && stopAck) return yield* stopAck;

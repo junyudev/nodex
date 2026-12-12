@@ -18,6 +18,7 @@ import {
 } from "./AutomationArchiveExcerpt";
 
 const completedTurn = (id: string): Turn => ({
+  clientTurnId: null,
   rootTurnId: null,
   id,
   items: [],
