@@ -103,7 +103,10 @@ function decodeDefinition(
     executionEnvironment: row.execution_environment ?? "local",
     model: row.model,
     reasoningEffort: row.reasoning_effort,
-    notificationPolicy: row.notification_policy,
+    notificationPolicy:
+      row.notification_policy === "failed_runs_only"
+        ? "when_reported"
+        : (row.notification_policy ?? "every_run"),
     runs: [],
   } as const;
   if (row.kind === "heartbeat") {

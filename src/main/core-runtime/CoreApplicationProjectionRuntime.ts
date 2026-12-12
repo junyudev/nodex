@@ -51,6 +51,15 @@ export const live: Layer.Layer<
 
       if (projected.kind === "automation") {
         const automationEvent = projected.value;
+        const ids = new Set(automationEvent.automationIds);
+        const includeRunOwners = () => {
+          for (const runId of automationEvent.runIds) {
+            const owner = automationRouting.runAutomationId(runId);
+            if (owner) ids.add(owner);
+          }
+        };
+        // Deleted runs still have their old routing here. New ones appear after synchronization.
+        includeRunOwners();
         yield* automationRouting.synchronize.pipe(
           Effect.catchCause((cause) =>
             Effect.sync(() => {
@@ -58,7 +67,9 @@ export const live: Layer.Layer<
             }),
           ),
         );
-        for (const automationId of automationEvent.automationIds) {
+        includeRunOwners();
+        const automationIds = [...ids];
+        for (const automationId of automationIds) {
           codexEvents.publish({
             kind: "codex",
             value: {
@@ -67,7 +78,7 @@ export const live: Layer.Layer<
             },
           });
         }
-        if (automationEvent.automationIds.length > 0 || automationEvent.runIds.length > 0) {
+        if (automationIds.length > 0 || automationEvent.runIds.length > 0) {
           // Activity reads Automation decisions and their execution links through the Inbox owner.
           yield* notifications.notifyInboxChanged({ reason: "inbox" });
           codexEvents.publish({
@@ -75,10 +86,7 @@ export const live: Layer.Layer<
             value: {
               type: "automationRunsUpdated",
               event: {
-                automationId:
-                  automationEvent.automationIds.length === 1
-                    ? (automationEvent.automationIds[0] ?? null)
-                    : null,
+                automationId: automationIds.length === 1 ? (automationIds[0] ?? null) : null,
                 runId:
                   automationEvent.runIds.length === 1 ? (automationEvent.runIds[0] ?? null) : null,
                 reason: "settle",

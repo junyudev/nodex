@@ -3,12 +3,21 @@ import * as Effect from "effect/Effect";
 import * as PubSub from "effect/PubSub";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import type { AutomationFailure } from "../../shared/automation-failure";
 import type { CodexThreadNotificationEvent } from "../../shared/codex-thread-notification";
 import type { IpcEvents } from "../../shared/ipc-api";
 import type { CodexHostMessage } from "../../shared/types";
 import { MAIN_OBSERVATION_EVENT_CAPACITY } from "../runtime-limits";
 
 export type CodexApplicationEvent =
+  | {
+      readonly kind: "automationProblemOpened";
+      readonly value: {
+        readonly automationId: string;
+        readonly name: string;
+        readonly failure: AutomationFailure;
+      };
+    }
   | { readonly kind: "sessionOrganizationChanged"; readonly value: null }
   | { readonly kind: "queuedMessageStateChanged"; readonly value: null }
   | { readonly kind: "conversationTurnSteered"; readonly value: string }

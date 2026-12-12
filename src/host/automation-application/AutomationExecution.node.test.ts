@@ -1,3 +1,5 @@
+import { readAutomationTurnPolicy } from "./AutomationTurnPolicy";
+import * as FileSystem from "effect/FileSystem";
 import { claudeProfile, antigravityProfile } from "../../shared/agents/profile.test-fixtures";
 import path from "node:path";
 import { assert, it } from "@effect/vitest";
@@ -20,7 +22,8 @@ import type {
   AgentRuntimeMessage,
   AgentRuntimeMessageInput,
 } from "../../shared/agent-runtime-api";
-import type { Automation, AutomationRun } from "../../shared/types";
+import type { Automation } from "../../shared/types";
+import type { AutomationRun } from "./AutomationProjection";
 import { AgentRuntimeApplication } from "../../main/agent-runtime/AgentRuntimeApplication";
 import { AgentRuntimeSupervisor } from "../../main/agent-runtime/AgentRuntimeSupervisor";
 import {
@@ -31,7 +34,11 @@ import { AutomationApplication, live as automationLive } from "./AutomationAppli
 import { AutomationExecution, live } from "./AutomationExecution";
 import { live as backendRegistryLive } from "../../main/agent-backend/AgentBackendRegistry";
 import { ApplicationSettings } from "../../main/settings/ApplicationSettings";
-import { toElectronIpcRendererError } from "../../main/platform/electron/electron-ipc-error";
+import { readAutomationRunNowFailure } from "../../shared/automation-run-now-error";
+import {
+  AutomationRunNowError,
+  toElectronIpcRendererError,
+} from "../../main/platform/electron/electron-ipc-error";
 import { CoreSessionAccess } from "../../main/core-runtime/CoreAuthority";
 import { CoreModules, live as coreModulesLive } from "../../main/core-runtime/CoreModules";
 import { live as routingLive } from "../../main/core-runtime/AutomationRoutingIndex";
@@ -50,7 +57,8 @@ const definition: Automation = {
   status: "ACTIVE",
   projectId: "project",
   targetSessionId: null,
-  notificationPolicy: null,
+  readiness: null,
+  notificationPolicy: "when_reported",
   mode: "run",
   runbookPageId: null,
   runbookTitle: null,
@@ -81,6 +89,7 @@ const setup = (
   owners?: {
     readonly automation: AutomationApplication["Service"];
     readonly workspace: ProjectWorkspace["Service"];
+    readonly core: CoreModules["Service"];
     /** What the Runtime does for a new chat before launch returns: prepare its first Turn. */
     readonly prepareTurn?: (launch: AgentRuntimeLaunch) => Effect.Effect<void, unknown>;
   },
@@ -91,6 +100,9 @@ const setup = (
     changed: false,
     busy: false,
     denyMessage: false,
+    report: null as string | null,
+    cancelled: false,
+    usageReset: null as string | null,
     failedOutcome: false,
     interruptedOutcome: false,
     reply: "Completed report",
@@ -107,7 +119,7 @@ const setup = (
     dispatches: 0,
   };
   const runs = new Map<string, AutomationRun>();
-  const turnPolicies = new Map<string, Automation["notificationPolicy"]>();
+
   const launches: AgentRuntimeLaunch[] = [];
   const physical = new Set<string>();
   const completions: string[] = [];
@@ -143,41 +155,64 @@ const setup = (
   const layer = live.pipe(
     Layer.provide(
       Layer.mergeAll(
+        FileSystem.layerNoop({
+          stat: () => Effect.succeed({ type: "Directory" } as FileSystem.File.Info),
+        }),
         Layer.succeed(InboxApplication, {
           confirmAutomationDecision: (firing: NonNullable<Automation["heldDecision"]>) =>
             Effect.sync(() => {
               confirmations.push(firing.dispatchId);
             }),
         } as unknown as InboxApplication["Service"]),
-        Layer.succeed(CoreModules, {
-          automation: {
-            read: ({ message_id }: { message_id: string }) =>
-              Effect.succeed({
-                value: {
-                  kind: "automation_notification_policy",
-                  policy: turnPolicies.get(message_id) ?? null,
-                },
-              }),
-          },
-          library: {
-            read: (input: { file_kind: string }) =>
-              state.missingRunbook
-                ? Effect.fail(new Error("Page not found"))
-                : Effect.succeed({
+        Layer.succeed(
+          CoreModules,
+          owners?.core ??
+            ({
+              workspace: {
+                read: () =>
+                  Effect.succeed({
                     value: {
-                      kind: "page_projection_file",
-                      value: {
-                        page_key: "OPS-4",
-                        metadata: { title_markdown: "Release checklist" },
-                        content:
-                          input.file_kind === "body_markdown"
-                            ? "Check the last release first."
-                            : "",
+                      kind: "page_chat_window",
+                      chats: {
+                        items: [
+                          {
+                            session_id: [...runs.values()].at(-1)?.sessionId,
+                            report: state.report
+                              ? { outcome: "ready", summary: state.report }
+                              : null,
+                          },
+                        ],
                       },
                     },
                   }),
-          },
-        } as unknown as CoreModules["Service"]),
+              },
+              library: {
+                read: (input: { kind: string; file_kind: string }) =>
+                  input.kind === "members"
+                    ? Effect.succeed({
+                        value: {
+                          kind: "members",
+                          items: [{ id: definition.ownerMemberId, lifecycle: "active" }],
+                        },
+                      })
+                    : state.missingRunbook
+                      ? Effect.fail(new Error("Page not found"))
+                      : Effect.succeed({
+                          value: {
+                            kind: "page_projection_file",
+                            value: {
+                              page_key: "OPS-4",
+                              metadata: { title_markdown: "Release checklist" },
+                              content:
+                                input.file_kind === "body_markdown"
+                                  ? "Check the last release first."
+                                  : "",
+                            },
+                          },
+                        }),
+              },
+            } as unknown as CoreModules["Service"]),
+        ),
         backendRegistryLive.pipe(Layer.provideMerge(settings)),
         Layer.succeed(
           AutomationApplication,
@@ -194,7 +229,7 @@ const setup = (
                 dispatchNow: () =>
                   Effect.sync(() => {
                     state.dispatches++;
-                    return state.definition;
+                    return { dispatchId: "dispatch:one" };
                   }),
               },
               runs: {
@@ -203,7 +238,7 @@ const setup = (
                   dispatchId?: string;
                   automationId: string;
                   messageId: string;
-                  notificationPolicy: Automation["notificationPolicy"];
+                  notificationPolicy: AutomationRun["notificationPolicy"];
                   sessionTitle: string;
                   sourceCwd: string | null;
                   agentSelection?: AutomationRun["agentSelection"];
@@ -212,70 +247,53 @@ const setup = (
                     admissions.push(input);
                     const previous = runs.get(input.runId);
                     if (previous) {
-                      if (previous.sessionId === null && previous.archivedReason === "auto")
+                      if (previous.sessionId === null && previous.state === "failed")
                         runs.set(input.runId, {
                           ...previous,
-                          status: "IN_PROGRESS",
-                          archivedReason: null,
+                          state: "starting",
                         });
                       return true;
                     }
-                    turnPolicies.set(input.messageId, input.notificationPolicy);
+
                     runs.set(input.runId, {
-                      quiet: false,
+                      notificationPolicy: input.notificationPolicy,
                       runId: input.runId,
                       sessionId: null,
-                      pageId: null,
+                      pageId: state.report ? "run-page" : null,
                       agentSelection: input.agentSelection ?? null,
                       sessionTitle: input.sessionTitle,
                       automationId: input.automationId,
-                      status: "IN_PROGRESS",
+                      state: "starting",
                       sourceCwd: input.sourceCwd,
                       readAt: null,
-                      inboxTitle: null,
-                      inboxSummary: null,
-                      archivedUserMessage: null,
-                      archivedAssistantMessage: null,
-                      archivedReason: null,
+                      summary: null,
+                      settledAt: null,
                       createdAt: 50,
-                      updatedAt: 50,
                     });
                     return true;
                   }),
                 get: (id: string) => Effect.succeed(runs.get(id) ?? null),
                 bindSession: ({ runId, sessionId }: { runId: string; sessionId: string }) =>
                   Effect.sync(() => {
-                    runs.set(runId, { ...runs.get(runId)!, sessionId });
+                    runs.set(runId, { ...runs.get(runId)!, sessionId, state: "running" });
                     return true;
                   }),
-                completeForReview: ({
-                  runId,
-                  inboxSummary,
-                  quiet,
-                }: {
-                  runId: string;
-                  inboxSummary: string;
-                  quiet: boolean;
-                }) =>
+                settle: (
+                  runId: string,
+                  state: AutomationRun["state"],
+                  summary: string | null = null,
+                ) =>
                   Effect.sync(() => {
+                    const run = runs.get(runId);
+                    if (!run) return false;
                     runs.set(runId, {
-                      ...runs.get(runId)!,
-                      status: "PENDING_REVIEW",
-                      inboxSummary,
-                      quiet,
+                      ...run,
+                      state,
+                      summary,
+                      settledAt: 100,
+                      readAt: state === "reported" ? null : 100,
                     });
-                    completions.push(runId);
-                    return true;
-                  }),
-                archive: ({ runId }: { runId: string }, quiet = false) =>
-                  Effect.sync(() => {
-                    if (!runs.has(runId)) return false;
-                    runs.set(runId, {
-                      ...runs.get(runId)!,
-                      status: "ARCHIVED",
-                      archivedReason: "auto",
-                      quiet,
-                    });
+                    if (state === "quiet" || state === "reported") completions.push(runId);
                     return true;
                   }),
               },
@@ -287,12 +305,13 @@ const setup = (
               {
                 instanceId: binding.instanceId,
                 driver: binding.driver,
+                displayName: "Research",
                 enabled: true,
                 installed: true,
                 status: "ready",
                 auth: { status: "authenticated" },
                 models: [
-                  { slug: "model", capabilities: { optionDescriptors: [] } },
+                  { slug: "model", name: "Research Pro", capabilities: { optionDescriptors: [] } },
                   {
                     slug: "gemini",
                     capabilities: {
@@ -383,18 +402,44 @@ const setup = (
               physical.has(messageId)
                 ? {
                     runId: `engine:${messageId}`,
-                    status: state.pendingOutcome
-                      ? "running"
-                      : state.failedOutcome
-                        ? "failed"
-                        : state.interruptedOutcome
-                          ? "interrupted"
-                          : "completed",
+                    failureMessage: state.failedOutcome ? "Execution failed" : undefined,
+                    status: state.cancelled
+                      ? "cancelled"
+                      : state.pendingOutcome
+                        ? "running"
+                        : state.failedOutcome
+                          ? "failed"
+                          : state.interruptedOutcome
+                            ? "interrupted"
+                            : "completed",
                     completedAt: "2026-10-14T00:00:00Z",
                     finalAssistantItemId: "result",
                   }
                 : null,
             ),
+          read: () =>
+            Effect.succeed({
+              snapshot: {
+                projection: {
+                  thread: { providerInstanceId: binding.instanceId },
+                  visibleTurnItems: state.usageReset
+                    ? [
+                        {
+                          item: {
+                            type: "error",
+                            runId: `engine:${[...physical].at(-1)}`,
+                            failure: {
+                              class: "usage_limit",
+                              code: null,
+                              resetAt: state.usageReset,
+                            },
+                          },
+                        },
+                      ]
+                    : [],
+                },
+              },
+            }),
           item: () =>
             Effect.succeed({ type: "assistant_message", id: "result", text: state.reply }),
           stop: ({ runId }: { runId: string }) =>
@@ -415,6 +460,12 @@ const setup = (
           ProjectWorkspace,
           owners?.workspace ??
             ({
+              getProject: () =>
+                Effect.succeed({
+                  name: "Project",
+                  lifecycle: "active",
+                  sources: [{ kind: "directory", path: "/workspace" }],
+                }),
               getProjectSession: () =>
                 Effect.succeed({
                   id: "heartbeat-session",
@@ -494,18 +545,63 @@ it.effect.each(["cron", "heartbeat"] as const)(
       assert.equal(fixture.admissions[0]?.dispatchId, context.dispatchId);
       if (kind === "cron")
         assert.deepEqual(fixture.launches[0]?.initialPageIds, ["inbox-message", "runbook"]);
-      assert.equal([...fixture.runs.values()][0]?.status, "PENDING_REVIEW");
+      assert.equal([...fixture.runs.values()][0]?.state, "quiet");
     }).pipe(Effect.provide(fixture.layer));
   },
 );
+
+it.effect("a disabled explicit model refuses save and Run now and prevents any work Page", () => {
+  const fixture = setup();
+  const definition = fixture.state.definition;
+  fixture.state.modelPolicy = setModelOn(
+    DEFAULT_MODEL_POLICY,
+    definition.backendBinding,
+    "model",
+    false,
+  );
+  return Effect.gen(function* () {
+    const execution = yield* AutomationExecution;
+    const failure = yield* execution.automationReadiness(definition);
+    const listed = yield* execution.withReadiness([definition]);
+    assert.deepEqual(listed[0]?.readiness, failure);
+    assert.deepEqual(failure, {
+      stage: "admission",
+      code: "model_off",
+      params: { model: "Research Pro", agent: "Research" },
+      detail: null,
+    });
+    const save = yield* Effect.flip(execution.prepareDefinition(definition));
+    assert.deepEqual(save.failure, failure);
+    assert.equal(
+      toElectronIpcRendererError(save).message,
+      "Research Pro is off in Settings → Agents",
+    );
+    const refused = yield* Effect.flip(execution.runNow({ id: definition.id }));
+    assert.deepEqual(refused.failure, failure);
+    const rejection = toElectronIpcRendererError(
+      new AutomationRunNowError(refused.message, refused.failure),
+    );
+    assert.deepEqual(
+      readAutomationRunNowFailure(new Error("Error invoking remote method: " + rejection.message)),
+      failure,
+    );
+    assert.equal(fixture.state.dispatches, 1);
+    assert.deepEqual(
+      (yield* Effect.flip(execution.executeClaimed(definition, context))).failure,
+      failure,
+    );
+    assert.equal(fixture.runs.size, 0);
+    assert.equal(fixture.launches.length, 0);
+  }).pipe(Effect.provide(fixture.layer));
+});
 
 it.effect("unavailable overrides and missing runbooks fail before launching", () => {
   const fixture = setup();
   return Effect.gen(function* () {
     const execution = yield* AutomationExecution;
     for (const [agent, reason] of [
-      [{ ...admission.agent, instanceId: "removed" }, /Agent is unavailable/],
-      [{ ...admission.agent, model: "retired" }, /selected model is unavailable/],
+      [{ ...admission.agent, instanceId: "removed" }, /isn’t available/],
+      [{ ...admission.agent, model: "retired" }, /no longer offers retired/],
     ] as const) {
       assert.match(
         yield* refusal(
@@ -521,7 +617,7 @@ it.effect("unavailable overrides and missing runbooks fail before launching", ()
     fixture.state.missingRunbook = true;
     assert.match(
       yield* refusal(execution.executeClaimed(fixture.state.definition, context)),
-      /runbook Page is unavailable/,
+      /runbook was deleted/,
     );
     assert.equal(fixture.launches.length, 0);
     assert.equal(fixture.runs.size, 0);
@@ -566,7 +662,7 @@ it.effect("a Heartbeat's reviewed override must retain its chat's Agent instance
           },
         }),
       ),
-      /heartbeat runs on its chat's Agent/,
+      /heartbeat runs on its chat’s Agent/,
     );
     assert.equal(fixture.messages.length, 0);
   }).pipe(Effect.provide(fixture.layer));
@@ -616,7 +712,7 @@ it.effect.each([
       const run = [...fixture.runs.values()][0]!;
       assert.equal(run.sessionId, launch.sessionId);
       assert.equal(launch.modelSelection.instanceId, binding.instanceId);
-      assert.equal(
+      assert.include(
         launch.message.text,
         [
           "Automation: Report",
@@ -627,8 +723,8 @@ it.effect.each([
         ].join("\n"),
       );
       assert.equal(launch.acceptedAt, 50);
-      assert.equal(run.status, "PENDING_REVIEW");
-      assert.equal(run.inboxSummary, "Completed report");
+      assert.equal(run.state, "quiet");
+      assert.equal(run.summary, "Completed report");
       assert.equal(fixture.physical.size, 1);
       assert.equal(fixture.stops.length, 0);
     }).pipe(Effect.provide(fixture.layer));
@@ -657,67 +753,61 @@ it.effect.each([true, false])(
 );
 
 it.effect.each([
-  { kind: "heartbeat", policy: null, decision: "DONT_NOTIFY", outcome: "completed", quiet: true },
-  {
-    kind: "cron",
-    policy: "failed_runs_only",
-    decision: "NOTIFY",
-    outcome: "completed",
-    quiet: true,
-  },
-  {
-    kind: "cron",
-    policy: "failed_runs_only",
-    decision: "NOTIFY",
-    outcome: "interrupted",
-    quiet: true,
-  },
-  {
-    kind: "heartbeat",
-    policy: "failed_runs_only",
-    decision: "DONT_NOTIFY",
-    outcome: "failed",
-    quiet: false,
-  },
-] as const)(
-  "settles $outcome $kind runs with quiet=$quiet",
-  ({ kind, policy, decision, outcome, quiet }) => {
-    const fixture = setup();
-    fixture.state.definition = {
-      ...fixture.state.definition,
-      kind,
-      notificationPolicy: policy,
-      ...(kind === "heartbeat" ? { targetSessionId: "heartbeat-session" } : {}),
-    };
-    fixture.state.reply = `<heartbeat><decision>${decision}</decision></heartbeat>`;
-    fixture.state.failedOutcome = outcome === "failed";
-    fixture.state.interruptedOutcome = outcome === "interrupted";
-    return Effect.gen(function* () {
-      const execution = yield* AutomationExecution;
-      const result = yield* execution
-        .executeClaimed(fixture.state.definition, {
-          ...context,
-          heartbeat: {
-            automationsEnabled: true,
-            rendererState: {
-              rendererClientId: "renderer",
-              isEligible: true,
-              reason: null,
-              updatedAtMs: 1000,
-            },
-            collaborationMode: null,
-          },
-        })
-        .pipe(Effect.result);
-      assert.equal(result._tag, outcome === "completed" ? "Success" : "Failure");
-      assert.equal(fixture.runs.size, 1);
-      assert.include([...fixture.runs.values()][0], {
-        quiet,
-        status: outcome === "completed" ? "PENDING_REVIEW" : "ARCHIVED",
-      });
-    }).pipe(Effect.provide(fixture.layer));
-  },
-);
+  ["cron", "when_reported", null, "quiet"],
+  ["cron", "when_reported", "Found two issues", "reported"],
+  ["cron", "every_run", null, "reported"],
+  ["heartbeat", "when_reported", "NOTIFY", "reported"],
+  ["heartbeat", "when_reported", "DONT_NOTIFY", "quiet"],
+  ["heartbeat", "every_run", "DONT_NOTIFY", "reported"],
+] as const)("settles %j", ([kind, notificationPolicy, report, expected]) => {
+  const fixture = setup();
+  fixture.state.definition = {
+    ...fixture.state.definition,
+    kind,
+    notificationPolicy,
+    targetSessionId: kind === "heartbeat" ? "heartbeat-session" : null,
+  };
+  if (kind === "heartbeat")
+    fixture.state.reply = `<heartbeat><decision>${report}</decision><message>Summary</message></heartbeat>`;
+  else fixture.state.report = report;
+  return Effect.gen(function* () {
+    const execution = yield* AutomationExecution;
+    yield* execution.executeClaimed(fixture.state.definition, {
+      ...context,
+      admission: { ...admission, agent: null },
+    });
+    const run = [...fixture.runs.values()][0]!;
+    assert.equal(run.state, expected);
+    assert.equal(run.readAt === null, expected === "reported");
+    if (kind === "cron") assert.equal(run.summary, report ?? fixture.state.reply);
+  }).pipe(Effect.provide(fixture.layer));
+});
+
+it.effect("a cancelled Turn stops without failing its lease", () => {
+  const fixture = setup();
+  fixture.state.cancelled = true;
+  return Effect.gen(function* () {
+    yield* (yield* AutomationExecution).executeClaimed(fixture.state.definition, context);
+    assert.equal([...fixture.runs.values()][0]?.state, "stopped");
+  }).pipe(Effect.provide(fixture.layer));
+});
+
+it.effect("a usage limit retains the provider reset and the exact Turn's failure", () => {
+  const fixture = setup();
+  fixture.state.failedOutcome = true;
+  fixture.state.usageReset = "2026-11-01T01:00:00Z";
+  return Effect.gen(function* () {
+    const error = yield* Effect.flip(
+      (yield* AutomationExecution).executeClaimed(fixture.state.definition, context),
+    );
+    assert.deepEqual(error.failure, {
+      stage: "running",
+      code: "usage_limited",
+      params: { agent: "Research", resetAt: String(Date.parse("2026-11-01T01:00:00Z")) },
+      detail: "Execution failed",
+    });
+  }).pipe(Effect.provide(fixture.layer));
+});
 
 it.effect(
   "heartbeat physical lease retry observes its original message despite later busy or disabled state",
@@ -848,23 +938,24 @@ it.effect("heartbeat eligibility and current read-only authority refuse a fresh 
   }).pipe(Effect.provide(fixture.layer));
 });
 
-it.effect(
-  "failed native execution archives its stable Run without accepting a successful review",
-  () => {
-    const fixture = setup();
-    return Effect.gen(function* () {
-      const execution = yield* AutomationExecution;
-      fixture.state.failedOutcome = true;
-      assert.equal(
-        (yield* execution.executeClaimed(fixture.state.definition, context).pipe(Effect.result))
-          ._tag,
-        "Failure",
-      );
-      assert.equal(fixture.completions.length, 0);
-      assert.equal([...fixture.runs.values()][0]!.status, "ARCHIVED");
-    }).pipe(Effect.provide(fixture.layer));
-  },
-);
+it.effect("a failed native Turn retains its message and settles the Run as failed", () => {
+  const fixture = setup();
+  return Effect.gen(function* () {
+    const execution = yield* AutomationExecution;
+    fixture.state.failedOutcome = true;
+    const { failure } = yield* Effect.flip(
+      execution.executeClaimed(fixture.state.definition, context),
+    );
+    assert.deepEqual(failure, {
+      code: "turn_failed",
+      stage: "running",
+      params: {},
+      detail: "Execution failed",
+    });
+    assert.equal(fixture.completions.length, 0);
+    assert.equal([...fixture.runs.values()][0]!.state, "failed");
+  }).pipe(Effect.provide(fixture.layer));
+});
 it.effect(
   "physical lease retry and restart reuse durable Run, Session, message and accepted time",
   () => {
@@ -1090,7 +1181,7 @@ it.effect("can clear a saved speed that its model no longer offers", () => {
     const { serviceTier: _speed, ...next } = current;
     assert.equal(
       yield* refusal(execution.prepareDefinition(next, current)),
-      "Model 'priority-model' doesn't offer 'ultrafast'. Choose its options again.",
+      "Research no longer offers priority-model",
     );
     const cleared = yield* execution.prepareDefinition({ ...next, serviceTier: null }, current);
     assert.isNull(cleared.serviceTier);
@@ -1106,28 +1197,28 @@ it.effect(
       const definition = fixture.state.definition;
       assert.equal(
         yield* refusal(execution.prepareDefinition({ ...definition, model: "retired" })),
-        "This Agent doesn't offer model 'retired'. Choose another model.",
+        "Research no longer offers retired",
       );
       assert.equal(
         yield* refusal(execution.prepareDefinition({ ...definition, reasoningEffort: "high" })),
-        "Model 'model' doesn't offer 'high'. Choose its options again.",
+        "Research no longer offers Research Pro",
       );
       fixture.state.instanceEnabled = false;
       assert.equal(
         yield* refusal(execution.prepareDefinition(definition)),
-        "This Agent is turned off. Turn it on in Settings.",
+        "Research isn’t available",
       );
       fixture.state.instanceEnabled = true;
       fixture.state.instanceAvailable = false;
       assert.equal(
         yield* refusal(execution.prepareDefinition(definition)),
-        "This Agent was removed from Settings.",
+        "Research isn’t available",
       );
       fixture.state.instanceAvailable = true;
       fixture.state.failedOutcome = true;
       assert.equal(
         yield* refusal(execution.executeClaimed(definition, context)),
-        "The run failed.",
+        "The run ended with an error",
       );
     }).pipe(Effect.provide(fixture.layer));
   },
@@ -1170,7 +1261,7 @@ it.effect("ACP Heartbeats use one Session and refuse a replaced instance or arch
       yield* refusal(
         execution.executeClaimed(fixture.state.definition, { ...context, dispatchId: "next" }),
       ),
-      "A heartbeat runs on its chat's Agent. Choose the Agent this chat uses.",
+      "A heartbeat runs on its chat’s Agent, Agent",
     );
     fixture.state.targetProviderId = acpBinding.instanceId;
     fixture.state.targetArchived = true;
@@ -1178,7 +1269,7 @@ it.effect("ACP Heartbeats use one Session and refuse a replaced instance or arch
       yield* refusal(
         execution.executeClaimed(fixture.state.definition, { ...context, dispatchId: "after" }),
       ),
-      "This heartbeat's chat is archived. Unarchive it or choose another chat.",
+      "The chat it continues is archived or deleted",
     );
     assert.equal(fixture.messages.length, 1);
   }).pipe(Effect.provide(fixture.layer));
@@ -1255,7 +1346,7 @@ it.effect.each(["project", "projectless"] as const)(
     Effect.scoped(
       Effect.gen(function* () {
         const { manifest, core, workspace, automation } = yield* acquireRealOwners;
-        const fixture = setup(acpBinding, { workspace, automation });
+        const fixture = setup(acpBinding, { workspace, automation, core });
         const sessionId = createUuidV7();
         const projectId = placement === "project" ? manifest.projectId : null;
         yield* core.workspace.apply({
@@ -1352,7 +1443,7 @@ it.effect.each(["project", "projectless"] as const)(
           });
           assert.equal(
             yield* refusal(execution.prepareDefinition(input)),
-            "This heartbeat's chat is archived or no longer available. Choose another chat.",
+            "The chat it continues is archived or deleted",
           );
           assert.equal(
             yield* refusal(
@@ -1361,87 +1452,210 @@ it.effect.each(["project", "projectless"] as const)(
                 yield* automation.automations.get(created.id),
               ),
             ),
-            "This heartbeat's chat is archived or no longer available. Choose another chat.",
+            "The chat it continues is archived or deleted",
           );
         }).pipe(Effect.provide(fixture.layer));
       }),
     ),
 );
 
-it.effect("a clock Run's first Turn gets Agent attribution before the Run binds its new chat", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const { core, workspace, automation } = yield* acquireRealOwners;
-      let recordedRuns = 0;
-      const fixture = setup(acpBinding, {
-        workspace,
-        automation,
-        // The Runtime prepares the new chat's first Turn through the Host, which asks Core to
-        // attribute it to the message's requester, while launch is still dispatching.
-        prepareTurn: (launch) =>
-          Effect.gen(function* () {
-            yield* core.workspace.apply({
-              operationId: createUuidV7(),
-              intent: {
-                kind: "create_agent_runtime_session",
-                session_id: launch.sessionId,
-                project_id: launch.projectId,
-                runtime_id: "runtime",
-                runtime_thread_id: `thread:${launch.sessionId}`,
-                launch_request_id: launch.launchId,
-                title: launch.title,
-                initial_page_ids: [...(launch.initialPageIds ?? [])],
-              },
-            });
-            yield* core.workspace.recordAgentRun({
-              session_id: launch.sessionId,
-              run_id: "engine-run",
-              message_id: launch.message.messageId,
-              driver: "acpRegistry",
-              label: "Agent",
-            });
-            recordedRuns++;
-          }),
-      });
-      yield* Effect.gen(function* () {
-        const execution = yield* AutomationExecution;
-        const created = yield* execution
-          .prepareDefinition({
-            kind: "cron",
-            name: "Space report",
-            prompt: "Report the Space",
-            trigger: { kind: "clock", rrule: "FREQ=DAILY" },
-            projectId: null,
-            cwds: [],
-            backendBinding: acpBinding,
-            model: "model",
-            executionEnvironment: "local",
-          })
-          .pipe(Effect.flatMap(automation.automations.create));
-        yield* automation.automations.dispatchNow(created.id);
-        const due = yield* automation.automations.planDue;
-        const claim = (yield* automation.automations.claimDue(due.workToken!, 3, 60_000)).find(
-          (item) => item.definition.id === created.id,
-        );
-        if (!claim) return assert.fail("Run now did not admit the Automation");
-        yield* execution.executeClaimed(claim.definition, {
-          now: yield* Clock.currentTimeMillis,
-          reason: "scheduled",
-          leaseId: claim.leaseId,
-          dispatchId: claim.dispatchId,
-          admission: claim.admission,
-          automationRevision: claim.automationRevision,
-          deadlineMs: claim.expiresAt,
+it.effect(
+  "scheduled and Run now refusals persist the same model failure and open one Problem",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { core, workspace, automation } = yield* acquireRealOwners;
+        const fixture = setup(acpBinding, { core, workspace, automation });
+        const created = yield* automation.automations.create({
+          kind: "cron",
+          mode: "run",
+          name: "Report",
+          prompt: "Report",
+          trigger: { kind: "clock", rrule: "FREQ=DAILY" },
+          backendBinding: acpBinding,
+          projectId: null,
+          cwds: [],
+          model: "model",
+          executionEnvironment: "local",
         });
-        assert.equal(recordedRuns, 1);
-        assert.equal(
-          (yield* automation.inbox.read()).items.find((item) => item.automationId === created.id)
-            ?.status,
-          "PENDING_REVIEW",
-        );
-      }).pipe(Effect.provide(fixture.layer));
-    }),
-  ),
+        fixture.state.modelPolicy = setModelOn(DEFAULT_MODEL_POLICY, acpBinding, "model", false);
+        yield* Effect.gen(function* () {
+          const execution = yield* AutomationExecution;
+          const readiness = yield* execution.automationReadiness(created);
+          assert.equal(readiness?.code, "model_off");
+          let opened = 0;
+          for (const scheduled of [true, false]) {
+            if (scheduled)
+              yield* automation.automations.reschedule(created.id, created.automationRevision, {
+                retryWithinMs: 0,
+              });
+            else
+              assert.deepEqual(
+                (yield* Effect.flip(execution.runNow({ id: created.id }))).failure,
+                readiness,
+              );
+            const due = yield* automation.automations.planDue;
+            const claim = (yield* automation.automations.claimDue(due.workToken!, 10, 60000)).find(
+              (item) => item.definition.id === created.id,
+            );
+            if (!claim) return assert.fail("Missing due Automation");
+            const refusal = yield* Effect.flip(
+              execution.executeClaimed(claim.definition, {
+                now: yield* Clock.currentTimeMillis,
+                reason: "scheduled",
+                leaseId: claim.leaseId,
+                dispatchId: claim.dispatchId,
+                admission: claim.admission,
+                automationRevision: claim.automationRevision,
+                deadlineMs: claim.expiresAt,
+              }),
+            );
+            assert.deepEqual(refusal.failure, readiness);
+            if (yield* automation.automations.failLease(claim.leaseId, null, refusal.failure))
+              opened++;
+          }
+          const { items } = yield* automation.automations.history({ automationId: created.id });
+          assert.equal(items.length, 2);
+          for (const item of items) {
+            assert.equal(item.outcome, "did_not_start");
+            assert.deepEqual(item.failure, readiness);
+            assert.deepEqual(item.runs, []);
+          }
+          assert.equal(opened, 1);
+          assert.equal(fixture.launches.length, 0);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+    ),
+);
+
+it.effect.each(["quiet", "reported"] as const)(
+  "a clock Run attributes its first Turn before binding and settles %s from its Page report",
+  (expected) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { core, workspace, automation, client } = yield* acquireRealOwners;
+        let recordedRuns = 0;
+        const fixture = setup(acpBinding, {
+          core,
+          workspace,
+          automation,
+          // The Runtime prepares the new chat's first Turn through the Host, which asks Core to
+          // attribute it to the message's requester, while launch is still dispatching.
+          prepareTurn: (launch) =>
+            Effect.gen(function* () {
+              yield* core.workspace.apply({
+                operationId: createUuidV7(),
+                intent: {
+                  kind: "create_agent_runtime_session",
+                  session_id: launch.sessionId,
+                  project_id: launch.projectId,
+                  runtime_id: "runtime",
+                  runtime_thread_id: `thread:${launch.sessionId}`,
+                  launch_request_id: launch.launchId,
+                  title: launch.title,
+                  initial_page_ids: [...(launch.initialPageIds ?? [])],
+                },
+              });
+              yield* core.workspace.recordAgentRun({
+                session_id: launch.sessionId,
+                run_id: "engine-run",
+                message_id: launch.message.messageId,
+                driver: "acpRegistry",
+                label: "Agent",
+              });
+              if (expected === "reported") {
+                const { handshake } = client;
+                const threadId = "thread:" + launch.sessionId;
+                yield* core.workspace.apply({
+                  operationId: createUuidV7(),
+                  intent: {
+                    kind: "agent_command",
+                    provenance: {
+                      profile_id: handshake.generation.profile_id,
+                      authority: {
+                        thread_id: threadId,
+                        root_thread_id: threadId,
+                        turn_id: "engine-run",
+                        actor_project_id: launch.projectId,
+                        library_id: handshake.library_id,
+                        store_epoch: handshake.store_epoch,
+                        runtime: {
+                          session_id: launch.sessionId,
+                          runtime_id: "runtime",
+                          turn_kind: "run",
+                        },
+                      },
+                    },
+                    intent: {
+                      kind: "report_page_work",
+                      page_id: launch.workPage!.pageId,
+                      outcome: "blocked",
+                      summary: "Missing the figures.",
+                    },
+                  },
+                });
+              }
+              recordedRuns++;
+            }),
+        });
+        yield* Effect.gen(function* () {
+          const execution = yield* AutomationExecution;
+          const created = yield* execution
+            .prepareDefinition({
+              kind: "cron",
+              name: "Space report",
+              prompt: "Report the Space",
+              trigger: { kind: "clock", rrule: "FREQ=DAILY" },
+              projectId: null,
+              cwds: [],
+              backendBinding: acpBinding,
+              model: "model",
+              executionEnvironment: "local",
+            })
+            .pipe(Effect.flatMap(automation.automations.create));
+          yield* automation.automations.dispatchNow(created.id);
+          const due = yield* automation.automations.planDue;
+          const claim = (yield* automation.automations.claimDue(due.workToken!, 3, 60_000)).find(
+            (item) => item.definition.id === created.id,
+          );
+          if (!claim) return assert.fail("Run now did not admit the Automation");
+          yield* execution.executeClaimed(claim.definition, {
+            now: yield* Clock.currentTimeMillis,
+            reason: "scheduled",
+            leaseId: claim.leaseId,
+            dispatchId: claim.dispatchId,
+            admission: claim.admission,
+            automationRevision: claim.automationRevision,
+            deadlineMs: claim.expiresAt,
+          });
+          assert.equal(recordedRuns, 1);
+          yield* automation.automations.completeLease(claim.leaseId);
+          const { items } = yield* automation.automations.history({ automationId: created.id });
+          assert.equal(items[0]?.outcome, expected);
+          const run = items[0]!.runs[0]!;
+          assert.equal(run.state, expected);
+          assert.equal(run.readAt === null, expected === "reported");
+          const launch = fixture.launches[0]!;
+          const policy = yield* readAutomationTurnPolicy(
+            core,
+            launch.message.messageId,
+            launch.sessionId,
+          );
+          assert.equal(policy?.report, expected === "reported" ? "Missing the figures." : null);
+          assert.equal(
+            run.summary,
+            expected === "reported" ? "Missing the figures." : fixture.state.reply,
+          );
+          const attention = yield* automation.automations.attention;
+          const unread =
+            attention.items.find((item) => item.automationId === created.id)?.unreadRuns ?? [];
+          assert.deepEqual(
+            unread,
+            expected === "reported" ? [{ runId: run.runId, sessionId: launch.sessionId }] : [],
+          );
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+    ),
 );
 
 it.effect.each(["cron", "heartbeat"] as const)(
@@ -1453,7 +1667,7 @@ it.effect.each(["cron", "heartbeat"] as const)(
       const execution = yield* AutomationExecution;
       assert.match(
         yield* refusal(execution.executeClaimed(fixture.state.definition, context)),
-        /Dry run Automations record decisions without starting work/,
+        /Something went wrong/,
       );
       yield* execution.runNow({ id: definition.id });
       assert.equal(fixture.state.dispatches, 1);
@@ -1484,7 +1698,7 @@ it.effect.each(["timeout", "interruption"] as const)(
       }
       const messageId = fixture.launches[0]!.message.messageId;
       assert.deepEqual(fixture.stops, [`engine:${messageId}`]);
-      assert.equal([...fixture.runs.values()][0]?.status, "ARCHIVED");
+      assert.equal([...fixture.runs.values()][0]?.state, "failed");
     }).pipe(Effect.provide(fixture.layer));
   },
 );
@@ -1518,7 +1732,7 @@ it.effect("an unreviewed clock Run action is fenced when the Automation changes"
     const execution = yield* AutomationExecution;
     assert.match(
       yield* refusal(execution.executeClaimed(fixture.state.definition, context)),
-      /changed before it ran/,
+      /changed before this run started/,
     );
     assert.equal(fixture.runs.size, 0);
     assert.equal(fixture.physical.size, 0);
@@ -1554,7 +1768,7 @@ it.effect("preparation time cannot extend the exact Turn beyond its lease deadli
     yield* Fiber.join(fiber);
     const messageId = fixture.launches[0]!.message.messageId;
     assert.deepEqual(fixture.stops, [`engine:${messageId}`]);
-    assert.equal([...fixture.runs.values()][0]?.status, "ARCHIVED");
+    assert.equal([...fixture.runs.values()][0]?.state, "failed");
   }).pipe(Effect.provide(fixture.layer));
 });
 
@@ -1568,7 +1782,7 @@ it.effect(
       const execution = yield* AutomationExecution;
       assert.match(
         yield* refusal(execution.executeClaimed(fixture.state.definition, context)),
-        /cannot wait for interactive questions or approvals/,
+        /question or approval/,
       );
       const messageId = fixture.launches[0]!.message.messageId;
       assert.deepEqual(fixture.stops, [`engine:${messageId}`]);
@@ -1588,7 +1802,7 @@ it.effect("an unbound default-model run retries the model chosen before preparat
     fixture.state.instanceEnabled = false;
     assert.match(
       yield* refusal(execution.executeClaimed(fixture.state.definition, context)),
-      /turned off/,
+      /isn’t available/,
     );
     assert.equal(fixture.launches.length, 1);
     fixture.state.instanceEnabled = true;
@@ -1621,7 +1835,7 @@ it.effect.each(["cron", "heartbeat"] as const)(
       const admitted = { ...context, admission: { ...admission, agent: null } };
       yield* execution.executeClaimed(fixture.state.definition, admitted);
       const run = [...fixture.runs.values()][0]!;
-      fixture.runs.set(run.runId, { ...run, status: "IN_PROGRESS" });
+      fixture.runs.set(run.runId, { ...run, state: "running" });
       fixture.state.instanceEnabled = false;
       fixture.state.missingRunbook = true;
       yield* execution.executeClaimed(fixture.state.definition, {
@@ -1630,7 +1844,7 @@ it.effect.each(["cron", "heartbeat"] as const)(
       });
       assert.equal(fixture.launches.length + fixture.messages.length, 1);
       assert.equal(fixture.admissions.length, 1);
-      assert.equal(fixture.runs.get(run.runId)?.status, "PENDING_REVIEW");
+      assert.equal(fixture.runs.get(run.runId)?.state, "quiet");
     }).pipe(Effect.provide(fixture.layer));
   },
 );
@@ -1644,8 +1858,7 @@ it.effect("reconciles a message accepted before its Session binding was saved", 
     fixture.runs.set(run.runId, {
       ...run,
       sessionId: null,
-      status: "ARCHIVED",
-      archivedReason: "auto",
+      state: "failed",
     });
     fixture.state.instanceEnabled = false;
     yield* execution.executeClaimed(fixture.state.definition, {
@@ -1655,6 +1868,6 @@ it.effect("reconciles a message accepted before its Session binding was saved", 
     assert.equal(fixture.launches.length, 1);
     assert.equal(fixture.physical.size, 1);
     assert.equal(fixture.runs.get(run.runId)?.sessionId, run.sessionId);
-    assert.equal(fixture.runs.get(run.runId)?.status, "PENDING_REVIEW");
+    assert.equal(fixture.runs.get(run.runId)?.state, "quiet");
   }).pipe(Effect.provide(fixture.layer));
 });

@@ -19,7 +19,7 @@ const proposal: AutomationUpdateInput = {
   prompt: "Check progress",
   trigger: { kind: "clock", rrule: "FREQ=DAILY" },
   targetSessionId: "session:original",
-  notificationPolicy: null,
+  notificationPolicy: "when_reported",
 };
 
 function harness(revision: number, changeDuringPreparation = false) {
@@ -127,7 +127,10 @@ it.effect("saves the reviewed stable target and explicit notification reset", ()
     const state = harness(4);
     yield* state.run();
     expect(state.committed).toEqual([
-      expect.objectContaining({ targetSessionId: "session:original", notificationPolicy: null }),
+      expect.objectContaining({
+        targetSessionId: "session:original",
+        notificationPolicy: "when_reported",
+      }),
     ]);
     expect(state.updates).toEqual([
       expect.objectContaining({

@@ -1,3 +1,5 @@
+import { CodexApplicationEventHub } from "../../main/codex-application/CodexApplicationEventHub";
+import { publishAutomationProblems } from "../automation-application/AutomationProblemEvents";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
@@ -46,6 +48,7 @@ const assessmentSubject = Effect.fnUntraced(function* (
 
 export const make = Effect.gen(function* () {
   const delivery = yield* makeAssessmentDelivery;
+  const events = yield* CodexApplicationEventHub;
   const runtime = yield* AgentRuntimeApplication;
   const decisions = yield* DecisionRuns;
   const settings = yield* ApplicationSettings;
@@ -83,12 +86,13 @@ export const make = Effect.gen(function* () {
           const sessionId = r.decision_session_id!;
           const status = yield* delivery.status(r);
           if (status.failure) {
-            yield* delivery.apply({
+            const result = yield* delivery.apply({
               kind: "fail",
               request_id: r.request_id,
               generation: r.generation,
               reason: status.failure,
             });
+            publishAutomationProblems(events, result);
             return;
           }
           const identity = assessmentIdentity(r, status.followup);
@@ -98,12 +102,13 @@ export const make = Effect.gen(function* () {
           });
           if (receipt?.status === "accepted") return;
           if (receipt?.status === "rejected") {
-            yield* delivery.apply({
+            const result = yield* delivery.apply({
               kind: "fail",
               request_id: r.request_id,
               generation: r.generation,
               reason: receipt.error ?? "Nodex rejected this assessment",
             });
+            publishAutomationProblems(events, result);
             return;
           }
           const current = (yield* settings.snapshot()).inbox;

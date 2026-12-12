@@ -100,7 +100,7 @@ export function nativeAutomationCreateDraft(
   if (agent === CLAUDE_AUTOMATIONS && candidate.additionalFolders?.length)
     issues.push({ field: "additionalFolders", reason: "no-equivalent" });
   const notification = candidate.notificationPolicy;
-  if (notification && notification !== "failed_runs_only")
+  if (notification && notification !== "when_reported" && notification !== "every_run")
     issues.push({ field: "notificationPolicy", reason: "no-equivalent" });
 
   const model = candidate.model?.trim();
@@ -153,8 +153,8 @@ export function nativeAutomationCreateDraft(
           }),
       ...(model && !modelTooLong && { model }),
       ...(effort && !effortTooLong && { reasoning_effort: effort }),
-      ...(notification === "failed_runs_only" && {
-        notification_policy: { kind: "set", value: notification },
+      ...((notification === "when_reported" || notification === "every_run") && {
+        notification_policy: notification,
       }),
     },
     issues,

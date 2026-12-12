@@ -4,16 +4,16 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import type {
-  AutomationInboxItem,
-  AutomationRun,
-  AutomationRunArchiveInput,
+  AutomationFailure,
+  AutomationHistoryInput,
+  AutomationHistoryResponse,
+  AutomationAttentionResponse,
+  AutomationRunNowResponse,
   AutomationRunReadStateInput,
-  AutomationRunsInboxResponse,
   Automation,
   AutomationCreateInput,
   AutomationDeleteResponse,
   AutomationUpdateInput,
-  AutomationDecision,
   PageOccurrence,
   PageOccurrenceActionInput,
   PageOccurrenceCompleteInput,
@@ -41,7 +41,8 @@ import {
 import {
   finiteDateMilliseconds,
   projectAutomation,
-  projectAutomationInboxItem,
+  projectAutomationAttention,
+  projectAutomationOccurrence,
   projectAutomationRun,
   projectPageOccurrence,
   requireAutomation,
@@ -49,7 +50,7 @@ import {
   toCoreAutomationInput,
   toCoreOccurrenceSchedulePatch,
   type CoreAutomation,
-  type CoreAutomationInboxItem,
+  type AutomationRun,
   type CoreAutomationRun,
 } from "./AutomationProjection";
 
@@ -143,10 +144,9 @@ export interface AutomationWindow {
 }
 
 export interface Automations {
-  readonly decisions: (
-    automationId: string,
-    limit?: number,
-  ) => AutomationEffect<readonly AutomationDecision[]>;
+  readonly history: (input: AutomationHistoryInput) => AutomationEffect<AutomationHistoryResponse>;
+  readonly attention: AutomationEffect<AutomationAttentionResponse>;
+  readonly setArchived: (dispatchId: string, archived: boolean) => AutomationEffect<boolean>;
   readonly listWindow: (input?: AutomationWindowInput) => AutomationEffect<AutomationWindow>;
   readonly list: () => AutomationEffect<readonly Automation[]>;
   readonly get: (automationId: string) => AutomationEffect<Automation | null>;
@@ -164,7 +164,7 @@ export interface Automations {
     automationId: string,
     command?: AutomationRevisionCommand,
   ) => AutomationEffect<AutomationDeleteResult>;
-  readonly dispatchNow: (automationId: string) => AutomationEffect<Automation | null>;
+  readonly dispatchNow: (automationId: string) => AutomationEffect<AutomationRunNowResponse | null>;
   readonly reschedule: (
     automationId: string,
     expectedRevision: number,
@@ -180,15 +180,14 @@ export interface Automations {
   readonly failLease: (
     leaseId: string,
     retryDelayMs: number | null,
-    reasonCode: string,
-  ) => AutomationEffect<void>;
+    failure: AutomationFailure,
+  ) => AutomationEffect<
+    import("../../shared/core-modules/automation-module").AutomationProblemOpened | null
+  >;
 }
 
 export interface AutomationRuns {
-  readonly settleInterrupted: AutomationEffect<{
-    readonly archivedPendingCount: number;
-    readonly pendingReviewCount: number;
-  }>;
+  readonly settleInterrupted: AutomationEffect<number>;
   readonly get: (runId: string) => AutomationEffect<AutomationRun | null>;
   readonly recordHistorical: (
     run: Extract<AutomationIntent, { readonly kind: "record_historical_run" }>["run"],
@@ -202,31 +201,15 @@ export interface AutomationRuns {
     runId: string,
     sessionTitle: string | null,
   ) => AutomationEffect<boolean>;
-  readonly completeForReview: (input: {
-    readonly runId: string;
-    readonly quiet?: boolean;
-    readonly inboxTitle?: string | null;
-    readonly inboxSummary?: string | null;
-  }) => AutomationEffect<boolean>;
-  readonly setInboxItem: (input: {
-    readonly runId: string;
-    readonly inboxTitle?: string | null;
-    readonly inboxSummary?: string | null;
-  }) => AutomationEffect<boolean>;
-  readonly accept: (runId: string) => AutomationEffect<boolean>;
-  readonly archive: (
-    input: AutomationRunArchiveInput,
-    quiet?: boolean,
+  readonly settle: (
+    runId: string,
+    state: Exclude<AutomationRun["state"], "starting" | "running">,
+    summary?: string | null,
   ) => AutomationEffect<boolean>;
   readonly delete: (runId: string) => AutomationEffect<boolean>;
-  readonly unarchive: (runId: string) => AutomationEffect<boolean>;
-}
-
-export interface AutomationInbox {
-  readonly read: (limit?: number) => AutomationEffect<AutomationRunsInboxResponse>;
   readonly setReadState: (
     input: AutomationRunReadStateInput,
-  ) => AutomationEffect<AutomationInboxItem | null>;
+  ) => AutomationEffect<AutomationRun | null>;
 }
 
 export interface AutomationOccurrences {
@@ -277,7 +260,6 @@ export class AutomationApplication extends Context.Service<
   {
     readonly automations: Automations;
     readonly runs: AutomationRuns;
-    readonly inbox: AutomationInbox;
     readonly occurrences: AutomationOccurrences;
     readonly reminders: AutomationReminders;
   }
@@ -646,10 +628,13 @@ export const make: Effect.Effect<
         operationId: operationId(`dispatch-now:${automationId}`),
         intent: { kind: "dispatch_now", automation_id: automationId },
       });
-      return yield* projectDefinition(
-        "automations.dispatchNow",
-        yield* requireDefinition("automations.dispatchNow", committed, automationId),
-      );
+      const dispatchId = committed.outcome.dispatch_id;
+      if (!dispatchId)
+        return yield* error(
+          "automations.dispatchNow",
+          new Error("Core omitted the manual dispatch"),
+        );
+      return { dispatchId };
     },
   );
 
@@ -742,34 +727,6 @@ export const make: Effect.Effect<
     return yield* requireRun(operation, committed, runId);
   });
 
-  const readInboxItems = Effect.fn("AutomationApplication.inbox.readItems")(function* (
-    limit: number | undefined,
-  ) {
-    const requested = limit ?? 200;
-    if (!Number.isInteger(requested) || requested < 1 || requested > 1_000) {
-      return yield* error(
-        "inbox.read",
-        new Error("Automation inbox limit must be between 1 and 1000"),
-      );
-    }
-    const items: CoreAutomationInboxItem[] = [];
-    let after: string | null = null;
-    let unreadTotal = 0;
-    do {
-      const snapshot: AutomationReadSnapshot = yield* read("inbox.read", {
-        kind: "inbox",
-        window: { after, first: Math.min(200, requested - items.length) },
-      });
-      if (snapshot.value.kind !== "inbox") {
-        return yield* error("inbox.read", new Error("Core returned a non-Inbox Automation read"));
-      }
-      items.push(...snapshot.value.window.items);
-      unreadTotal = snapshot.value.unread_counts.total;
-      after = items.length < requested ? (snapshot.value.window.next_cursor ?? null) : null;
-    } while (after !== null);
-    return { items, unreadTotal };
-  });
-
   const applyPageOccurrence = Effect.fn("AutomationApplication.occurrences.apply")(function* (
     operation: string,
     projectId: string | undefined,
@@ -850,30 +807,6 @@ export const make: Effect.Effect<
       { runIds: [runId] },
     );
     return committed.outcome.deleted_run_ids.includes(runId);
-  });
-
-  const setInboxReadState = Effect.fn("AutomationApplication.inbox.setReadState")(function* (
-    input: AutomationRunReadStateInput,
-  ) {
-    const run = yield* applyRun("inbox.setReadState", input.runId, (current) => ({
-      kind: "set_run_read_state",
-      run_id: input.runId,
-      expected_revision: current.run_revision,
-      read: input.readAt !== null,
-    }));
-    if (!run) return null;
-    const snapshot = yield* read("inbox.setReadState.read", {
-      kind: "inbox",
-      window: { after: null, first: 200 },
-    });
-    if (snapshot.value.kind !== "inbox") {
-      return yield* error(
-        "inbox.setReadState.read",
-        new Error("Core returned a non-Inbox Automation read"),
-      );
-    }
-    const item = snapshot.value.window.items.find((candidate) => candidate.run_id === input.runId);
-    return item ? projectAutomationInboxItem(item) : null;
   });
 
   const listOccurrences = Effect.fn("AutomationApplication.occurrences.list")(function* (input: {
@@ -958,39 +891,40 @@ export const make: Effect.Effect<
 
   return AutomationApplication.of({
     automations: {
-      decisions: (automationId, limit = 20) =>
-        read("automations.decisions", {
-          kind: "automation_decisions",
-          automation_id: automationId,
-          window: { first: limit, after: null },
-        }).pipe(
-          Effect.flatMap((snapshot) => {
-            if (snapshot.value.kind !== "automation_decisions") {
-              return Effect.fail(
-                error("automations.decisions", new Error("Core omitted Automation decisions")),
-              );
-            }
-            return Effect.succeed(
-              snapshot.value.window.items.map((decision) => ({
-                id: decision.decision_id,
-                dispatchId: decision.dispatch_id,
-                automationId: decision.automation_id,
-                status: decision.status,
-                mode: decision.mode,
-                reason: decision.reason,
-                occurredAt: decision.occurred_at_ms,
-                ...(typeof decision.inputs === "object" &&
-                decision.inputs !== null &&
-                "matched" in decision.inputs &&
-                typeof decision.inputs.matched === "boolean"
-                  ? { matched: decision.inputs.matched }
-                  : {}),
-                pageId: decision.page_id ?? null,
-                sessionId: decision.session_id ?? null,
-              })),
-            );
-          }),
-        ),
+      history: Effect.fn("Automation.history")(function* (input: AutomationHistoryInput) {
+        const { value } = yield* read("automations.history", {
+          kind: "automation_history",
+          automation_id: input.automationId,
+          include_archived: input.includeArchived ?? false,
+          window: { first: input.limit ?? 50, after: input.cursor ?? null },
+        });
+        if (value.kind !== "automation_history")
+          return yield* error("automations.history", new Error("Core omitted Automation history"));
+        return {
+          items: value.window.items.map(projectAutomationOccurrence),
+          nextCursor: value.window.next_cursor ?? null,
+        };
+      }),
+      attention: Effect.gen(function* () {
+        const { value } = yield* read("automations.attention", { kind: "automation_attention" });
+        if (value.kind !== "automation_attention")
+          return yield* error(
+            "automations.attention",
+            new Error("Core omitted Automation attention"),
+          );
+        return {
+          items: value.items.map(projectAutomationAttention),
+          unreadTotal: value.unread_total,
+        };
+      }),
+      setArchived: (dispatchId, archived) =>
+        apply("automations.setArchived", {
+          operationId: operationId("set-archived"),
+          intent: {
+            kind: archived ? "archive_occurrence" : "unarchive_occurrence",
+            dispatch_id: dispatchId,
+          },
+        }).pipe(Effect.as(true)),
       getForExecution: (automationId) =>
         Effect.gen(function* () {
           const snapshot = yield* read("automations.getForExecution", {
@@ -1042,28 +976,27 @@ export const make: Effect.Effect<
           operationId: operationId(`complete-lease:${leaseId}`),
           intent: { kind: "complete_lease", lease_id: leaseId },
         }).pipe(Effect.asVoid),
-      failLease: (leaseId, retryDelayMs, reasonCode) =>
+      failLease: (leaseId, retryDelayMs, failure) =>
         apply("automations.failLease", {
           operationId: operationId(`fail-lease:${leaseId}`),
           intent: {
             kind: "fail_lease",
             lease_id: leaseId,
             retry_delay_ms: retryDelayMs,
-            reason_code: reasonCode,
+            failure,
           },
-        }).pipe(Effect.asVoid),
+        }).pipe(
+          Effect.map((result) =>
+            result.receipt.duplicate ? null : (result.outcome.problem_opened ?? null),
+          ),
+        ),
     },
     runs: {
       settleInterrupted: Effect.suspend(() =>
         apply("runs.settleInterrupted", {
           operationId: operationId("settle-interrupted-runs"),
           intent: { kind: "settle_interrupted_runs" },
-        }).pipe(
-          Effect.map((committed) => ({
-            archivedPendingCount: committed.outcome.run_bulk?.archived_pending_count ?? 0,
-            pendingReviewCount: committed.outcome.run_bulk?.pending_review_count ?? 0,
-          })),
-        ),
+        }).pipe(Effect.map((committed) => committed.outcome.run_bulk?.changed_count ?? 0)),
       ),
       get: (runId) =>
         readRun(runId).pipe(Effect.map((item) => (item ? projectAutomationRun(item) : null))),
@@ -1081,7 +1014,7 @@ export const make: Effect.Effect<
             automation_id: input.automationId,
             dispatch_id: input.dispatchId ?? null,
             message_id: input.messageId ?? null,
-            notification_policy: input.notificationPolicy ?? null,
+            notification_policy: input.notificationPolicy ?? "when_reported",
             agent_selection: input.agentSelection ?? null,
             session_id: input.sessionId ?? null,
             session_title: input.sessionTitle ?? null,
@@ -1100,71 +1033,22 @@ export const make: Effect.Effect<
           expected_revision: current.run_revision,
           session_title: sessionTitle,
         })).pipe(Effect.map((run) => run !== null)),
-      completeForReview: (input) =>
-        applyRun("runs.completeForReview", input.runId, (current) => ({
-          kind: "complete_run_for_review",
-          run_id: input.runId,
-          quiet: input.quiet ?? false,
-          expected_revision: current.run_revision,
-          inbox_title: input.inboxTitle ?? null,
-          inbox_summary: input.inboxSummary ?? null,
-        })).pipe(Effect.map((run) => run !== null)),
-      setInboxItem: (input) =>
-        applyRun("runs.setInboxItem", input.runId, (current) => ({
-          kind: "set_run_inbox_item",
-          run_id: input.runId,
-          expected_revision: current.run_revision,
-          inbox_title: input.inboxTitle ?? null,
-          inbox_summary: input.inboxSummary ?? null,
-        })).pipe(Effect.map((run) => run !== null)),
-      accept: (runId) =>
-        applyRun("runs.accept", runId, (current) => ({
-          kind: "accept_run",
+      settle: (runId, state, summary) =>
+        applyRun("runs.settle", runId, (current) => ({
+          kind: "settle_run",
           run_id: runId,
           expected_revision: current.run_revision,
+          state,
+          summary: summary ?? null,
         })).pipe(Effect.map((run) => run !== null)),
-      archive: (input, quiet = false) =>
-        applyRun("runs.archive", input.runId, (current) => ({
-          kind: "archive_run",
+      setReadState: (input) =>
+        applyRun("runs.setReadState", input.runId, (current) => ({
+          kind: "set_run_read_state",
           run_id: input.runId,
-          quiet,
           expected_revision: current.run_revision,
-          archived_user_message: input.archivedUserMessage ?? null,
-          archived_assistant_message: input.archivedAssistantMessage ?? null,
-          archived_reason: input.archivedReason ?? null,
-        })).pipe(Effect.map((run) => run !== null)),
+          read: input.readAt !== null,
+        })).pipe(Effect.map((run) => (run ? projectAutomationRun(run) : null))),
       delete: deleteRun,
-      unarchive: (runId) =>
-        applyRun("runs.unarchive", runId, (current) => ({
-          kind: "unarchive_run",
-          run_id: runId,
-          expected_revision: current.run_revision,
-        })).pipe(Effect.map((run) => run !== null)),
-    },
-    inbox: {
-      read: (limit) =>
-        readInboxItems(limit).pipe(
-          Effect.map(({ items, unreadTotal }) => {
-            const mappedItems = items.map(projectAutomationInboxItem);
-            const unreadItems = mappedItems.filter(
-              (item) =>
-                item.readAt === null &&
-                (item.status === "PENDING_REVIEW" || item.status === "ACCEPTED"),
-            );
-            return {
-              items: mappedItems,
-              unreadRunCounts: {
-                total: unreadTotal,
-                automationIds: [...new Set(unreadItems.map((item) => item.automationId))],
-                unreadRuns: unreadItems.map((item) => ({
-                  automationId: item.automationId,
-                  runId: item.runId,
-                })),
-              },
-            };
-          }),
-        ),
-      setReadState: setInboxReadState,
     },
     occurrences: {
       list: listOccurrences,

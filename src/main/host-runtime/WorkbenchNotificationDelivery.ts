@@ -77,18 +77,23 @@ export const live = Layer.effect(
             )
           : null;
         const webContentsId = clientId ? clients.getWebContentsIdForClientId(clientId) : null;
-        const origin =
-          (webContentsId === null ? null : windows.get(webContentsId)) ?? windows.getLastFocused();
+        // A Problem belongs to the Automation. Choose the current window only when clicked.
+        const useCurrentWindow = notification.kind === "automation-problem";
+        const origin = useCurrentWindow
+          ? null
+          : ((webContentsId === null ? null : windows.get(webContentsId)) ??
+            windows.getLastFocused());
 
         native.show(notification, origin?.webContents ?? null, (action) => {
           if (!accepting) return;
           const invocation = resolveAction(action);
           if (!invocation) return;
-          const liveOrigin = origin && !origin.isDestroyed() ? origin : null;
+          const existing = useCurrentWindow ? windows.getLastFocused() : origin;
+          const liveWindow = existing && !existing.isDestroyed() ? existing : null;
           const target =
-            liveOrigin ?? (action.actionType === "open" ? application.focusPersonal() : null);
+            liveWindow ?? (action.actionType === "open" ? application.focusPersonal() : null);
           if (!target || target.isDestroyed()) return;
-          if (liveOrigin && action.actionType === "open") {
+          if (liveWindow && action.actionType === "open") {
             if (target.isMinimized()) target.restore();
             target.show();
             target.focus();

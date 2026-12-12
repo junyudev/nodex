@@ -1,3 +1,10 @@
+import type { AutomationFailure } from "./automation-failure";
+export type {
+  AutomationFailure,
+  AutomationFailureCode,
+  AutomationFailureFix,
+  AutomationFailureStage,
+} from "./automation-failure";
 import type { CodexMcpServerStatus, CodexMcpServerStatusPage } from "./codex-mcp-server-status";
 import type {
   WorkbenchInstructionSurfaceConfig,
@@ -1999,7 +2006,12 @@ export interface UpdateThreadNotificationSettingsInput {
   readbackEnabled?: boolean;
 }
 
-export type DesktopNotificationKind = "turn-complete" | "question" | "chat-snooze" | "nodex";
+export type DesktopNotificationKind =
+  | "turn-complete"
+  | "question"
+  | "chat-snooze"
+  | "nodex"
+  | "automation-problem";
 
 export interface DesktopNotificationAction {
   id: string;
@@ -2053,6 +2065,7 @@ export interface DesktopNotificationActionPayload {
 
 export interface DesktopNotificationActionInvocation extends DesktopNotificationActionPayload {
   readonly spaceId?: string;
+  automationId?: string;
   inboxEntry?: {
     readonly pageId: string;
     readonly scope: import("./inbox").InboxScope;
@@ -2397,7 +2410,8 @@ export interface Automation {
   status: AutomationStatus;
   projectId: string | null;
   targetSessionId: string | null;
-  notificationPolicy: AutomationNotificationPolicy | null;
+  /** When a finished run asks for attention: only when it reports, or every time. */
+  notificationPolicy: AutomationNotificationPolicy;
   mode: AutomationMode;
   ownerMemberId: string;
   conditionText: string;
@@ -2417,8 +2431,125 @@ export interface Automation {
   executionEnvironment: AutomationExecutionEnvironment;
   localEnvironmentConfigPath: string | null;
   lastRunAt: number | null;
+  /**
+   * Why this Automation cannot start right now, from the same checks a run makes before it
+   * starts; null when it can. A prediction shown on the Automation, never a Problem.
+   */
+  readiness: AutomationFailure | null;
   createdAt: number;
   updatedAt: number;
+}
+
+/** How an occurrence began: its schedule, Run now, its Ask first message, or a matched event. */
+export type AutomationTriggerKind = "schedule" | "manual" | "inbox" | "event";
+
+/**
+ * What became of one occurrence, derived by Core from its decision, mode and runs.
+ * `did_not_start` failed before a chat began; `failed` failed in its chat.
+ */
+export type AutomationOccurrenceOutcome =
+  | "waiting"
+  | "starting"
+  | "running"
+  | "reported"
+  | "quiet"
+  | "stopped"
+  | "did_not_start"
+  | "failed"
+  | "skipped"
+  | "withdrawn"
+  | "not_matched"
+  | "dry_run";
+
+/** One folder execution inside an occurrence. Only `reported` runs can be unread. */
+export type AutomationRunState =
+  | "starting"
+  | "running"
+  | "reported"
+  | "quiet"
+  | "stopped"
+  | "failed";
+
+export interface AutomationOccurrenceRun {
+  runId: string;
+  sessionId: string | null;
+  pageId: string | null;
+  sourceCwd: string | null;
+  state: AutomationRunState;
+  /** The run's report, or its final reply when it reported without one. */
+  summary: string | null;
+  readAt: number | null;
+  createdAt: number;
+  settledAt: number | null;
+}
+
+/** One trigger's account, shown to people as one run in the Automation's history. */
+export interface AutomationOccurrence {
+  /** The dispatch identity, stable from the moment the trigger fired. */
+  id: string;
+  automationId: string;
+  trigger: AutomationTriggerKind;
+  mode: AutomationMode;
+  /** The first due instant for a schedule, the request for Run now or an Inbox start. */
+  occurredAt: number;
+  firstDueAt: number | null;
+  lastDueAt: number | null;
+  /** Due times coalesced into this one while Nodex was closed or a decision waited. */
+  missedCount: number;
+  outcome: AutomationOccurrenceOutcome;
+  failure: AutomationFailure | null;
+  attempts: number;
+  /** An event assessment's written judgement. */
+  reason: string | null;
+  matched: boolean | null;
+  /** The waiting Inbox message, or the first run's work Page. */
+  pageId: string | null;
+  runs: AutomationOccurrenceRun[];
+  archivedAt: number | null;
+  createdAt: number;
+  settledAt: number | null;
+}
+
+export interface AutomationHistoryInput {
+  automationId: string;
+  limit?: number;
+  cursor?: string | null;
+  includeArchived?: boolean;
+}
+
+export interface AutomationHistoryResponse {
+  items: AutomationOccurrence[];
+  nextCursor: string | null;
+}
+
+/** The open Problem of an Automation that is failing. */
+export interface AutomationProblemSummary {
+  problemId: string;
+  failure: AutomationFailure;
+  consecutiveFailures: number;
+  lastFailureAt: number;
+}
+
+/** A reported run nobody has read yet; showing its chat reads it. */
+export interface AutomationUnreadRun {
+  runId: string;
+  sessionId: string | null;
+}
+
+export interface AutomationAttention {
+  automationId: string;
+  unreadRuns: AutomationUnreadRun[];
+  running: boolean;
+  problem: AutomationProblemSummary | null;
+}
+
+export interface AutomationAttentionResponse {
+  items: AutomationAttention[];
+  unreadTotal: number;
+}
+
+export interface AutomationOccurrenceArchiveInput {
+  dispatchId: string;
 }
 
 export interface AutomationDecision {
@@ -2449,7 +2580,7 @@ export interface AutomationCreateInput {
   kind: AutomationExecutionKind;
   projectId?: string | null;
   targetSessionId?: string | null;
-  notificationPolicy?: AutomationNotificationPolicy | null;
+  notificationPolicy?: AutomationNotificationPolicy;
   /** Omitted preserves the current mode; desktop creation defaults to Run and Agent creation to Ask first. */
   mode?: AutomationMode;
   ownerMemberId?: string;
@@ -2504,7 +2635,8 @@ export interface AutomationRunNowInput {
 }
 
 export interface AutomationRunNowResponse {
-  success: boolean;
+  /** The new occurrence, already visible in the Automation's history. */
+  dispatchId: string;
 }
 
 export interface CodexHeartbeatAutomationsEnabledChangedInput {

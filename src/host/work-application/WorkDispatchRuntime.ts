@@ -1,3 +1,6 @@
+import { CodexApplicationEventHub } from "../../main/codex-application/CodexApplicationEventHub";
+import { publishAutomationProblems } from "../automation-application/AutomationProblemEvents";
+import { AUTOMATION_REPORT_INSTRUCTIONS } from "../../main/automation-prompt";
 import { effectiveHolds } from "./execution-holds";
 import { createHash } from "node:crypto";
 import * as DateTime from "effect/DateTime";
@@ -12,34 +15,54 @@ import { CoreModules } from "../../main/core-runtime/CoreModules";
 import { createOperationId } from "../../main/core-runtime/operation-identity";
 import { DatabaseNotifierRuntime } from "../../main/host-runtime/DatabaseNotifierRuntime";
 import { getLogger } from "../../main/logging/logger";
+import {
+  AutomationExecutionError,
+  fail,
+  launchFailure,
+} from "../automation-application/AutomationExecutionError";
+import { makeReadiness } from "../automation-application/AutomationReadiness";
+import { projectAutomation } from "../automation-application/AutomationProjection";
 import { resolveInboxModel } from "../inbox-application/InboxRuntimeSelection";
 import { deliverChatLaunch } from "./chat-launch-delivery";
 
 type Launch = components["schemas"]["PageWorkLaunch"];
 export const make = Effect.gen(function* () {
   const core = yield* CoreModules;
+  const events = yield* CodexApplicationEventHub;
   const runtime = yield* AgentRuntimeApplication;
+  const { prepare } = yield* makeReadiness;
   const logger = getLogger({ component: "work-dispatch" });
   const lane = yield* Semaphore.make(1);
   const settle = Effect.fn("WorkDispatchRuntime.settle")(function* (
     launch: Launch,
-    rejection: string | null,
+    rejection: string | AutomationExecutionError | null,
   ) {
-    yield* core.workspace.apply(
+    const error =
+      launch.automation_decision_id && rejection
+        ? typeof rejection === "string"
+          ? fail("workspace_failed", {}, rejection)
+          : rejection
+        : null;
+    const result = yield* core.workspace.apply(
       {
         operationId: createOperationId("work.settle"),
         intent: {
           kind: "settle_page_work_launch",
           launch_id: launch.launch_id,
           accepted_at: rejection ? null : DateTime.formatIso(yield* DateTime.now),
-          rejection,
+          rejection: error?.message ?? (typeof rejection === "string" ? rejection : null),
+          ...(error && { failure: error.failure }),
         },
       },
       undefined,
       null,
     );
+    publishAutomationProblems(events, result);
   });
-  const reconcile = Effect.fn("WorkDispatchRuntime.reconcile")(function* (launch: Launch) {
+  const reconcile = Effect.fn("WorkDispatchRuntime.reconcile")(function* (
+    launch: Launch,
+    failure?: AutomationExecutionError,
+  ) {
     const receipt = yield* runtime.messageAdmission({
       sessionId: launch.session_id,
       launchId: launch.launch_id,
@@ -48,7 +71,9 @@ export const make = Effect.gen(function* () {
     if (!receipt) return false;
     yield* settle(
       launch,
-      receipt.status === "accepted" ? null : receipt.error || "The chat rejected this launch",
+      receipt.status === "accepted"
+        ? null
+        : (failure ?? (receipt.error || "The chat rejected this launch")),
     );
     return true;
   });
@@ -66,7 +91,12 @@ export const make = Effect.gen(function* () {
       session.value.session.archived ||
       session.value.session.project_id !== launch.project_id
     ) {
-      yield* settle(launch, "The work chat is unavailable or moved to another Project");
+      yield* settle(
+        launch,
+        launch.automation_decision_id
+          ? fail("chat_unavailable")
+          : "The work chat is unavailable or moved to another Project",
+      );
       return;
     }
     let target: components["schemas"]["Automation"] | null = null;
@@ -82,18 +112,24 @@ export const make = Effect.gen(function* () {
       if (
         authority.value.kind !== "automation_assessments" ||
         authority.value.value.kind !== "launch_authority" ||
-        !authority.value.value.valid
+        !authority.value.value.valid ||
+        !authority.value.value.target
       ) {
-        yield* settle(launch, "The Automation's standing grant changed before work could start");
+        yield* settle(launch, fail("automation_changed"));
         return;
       }
-      target = authority.value.value.target ?? null;
+      target = authority.value.value.target;
     }
-    const modelSelection = yield* resolveInboxModel(runtime, {
+    const choice = {
       ...launch.selection,
       reasoningEffort: launch.selection.effort,
       serviceTier: target?.service_tier ?? null,
-    });
+    };
+    const prepared = target ? yield* prepare(projectAutomation(target), null, choice) : null;
+    const modelSelection = prepared?.selected ?? (yield* resolveInboxModel(runtime, choice));
+    const text = launch.automation_decision_id
+      ? [launch.brief, AUTOMATION_REPORT_INSTRUCTIONS].join("\n\n")
+      : launch.brief;
     yield* deliverChatLaunch(runtime, {
       launchId: launch.launch_id,
       sessionId: launch.session_id,
@@ -120,13 +156,17 @@ export const make = Effect.gen(function* () {
             "page-work",
             launch.launch_id,
             launch.message_id,
-            launch.brief,
+            text,
             launch.selection,
           ]),
         )
         .digest("hex"),
-      message: { messageId: launch.message_id, text: launch.brief, agentConfigs: [] },
-    });
+      message: { messageId: launch.message_id, text, agentConfigs: [] },
+    }).pipe(
+      Effect.mapError((error) =>
+        prepared && error.admissionRejected ? launchFailure(prepared.params)(error) : error,
+      ),
+    );
     yield* reconcile(launch);
   });
   const drain = lane.withPermits(1)(
@@ -139,6 +179,11 @@ export const make = Effect.gen(function* () {
       if (outbox.value.kind !== "page_work_outbox") return;
       for (const launch of outbox.value.launches)
         yield* deliver(launch).pipe(
+          Effect.catchTag("AutomationExecutionError", (error) =>
+            reconcile(launch, error).pipe(
+              Effect.flatMap((settled) => (settled ? Effect.void : settle(launch, error))),
+            ),
+          ),
           Effect.catchTag("AgentRuntimeApplicationError", (error) =>
             error.admissionRejected
               ? reconcile(launch).pipe(

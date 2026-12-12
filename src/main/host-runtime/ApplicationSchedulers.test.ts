@@ -1,3 +1,4 @@
+import { fail } from "../../host/automation-application/AutomationExecutionError";
 import { assert, it } from "@effect/vitest";
 import { subscribeToBackendLogs, type BackendLogEntry } from "../logging/logger";
 import * as Context from "effect/Context";
@@ -26,7 +27,10 @@ import {
   InboxApplication,
   InboxApplicationError,
 } from "../../host/inbox-application/InboxApplication";
-import { CodexApplicationEventHub } from "../codex-application/CodexApplicationEventHub";
+import {
+  CodexApplicationEventHub,
+  type CodexApplicationEvent,
+} from "../codex-application/CodexApplicationEventHub";
 import { CoreModuleResponseError } from "../core-client/core-client";
 import { CoreAuthority, type CoreAuthorityState } from "../core-runtime/CoreAuthority";
 import { coreRuntimeError } from "../core-runtime/CoreRuntimeError";
@@ -75,7 +79,8 @@ const automationDefinition = (id: string, kind: "cron" | "heartbeat" = "cron"): 
   conditionText: "On the clock",
   projectId: null,
   targetSessionId: kind === "heartbeat" ? "session-follow-up" : null,
-  notificationPolicy: null,
+  notificationPolicy: "when_reported",
+  readiness: null,
   mode: "run",
   runbookPageId: null,
   runbookTitle: null,
@@ -116,7 +121,9 @@ const defaultAutomation = (input?: {
 }): AutomationApplication["Service"] =>
   AutomationApplication.of({
     automations: {
-      decisions: () => Effect.die("unused"),
+      history: () => Effect.die("unused"),
+      attention: Effect.die("unused"),
+      setArchived: () => Effect.die("unused"),
       listWindow: () => Effect.die("unused"),
       list: () => Effect.die("unused"),
       get: () => Effect.die("unused"),
@@ -134,25 +141,22 @@ const defaultAutomation = (input?: {
       }),
       claimDue: () => Effect.succeed([]),
       completeLease: () => Effect.void,
-      failLease: () => Effect.void,
+      failLease: () => Effect.succeed(null),
       ...input?.automations,
     },
     runs: {
-      settleInterrupted: Effect.succeed({ archivedPendingCount: 0, pendingReviewCount: 0 }),
+      settleInterrupted: Effect.succeed(0),
       get: () => Effect.die("unused"),
       begin: () => Effect.die("unused"),
       recordHistorical: () => Effect.die("unused"),
       bindSession: () => Effect.die("unused"),
       setSessionTitle: () => Effect.die("unused"),
-      completeForReview: () => Effect.die("unused"),
-      setInboxItem: () => Effect.die("unused"),
-      accept: () => Effect.die("unused"),
-      archive: () => Effect.die("unused"),
+      settle: () => Effect.die("unused"),
+      setReadState: () => Effect.die("unused"),
       delete: () => Effect.die("unused"),
-      unarchive: () => Effect.die("unused"),
       ...input?.runs,
     },
-    inbox: {} as AutomationApplication["Service"]["inbox"],
+
     occurrences: {} as AutomationApplication["Service"]["occurrences"],
     reminders: {
       snooze: () => Effect.void,
@@ -230,9 +234,7 @@ const waitUntil = (label: string, predicate: () => boolean): Effect.Effect<void>
   });
 
 const buildHarness = (input: {
-  readonly automationEvents?: Stream.Stream<
-    import("../codex-application/CodexApplicationEventHub").CodexApplicationEvent
-  >;
+  readonly automationEvents?: Stream.Stream<CodexApplicationEvent>;
   readonly automation?: AutomationApplication["Service"];
   readonly holdAutomationDecision?: InboxApplication["Service"]["holdAutomationDecision"];
   readonly administration?: StoreAdministration["Service"];
@@ -298,14 +300,18 @@ const buildHarness = (input: {
         prepareDefinition: () => Effect.die("unused"),
         runNow: () => Effect.die("unused"),
         executeClaimed: input.executeScheduled ?? (() => Effect.void),
-        resolveArchiveMessages: () => Effect.die("unused"),
+        automationReadiness: () => Effect.die("unused"),
+        withReadiness: () => Effect.die("unused"),
       }),
     );
+    const openedProblems: string[] = [];
     const automationEventsLayer = Layer.succeed(
       CodexApplicationEventHub,
       CodexApplicationEventHub.of({
         events: input.automationEvents ?? Stream.empty,
         publish: (event) => {
+          if (event.kind === "automationProblemOpened")
+            openedProblems.push(event.value.automationId);
           if (
             event.kind === "codex" &&
             event.value.type === "automationRunsUpdated" &&
@@ -391,6 +397,7 @@ const buildHarness = (input: {
     );
     return {
       authorityState,
+      openedProblems,
       notifications,
       powerResume: () => powerResume,
       reminders: Context.get(reminderContext, ReminderSchedulerRuntime),
@@ -558,7 +565,7 @@ it.effect("settles scheduled claims once and preserves explicit retry intent", (
     let settlementRuns = 0;
     const automation = defaultAutomation({
       runs: {
-        settleInterrupted: Effect.succeed({ archivedPendingCount: 1, pendingReviewCount: 0 }),
+        settleInterrupted: Effect.succeed(1),
       },
       automations: {
         claimDue: () =>
@@ -568,7 +575,9 @@ it.effect("settles scheduled claims once and preserves explicit retry intent", (
           }),
         completeLease: (leaseId) => Effect.sync(() => completed.push(leaseId)).pipe(Effect.asVoid),
         failLease: (leaseId, delay, reason) =>
-          Effect.sync(() => failed.push({ leaseId, delay, reason })).pipe(Effect.asVoid),
+          Effect.sync(() => failed.push({ leaseId, delay, reason: reason.code })).pipe(
+            Effect.as(null),
+          ),
       },
     });
     const harness = yield* buildHarness({
@@ -580,7 +589,8 @@ it.effect("settles scheduled claims once and preserves explicit retry intent", (
         if (item.id === "retry") {
           return Effect.fail(
             new AutomationExecutionError({
-              operation: "execute",
+              message: "deferred",
+              failure: fail("interrupted").failure,
               cause: new AutomationRetryError(
                 "Renderer owner is unavailable",
                 60_000,
@@ -592,7 +602,8 @@ it.effect("settles scheduled claims once and preserves explicit retry intent", (
         if (item.id === "deferred") {
           return Effect.fail(
             new AutomationExecutionError({
-              operation: "execute",
+              message: "deferred",
+              failure: fail("interrupted").failure,
               cause: new AutomationRetryError(
                 "Heartbeat automations are disabled",
                 null,
@@ -609,8 +620,8 @@ it.effect("settles scheduled claims once and preserves explicit retry intent", (
 
     assert.deepEqual(completed, ["lease:complete"]);
     assert.deepEqual(failed, [
-      { leaseId: "lease:retry", delay: 60_000, reason: "renderer_owner_unavailable" },
-      { leaseId: "lease:deferred", delay: null, reason: "heartbeat_disabled" },
+      { leaseId: "lease:retry", delay: 60_000, reason: "interrupted" },
+      { leaseId: "lease:deferred", delay: null, reason: "interrupted" },
     ]);
     assert.strictEqual(settlementRuns, 1);
 
@@ -650,7 +661,8 @@ it.effect("hold leases go to the Inbox and retry failed captures without startin
             Effect.die("Core settles successful hold leases with their messages"),
           failLease: (leaseId, delay, reason) =>
             Effect.sync(() => {
-              failed.push({ leaseId, delay, reason });
+              failed.push({ leaseId, delay, reason: reason.detail ?? reason.code });
+              return null;
             }),
         },
       }),
@@ -701,7 +713,8 @@ it.effect("logs the actionable reason when a scheduled Inbox hold fails validati
             }),
           failLease: (_leaseId, _delay, reason) =>
             Effect.sync(() => {
-              failures.push(reason);
+              failures.push(reason.detail ?? reason.code);
+              return null;
             }),
         },
       }),
@@ -722,48 +735,49 @@ it.effect("logs the actionable reason when a scheduled Inbox hold fails validati
   }),
 );
 
-it.effect(
-  "admitted leases retain their reviewed prompt and settle with the actionable failure",
-  () =>
-    Effect.gen(function* () {
-      let claimed = false;
-      const failures: string[] = [];
-      const admission = {
-        pageId: "reviewed",
-        prompt: "Reviewed instructions",
-        admittedAt: 100,
-        agent: null,
-      };
-      const harness = yield* buildHarness({
-        automation: defaultAutomation({
-          automations: {
-            claimDue: () =>
-              Effect.sync(() => {
-                if (claimed) return [];
-                claimed = true;
-                return [{ ...automationClaim("admitted"), admission }];
-              }),
-            failLease: (_leaseId, _delay, reason) =>
-              Effect.sync(() => {
-                failures.push(reason);
-              }),
-          },
-        }),
-        executeScheduled: (_definition, context) => {
-          assert.deepEqual(context.admission, admission);
-          return Effect.fail(
-            new AutomationExecutionError({
-              operation: "execute",
-              cause: new Error("The selected model is unavailable"),
+it.effect("two failed leases publish one Problem for the reviewed Automation", () =>
+  Effect.gen(function* () {
+    let claimed = false;
+    const failures: string[] = [];
+    const admission = {
+      pageId: "reviewed",
+      prompt: "Reviewed instructions",
+      admittedAt: 100,
+      agent: null,
+    };
+    const harness = yield* buildHarness({
+      automation: defaultAutomation({
+        automations: {
+          claimDue: () =>
+            Effect.sync(() => {
+              if (claimed) return [];
+              claimed = true;
+              return [
+                { ...automationClaim("admitted"), admission },
+                { ...automationClaim("admitted"), leaseId: "second" },
+              ];
             }),
-          );
+          failLease: (_leaseId, _delay, failure) =>
+            Effect.sync(() => {
+              failures.push(failure.code);
+              return failures.length === 1 ? { automation_id: "admitted", problem_id: "p" } : null;
+            }),
         },
-      });
-      yield* harness.scheduled.activate;
-      yield* waitUntil("admitted failure", () => failures.length === 1);
-      assert.deepEqual(failures, ["The selected model is unavailable"]);
-      yield* Scope.close(harness.scope, Exit.void);
-    }),
+      }),
+      executeScheduled: (_definition, context) => {
+        if (context.leaseId !== "second") assert.deepEqual(context.admission, admission);
+        return Effect.fail(fail("model_off", { agent: "Codex", model: "Test" }));
+      },
+    });
+    yield* harness.scheduled.activate;
+    yield* waitUntil(
+      "admitted failure",
+      () => failures.length === 2 && harness.openedProblems.length > 0,
+    );
+    assert.deepEqual(failures, ["model_off", "model_off"]);
+    assert.deepEqual(harness.openedProblems, ["admitted"]);
+    yield* Scope.close(harness.scope, Exit.void);
+  }),
 );
 
 it.effect("skips overlapping scheduled ticks while a claimed run is active", () =>
@@ -818,7 +832,7 @@ it.effect("returns an admitted automation lease when its Main Scope closes", () 
         claimDue: () =>
           Effect.succeed([{ ...automationClaim("shutdown"), leaseId: "lease:shutdown" }]),
         failLease: (leaseId, _delay, reason) =>
-          Effect.sync(() => failures.push({ leaseId, reason })).pipe(Effect.asVoid),
+          Effect.sync(() => failures.push({ leaseId, reason: reason.code })).pipe(Effect.as(null)),
       },
     });
     const harness = yield* buildHarness({
@@ -840,7 +854,7 @@ it.effect("returns an admitted automation lease when its Main Scope closes", () 
 
     yield* Scope.close(harness.scope, Exit.void);
     assert.isTrue(runInterrupted);
-    assert.deepEqual(failures, [{ leaseId: "lease:shutdown", reason: "scheduler_stopped" }]);
+    assert.deepEqual(failures, [{ leaseId: "lease:shutdown", reason: "interrupted" }]);
   }),
 );
 

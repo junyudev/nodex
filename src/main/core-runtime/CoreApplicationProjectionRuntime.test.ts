@@ -8,6 +8,7 @@ import { assert, it } from "@effect/vitest";
 import { CodexApplicationEventHub } from "../codex-application/CodexApplicationEventHub";
 import { createCoreLocalCommitFixture } from "../core-client/testing/local-commit-fixture";
 import { DatabaseNotifierRuntime } from "../host-runtime/DatabaseNotifierRuntime";
+import type { AutomationChangedEvent } from "../../shared/types";
 import { AutomationRoutingIndex } from "./AutomationRoutingIndex";
 import { CoreApplicationProjectionRuntime, live } from "./CoreApplicationProjectionRuntime";
 
@@ -15,7 +16,7 @@ it.effect(
   "projects Automation, Page, and resynchronization changes through owning capabilities",
   () =>
     Effect.gen(function* () {
-      const scheduledEvents: unknown[] = [];
+      const scheduledEvents: AutomationChangedEvent[] = [];
       const runEvents: unknown[] = [];
       const libraryEvents: unknown[] = [];
       const inboxEvents: unknown[] = [];
@@ -50,7 +51,8 @@ it.effect(
       const automationRouting = AutomationRoutingIndex.of({
         activeHeartbeatAutomationId: () => null,
         commit: () => undefined,
-        runAutomationId: () => null,
+        runAutomationId: (runId) =>
+          runId === "bound-automation-run" ? "observe-automation" : null,
         synchronize: Effect.sync(() => {
           synchronizeCount += 1;
         }),
@@ -190,6 +192,15 @@ it.effect(
           "library-1",
         );
       }
+      assert.deepEqual(
+        scheduledEvents.slice(-2).map((event) => event.automationId),
+        ["observe-automation", "observe-automation"],
+      );
+      assert.deepEqual(runEvents.at(-1), {
+        automationId: "observe-automation",
+        runId: "bound-automation-run",
+        reason: "settle",
+      });
       assert.deepEqual(inboxEvents.slice(previousInboxCount), [
         { reason: "inbox" },
         { reason: "inbox" },

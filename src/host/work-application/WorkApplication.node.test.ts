@@ -1,3 +1,8 @@
+import * as Stream from "effect/Stream";
+import {
+  CodexApplicationEventHub,
+  type CodexApplicationEvent,
+} from "../../main/codex-application/CodexApplicationEventHub";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import type { components } from "@nodex/core-protocol";
@@ -19,7 +24,22 @@ import {
   renderWorkBrief,
 } from "./WorkApplication";
 import { make as makeScheduler } from "./WorkScheduler";
-import { make as makeDelivery } from "./WorkDispatchRuntime";
+import { make as makeWorkDelivery } from "./WorkDispatchRuntime";
+import * as FileSystem from "effect/FileSystem";
+import { AgentBackendRegistry } from "../../main/agent-backend/AgentBackendRegistry";
+import { ProjectWorkspace } from "../../main/project-application/ProjectWorkspace";
+
+const makeDelivery = (events: CodexApplicationEvent[] = []) =>
+  makeWorkDelivery.pipe(
+    Effect.provideService(CodexApplicationEventHub, {
+      publish: (event) => events.push(event),
+      events: Stream.empty,
+    }),
+    Effect.provideService(ProjectWorkspace, {} as never),
+    Effect.provideService(AgentBackendRegistry, {} as never),
+    Effect.provideService(ApplicationSettings, {} as never),
+    Effect.provide(FileSystem.layerNoop({})),
+  );
 
 const member = (id: string, display_name: string): components["schemas"]["Member"] => ({
   id,
@@ -189,7 +209,7 @@ it.effect(
                   rejection: intent.rejection ?? null,
                 });
               }
-              return { receipt: { duplicate: false } };
+              return { outcome: {}, receipt: { duplicate: false } };
             }),
         },
       };
@@ -248,7 +268,7 @@ it.effect(
         readinessEpoch: "dependent:done:2",
       });
       assert.equal(outbox.size, 1);
-      const delivery = provide(makeDelivery);
+      const delivery = provide(makeDelivery());
       yield* (yield* delivery).drain;
       // Restart every Main owner while keeping only Core and Runtime's durable state.
       const restarted = yield* provide(makeApplication);
@@ -447,6 +467,105 @@ it.effect("reaches automatic work without prerequisites beyond a full batch of a
   }),
 );
 
+it.effect(
+  "a matched event records the reviewed Agent's admission failure without launching work",
+  () =>
+    Effect.gen(function* () {
+      const launch: Launch = {
+        automation_decision_id: "decision",
+        page_id: "page",
+        project_id: "project",
+        session_id: "chat",
+        launch_id: "event",
+        message_id: "message",
+        selection: { ...selection, instanceId: "reviewed" },
+        brief: "Review",
+        again: false,
+        created_at: "2026-11-05T00:00:00.000Z",
+        accepted_at: null,
+        rejection: null,
+        status_fence: 0,
+        status_moved: false,
+      };
+      const settlements: ProjectWorkspaceApplyInput["intent"][] = [];
+      const core = {
+        workspace: {
+          read: (input: ProjectWorkspaceRead) =>
+            Effect.succeed({
+              value:
+                input.kind === "page_work_outbox"
+                  ? { kind: input.kind, launches: [launch] }
+                  : input.kind === "effective_execution_hold"
+                    ? { kind: input.kind, holds: [] }
+                    : input.kind === "session"
+                      ? { kind: input.kind, session: { project_id: "project", archived: false } }
+                      : {
+                          kind: "automation_assessments",
+                          value: {
+                            kind: "launch_authority",
+                            valid: true,
+                            target: {
+                              kind: "cron",
+                              automation_id: "automation",
+                              scope: { kind: "project", project_id: "project" },
+                              backend_binding: { driver: "codex", instanceId: "codex" },
+                              trigger: { kind: "event", filter: { events: ["new_pr"] } },
+                              cwds: [],
+                            },
+                          },
+                        },
+            }),
+          apply: (input: ProjectWorkspaceApplyInput) =>
+            Effect.sync(() => {
+              settlements.push(input.intent);
+              const opening = {
+                automation_id: "automation",
+                automation_name: "Review changes",
+                problem_id: "problem",
+                failure:
+                  input.intent.kind === "settle_page_work_launch" ? input.intent.failure : null,
+              };
+              return {
+                receipt: { duplicate: settlements.length === 2 },
+                outcome: settlements.length > 2 ? {} : { problem_opened: opening },
+              };
+            }),
+        },
+      };
+      const events: CodexApplicationEvent[] = [];
+      const delivery = yield* makeDelivery(events).pipe(
+        Effect.provideService(CoreModules, core as never),
+        Effect.provideService(AgentRuntimeApplication, {
+          messageAdmission: () => Effect.succeed(null),
+          catalog: () =>
+            Effect.succeed([
+              { instanceId: "reviewed", displayName: "Review Agent", enabled: false },
+            ]),
+        } as never),
+      );
+      yield* delivery.drain;
+      // Redelivery of the same receipt, then a subsequent failure in the same streak.
+      yield* delivery.drain;
+      yield* delivery.drain;
+      const result = settlements[0];
+      if (result?.kind !== "settle_page_work_launch") return assert.fail("Missing event rejection");
+      assert.isNull(result.accepted_at);
+      const failure = {
+        stage: "admission",
+        code: "agent_unavailable",
+        params: { agent: "Review Agent" },
+        detail: null,
+      } as const;
+      assert.deepEqual(result.failure, failure);
+      assert.deepEqual(events, [
+        {
+          kind: "automationProblemOpened",
+          value: { automationId: "automation", name: "Review changes", failure },
+        },
+      ]);
+    }),
+);
+
 it.effect("effective holds suppress both readiness wakes and outbox launches until resume", () =>
   Effect.gen(function* () {
     let held = true;
@@ -510,7 +629,7 @@ it.effect("effective holds suppress both readiness wakes and outbox launches unt
         apply: (input: ProjectWorkspaceApplyInput) =>
           Effect.sync(() => {
             if (input.intent.kind === "settle_page_work_launch") accepted = true;
-            return {};
+            return { outcome: {}, receipt: { duplicate: false } };
           }),
       },
     };
@@ -543,7 +662,7 @@ it.effect("effective holds suppress both readiness wakes and outbox launches unt
           return { threadId: "thread" };
         }),
     };
-    const delivery = yield* makeDelivery.pipe(
+    const delivery = yield* makeDelivery().pipe(
       Effect.provideService(CoreModules, core as never),
       Effect.provideService(AgentRuntimeApplication, runtime as never),
     );

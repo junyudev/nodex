@@ -1,6 +1,9 @@
+import type * as Core from "../../shared/core-modules/automation-module";
 import type {
-  AutomationInboxItem,
-  AutomationRun,
+  AutomationAttention,
+  AutomationOccurrence,
+  AutomationOccurrenceRun,
+  AutomationFailure,
   Automation,
   AutomationCreateInput,
   AutomationTrigger,
@@ -30,11 +33,6 @@ export type CoreAutomation = Extract<
 export type CoreAutomationRun = Extract<
   AutomationReadSnapshot["value"],
   { readonly kind: "runs" }
->["window"]["items"][number];
-
-export type CoreAutomationInboxItem = Extract<
-  AutomationReadSnapshot["value"],
-  { readonly kind: "inbox" }
 >["window"]["items"][number];
 
 export type CoreScheduledPageOccurrence = Extract<
@@ -73,6 +71,7 @@ export const projectAutomation = (definition: CoreAutomation): Automation => {
   const backendBinding = definition.backend_binding;
   return {
     id: definition.automation_id,
+    readiness: null,
     ...(definition.import_origin && { importOrigin: definition.import_origin }),
     scope:
       definition.scope.kind === "project"
@@ -83,7 +82,7 @@ export const projectAutomation = (definition: CoreAutomation): Automation => {
     status: definition.status,
     projectId: definition.project_id ?? null,
     targetSessionId: definition.target_session_id ?? null,
-    notificationPolicy: definition.notification_policy ?? null,
+    notificationPolicy: definition.notification_policy,
     mode: definition.mode,
     ownerMemberId: definition.owner_member_id,
     conditionText: definition.condition_text,
@@ -115,42 +114,73 @@ export const projectAutomation = (definition: CoreAutomation): Automation => {
   };
 };
 
-export const projectAutomationRun = (run: CoreAutomationRun): AutomationRun => ({
+export const projectFailure = (failure: Core.AutomationFailure): AutomationFailure => ({
+  code: failure.code,
+  stage: failure.stage,
+  params: failure.params,
+  detail: failure.detail ?? null,
+});
+const projectOccurrenceRun = (run: Core.AutomationOccurrenceRun): AutomationOccurrenceRun => ({
   runId: run.run_id,
-  agentSelection: run.agent_selection ?? null,
-  pageId: run.page_id ?? null,
   sessionId: run.session_id ?? null,
-  automationId: run.automation_id,
-  status: run.status,
-  quiet: run.quiet ?? false,
-  readAt: run.read_at_ms ?? null,
-  sessionTitle: run.session_title ?? null,
+  pageId: run.page_id ?? null,
+  state: run.state,
+  summary: run.summary ?? null,
   sourceCwd: run.source_cwd ?? null,
-  inboxTitle: run.inbox_title ?? null,
-  inboxSummary: run.inbox_summary ?? null,
-  archivedUserMessage: run.archived_user_message ?? null,
-  archivedAssistantMessage: run.archived_assistant_message ?? null,
-  archivedReason: run.archived_reason ?? null,
+  readAt: run.read_at_ms ?? null,
   createdAt: run.created_at_ms,
-  updatedAt: run.updated_at_ms,
+  settledAt: run.settled_at_ms ?? null,
 });
 
-export const projectAutomationInboxItem = (item: CoreAutomationInboxItem): AutomationInboxItem => ({
-  id: item.run_id,
+export const projectAutomationRun = (run: CoreAutomationRun) => ({
+  ...projectOccurrenceRun(run),
+  agentSelection: run.agent_selection ?? null,
+  automationId: run.automation_id,
+  sessionTitle: run.session_title ?? null,
+  notificationPolicy: run.notification_policy,
+});
+export type AutomationRun = ReturnType<typeof projectAutomationRun>;
+
+export const projectAutomationOccurrence = (
+  item: Core.AutomationOccurrence,
+): AutomationOccurrence => ({
+  id: item.dispatch_id,
   automationId: item.automation_id,
-  automationName: item.automation_name ?? null,
-  title: item.title ?? null,
-  description: item.description ?? null,
-  archivedAssistantMessage: item.archived_assistant_message ?? null,
-  archivedUserMessage: item.archived_user_message ?? null,
-  archivedReason: item.archived_reason ?? null,
-  sourceCwd: item.source_cwd ?? null,
-  runId: item.run_id,
-  sessionId: item.session_id ?? null,
-  quiet: item.quiet ?? false,
-  readAt: item.read_at_ms ?? null,
+  trigger: item.trigger,
+  mode: item.mode,
+  occurredAt: item.occurred_at_ms,
+  firstDueAt: item.first_due_at_ms ?? null,
+  lastDueAt: item.last_due_at_ms ?? null,
+  missedCount: item.missed_count,
+  outcome: item.outcome,
+  failure: item.failure ? projectFailure(item.failure) : null,
+  attempts: item.attempts,
+  reason: item.reason ?? null,
+  matched: item.matched ?? null,
+  pageId: item.page_id ?? null,
+  runs: item.runs.map(projectOccurrenceRun),
+  archivedAt: item.archived_at_ms ?? null,
   createdAt: item.created_at_ms,
-  status: item.status,
+  settledAt: item.settled_at_ms ?? null,
+});
+
+export const projectAutomationAttention = (
+  item: Core.AutomationAttention,
+): AutomationAttention => ({
+  automationId: item.automation_id,
+  running: item.running,
+  unreadRuns: item.unread_runs.map((run) => ({
+    runId: run.run_id,
+    sessionId: run.session_id ?? null,
+  })),
+  problem: item.problem
+    ? {
+        problemId: item.problem.problem_id,
+        failure: projectFailure(item.problem.failure),
+        consecutiveFailures: item.problem.consecutive_failures,
+        lastFailureAt: item.problem.last_failure_at_ms,
+      }
+    : null,
 });
 
 const priorities = new Set<Priority>(PRIORITY_VALUES);
@@ -280,10 +310,7 @@ export const toCoreAutomationInput = (input: AutomationCreateInput): CoreAutomat
     runbook_page_id: input.runbookPageId ?? null,
     project_id: input.projectId ?? null,
     target_session_id: input.targetSessionId ?? null,
-    notification_policy:
-      input.notificationPolicy === undefined
-        ? { kind: "preserve" as const }
-        : { kind: "set" as const, value: input.notificationPolicy },
+    notification_policy: input.notificationPolicy ?? null,
     name: input.name,
     prompt: input.prompt ?? null,
     model: input.model ?? null,

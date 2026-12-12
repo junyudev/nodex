@@ -5,11 +5,6 @@ export {
 } from "../shared/automation-heartbeat";
 import type { Automation } from "../shared/types";
 
-export interface AutomationInboxItemDirective {
-  title: string;
-  summary: string;
-}
-
 export function buildCodexProjectlessThreadInstructions(input: {
   cwd: string;
   outputDirectory: string | null;
@@ -50,81 +45,10 @@ export function buildAutomationRunPrompt(
     "",
     instructions,
     ...runbookInstructions(runbook),
+    "",
+    AUTOMATION_REPORT_INSTRUCTIONS,
   ].join("\n");
 }
 
-export function parseAutomationInboxItemDirective(
-  markdown: string,
-): AutomationInboxItemDirective | null {
-  let parsed: AutomationInboxItemDirective | null = null;
-
-  for (const line of markdown.split(/\r?\n/)) {
-    const match = /^\s*::inbox-item\{(.*)\}\s*$/.exec(line);
-    if (!match) continue;
-
-    const attributes = parseRemarkDirectiveAttributes(match[1] ?? "");
-    const title = normalizeDirectiveValue(attributes?.title);
-    const summary = normalizeDirectiveValue(attributes?.summary);
-    if (!title || !summary) continue;
-
-    parsed = { title, summary };
-  }
-
-  return parsed;
-}
-
-function parseRemarkDirectiveAttributes(source: string): Record<string, string> | null {
-  const attributes: Record<string, string> = {};
-  let index = 0;
-
-  while (index < source.length) {
-    while (index < source.length && /\s/.test(source[index] ?? "")) index += 1;
-    if (index >= source.length) break;
-    if (source[index] === ",") return null;
-
-    const keyStart = index;
-    while (index < source.length && /[A-Za-z0-9_-]/.test(source[index] ?? "")) index += 1;
-    const key = source.slice(keyStart, index);
-    if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(key)) return null;
-
-    while (index < source.length && /\s/.test(source[index] ?? "")) index += 1;
-    if (source[index] !== "=") return null;
-    index += 1;
-
-    while (index < source.length && /\s/.test(source[index] ?? "")) index += 1;
-    if (source[index] !== '"') return null;
-    index += 1;
-
-    let value = "";
-    let closed = false;
-    while (index < source.length) {
-      const char = source[index] ?? "";
-      if (char === "\\") {
-        const next = source[index + 1];
-        if (next === undefined) return null;
-        value += next;
-        index += 2;
-        continue;
-      }
-      if (char === '"') {
-        closed = true;
-        index += 1;
-        break;
-      }
-      value += char;
-      index += 1;
-    }
-    if (!closed) return null;
-
-    attributes[key] = value;
-    while (index < source.length && /\s/.test(source[index] ?? "")) index += 1;
-    if (source[index] === ",") return null;
-  }
-
-  return attributes;
-}
-
-function normalizeDirectiveValue(value: string | null | undefined): string | null {
-  const normalized = value?.trim() ?? "";
-  return normalized.length > 0 ? normalized : null;
-}
+export const AUTOMATION_REPORT_INSTRUCTIONS =
+  "If you find something the person should see or cannot do the job, call report_work with ready, blocked or failed and a short summary. Otherwise finish without reporting and Nodex will close the run quietly. Never send Inbox messages for results.";

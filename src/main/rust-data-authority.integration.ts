@@ -1806,6 +1806,8 @@ describe("Electron native data authority", () => {
           const definition = yield* automation.automations.create({
             kind: "cron",
             name: "Electron Automation Application",
+            model: "gpt-5",
+            mode: "run",
             projectId,
             prompt: "Exercise the native Automation boundary.",
             trigger: { kind: "clock", rrule: "FREQ=DAILY;BYHOUR=9" },
@@ -1820,10 +1822,13 @@ describe("Electron native data authority", () => {
           expect(yield* automation.automations.list()).toEqual(
             expect.arrayContaining([expect.objectContaining({ id: definition.id })]),
           );
-          expect(yield* automation.automations.dispatchNow(definition.id)).toMatchObject({
-            id: definition.id,
-            lastRunAt: expect.any(Number),
-          });
+          const dispatch = yield* automation.automations.dispatchNow(definition.id);
+          if (!dispatch) throw new Error("Missing dispatch");
+          const due = yield* automation.automations.planDue;
+          const claim = (yield* automation.automations.claimDue(due.workToken!, 10, 60000)).find(
+            (item) => item.dispatchId === dispatch.dispatchId,
+          );
+          if (!claim) throw new Error("Missing admitted lease");
           const { value: automationSession } = yield* workspace.createProjectSession({
             operationId: createOperationId("integration.automation.session"),
             payload: {
@@ -1834,6 +1839,7 @@ describe("Electron native data authority", () => {
           expect(
             yield* automation.runs.begin({
               runId: "run:electron-automation",
+              dispatchId: dispatch.dispatchId,
               automationId: definition.id,
               sessionId: automationSession.id,
               sessionTitle: "Electron Automation run",
@@ -1841,25 +1847,24 @@ describe("Electron native data authority", () => {
             }),
           ).toBe(true);
           expect(
-            yield* automation.runs.completeForReview({
-              runId: "run:electron-automation",
-              inboxTitle: "Native report ready",
-              inboxSummary: "Review the native Automation run.",
-            }),
+            yield* automation.runs.settle(
+              "run:electron-automation",
+              "reported",
+              "Review the native Automation run.",
+            ),
           ).toBe(true);
-          expect(yield* automation.inbox.read(10)).toMatchObject({
+          yield* automation.automations.completeLease(claim.leaseId);
+          expect(yield* automation.automations.attention).toMatchObject({
             items: [
               {
                 automationId: definition.id,
-                runId: "run:electron-automation",
-                sessionId: automationSession.id,
-                description: "Review the native Automation run.",
+                unreadRuns: [{ runId: "run:electron-automation", sessionId: automationSession.id }],
               },
             ],
-            unreadRunCounts: { total: 1 },
+            unreadTotal: 1,
           });
           expect(
-            yield* automation.inbox.setReadState({
+            yield* automation.runs.setReadState({
               runId: "run:electron-automation",
               readAt: Date.now(),
             }),
@@ -1867,21 +1872,12 @@ describe("Electron native data authority", () => {
             runId: "run:electron-automation",
             readAt: expect.any(Number),
           });
-          expect(
-            yield* automation.runs.archive({
-              runId: "run:electron-automation",
-              archivedReason: "manual",
-              archivedUserMessage: "Run the native report.",
-              archivedAssistantMessage: "Native report complete.",
-            }),
-          ).toBe(true);
+          expect(yield* automation.automations.setArchived(dispatch.dispatchId, true)).toBe(true);
           expect(yield* automation.runs.get("run:electron-automation")).toMatchObject({
-            status: "ARCHIVED",
-            archivedUserMessage: "Run the native report.",
-            archivedAssistantMessage: "Native report complete.",
-            archivedReason: "manual",
+            state: "reported",
+            summary: "Review the native Automation run.",
           });
-          expect(yield* automation.runs.unarchive("run:electron-automation")).toBe(true);
+          expect(yield* automation.automations.setArchived(dispatch.dispatchId, false)).toBe(true);
           expect(yield* automation.runs.delete("run:electron-automation")).toBe(true);
           expect(
             yield* automation.occurrences.list({

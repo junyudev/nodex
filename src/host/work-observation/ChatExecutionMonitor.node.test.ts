@@ -1,3 +1,5 @@
+import * as Stream from "effect/Stream";
+import { CodexApplicationEventHub } from "../../main/codex-application/CodexApplicationEventHub";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
@@ -90,11 +92,12 @@ function fixture(initial: Observer[]) {
             ) as Observer["observation"],
           });
           captures.push(capture);
-          return {};
+          return { outcome: {}, receipt: { duplicate: false } };
         }),
     },
   };
   const owner = make.pipe(
+    Effect.provideService(CodexApplicationEventHub, { publish: () => {}, events: Stream.empty }),
     Effect.provideService(CoreModules, core as never),
     Effect.provideService(ManagedChatFacts, {
       read: (id) =>

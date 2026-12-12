@@ -973,6 +973,7 @@ describe("CoreClient over a private local endpoint", () => {
         operationId: "node-automation-run-begin-1",
         intent: {
           kind: "begin_run",
+          notification_policy: "when_reported",
           session_id: null,
           run_id: "run:node-automation",
           automation_id: "node-daily-report",
@@ -984,7 +985,7 @@ describe("CoreClient over a private local endpoint", () => {
         {
           run_id: "run:node-automation",
           run_revision: 1,
-          status: "IN_PROGRESS",
+          state: "starting",
         },
       ]);
       const replacedRun = await client.automationApply({
@@ -1004,35 +1005,27 @@ describe("CoreClient over a private local endpoint", () => {
       const completedRun = await client.automationApply({
         operationId: "node-automation-run-complete-1",
         intent: {
-          kind: "complete_run_for_review",
+          kind: "settle_run",
+          state: "reported",
           run_id: "run:node-automation",
           expected_revision: 2,
-          inbox_title: "Report ready",
-          inbox_summary: "Review the native run.",
+
+          summary: "Review the native run.",
         },
       });
       expect(completedRun.outcome.runs[0]).toMatchObject({
         run_revision: 3,
-        status: "PENDING_REVIEW",
+        state: "reported",
       });
-      const runInbox = await client.automationRead({
-        kind: "inbox",
-        window: { after: null, first: 10 },
-      });
-      expect(runInbox.value).toMatchObject({
-        kind: "inbox",
-        window: {
-          items: [
-            {
-              run_id: "run:node-automation",
-              session_id: "session:node-automation",
-              title: "Node daily report",
-              description: "Review the native run.",
-            },
-          ],
-          next_cursor: null,
-        },
-        unread_counts: { total: 1 },
+      const attention = await client.automationRead({ kind: "automation_attention" });
+      expect(attention.value).toMatchObject({
+        kind: "automation_attention",
+        items: expect.arrayContaining([
+          expect.objectContaining({
+            unread_runs: [{ run_id: "run:node-automation", session_id: "session:node-automation" }],
+          }),
+        ]),
+        unread_total: 1,
       });
       const readRun = await client.automationApply({
         operationId: "node-automation-run-read-1",

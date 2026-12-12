@@ -1,3 +1,5 @@
+import * as Stream from "effect/Stream";
+import { CodexApplicationEventHub } from "../../main/codex-application/CodexApplicationEventHub";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
@@ -156,11 +158,12 @@ it.effect("opens one assessment and recovers admission before following up in th
             if (intent.command.kind === "begin")
               current = { ...current, decision_session_id: request.decision_session_id };
             else if (intent.command.kind === "fail") failures.push(intent.command.reason);
-            return {};
+            return { outcome: {}, receipt: { duplicate: false } };
           }),
       },
     };
     const owner = make.pipe(
+      Effect.provideService(CodexApplicationEventHub, { publish: () => {}, events: Stream.empty }),
       Effect.provideService(CoreModules, core as never),
       Effect.provideService(DecisionRuns, {
         hasCapacity: () => Effect.succeed(true),

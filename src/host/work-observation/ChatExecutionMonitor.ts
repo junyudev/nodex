@@ -1,3 +1,4 @@
+import { publishAutomationProblems } from "../automation-application/AutomationProblemEvents";
 import { isDeepStrictEqual } from "node:util";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -20,6 +21,7 @@ type Observer = components["schemas"]["SessionExecutionObserver"];
 const BATCH_SIZE = 50;
 export const make = Effect.gen(function* () {
   const core = yield* CoreModules;
+  const events = yield* CodexApplicationEventHub;
   const facts = yield* ManagedChatFacts;
   const lane = yield* Semaphore.make(1);
   const observed = new Map<string, string>();
@@ -47,7 +49,7 @@ export const make = Effect.gen(function* () {
     if (scopedObservations.length || !isDeepStrictEqual(observation, previous)) {
       // Each batch must stay within Core's observation limit and use the next revision.
       for (let offset = 0; offset < Math.max(1, scopedObservations.length); offset += BATCH_SIZE) {
-        yield* core.workspace.apply(
+        const result = yield* core.workspace.apply(
           {
             operationId: `chat-execution:observe:${createUuidV7()}`,
             intent: {
@@ -61,6 +63,7 @@ export const make = Effect.gen(function* () {
           undefined,
           null,
         );
+        publishAutomationProblems(events, result);
       }
     }
     observed.set(observer.session_id, observer.since);

@@ -163,7 +163,9 @@ export const projectInboxEntry = (item: InboxItem): InboxEntry => {
                 reason:
                   problem.fix === "reconnect"
                     ? "Reconnect this Source in desktop Settings."
-                    : "Open this Page on your desktop.",
+                    : problem.fix === "open_automation"
+                      ? "Open this Automation on your desktop."
+                      : "Open this Page on your desktop.",
               },
       },
     };
