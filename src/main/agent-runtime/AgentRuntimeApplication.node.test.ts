@@ -7827,7 +7827,8 @@ it.effect("persists the first side title through the real Core boundary and rest
         undefined,
         projectId,
       );
-      yield* owner.message(input);
+      // A replayed opening receipt no longer names the renamed side chat's tab.
+      assert.isUndefined((yield* owner.message(input)).sideChatTitle);
       assert.equal(yield* displayTitle(side.sessionId), "Keep this title");
       yield* Effect.promise(() => scenario.withStoppedCore(async () => {}));
       assert.equal(yield* displayTitle(side.sessionId), "Keep this title");

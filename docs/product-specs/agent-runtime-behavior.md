@@ -521,7 +521,8 @@ without generating a title through an Agent or waiting for the reply. Inherited 
 requests still in the queue do not count as sent turns. A nonempty plain-text label replaces
 only the default fallback title; an empty opening request, refused sends and later turns
 leave it intact. Admission receipts expose the full `sideChatTitle` for the owning tab, while
-durable Session metadata retains a prefix within ordinary title limits.
+durable Session metadata retains a prefix within ordinary title limits. A side Session the
+person already renamed keeps that name, and its receipt carries no `sideChatTitle`.
 
 Connected local native conversations use the same captured side-chat route while their
 history stays passive. Runtime forks retain the selected source Run and prepare

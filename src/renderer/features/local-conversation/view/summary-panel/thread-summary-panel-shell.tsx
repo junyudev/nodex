@@ -22,7 +22,13 @@ import {
 const VISIBLE = { opacity: 1, transform: "translateX(0%)" };
 const HIDDEN = { opacity: 0, transform: "translateX(100%)" };
 
+/**
+ * A surface that hosts its own summary, such as a side chat, marks its pane with
+ * `data-thread-summary-pane` and the row holding the toggle with `data-thread-summary-anchor`.
+ */
 function summaryPane(trigger: HTMLElement | null): HTMLElement | null {
+  const ownPane = trigger?.closest<HTMLElement>("[data-thread-summary-pane]");
+  if (ownPane) return ownPane;
   const shell = trigger?.closest("[data-workbench-shell]");
   const chatPane = shell?.querySelector<HTMLElement>("[data-app-shell-main-content-layout]");
   if (chatPane?.getAttribute("data-workbench-primary-hidden") !== "true") return chatPane ?? null;
@@ -37,7 +43,9 @@ function summaryPane(trigger: HTMLElement | null): HTMLElement | null {
 /** The summary follows the chat pane's edge, independently of the toolbar's other actions. */
 function summaryAnchorRect(trigger: HTMLElement | null): DOMRect {
   const header =
-    trigger?.closest("[data-workbench-pane-titlebar], [data-workbench-titlebar]") ?? trigger;
+    trigger?.closest(
+      "[data-thread-summary-anchor], [data-workbench-pane-titlebar], [data-workbench-titlebar]",
+    ) ?? trigger;
   const headerRect = header?.getBoundingClientRect() ?? new DOMRect();
   const paneRect = summaryPane(trigger)?.getBoundingClientRect();
   if (!paneRect) return headerRect;
@@ -189,7 +197,9 @@ export function ThreadSummaryPanelPopoverShell({
           details.reason === "focus-out" && details.event instanceof FocusEvent
             ? details.event.relatedTarget
             : details.event.target;
-        if (!nextOpen && target instanceof Element) {
+        // A summary in its own pane, as a side chat's, dismisses like any popover.
+        const ownPane = trigger?.closest("[data-thread-summary-pane]");
+        if (!nextOpen && !ownPane && target instanceof Element) {
           const rightTab =
             (details.reason === "outside" || details.reason === "focus-out") &&
             target.closest(

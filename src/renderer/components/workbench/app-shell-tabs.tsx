@@ -3,18 +3,10 @@ import { QueryClientContext } from "@tanstack/react-query";
 import {
   createCommandKeymapState,
   formatCommandShortcutLabel,
-  type CommandId,
 } from "../../../shared/command-keybindings";
 import { resolveCodexRendererCommandPlatform } from "@/lib/codex-window-runtime";
 import { isEventWithinCurrentTarget } from "@/lib/react-event-ownership";
-import {
-  defineMessages,
-  FormattedMessage,
-  getIntl,
-  useIntl,
-  type IntlShape,
-  type MessageDescriptor,
-} from "@/lib/i18n";
+import { getIntl, useIntl, type IntlShape } from "@/lib/i18n";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import {
   dropTargetForElements,
@@ -24,7 +16,6 @@ import { preserveOffsetOnSource } from "@atlaskit/pragmatic-drag-and-drop/utils/
 import { setCustomNativeDragPreview } from "@atlaskit/pragmatic-drag-and-drop/utils/set-custom-native-drag-preview";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  createContext,
   useCallback,
   useContext,
   useEffect,
@@ -40,17 +31,6 @@ import {
   type RefObject,
   type SyntheticEvent,
 } from "react";
-import {
-  NodexDialog,
-  NodexDialogAction,
-  NodexDialogBody,
-  NodexDialogContent,
-  NodexDialogDescription,
-  NodexDialogFooter,
-  NodexDialogFrame,
-  NodexDialogHeader,
-  NodexDialogTitle,
-} from "@/components/ui/dialog";
 import { NodexTooltip, NodexTooltipProvider } from "@/components/ui/tooltip";
 import { CloseIcon } from "@/components/shared/icons";
 import { NativeMenuIcon } from "@/components/shared/icons/native-menu-icon";
@@ -64,16 +44,8 @@ import {
 import { canShowNativeContextMenu, showNativeContextMenu } from "@/lib/native-context-menu";
 import { useResolvedReducedMotion } from "@/lib/use-reduced-motion";
 import type { PanelId } from "@/lib/types";
-import type {
-  NativeContextMenuIconKey,
-  NativeContextMenuItem,
-} from "../../../shared/native-context-menu";
+import type { NativeContextMenuItem } from "../../../shared/native-context-menu";
 import { cn } from "@/lib/utils";
-import {
-  resolveContentTabPaneMoves,
-  type SessionWorkspacePresentation,
-  type WorkbenchPanelSide,
-} from "@/lib/workbench-session-workspace";
 import { WorkbenchPaneTitlebar } from "./workbench-titlebar-context";
 import {
   buildPanelGroupBodyDropData,
@@ -93,30 +65,15 @@ import {
   buildAppShellTabListWidth,
 } from "./app-shell-tab-sizing";
 import { resolveAppShellTabLocationDetails } from "./app-shell-tab-location";
+import {
+  AppShellTabMenuProvider,
+  useAppShellTabMenu,
+  type AppShellTabContextMenuActionItem,
+  type AppShellTabContextMenuItem,
+  type AppShellTabMenuInput,
+  type AppShellTabSplitSide,
+} from "./app-shell-tab-menu";
 
-export type AppShellTabSplitSide = "left" | "right" | "up" | "down";
-
-/**
- * A Session's content pane: where its content tabs can be presented beside the Conversation,
- * and the side bottom tabs move into. Scenes without a Conversation provide none.
- */
-export interface AppShellContentPane {
-  readonly presentation: SessionWorkspacePresentation;
-  /** Selects a content tab and presents it in the pane on `side`, beside the Conversation. */
-  readonly presentTab: (tabId: string, side: WorkbenchPanelSide) => void;
-}
-
-export const AppShellContentPaneContext = createContext<AppShellContentPane | null>(null);
-
-const APP_SHELL_SPLIT_ACTIONS: {
-  side: AppShellTabSplitSide;
-  iconKey: NativeContextMenuIconKey;
-}[] = [
-  { side: "left", iconKey: "splitLeft" },
-  { side: "right", iconKey: "splitRight" },
-  { side: "up", iconKey: "splitUp" },
-  { side: "down", iconKey: "splitDown" },
-];
 const APP_SHELL_TAB_ROW_WHEEL_LINE_HEIGHT_PX = 16;
 const APP_SHELL_TAB_ROW_WHEEL_DELTA_LINE = 1;
 const APP_SHELL_TAB_ROW_WHEEL_DELTA_PAGE = 2;
@@ -322,39 +279,6 @@ function isPreviewPinExemptEvent(event: Event): boolean {
       (target) =>
         target instanceof Element && target.hasAttribute(APP_SHELL_PREVIEW_PIN_EXEMPT_ATTRIBUTE),
     );
-}
-
-export type AppShellTabContextMenuItem =
-  | AppShellTabContextMenuActionItem
-  | AppShellTabContextMenuSeparatorItem;
-
-export interface AppShellTabContextMenuActionItem {
-  id: string;
-  type?: "item";
-  label: string;
-  /** Shown beside the label, natively on the desktop and in the page menu elsewhere. */
-  iconKey?: NativeContextMenuIconKey;
-  commandId?: CommandId;
-  disabled?: boolean;
-  tone?: "default" | "destructive";
-  /** Asked before `onSelect` runs, for an action that cannot be undone. */
-  confirmation?: AppShellTabActionConfirmation;
-  onSelect: () => void;
-}
-
-export interface AppShellTabActionConfirmation {
-  readonly title: string;
-  readonly description: string;
-  readonly confirmLabel: string;
-}
-
-type TabConfirmationCopy = {
-  readonly [Field in keyof AppShellTabActionConfirmation]: string | MessageDescriptor;
-};
-
-export interface AppShellTabContextMenuSeparatorItem {
-  id: string;
-  type: "separator";
 }
 
 interface AppShellTabsProps {
@@ -696,6 +620,15 @@ export function AppShellTabs({
         panelTabOwner={dndSessionId}
         dataTabId={dataTabId}
         bodyOverlay={bodyOverlay}
+        menu={{
+          tabs,
+          controllerId,
+          isActive: true,
+          onClose: tab.closable ? closeTab : undefined,
+          onPin: tab.preview && tab.pinBehavior !== "disabled" ? pinTab : undefined,
+          onMove: onMoveTab,
+          onSplit: onSplitTab,
+        }}
         onPointerDownCapture={pinPreviewTabFromPanelEvent}
         onKeyDownCapture={pinPreviewTabFromPanelEvent}
       >
@@ -859,6 +792,7 @@ function AppShellTabPanelBody({
   panelTabOwner,
   dataTabId,
   bodyOverlay,
+  menu: menuInput,
   onPointerDownCapture,
   onKeyDownCapture,
   children,
@@ -869,11 +803,14 @@ function AppShellTabPanelBody({
   panelTabOwner?: string;
   dataTabId: string;
   bodyOverlay?: ReactNode;
+  /** The tab's own menu, which its content may present as a More menu. */
+  menu: Omit<AppShellTabMenuInput, "tab">;
   onPointerDownCapture?: ComponentPropsWithoutRef<"div">["onPointerDownCapture"];
   onKeyDownCapture?: ComponentPropsWithoutRef<"div">["onKeyDownCapture"];
   children: ReactNode;
 }) {
   const title = useAppShellTabTitle(tab);
+  const menu = useAppShellTabMenu({ ...menuInput, tab });
 
   return (
     <div
@@ -889,7 +826,8 @@ function AppShellTabPanelBody({
       onKeyDownCapture={onKeyDownCapture}
     >
       {bodyOverlay}
-      {children}
+      <AppShellTabMenuProvider value={menu.items}>{children}</AppShellTabMenuProvider>
+      {menu.confirmation}
     </div>
   );
 }
@@ -1098,63 +1036,22 @@ function AppShellTabChrome({
     </span>
   );
 
-  const closeCurrentTab = () => {
-    onClose?.(tab.id);
-  };
+  const menu = useAppShellTabMenu({
+    tab,
+    tabs,
+    controllerId,
+    isActive,
+    onClose,
+    onPin,
+    onMove,
+    onSplit,
+  });
   const closeCurrentTabFromDirectInteraction = () => {
     if (onDirectClose) {
       onDirectClose(tab.id);
       return;
     }
-    closeCurrentTab();
-  };
-  const closeOtherTabs = () => {
-    for (let index = tabs.length - 1; index >= 0; index -= 1) {
-      const candidate = tabs[index];
-      if (!candidate) continue;
-      if (candidate.id === tab.id) continue;
-      if (candidate.closable !== true) continue;
-      onClose?.(candidate.id);
-    }
-  };
-  const closeTabsToRight = () => {
-    const tabIndex = tabs.findIndex((candidate) => candidate.id === tab.id);
-    if (tabIndex === -1) return;
-    for (let index = tabs.length - 1; index > tabIndex; index -= 1) {
-      const candidate = tabs[index];
-      if (!candidate) continue;
-      if (candidate.closable !== true) continue;
-      onClose?.(candidate.id);
-    }
-  };
-  const closeAllTabs = () => {
-    for (let index = tabs.length - 1; index >= 0; index -= 1) {
-      const candidate = tabs[index];
-      if (candidate?.closable !== true) continue;
-      onClose?.(candidate.id);
-    }
-  };
-  const [confirming, setConfirming] = useState<
-    (TabConfirmationCopy & { readonly onConfirm: () => void; readonly danger: boolean }) | null
-  >(null);
-  const targetPanelId = controllerId.includes("bottom") ? "right" : "bottom";
-  const contentPane = useContext(AppShellContentPaneContext);
-  const contentPanelSide = contentPane?.presentation.contentSide ?? "right";
-  const paneMoves =
-    contentPane && targetPanelId === "bottom"
-      ? resolveContentTabPaneMoves({
-          presentation: contentPane.presentation,
-          tabSelected: isActive,
-        }).map((side) => ({ side, onSelect: () => contentPane.presentTab(tab.id, side) }))
-      : [];
-  const moveCurrentTab = () => {
-    onMove?.(tab.id, targetPanelId);
-  };
-  const pinCurrentTab = () => {
-    onPin?.(tab.id);
-  };
-  const splitCurrentTab = (side: AppShellTabSplitSide) => {
-    onSplit?.(tab.id, side);
+    onClose?.(tab.id);
   };
   const showSeparator = shouldShowAppShellTabSeparator({
     index: separatorIndex,
@@ -1170,13 +1067,6 @@ function AppShellTabChrome({
   const placement = tab.isLabel === true ? undefined : tab.placement;
   const movable = Boolean(placement && placement.length > 0);
   const isDraggable = Boolean(panelTabDnd) && movable;
-  const tabIndex = tabs.findIndex((candidate) => candidate.id === tab.id);
-  const hasOtherClosableTabs = tabs.some(
-    (candidate) => candidate.id !== tab.id && candidate.closable === true,
-  );
-  const hasClosableTabsToRight =
-    tabIndex !== -1 && tabs.slice(tabIndex + 1).some((candidate) => candidate.closable === true);
-  const canCloseAllTabs = hasOtherClosableTabs;
   const flexSizing = buildAppShellTabFlexSizing(lockedWidthPx);
 
   useEffect(() => {
@@ -1292,7 +1182,7 @@ function AppShellTabChrome({
             if (tab.preview !== true || !onPin) return;
             event.preventDefault();
             event.stopPropagation();
-            pinCurrentTab();
+            onPin(tab.id);
           }}
         >
           {iconElement ? (
@@ -1358,136 +1248,15 @@ function AppShellTabChrome({
     </motion.div>
   );
 
-  if (!onClose) {
-    return chrome;
-  }
-
-  const contextMenuItems = buildAppShellTabContextMenuItems({
-    intl,
-    customItems: tab.contextMenuItems?.map((item) => {
-      if (item.type === "separator" || !item.confirmation) return item;
-      const confirmation = item.confirmation;
-      return {
-        ...item,
-        onSelect: () =>
-          setConfirming({
-            ...confirmation,
-            danger: item.tone === "destructive",
-            onConfirm: item.onSelect,
-          }),
-      };
-    }),
-    showCloseShortcut: isActive,
-    canCloseOtherTabs: hasOtherClosableTabs,
-    canCloseTabsToRight: hasClosableTabsToRight,
-    canCloseAllTabs,
-    canPinTab: tab.preview === true && Boolean(onPin),
-    canMoveTab: Boolean(onMove && placement?.includes(targetPanelId)),
-    canSplitTab: Boolean(onSplit) && movable,
-    moveTarget:
-      targetPanelId === "bottom"
-        ? {
-            label: intl.formatMessage({
-              id: "workbench.appShellTabs.bottomPanel",
-              defaultMessage: "bottom panel",
-            }),
-            iconKey: "moveDown",
-          }
-        : {
-            label: intl.formatMessage(
-              {
-                id: "workbench.appShellTabs.sidePanel",
-                defaultMessage: "{side, select, left {left panel} other {right panel}}",
-              },
-              { side: contentPanelSide },
-            ),
-            iconKey: contentPanelSide === "left" ? "moveLeft" : "moveRight",
-          },
-    onClose: closeCurrentTab,
-    onCloseOtherTabs: closeOtherTabs,
-    onCloseTabsToRight: closeTabsToRight,
-    onCloseAllTabs: () =>
-      setConfirming({
-        ...CLOSE_ALL_TABS_CONFIRMATION,
-        danger: false,
-        onConfirm: closeAllTabs,
-      }),
-    onPin: pinCurrentTab,
-    paneMoves,
-    onMove: moveCurrentTab,
-    onSplit: splitCurrentTab,
-  });
+  if (!menu.items) return chrome;
 
   return (
     <>
-      <AppShellTabContextMenu items={contextMenuItems} onOpen={onCloseModeExit}>
+      <AppShellTabContextMenu items={menu.items} onOpen={onCloseModeExit}>
         {chrome}
       </AppShellTabContextMenu>
-      {confirming ? (
-        <AppShellTabConfirmationDialog
-          confirmation={confirming}
-          danger={confirming.danger}
-          onCancel={() => setConfirming(null)}
-          onConfirm={() => {
-            setConfirming(null);
-            confirming.onConfirm();
-          }}
-        />
-      ) : null}
+      {menu.confirmation}
     </>
-  );
-}
-
-/** Closing every tab at once is confirmed, as one stray click would otherwise clear the group. */
-const CLOSE_ALL_TABS_CONFIRMATION = defineMessages({
-  title: { id: "workbench.appShellTabs.closeAllTitle", defaultMessage: "Close all tabs?" },
-  description: {
-    id: "workbench.appShellTabs.closeAllDescription",
-    defaultMessage: "All tabs in this group will close.",
-  },
-  confirmLabel: { id: "workbench.appShellTabs.close", defaultMessage: "Close" },
-});
-
-function AppShellTabConfirmationDialog({
-  confirmation,
-  danger,
-  onCancel,
-  onConfirm,
-}: {
-  readonly confirmation: TabConfirmationCopy;
-  readonly danger: boolean;
-  readonly onCancel: () => void;
-  readonly onConfirm: () => void;
-}) {
-  const intl = useIntl();
-  const format = (copy: string | MessageDescriptor) =>
-    typeof copy === "string" ? copy : intl.formatMessage(copy);
-  return (
-    <NodexDialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onCancel();
-      }}
-    >
-      <NodexDialogContent size="narrow" showCloseButton={false}>
-        <NodexDialogFrame>
-          <NodexDialogHeader>
-            <NodexDialogTitle>{format(confirmation.title)}</NodexDialogTitle>
-          </NodexDialogHeader>
-          <NodexDialogBody>
-            <NodexDialogDescription>{format(confirmation.description)}</NodexDialogDescription>
-          </NodexDialogBody>
-          <NodexDialogFooter>
-            <NodexDialogAction onClick={onCancel}>
-              <FormattedMessage id="workbench.appShellTabs.cancel" defaultMessage={"Cancel"} />
-            </NodexDialogAction>
-            <NodexDialogAction tone={danger ? "danger" : "primary"} onClick={onConfirm} autoFocus>
-              {format(confirmation.confirmLabel)}
-            </NodexDialogAction>
-          </NodexDialogFooter>
-        </NodexDialogFrame>
-      </NodexDialogContent>
-    </NodexDialog>
   );
 }
 
@@ -1716,153 +1485,6 @@ function AppShellLeadingTabChrome({
       {chrome}
     </AppShellTabContextMenu>
   );
-}
-
-function buildAppShellTabContextMenuItems({
-  intl,
-  customItems,
-  showCloseShortcut,
-  canCloseOtherTabs,
-  canCloseTabsToRight,
-  canCloseAllTabs,
-  canPinTab,
-  canMoveTab,
-  canSplitTab,
-  moveTarget,
-  onClose,
-  onCloseOtherTabs,
-  onCloseTabsToRight,
-  onCloseAllTabs,
-  onPin,
-  paneMoves,
-  onMove,
-  onSplit,
-}: {
-  intl: IntlShape;
-  customItems: AppShellTabContextMenuItem[] | undefined;
-  showCloseShortcut: boolean;
-  canCloseOtherTabs: boolean;
-  canCloseTabsToRight: boolean;
-  canCloseAllTabs: boolean;
-  canPinTab: boolean;
-  canMoveTab: boolean;
-  canSplitTab: boolean;
-  moveTarget: { label: string; iconKey: NativeContextMenuIconKey };
-  onClose: () => void;
-  onCloseOtherTabs: () => void;
-  onCloseTabsToRight: () => void;
-  onCloseAllTabs: () => void;
-  onPin: () => void;
-  paneMoves: readonly { side: WorkbenchPanelSide; onSelect: () => void }[];
-  onMove: () => void;
-  onSplit: (side: AppShellTabSplitSide) => void;
-}): AppShellTabContextMenuItem[] {
-  const destructiveItems = (customItems ?? []).filter(
-    (item) => item.type !== "separator" && item.tone === "destructive" && !item.disabled,
-  );
-  const items = (customItems ?? []).filter(
-    (item) => item.type === "separator" || (item.tone !== "destructive" && !item.disabled),
-  );
-  const placementItems: AppShellTabContextMenuItem[] = [];
-  if (canPinTab) {
-    placementItems.push({
-      id: "pin-tab",
-      label: intl.formatMessage({ id: "workbench.appShellTabs.pinTab", defaultMessage: "Pin tab" }),
-      iconKey: "pin",
-      onSelect: onPin,
-    });
-  }
-  for (const move of paneMoves) {
-    placementItems.push({
-      id: `move-tab-${move.side}-pane`,
-      label: intl.formatMessage(
-        {
-          id: "workbench.appShellTabs.moveToPane",
-          defaultMessage: "{side, select, left {Move to left pane} other {Move to right pane}}",
-        },
-        { side: move.side },
-      ),
-      iconKey: move.side === "left" ? "moveLeft" : "moveRight",
-      onSelect: move.onSelect,
-    });
-  }
-  if (canMoveTab) {
-    placementItems.push({
-      id: "move-tab",
-      label: intl.formatMessage(
-        { id: "workbench.appShellTabs.moveToPanel", defaultMessage: "Move to {panel}" },
-        { panel: moveTarget.label },
-      ),
-      iconKey: moveTarget.iconKey,
-      onSelect: onMove,
-    });
-  }
-  if (placementItems.length > 0) {
-    if (items.length > 0) items.push({ id: "placement-separator", type: "separator" });
-    items.push(...placementItems);
-  }
-  if (items.length > 0) {
-    items.push({ id: "close-tab-separator", type: "separator" });
-  }
-  items.push({
-    id: "close-tab",
-    commandId: showCloseShortcut ? "closeTab" : undefined,
-    label: intl.formatMessage({ id: "workbench.appShellTabs.close", defaultMessage: "Close" }),
-    iconKey: "close",
-    onSelect: onClose,
-  });
-  if (canCloseOtherTabs)
-    items.push({
-      id: "close-other-tabs",
-      label: intl.formatMessage({
-        id: "workbench.appShellTabs.closeOtherTabs",
-        defaultMessage: "Close other tabs",
-      }),
-      iconKey: "close",
-      onSelect: onCloseOtherTabs,
-    });
-  if (canCloseTabsToRight)
-    items.push({
-      id: "close-tabs-to-the-right",
-      label: intl.formatMessage({
-        id: "workbench.appShellTabs.closeTabsToRight",
-        defaultMessage: "Close tabs to the right",
-      }),
-      iconKey: "close",
-      onSelect: onCloseTabsToRight,
-    });
-  if (canCloseAllTabs)
-    items.push({
-      id: "close-all-tabs",
-      label: intl.formatMessage({
-        id: "workbench.appShellTabs.closeAllTabs",
-        defaultMessage: "Close all tabs",
-      }),
-      iconKey: "close",
-      onSelect: onCloseAllTabs,
-    });
-  if (canSplitTab) {
-    items.push({ id: "split-tab-separator", type: "separator" });
-    for (const action of APP_SHELL_SPLIT_ACTIONS) {
-      items.push({
-        id: `split-tab-${action.side}`,
-        label: intl.formatMessage(
-          {
-            id: "workbench.appShellTabs.splitTab",
-            defaultMessage:
-              "{side, select, left {Split tab left} right {Split tab right} up {Split tab up} other {Split tab down}}",
-          },
-          { side: action.side },
-        ),
-        iconKey: action.iconKey,
-        onSelect: () => onSplit(action.side),
-      });
-    }
-  }
-  if (destructiveItems.length > 0) {
-    items.push({ id: "destructive-tab-actions", type: "separator" }, ...destructiveItems);
-  }
-  return items;
 }
 
 function ContextMenuDivider() {

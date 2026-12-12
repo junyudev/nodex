@@ -28,11 +28,8 @@ import {
   type SessionWorkspacePresentation,
   type WorkbenchPanelSide,
 } from "@/lib/workbench-session-workspace";
-import {
-  AppShellContentPaneContext,
-  type AppShellContentPane,
-  type AppShellLeadingTab,
-} from "./app-shell-tabs";
+import { AppShellContentPaneContext, type AppShellContentPane } from "./app-shell-tab-menu";
+import type { AppShellLeadingTab } from "./app-shell-tabs";
 import type { PanelGroupTabsByPanel } from "./use-workbench-panel-projection";
 import { ReviewRouteOpenAdapter } from "./workbench-review-route-adapter";
 import { SessionThreadPage } from "./workbench-session-thread-route";

@@ -1,0 +1,1 @@
+Side chats now have their own summary and actions menu. Two buttons at the top of a side chat open a summary of that side conversation, such as its sources and outputs, and a menu with its tab's actions, where you can now also rename the side chat.

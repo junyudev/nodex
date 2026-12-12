@@ -94,6 +94,12 @@ import type { PanelTabPresentationRegistry } from "./panel-tab-presentation-regi
 import { ReviewRouteOpenAdapter } from "./workbench-review-route-adapter";
 import { SideChatSurfacePanel } from "./workbench-side-chat-surface";
 import { toast } from "@/components/ui/toast";
+import { useQueryClient } from "@tanstack/react-query";
+import { appScope, useScopeHandle } from "@/lib/maitai";
+import { openModal } from "@/lib/modal-registry";
+import { queryKeys } from "@/lib/query-keys";
+import { workspaceSessionCommands } from "@/lib/workspace-catalog-commands";
+import { RenameChatDialog } from "./rename-chat-dialog";
 import { agentRuntimeRuntime } from "@/lib/agent-runtime-runtime";
 import { createUuidV7 } from "../../../shared/uuid-v7";
 import { AgentsTabIcon } from "@/features/agents/agents-surface";
@@ -303,6 +309,8 @@ export function useWorkbenchPanelProjection({
   onOpenAgentsChat,
 }: WorkbenchPanelProjectionInput) {
   const intl = useIntl();
+  const appHandle = useScopeHandle(appScope);
+  const queryClient = useQueryClient();
   const { closeEphemeralPanelTab, closeTab, updateActivePanel, pinPreviewTab } = lifecycle;
   const {
     openCanvasStage,
@@ -339,6 +347,34 @@ export function useWorkbenchPanelProjection({
     onRefreshSessions,
   } = conversation;
   const { chats: automationChats, onOpenAutomations, onOpenLocalEnvironmentsSettings } = automation;
+
+  const isSideChatSessionCreated = (sideChatSessionId: string) => {
+    const status = controller.sideChatCreations[sideChatSessionId]?.status;
+    return status !== "creating" && status !== "failed";
+  };
+  // The side chat's Session keeps the title; its tab shows it.
+  const renameSideChat = (tabId: string, sideChatSessionId: string, title: string) =>
+    openModal(appHandle, RenameChatDialog, {
+      initialValue: title,
+      requireNonEmpty: true,
+      onSave: (nextTitle) =>
+        void workspaceSessionCommands
+          .rename(sideChatSessionId, { title: nextTitle.trim() })
+          .then((renamed) => {
+            // A side chat stays out of the chat lists, so only its own detail is updated.
+            queryClient.setQueryData(queryKeys.projectSessions.detail(renamed.id), renamed);
+            onUpdateSessionViewTab(tabId, { title: renamed.displayTitle });
+          })
+          .catch(() => {
+            toast.danger(
+              getIntl().formatMessage({
+                id: "workbench.useWorkbenchPanelProjection.renameSideChatFailed",
+                defaultMessage: "Failed to rename side chat",
+              }),
+              { id: `side-chat-rename:${sideChatSessionId}` },
+            );
+          }),
+    });
 
   const deleteSideChat = async (tabId: string, sideChatSessionId: string) => {
     try {
@@ -550,6 +586,20 @@ export function useWorkbenchPanelProjection({
                 ]
               : !transientPanelTab && tab.kind === "side_chat"
                 ? [
+                    // Its Session exists once creation succeeds.
+                    ...(isSideChatSessionCreated(tab.config.sessionId)
+                      ? [
+                          {
+                            id: "side-chat-rename",
+                            label: intl.formatMessage({
+                              id: "workbench.useWorkbenchPanelProjection.renameSideChat",
+                              defaultMessage: "Rename",
+                            }),
+                            iconKey: "rename" as const,
+                            onSelect: () => renameSideChat(tab.id, tab.config.sessionId, title),
+                          },
+                        ]
+                      : []),
                     {
                       id: "side-chat-delete",
                       label: intl.formatMessage({

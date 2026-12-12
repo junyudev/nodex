@@ -13,8 +13,13 @@ owns pinned/popover placement and responsive shell geometry; see
 model, row behavior, and navigation outcomes. Canonical conversation, Git,
 Automation, Browser, Computer Use, and process Modules remain the data owners.
 
-The summary action is available only for an attached root Chat. A full-width
-right panel hides it. While the summary is closed and the Chat has live
+The summary action is available for an attached root Chat. A full-width
+right panel hides it. A side chat running on this computer has its own summary action over its
+transcript, which opens the same sections for the side chat's conversation,
+always as a dismissible popover at the side chat's edge that also closes when
+another tab is chosen. It never moves the side chat's execution, which follows
+its source, and the Computer Use picture-in-picture rests only beside the root
+Chat's summary. While the summary is closed and the Chat has live
 background tasks, the action carries a small dot in its icon's color and its
 name counts them, such as `Toggle summary · 2 background tasks`. Pinned mode persists its open preference; the responsive
 popover is dismissible presentation and does not rewrite that preference. A

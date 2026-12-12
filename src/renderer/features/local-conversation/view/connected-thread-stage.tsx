@@ -113,6 +113,7 @@ import { InlineVisualizationSurfaceProvider } from "./inline-visualization-windo
 import { ThreadStageHeader } from "./local-conversation-stage-header";
 import { LocalConversationThreadBody } from "./local-conversation-thread-body";
 import { useRightPanelComposerPresentation } from "./right-panel-composer-presentation";
+import { SideChatStageActions } from "./side-chat-stage-actions";
 import { useElapsed } from "@/lib/use-elapsed";
 import { ThreadMoveDialog } from "./thread-move-dialog";
 import { useWorkspaceSendGate } from "./workspace-send-gate";
@@ -1656,8 +1657,10 @@ function ConnectedThreadStageContent({
     actions,
   });
   // Runtime handoff serves every local provider; native ACP has no move owner.
+  // A side chat moves only with its source.
   const canMoveExecution =
     executionAvailable &&
+    !isSideChat &&
     !activeThreadProjectless &&
     (runtimeSession || runtime.kind !== "acpRegistry") &&
     runtime.hostId === "local";
@@ -1925,6 +1928,8 @@ function ConnectedThreadStageContent({
       ) : null}
       <LocalConversationStageScreen
         onReadInteraction={onReadInteraction}
+        // The side chat's floating actions sit over the top of its transcript.
+        className={isSideChat ? "[--thread-content-top-inset:calc(var(--spacing)*13)]" : undefined}
         header={null}
         body={
           <ConnectedThreadStageBody
@@ -1973,24 +1978,35 @@ function ConnectedThreadStageContent({
           />
         }
         floatingContent={
-          <ThreadSummaryPanelRenderBoundary
-            renderFallback={({ resetError }) => (
-              <ThreadSummaryPanelRenderErrorFallback
+          isSideChat ? (
+            <SideChatStageActions
+              // The summary's Git and file actions run on this computer.
+              summary={
+                activeThreadId && runtime.hostId === "local"
+                  ? { ...summaryPanelContentProps, pipHome: false }
+                  : null
+              }
+            />
+          ) : (
+            <ThreadSummaryPanelRenderBoundary
+              renderFallback={({ resetError }) => (
+                <ThreadSummaryPanelRenderErrorFallback
+                  hideImmediately={summaryPanelHideImmediately}
+                  mounted={summaryPanelMounted}
+                  onRetry={resetError}
+                  open={summaryPanelOpen}
+                />
+              )}
+              resetKey={activeThreadId}
+            >
+              <ThreadFloatingSummaryPanel
                 hideImmediately={summaryPanelHideImmediately}
                 mounted={summaryPanelMounted}
-                onRetry={resetError}
                 open={summaryPanelOpen}
+                {...summaryPanelContentProps}
               />
-            )}
-            resetKey={activeThreadId}
-          >
-            <ThreadFloatingSummaryPanel
-              hideImmediately={summaryPanelHideImmediately}
-              mounted={summaryPanelMounted}
-              open={summaryPanelOpen}
-              {...summaryPanelContentProps}
-            />
-          </ThreadSummaryPanelRenderBoundary>
+            </ThreadSummaryPanelRenderBoundary>
+          )
         }
       />
     </>

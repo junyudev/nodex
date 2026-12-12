@@ -2,6 +2,7 @@ import { defineMessage, getIntl, useIntl } from "@/lib/i18n";
 import { createContext, forwardRef, useContext, type ComponentPropsWithoutRef } from "react";
 import { PinnedSummaryIcon } from "@/components/shared/icons";
 import { NodexTooltip } from "@/components/ui/tooltip";
+import { ViewerButton } from "@/components/ui/viewer-header";
 import { cn } from "@/lib/utils";
 import {
   CONVERSATION_HEADER_CONTROL_CLASS,
@@ -17,10 +18,13 @@ const SUMMARY_TOGGLE_SIZE_CLASS = {
 } as const;
 
 /**
- * The summary control's size: a titlebar toolbar button, or a compact control beside the
- * workspace controls while full view hides the Chat's title row.
+ * The summary control's presentation: a titlebar toolbar button, a compact control beside the
+ * workspace controls while full view hides the Chat's title row, or a floating capsule over a
+ * side chat's transcript.
  */
-export const ThreadSummaryToggleDensityContext = createContext<"toolbar" | "compact">("toolbar");
+export const ThreadSummaryToggleDensityContext = createContext<"toolbar" | "compact" | "floating">(
+  "toolbar",
+);
 
 type ThreadSummaryPanelToggleButtonProps = Omit<
   ComponentPropsWithoutRef<"button">,
@@ -66,6 +70,35 @@ export const ThreadSummaryPanelToggleButton = forwardRef<
     buttonProps["aria-label"] ??
     threadSummaryToggleLabel(label ?? intl.formatMessage(PINNED_SUMMARY), backgroundCount, intl);
   const density = useContext(ThreadSummaryToggleDensityContext);
+  const glyph = (
+    <span className="relative inline-flex">
+      <PinnedSummaryIcon
+        className={density === "toolbar" ? "shrink-0 overflow-visible" : "icon-xs shrink-0"}
+      />
+      {backgroundCount > 0 && !pressed ? (
+        <span
+          aria-hidden="true"
+          data-thread-summary-background-indicator=""
+          className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-current"
+        />
+      ) : null}
+    </span>
+  );
+  if (density === "floating")
+    return (
+      <ViewerButton
+        {...buttonProps}
+        ref={ref}
+        type={type}
+        uniform
+        aria-label={ariaLabel}
+        aria-pressed={pressed}
+        data-thread-summary-toggle-density={density}
+        className={className}
+      >
+        {glyph}
+      </ViewerButton>
+    );
   return (
     <button
       {...buttonProps}
@@ -83,18 +116,7 @@ export const ThreadSummaryPanelToggleButton = forwardRef<
         className,
       )}
     >
-      <span className="relative inline-flex">
-        <PinnedSummaryIcon
-          className={density === "compact" ? "icon-xs shrink-0" : "shrink-0 overflow-visible"}
-        />
-        {backgroundCount > 0 && !pressed ? (
-          <span
-            aria-hidden="true"
-            data-thread-summary-background-indicator=""
-            className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-current"
-          />
-        ) : null}
-      </span>
+      {glyph}
     </button>
   );
 });

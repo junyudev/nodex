@@ -3514,6 +3514,12 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
       if (accepted.createdBy !== "user") return;
       const title = sideChatRequestTitle(accepted.text);
       if (!title) return;
+      // Ordinary Session metadata is bounded; the side-tab receipt keeps the full label.
+      const sessionTitle = title
+        .slice(0, 2_000)
+        .replace(/[\uD800-\uDBFF]$/u, "")
+        .trimEnd();
+      const projectId = loaded.binding.project_id ?? null;
       yield* asExecutionOwner(
         core.workspace.apply(
           {
@@ -3523,17 +3529,13 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
               session_id: loaded.binding.session_id,
               intent: {
                 kind: "set_fallback_title",
-                // Ordinary Session metadata is bounded; the side-tab receipt keeps the full label.
-                title: title
-                  .slice(0, 2_000)
-                  .replace(/[\uD800-\uDBFF]$/u, "")
-                  .trimEnd(),
+                title: sessionTitle,
                 replaces: SIDE_CHAT_DEFAULT_TITLE,
               },
             },
           },
           undefined,
-          loaded.binding.project_id ?? null,
+          projectId,
         ),
       ).pipe(
         Effect.catchCause((cause) =>
@@ -3545,6 +3547,15 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
           ),
         ),
       );
+      // A side chat the person already renamed keeps their title, in Core and in its tab.
+      const current = yield* host(readSession(loaded.binding.session_id, projectId)).pipe(
+        Effect.map((read) =>
+          read.value.kind === "session" ? read.value.session.display_title.trim() : null,
+        ),
+        Effect.orElseSucceed(() => null),
+      );
+      if (current !== null && current !== sessionTitle && current !== SIDE_CHAT_DEFAULT_TITLE)
+        return;
       return title;
     },
     Effect.catchCause((cause) =>

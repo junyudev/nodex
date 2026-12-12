@@ -1507,6 +1507,7 @@ export interface ThreadStageScreenProps {
   footer?: ReactNode;
   floatingContent?: ReactNode;
   onReadInteraction?: ReactEventHandler<HTMLDivElement>;
+  className?: string;
 }
 
 export interface ThreadBodyUiStateOverrides {

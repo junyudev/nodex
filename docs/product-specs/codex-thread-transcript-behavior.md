@@ -383,7 +383,7 @@ MCP and dynamic app-server tool calls are specialized `toolCall` rows with canon
 - The user-message navigation rail is derived from visible canonical user-message occurrences. Stable occurrence keys include empty-text and attachment-only messages, while text search continues to index only non-empty content.
 - The rail appears only when the thread shell has enough physical room. Activating a row reveals a collapsed or virtualized target before scrolling to its message surface; click navigation is smooth and pointer scrubbing is immediate.
 - Find reveal is cancellable and two-phase: it first expands/mounts the target, then owns highlighting and final centering. Selecting another result aborts the earlier reveal so delayed long-history work cannot steal focus. A match crossing formatted text uses several highlight fragments with one result identity; navigation centers its first fragment without replacing the document's formatting elements.
-- Embedded Side chats reuse the connected conversation stage but omit the root header and floating summary, retain their own composer, and cannot recursively create or fork another Side chat.
+- Embedded Side chats reuse the connected conversation stage but omit the root header and pinned summary, retain their own composer, and cannot recursively create or fork another Side chat. Their floating actions are described in [Workbench Shell](workbench-shell.md).
 
 ## Message Rendering
 

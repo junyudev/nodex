@@ -170,6 +170,11 @@ export interface ThreadSummaryPanelContentProps {
   clockAutomation?: ThreadSummaryPanelAutomationRow | null;
   computerUsePip?: ThreadSummaryPanelComputerUsePipState | null;
   isVisible?: boolean;
+  /**
+   * Whether the chat's Computer Use picture-in-picture rests beside this summary. A side chat's
+   * summary is only something the picture-in-picture avoids.
+   */
+  pipHome?: boolean;
   executionLocation?: ThreadExecutionLocationModel | null;
   actions?: Partial<ThreadStageActions>;
   taskDetailsKind?: "thread" | "observation";
@@ -1027,6 +1032,7 @@ export function ThreadSummaryPanelSurface({
   clockAutomation = null,
   computerUsePip = null,
   isVisible = true,
+  pipHome = true,
   executionLocation,
   actions,
   taskDetailsKind = "thread",
@@ -1485,9 +1491,8 @@ export function ThreadSummaryPanelSurface({
       <div
         data-testid="thread-summary-panel"
         {...{
-          [REMOTE_HOSTED_PIP_HOME_SURFACE_ATTRIBUTE]: isVisible
-            ? "thread-summary-panel"
-            : undefined,
+          [REMOTE_HOSTED_PIP_HOME_SURFACE_ATTRIBUTE]:
+            isVisible && pipHome ? "thread-summary-panel" : undefined,
           [REMOTE_HOSTED_PIP_OBSTACLE_ATTRIBUTE]: isVisible ? "thread-summary-panel" : undefined,
         }}
         className="group/summary-panel relative flex max-h-full min-h-0 flex-col overflow-hidden rounded-2xl bg-token-dropdown-background electron:elevation-prominent extension:border extension:border-token-border-default extension:shadow-md"
