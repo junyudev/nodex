@@ -28,8 +28,8 @@ describe("automations/ask-in-inbox scenario", () => {
           bumpMissedCount: 2,
           skippedCount: 1,
           failedCount: 1,
-          projectInboxCount: 3,
-          allInboxCount: 4,
+          projectInboxCount: 4,
+          allInboxCount: 5,
         });
 
         const { manifest, seed } = context;
@@ -98,7 +98,35 @@ describe("automations/ask-in-inbox scenario", () => {
           automationDecision: { status: "failed" },
           proposal: { origin: "automation", state: "failed", action: { type: "execute_decision" } },
         });
-        expect(failed?.automationDecision?.failureMessage).toContain("Agent is off or unavailable");
+        expect(failed?.automationDecision?.failureMessage).toBeTruthy();
+        expect(
+          project.find((item) => item.problem?.kind === "automation_failing")?.problem,
+        ).toMatchObject({
+          scope: taskByKey("releaseNotesDraft")?.id,
+          consecutive_failures: 1,
+          fix: "open_automation",
+        });
+        expect(
+          (
+            await context.client.automationRead({
+              kind: "automation_history",
+              automation_id: taskByKey("releaseNotesDraft")!.id,
+              include_archived: true,
+              window: { first: 10 },
+            })
+          ).value,
+        ).toMatchObject({
+          kind: "automation_history",
+          window: {
+            items: [
+              {
+                outcome: "did_not_start",
+                failure: { stage: "admission", code: "agent_unavailable" },
+                runs: [],
+              },
+            ],
+          },
+        });
         expect(
           project.find((item) => item.pageId === manifest.pageIdsByKey.ordinaryMessage),
         ).toMatchObject({
@@ -152,8 +180,8 @@ describe("automations/ask-in-inbox scenario", () => {
       bumpMissedCount: 2,
       skippedCount: 1,
       failedCount: 1,
-      projectInboxCount: 3,
-      allInboxCount: 4,
+      projectInboxCount: 4,
+      allInboxCount: 5,
     };
     for (const invalid of [undefined, -1, 0.5, NaN]) {
       expect(() =>
@@ -217,14 +245,15 @@ test("a failed GitHub check explains a Dry run and waits in the Inbox after swit
       ]);
       expect(
         await client.automationRead({
-          kind: "automation_decisions",
+          kind: "automation_history",
+          include_archived: true,
           automation_id: automationId,
           window: { first: 10 },
         }),
       ).toMatchObject({
         value: {
-          kind: "automation_decisions",
-          window: { items: [{ mode: "ask_first", status: "held" }, { mode: "dry_run" }] },
+          kind: "automation_history",
+          window: { items: [{ mode: "ask_first", outcome: "waiting" }, { mode: "dry_run" }] },
         },
       });
     },

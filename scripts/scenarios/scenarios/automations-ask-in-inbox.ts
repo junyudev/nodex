@@ -10,7 +10,7 @@ import {
 } from "../contracts";
 
 export const AUTOMATIONS_ASK_IN_INBOX_SCENARIO_ID = "automations/ask-in-inbox" as const;
-export const AUTOMATIONS_ASK_IN_INBOX_SCENARIO_REVISION = 1 as const;
+export const AUTOMATIONS_ASK_IN_INBOX_SCENARIO_REVISION = 2 as const;
 
 export interface AutomationsAskInInboxScenarioFacts extends ScenarioFacts {
   readonly taskCount: number;
@@ -189,8 +189,9 @@ const inspectAutomationsAskInInbox = async (
     facts.bumpMissedCount !== 2 ||
     facts.skippedCount !== 1 ||
     facts.failedCount !== 1 ||
-    facts.projectInboxCount !== 3 ||
-    facts.allInboxCount !== 4
+    // The failed proposal remains available for Retry alongside the Automation Problem.
+    facts.projectInboxCount !== 4 ||
+    facts.allInboxCount !== 5
   ) {
     throw new Error(
       `automations/ask-in-inbox materialized facts do not match revision ${AUTOMATIONS_ASK_IN_INBOX_SCENARIO_REVISION}: ${JSON.stringify(facts)}`,

@@ -19,11 +19,14 @@ import { readPageBlockOutline } from "./page-block-outline";
 import type { AutomationIntent, AutomationReadSnapshot } from "../../../src/main/core-client/types";
 import {
   projectAutomation,
+  projectAutomationAttention,
+  projectAutomationOccurrence,
   toCoreAutomationInput,
 } from "../../../src/host/automation-application/AutomationProjection";
 import { compilePageLifecycleRequestV2 } from "../../../src/shared/page-lifecycle-v2-runtime";
 import { createBoundedOperationId } from "../../../src/shared/operation-identity";
 import type {
+  Automation,
   PageChatActivitySummaryResult,
   PageChatWindow,
   Project,
@@ -1346,7 +1349,10 @@ export class CoreClientSeedAdapter implements ScenarioSeedPort {
     const result = await this.#applyAutomation({
       kind: "create_automation",
       automation_id: automationId,
-      automation: toCoreAutomationInput(input),
+      automation: {
+        ...toCoreAutomationInput(input),
+        ...(input.initialStatus && { initial_status: input.initialStatus }),
+      },
     });
     const definition = result.outcome.automations.find(
       (item) => item.automation_id === automationId,
@@ -1355,18 +1361,96 @@ export class CoreClientSeedAdapter implements ScenarioSeedPort {
     return projectAutomation(definition);
   }
 
+  async recordAutomationHistory(
+    ...[task, entry]: Parameters<ScenarioSeedPort["recordAutomationHistory"]>
+  ) {
+    const { sessionId } = await this.createRelatedChat({
+      projectId: task.projectId,
+      noThreadFallbackTitle: task.name,
+      relatedPageIds: [],
+    });
+    const startedAt = entry.startedAt ?? entry.dueAt;
+    const { outcome } = await this.#applyAutomation({
+      kind: "record_historical_run",
+      run: {
+        run_id: createUuidV7(),
+        automation_id: task.id,
+        session_id: sessionId,
+        session_title: task.name,
+        source_cwd: task.cwds[0] ?? null,
+        scheduled_for_ms: entry.dueAt,
+        created_at_ms: startedAt,
+        updated_at_ms: startedAt + 90_000,
+        outcome:
+          entry.outcome.kind === "reported"
+            ? { kind: "reported", summary: entry.outcome.summary }
+            : entry.outcome,
+      },
+    });
+    if (entry.outcome.kind !== "reported" || !entry.outcome.unread) return;
+    const run = outcome.runs[0];
+    if (!run) throw new Error("Missing historical Automation run");
+    await this.#applyAutomation({
+      kind: "set_run_read_state",
+      run_id: run.run_id,
+      expected_revision: run.run_revision,
+      read: false,
+    });
+  }
+
+  async failAutomationOccurrence(
+    ...[automationId, trigger, failure]: Parameters<ScenarioSeedPort["failAutomationOccurrence"]>
+  ) {
+    if (trigger === "manual") {
+      await this.#applyAutomation({ kind: "dispatch_now", automation_id: automationId });
+    } else {
+      await this.#makeAutomationDue(await this.#automation(automationId));
+    }
+    const { lease } = await this.#claimAutomation(automationId);
+    if (lease.purpose !== "run") throw new Error("Expected an Automation run lease");
+    await this.#applyAutomation({
+      kind: "fail_lease",
+      lease_id: lease.lease_id,
+      retry_delay_ms: null,
+      failure,
+    });
+  }
+
+  async readAutomationHistory(automationId: string) {
+    const items = [];
+    let after: string | null = null;
+    do {
+      const snapshot: AutomationReadSnapshot = await runScenarioAutomation(
+        this.#runtime,
+        (automation) =>
+          automation.read({
+            kind: "automation_history",
+            automation_id: automationId,
+            include_archived: false,
+            window: { first: 100, after },
+          }),
+      );
+      if (snapshot.value.kind !== "automation_history")
+        throw new Error("Missing Automation history");
+      items.push(...snapshot.value.window.items.map(projectAutomationOccurrence));
+      after = snapshot.value.window.next_cursor ?? null;
+    } while (after);
+    return items;
+  }
+
+  async readAutomationAttention() {
+    const { value } = await runScenarioAutomation(this.#runtime, (automation) =>
+      automation.read({ kind: "automation_attention" }),
+    );
+    if (value.kind !== "automation_attention") throw new Error("Missing Automation attention");
+    return value.items.map(projectAutomationAttention);
+  }
+
   async holdAutomationNow(automationId: string): Promise<{ readonly pageId: string }> {
     const task = await this.#automation(automationId);
     if (task.mode !== "ask_first")
       throw new Error("Only an Ask first Automation can wait in the Inbox");
-    // A zero retry window makes this task due without waiting for its recurrence.
-    await this.#applyAutomation({
-      kind: "reschedule_automation",
-      automation_id: automationId,
-      expected_revision: task.automationRevision,
-      not_before_ms: null,
-      retry_within_ms: 0,
-    });
+    await this.#makeAutomationDue(task);
     const { lease, definition } = await this.#claimAutomation(automationId);
     if (lease.purpose !== "hold") throw new Error("Expected an Automation hold lease");
     await runScenarioInbox(this.#runtime, (inbox) =>
@@ -1391,7 +1475,7 @@ export class CoreClientSeedAdapter implements ScenarioSeedPort {
     const firing = (await this.#automation(automationId)).heldDecision;
     if (!firing) throw new Error("Automation failure needs a waiting decision to confirm");
     await runScenarioInbox(this.#runtime, (inbox) => inbox.confirmAutomationDecision(firing));
-    const { lease } = await this.#claimAutomation(automationId);
+    const { lease, definition } = await this.#claimAutomation(automationId);
     if (lease.purpose !== "run" || lease.admission?.page_id !== firing.pageId) {
       throw new Error("Expected the confirmed firing's admitted run lease");
     }
@@ -1399,8 +1483,12 @@ export class CoreClientSeedAdapter implements ScenarioSeedPort {
       kind: "fail_lease",
       lease_id: lease.lease_id,
       retry_delay_ms: null,
-      reason_code:
-        "This Automation's Agent is off or unavailable. Turn it on in Settings or choose another Agent.",
+      failure: {
+        stage: "admission",
+        code: "agent_unavailable",
+        params: { agent: agentAttributionLabel(definition.backend_binding.driver) },
+        detail: null,
+      },
     });
   }
 
@@ -1438,6 +1526,17 @@ export class CoreClientSeedAdapter implements ScenarioSeedPort {
       throw new Error(`Automation ${automationId} is missing`);
     }
     return projectAutomation(snapshot.value.item);
+  }
+
+  async #makeAutomationDue(task: Automation) {
+    // A zero retry window makes this task due without waiting for its recurrence.
+    await this.#applyAutomation({
+      kind: "reschedule_automation",
+      automation_id: task.id,
+      expected_revision: task.automationRevision,
+      not_before_ms: null,
+      retry_within_ms: 0,
+    });
   }
 
   async #claimAutomation(automationId: string) {
