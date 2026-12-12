@@ -1418,13 +1418,13 @@ became of it, and the person can hand it back without leaving the chat.
   The automatic Agent choice prefers Codex when available and uses another available
   Agent when needed. Suggestions use an Agent that supports Inbox generation. An
   explicitly configured Agent stays selected and reports when it is unavailable.
-  Suggestions run often, so an omitted suggestion model resolves to an
-  economical one: GPT-6.2 Sol on Codex and Claude Sonnet 5.5 on Claude, and
-  otherwise, or when the catalog lacks it, that instance's catalog default.
+  Suggestions run often, so an omitted suggestion model uses the newest enabled
+  GPT Sol on Codex or Sonnet on Claude. When that family is unavailable, the
+  suggestion uses the Agent's default model, then its first enabled model.
   They look things up and choose models as well as
   routing, so an omitted suggestion effort is high on Codex and medium on Claude.
   Until a chat model is chosen, chats the Inbox
-  starts use the Agent's catalog default model at that model's own effort and
+  starts use the Agent's default model at that model's own effort and
   speed. A chosen effort or speed the model does not offer falls back to the
   model's own; choosing another model keeps the ones it also offers. Messages
   sent to an existing chat use that chat's own Agent and model.

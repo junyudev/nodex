@@ -1,4 +1,5 @@
 import { agentDefinition } from "./agents/registry";
+import { defaultPurposeModel } from "./agent-purpose-model.ts";
 import { legacyAgentInstanceId } from "./agents/legacy-identity";
 import type { AgentSelection } from "./work-graph";
 import { modelIsOn, spendsNodexCredit } from "./model-policy";
@@ -712,16 +713,7 @@ export const supportsInboxStructuredGeneration = (
   provider: Pick<InboxProvider, "driver">,
 ): boolean => agentDefinition(provider.driver).capabilities.inbox !== undefined;
 
-/**
- * Suggestions run for every captured message, so each Agent defaults to an economical model
- * rather than its catalog default.
- */
-const INBOX_SUGGESTION_MODEL_PREFERENCES: Readonly<Partial<Record<string, string>>> = {
-  codex: "gpt-6.2-sol",
-  claudeAgent: "claude-sonnet-5-5",
-};
-
-/** The model an omitted suggestion model resolves to; the catalog default when the preference is absent. */
+/** Suggestions run for every captured message and prefer the Agent's suggestion model family. */
 export const inboxDefaultSuggestionModel = <
   Model extends {
     readonly slug: string;
@@ -731,14 +723,7 @@ export const inboxDefaultSuggestionModel = <
 >(provider: {
   readonly driver: string;
   readonly models: readonly Model[];
-}): Model | undefined => {
-  const preferred = INBOX_SUGGESTION_MODEL_PREFERENCES[provider.driver];
-  return (
-    provider.models.find((model) => modelIsOn(model) && model.slug === preferred) ??
-    provider.models.find((model) => modelIsOn(model) && model.isDefault) ??
-    provider.models.find(modelIsOn)
-  );
-};
+}): Model | undefined => defaultPurposeModel(provider, "suggestion");
 
 /** A model an omitted chat model resolves to: the Agent's catalog default. */
 export const inboxDefaultChatModel = <

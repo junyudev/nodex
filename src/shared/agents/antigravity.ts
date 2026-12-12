@@ -291,6 +291,7 @@ export const antigravityAgent = {
   },
   capabilities: {
     automation: { modelSource: "account" },
+    utilityModels: { beforeCatalog: "antigravity-default" },
     cliBootstrap: true,
     nativeHistory: "antigravity",
     nativeApplicationTools: true,

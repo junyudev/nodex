@@ -1,8 +1,5 @@
 import type { ModelPreferences } from "@nodex/runtime-contracts/settings";
 import {
-  DEFAULT_MODEL_BY_PROVIDER,
-  DEFAULT_TEXT_GENERATION_MODEL,
-  DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
   isProviderAvailable,
   isUnconfiguredDefaultInstanceEnabled,
@@ -19,6 +16,10 @@ import {
   ServerSettings,
   type ServerSettingsPatch,
 } from "@nodex/runtime-contracts";
+import { antigravityAgent } from "../../../../../src/shared/agents/antigravity.ts";
+import { claudeAgent } from "../../../../../src/shared/agents/claude.ts";
+import { codexAgent } from "../../../../../src/shared/agents/codex.ts";
+import { openCodeAgent } from "../../../../../src/shared/agents/opencode.ts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { deepMerge } from "./Struct.ts";
@@ -78,16 +79,12 @@ export function isModelSelectionProviderEnabled(
   return isUnconfiguredDefaultInstanceEnabled(selection.instanceId);
 }
 
-const TEXT_GENERATION_FALLBACK_DRIVERS = [
-  "codex",
-  "claudeAgent",
-  "cursor",
-  "grok",
-  "muse",
-  "pi",
-  "opencode",
-  "antigravity",
-].map((driver) => ProviderDriverKind.make(driver));
+const TEXT_GENERATION_FALLBACKS = new Map(
+  [codexAgent, claudeAgent, openCodeAgent, antigravityAgent].map(({ driver, capabilities }) => [
+    ProviderDriverKind.make(driver),
+    capabilities.utilityModels.beforeCatalog,
+  ]),
+);
 
 /**
  * The text generation model on the first instance `isEnabled` accepts: the
@@ -107,27 +104,22 @@ export function fallbackTextGenerationModelSelection(
   options?: { readonly includeConfiguredInstances?: boolean },
 ): ModelSelection | null {
   const candidates = [
-    ...TEXT_GENERATION_FALLBACK_DRIVERS.map(
-      (driver) => [defaultInstanceIdForDriver(driver), driver] as const,
-    ),
+    ...Array.from(TEXT_GENERATION_FALLBACKS, ([driver, model]) => ({
+      instanceId: defaultInstanceIdForDriver(driver),
+      driver,
+      model,
+    })),
     ...(options?.includeConfiguredInstances === true
-      ? Object.entries(providerInstances).flatMap(([instanceId, instance]) =>
-          instance.source !== "nodex" && TEXT_GENERATION_FALLBACK_DRIVERS.includes(instance.driver)
-            ? [[ProviderInstanceId.make(instanceId), instance.driver] as const]
-            : [],
-        )
+      ? Object.entries(providerInstances).flatMap(([instanceId, instance]) => {
+          const model = TEXT_GENERATION_FALLBACKS.get(instance.driver);
+          return instance.source !== "nodex" && model !== undefined
+            ? [{ instanceId: ProviderInstanceId.make(instanceId), driver: instance.driver, model }]
+            : [];
+        })
       : []),
   ];
-  const match = candidates.find(([instanceId, driver]) => isEnabled(instanceId, driver));
-  if (match === undefined) return null;
-  const [instanceId, driver] = match;
-  return {
-    instanceId,
-    model:
-      DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[driver] ??
-      DEFAULT_MODEL_BY_PROVIDER[driver] ??
-      DEFAULT_TEXT_GENERATION_MODEL,
-  };
+  const match = candidates.find(({ instanceId, driver }) => isEnabled(instanceId, driver));
+  return match ? { instanceId: match.instanceId, model: match.model } : null;
 }
 
 /**
