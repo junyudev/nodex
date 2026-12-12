@@ -350,6 +350,48 @@ describe("shared Workbench Scene executor", () => {
     expect(Object.keys(subject.owner.read().windowState.scenesByOwnerKey)).toContain("library");
   });
 
+  test("seeds an Agent's fork with its source chat's panel once, without moving the window", async () => {
+    const source = seededScene({ kind: "session", sessionId: "source" }, [
+      page("notes"),
+      browser("preview"),
+    ]);
+    const subject = fixture(source);
+    subject.owner.selectLibrary();
+    const ledger = createWorkbenchAgentCommands(subject.owner, subject.executor);
+    const forkOwner = { kind: "session" as const, sessionId: "fork" };
+    const inherit = (operationId: string, sourceSessionId = "source") =>
+      ledger.execute(
+        {
+          operationId,
+          sceneOwner: forkOwner,
+          expectedPresentationRevision: subject.owner.read().presentationRevision,
+          command: { kind: "inherit_fork_scene", sourceSessionId, relocation: null },
+        },
+        () => true,
+      );
+
+    expect(await inherit("unknown-source", "elsewhere")).toMatchObject({
+      applied: false,
+      error: null,
+    });
+    expect(subject.owner.read().windowState.scenesByOwnerKey["session:fork"]).toBeUndefined();
+
+    expect(await inherit("fork-scene")).toMatchObject({
+      applied: true,
+      persisted: true,
+      error: null,
+    });
+    expect(subject.owner.read().windowState.location).toMatchObject({ kind: "library" });
+    const fork = subject.owner.read().windowState.scenesByOwnerKey["session:fork"]!;
+    const tabs = Object.values(fork.panelSurfacesById);
+    expect(tabs.map((tab) => tab.kind)).toEqual(["page_stage", "browser"]);
+    expect(tabs[1]!.config).not.toMatchObject({ browserTabId: "browser:preview" });
+
+    // A later request never replaces what the fork already has.
+    expect(await inherit("fork-scene-again")).toMatchObject({ applied: false, error: null });
+    expect(subject.owner.read().windowState.scenesByOwnerKey["session:fork"]).toBe(fork);
+  });
+
   test("rejects stale Session presentation and mismatched reveals before changing a Scene", async () => {
     const subject = fixture(seededScene({ kind: "session", sessionId: "session" }, []));
     const input = subject.envelope({

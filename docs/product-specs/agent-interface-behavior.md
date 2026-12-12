@@ -458,6 +458,10 @@ otherwise; it does not borrow a rebound native incarnation.
 Omitting the source selects the caller's Session. Both same-directory and worktree forks
 finish workspace preparation and attach the new root to its stable product Session before
 returning `forkState: "attached"` with the Session, Thread and operation identities.
+The fork starts with its source chat's side panel, as [Fork chat](workbench-shell.md#fork-chat-carries-its-side-panel)
+describes, in the window the calling Turn was submitted from, or else the window that shows the
+source chat; a fork with no such window, or with tabs of its own there already, keeps its own.
+Presentation never changes the fork's result.
 Both `create_session` and `fork_session` return the new chat's `url`.
 Core verifies the captured caller and exact execution binding. A retry reconciles that
 same destination and native workspace ownership instead of forking again. Forking does

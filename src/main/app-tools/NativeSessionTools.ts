@@ -13,6 +13,7 @@ import { makeWithNative as makeIntake } from "./SessionMessageIntake";
 import { makeWithNative as makeQuestions } from "./SessionQuestionIntake";
 import { makeWithNative as makeAuthority } from "./SessionControlAuthority";
 import { makeWithPorts as makeControlsWithPorts } from "./SessionControlAppTools";
+import { make as makeForkScenePresentation } from "./ForkScenePresentation";
 import { makeWithCapture as makeRuntimeCommands } from "./RuntimeSessionCommands";
 
 /** Main supplies the existing native conversation owners to the shared Session semantics. */
@@ -49,5 +50,6 @@ export const makeCommands = Effect.gen(function* () {
     (caller) => captureAppToolAuthority(caller, turns),
     yield* makeMessageIntake,
     yield* makeQuestionIntake,
+    yield* makeForkScenePresentation,
   );
 });

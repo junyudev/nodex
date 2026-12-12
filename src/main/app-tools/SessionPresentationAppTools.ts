@@ -1,18 +1,15 @@
 import { gitHubThreadUrl } from "../../shared/github-thread";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import { resolveAppToolCallingSession } from "./AppToolCallingSession";
 import { sessionPresentationSchemas as schemas } from "../../shared/nodex-app-tools/session-presentation-schemas";
 import type { WorkbenchCommand } from "../../shared/nodex-app-tools/workbench-commands";
-import type { WorkbenchWindowReference } from "../../shared/nodex-app-tools/workbench";
 import { makeWorkbenchSceneKey } from "../../shared/workbench-scene";
 import { make as makeAppToolOperation } from "./AppToolOperation";
 import { ProjectWorkspace } from "../project-application/ProjectWorkspace";
-import { CodexTurnPresentation } from "../../host/TurnPresentation";
 import { WorkbenchAgentBridge } from "./WorkbenchAgentBridge";
 import type { WorkbenchAppToolContext } from "./WorkbenchControl";
 import { make as makeTarget, type SessionPresentationOpening } from "./SessionPresentationTarget";
-import { make as makeWindowSelection } from "./SessionPresentationWindow";
+import { make as makeWindowSelection, observeSessionScene } from "./SessionPresentationWindow";
 import { parseAppToolArguments, toolFailure, toolSuccess } from "./app-tool-result";
 import {
   buildPageDeepLink,
@@ -38,10 +35,9 @@ const presentedSurface = (opening: SessionPresentationOpening) => {
 export const make = Effect.gen(function* () {
   const admitOperation = yield* makeAppToolOperation;
   const workspace = yield* ProjectWorkspace;
-  const presentation = yield* Effect.serviceOption(CodexTurnPresentation);
   const bridge = yield* WorkbenchAgentBridge;
   const resolveTarget = yield* makeTarget;
-  const selectWindow = yield* makeWindowSelection;
+  const selectWindow = yield* makeWindowSelection(bridge);
   return Effect.fn("SessionPresentationAppTools.execute")(function* (
     context: WorkbenchAppToolContext,
   ) {
@@ -63,41 +59,25 @@ export const make = Effect.gen(function* () {
       .getProjectSession(sessionId)
       .pipe(Effect.catch(() => Effect.succeed(null)));
     if (!session) return toolFailure("session_unavailable");
-    const anchor =
-      Option.isSome(presentation) && caller?.runId != null
-        ? presentation.value.read(caller.threadId, caller.runId)
-        : null;
-    const findCurrent = (reference: WorkbenchWindowReference | null) =>
-      reference
-        ? bridge
-            .registered()
-            .find(
-              (candidate) =>
-                candidate.windowSessionId === reference.windowSessionId &&
-                candidate.rendererGeneration === reference.rendererGeneration,
-            )
-        : undefined;
-    const requestedWindow = parsed.data.window ?? anchor;
     // Opening a tab never asks an Agent to choose a window unless it named one that is gone;
     // navigating moves the user, so it keeps its exact window or asks.
     const selectsWindow = input.name === "open_in_nodex" && !parsed.data.window;
-    const window =
-      findCurrent(requestedWindow) ?? (selectsWindow ? yield* selectWindow(sessionId) : null);
+    const { window, requestedWindow } = yield* selectWindow(sessionId, caller, {
+      window: parsed.data.window,
+      allowFallback: selectsWindow,
+    });
     if (!window) {
       if (selectsWindow) return toolFailure("window_unavailable", "No Nodex window is open");
       return requestedWindow
         ? toolFailure("stale_renderer")
         : toolSuccess({ status: "window_required", windows: bridge.registered() });
     }
-    const sceneOwner = { kind: "session" as const, sessionId };
-    const observed = yield* bridge.request(window, { kind: "observe", sceneOwner });
-    const discovery =
-      observed.observation === null
-        ? yield* bridge.request(window, { kind: "discover", sessionId })
-        : null;
-    const revision = observed.observation?.presentationRevision ?? discovery!.presentationRevision;
-    const selected =
-      observed.observation?.selectedSceneOwner ?? discovery?.selectedSceneOwner ?? null;
+    const {
+      sceneOwner,
+      observation,
+      presentationRevision,
+      selectedSceneOwner: selected,
+    } = yield* observeSessionScene(bridge, window, sessionId);
     const operation = yield* admitOperation(
       input,
       authority,
@@ -115,7 +95,7 @@ export const make = Effect.gen(function* () {
       opening = yield* resolveTarget({
         target: args.target,
         session,
-        observation: observed.observation,
+        observation,
         window,
         operationId,
         authority,
@@ -133,7 +113,7 @@ export const make = Effect.gen(function* () {
       envelope: {
         operationId,
         sceneOwner,
-        expectedPresentationRevision: revision,
+        expectedPresentationRevision: presentationRevision,
         command,
       },
     });

@@ -1,7 +1,9 @@
 import * as Effect from "effect/Effect";
 import type { WorkbenchWindowReference } from "../../shared/nodex-app-tools/workbench";
 import { makeWorkbenchSceneKey } from "../../shared/workbench-scene";
-import { WorkbenchAgentBridge } from "./WorkbenchAgentBridge";
+import { CodexTurnPresentation } from "../../host/TurnPresentation";
+import type { AppToolCallingSession } from "./AppToolCallingSession";
+import type { WorkbenchAgentBridge } from "./WorkbenchAgentBridge";
 
 const SHOWS_SESSION = 2;
 const HAS_SHOWN_SESSION = 1;
@@ -11,14 +13,14 @@ const sameWindow = (left: WorkbenchWindowReference, right: WorkbenchWindowRefere
   left.windowSessionId === right.windowSessionId &&
   left.rendererGeneration === right.rendererGeneration;
 
-/**
- * Chooses a window for a presentation no live submission window anchored, such as a Turn that
- * continues after a restart. Windows are ranked by their relation to the Session; focus only breaks
- * ties, so a window already showing the Session is never passed over for a focused one.
- */
-export const make = Effect.gen(function* () {
-  const bridge = yield* WorkbenchAgentBridge;
-  return Effect.fn("SessionPresentationWindow.select")(function* (
+export const make = Effect.fnUntraced(function* (bridge: WorkbenchAgentBridge["Service"]) {
+  const presentation = yield* Effect.serviceOption(CodexTurnPresentation);
+  /**
+   * Chooses a window for a presentation no live submission window anchored, such as a Turn that
+   * continues after a restart. Windows are ranked by their relation to the Session; focus only breaks
+   * ties, so a window already showing the Session is never passed over for a focused one.
+   */
+  const rankWindows = Effect.fn("SessionPresentationWindow.rank")(function* (
     sessionId: string,
   ): Effect.fn.Return<WorkbenchWindowReference | null> {
     const windows = bridge.registered();
@@ -55,4 +57,33 @@ export const make = Effect.gen(function* () {
       null
     );
   });
+
+  return Effect.fn("SessionPresentationWindow.select")(function* (
+    sessionId: string,
+    caller: Pick<AppToolCallingSession, "threadId" | "runId"> | null,
+    options: { window?: WorkbenchWindowReference; allowFallback: boolean },
+  ) {
+    const anchor =
+      presentation._tag === "Some" && caller?.runId != null
+        ? presentation.value.read(caller.threadId, caller.runId)
+        : null;
+    const requestedWindow = options.window ?? anchor;
+    const current = requestedWindow
+      ? bridge.registered().find((candidate) => sameWindow(candidate, requestedWindow))
+      : null;
+    const window = current ?? (options.allowFallback ? yield* rankWindows(sessionId) : null);
+    return { window, requestedWindow };
+  });
+});
+
+export const observeSessionScene = Effect.fn("SessionPresentationWindow.observe")(function* (
+  bridge: WorkbenchAgentBridge["Service"],
+  window: WorkbenchWindowReference,
+  sessionId: string,
+) {
+  const sceneOwner = { kind: "session" as const, sessionId };
+  const { observation } = yield* bridge.request(window, { kind: "observe", sceneOwner });
+  const { presentationRevision, selectedSceneOwner } =
+    observation ?? (yield* bridge.request(window, { kind: "discover", sessionId }));
+  return { sceneOwner, observation, presentationRevision, selectedSceneOwner };
 });
