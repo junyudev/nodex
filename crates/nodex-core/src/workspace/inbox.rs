@@ -30,6 +30,8 @@ pub(crate) mod scheduled;
 pub(crate) mod snooze;
 #[path = "inbox_start.rs"]
 pub(crate) mod start;
+#[path = "inbox_turn_advice.rs"]
+pub(super) mod turn_advice;
 pub(super) use reliable::{
     apply_reliable, read_pending_request_ids, read_requests, stop_suggestion,
 };
@@ -1516,6 +1518,7 @@ fn user_summary(action: &ProjectWorkspaceInboxDispatchAction) -> String {
             "Execute decision".to_owned()
         }
         ProjectWorkspaceInboxDispatchAction::Keep => "Add to Todo".to_owned(),
+        ProjectWorkspaceInboxDispatchAction::MarkDone => "Mark done".to_owned(),
         ProjectWorkspaceInboxDispatchAction::SaveToNotes { .. } => "Save to Notes".to_owned(),
         ProjectWorkspaceInboxDispatchAction::Snooze { .. } => "Set aside".to_owned(),
         ProjectWorkspaceInboxDispatchAction::NewChat { .. } => "Start a new chat".to_owned(),
@@ -1556,7 +1559,11 @@ fn apply_confirmation(
         scheduled::consume(
             connection,
             page_ids,
-            if matches!(action, ProjectWorkspaceInboxDispatchAction::Keep) {
+            if matches!(
+                action,
+                ProjectWorkspaceInboxDispatchAction::Keep
+                    | ProjectWorkspaceInboxDispatchAction::MarkDone
+            ) {
                 "skipped"
             } else {
                 "withdrawn"
@@ -1608,9 +1615,17 @@ fn apply_confirmation(
             finish_proposal(connection, proposal_id, &encoded_action, now)?;
             Ok(simple_effects("inbox_save_to_notes", now))
         }
-        ProjectWorkspaceInboxDispatchAction::Keep => {
+        ProjectWorkspaceInboxDispatchAction::Keep
+        | ProjectWorkspaceInboxDispatchAction::MarkDone => {
             finish_proposal(connection, proposal_id, &encoded_action, now)?;
-            Ok(simple_effects("inbox_confirm_keep", now))
+            Ok(simple_effects(
+                if matches!(action, ProjectWorkspaceInboxDispatchAction::MarkDone) {
+                    "inbox_confirm_done"
+                } else {
+                    "inbox_confirm_keep"
+                },
+                now,
+            ))
         }
         ProjectWorkspaceInboxDispatchAction::MoveToProject { project_id } => {
             // Library has relocated every member inside this decision transaction.
@@ -2595,7 +2610,7 @@ pub(super) fn require_waiting_entry(
 }
 
 /// Person decisions require an intake Turn currently waiting for that Member.
-fn require_member_waiting(
+pub(super) fn require_member_waiting(
     connection: &Connection,
     library: &str,
     context: &BoundModuleContext,
@@ -2764,7 +2779,8 @@ fn normalize_action(
                 agent: agent.as_ref().map(normalize_chat_agent).transpose()?,
             })
         }
-        ProjectWorkspaceInboxDispatchAction::Keep => Ok(ProjectWorkspaceInboxDispatchAction::Keep),
+        ProjectWorkspaceInboxDispatchAction::Keep
+        | ProjectWorkspaceInboxDispatchAction::MarkDone => Ok(action.clone()),
         ProjectWorkspaceInboxDispatchAction::SaveToNotes { parent_page_id } => {
             notes::validate_destination(connection, library_id, scope, parent_page_id.as_deref())?;
             Ok(action.clone())

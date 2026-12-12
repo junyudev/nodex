@@ -462,19 +462,24 @@ fn remote_members_read_and_reply_to_turns_with_member_bound_receipts() {
             panic!("Exact Turn");
         };
         assert_eq!(item.turn.unwrap().turn.episode, episode);
+        let dispatch_context = ModuleReadRequest {
+            contract_version: PROJECT_WORKSPACE_CONTRACT_VERSION,
+            read: ProjectWorkspaceRead::InboxDispatchContext {
+                page_ids: vec![page.into()],
+            },
+        };
+        let ProjectWorkspaceReadValue::InboxDispatchContext { context } = w
+            .module
+            .read(&remote, dispatch_context.clone())
+            .unwrap()
+            .value
+        else {
+            panic!("Turn context")
+        };
+        assert!(context.entries.is_empty());
+        assert_eq!(context.turns[0].turn.episode, episode);
         assert_eq!(
-            w.module
-                .read(
-                    &remote,
-                    ModuleReadRequest {
-                        contract_version: PROJECT_WORKSPACE_CONTRACT_VERSION,
-                        read: ProjectWorkspaceRead::InboxDispatchContext {
-                            page_ids: vec![page.into()]
-                        },
-                    }
-                )
-                .expect_err("A Turn cannot become intake review context")
-                .code,
+            w.module.read(&host(), dispatch_context).unwrap_err().code,
             CoreErrorCode::NotFound
         );
 
@@ -491,6 +496,8 @@ fn remote_members_read_and_reply_to_turns_with_member_bound_receipts() {
             nodex_core_contracts::inbox::InboxReplyDispatch::Send
         };
         let intent = ProjectWorkspaceIntent::ReplyToPageTurn {
+            advice_id: None,
+            confirmed_by: None,
             page_id: page.into(),
             episode,
             body: "  Proceed unchanged.  ".into(),
@@ -629,6 +636,7 @@ fn remote_members_start_and_accept_work_but_cannot_claim_host_or_agent_authority
             &remote,
             "remote-stale",
             ProjectWorkspaceIntent::AcceptPageWork {
+                advice_id: None,
                 page_id: page.into(),
                 expected_turn_episode: Some("stale".into())
             }
@@ -642,6 +650,7 @@ fn remote_members_start_and_accept_work_but_cannot_claim_host_or_agent_authority
         &remote,
         "remote-accept",
         ProjectWorkspaceIntent::AcceptPageWork {
+            advice_id: None,
             page_id: page.into(),
             expected_turn_episode: Some(episode),
         },
@@ -895,4 +904,218 @@ fn a_member_can_dispatch_across_projects_in_their_space_and_the_host_keeps_deliv
         delivery.code,
         nodex_core_contracts::CoreErrorCode::Unauthorized
     );
+}
+
+#[test]
+fn agent_inbox_decisions_use_the_agents_member_and_capture_its_actor() {
+    use nodex_core_contracts::workspace::{
+        AgentInboxRead, ProjectWorkspaceAgentRuntimeAuthority, ProjectWorkspaceAgentRuntimeTurnKind,
+    };
+
+    let w = seeded_workspace();
+    let owner = member(&w, "inbox-owner");
+    let other = member(&w, "other-member");
+    let page = "019d0000-0000-7000-8000-000000000091";
+    create_remote_page(&w, &owner, page);
+    apply_member(
+        &w,
+        &owner,
+        "owner-start",
+        ProjectWorkspaceIntent::StartPageWork {
+            page_id: page.into(),
+            selection: Some(nodex_core_contracts::library::AgentWorkSelection {
+                instance_id: "codex".into(),
+                model: "gpt".into(),
+                effort: None,
+            }),
+            session_id: format!("chat:{page}"),
+            launch_id: format!("launch:{page}"),
+            message_id: format!("message:{page}"),
+            brief: "Work".into(),
+            again: false,
+            expected_readiness_epoch: None,
+            expected_turn_episode: None,
+        },
+    )
+    .unwrap();
+    observe(&w, page, 0, SessionExecutionState::Idle);
+    set_status_by_hand(&w, page, "review");
+
+    let caller = |person: &BoundModuleContext, id: &str| {
+        apply_member(
+            &w,
+            person,
+            &format!("caller:{id}"),
+            ProjectWorkspaceIntent::CreateAgentRuntimeSession {
+                pending_historical_run_id: None,
+                session_id: id.into(),
+                project_id: None,
+                title: id.into(),
+                initial_page_ids: vec![],
+                agent_selection: None,
+                runtime_id: "runtime".into(),
+                runtime_thread_id: id.into(),
+                launch_request_id: format!("launch:{id}"),
+                side_chat_source_session_id: None,
+                decision_run: None,
+            },
+        )
+        .unwrap();
+        AgentTurnProvenance {
+            profile_id: "profile-1".into(),
+            authority: ProjectWorkspaceTurnAuthority {
+                thread_id: id.into(),
+                turn_id: "run".into(),
+                root_thread_id: id.into(),
+                actor_project_id: None,
+                library_id: "library-1".into(),
+                store_epoch: "epoch-1".into(),
+                runtime: Some(ProjectWorkspaceAgentRuntimeAuthority {
+                    session_id: id.into(),
+                    runtime_id: "runtime".into(),
+                    turn_kind: ProjectWorkspaceAgentRuntimeTurnKind::Run,
+                }),
+            },
+        }
+    };
+    let owner_agent = caller(&owner, "owner-agent");
+    let other_agent = caller(&other, "other-agent");
+    let prohibited = [
+        ProjectWorkspaceIntent::SetInboxRoutingConsent {
+            auto_handle: vec![],
+        },
+        ProjectWorkspaceIntent::ConfirmInboxDispatch {
+            confirmed_by: nodex_core_contracts::inbox::InboxConfirmedBy::Nodex,
+            expected_store_epoch: "epoch-1".into(),
+            proposal_id: "proposal".into(),
+            expected_revision: 1,
+            basis: vec![],
+            action: None,
+            session_id: None,
+            execution_selection: None,
+            skill_invocations: vec![],
+        },
+    ];
+    for (index, command) in prohibited.into_iter().enumerate() {
+        assert_eq!(
+            w.module
+                .apply(
+                    &host(),
+                    request(
+                        &format!("prohibited:{index}"),
+                        ProjectWorkspaceIntent::AgentCommand {
+                            provenance: Box::new(owner_agent.clone()),
+                            intent: Box::new(command),
+                        }
+                    ),
+                )
+                .unwrap_err()
+                .code,
+            CoreErrorCode::Unauthorized,
+        );
+    }
+    let agent_read = |provenance: &AgentTurnProvenance, read| {
+        w.module.read(
+            &host(),
+            ModuleReadRequest {
+                contract_version: PROJECT_WORKSPACE_CONTRACT_VERSION,
+                read: ProjectWorkspaceRead::AgentInbox {
+                    provenance: Box::new(provenance.clone()),
+                    read,
+                },
+            },
+        )
+    };
+    let window = |provenance| {
+        let ProjectWorkspaceReadValue::InboxWindow { items } = agent_read(
+            provenance,
+            AgentInboxRead::Window {
+                scope: ProjectWorkspaceInboxScope::All,
+                filter: ProjectWorkspaceInboxWindowFilter::Inbox,
+                window: CollectionWindowRequest {
+                    first: Some(10),
+                    after: None,
+                },
+            },
+        )
+        .unwrap()
+        .value
+        else {
+            panic!("Agent Inbox window")
+        };
+        items.items
+    };
+    let owner_rows = window(&owner_agent);
+    let turn = owner_rows
+        .iter()
+        .find(|row| row.page_id == page)
+        .unwrap()
+        .turn
+        .as_ref()
+        .unwrap();
+    let episode = &turn.turn.episode;
+    assert!(window(&other_agent).iter().all(|row| row.page_id != page));
+
+    let snooze = |provenance: &AgentTurnProvenance, operation: &str, episode: &str| {
+        w.module.apply(
+            &host(),
+            request(
+                operation,
+                ProjectWorkspaceIntent::AgentCommand {
+                    provenance: Box::new(provenance.clone()),
+                    intent: Box::new(ProjectWorkspaceIntent::SnoozeInboxRow {
+                        page_id: page.into(),
+                        episode: Some(episode.into()),
+                        until: "2099-12-11T00:00:00Z".into(),
+                    }),
+                },
+            ),
+        )
+    };
+    assert_eq!(
+        snooze(&other_agent, "wrong-member", episode)
+            .unwrap_err()
+            .code,
+        CoreErrorCode::Unauthorized
+    );
+    assert_eq!(
+        snooze(&owner_agent, "stale-episode", "stale")
+            .unwrap_err()
+            .code,
+        CoreErrorCode::Conflict
+    );
+    let committed = snooze(&owner_agent, "agent-snooze", episode).unwrap();
+    let seq = committed.committed.commit_seq;
+    let actor = w
+        .kernel
+        .readers()
+        .read_default(move |c| {
+            let json: String = c.query_row(
+                "SELECT actor_json FROM local_commits WHERE commit_seq=?1",
+                [seq],
+                |r| r.get(0),
+            )?;
+            Ok(serde_json::from_str::<nodex_core_contracts::Actor>(&json).unwrap())
+        })
+        .unwrap();
+    assert_eq!(
+        actor,
+        nodex_core_contracts::Actor::Agent {
+            session_id: "owner-agent".into(),
+            run_id: Some("run".into()),
+            on_behalf_of: "inbox-owner".into(),
+        }
+    );
+    let receipt = || AgentInboxRead::DecisionReceipt {
+        operation_id: "agent-snooze".into(),
+    };
+    assert!(matches!(
+        agent_read(&owner_agent, receipt()).unwrap().value,
+        ProjectWorkspaceReadValue::InboxDecisionReceipt { value: Some(_) }
+    ));
+    assert_eq!(
+        agent_read(&other_agent, receipt()).unwrap_err().code,
+        CoreErrorCode::Unauthorized
+    );
+    assert!(window(&owner_agent).iter().all(|row| row.page_id != page));
 }

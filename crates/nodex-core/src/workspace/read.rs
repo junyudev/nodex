@@ -72,16 +72,21 @@ pub(super) fn read(
     let member = crate::infrastructure::actors::requesting_member(connection, context)?;
     match request {
         ProjectWorkspaceRead::InboxRoutingConsent => {
-            let member = crate::infrastructure::actors::requesting_member(connection, context)?;
-            Ok(ProjectWorkspaceReadValue::InboxRoutingConsent {
-                start_my_requests: connection
-                    .query_row(
-                        "SELECT start_my_requests FROM member_inbox_preferences WHERE member_id=?1",
-                        [member],
-                        |r| r.get(0),
-                    )
-                    .optional()?,
-            })
+            let value: Option<String> = connection
+                .query_row(
+                    "SELECT auto_handle FROM member_inbox_preferences WHERE member_id=?1",
+                    [&member],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let auto_handle = value
+                .map(|json| {
+                    serde_json::from_str(&json)
+                        .map_err(|_| super::inbox::corrupt("Saved Inbox consent is invalid"))
+                })
+                .transpose()?
+                .unwrap_or_default();
+            Ok(ProjectWorkspaceReadValue::InboxRoutingConsent { auto_handle })
         }
         ProjectWorkspaceRead::AutomationAssessments { read } => {
             Ok(ProjectWorkspaceReadValue::AutomationAssessments {
@@ -220,6 +225,7 @@ pub(super) fn read(
                 proposals: super::inbox_read::automatic_dispatches(
                     connection, context, library_id, limit,
                 )?,
+                turn_advice: super::inbox::turn_advice::due_replies(connection, library_id, limit)?,
             })
         }
         ProjectWorkspaceRead::InboxSuggestionRequest { request_id } => {
@@ -304,6 +310,43 @@ pub(super) fn read(
                 &window,
             )?,
         }),
+        ProjectWorkspaceRead::AgentInbox {
+            provenance,
+            read: query,
+        } => {
+            use nodex_core_contracts::workspace::AgentInboxRead;
+
+            let agent = super::agent_command::inbox_read_caller(
+                connection,
+                library_id,
+                context,
+                &provenance,
+            )?;
+            let request = match query {
+                AgentInboxRead::Window {
+                    scope,
+                    filter,
+                    window,
+                } => ProjectWorkspaceRead::InboxWindow {
+                    scope,
+                    filter,
+                    window,
+                },
+                AgentInboxRead::Entry { page_id } => ProjectWorkspaceRead::InboxEntry { page_id },
+                AgentInboxRead::DispatchContext { page_ids } => {
+                    ProjectWorkspaceRead::InboxDispatchContext { page_ids }
+                }
+                AgentInboxRead::DecisionReceipt { operation_id } => {
+                    let value = super::agent_command::inbox_decision_receipt(
+                        connection,
+                        &agent,
+                        &operation_id,
+                    )?;
+                    return Ok(ProjectWorkspaceReadValue::InboxDecisionReceipt { value });
+                }
+            };
+            read(connection, &agent, library_id, commit_head, request)
+        }
         ProjectWorkspaceRead::InboxWindow {
             scope,
             filter,

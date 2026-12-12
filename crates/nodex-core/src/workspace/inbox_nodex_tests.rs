@@ -86,8 +86,7 @@ fn automatic_inbox_confirmation_enforces_source_intent_basis_and_action_in_the_t
             m,
             "consent",
             ProjectWorkspaceIntent::SetInboxRoutingConsent {
-                start_my_requests: true,
-                initialize_only: false,
+                auto_handle: vec![nodex_core_contracts::inbox::InboxAutoHandle::StartMyRequests],
             },
         );
         let send = ProjectWorkspaceIntent::SendInboxMessage {
@@ -156,6 +155,7 @@ fn automatic_inbox_confirmation_enforces_source_intent_basis_and_action_in_the_t
             m,
             "settle",
             ProjectWorkspaceIntent::SettleInboxSuggestion {
+                turn_advice: vec![],
                 decision_session_id: None,
                 automatic_dispatch: case != "suggest",
                 request_id: pending.request_id,
@@ -904,6 +904,8 @@ fn borrowed_chat_follows_deliveries_and_explicit_work_reports() {
     assert_eq!(status_of(&w, page).as_deref(), Some("review"));
     assert_eq!(item(m, page).body, "The release notes are ready");
     let reply = |episode| ProjectWorkspaceIntent::ReplyToPageTurn {
+        advice_id: None,
+        confirmed_by: None,
         page_id: page.into(),
         episode,
         body: "Check Windows too".into(),
@@ -1001,6 +1003,8 @@ fn turn_reply_is_durable_unchanged_and_never_creates_intake_and_stale_episode_fa
     let row = mixed(&w, project_scope(), None, 10).items.remove(0);
     let episode = row.turn.unwrap().turn.episode;
     let reply = ProjectWorkspaceIntent::ReplyToPageTurn {
+        advice_id: None,
+        confirmed_by: None,
         page_id: "019d0000-0000-7000-8000-000000000091".into(),
         episode: episode.clone(),
         body: "  Keep my words\nexactly.  ".into(),
@@ -1075,6 +1079,8 @@ fn an_agent_replies_on_its_members_turn_but_never_on_another_members() {
                 agent_command(
                     chat,
                     ProjectWorkspaceIntent::ReplyToPageTurn {
+                        advice_id: None,
+                        confirmed_by: None,
                         page_id: page.into(),
                         episode: episode.clone(),
                         body: "Ship it as reviewed.".into(),
@@ -1538,3 +1544,973 @@ mod remote_tests;
 
 #[path = "inbox_handback_tests.rs"]
 mod handback_tests;
+
+fn tidy_item(module: &ProjectWorkspaceModule, page: &str) -> ProjectWorkspaceInboxItem {
+    let ProjectWorkspaceReadValue::InboxMessage { item } = read_host(
+        module,
+        ProjectWorkspaceRead::InboxMessage {
+            page_id: page.into(),
+        },
+    ) else {
+        panic!("Missing {page}");
+    };
+    *item
+}
+
+fn observe_tidy_chat(
+    m: &ProjectWorkspaceModule,
+    operation: &str,
+    page: &str,
+    revision: i64,
+    observation: SessionExecutionObservation,
+) {
+    apply_host(
+        m,
+        operation,
+        ProjectWorkspaceIntent::RecordSessionExecution {
+            session_id: format!("chat:{page}"),
+            expected_revision: revision,
+            observation,
+            scoped_observations: vec![],
+        },
+    );
+}
+
+fn tidy(
+    module: &ProjectWorkspaceModule,
+    id: &str,
+    scope: ProjectWorkspaceInboxScope,
+    instruction: Option<&str>,
+    pages: Option<&[&str]>,
+) -> nodex_core_contracts::inbox::InboxTidyResult {
+    module
+        .apply(
+            &host(),
+            request(
+                id,
+                ProjectWorkspaceIntent::RequestInboxTidy {
+                    request_id: id.into(),
+                    scope,
+                    instruction: instruction.map(str::to_owned),
+                    page_ids: pages
+                        .map(|pages| pages.iter().map(|page| (*page).to_owned()).collect()),
+                },
+            ),
+        )
+        .expect("request tidy")
+        .committed
+        .value
+        .inbox_tidy
+        .expect("tidy result")
+}
+
+fn tidy_settlement(
+    request: &nodex_core_contracts::inbox::ProjectWorkspaceInboxSuggestionRequest,
+    actions: &[Option<nodex_core_contracts::inbox::InboxTurnAdviceAction>],
+) -> ProjectWorkspaceIntent {
+    use nodex_core_contracts::inbox::InboxSettledTurnAdvice;
+    ProjectWorkspaceIntent::SettleInboxSuggestion {
+        decision_session_id: None,
+        automatic_dispatch: true,
+        request_id: request.request_id.clone(),
+        generation: request.generation,
+        titles: vec![],
+        suggestions: request
+            .page_ids
+            .iter()
+            .map(|page| ProjectWorkspaceInboxSuggestedDispatch {
+                proposal_id: format!("proposal:{}:{page}", request.request_id),
+                page_ids: vec![page.clone()],
+                explicit_request: false,
+                action: ProjectWorkspaceInboxDispatchAction::MarkDone,
+                entry_kind: None,
+                summary: "Finish this report".into(),
+                rationale: Some("The report needs no follow-up.".into()),
+            })
+            .collect(),
+        turn_advice: request
+            .turns
+            .iter()
+            .zip(actions)
+            .map(|(basis, action)| InboxSettledTurnAdvice {
+                advice_id: format!("advice:{}:{}", request.request_id, basis.page_id),
+                page_id: basis.page_id.clone(),
+                episode: basis.episode.clone(),
+                action: action.clone(),
+                summary: "Review the changes".into(),
+                rationale: Some("The changes match the work requested.".into()),
+            })
+            .collect(),
+        produced_by: Some("Routing agent".into()),
+        error: None,
+    }
+}
+
+const TIDY_REVIEW_PAGE: &str = "019d0000-0000-7000-8000-000000000091";
+const TIDY_SECOND_PAGE: &str = "019d0000-0000-7000-8000-000000000093";
+
+fn tidy_review_page(w: &TestWorkspace, page: &str) {
+    create_work_page(w, page);
+    start_work_page(w, page);
+    set_status_by_hand(w, page, "review");
+}
+
+#[test]
+fn tidy_partitions_mixed_rows_by_scope_and_caps_rows_and_images() {
+    use nodex_core_contracts::workspace::SessionExecutionRequestKind;
+    let w = seeded_workspace();
+    let m = &w.module;
+    for index in 0..21 {
+        crate::workspace::test_support::create_library_image(&w, &format!("budget-{index}"));
+    }
+    send(m, "pictures:first", &super::inbox_picture_body(0..12));
+    send(m, "pictures:second", &super::inbox_picture_body(12..21));
+    tidy_review_page(&w, TIDY_REVIEW_PAGE);
+    for n in 0..16 {
+        send_to(m, &format!("report-{n:02}"), "A report", Some(PROJECT));
+    }
+    create_work_page(&w, TIDY_SECOND_PAGE);
+    start_work_page(&w, TIDY_SECOND_PAGE);
+    let mut approval = chat_execution("waiting", "approval-run", Some("May I proceed?"), false);
+    approval.pending_requests[0].kind = SessionExecutionRequestKind::Approval;
+    observe_tidy_chat(m, "observe-approval", TIDY_SECOND_PAGE, 0, approval);
+    assert_eq!(
+        tidy_item(m, TIDY_SECOND_PAGE).turn.unwrap().turn.reason,
+        Some(nodex_core_contracts::workspace::TurnReason::Approval)
+    );
+    send(m, "snoozed", "Waiting until later");
+    apply_host(
+        m,
+        "snooze-intake",
+        ProjectWorkspaceIntent::SetInboxSnooze {
+            page_ids: vec!["page:snoozed".into()],
+            until: "2099-01-01T00:00:00Z".into(),
+        },
+    );
+    let result = tidy(
+        m,
+        "whole",
+        ProjectWorkspaceInboxScope::All,
+        Some("Finish the reports."),
+        None,
+    );
+    assert_eq!(
+        result.request_ids,
+        ["whole:1", "whole:2", "whole:3", "whole:4"]
+    );
+    assert_eq!(result.page_ids.len(), 19);
+    assert!(result.page_ids.iter().any(|page| page == TIDY_REVIEW_PAGE));
+    assert!(
+        !result
+            .page_ids
+            .iter()
+            .any(|page| page == TIDY_SECOND_PAGE || page == "page:snoozed")
+    );
+    let picked_up = requests(m);
+    assert_eq!(picked_up.len(), 4);
+    let mixed = picked_up
+        .iter()
+        .find(|req| !req.turns.is_empty())
+        .expect("Turn batch");
+    assert!(!mixed.page_ids.is_empty());
+    for req in picked_up {
+        assert_eq!(
+            req.mode,
+            nodex_core_contracts::inbox::ProjectWorkspaceInboxSuggestionMode::Tidy
+        );
+        assert_eq!(req.instruction.as_deref(), Some("Finish the reports."));
+        assert!(req.page_ids.len() + req.turns.len() <= 16);
+        assert!(
+            req.context
+                .entries
+                .iter()
+                .map(|entry| entry.images.len())
+                .sum::<usize>()
+                <= 20
+        );
+        assert!(
+            req.context
+                .entries
+                .iter()
+                .all(|entry| entry.scope == req.context.scope)
+        );
+        assert!(
+            req.context
+                .turns
+                .iter()
+                .all(|turn| turn.scope == req.context.scope)
+        );
+    }
+    for (operation, page) in [
+        ("stop-turn", TIDY_REVIEW_PAGE),
+        ("stop-intake", "page:pictures:first"),
+    ] {
+        let before = requests(m);
+        let request = before
+            .iter()
+            .find(|req| {
+                req.turns.iter().any(|turn| turn.page_id == page)
+                    || req.page_ids.iter().any(|id| id == page)
+            })
+            .unwrap();
+        stop_suggestion(m, operation, page);
+        assert!(
+            !requests(m)
+                .iter()
+                .any(|req| req.request_id == request.request_id)
+        );
+    }
+}
+
+#[test]
+fn tidy_settlement_is_episode_bound_and_snooze_keeps_advice() {
+    use ProjectWorkspaceInboxSuggestionState::{Failed, Pending, Settled};
+    use nodex_core_contracts::inbox::InboxTurnAdviceAction::*;
+    let w = seeded_workspace();
+    let m = &w.module;
+    for page in [TIDY_REVIEW_PAGE, TIDY_SECOND_PAGE] {
+        tidy_review_page(&w, page);
+    }
+    send_to(m, "report", "The report is complete", Some(PROJECT));
+    let result = tidy(m, "first-tidy", project_scope(), None, None);
+    assert_eq!(result.page_ids.len(), 3);
+    assert!(
+        tidy(m, "skip-running", project_scope(), None, None)
+            .page_ids
+            .is_empty()
+    );
+    let req = requests(m).remove(0);
+    let projected = tidy_item(m, TIDY_REVIEW_PAGE);
+    let frozen = req
+        .context
+        .turns
+        .iter()
+        .find(|turn| turn.page_id == TIDY_REVIEW_PAGE)
+        .unwrap();
+    assert_eq!(frozen.title, projected.title);
+    assert_eq!(frozen.body, projected.body);
+    assert_eq!(frozen.page_status, projected.page_status);
+    assert_eq!(
+        frozen.active_chat,
+        projected.turn.as_ref().unwrap().active_chat
+    );
+    assert_eq!(projected.suggestion_state, Pending);
+    assert_eq!(
+        apply_host_error(m, "no-turns", tidy_settlement(&req, &[])),
+        CoreErrorCode::InvalidInput
+    );
+    assert_eq!(
+        apply_host_error(
+            m,
+            "bad-action",
+            tidy_settlement(&req, &[Some(Start), Some(Start)])
+        ),
+        CoreErrorCode::InvalidInput
+    );
+    assert!(tidy_item(m, "page:report").proposal.is_none());
+
+    observe(&w, TIDY_SECOND_PAGE, 0, SessionExecutionState::Working);
+    let actions = req
+        .turns
+        .iter()
+        .map(|turn| {
+            Some(if turn.page_id == TIDY_REVIEW_PAGE {
+                Accept
+            } else {
+                Start
+            })
+        })
+        .collect::<Vec<_>>();
+    apply_host(m, "settle-tidy", tidy_settlement(&req, &actions));
+    assert!(tidy_item(m, "page:report").proposal.is_some());
+    let projected = tidy_item(m, TIDY_REVIEW_PAGE);
+    assert_eq!(projected.suggestion_state, Settled);
+    let advice = projected.turn.unwrap().advice.unwrap();
+    assert_eq!(advice.action, Some(Accept));
+    assert!(advice.decision_session_id.is_some());
+    observe(&w, TIDY_SECOND_PAGE, 1, SessionExecutionState::Idle);
+    assert!(
+        tidy_item(m, TIDY_SECOND_PAGE)
+            .turn
+            .unwrap()
+            .advice
+            .is_none()
+    );
+    assert_eq!(
+        tidy(m, "skip-current", project_scope(), None, None).page_ids,
+        [TIDY_SECOND_PAGE]
+    );
+
+    apply_host(
+        m,
+        "snooze-review",
+        ProjectWorkspaceIntent::SetInboxSnooze {
+            page_ids: vec![TIDY_REVIEW_PAGE.into()],
+            until: "2099-01-01T00:00:00Z".into(),
+        },
+    );
+    assert!(
+        tidy(
+            m,
+            "skip-snooze",
+            project_scope(),
+            Some("Look again"),
+            Some(&[TIDY_REVIEW_PAGE])
+        )
+        .page_ids
+        .is_empty()
+    );
+    apply_host(
+        m,
+        "wake-review",
+        ProjectWorkspaceIntent::WakeInboxEntries {
+            page_ids: vec![TIDY_REVIEW_PAGE.into()],
+        },
+    );
+    assert_eq!(
+        tidy_item(m, TIDY_REVIEW_PAGE).turn.unwrap().advice.as_ref(),
+        Some(&advice)
+    );
+    let refreshed = tidy(
+        m,
+        "explicit-refresh",
+        project_scope(),
+        None,
+        Some(&[TIDY_REVIEW_PAGE, "page:unavailable"]),
+    );
+    assert_eq!(refreshed.page_ids, [TIDY_REVIEW_PAGE]);
+    assert_eq!(tidy_item(m, TIDY_REVIEW_PAGE).suggestion_state, Pending);
+    let replacement = tidy(
+        m,
+        "replacement",
+        project_scope(),
+        Some("Read again"),
+        Some(&[TIDY_REVIEW_PAGE]),
+    );
+    let live = requests(m);
+    assert!(
+        !live
+            .iter()
+            .any(|req| req.request_id == refreshed.request_ids[0])
+    );
+    let req = live
+        .iter()
+        .find(|req| req.request_id == replacement.request_ids[0])
+        .unwrap();
+    apply_host(
+        m,
+        "failed-review",
+        keep_request(req, Some("Routing failed.")),
+    );
+    let failed = tidy_item(m, TIDY_REVIEW_PAGE);
+    assert_eq!(failed.suggestion_state, Failed);
+    assert_eq!(failed.suggestion_error.as_deref(), Some("Routing failed."));
+    assert_eq!(failed.turn.unwrap().advice.as_ref(), Some(&advice));
+    tidy(
+        m,
+        "stopped",
+        project_scope(),
+        None,
+        Some(&[TIDY_REVIEW_PAGE]),
+    );
+    stop_suggestion(m, "stop-review", TIDY_REVIEW_PAGE);
+    let stopped = tidy_item(m, TIDY_REVIEW_PAGE);
+    assert_eq!(stopped.suggestion_state, Settled);
+    assert_eq!(stopped.turn.unwrap().advice.as_ref(), Some(&advice));
+    observe(&w, TIDY_REVIEW_PAGE, 0, SessionExecutionState::Working);
+    observe(&w, TIDY_REVIEW_PAGE, 1, SessionExecutionState::Idle);
+    assert!(
+        tidy_item(m, TIDY_REVIEW_PAGE)
+            .turn
+            .unwrap()
+            .advice
+            .is_none()
+    );
+}
+
+#[test]
+fn tidy_acceptance_checks_the_advice_action_and_episode_and_records_the_decision() {
+    use nodex_core_contracts::inbox::InboxTurnAdviceAction::*;
+    let w = seeded_workspace();
+    let m = &w.module;
+    tidy_review_page(&w, TIDY_REVIEW_PAGE);
+    tidy(m, "accept-review", project_scope(), None, None);
+    let req = requests(m).remove(0);
+    apply_host(m, "settle-review", tidy_settlement(&req, &[Some(Accept)]));
+    let advice = tidy_item(m, TIDY_REVIEW_PAGE).turn.unwrap().advice.unwrap();
+    let accept = |episode: &str, id: &str| ProjectWorkspaceIntent::AcceptPageWork {
+        page_id: TIDY_REVIEW_PAGE.into(),
+        expected_turn_episode: Some(episode.into()),
+        advice_id: Some(id.into()),
+    };
+    for (operation, episode, id) in [
+        ("stale-accept", "stale", advice.advice_id.as_str()),
+        ("replaced-accept", advice.episode.as_str(), "old-advice"),
+    ] {
+        assert!(
+            m.apply(&host(), request(operation, accept(episode, id)))
+                .is_err()
+        );
+    }
+    assert!(
+        m.apply(
+            &host(),
+            request(
+                "wrong-action",
+                ProjectWorkspaceIntent::ReplyToPageTurn {
+                    page_id: TIDY_REVIEW_PAGE.into(),
+                    episode: advice.episode.clone(),
+                    body: "Looks good".into(),
+                    dispatch: Some(nodex_core_contracts::inbox::InboxReplyDispatch::Send),
+                    advice_id: Some(advice.advice_id.clone()),
+                    confirmed_by: None,
+                }
+            )
+        )
+        .is_err()
+    );
+    apply_host(
+        m,
+        "accept-advice",
+        accept(&advice.episode, &advice.advice_id),
+    );
+    assert_eq!(status_of(&w, TIDY_REVIEW_PAGE).as_deref(), Some("done"));
+    let fact = crate::workspace::test_support::activity_rows(m)
+        .into_iter()
+        .find(|row| row.evidence["advice_id"] == advice.advice_id)
+        .unwrap();
+    assert_eq!(fact.description, format!("Accepted “{TIDY_REVIEW_PAGE}”"));
+    assert!(matches!(
+        fact.actor,
+        nodex_core_contracts::Actor::Member { .. }
+    ));
+    assert_eq!(fact.reason, advice.rationale);
+    assert_eq!(
+        fact.evidence["decision_session_id"],
+        advice.decision_session_id.unwrap()
+    );
+    assert!(!activity_decisions(m).iter().any(|row| row.id == fact.id));
+}
+
+fn activity_decisions(
+    m: &ProjectWorkspaceModule,
+) -> Vec<nodex_core_contracts::sources::ActivityRow> {
+    let ProjectWorkspaceReadValue::ActivityWindow { rows } = read_host(
+        m,
+        ProjectWorkspaceRead::ActivityWindow {
+            scope: ProjectWorkspaceInboxScope::All,
+            filter: nodex_core_contracts::sources::ActivityFilter::Decisions,
+            window: CollectionWindowRequest {
+                after: None,
+                first: Some(100),
+            },
+        },
+    ) else {
+        panic!("decisions")
+    };
+    rows.items
+}
+
+fn due_turn_advice(
+    m: &ProjectWorkspaceModule,
+) -> Vec<nodex_core_contracts::inbox::InboxDueTurnAdvice> {
+    let ProjectWorkspaceReadValue::InboxAutomaticDispatches { turn_advice, .. } = read_host(
+        m,
+        ProjectWorkspaceRead::InboxAutomaticDispatches { limit: 16 },
+    ) else {
+        panic!("due advice")
+    };
+    turn_advice
+}
+
+#[test]
+fn nodex_answers_only_a_current_unsnoozed_reply_with_explicit_consent() {
+    use nodex_core_contracts::inbox::{
+        InboxAutoHandle, InboxQuestionResponse, InboxReplyDispatch, InboxTurnAdviceAction::Reply,
+    };
+    let w = seeded_workspace();
+    let m = &w.module;
+    tidy_review_page(&w, TIDY_REVIEW_PAGE);
+    create_work_page(&w, TIDY_SECOND_PAGE);
+    start_work_page(&w, TIDY_SECOND_PAGE);
+    let mut question = chat_execution("waiting", "ask", Some("Which option?"), false);
+    question.pending_requests[0].options = vec!["Green".into(), "Blue".into()];
+    observe_tidy_chat(m, "observe-question", TIDY_SECOND_PAGE, 0, question);
+    tidy(m, "answer-tidy", project_scope(), None, None);
+    let req = requests(m).remove(0);
+    assert_eq!(req.turns.len(), 2);
+    let actions = vec![
+        Some(Reply {
+            body: "Green".into()
+        });
+        2
+    ];
+    apply_host(m, "settle-answer", tidy_settlement(&req, &actions));
+    let advice = tidy_item(m, TIDY_SECOND_PAGE).turn.unwrap().advice.unwrap();
+    let answer =
+        |body: &str, answer: &str, automatic: bool| ProjectWorkspaceIntent::ReplyToPageTurn {
+            page_id: TIDY_SECOND_PAGE.into(),
+            episode: advice.episode.clone(),
+            body: body.into(),
+            advice_id: Some(advice.advice_id.clone()),
+            confirmed_by: automatic.then_some(InboxConfirmedBy::Nodex),
+            dispatch: Some(InboxReplyDispatch::Answer {
+                response: InboxQuestionResponse {
+                    request_id: "question:ask".into(),
+                    run_id: Some("ask".into()),
+                    question_id: "choice".into(),
+                    answer: answer.into(),
+                },
+            }),
+        };
+    let consent = |values| ProjectWorkspaceIntent::SetInboxRoutingConsent {
+        auto_handle: values,
+    };
+    assert!(due_turn_advice(m).is_empty());
+    assert!(
+        m.apply(
+            &host(),
+            request("no-consent", answer("Green", "Green", true))
+        )
+        .is_err()
+    );
+    apply_host(
+        m,
+        "consent-answer",
+        consent(vec![
+            InboxAutoHandle::AnswerChats,
+            InboxAutoHandle::AnswerChats,
+        ]),
+    );
+    assert_eq!(
+        due_turn_advice(m)
+            .iter()
+            .map(|due| due.page_id.as_str())
+            .collect::<Vec<_>>(),
+        [TIDY_SECOND_PAGE]
+    );
+    assert!(
+        m.apply(
+            &host(),
+            request("changed-body", answer("Blue", "Blue", true))
+        )
+        .is_err()
+    );
+    assert!(
+        m.apply(
+            &host(),
+            request("changed-answer", answer("Green", "Blue", true))
+        )
+        .is_err()
+    );
+    runtime_session(m, "helper", None);
+    assert_eq!(
+        m.apply(
+            &host(),
+            request(
+                "agent-cannot-claim-nodex",
+                agent_command("helper", answer("Green", "Green", true))
+            )
+        )
+        .unwrap_err()
+        .code,
+        CoreErrorCode::Unauthorized
+    );
+    apply_host(
+        m,
+        "snooze-answer",
+        ProjectWorkspaceIntent::SetInboxSnooze {
+            page_ids: vec![TIDY_SECOND_PAGE.into()],
+            until: "2099-01-01T00:00:00Z".into(),
+        },
+    );
+    assert!(due_turn_advice(m).is_empty());
+    assert!(
+        m.apply(
+            &host(),
+            request("snoozed-answer", answer("Green", "Green", true))
+        )
+        .is_err()
+    );
+    apply_host(
+        m,
+        "wake-answer",
+        ProjectWorkspaceIntent::WakeInboxEntries {
+            page_ids: vec![TIDY_SECOND_PAGE.into()],
+        },
+    );
+    apply_host(m, "revoke-answer", consent(vec![]));
+    assert!(
+        m.apply(&host(), request("revoked", answer("Green", "Green", true)))
+            .is_err()
+    );
+    apply_host(
+        m,
+        "restore-answer",
+        consent(vec![InboxAutoHandle::AnswerChats]),
+    );
+    apply_host(m, "automatic-answer", answer("Green", "Green", true));
+    apply_host(m, "automatic-answer", answer("Green", "Green", true));
+    assert!(due_turn_advice(m).is_empty());
+    let rows = activity_decisions(m);
+    let fact = rows
+        .iter()
+        .find(|row| row.evidence["advice_id"] == advice.advice_id)
+        .unwrap();
+    assert!(fact.description.starts_with("Answered “"));
+    assert!(matches!(
+        fact.actor,
+        nodex_core_contracts::Actor::Service {
+            kind: nodex_core_contracts::ServiceKind::InboxRouting
+        }
+    ));
+    assert_eq!(fact.reason, advice.rationale);
+    assert_eq!(
+        fact.evidence["decision_session_id"],
+        advice.decision_session_id.unwrap()
+    );
+
+    // A person or their Agent can edit an advised reply even when Nodex could not send it.
+    let review = tidy_item(m, TIDY_REVIEW_PAGE).turn.unwrap().advice.unwrap();
+    apply_host(
+        m,
+        "custom-reply",
+        agent_command(
+            "helper",
+            ProjectWorkspaceIntent::ReplyToPageTurn {
+                page_id: TIDY_REVIEW_PAGE.into(),
+                episode: review.episode,
+                advice_id: Some(review.advice_id.clone()),
+                confirmed_by: None,
+                body: "Please add a regression test.".into(),
+                dispatch: Some(InboxReplyDispatch::Send),
+            },
+        ),
+    );
+    let fact = activity_decisions(m)
+        .into_iter()
+        .find(|row| row.evidence["advice_id"] == review.advice_id)
+        .unwrap();
+    assert!(fact.description.starts_with("Replied to “"));
+    assert!(
+        matches!(fact.actor,nodex_core_contracts::Actor::Agent { session_id,.. } if session_id == "helper")
+    );
+}
+
+fn auto_proposals(
+    m: &ProjectWorkspaceModule,
+) -> Vec<nodex_core_contracts::inbox::ProjectWorkspaceInboxProposal> {
+    let ProjectWorkspaceReadValue::InboxAutomaticDispatches { proposals, .. } = read_host(
+        m,
+        ProjectWorkspaceRead::InboxAutomaticDispatches { limit: 16 },
+    ) else {
+        panic!("due proposals")
+    };
+    proposals
+}
+
+#[test]
+fn mark_done_can_be_confirmed_or_dispatched_manually_and_undone() {
+    use ProjectWorkspaceInboxDispatchAction::MarkDone;
+    let w = seeded_workspace();
+    let m = &w.module;
+    send(m, "done-proposal", "An FYI");
+    let initial = tidy_item(m, "page:done-proposal");
+    let result = tidy(
+        m,
+        "done-advice",
+        ProjectWorkspaceInboxScope::Library,
+        None,
+        None,
+    );
+    assert_eq!(result.page_ids, ["page:done-proposal"]);
+    let req = requests(m).remove(0);
+    apply_host(m, "settle-done", tidy_settlement(&req, &[]));
+    let prop = tidy_item(m, "page:done-proposal").proposal.unwrap();
+    let confirm = ProjectWorkspaceIntent::ConfirmInboxDispatch {
+        skill_invocations: vec![],
+        confirmed_by: InboxConfirmedBy::User,
+        expected_store_epoch: "epoch-1".into(),
+        proposal_id: prop.proposal_id.clone(),
+        expected_revision: prop.revision,
+        action: None,
+        session_id: None,
+        basis: vec![initial.basis],
+        execution_selection: None,
+    };
+    send(m, "done-direct", "Another FYI");
+    let manual = ProjectWorkspaceIntent::DispatchInboxEntries {
+        expected_store_epoch: "epoch-1".into(),
+        proposal_id: "manual-done".into(),
+        page_ids: vec!["page:done-direct".into()],
+        action: MarkDone,
+        session_id: None,
+        basis: vec![tidy_item(m, "page:done-direct").basis],
+        execution_selection: None,
+    };
+    for (operation, page, intent) in [
+        ("confirm-done", "page:done-proposal", confirm),
+        ("dispatch-done", "page:done-direct", manual),
+    ] {
+        let committed = m
+            .apply(&host(), request(operation, intent))
+            .unwrap()
+            .committed
+            .value;
+        let token = committed.inbox_undo_token.expect("reversible");
+        assert_eq!(status_of(&w, page).as_deref(), Some("done"));
+        let current = tidy_item(m, page).proposal.unwrap();
+        assert_eq!(current.action, MarkDone);
+        assert_eq!(current.state, ProjectWorkspaceInboxProposalState::Completed);
+        let facts = crate::workspace::test_support::activity_rows(m);
+        let fact = facts
+            .iter()
+            .find(|row| row.evidence["proposal_id"] == current.proposal_id)
+            .unwrap();
+        assert_eq!(fact.evidence["disposition"], "done");
+        apply_host(
+            m,
+            &format!("undo-{operation}"),
+            ProjectWorkspaceIntent::UndoInboxDecision { undo_token: token },
+        );
+        assert_eq!(status_of(&w, page).as_deref(), Some("triage"));
+    }
+    assert_eq!(
+        tidy_item(m, "page:done-proposal").proposal.unwrap().state,
+        ProjectWorkspaceInboxProposalState::Open
+    );
+}
+
+#[test]
+fn automatic_filing_requires_file_consent_and_rechecks_it_before_confirming() {
+    use nodex_core_contracts::inbox::InboxAutoHandle;
+    let w = seeded_workspace();
+    let m = &w.module;
+    let consent = |values| ProjectWorkspaceIntent::SetInboxRoutingConsent {
+        auto_handle: values,
+    };
+    let read_consent = || {
+        let ProjectWorkspaceReadValue::InboxRoutingConsent { auto_handle } =
+            read_host(m, ProjectWorkspaceRead::InboxRoutingConsent)
+        else {
+            panic!("consent")
+        };
+        auto_handle
+    };
+    assert!(read_consent().is_empty());
+    apply_host(
+        m,
+        "start-only",
+        consent(vec![InboxAutoHandle::StartMyRequests]),
+    );
+    send(m, "manual-report", "An FYI");
+    tidy(
+        m,
+        "manual-advice",
+        ProjectWorkspaceInboxScope::Library,
+        None,
+        None,
+    );
+    apply_host(
+        m,
+        "settle-manual",
+        tidy_settlement(&requests(m).remove(0), &[]),
+    );
+    assert!(auto_proposals(m).is_empty());
+
+    apply_host(
+        m,
+        "file-only",
+        consent(vec![
+            InboxAutoHandle::FileMessages,
+            InboxAutoHandle::FileMessages,
+        ]),
+    );
+    assert_eq!(read_consent(), [InboxAutoHandle::FileMessages]);
+    runtime_session(m, "source", None);
+    apply_host(
+        m,
+        "agent-report",
+        agent_command(
+            "source",
+            ProjectWorkspaceIntent::SendInboxMessage {
+                page_id: "page:agent-report".into(),
+                document_id: "document:agent-report".into(),
+                body: "A completed report.".into(),
+                title: None,
+                project_id: None,
+                reply_to_page_id: None,
+                agent: None,
+                start: None,
+                expected_store_epoch: None,
+            },
+        ),
+    );
+    tidy(
+        m,
+        "agent-advice",
+        ProjectWorkspaceInboxScope::Library,
+        None,
+        None,
+    );
+    apply_host(
+        m,
+        "settle-file",
+        tidy_settlement(&requests(m).remove(0), &[]),
+    );
+    let mut due = auto_proposals(m);
+    assert_eq!(due.len(), 1);
+    let prop = due.remove(0);
+    let confirm = || ProjectWorkspaceIntent::ConfirmInboxDispatch {
+        skill_invocations: vec![],
+        confirmed_by: InboxConfirmedBy::Nodex,
+        expected_store_epoch: "epoch-1".into(),
+        proposal_id: prop.proposal_id.clone(),
+        expected_revision: prop.revision,
+        action: None,
+        session_id: None,
+        basis: vec![tidy_item(m, "page:agent-report").basis],
+        execution_selection: None,
+    };
+    apply_host(m, "revoke-file", consent(vec![]));
+    assert!(auto_proposals(m).is_empty());
+    assert!(
+        m.apply(&host(), request("revoked-file", confirm()))
+            .is_err()
+    );
+    apply_host(
+        m,
+        "restore-file",
+        consent(vec![InboxAutoHandle::FileMessages]),
+    );
+    apply_host(m, "automatic-file", confirm());
+    assert_eq!(status_of(&w, "page:agent-report").as_deref(), Some("done"));
+    let fact = activity_decisions(m)
+        .into_iter()
+        .find(|row| row.evidence["proposal_id"] == prop.proposal_id)
+        .unwrap();
+    assert_eq!(fact.evidence["confirmed_by"], "nodex");
+    assert_eq!(
+        fact.reason.as_deref(),
+        Some("The report needs no follow-up.")
+    );
+}
+
+#[test]
+fn automatic_follow_ups_require_one_source_and_strip_extras() {
+    use ProjectWorkspaceInboxDispatchAction::{ForkChat, SendToChat};
+    use nodex_core_contracts::inbox::InboxAutoHandle;
+    let w = seeded_workspace();
+    let m = &w.module;
+    for chat in ["source", "elsewhere"] {
+        runtime_session(m, chat, None);
+    }
+    apply_host(
+        m,
+        "consent-follow-up",
+        ProjectWorkspaceIntent::SetInboxRoutingConsent {
+            auto_handle: vec![InboxAutoHandle::ReturnFollowUps],
+        },
+    );
+    for (id, source) in [
+        ("fork", "source"),
+        ("return", "source"),
+        ("wrong", "elsewhere"),
+    ] {
+        apply_host(
+            m,
+            &format!("capture-{id}"),
+            agent_command(
+                source,
+                ProjectWorkspaceIntent::SendInboxMessage {
+                    page_id: format!("page:{id}"),
+                    document_id: format!("document:{id}"),
+                    body: "Follow-up.".into(),
+                    title: None,
+                    project_id: None,
+                    reply_to_page_id: None,
+                    agent: None,
+                    start: None,
+                    expected_store_epoch: None,
+                },
+            ),
+        );
+    }
+    send(m, "user-follow-up", "Follow-up.");
+    tidy(
+        m,
+        "route-follow-ups",
+        ProjectWorkspaceInboxScope::Library,
+        None,
+        None,
+    );
+    let req = requests(m).remove(0);
+    let mut settle = tidy_settlement(&req, &[]);
+    let ProjectWorkspaceIntent::SettleInboxSuggestion { suggestions, .. } = &mut settle else {
+        unreachable!()
+    };
+    for suggestion in suggestions {
+        let prompt = "Check the follow-up.".into();
+        let additions = vec!["Optional reference".into()];
+        suggestion.action = if suggestion.page_ids == ["page:fork"] {
+            ForkChat {
+                session_id: "source".into(),
+                new_worktree: None,
+                prompt,
+                skills: vec![],
+                additions,
+            }
+        } else {
+            SendToChat {
+                session_id: "source".into(),
+                prompt,
+                skills: vec![],
+                additions,
+            }
+        };
+    }
+    apply_host(m, "settle-follow-ups", settle);
+    let mut due = auto_proposals(m);
+    assert_eq!(due.len(), 2);
+    due.sort_by(|a, b| a.page_ids.cmp(&b.page_ids));
+    assert_eq!(
+        due.iter()
+            .flat_map(|proposal| proposal.page_ids.iter().map(String::as_str))
+            .collect::<Vec<_>>(),
+        ["page:fork", "page:return"]
+    );
+    let fork = due.remove(0);
+    let confirm = |action| ProjectWorkspaceIntent::ConfirmInboxDispatch {
+        skill_invocations: vec![],
+        confirmed_by: InboxConfirmedBy::Nodex,
+        expected_store_epoch: "epoch-1".into(),
+        proposal_id: fork.proposal_id.clone(),
+        expected_revision: fork.revision,
+        action: Some(action),
+        session_id: Some("forked".into()),
+        basis: vec![tidy_item(m, "page:fork").basis],
+        execution_selection: None,
+    };
+    assert!(
+        m.apply(
+            &host(),
+            request("unsafe-fork", confirm(fork.action.clone()))
+        )
+        .is_err()
+    );
+    let mut expected = fork.action;
+    let ForkChat { additions, .. } = &mut expected else {
+        panic!("fork advice")
+    };
+    additions.clear();
+    apply_host(m, "automatic-fork", confirm(expected));
+    let outbox = outbox(m);
+    assert_eq!(outbox.len(), 1);
+    assert!(
+        !outbox[0]
+            .final_text
+            .as_ref()
+            .unwrap()
+            .contains("Optional reference")
+    );
+}

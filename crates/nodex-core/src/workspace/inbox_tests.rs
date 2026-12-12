@@ -179,6 +179,7 @@ fn apply_proposal(
     let intent = with_routing_delivery(
         module,
         ProjectWorkspaceIntent::SettleInboxSuggestion {
+            turn_advice: vec![],
             decision_session_id: None,
             automatic_dispatch: false,
             request_id,
@@ -812,8 +813,7 @@ fn inbox_fork_confirm_creates_the_destination_once_and_freezes_the_handoff() {
             m,
             "fork:consent",
             ProjectWorkspaceIntent::SetInboxRoutingConsent {
-                start_my_requests: true,
-                initialize_only: false,
+                auto_handle: vec![nodex_core_contracts::inbox::InboxAutoHandle::StartMyRequests],
             },
         );
         let pages = vec!["page:first".into(), "page:second".into()];
@@ -826,6 +826,7 @@ fn inbox_fork_confirm_creates_the_destination_once_and_freezes_the_handoff() {
             skills: vec![],
         };
         let advice = |explicit_request| ProjectWorkspaceIntent::SettleInboxSuggestion {
+            turn_advice: vec![],
             decision_session_id: None,
             request_id: "request:fork".into(),
             generation: 1,
@@ -4134,6 +4135,7 @@ fn grouped_settlement_is_atomic_and_refine_preserves_explicit_membership() {
     let pages = vec!["page:a".into(), "page:b".into()];
     grouped_request(module, "request:ab", pages.clone());
     let settlement = ProjectWorkspaceIntent::SettleInboxSuggestion {
+        turn_advice: vec![],
         decision_session_id: None,
         automatic_dispatch: false,
         request_id: "request:ab".into(),
@@ -4551,6 +4553,7 @@ fn successful_suggestion_settlement_requires_a_concrete_action_for_every_member(
                 module,
                 operation,
                 ProjectWorkspaceIntent::SettleInboxSuggestion {
+                    turn_advice: vec![],
                     decision_session_id: None,
                     automatic_dispatch: false,
                     request_id: input.request_id.clone(),
@@ -4622,6 +4625,7 @@ fn failed_settlement_rolls_back_titles_and_prior_suggestions() {
             module,
             "settle:bad",
             ProjectWorkspaceIntent::SettleInboxSuggestion {
+                turn_advice: vec![],
                 decision_session_id: None,
                 automatic_dispatch: false,
                 request_id: input.request_id,
@@ -4939,6 +4943,7 @@ fn keep_request(
 ) -> ProjectWorkspaceIntent {
     use nodex_core_contracts::inbox::ProjectWorkspaceInboxSuggestedDispatch;
     ProjectWorkspaceIntent::SettleInboxSuggestion {
+        turn_advice: vec![],
         decision_session_id: None,
         automatic_dispatch: false,
         request_id: request.request_id.clone(),
@@ -9676,6 +9681,7 @@ mod plans {
         let pages = vec!["page:first".into(), "page:second".into()];
         grouped_request(&w.module, "request:plan", pages.clone());
         let mut settlement = ProjectWorkspaceIntent::SettleInboxSuggestion {
+            turn_advice: vec![],
             decision_session_id: None,
             automatic_dispatch: true,
             request_id: "request:plan".into(),
@@ -10225,7 +10231,7 @@ mod start_requests {
     }
 
     fn candidates(module: &ProjectWorkspaceModule) -> Vec<ProjectWorkspaceInboxProposal> {
-        let ProjectWorkspaceReadValue::InboxAutomaticDispatches { proposals } = read_host(
+        let ProjectWorkspaceReadValue::InboxAutomaticDispatches { proposals, .. } = read_host(
             module,
             ProjectWorkspaceRead::InboxAutomaticDispatches { limit: 16 },
         ) else {
@@ -10259,6 +10265,7 @@ mod start_requests {
             module,
             &format!("settle:{}", request.request_id),
             ProjectWorkspaceIntent::SettleInboxSuggestion {
+                turn_advice: vec![],
                 request_id: request.request_id,
                 generation: request.generation,
                 decision_session_id: None,
@@ -10376,6 +10383,7 @@ mod start_requests {
             module,
             "capture:fail",
             ProjectWorkspaceIntent::SettleInboxSuggestion {
+                turn_advice: vec![],
                 request_id: request.request_id,
                 generation: request.generation,
                 decision_session_id: None,

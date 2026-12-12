@@ -14,6 +14,10 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::path::Path;
 
+#[path = "inbox_tidy.rs"]
+mod tidy;
+pub(in crate::workspace) use tidy::turn_input;
+
 pub(in crate::workspace) const FORK_LAUNCH_PREFIX: &str = "inbox-fork:";
 
 pub(in crate::workspace) fn handoff_identity(
@@ -311,10 +315,10 @@ pub(in crate::workspace) fn apply_reliable(
                                 return Err(conflict("Work is paused"));
                             }
                         }
-                        if let Some(ProjectWorkspaceInboxDispatchAction::SendToChat {
-                            session_id,
-                            ..
-                        }) = &action
+                        if let Some(
+                            ProjectWorkspaceInboxDispatchAction::SendToChat { session_id, .. }
+                            | ProjectWorkspaceInboxDispatchAction::ForkChat { session_id, .. },
+                        ) = &action
                             && !super::super::execution_holds::for_session(connection, session_id)?
                                 .is_empty()
                         {
@@ -331,6 +335,13 @@ pub(in crate::workspace) fn apply_reliable(
                             return Err(invalid("Only the user may confirm a plan"));
                         }
                         require_host(context)?;
+                        if context.actor
+                            != (nodex_core_contracts::Actor::Service {
+                                kind: nodex_core_contracts::ServiceKind::InboxRouting,
+                            })
+                        {
+                            return Err(invalid("Only Nodex may confirm automatically"));
+                        }
                         require_automatic_confirmation(
                             connection,
                             &proposal_id,
@@ -623,6 +634,25 @@ pub(in crate::workspace) fn apply_reliable(
                     )?;
                     Ok(simple_effects("inbox_request_suggestion", &now))
                 }
+                ProjectWorkspaceIntent::RequestInboxTidy {
+                    request_id,
+                    scope,
+                    instruction,
+                    page_ids,
+                } => {
+                    let (result, effects) = tidy::request(
+                        connection,
+                        context,
+                        library_id,
+                        &request_id,
+                        &scope,
+                        instruction.as_deref(),
+                        page_ids.as_deref(),
+                        &now,
+                    )?;
+                    value.inbox_tidy = Some(result);
+                    Ok(effects)
+                }
                 ProjectWorkspaceIntent::SettleInboxSuggestion {
                     decision_session_id,
                     automatic_dispatch,
@@ -630,6 +660,7 @@ pub(in crate::workspace) fn apply_reliable(
                     generation,
                     titles,
                     suggestions,
+                    turn_advice,
                     produced_by,
                     error,
                 } => {
@@ -644,26 +675,29 @@ pub(in crate::workspace) fn apply_reliable(
                         generation,
                         &titles,
                         &suggestions,
+                        &turn_advice,
                         produced_by.as_deref(),
                         decision_session_id.as_deref(),
                         error.as_deref(),
                         &now,
                     )?;
                     if error.is_none() {
+                        let member: Option<String> = connection.query_row(
+                            "SELECT tidy_member_id FROM inbox_suggestion_requests WHERE request_id=?1",
+                            [&request_id], |r| r.get(0),
+                        )?;
                         for suggestion in &suggestions {
-                            if start::automatic_consent(
+                            start::enable_automatic_confirmation(
                                 connection,
                                 &suggestion.proposal_id,
+                                member.as_deref(),
                                 automatic_dispatch,
-                            )? {
-                                connection.execute(
-                                    "UPDATE inbox_proposals SET auto_confirm_pending=1 WHERE proposal_id=?1",
-                                    [&suggestion.proposal_id],
-                                )?;
-                            }
+                            )?;
                         }
                     }
-                    Ok(simple_effects("inbox_settle_suggestion", &now))
+                    let mut effects = simple_effects("inbox_settle_suggestion", &now);
+                    effects.page_ids = tidy::affected_pages(connection, &request_id)?;
+                    Ok(effects)
                 }
                 ProjectWorkspaceIntent::RecordInboxStartPreparationFailure {
                     expected_store_epoch,
@@ -680,7 +714,7 @@ pub(in crate::workspace) fn apply_reliable(
                         [&proposal_id],
                         |row| row.get(0),
                     )?;
-                    if !pending || !start::automatic_consent(connection, &proposal_id, true)? {
+                    if !pending || !start::automatic_consent(connection, &proposal_id)? {
                         return Err(conflict("This suggested start is no longer pending"));
                     }
                     require_basis(connection, &proposal.page_ids, &proposal.basis)?;
@@ -958,6 +992,7 @@ fn decide(
         ProjectWorkspaceInboxDispatchAction::Keep
             | ProjectWorkspaceInboxDispatchAction::SaveToNotes { .. }
             | ProjectWorkspaceInboxDispatchAction::MoveToProject { .. }
+            | ProjectWorkspaceInboxDispatchAction::MarkDone
     );
     let previous = if undoable {
         Some(match previous {
@@ -1186,6 +1221,16 @@ fn decide(
             context,
             operation_id,
             pages,
+            &mut effects,
+        )?,
+        ProjectWorkspaceInboxDispatchAction::MarkDone => move_message_status(
+            connection,
+            library_id,
+            context,
+            operation_id,
+            pages,
+            "done",
+            true,
             &mut effects,
         )?,
         ProjectWorkspaceInboxDispatchAction::MoveToProject { .. } => move_message_status(
@@ -1504,8 +1549,47 @@ pub(in crate::workspace) fn stop_suggestion(
     page_id: &str,
 ) -> Result<ProjectWorkspaceApplyOutcome, StoreError> {
     validate_id("page_id", page_id)?;
-    require_live_entries(connection, library_id, &[page_id.to_owned()])?;
+    let member = crate::infrastructure::actors::requesting_member(connection, context)?;
     let now = sqlite_now(connection)?;
+    let tidy_request: Option<String> = connection.query_row(
+        "SELECT request.request_id FROM inbox_member_rows row
+         JOIN inbox_suggestion_requests request ON request.library_id=row.library_id
+         WHERE row.library_id=?1 AND row.page_id=?2 AND row.member_id=?3
+           AND request.state='pending' AND request.mode='tidy' AND request.tidy_member_id=?3
+           AND ((row.row_kind='intake' AND request.request_id=(
+                SELECT suggestion_request_id FROM inbox_entries WHERE page_id=row.page_id))
+             OR (row.row_kind='turn' AND EXISTS(SELECT 1 FROM inbox_suggestion_request_turns turn
+               WHERE turn.request_id=request.request_id AND turn.page_id=row.page_id AND turn.episode=row.episode)))
+         ORDER BY request.created_at DESC,request.request_id DESC LIMIT 1",
+        params![library_id,page_id,member], |r| r.get(0),
+    ).optional()?;
+    if let Some(id) = tidy_request {
+        return run_mutation(
+            connection,
+            context,
+            store_epoch,
+            operation_id,
+            request_hash,
+            &now,
+            |_| {
+                let mut effects = simple_effects("inbox_stop_suggestion", &now);
+                effects.page_ids = tidy::affected_pages(connection, &id)?;
+                for page in request_pages(connection, &id)? {
+                    start::withdraw(connection, &page)?;
+                }
+                supersede_request(connection, &id, &now)?;
+                clear_superseded_pointers(connection, &now)?;
+                Ok(effects)
+            },
+        );
+    }
+    let owns_turn: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM inbox_member_rows WHERE library_id=?1 AND page_id=?2 AND member_id=?3 AND row_kind='turn')",
+        params![library_id,page_id,member], |r| r.get(0),
+    )?;
+    if !owns_turn {
+        require_live_entries(connection, library_id, &[page_id.to_owned()])?;
+    }
     let target: Option<(Option<String>, bool)> = connection
         .query_row(
             "SELECT request.request_id, COALESCE(request.mode='auto', FALSE)
@@ -1514,7 +1598,8 @@ pub(in crate::workspace) fn stop_suggestion(
                ON request.request_id=entry.suggestion_request_id
                AND request.library_id=entry.library_id AND request.state='pending'
              WHERE entry.library_id=?1 AND entry.page_id=?2 AND EXISTS(SELECT 1 FROM inbox_intake intake WHERE intake.page_id=entry.page_id AND intake.triage)
-               AND entry.suggestion_state IN ('waiting','pending')",
+               AND entry.suggestion_state IN ('waiting','pending')
+               AND (request.mode IS NULL OR request.mode<>'tidy')",
             params![library_id, page_id],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -1582,7 +1667,15 @@ pub(super) fn supersede_requests(
 ) -> Result<(), StoreError> {
     let ids = encode(pages)?;
     connection.execute("UPDATE inbox_suggestion_requests SET state='superseded',generation=generation+1,updated_at=?2 WHERE state IN ('pending','failed') AND request_id IN (SELECT request_id FROM inbox_suggestion_request_pages WHERE page_id IN (SELECT value FROM json_each(?1)))",params![ids,now])?;
-    connection.execute("UPDATE inbox_entries SET suggestion_request_id=NULL,suggestion_state='none',suggestion_error=NULL,revision=revision+1,updated_at=?1 WHERE suggestion_request_id IN (SELECT request_id FROM inbox_suggestion_requests WHERE state='superseded')",[now])?;
+    clear_superseded_pointers(connection, now)
+}
+fn clear_superseded_pointers(connection: &Connection, now: &str) -> Result<(), StoreError> {
+    connection.execute("UPDATE inbox_entries SET suggestion_request_id=NULL,
+        suggestion_state=CASE WHEN EXISTS(SELECT 1 FROM inbox_proposals proposal
+            WHERE proposal.proposal_id=inbox_entries.current_proposal_id AND proposal.state='open')
+            THEN 'settled' ELSE 'none' END,
+        suggestion_error=NULL,revision=revision+1,updated_at=?1
+        WHERE suggestion_request_id IN (SELECT request_id FROM inbox_suggestion_requests WHERE state='superseded')",[now])?;
     Ok(())
 }
 
@@ -1620,10 +1713,21 @@ pub(super) fn create_request(
         ProjectWorkspaceInboxSuggestionMode::Auto => "auto",
         ProjectWorkspaceInboxSuggestionMode::Grouped => "grouped",
         ProjectWorkspaceInboxSuggestionMode::Refine => "refine",
+        ProjectWorkspaceInboxSuggestionMode::Tidy => {
+            return Err(invalid("Use RequestInboxTidy to advise the Inbox"));
+        }
     };
     supersede_requests(connection, pages, now)?;
     connection.execute("INSERT INTO inbox_suggestion_requests(request_id,library_id,scope_project_id,mode,state,basis_json,proposal_id,expected_revision,correction,created_at,updated_at,inputs_json) VALUES (?1,?2,?3,?4,'pending',?5,?6,?7,?8,?9,?9,?10)",params![id,library_id,inbox_scope,mode,encode(&basis)?,proposal,revision,correction,now,encode(&inputs)?])?;
-    for (position, page) in pages.iter().enumerate() {
+    attach_intake(connection, id, pages.iter().map(String::as_str), now)
+}
+fn attach_intake<'a>(
+    connection: &Connection,
+    id: &str,
+    pages: impl Iterator<Item = &'a str>,
+    now: &str,
+) -> Result<(), StoreError> {
+    for (position, page) in pages.enumerate() {
         start::clear_preparation_failure(connection, page)?;
         connection.execute("INSERT INTO inbox_suggestion_request_pages(request_id,page_id,position) VALUES (?1,?2,?3)",params![id,page,position as i64])?;
         connection.execute("UPDATE inbox_entries SET suggestion_state='pending',suggestion_request_id=?2,suggestion_error=NULL,revision=revision+1,updated_at=?3 WHERE page_id=?1",params![page,id,now])?;
@@ -1672,12 +1776,16 @@ fn settle_request(
     generation: i64,
     titles: &[ProjectWorkspaceInboxSuggestionTitle],
     suggestions: &[ProjectWorkspaceInboxSuggestedDispatch],
+    turn_advice: &[InboxSettledTurnAdvice],
     produced_by: Option<&str>,
     decision_session_id: Option<&str>,
     error: Option<&str>,
     now: &str,
 ) -> Result<(), StoreError> {
-    let (state,actual,mode,json):(String,i64,String,String)=connection.query_row("SELECT state,generation,mode,basis_json FROM inbox_suggestion_requests WHERE request_id=?1 AND library_id=?2",params![id,library_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?.ok_or_else(||not_found("Suggestion request is unavailable"))?;
+    let (state,actual,mode,json,tidy_member):(String,i64,String,String,Option<String>)=connection.query_row("SELECT state,generation,mode,basis_json,tidy_member_id FROM inbox_suggestion_requests WHERE request_id=?1 AND library_id=?2",params![id,library_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional()?.ok_or_else(||not_found("Suggestion request is unavailable"))?;
+    if mode != "tidy" && !turn_advice.is_empty() {
+        return Err(invalid("Only a tidy can settle Turn advice"));
+    }
     if state != "pending" || actual != generation {
         return Err(conflict("This suggestion request has been replaced"));
     }
@@ -1705,14 +1813,25 @@ fn settle_request(
         fail_request(connection, id, error, now)?;
         return Ok(());
     }
-    require_routing_delivery(
-        connection,
-        library_id,
-        id,
-        generation,
-        decision_session_id.ok_or_else(super::super::decision_run::denied)?,
-    )?;
-    if mode != "auto" && suggestions.len() != 1 {
+    let decision = decision_session_id.ok_or_else(super::super::decision_run::denied)?;
+    require_routing_delivery(connection, library_id, id, generation, decision)?;
+    if mode == "tidy" {
+        let member = tidy_member
+            .as_deref()
+            .ok_or_else(|| corrupt("Saved tidy Member is unavailable"))?;
+        turn_advice::settle(
+            connection,
+            id,
+            library_id,
+            member,
+            &tidy::inputs(connection, id)?,
+            turn_advice,
+            produced_by,
+            decision,
+            now,
+        )?;
+    }
+    if matches!(mode.as_str(), "grouped" | "refine") && suggestions.len() != 1 {
         return Err(invalid(
             "A grouped request requires one suggestion for all selected messages",
         ));
@@ -1797,6 +1916,20 @@ fn settle_request(
         {
             return Err(invalid("Forking a chat always requires user confirmation"));
         }
+        if matches!(
+            suggestion.action,
+            ProjectWorkspaceInboxDispatchAction::MarkDone
+        ) {
+            let routed_start: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM inbox_start_requests
+                 WHERE consent_basis IS NOT NULL AND page_id IN (SELECT value FROM json_each(?1)))",
+                [encode(&suggestion.page_ids)?],
+                |r| r.get(0),
+            )?;
+            if suggestion.explicit_request || routed_start {
+                return Err(invalid("A request to start work cannot be advised as done"));
+            }
+        }
         let action = normalize_action(
             connection,
             library_id,
@@ -1851,7 +1984,7 @@ fn fail_request(
     error: &str,
     now: &str,
 ) -> Result<(), StoreError> {
-    connection.execute("UPDATE inbox_suggestion_requests SET state='failed',updated_at=?2 WHERE request_id=?1 AND state='pending'",params![id,now])?;
+    connection.execute("UPDATE inbox_suggestion_requests SET state='failed',updated_at=?2,failure=?3 WHERE request_id=?1 AND state='pending'",params![id,now,failure_text(error)])?;
     connection.execute("UPDATE inbox_entries SET suggestion_state='failed',suggestion_error=?2,revision=revision+1,updated_at=?3 WHERE suggestion_request_id=?1",params![id,failure_text(error),now])?;
     Ok(())
 }
@@ -1864,6 +1997,8 @@ struct PendingRequest {
     proposal_id: Option<String>,
     expected_revision: Option<i64>,
     correction: Option<String>,
+    instruction: Option<String>,
+    scope_project_id: Option<String>,
 }
 
 fn pending_requests(
@@ -1872,12 +2007,12 @@ fn pending_requests(
 ) -> Result<Vec<PendingRequest>, StoreError> {
     // Filter lifecycle changes before windowing; bad inputs are handled per request below.
     let live = pending_request_filter();
-    Ok(connection.prepare(&format!("SELECT request_id,generation,mode,basis_json,proposal_id,expected_revision,correction FROM inbox_suggestion_requests WHERE {live} ORDER BY EXISTS (
+    Ok(connection.prepare(&format!("SELECT request_id,generation,mode,basis_json,proposal_id,expected_revision,correction,instruction,scope_project_id FROM inbox_suggestion_requests WHERE {live} ORDER BY EXISTS (
         SELECT 1 FROM inbox_routing_deliveries delivery
         WHERE delivery.request_id=inbox_suggestion_requests.request_id
           AND delivery.generation=inbox_suggestion_requests.generation
     ) DESC,created_at,request_id"))?.query_map([library_id],|row|Ok(PendingRequest {
-        id:row.get(0)?,generation:row.get(1)?,mode:row.get(2)?,basis:row.get(3)?,proposal_id:row.get(4)?,expected_revision:row.get(5)?,correction:row.get(6)?,
+        id:row.get(0)?,generation:row.get(1)?,mode:row.get(2)?,basis:row.get(3)?,proposal_id:row.get(4)?,expected_revision:row.get(5)?,correction:row.get(6)?,instruction:row.get(7)?,scope_project_id:row.get(8)?,
     }))?.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
@@ -1931,10 +2066,18 @@ fn pickup_request(
             .map_err(|_| corrupt("Saved suggestion inputs are unreadable"))?;
     let basis: Vec<ProjectWorkspaceInboxPageBasis> = serde_json::from_str(&row.basis)
         .map_err(|_| corrupt("Saved suggestion basis is unreadable"))?;
-    if page_ids.is_empty()
+    let turn_inputs = tidy::inputs(connection, &row.id)?;
+    let turns = turn_inputs
+        .iter()
+        .map(|input| InboxTurnBasis {
+            page_id: input.page_id.clone(),
+            episode: input.turn.episode.clone(),
+        })
+        .collect::<Vec<_>>();
+    if (page_ids.is_empty() && turns.is_empty())
         || inputs.len() != page_ids.len()
         || basis.len() != page_ids.len()
-        || inputs.len() > MAX_PROPOSAL_PAGES
+        || inputs.len() + turns.len() > MAX_PROPOSAL_PAGES
     {
         return Err(corrupt(
             "Saved suggestion inputs do not cover every message",
@@ -1967,6 +2110,14 @@ fn pickup_request(
         connection,
         library_id,
         inputs.into_iter().map(|frozen| frozen.input).collect(),
+        turn_inputs,
+        Some(
+            row.scope_project_id
+                .clone()
+                .map_or(ProjectWorkspaceInboxScope::Library, |project_id| {
+                    ProjectWorkspaceInboxScope::Project { project_id }
+                }),
+        ),
     )?;
     if let Some(id) = row.proposal_id.as_deref() {
         let proposal = require_proposal(connection, library_id, id)?;
@@ -1998,6 +2149,8 @@ fn pickup_request(
         proposal_id: row.proposal_id.clone(),
         expected_revision: row.expected_revision,
         correction: row.correction.clone(),
+        instruction: row.instruction.clone(),
+        turns,
     })
 }
 
@@ -2009,7 +2162,7 @@ pub(in crate::workspace) fn read_request(
 ) -> Result<Option<ProjectWorkspaceInboxSuggestionRequest>, StoreError> {
     require_host(context)?;
     validate_id("request_id", id)?;
-    let row = connection.query_row(&format!("SELECT request_id,generation,mode,basis_json,proposal_id,expected_revision,correction FROM inbox_suggestion_requests WHERE library_id=?1 AND request_id=?2 AND state='pending' AND request_id NOT IN ({STALE_REQUESTS})"),params![library_id,id],|r| Ok(PendingRequest { id:r.get(0)?, generation:r.get(1)?, mode:r.get(2)?, basis:r.get(3)?, proposal_id:r.get(4)?, expected_revision:r.get(5)?, correction:r.get(6)? })).optional()?;
+    let row = connection.query_row(&format!("SELECT request_id,generation,mode,basis_json,proposal_id,expected_revision,correction,instruction,scope_project_id FROM inbox_suggestion_requests WHERE library_id=?1 AND request_id=?2 AND state='pending' AND request_id NOT IN ({STALE_REQUESTS})"),params![library_id,id],|r| Ok(PendingRequest { id:r.get(0)?, generation:r.get(1)?, mode:r.get(2)?, basis:r.get(3)?, proposal_id:r.get(4)?, expected_revision:r.get(5)?, correction:r.get(6)?, instruction:r.get(7)?, scope_project_id:r.get(8)? })).optional()?;
     row.map(|row| pickup_request(connection, library_id, &row))
         .transpose()
 }
@@ -2020,37 +2173,37 @@ fn require_automatic_confirmation(
     proposal: &StoredProposal,
     supplied: Option<&ProjectWorkspaceInboxDispatchAction>,
 ) -> Result<(), StoreError> {
-    let pending: bool = connection.query_row(
-        "SELECT auto_confirm_pending FROM inbox_proposals WHERE proposal_id=?1",
-        [id],
-        |row| row.get(0),
-    )?;
-    if !pending || !start::automatic_consent(connection, id, true)? {
+    if !start::automatic_consent(connection, id)? {
         return Err(invalid(
-            "Nodex may only act on the user's explicit requests",
+            "Nodex may only act within the Member's Inbox consent",
         ));
     }
     require_basis(connection, &proposal.page_ids, &proposal.basis)?;
     let mut expected = proposal.action.clone();
-    match &mut expected {
+    let chat = match &mut expected {
         ProjectWorkspaceInboxDispatchAction::NewChat {
             additions, skills, ..
         }
         | ProjectWorkspaceInboxDispatchAction::SendToChat {
             additions, skills, ..
+        }
+        | ProjectWorkspaceInboxDispatchAction::ForkChat {
+            additions, skills, ..
         } => {
             additions.clear();
             skills.clear();
+            true
         }
-        _ => {
-            return Err(invalid(
-                "Nodex may only confirm a new chat or a chat follow-up",
-            ));
-        }
-    }
-    if supplied != Some(&expected) {
+        _ => false,
+    };
+    if chat && supplied != Some(&expected) {
         return Err(invalid(
             "Automatic dispatch must preserve the request and omit additions and optional skills",
+        ));
+    }
+    if supplied.is_some_and(|action| action != &expected) {
+        return Err(invalid(
+            "Automatic dispatch must preserve the advised action",
         ));
     }
     Ok(())
@@ -2140,10 +2293,14 @@ const STALE_REQUESTS: &str = "
     LEFT JOIN pages page ON page.block_id=member.page_id
     LEFT JOIN documents document ON document.id=page.document_id
     LEFT JOIN blocks block ON block.id=member.page_id
-    WHERE request.library_id=?1 AND request.state IN ('pending','failed') AND (
+    WHERE request.library_id=?1 AND request.state IN ('pending','failed')
+      AND (request.mode<>'tidy' OR basis.value IS NOT NULL) AND (
         entry.library_id IS NOT request.library_id
         OR NOT EXISTS(SELECT 1 FROM inbox_intake intake WHERE intake.page_id=entry.page_id AND intake.triage)
         OR entry.suggestion_request_id IS NOT request.request_id
+        OR (request.mode='tidy' AND NOT EXISTS(SELECT 1 FROM inbox_member_rows row
+            WHERE row.page_id=entry.page_id AND row.row_kind='intake' AND row.in_inbox=1
+              AND row.member_id=request.tidy_member_id AND row.project_id IS request.scope_project_id))
         OR block.lifecycle IS NOT 'active'
         OR document.id IS NULL
     )";

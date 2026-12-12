@@ -565,7 +565,7 @@ test("starts a clone with copied standing grants paused and dispatch queues sett
           requests: [],
         });
         expect(await read({ kind: "inbox_routing_consent" })).toMatchObject({
-          start_my_requests: false,
+          auto_handle: [],
         });
         expect(await read(inboxRead)).toMatchObject({
           items: {

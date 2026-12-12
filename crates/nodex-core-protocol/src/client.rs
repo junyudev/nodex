@@ -859,6 +859,19 @@ impl CoreClient {
         )
     }
 
+    /// Submit a single semantic Inbox decision to the managed shell's Host.
+    pub fn agent_inbox_decide(
+        &self,
+        input: &serde_json::Value,
+    ) -> Result<crate::ResponseEnvelope<serde_json::Value>, ClientError> {
+        if !self.is_scoped_agent() {
+            return Err(ClientError::InvalidRuntime(
+                "Inbox decisions need a managed Nodex shell".into(),
+            ));
+        }
+        self.connected_request("/agent/inbox/decide", input, ContextHeaders::project(None))
+    }
+
     pub fn workspace_read(
         &self,
         project_id: Option<&str>,

@@ -4243,7 +4243,7 @@ CREATE TABLE inbox_suggestion_requests (
   library_id TEXT NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
   scope_project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
   generation INTEGER NOT NULL DEFAULT 1 CHECK (generation >= 1),
-  mode TEXT NOT NULL CHECK (mode IN ('auto','grouped','refine')),
+  mode TEXT NOT NULL CHECK (mode IN ('auto','grouped','refine','tidy')),
   state TEXT NOT NULL CHECK (state IN ('pending','settled','failed','superseded')),
   basis_json TEXT NOT NULL CHECK (json_valid(basis_json)),
   proposal_id TEXT,
@@ -4251,7 +4251,11 @@ CREATE TABLE inbox_suggestion_requests (
   correction TEXT CHECK (correction IS NULL OR length(CAST(correction AS BLOB)) <= 16384),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
-, inputs_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(inputs_json) AND json_type(inputs_json) = 'array')) WITHOUT ROWID, STRICT;
+, inputs_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(inputs_json) AND json_type(inputs_json) = 'array'),
+  instruction TEXT CHECK (instruction IS NULL OR length(instruction) <= 2000),
+  tidy_member_id TEXT REFERENCES members(id),
+  failure TEXT
+) WITHOUT ROWID, STRICT;
 CREATE INDEX idx_inbox_requests_pending ON inbox_suggestion_requests(library_id,state,created_at);
 CREATE TABLE inbox_suggestion_request_pages (
   request_id TEXT NOT NULL REFERENCES inbox_suggestion_requests(request_id) ON DELETE CASCADE,
@@ -4259,6 +4263,15 @@ CREATE TABLE inbox_suggestion_request_pages (
   position INTEGER NOT NULL,
   PRIMARY KEY(request_id,page_id)
 ) WITHOUT ROWID, STRICT;
+CREATE TABLE inbox_suggestion_request_turns (
+  request_id TEXT NOT NULL REFERENCES inbox_suggestion_requests(request_id) ON DELETE CASCADE,
+  page_id TEXT NOT NULL,
+  episode TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  input_json TEXT NOT NULL CHECK(json_valid(input_json) AND json_type(input_json)='object'),
+  PRIMARY KEY(request_id,page_id)
+) WITHOUT ROWID, STRICT;
+CREATE INDEX idx_inbox_request_turns_episode ON inbox_suggestion_request_turns(page_id,episode,request_id);
 CREATE TABLE inbox_routing_deliveries (
   request_id TEXT PRIMARY KEY REFERENCES inbox_suggestion_requests(request_id) ON DELETE CASCADE,
   generation INTEGER NOT NULL CHECK(generation>=1),
@@ -5515,7 +5528,7 @@ CREATE TABLE "inbox_proposals" (
   failure_message TEXT CHECK (failure_message IS NULL OR length(failure_message) BETWEEN 1 AND 2000),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  failure_kind TEXT CHECK (failure_kind IN ('rejected','unavailable','unknown')), explicit_request INTEGER NOT NULL DEFAULT 0 CHECK (explicit_request IN (0,1) AND (origin='agent' OR explicit_request=0)), confirmed_by TEXT CHECK (confirmed_by IS NULL OR (confirmed_by IN ('user','nodex') AND confirmed_at IS NOT NULL)), auto_confirm_pending INTEGER NOT NULL DEFAULT 0 CHECK(auto_confirm_pending IN (0,1)), actor_json TEXT CHECK(actor_json IS NULL OR json_valid(actor_json)), confirmed_actor_json TEXT CHECK(confirmed_actor_json IS NULL OR json_valid(confirmed_actor_json)), decision_session_id TEXT REFERENCES nodex_decision_runs(session_id) ON DELETE SET NULL,
+  failure_kind TEXT CHECK (failure_kind IN ('rejected','unavailable','unknown')), explicit_request INTEGER NOT NULL DEFAULT 0 CHECK (explicit_request IN (0,1) AND (origin='agent' OR explicit_request=0)), confirmed_by TEXT CHECK (confirmed_by IS NULL OR (confirmed_by IN ('user','nodex') AND confirmed_at IS NOT NULL)), auto_confirm_pending INTEGER NOT NULL DEFAULT 0 CHECK(auto_confirm_pending IN (0,1)), actor_json TEXT CHECK(actor_json IS NULL OR json_valid(actor_json)), confirmed_actor_json TEXT CHECK(confirmed_actor_json IS NULL OR json_valid(confirmed_actor_json)), decision_session_id TEXT REFERENCES nodex_decision_runs(session_id) ON DELETE SET NULL, auto_confirm_member_id TEXT REFERENCES members(id),
   CHECK (state <> 'dispatching' OR (dispatch_session_id IS NOT NULL AND confirmed_at IS NOT NULL)),
   CHECK (state <> 'failed' OR failure_message IS NOT NULL)
 ) WITHOUT ROWID, STRICT;
@@ -5682,11 +5695,11 @@ END;
 CREATE TRIGGER automation_decisions_name_immutable BEFORE UPDATE OF automation_name ON automation_decisions WHEN OLD.automation_name<>'' AND NEW.automation_name IS NOT OLD.automation_name BEGIN SELECT RAISE(ABORT,'Automation decision names are immutable'); END;
 CREATE TRIGGER intake_disposition_confirmed AFTER UPDATE OF confirmed_at ON inbox_proposals
 WHEN NEW.confirmed_at IS NOT NULL AND NEW.confirmed_at IS NOT OLD.confirmed_at
- AND json_extract(NEW.action_json,'$.type') IN ('move_to_project','keep','save_to_notes','plan','new_chat','send_to_chat','fork_chat','execute_decision')
+ AND json_extract(NEW.action_json,'$.type') IN ('move_to_project','keep','save_to_notes','mark_done','plan','new_chat','send_to_chat','fork_chat','execute_decision')
 BEGIN
   INSERT INTO intake_dispositions(library_id,page_id,project_id,disposition,proposal_id,at)
   SELECT entry.library_id,entry.page_id,COALESCE(note.origin_project_id,scope.project_id),
-    CASE json_extract(NEW.action_json,'$.type') WHEN 'move_to_project' THEN 'filed' WHEN 'keep' THEN 'kept' WHEN 'save_to_notes' THEN 'kept' WHEN 'plan' THEN 'done' ELSE 'chat' END,
+    CASE json_extract(NEW.action_json,'$.type') WHEN 'move_to_project' THEN 'filed' WHEN 'keep' THEN 'kept' WHEN 'save_to_notes' THEN 'kept' WHEN 'mark_done' THEN 'done' WHEN 'plan' THEN 'done' ELSE 'chat' END,
     NEW.proposal_id,NEW.confirmed_at
   FROM inbox_proposal_pages link JOIN inbox_entries entry ON entry.page_id=link.page_id
   JOIN activity_page_scopes scope ON scope.page_id=entry.page_id
@@ -5736,6 +5749,11 @@ FROM intake_dispositions d JOIN inbox_entries entry ON entry.page_id=d.page_id
 JOIN blocks block ON block.id=d.page_id AND block.lifecycle='active'
 LEFT JOIN inbox_proposals p ON p.proposal_id=d.proposal_id
 LEFT JOIN inbox_answers answer ON answer.question_page_id=d.page_id AND answer.created_at=d.at
+UNION ALL
+SELECT 'turn-decision:'||d.id,d.library_id,d.page_id,d.project_id,d.created_at,d.actor_json,
+ '',d.rationale,d.session_id,NULL,json_object('action',d.action,'episode',d.episode,
+   'advice_id',d.advice_id,'decision_session_id',d.decision_session_id),'turns'
+FROM page_turn_decisions d JOIN blocks block ON block.id=d.page_id AND block.lifecycle='active'
 UNION ALL
 SELECT 'launch:'||l.launch_id,s.library_id,l.page_id,l.project_id,l.created_at,l.actor_json,
  CASE l.automatic WHEN 1 THEN 'Automatically started work' ELSE 'Started work' END,l.rejection,l.session_id,NULL,json_object('launch_id',l.launch_id,'accepted_at',l.accepted_at,'automatic',json(CASE l.automatic WHEN 1 THEN 'true' ELSE 'false' END)),'decisions'
@@ -5845,8 +5863,39 @@ CREATE TABLE member_session_unread (
 ) WITHOUT ROWID, STRICT;
 CREATE TABLE member_inbox_preferences (
  member_id TEXT PRIMARY KEY REFERENCES members(id),
- start_my_requests INTEGER NOT NULL CHECK(start_my_requests IN (0,1))
+ auto_handle TEXT NOT NULL CHECK(json_valid(auto_handle) AND json_type(auto_handle)='array')
 ) WITHOUT ROWID, STRICT;
+CREATE TABLE inbox_turn_advice (
+  member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  page_id TEXT NOT NULL REFERENCES pages(block_id) ON DELETE CASCADE,
+  episode TEXT NOT NULL,
+  advice_id TEXT NOT NULL UNIQUE,
+  request_id TEXT NOT NULL REFERENCES inbox_suggestion_requests(request_id) ON DELETE CASCADE,
+  action_json TEXT CHECK(action_json IS NULL OR json_valid(action_json)),
+  summary TEXT NOT NULL,
+  rationale TEXT,
+  produced_by TEXT,
+  decision_session_id TEXT,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY(member_id,page_id,episode)
+) WITHOUT ROWID, STRICT;
+CREATE TABLE page_turn_decisions (
+  id TEXT PRIMARY KEY,
+  library_id TEXT NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+  project_id TEXT,
+  page_id TEXT NOT NULL REFERENCES pages(block_id) ON DELETE CASCADE,
+  member_id TEXT NOT NULL REFERENCES members(id),
+  episode TEXT,
+  action TEXT NOT NULL CHECK(action IN ('reply','answer','accept')),
+  session_id TEXT,
+  actor_json TEXT NOT NULL CHECK(json_valid(actor_json)),
+  advice_id TEXT,
+  rationale TEXT,
+  decision_session_id TEXT,
+  created_at TEXT NOT NULL
+) WITHOUT ROWID, STRICT;
+CREATE INDEX idx_turn_decisions_activity ON page_turn_decisions(library_id,created_at,id);
+CREATE INDEX idx_turn_decisions_advice ON page_turn_decisions(advice_id) WHERE advice_id IS NOT NULL;
 CREATE VIEW inbox_member_rows AS
 SELECT rows.*,member.id AS member_id FROM inbox_rows rows
 JOIN members member ON member.library_id=rows.library_id AND member.lifecycle='active'
@@ -6174,4 +6223,4 @@ CREATE INDEX library_import_items_by_parent ON library_import_items(import_id, p
 CREATE UNIQUE INDEX library_import_items_by_dependency ON library_import_items(import_id, dependency_key)
   WHERE dependency_key IS NOT NULL;
 
-PRAGMA user_version=229;
+PRAGMA user_version=230;

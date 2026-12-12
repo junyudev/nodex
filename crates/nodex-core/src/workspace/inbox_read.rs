@@ -14,6 +14,7 @@ use nodex_core_contracts::collection::{
 };
 use nodex_core_contracts::inbox::{
     InboxConfirmedBy, InboxReplyContext, InboxRowKind, NodexEntryPurpose,
+    ProjectWorkspaceInboxTurnInput,
 };
 use nodex_core_contracts::inbox::{
     ProjectWorkspaceInboxChat, ProjectWorkspaceInboxContextProject,
@@ -77,16 +78,15 @@ fn scope_of(project_id: Option<String>) -> ProjectWorkspaceInboxScope {
 }
 
 // Reads share a clock instant and only join the current episode's deferral.
-const DEFERRAL_JOIN: &str = "LEFT JOIN inbox_deferrals deferral
-  ON rows.in_inbox=1 AND deferral.page_id=rows.page_id AND deferral.member_id=rows.member_id AND deferral.episode=rows.episode
-  LEFT JOIN member_session_snoozes linked_snooze
-    ON linked_snooze.session_id=deferral.linked_session_id AND linked_snooze.member_id=deferral.member_id";
+pub(super) const DEFERRAL_JOIN: &str = "LEFT JOIN inbox_deferrals deferral
+  ON rows.in_inbox=1 AND deferral.page_id=rows.page_id AND deferral.member_id=rows.member_id AND deferral.episode=rows.episode";
 
 /// A linked Turn returns in the same commit as the chat. A standalone deferral uses the clock.
-fn deferred_sql(clock: &str) -> String {
+pub(super) fn deferred_sql(clock: &str) -> String {
     format!(
         "(CASE WHEN deferral.linked_session_id IS NULL THEN COALESCE(deferral.until_at>{clock},0)
-             ELSE linked_snooze.session_id IS NOT NULL END)"
+             ELSE EXISTS(SELECT 1 FROM member_session_snoozes linked_snooze
+               WHERE linked_snooze.session_id=deferral.linked_session_id AND linked_snooze.member_id=deferral.member_id) END)"
     )
 }
 // Stored stream times have millisecond precision. Pad the fraction for a lossless keyset
@@ -331,7 +331,7 @@ pub(super) fn read_window(
         } else if kind == "problem" {
             super::problems::inbox_item(connection, library_id, &page)?
         } else {
-            super::inbox_projection::item(connection, library_id, &page, &kind)?
+            super::inbox_projection::item(connection, library_id, &page, &kind, &member)?
         };
         candidates.push(WindowCandidate {
             coordinate: KeysetCoordinate {
@@ -659,7 +659,7 @@ pub(super) fn read_single_entry(
         return super::problems::inbox_item(connection, library, id).map(Some);
     }
     if let Some(kind) = row_kind.filter(|kind| kind != "intake") {
-        return super::inbox_projection::item(connection, library, id, &kind)
+        return super::inbox_projection::item(connection, library, id, &kind, &member)
             .and_then(|item| project_member_item(connection, &member, item))
             .map(Some);
     }
@@ -709,7 +709,7 @@ pub(super) fn read_message_items<'a>(
     Ok(items)
 }
 
-fn project_member_item(
+pub(super) fn project_member_item(
     connection: &Connection,
     member: &str,
     mut item: ProjectWorkspaceInboxItem,
@@ -1374,17 +1374,27 @@ pub(super) fn read_dispatch_context(
         return Err(invalid("Inbox dispatch context needs 1 to 16 entries"));
     }
     let member = crate::infrastructure::actors::requesting_member(connection, context)?;
+    let mut intake = Vec::new();
+    let mut turns = Vec::new();
     for page_id in page_ids {
         super::session_mutation::validate_id("page_id", page_id)?;
-        if !member_can_review_intake(connection, library_id, &member, page_id)? {
-            return Err(super::inbox::not_found("Inbox intake is unavailable"));
+        if member_can_review_intake(connection, library_id, &member, page_id)? {
+            intake.push(page_id.clone());
+            continue;
         }
+        let turn = super::inbox::reliable::turn_input(connection, library_id, &member, page_id)?
+            .ok_or_else(|| super::inbox::not_found("Inbox entry is unavailable"))?;
+        turns.push(turn);
     }
-    let entries = frozen_suggestion_inputs(connection, library_id, page_ids)?
+    let entries = frozen_suggestion_inputs(connection, library_id, &intake)?
         .into_iter()
         .map(|frozen| frozen.input)
-        .collect();
-    let mut result = dispatch_context_for_inputs(connection, library_id, entries)?;
+        .collect::<Vec<_>>();
+    let scope = entries
+        .first()
+        .map(|entry| entry.scope.clone())
+        .or_else(|| turns.first().map(|turn| turn.scope.clone()));
+    let mut result = dispatch_context_for_inputs(connection, library_id, entries, turns, scope)?;
     let mut proposals = Vec::with_capacity(result.open_proposals.len());
     for proposal in result.open_proposals {
         let visible = !proposal.page_ids.is_empty()
@@ -1407,12 +1417,15 @@ pub(super) fn dispatch_context_for_inputs(
     connection: &Connection,
     library_id: &str,
     entries: Vec<ProjectWorkspaceInboxSuggestionInput>,
+    turns: Vec<ProjectWorkspaceInboxTurnInput>,
+    scope: Option<ProjectWorkspaceInboxScope>,
 ) -> Result<ProjectWorkspaceInboxDispatchContext, StoreError> {
-    let scope = entries
-        .first()
-        .map(|entry| entry.scope.clone())
+    let scope = scope
+        .or_else(|| entries.first().map(|entry| entry.scope.clone()))
         .unwrap_or(ProjectWorkspaceInboxScope::Library);
-    if entries.iter().any(|entry| entry.scope != scope) {
+    if entries.iter().any(|entry| entry.scope != scope)
+        || turns.iter().any(|turn| turn.scope != scope)
+    {
         return Err(invalid(
             "Messages from different Inboxes cannot be routed together",
         ));
@@ -1560,6 +1573,7 @@ pub(super) fn dispatch_context_for_inputs(
         notes_outline: super::inbox::notes::outline(connection, library_id, project_id)?,
         scope,
         entries,
+        turns,
         projects,
         sessions,
         open_proposals,

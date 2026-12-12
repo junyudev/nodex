@@ -169,6 +169,9 @@ pub enum ProjectWorkspaceInboxDispatchAction {
     },
     /// Hold the work in Todo.
     Keep,
+    /// Finish a message that needs nothing more, such as a report already read: its Pages move
+    /// to Done.
+    MarkDone,
     /// File a note under the Inbox's Notes page or one of its sections.
     SaveToNotes {
         parent_page_id: Option<String>,
@@ -667,6 +670,9 @@ pub struct ProjectWorkspaceInboxDispatchContext {
     pub notes_outline: Vec<InboxNotesOutlineItem>,
     pub scope: ProjectWorkspaceInboxScope,
     pub entries: Vec<ProjectWorkspaceInboxSuggestionInput>,
+    /// The Turns a tidy advises, as the reading Member's Inbox shows them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub turns: Vec<ProjectWorkspaceInboxTurnInput>,
     pub projects: Vec<ProjectWorkspaceInboxContextProject>,
     pub sessions: Vec<ProjectWorkspaceInboxContextSession>,
     pub open_proposals: Vec<ProjectWorkspaceInboxContextProposal>,
@@ -770,6 +776,9 @@ pub enum ProjectWorkspaceInboxSuggestionMode {
     Auto,
     Grouped,
     Refine,
+    /// Advice for every row of one tidy: messages and Turns alike, each on its own, following the
+    /// person's instruction for that tidy.
+    Tidy,
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 pub struct ProjectWorkspaceInboxSuggestionRequest {
@@ -782,6 +791,12 @@ pub struct ProjectWorkspaceInboxSuggestionRequest {
     pub proposal_id: Option<String>,
     pub expected_revision: Option<i64>,
     pub correction: Option<String>,
+    /// The person's words for a tidy. Standing routing preferences still apply beneath them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instruction: Option<String>,
+    /// The Turns this request advises, each at the episode it was read at.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub turns: Vec<InboxTurnBasis>,
     pub context: ProjectWorkspaceInboxDispatchContext,
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
@@ -815,9 +830,118 @@ pub struct InboxTurn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scoped_run_id: Option<String>,
     pub active_chat: Option<ProjectWorkspaceInboxChat>,
+    /// Persisted execution state of this Turn's chat or borrowed Run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_state: Option<crate::workspace::SessionExecutionState>,
     pub options: Vec<String>,
     pub pull_request_url: Option<String>,
     pub delivery_error: Option<String>,
+    /// What Nodex advises for this episode, while it is still the current one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub advice: Option<InboxTurnAdvice>,
+}
+
+/// Nodex's advice for one Turn episode of the reading Member. It is advice only: confirming it
+/// takes the Turn's own action with the episode's fence, and a new episode retires it.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+pub struct InboxTurnAdvice {
+    pub advice_id: String,
+    /// The episode the advice was written for.
+    pub episode: String,
+    /// The move Nodex recommends. None when the move is the person's to make; `summary` then
+    /// says what they need to decide.
+    pub action: Option<InboxTurnAdviceAction>,
+    /// One line: what the action does, or what the person must decide.
+    pub summary: String,
+    pub rationale: Option<String>,
+    /// The Agent and model that wrote the advice.
+    pub produced_by: Option<String>,
+    /// The decision run that wrote it, which Activity links as how Nodex decided.
+    pub decision_session_id: Option<String>,
+    pub created_at: String,
+}
+
+/// One of the moves a Turn already offers the person.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum InboxTurnAdviceAction {
+    /// Sends the text to the Page's active chat as the person's reply. A single pending question
+    /// takes it as its answer when it names one of the question's options or a custom answer is
+    /// allowed.
+    Reply { body: String },
+    /// Accepts the work: the Page moves to Done. Only for review and reply Turns.
+    Accept,
+    /// Starts work whose Prerequisites are done, in a new chat.
+    Start,
+    /// Sets the Turn aside until a time.
+    Snooze { snoozed_until: String },
+}
+
+/// A Turn a suggestion request advises: its Page and the episode it was read at.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+pub struct InboxTurnBasis {
+    pub page_id: String,
+    pub episode: String,
+}
+
+/// One Turn the suggestion Agent should advise, as the reading Member's Inbox shows it.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+pub struct ProjectWorkspaceInboxTurnInput {
+    pub page_id: String,
+    pub page_key: Option<String>,
+    pub title: String,
+    pub page_status: Option<ProjectWorkspaceInboxPageStatus>,
+    pub scope: ProjectWorkspaceInboxScope,
+    pub turn: crate::workspace::PageTurn,
+    /// What the Turn says, as the Inbox row shows it: the pending question, report, last reply
+    /// or failure, in Markdown except a question's exact words.
+    pub body: String,
+    pub options: Vec<String>,
+    pub active_chat: Option<ProjectWorkspaceInboxChat>,
+    pub pull_request_url: Option<String>,
+}
+
+/// Advice a routing run settles for one Turn of its request.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+pub struct InboxSettledTurnAdvice {
+    pub advice_id: String,
+    pub page_id: String,
+    pub episode: String,
+    pub action: Option<InboxTurnAdviceAction>,
+    pub summary: String,
+    pub rationale: Option<String>,
+}
+
+/// A kind of decision the Member lets Nodex make without asking. Accepting work and starting it
+/// are never among them.
+#[derive(
+    Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, ToSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum InboxAutoHandle {
+    /// The Member's own clear request for work now starts or continues a chat.
+    StartMyRequests,
+    /// An Agent's follow-up goes back to the chat that left it, or a fork of that chat.
+    ReturnFollowUps,
+    /// A message is added to Todo, saved to Notes, filed in a Project or marked done.
+    FileMessages,
+    /// A chat waiting on the Member gets the reply or answer Nodex advised.
+    AnswerChats,
+}
+
+/// Turn advice Nodex may take for its Member without asking, as the Member's consent allows.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+pub struct InboxDueTurnAdvice {
+    pub member_id: String,
+    pub page_id: String,
+    pub advice: InboxTurnAdvice,
+}
+
+/// The suggestion requests one tidy started, and the rows they advise.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+pub struct InboxTidyResult {
+    pub request_ids: Vec<String>,
+    pub page_ids: Vec<String>,
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 pub struct InboxTurnNotification {

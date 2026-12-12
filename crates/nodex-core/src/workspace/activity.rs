@@ -29,7 +29,7 @@ pub(super) fn window(
     if let Some(project) = scope.project_id() {
         super::session_mutation::validate_id("project_id", project)?;
     }
-    let fingerprint = cursor::query_fingerprint(&("activity_window_v2", scope, &filter))?;
+    let fingerprint = cursor::query_fingerprint(&("activity_window_v2", scope, &filter, member))?;
     let subject = CollectionCursorSubject {
         kind: "activity",
         library_id: library,
@@ -65,9 +65,12 @@ pub(super) fn window(
       WITH selected AS MATERIALIZED (
         SELECT * FROM activity_facts WHERE library_id=?1
           AND (?2 OR project_id IS ?3)
-          -- A message Nodex or an Automation handled is also one of their decisions.
-          AND (?4 IS NULL OR category=?4 OR (?4='decisions' AND category='messages'
-            AND json_extract(actor_json,'$.type')<>'member'))
+          -- Decisions include handled messages and Turn moves made by another actor.
+          AND (?4 IS NULL OR category=?4 OR (?4='decisions' AND (
+            (category='messages' AND json_extract(actor_json,'$.type')<>'member')
+            OR (category='turns' AND (json_extract(actor_json,'$.type')<>'member'
+              OR json_extract(actor_json,'$.member_id') IS NOT ?8))
+          )))
           AND (?5 IS NULL OR (at,id)<(?5,?6)) ORDER BY at DESC,id DESC LIMIT ?7
       )
       SELECT f.id,f.at,f.actor_json,f.description,f.reason,COALESCE(f.page_id,automation_run.page_id),COALESCE(f.session_id,automation_run.session_id),f.url,json_set(f.evidence_json,'$.thread',json(COALESCE(json_extract(f.evidence_json,'$.thread'),external.thread_json,'null'))),f.category,
@@ -75,7 +78,7 @@ pub(super) fn window(
         substr(COALESCE(NULLIF(trim(thread.thread_name),''),session.no_thread_fallback_title),1,512), project.name,
         substr(COALESCE(NULLIF(trim(decision.automation_name),''),NULLIF(trim(json_extract(decision.frozen_action_json,'$.name')),''),automation.name),1,512),
         CASE
-          WHEN f.id LIKE 'message:%' THEN (SELECT author_member_id FROM inbox_entries WHERE page_id=f.page_id)
+          WHEN f.id LIKE 'message:%' THEN (SELECT author_member_id FROM inbox_entries WHERE page_id=f.page_id AND json_extract(actor_json,'$.type')='member')
           WHEN f.id LIKE 'launch:%' THEN (SELECT request.member_id FROM page_work_launches launch
             JOIN session_requesting_members request ON request.session_id=launch.session_id AND request.message_id=launch.message_id
             WHERE launch.launch_id=json_extract(f.evidence_json,'$.launch_id'))
@@ -102,7 +105,7 @@ pub(super) fn window(
       LEFT JOIN codex_threads thread ON thread.thread_id=link.thread_id
       LEFT JOIN projects project ON project.id=COALESCE(json_extract(f.evidence_json,'$.action.project_id'),f.project_id)
       ORDER BY f.at DESC,f.id DESC
-    "#)?.query_map(params![library,matches!(scope,ProjectWorkspaceInboxScope::All),scope.project_id(),category,at,id,(request.first+1) as i64],row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    "#)?.query_map(params![library,matches!(scope,ProjectWorkspaceInboxScope::All),scope.project_id(),category,at,id,(request.first+1) as i64,member],row)?.collect::<rusqlite::Result<Vec<_>>>()?;
     // A message fact carries its message as it stands now, read once per Page in the window.
     let messages = super::inbox_read::read_message_items(
         c,

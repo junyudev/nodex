@@ -1,9 +1,11 @@
 //! Authenticated Agent operations retain their captured execution identity through commit.
 use crate::infrastructure::sqlite::{StoreError, StoreErrorCode};
 use nodex_core_contracts::agent::AgentTurnProvenance;
-use nodex_core_contracts::workspace::ProjectWorkspaceIntent;
+use nodex_core_contracts::workspace::{
+    ProjectWorkspaceCommitValue, ProjectWorkspaceIntent, ProjectWorkspaceReceipt,
+};
 use nodex_core_contracts::{AdapterKind, BoundModuleContext};
-use rusqlite::Connection;
+use rusqlite::{Connection, params};
 
 pub(super) fn admit<'a>(
     connection: &Connection,
@@ -70,8 +72,32 @@ pub(super) fn admit<'a>(
 
     if matches!(
         intent.as_ref(),
+        ProjectWorkspaceIntent::ConfirmInboxDispatch { .. }
+            | ProjectWorkspaceIntent::DispatchInboxEntries { .. }
+            | ProjectWorkspaceIntent::KeepInboxEntries { .. }
+            | ProjectWorkspaceIntent::MarkInboxMessagesDone { .. }
+            | ProjectWorkspaceIntent::SnoozeInboxRow { .. }
+            | ProjectWorkspaceIntent::WakeInboxEntries { .. }
+            | ProjectWorkspaceIntent::ReplyToPageTurn { .. }
+            | ProjectWorkspaceIntent::AcceptPageWork {
+                expected_turn_episode: Some(_),
+                ..
+            }
+    ) && (!matches!(
+        context.adapter,
+        AdapterKind::ElectronHost | AdapterKind::Test
+    ) || context.agent_attribution.is_some()
+        || context.principal.is_some())
+    {
+        return Err(denied("Agent Inbox decisions come through the Host"));
+    }
+    if matches!(
+        intent.as_ref(),
         ProjectWorkspaceIntent::ConfirmInboxDispatch {
             confirmed_by: nodex_core_contracts::inbox::InboxConfirmedBy::Nodex,
+            ..
+        } | ProjectWorkspaceIntent::ReplyToPageTurn {
+            confirmed_by: Some(nodex_core_contracts::inbox::InboxConfirmedBy::Nodex),
             ..
         } | ProjectWorkspaceIntent::BeginInboxRouting { .. }
             | ProjectWorkspaceIntent::SettleInboxSuggestion { .. }
@@ -108,13 +134,13 @@ pub(super) fn admit<'a>(
     ) {
         return Err(denied("Turn notifications belong to the person's devices"));
     }
-    // Whether Nodex may start a person's own requests is that person's setting.
+    // Inbox consent belongs to the person alone.
     if matches!(
         intent.as_ref(),
         ProjectWorkspaceIntent::SetInboxRoutingConsent { .. }
     ) {
         return Err(denied(
-            "Only the person can change whether Nodex starts their requests",
+            "Only the person can change Inbox auto-handle consent",
         ));
     }
     if matches!(intent.as_ref(), ProjectWorkspaceIntent::AgentCommand { .. }) {
@@ -166,6 +192,79 @@ pub(super) fn admit_read_caller(
     super::validate_persisted_turn_authority(connection, library_id, provenance)?;
     Ok(())
 }
+/// Bind Member-relative reads to the same Agent actor as a decision commit.
+pub(super) fn inbox_read_caller(
+    connection: &Connection,
+    library_id: &str,
+    context: &BoundModuleContext,
+    provenance: &AgentTurnProvenance,
+) -> Result<BoundModuleContext, StoreError> {
+    if !matches!(
+        context.adapter,
+        AdapterKind::ElectronHost | AdapterKind::Test
+    ) || context.agent_attribution.is_some()
+        || context.principal.is_some()
+    {
+        return Err(denied("Agent Inbox reads come through the Host"));
+    }
+    admit_read_caller(connection, library_id, context, provenance)?;
+    crate::infrastructure::actors::verified_turn(connection, context, provenance)
+}
+
+/// Decision retries must be recoverable after their row drops out of the Inbox.
+/// The operation's commit must belong to both the same chat and the same Member.
+pub(super) fn inbox_decision_receipt(
+    connection: &Connection,
+    context: &BoundModuleContext,
+    operation_id: &str,
+) -> Result<Option<Box<ProjectWorkspaceCommitValue>>, StoreError> {
+    use nodex_core_contracts::Actor;
+
+    super::session_mutation::validate_id("operation_id", operation_id)?;
+    let Actor::Agent {
+        session_id,
+        on_behalf_of,
+        ..
+    } = &context.actor
+    else {
+        return Err(denied("An Inbox decision receipt requires an Agent"));
+    };
+    use crate::infrastructure::module_receipts::{module_storage_name, read_module_receipt};
+    let module = module_storage_name(nodex_core_contracts::ModuleName::ProjectWorkspace);
+    let Some(stored) = read_module_receipt(connection, module, operation_id)? else {
+        return Ok(None);
+    };
+    let owned: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM mutation_actors
+          WHERE module_name=?1 AND operation_id=?2 AND library_id=?3
+            AND json_extract(actor_json,'$.type')='agent'
+            AND json_extract(actor_json,'$.session_id')=?4
+            AND json_extract(actor_json,'$.on_behalf_of')=?5)",
+        params![
+            module,
+            operation_id,
+            context.library_id.0,
+            session_id,
+            on_behalf_of
+        ],
+        |row| row.get(0),
+    )?;
+    if !owned {
+        return Err(denied(
+            "This Inbox decision receipt belongs to another caller",
+        ));
+    }
+    let result: crate::ModuleWriterResult<ProjectWorkspaceCommitValue, ProjectWorkspaceReceipt> =
+        serde_json::from_value(stored.result).map_err(|_| {
+            StoreError::new(
+                StoreErrorCode::StoreCorrupt,
+                "Stored Inbox decision receipt is invalid",
+                false,
+            )
+        })?;
+    Ok(Some(Box::new(result.value)))
+}
+
 fn denied(message: &str) -> StoreError {
     StoreError::new(StoreErrorCode::Unauthorized, message, false)
 }

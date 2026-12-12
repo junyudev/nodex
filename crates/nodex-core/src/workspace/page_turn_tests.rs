@@ -590,7 +590,13 @@ fn completed_chat_needs_its_owner_to_reply_and_projects_the_reply_body() {
         .kernel
         .readers()
         .read_default(|connection| {
-            super::inbox_projection::item(connection, "library-1", PAGE, "turn")
+            super::inbox_projection::item(
+                connection,
+                "library-1",
+                PAGE,
+                "turn",
+                &crate::infrastructure::actors::local_member(connection, "library-1")?,
+            )
         })
         .unwrap();
     assert_eq!(visible.body, "Which option should I take?");

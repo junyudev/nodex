@@ -4069,6 +4069,94 @@
           }
         }
       },
+      "AgentInboxRead": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "scope",
+              "filter",
+              "window",
+              "kind"
+            ],
+            "properties": {
+              "filter": {
+                "$ref": "#/components/schemas/ProjectWorkspaceInboxWindowFilter"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "window"
+                ]
+              },
+              "scope": {
+                "$ref": "#/components/schemas/ProjectWorkspaceInboxScope"
+              },
+              "window": {
+                "$ref": "#/components/schemas/CollectionWindowRequest"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "page_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "entry"
+                ]
+              },
+              "page_id": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "page_ids",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "dispatch_context"
+                ]
+              },
+              "page_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "operation_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "decision_receipt"
+                ]
+              },
+              "operation_id": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "description": "The Member-relative reads used during an Agent's Inbox decision."
+      },
       "AgentOperationFootprint": {
         "type": "object",
         "description": "Stable, user-visible mutation scope. Incidental ranks and internal Document\nheads deliberately remain outside this value.",
@@ -22320,12 +22408,42 @@
           }
         }
       },
+      "InboxAutoHandle": {
+        "type": "string",
+        "description": "A kind of decision the Member lets Nodex make without asking. Accepting work and starting it\nare never among them.",
+        "enum": [
+          "start_my_requests",
+          "return_follow_ups",
+          "file_messages",
+          "answer_chats"
+        ]
+      },
       "InboxConfirmedBy": {
         "type": "string",
         "enum": [
           "user",
           "nodex"
         ]
+      },
+      "InboxDueTurnAdvice": {
+        "type": "object",
+        "description": "Turn advice Nodex may take for its Member without asking, as the Member's consent allows.",
+        "required": [
+          "member_id",
+          "page_id",
+          "advice"
+        ],
+        "properties": {
+          "advice": {
+            "$ref": "#/components/schemas/InboxTurnAdvice"
+          },
+          "member_id": {
+            "type": "string"
+          },
+          "page_id": {
+            "type": "string"
+          }
+        }
       },
       "InboxHandback": {
         "type": "object",
@@ -22617,6 +22735,46 @@
           "answer"
         ]
       },
+      "InboxSettledTurnAdvice": {
+        "type": "object",
+        "description": "Advice a routing run settles for one Turn of its request.",
+        "required": [
+          "advice_id",
+          "page_id",
+          "episode",
+          "summary"
+        ],
+        "properties": {
+          "action": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InboxTurnAdviceAction"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "advice_id": {
+            "type": "string"
+          },
+          "episode": {
+            "type": "string"
+          },
+          "page_id": {
+            "type": "string"
+          },
+          "rationale": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "summary": {
+            "type": "string"
+          }
+        }
+      },
       "InboxSkillInvocation": {
         "type": "object",
         "description": "Host-resolved skill identity. Paths never enter the routing prompt.",
@@ -22732,6 +22890,28 @@
           }
         }
       },
+      "InboxTidyResult": {
+        "type": "object",
+        "description": "The suggestion requests one tidy started, and the rows they advise.",
+        "required": [
+          "request_ids",
+          "page_ids"
+        ],
+        "properties": {
+          "page_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "request_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "InboxTurn": {
         "type": "object",
         "required": [
@@ -22749,10 +22929,32 @@
               }
             ]
           },
+          "advice": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InboxTurnAdvice",
+                "description": "What Nodex advises for this episode, while it is still the current one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "delivery_error": {
             "type": [
               "string",
               "null"
+            ]
+          },
+          "execution_state": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SessionExecutionState",
+                "description": "Persisted execution state of this Turn's chat or borrowed Run."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "options": {
@@ -22775,6 +22977,152 @@
           },
           "turn": {
             "$ref": "#/components/schemas/PageTurn"
+          }
+        }
+      },
+      "InboxTurnAdvice": {
+        "type": "object",
+        "description": "Nodex's advice for one Turn episode of the reading Member. It is advice only: confirming it\ntakes the Turn's own action with the episode's fence, and a new episode retires it.",
+        "required": [
+          "advice_id",
+          "episode",
+          "summary",
+          "created_at"
+        ],
+        "properties": {
+          "action": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InboxTurnAdviceAction",
+                "description": "The move Nodex recommends. None when the move is the person's to make; `summary` then\nsays what they need to decide."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "advice_id": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "decision_session_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The decision run that wrote it, which Activity links as how Nodex decided."
+          },
+          "episode": {
+            "type": "string",
+            "description": "The episode the advice was written for."
+          },
+          "produced_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The Agent and model that wrote the advice."
+          },
+          "rationale": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "summary": {
+            "type": "string",
+            "description": "One line: what the action does, or what the person must decide."
+          }
+        }
+      },
+      "InboxTurnAdviceAction": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Sends the text to the Page's active chat as the person's reply. A single pending question\ntakes it as its answer when it names one of the question's options or a custom answer is\nallowed.",
+            "required": [
+              "body",
+              "type"
+            ],
+            "properties": {
+              "body": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "reply"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Accepts the work: the Page moves to Done. Only for review and reply Turns.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "accept"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Starts work whose Prerequisites are done, in a new chat.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "start"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Sets the Turn aside until a time.",
+            "required": [
+              "snoozed_until",
+              "type"
+            ],
+            "properties": {
+              "snoozed_until": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "snooze"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "One of the moves a Turn already offers the person."
+      },
+      "InboxTurnBasis": {
+        "type": "object",
+        "description": "A Turn a suggestion request advises: its Page and the episode it was read at.",
+        "required": [
+          "page_id",
+          "episode"
+        ],
+        "properties": {
+          "episode": {
+            "type": "string"
+          },
+          "page_id": {
+            "type": "string"
           }
         }
       },
@@ -35862,23 +36210,23 @@
             "oneOf": [
               {
                 "type": "object",
+                "description": "Sets the kinds of decisions the requesting Member lets Nodex make without asking.",
                 "required": [
-                  "start_my_requests",
-                  "initialize_only",
+                  "auto_handle",
                   "kind"
                 ],
                 "properties": {
-                  "initialize_only": {
-                    "type": "boolean"
+                  "auto_handle": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/InboxAutoHandle"
+                    }
                   },
                   "kind": {
                     "type": "string",
                     "enum": [
                       "set_inbox_routing_consent"
                     ]
-                  },
-                  "start_my_requests": {
-                    "type": "boolean"
                   }
                 }
               },
@@ -36300,6 +36648,13 @@
                   "kind"
                 ],
                 "properties": {
+                  "advice_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The Turn advice this acceptance confirms, which must still be current for the episode."
+                  },
                   "expected_turn_episode": {
                     "type": [
                       "string",
@@ -38419,8 +38774,26 @@
                   "kind"
                 ],
                 "properties": {
+                  "advice_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The Turn advice this reply confirms, which must still be current for the episode."
+                  },
                   "body": {
                     "type": "string"
+                  },
+                  "confirmed_by": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/components/schemas/InboxConfirmedBy",
+                        "description": "Host-only automatic confirmation of the exact advised reply."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "dispatch": {
                     "oneOf": [
@@ -38979,6 +39352,35 @@
               },
               {
                 "type": "object",
+                "description": "Snooze the Member's intake or the exact Turn they reviewed.",
+                "required": [
+                  "page_id",
+                  "until",
+                  "kind"
+                ],
+                "properties": {
+                  "episode": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "snooze_inbox_row"
+                    ]
+                  },
+                  "page_id": {
+                    "type": "string"
+                  },
+                  "until": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
                 "required": [
                   "page_ids",
                   "kind"
@@ -39235,6 +39637,45 @@
               },
               {
                 "type": "object",
+                "description": "Asks Nodex to advise the requesting Member's rows of one Inbox: every row it can decide, or\nthe given ones. Messages and Turns are advised alike, each on its own, following the\nperson's instruction for this tidy. Without an instruction, rows whose advice is still\ncurrent keep it.",
+                "required": [
+                  "request_id",
+                  "scope",
+                  "kind"
+                ],
+                "properties": {
+                  "instruction": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "request_inbox_tidy"
+                    ]
+                  },
+                  "page_ids": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "request_id": {
+                    "type": "string",
+                    "description": "Prefix for the identities of the requests this tidy creates."
+                  },
+                  "scope": {
+                    "$ref": "#/components/schemas/ProjectWorkspaceInboxScope"
+                  }
+                }
+              },
+              {
+                "type": "object",
                 "description": "Records advice for current Inbox content; work still requires separate confirmation.",
                 "required": [
                   "request_id",
@@ -39290,6 +39731,13 @@
                     "items": {
                       "$ref": "#/components/schemas/ProjectWorkspaceInboxSuggestionTitle"
                     }
+                  },
+                  "turn_advice": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/InboxSettledTurnAdvice"
+                    },
+                    "description": "Advice for the request's Turns, one per Turn."
                   }
                 }
               },
@@ -45388,6 +45836,29 @@
               },
               {
                 "type": "object",
+                "description": "Host read of the Inbox belonging to a proved Agent's Member.",
+                "required": [
+                  "provenance",
+                  "read",
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "agent_inbox"
+                    ]
+                  },
+                  "provenance": {
+                    "$ref": "#/components/schemas/AgentTurnProvenance"
+                  },
+                  "read": {
+                    "$ref": "#/components/schemas/AgentInboxRead"
+                  }
+                }
+              },
+              {
+                "type": "object",
                 "description": "The newest 50 active Agent messages from this Session that the requesting Member can see.",
                 "required": [
                   "session_id",
@@ -48657,6 +49128,112 @@
         },
         "additionalProperties": false
       },
+      "ProjectWorkspaceCommitValue": {
+        "type": "object",
+        "required": [
+          "affected_project_ids",
+          "affected_session_ids",
+          "affected_thread_ids"
+        ],
+        "properties": {
+          "affected_project_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "affected_session_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "affected_thread_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "chat_folder": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChatFolder"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_page": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectWorkspaceCreatedPage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deleted_chat_folders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChatFolder"
+            }
+          },
+          "inbox_created_page_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "inbox_notes": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InboxNotesResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inbox_tidy": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InboxTidyResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inbox_undo_token": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inbox_write": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InboxWriteResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "replaced_chat_folder": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChatFolder"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "ProjectWorkspaceCreatedPage": {
         "type": "object",
         "required": [
@@ -49134,6 +49711,21 @@
           },
           {
             "type": "object",
+            "description": "Finish a message that needs nothing more, such as a report already read: its Pages move\nto Done.",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "mark_done"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "File a note under the Inbox's Notes page or one of its sections.",
             "required": [
               "type"
@@ -49393,6 +49985,13 @@
             "items": {
               "$ref": "#/components/schemas/ProjectWorkspaceInboxContextSession"
             }
+          },
+          "turns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectWorkspaceInboxTurnInput"
+            },
+            "description": "The Turns a tidy advises, as the reading Member's Inbox shows them."
           }
         }
       },
@@ -50633,7 +51232,8 @@
         "enum": [
           "auto",
           "grouped",
-          "refine"
+          "refine",
+          "tidy"
         ]
       },
       "ProjectWorkspaceInboxSuggestionRequest": {
@@ -50683,6 +51283,13 @@
             "type": "integer",
             "format": "int64"
           },
+          "instruction": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The person's words for a tidy. Standing routing preferences still apply beneath them."
+          },
           "mode": {
             "$ref": "#/components/schemas/ProjectWorkspaceInboxSuggestionMode"
           },
@@ -50700,6 +51307,13 @@
           },
           "request_id": {
             "type": "string"
+          },
+          "turns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InboxTurnBasis"
+            },
+            "description": "The Turns this request advises, each at the episode it was read at."
           }
         }
       },
@@ -50807,6 +51421,74 @@
           }
         }
       },
+      "ProjectWorkspaceInboxTurnInput": {
+        "type": "object",
+        "description": "One Turn the suggestion Agent should advise, as the reading Member's Inbox shows it.",
+        "required": [
+          "page_id",
+          "title",
+          "scope",
+          "turn",
+          "body",
+          "options"
+        ],
+        "properties": {
+          "active_chat": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectWorkspaceInboxChat"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "body": {
+            "type": "string",
+            "description": "What the Turn says, as the Inbox row shows it: the pending question, report, last reply\nor failure, in Markdown except a question's exact words."
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "page_id": {
+            "type": "string"
+          },
+          "page_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "page_status": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectWorkspaceInboxPageStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pull_request_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ProjectWorkspaceInboxScope"
+          },
+          "title": {
+            "type": "string"
+          },
+          "turn": {
+            "$ref": "#/components/schemas/PageTurn"
+          }
+        }
+      },
       "ProjectWorkspaceInboxWaiting": {
         "type": "object",
         "description": "Scopes with an actionable, unsnoozed question or approval Turn.",
@@ -50842,23 +51524,23 @@
         "oneOf": [
           {
             "type": "object",
+            "description": "Sets the kinds of decisions the requesting Member lets Nodex make without asking.",
             "required": [
-              "start_my_requests",
-              "initialize_only",
+              "auto_handle",
               "kind"
             ],
             "properties": {
-              "initialize_only": {
-                "type": "boolean"
+              "auto_handle": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/InboxAutoHandle"
+                }
               },
               "kind": {
                 "type": "string",
                 "enum": [
                   "set_inbox_routing_consent"
                 ]
-              },
-              "start_my_requests": {
-                "type": "boolean"
               }
             }
           },
@@ -51280,6 +51962,13 @@
               "kind"
             ],
             "properties": {
+              "advice_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The Turn advice this acceptance confirms, which must still be current for the episode."
+              },
               "expected_turn_episode": {
                 "type": [
                   "string",
@@ -53399,8 +54088,26 @@
               "kind"
             ],
             "properties": {
+              "advice_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The Turn advice this reply confirms, which must still be current for the episode."
+              },
               "body": {
                 "type": "string"
+              },
+              "confirmed_by": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/InboxConfirmedBy",
+                    "description": "Host-only automatic confirmation of the exact advised reply."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "dispatch": {
                 "oneOf": [
@@ -53959,6 +54666,35 @@
           },
           {
             "type": "object",
+            "description": "Snooze the Member's intake or the exact Turn they reviewed.",
+            "required": [
+              "page_id",
+              "until",
+              "kind"
+            ],
+            "properties": {
+              "episode": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "snooze_inbox_row"
+                ]
+              },
+              "page_id": {
+                "type": "string"
+              },
+              "until": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
             "required": [
               "page_ids",
               "kind"
@@ -54215,6 +54951,45 @@
           },
           {
             "type": "object",
+            "description": "Asks Nodex to advise the requesting Member's rows of one Inbox: every row it can decide, or\nthe given ones. Messages and Turns are advised alike, each on its own, following the\nperson's instruction for this tidy. Without an instruction, rows whose advice is still\ncurrent keep it.",
+            "required": [
+              "request_id",
+              "scope",
+              "kind"
+            ],
+            "properties": {
+              "instruction": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "request_inbox_tidy"
+                ]
+              },
+              "page_ids": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "request_id": {
+                "type": "string",
+                "description": "Prefix for the identities of the requests this tidy creates."
+              },
+              "scope": {
+                "$ref": "#/components/schemas/ProjectWorkspaceInboxScope"
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "Records advice for current Inbox content; work still requires separate confirmation.",
             "required": [
               "request_id",
@@ -54270,6 +55045,13 @@
                 "items": {
                   "$ref": "#/components/schemas/ProjectWorkspaceInboxSuggestionTitle"
                 }
+              },
+              "turn_advice": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/InboxSettledTurnAdvice"
+                },
+                "description": "Advice for the request's Turns, one per Turn."
               }
             }
           },
@@ -61356,6 +62138,16 @@
                               }
                             ]
                           },
+                          "inbox_tidy": {
+                            "oneOf": [
+                              {
+                                "$ref": "#/components/schemas/InboxTidyResult"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "inbox_undo_token": {
                             "type": [
                               "string",
@@ -61494,6 +62286,16 @@
                             "oneOf": [
                               {
                                 "$ref": "#/components/schemas/InboxNotesResult"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "inbox_tidy": {
+                            "oneOf": [
+                              {
+                                "$ref": "#/components/schemas/InboxTidyResult"
                               },
                               {
                                 "type": "null"
@@ -64233,19 +65035,20 @@
                       {
                         "type": "object",
                         "required": [
+                          "auto_handle",
                           "kind"
                         ],
                         "properties": {
+                          "auto_handle": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/InboxAutoHandle"
+                            }
+                          },
                           "kind": {
                             "type": "string",
                             "enum": [
                               "inbox_routing_consent"
-                            ]
-                          },
-                          "start_my_requests": {
-                            "type": [
-                              "boolean",
-                              "null"
                             ]
                           }
                         }
@@ -65909,6 +66712,30 @@
                       },
                       {
                         "type": "object",
+                        "required": [
+                          "kind"
+                        ],
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "inbox_decision_receipt"
+                            ]
+                          },
+                          "value": {
+                            "oneOf": [
+                              {
+                                "$ref": "#/components/schemas/ProjectWorkspaceCommitValue"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "type": "object",
                         "description": "Newest first, using the Store epoch of the enclosing read snapshot.",
                         "required": [
                           "items",
@@ -65965,6 +66792,13 @@
                             "items": {
                               "$ref": "#/components/schemas/ProjectWorkspaceInboxProposal"
                             }
+                          },
+                          "turn_advice": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/InboxDueTurnAdvice"
+                            },
+                            "description": "Turn advice its Member lets Nodex take without asking, still current for its episode."
                           }
                         }
                       },

@@ -670,6 +670,7 @@ fn a_person_or_their_agent_accepts_reviewed_work_and_only_a_person_advances_the_
                 ProjectWorkspaceIntent::AgentCommand {
                     provenance,
                     intent: Box::new(ProjectWorkspaceIntent::AcceptPageWork {
+                        advice_id: None,
                         expected_turn_episode: None,
                         page_id: STAGE_PAGE.into(),
                     }),
@@ -710,6 +711,7 @@ fn a_person_or_their_agent_accepts_reviewed_work_and_only_a_person_advances_the_
                 request(
                     "accept",
                     ProjectWorkspaceIntent::AcceptPageWork {
+                        advice_id: None,
                         expected_turn_episode: None,
                         page_id: STAGE_PAGE.into(),
                     },
@@ -732,6 +734,7 @@ fn a_person_or_their_agent_accepts_reviewed_work_and_only_a_person_advances_the_
             &w.module,
             "accept",
             ProjectWorkspaceIntent::AcceptPageWork {
+                advice_id: None,
                 expected_turn_episode: None,
                 page_id: STAGE_PAGE.into(),
             },
@@ -1270,6 +1273,7 @@ fn work_reports_and_acceptance_record_facts_without_moving_collection_status() {
         &w.module,
         "accept-collection-work",
         ProjectWorkspaceIntent::AcceptPageWork {
+            advice_id: None,
             page_id: STAGE_PAGE.into(),
             expected_turn_episode: None,
         },

@@ -279,6 +279,28 @@ pub(in crate::workspace) fn apply(
                     set_entries(connection, context, &pages, until, &now)?;
                     effects.page_ids = pages;
                 }
+                ProjectWorkspaceIntent::SnoozeInboxRow {
+                    page_id,
+                    episode,
+                    until,
+                } => {
+                    require_decision_authority(context)?;
+                    let pages = unique_page_ids(std::slice::from_ref(page_id), MAX_BULK_PAGES)?;
+                    match episode {
+                        Some(episode) => {
+                            super::super::inbox_projection::require_member_turn(
+                                connection,
+                                context,
+                                library_id,
+                                page_id,
+                                Some(episode),
+                            )?;
+                        }
+                        None => require_member_waiting(connection, library_id, context, &pages)?,
+                    }
+                    set_entries(connection, context, &pages, until, &now)?;
+                    effects.page_ids = pages;
+                }
                 ProjectWorkspaceIntent::WakeInboxEntries { page_ids } => {
                     require_decision_authority(context)?;
                     let pages = unique_page_ids(page_ids, MAX_BULK_PAGES)?;

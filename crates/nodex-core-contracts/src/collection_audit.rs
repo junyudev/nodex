@@ -10,7 +10,7 @@ use crate::automation::AutomationRead;
 use crate::database::DatabaseRead;
 use crate::document::{OwnedDocumentRead, RecoveryRead};
 use crate::library::LibraryRead;
-use crate::workspace::ProjectWorkspaceRead;
+use crate::workspace::{AgentInboxRead, ProjectWorkspaceRead};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ReadBudgetPolicy {
@@ -33,6 +33,13 @@ enum ReadBudgetPolicy {
 
 fn workspace_policy(read: &ProjectWorkspaceRead) -> ReadBudgetPolicy {
     match read {
+        ProjectWorkspaceRead::AgentInbox { read, .. } => match read {
+            AgentInboxRead::Window { .. } => ReadBudgetPolicy::CollectionWindow,
+            AgentInboxRead::DispatchContext { .. } => ReadBudgetPolicy::BoundedBatch,
+            AgentInboxRead::Entry { .. } | AgentInboxRead::DecisionReceipt { .. } => {
+                ReadBudgetPolicy::Identity
+            }
+        },
         ProjectWorkspaceRead::AutomationAssessments { .. }
         | ProjectWorkspaceRead::Sources { .. } => ReadBudgetPolicy::BoundedQuery,
         ProjectWorkspaceRead::EffectiveExecutionHold { .. } => ReadBudgetPolicy::Identity,

@@ -361,6 +361,7 @@ fn page_work_readiness_waits_for_acceptance_and_ignores_later_reports() {
         &w.module,
         "accept:prerequisite",
         ProjectWorkspaceIntent::AcceptPageWork {
+            advice_id: None,
             expected_turn_episode: None,
             page_id: prerequisite.into(),
         },

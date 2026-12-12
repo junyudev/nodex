@@ -254,6 +254,31 @@ pub(super) fn present(row: &mut ActivityRow, labels: &Labels) -> rusqlite::Resul
             });
         }
         "message" => handled_message(row, labels, message, project)?,
+        "turn-decision" => {
+            row.description = match text(&row.evidence, "action") {
+                "accept" => format!("Accepted {}", quoted(message)),
+                "reply" | "answer" => {
+                    let chat = labels
+                        .chat_title
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or("Chat");
+                    if let Some(session_id) = &row.session_id {
+                        row.subject = Some(ActivitySubject::Chat {
+                            session_id: session_id.clone(),
+                            label: line(chat),
+                        });
+                    }
+                    let verb = if row.evidence["action"] == "answer" {
+                        "Answered"
+                    } else {
+                        "Replied to"
+                    };
+                    format!("{verb} {}", quoted(chat))
+                }
+                _ => return Err(rusqlite::Error::InvalidQuery),
+            };
+        }
         "launch" => {
             row.description = format!(
                 "{} {}{}",
