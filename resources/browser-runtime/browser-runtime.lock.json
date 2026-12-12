@@ -2,80 +2,80 @@
   "schemaVersion": 2,
   "runtimeFamily": "browser",
   "repository": "junyudev/nodex",
-  "tag": "browser-runtime-v26.1117.41037",
+  "tag": "browser-runtime-v26.1209.21633",
   "source": {
     "product": "chatgpt-desktop",
-    "desktopBuild": "26.1117.41037",
-    "buildNumber": "29803"
+    "desktopBuild": "26.1209.21633",
+    "buildNumber": "38623"
   },
-  "browserPluginVersion": "26.1117.41037",
-  "codexCompatibilityVersion": "0.171.0-alpha.13",
+  "browserPluginVersion": "26.1209.21633",
+  "codexCompatibilityVersion": "0.177.0-alpha.2.1",
   "assets": {
     "darwin-arm64": {
-      "assetName": "nodex-browser-runtime-26.1117.41037-darwin-arm64.tar.gz",
-      "archiveSha256": "cf9f56d209a251eff51924222cf4b2afbcb2ee3a53c9aeb030790b75fa4482dd",
-      "archiveSize": 292284411,
-      "manifestSha256": "cd520a3bd3b74a356454cd3aa1f8fec176a9fc90c819abed5c94069f2395aeb1",
-      "url": "https://github.com/junyudev/nodex/releases/download/browser-runtime-v26.1117.41037/nodex-browser-runtime-26.1117.41037-darwin-arm64.tar.gz",
+      "assetName": "nodex-browser-runtime-26.1209.21633-darwin-arm64.tar.gz",
+      "archiveSha256": "c561c9b73daf2f0683402bac07bf0ccab3d6fec66b903ccb0bc6619030a9a324",
+      "archiveSize": 247698946,
+      "manifestSha256": "2715c143e04b654c5b672d7473b9d18ea3c8e06a3d53372f42d1b4ee0fa6e897",
+      "url": "https://github.com/junyudev/nodex/releases/download/browser-runtime-v26.1209.21633/nodex-browser-runtime-26.1209.21633-darwin-arm64.tar.gz",
       "runtimeVersions": {
-        "codexCli": "0.171.0-alpha.13",
+        "codexCli": "0.177.0-alpha.2.1",
         "cuaRuntime": "local",
         "node": "24.22.3",
-        "peerAuthorization": "sha256:d39cd171165f88dbfa7b938c70e8ca40c362df92f635236fdd99fa9c07ef5876"
+        "peerAuthorization": "sha256:749aede6988abfebcdd1763ac282c008f3e9f917ab95c09593b7caeb10828b4c"
       },
-      "unpackedSize": 741127190
+      "unpackedSize": 630723612
     },
     "win32-arm64": {
-      "archiveSha256": "b56c35821a966733164be3beb8f2b0f094fd4a0a89e262ea69c7566f839f2ac4",
-      "archiveSize": 383786335,
-      "assetName": "nodex-browser-runtime-26.1117.41037-win32-arm64.tar.gz",
-      "manifestSha256": "a8134a9f87bc9c4e0862df17a3596e1e1b2b4aba59998d4a3fcb4726a3e30e3d",
+      "archiveSha256": "1f8ffa32d227ef165183c6ff6f3da9827885dd43d81a6edcd917d67f270937a2",
+      "archiveSize": 281270464,
+      "assetName": "nodex-browser-runtime-26.1209.21633-win32-arm64.tar.gz",
+      "manifestSha256": "33af1f8015373e2916b6a5da2578387ade290d8440891ea8cb47fc2c524a09c7",
       "runtimeVersions": {
-        "codexCli": "0.171.0-alpha.13",
+        "codexCli": "0.177.0-alpha.2.1",
         "cuaRuntime": "local",
         "node": "24.22.3"
       },
       "sourcePackage": {
         "name": "OpenAI.Codex",
         "publisher": "CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B",
-        "version": "26.1117.4957.0"
+        "version": "26.1209.2433.0"
       },
-      "url": "https://github.com/junyudev/nodex/releases/download/browser-runtime-v26.1117.41037/nodex-browser-runtime-26.1117.41037-win32-arm64.tar.gz",
+      "url": "https://github.com/junyudev/nodex/releases/download/browser-runtime-v26.1209.21633/nodex-browser-runtime-26.1209.21633-win32-arm64.tar.gz",
       "appServer": {
-        "entrypointSha256": "33a3248aa0f0b31b69a987658915517b0faed6498956ad823396353845033730",
-        "protocolSchemaFingerprint": "638e48fb7211e9391e375c357671ac4ded4b11735d584a3b1e1252852978771a",
-        "runtimeVersion": "0.171.0",
-        "sourceCommit": "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e",
+        "entrypointSha256": "6c349112a1c3e95cabaea1114cb4ef64b9d300a140cf57ccbbc332ebc3a9bd2b",
+        "protocolSchemaFingerprint": "5d0376ba2d974b6af0c2655314f29e8d70352f83c20376e780c80998f79107aa",
+        "runtimeVersion": "0.177.3",
+        "sourceCommit": "58a34cdec07973026e933ce8ee6d436df11d22b9",
         "targetArch": "arm64",
         "targetPlatform": "win32"
       },
-      "unpackedSize": 1120567372
+      "unpackedSize": 780935544
     },
     "win32-x64": {
-      "archiveSha256": "2ffa955469770351a9aea0c5976044906ee52f1973f4c71e0277433fdd1e3b5a",
-      "archiveSize": 328873688,
-      "assetName": "nodex-browser-runtime-26.1117.41037-win32-x64.tar.gz",
-      "manifestSha256": "28d902e9bfab05a37e0e280c7dceaa2d6cf7e27166ac4daec402919a58493afa",
+      "archiveSha256": "7459f46656c44ffc97e813967aaf7087c1cc1e2e19201cbf789ba098485c5e50",
+      "archiveSize": 279515425,
+      "assetName": "nodex-browser-runtime-26.1209.21633-win32-x64.tar.gz",
+      "manifestSha256": "8818d30ae88655b82f52256feb359af42014a38db1360639521463da366e1ed8",
       "runtimeVersions": {
-        "codexCli": "0.171.0-alpha.13",
+        "codexCli": "0.177.0-alpha.2.1",
         "cuaRuntime": "local",
         "node": "24.22.3"
       },
       "sourcePackage": {
         "name": "OpenAI.Codex",
         "publisher": "CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B",
-        "version": "26.1117.4957.0"
+        "version": "26.1209.2433.0"
       },
-      "url": "https://github.com/junyudev/nodex/releases/download/browser-runtime-v26.1117.41037/nodex-browser-runtime-26.1117.41037-win32-x64.tar.gz",
+      "url": "https://github.com/junyudev/nodex/releases/download/browser-runtime-v26.1209.21633/nodex-browser-runtime-26.1209.21633-win32-x64.tar.gz",
       "appServer": {
-        "entrypointSha256": "cefea4ffee1fff04983a99c0dda99944d8b380e891e740a28b32f4b815a6e0b7",
-        "protocolSchemaFingerprint": "638e48fb7211e9391e375c357671ac4ded4b11735d584a3b1e1252852978771a",
-        "runtimeVersion": "0.171.0",
-        "sourceCommit": "ccf9be8cc458bd6b8336fe84d68d8893f2691a5e",
+        "entrypointSha256": "93964f27dbf1e66e88abb933a8dc31e8e8985228ed3a12d001edff8753d082c2",
+        "protocolSchemaFingerprint": "5d0376ba2d974b6af0c2655314f29e8d70352f83c20376e780c80998f79107aa",
+        "runtimeVersion": "0.177.3",
+        "sourceCommit": "58a34cdec07973026e933ce8ee6d436df11d22b9",
         "targetArch": "x64",
         "targetPlatform": "win32"
       },
-      "unpackedSize": 909363746
+      "unpackedSize": 782429040
     }
   }
 }
