@@ -142,10 +142,6 @@ class TestPendingWorktreeTransport implements PendingWorktreeRouteTransport {
     this.calls.push(`cancel:${hostId}:${pendingWorktreeId}`);
   };
 
-  discardForkSidePanelTransfer = async (pendingWorktreeId: string) => {
-    this.calls.push(`discard-transfer:${pendingWorktreeId}`);
-  };
-
   rename = async (hostId: string, pendingWorktreeId: string, label: string) => {
     this.calls.push(`rename:${hostId}:${pendingWorktreeId}:${label}`);
   };
@@ -267,7 +263,7 @@ describe("PendingWorktreeRoute", () => {
     });
 
     expect(transport.calls.join(",")).toBe(
-      "clear-attention:local:local:pending-1,cancel:local:local:pending-1,discard-transfer:local:pending-1",
+      "clear-attention:local:local:pending-1,cancel:local:local:pending-1",
     );
     expect(closeCount).toBe(1);
     expect(handedOffPrompt).toBe("Create an isolated workspace and implement the task.");

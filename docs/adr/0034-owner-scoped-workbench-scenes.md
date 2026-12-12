@@ -144,10 +144,10 @@ identity. They do not create a Session merely to obtain a host. Features that
 actually require Conversation or Thread context carry an explicit Session or
 Thread target and may report an unavailable capability when none exists.
 
-Browser transfer and Codex fork payloads carry an explicit source Scene context,
-not a Session-view alias. Forking preserves resource identity according to the
-existing Browser runtime policy while the destination Window Session owns the
-new Scene placement and presentation identities.
+A fork derives its Scene from its source Session's Scene in the same Window
+Session; no fork payload carries a Scene. Shared resources keep their identity,
+while the fork gets its own placement, presentation, Browser and Terminal
+identities.
 
 ### Core schema v99
 

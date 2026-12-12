@@ -18,7 +18,6 @@ import {
   mutateCodexCanonicalWorktreeInitItem,
   type CodexCanonicalWorktreeInitItem,
 } from "../../shared/codex-conversation-state/codex-conversation-state";
-import type { CodexForkBrowserSceneContext } from "../../shared/codex-fork-browser-transfer";
 import type {
   CodexComposerIntent,
   CodexConversationSnapshot,
@@ -32,7 +31,6 @@ import {
 } from "../codex-runtime/CodexAppServerCapabilities";
 import { CodexGateway, codexGatewayGenerationFence } from "../codex-runtime/CodexGateway";
 import { CoreModules } from "../core-runtime/CoreModules";
-import { CodexForkSidePanelTransfer } from "./CodexForkSidePanelTransferRuntime";
 import { CodexForkTitlePolicy } from "./CodexForkTitlePolicy";
 import { CodexThreadCatalog } from "./CodexThreadCatalog";
 import { CodexThreadDirectory, type CodexThreadDirectoryEntry } from "./CodexThreadDirectory";
@@ -48,14 +46,12 @@ export interface CodexConversationForkInput {
   readonly destinationSessionId?: string;
   readonly lastTurnId?: string | null;
   readonly threadSource: NonNullable<ThreadForkParams["threadSource"]>;
-  readonly sourceSceneContext?: CodexForkBrowserSceneContext;
   readonly target?: {
     readonly projectId: string | null;
     readonly cwd: string;
     readonly managedWorktreePath: string | null;
     readonly runtimeWorkspaceRoots: readonly string[];
   };
-  readonly pendingWorktreeId?: string;
   readonly worktreeInit?: CodexCanonicalWorktreeInitItem;
   readonly titleOverride?: {
     readonly childTitle: string | null;
@@ -106,7 +102,6 @@ export const make: Effect.Effect<
   never,
   | CodexAppServerCapabilities
   | CodexMainConversationResume
-  | CodexForkSidePanelTransfer
   | CodexForkTitlePolicy
   | CodexGateway
   | DesktopToolRuntime
@@ -123,7 +118,6 @@ export const make: Effect.Effect<
   const capabilities = yield* CodexAppServerCapabilities;
   const gateway = yield* CodexGateway;
   const desktopTools = yield* DesktopToolRuntime;
-  const sidePanelTransfers = yield* CodexForkSidePanelTransfer;
   const forkTitles = yield* CodexForkTitlePolicy;
   const catalog = yield* CodexThreadCatalog;
   const directory = yield* CodexThreadDirectory;
@@ -334,29 +328,6 @@ export const make: Effect.Effect<
         sourceThreadId,
         new Error("Forked conversation is unavailable"),
       );
-    yield* (
-      input.pendingWorktreeId && input.target
-        ? sidePanelTransfers.promotePending({
-            pendingWorktreeId: input.pendingWorktreeId,
-            targetConversationId: child.summary.threadId,
-            targetWorkspaceRoot: input.target.cwd,
-          })
-        : sidePanelTransfers.stageDirect({
-            sourceConversationId: sourceThreadId,
-            targetConversationId: child.summary.threadId,
-            ...(input.sourceSceneContext ? { sourceSceneContext: input.sourceSceneContext } : {}),
-          })
-    ).pipe(
-      Effect.catchCause((cause) =>
-        Effect.logWarning("Forked Thread could not inherit side-panel state").pipe(
-          Effect.annotateLogs({
-            sourceThreadId,
-            childThreadId: child.summary.threadId,
-            cause: String(cause),
-          }),
-        ),
-      ),
-    );
     return {
       threadId: child.summary.threadId,
       session,
@@ -499,21 +470,6 @@ export const make: Effect.Effect<
                   "session",
                   child.summary.threadId,
                   new Error("Fork Session unavailable"),
-                );
-              yield* sidePanelTransfers
-                .stageDirect({
-                  sourceConversationId: receipt.source.summary.threadId,
-                  targetConversationId: child.summary.threadId,
-                  ...(receipt.input.sourceSceneContext
-                    ? { sourceSceneContext: receipt.input.sourceSceneContext }
-                    : {}),
-                })
-                .pipe(
-                  Effect.catchCause((cause) =>
-                    Effect.logWarning("Fork side panel transfer failed").pipe(
-                      Effect.annotateLogs({ cause: String(cause) }),
-                    ),
-                  ),
                 );
               const accepted: CodexNativeForkAcceptance = {
                 threadId: child.summary.threadId,

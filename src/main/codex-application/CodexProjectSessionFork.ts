@@ -3,7 +3,6 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { isCodexAgentBackendBinding } from "../../shared/agent-backend";
 import type { CodexPendingThreadSource } from "../../shared/codex-pending-worktree";
-import type { CodexForkBrowserSceneContext } from "../../shared/codex-fork-browser-transfer";
 import { ProjectSessionForkInputSchema } from "../../shared/schemas/project-sessions";
 import type { ProjectSessionForkInput, ProjectSessionForkResult } from "../../shared/types";
 import { CodexGateway } from "../codex-runtime/CodexGateway";
@@ -16,7 +15,6 @@ export interface CodexProjectSessionForkCommand {
   readonly sessionId: string;
   readonly destinationSessionId?: string;
   readonly input: ProjectSessionForkInput;
-  readonly sourceSceneContext?: CodexForkBrowserSceneContext;
   /** Protocol-originated forks may classify their child without changing Session semantics. */
   readonly threadSource?: CodexPendingThreadSource;
 }
@@ -64,7 +62,6 @@ export const make: Effect.Effect<
 
   const admit = Effect.fn("CodexProjectSessionFork.admit")(function* (
     sessionId: string,
-    sourceSceneContext?: CodexForkBrowserSceneContext,
   ): Effect.fn.Return<AdmittedSource, CodexProjectSessionForkError> {
     const normalizedSessionId = sessionId.trim();
     if (!normalizedSessionId) {
@@ -87,17 +84,6 @@ export const make: Effect.Effect<
         "admit",
         normalizedSessionId,
         new Error("Project Session has no Codex Thread to fork"),
-      );
-    }
-    if (
-      sourceSceneContext &&
-      (sourceSceneContext.scene.owner.kind !== "session" ||
-        sourceSceneContext.scene.owner.sessionId !== normalizedSessionId)
-    ) {
-      return yield* error(
-        "admit",
-        normalizedSessionId,
-        new Error("Fork source Scene does not belong to the source Session"),
       );
     }
     const resolved = yield* directory
@@ -146,7 +132,7 @@ export const make: Effect.Effect<
           try: () => ProjectSessionForkInputSchema.parse(command.input),
           catch: (cause) => error("parse", sessionId, cause),
         });
-        const source = yield* admit(sessionId, command.sourceSceneContext);
+        const source = yield* admit(sessionId);
         if (parsed.target !== "local") {
           return yield* error(
             "admit",
@@ -162,9 +148,6 @@ export const make: Effect.Effect<
               : {}),
             lastTurnId: parsed.turnId ?? null,
             threadSource: command.threadSource ?? "user",
-            ...(command.sourceSceneContext
-              ? { sourceSceneContext: command.sourceSceneContext }
-              : {}),
           })
           .pipe(Effect.mapError((cause) => error("direct", sessionId, cause)));
         if (parsed.collaborationMode) {

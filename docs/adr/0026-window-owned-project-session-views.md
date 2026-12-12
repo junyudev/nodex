@@ -74,9 +74,11 @@ a local Terminal tab releases its lease without killing the PTY. Another window
 may explicitly take over. Backend exit, `Kill terminal`, Project runtime
 cleanup, or app shutdown destroys the PTY and publishes terminal exit.
 
-Fork and new-window Browser transfer receive the exact initiating Window
-Session view context. Main validates source and target scopes, remints runtime
-and descriptor identity, and returns a local transfer snapshot; it never
+A new window's clone comes from the source Window Session's saved layout in
+Main. A forked chat's side panel comes from its source chat's Scene in one
+Window Session: the window that forked it, or for an Agent's fork the window
+that shows the source. That window's renderer derives the fork's Scene itself
+and remints its presentation, Browser and Terminal identities. Neither
 reconstructs or writes tabs through Core.
 
 Core schema v90 removes `project_session_tabs`,

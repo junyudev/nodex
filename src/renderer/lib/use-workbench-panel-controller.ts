@@ -162,10 +162,6 @@ export interface WorkbenchSceneDurablePanelCommands {
 }
 
 export interface WorkbenchDurablePanelCommands {
-  readonly apply: (
-    session: ProjectSession,
-    mutation: (scene: WorkbenchSceneSnapshot) => WorkbenchSceneSnapshot,
-  ) => WorkbenchSceneSnapshot;
   readonly createTab: (
     session: ProjectSession,
     input: {
@@ -377,7 +373,6 @@ export function useWorkbenchPanelController({
   );
   const durable = useMemo<WorkbenchDurablePanelCommands>(
     () => ({
-      apply: (session, mutation) => mutateScene(sessionSceneOwner(session), mutation),
       createTab: (session, input) => {
         const owner = sessionSceneOwner(session);
         const capture = { tabAlreadyExists: false, openerLeafId: null as string | null };

@@ -1,4 +1,3 @@
-import type { CodexForkBrowserSceneContext } from "../../shared/codex-fork-browser-transfer";
 import type {
   ProjectSession,
   ProjectSessionForkInput,
@@ -41,7 +40,6 @@ export function ensureWorkbenchThreadSession(threadId: string): Promise<ProjectS
 export function forkWorkbenchSession(
   sessionId: string,
   input: ProjectSessionForkInput,
-  sourceSceneContext?: CodexForkBrowserSceneContext,
 ): Promise<ProjectSessionForkResult> {
-  return invokePlainCommand(forkProjectSessionCommand, sessionId, input, sourceSceneContext);
+  return invokePlainCommand(forkProjectSessionCommand, sessionId, input);
 }

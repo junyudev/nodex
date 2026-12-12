@@ -573,7 +573,6 @@ export function PendingWorktreeRoute({
       async () => {
         if (action === "cancel") {
           await transport.cancel(hostId, pendingWorktreeId);
-          await transport.discardForkSidePanelTransfer(pendingWorktreeId);
           const chat = { kind: "pending-worktree", clientThreadId } as const;
           const intent = composerDraftIntents.read(chat);
           if (intent) composerDraftIntents.acknowledge(chat, intent);

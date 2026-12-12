@@ -210,7 +210,6 @@ export interface WorkbenchSessionCatalog {
   readonly fork: (
     session: ProjectSession,
     input: ProjectSessionForkInput & {
-      readonly browserViewScopeId: string;
       readonly sourceThreadId?: string;
     },
   ) => Promise<ProjectSessionForkResult>;
@@ -886,7 +885,6 @@ export function useWorkbenchSessionCatalog({
     async (
       session: ProjectSession,
       input: ProjectSessionForkInput & {
-        readonly browserViewScopeId: string;
         readonly sourceThreadId?: string;
       },
     ): Promise<ProjectSessionForkResult> => {
@@ -931,26 +929,19 @@ export function useWorkbenchSessionCatalog({
               "This imported conversation has no execution owner. Open a new chat to continue.",
           }),
         );
-      const result = await forkWorkbenchSession(
-        session.id,
-        {
-          target: input.target,
-          ...(input.turnId === undefined ? {} : { turnId: input.turnId }),
-          ...(input.message === undefined ? {} : { message: input.message }),
-          ...(input.collaborationMode === undefined
-            ? {}
-            : { collaborationMode: input.collaborationMode }),
-          ...(input.target === "newWorktree"
-            ? {
-                localEnvironmentConfigPath: input.localEnvironmentConfigPath ?? null,
-              }
-            : {}),
-        },
-        {
-          browserViewScopeId: input.browserViewScopeId,
-          scene: resolveScene(session),
-        },
-      );
+      const result = await forkWorkbenchSession(session.id, {
+        target: input.target,
+        ...(input.turnId === undefined ? {} : { turnId: input.turnId }),
+        ...(input.message === undefined ? {} : { message: input.message }),
+        ...(input.collaborationMode === undefined
+          ? {}
+          : { collaborationMode: input.collaborationMode }),
+        ...(input.target === "newWorktree"
+          ? {
+              localEnvironmentConfigPath: input.localEnvironmentConfigPath ?? null,
+            }
+          : {}),
+      });
       if ("pendingWorktreeId" in result) return result;
       window.inheritForkedScene({
         sourceSessionId: session.id,
@@ -961,7 +952,7 @@ export function useWorkbenchSessionCatalog({
       await refresh(result.session.projectId);
       return result;
     },
-    [queryClient, refresh, resolveScene, window],
+    [queryClient, refresh, window],
   );
   const findById = useCallback(
     (sessionId: string) => known.find((candidate) => candidate.domain.id === sessionId) ?? null,

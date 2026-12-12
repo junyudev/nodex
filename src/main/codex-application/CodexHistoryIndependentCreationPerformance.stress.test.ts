@@ -32,7 +32,6 @@ import { CodexConversationProjection } from "./CodexConversationProjection";
 import { make as makePersistentFork } from "./CodexConversationFork";
 import { CodexGitProbe } from "./CodexGitProbe";
 import { makeTestCodexGitProbe } from "./CodexGitProbe.test-support";
-import { CodexForkSidePanelTransfer } from "./CodexForkSidePanelTransferRuntime";
 import {
   CODEX_FORK_TITLE_MAX_PAGES,
   CodexForkTitlePolicy,
@@ -347,13 +346,6 @@ const makePersistentForkHarness = (
                 return { status: "ready", snapshot } as const;
               }),
           }),
-        ),
-        Effect.provideService(
-          CodexForkSidePanelTransfer,
-          CodexForkSidePanelTransfer.of({
-            stageDirect: () => Effect.void,
-            promotePending: () => Effect.void,
-          } as never),
         ),
         Effect.provideService(CodexForkTitlePolicy, forkTitlePolicy),
         Effect.provideService(CodexGateway, gateway),

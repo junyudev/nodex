@@ -38,7 +38,6 @@ import {
   BROWSER_SIDEBAR_PARTITION,
   BROWSER_SIDEBAR_ZOOM_OPTIONS,
   DEFAULT_BROWSER_SIDEBAR_FIND_STATE,
-  makeDefaultBrowserSidebarTabId,
   makeBrowserSidebarConversationScopeKey,
   makeBrowserSidebarTabKey,
   type BrowserBrowsingDataClearResult,
@@ -49,7 +48,6 @@ import {
   type BrowserSidebarCommand,
   type BrowserSidebarCommandResult,
   type BrowserImageAttachment,
-  type BrowserSidebarClonedTabInput,
   type BrowserSidebarDestroyWebviewRequest,
   type BrowserSidebarPhysicalHostIdentity,
   type BrowserSidebarLocalServerThumbnailRequest,
@@ -381,7 +379,6 @@ export class BrowserState {
     BrowserSidebarTabSnapshot["deviceToolbarState"]
   >();
   private readonly themeVariantsByViewScope = new Map<string, BrowserSidebarThemeVariant>();
-  private readonly transferredBrowserTabIdsByConversationScope = new Map<string, string[]>();
   private readonly browserUseViewportSizes = new Map<
     string,
     BrowserSidebarBrowserUseViewportEvent
@@ -1078,40 +1075,6 @@ export class BrowserState {
     this.updateTab(key, { activeDownload });
   }
 
-  getConversationBrowserTabIds(
-    browserConversationId: string,
-    browserViewScopeId: string,
-  ): string[] {
-    const orderedIds: string[] = [];
-    const seenIds = new Set<string>();
-    const append = (browserTabId: string) => {
-      if (seenIds.has(browserTabId)) return;
-      seenIds.add(browserTabId);
-      orderedIds.push(browserTabId);
-    };
-    for (const tab of this.browserUseTabs.values()) {
-      if (
-        tab.browserConversationId !== browserConversationId ||
-        tab.browserViewScopeId !== browserViewScopeId ||
-        tab.released
-      ) {
-        continue;
-      }
-      append(tab.browserTabId);
-    }
-    for (const tab of this.tabs.values()) {
-      if (
-        tab.browserConversationId !== browserConversationId ||
-        tab.browserViewScopeId !== browserViewScopeId
-      ) {
-        continue;
-      }
-      if (tab.webContentsId === null) continue;
-      append(tab.browserTabId);
-    }
-    return orderedIds;
-  }
-
   closeBrowserTab(
     identity: BrowserSidebarTabIdentity,
     reason: BrowserUsePageClosedEvent["reason"] = "agent",
@@ -1156,23 +1119,6 @@ export class BrowserState {
           this.browserUseActiveTabIdsByConversationScope.delete(
             browserConversationScopeKey(identity),
           );
-        }
-
-        const conversationScopeKey = browserConversationScopeKey(identity);
-        const transferredIds =
-          this.transferredBrowserTabIdsByConversationScope.get(conversationScopeKey);
-        if (transferredIds) {
-          const remainingIds = transferredIds.filter(
-            (browserTabId) => browserTabId !== identity.browserTabId,
-          );
-          if (remainingIds.length > 0) {
-            this.transferredBrowserTabIdsByConversationScope.set(
-              conversationScopeKey,
-              remainingIds,
-            );
-          } else {
-            this.transferredBrowserTabIdsByConversationScope.delete(conversationScopeKey);
-          }
         }
 
         this.emitBrowserUseState();
@@ -1240,122 +1186,9 @@ export class BrowserState {
             this.browserUseActiveTabIdsByConversationScope.delete(key);
           }
         }
-        for (const key of this.transferredBrowserTabIdsByConversationScope.keys()) {
-          if (key.startsWith(keyPrefix)) {
-            this.transferredBrowserTabIdsByConversationScope.delete(key);
-          }
-        }
         this.emitBrowserUseState();
       }.bind(this),
     );
-  }
-
-  getDeviceToolbarTabState(
-    identity: BrowserSidebarTabIdentity,
-  ): BrowserSidebarTabSnapshot["deviceToolbarState"] {
-    return (
-      this.deviceToolbarStates.get(browserTabKey(identity)) ?? makeDefaultDeviceToolbarState(false)
-    );
-  }
-
-  primeTransferredBrowserTabId(
-    browserConversationId: string,
-    browserViewScopeId: string,
-    browserTabId: string,
-  ): void {
-    const conversationScopeKey = browserConversationScopeKey({
-      browserConversationId,
-      browserViewScopeId,
-    });
-    this.transferredBrowserTabIdsByConversationScope.set(conversationScopeKey, [
-      ...(this.transferredBrowserTabIdsByConversationScope.get(conversationScopeKey) ?? []),
-      browserTabId,
-    ]);
-  }
-
-  openClonedBrowserTab(
-    input: Omit<BrowserSidebarClonedTabInput, "deviceToolbarState">,
-  ): BrowserSidebarTabSnapshot {
-    const transferredIds =
-      this.transferredBrowserTabIdsByConversationScope.get(browserConversationScopeKey(input)) ??
-      [];
-    const defaultBrowserTabId = makeDefaultBrowserSidebarTabId(input.browserConversationId);
-    const browserTabId =
-      input.browserTabId === defaultBrowserTabId || transferredIds.includes(input.browserTabId)
-        ? input.browserTabId
-        : defaultBrowserTabId;
-    const identity = {
-      browserConversationId: input.browserConversationId,
-      browserViewScopeId: input.browserViewScopeId,
-      browserTabId,
-    };
-    const key = browserTabKey(identity);
-    const existing = this.tabs.get(key);
-    const url = directBrowserUrl(input.initialUrl);
-    const deviceToolbarState = this.getDeviceToolbarTabState(identity);
-    const viewport = viewportFromDeviceToolbarState(
-      deviceToolbarState,
-      existing?.zoomPercent ?? 100,
-    );
-    const snapshot = this.upsertTab({
-      ...(existing ?? {
-        ...identity,
-        browserStorageId: input.browserStorageId ?? `browser:legacy:${browserTabId}`,
-        webContentsId: null,
-        mountGeneration: 0,
-        title: "New tab",
-        isLoading: false,
-        isWaitingForResponse: false,
-        canGoBack: false,
-        canGoForward: false,
-        zoomPercent: 100,
-        interactionMode: "browse" as const,
-        findState: DEFAULT_BROWSER_SIDEBAR_FIND_STATE,
-        hasBrowserPage: false,
-        pageActionsDisabled: true,
-        presented: false,
-        visible: false,
-        lastSelectedAt: 0,
-        audible: false,
-        mediaActive: false,
-        activeDownload: false,
-        lifecycleState: "cold" as const,
-        restoreResult: "missing" as const,
-        updatedAt: Date.now(),
-      }),
-      projectId: input.projectId,
-      url,
-      pendingUrl: input.initialUrl === undefined ? undefined : url,
-      errorMessage: undefined,
-      deviceToolbarVisible: deviceToolbarState.toolbarState.isEnabled,
-      viewport,
-      deviceToolbarState,
-      updatedAt: Date.now(),
-    });
-    this.emitState();
-    this.routeBrowserSurface(snapshot, url);
-    return snapshot;
-  }
-
-  setDeviceToolbarTabState(
-    identity: BrowserSidebarTabIdentity,
-    deviceToolbarState: BrowserSidebarTabSnapshot["deviceToolbarState"],
-  ): void {
-    const key = browserTabKey(identity);
-    this.deviceToolbarStates.set(key, deviceToolbarState);
-    const existing = this.tabs.get(key);
-    if (!existing) return;
-    this.updateTab(key, {
-      deviceToolbarVisible: deviceToolbarState.toolbarState.isEnabled,
-      viewport: viewportFromDeviceToolbarState(deviceToolbarState, existing.zoomPercent),
-      deviceToolbarState,
-    });
-  }
-
-  primeClonedTab(input: BrowserSidebarClonedTabInput): BrowserSidebarTabSnapshot {
-    const snapshot = this.openClonedBrowserTab(input);
-    this.setDeviceToolbarTabState(input, input.deviceToolbarState);
-    return snapshot;
   }
 
   getBrowserUseStateSnapshot(): BrowserSidebarBrowserUseStateSnapshot {

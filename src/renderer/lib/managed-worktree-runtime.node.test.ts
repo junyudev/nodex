@@ -31,11 +31,7 @@ import {
   restoreManagedWorktree,
   saveWorktreeEnvironmentConfig,
 } from "./managed-worktree-runtime";
-import {
-  consumeForkSidePanelTransfer,
-  createPendingWorktree,
-  pendingWorktreeRouteTransport,
-} from "./pending-worktree-runtime";
+import { createPendingWorktree, pendingWorktreeRouteTransport } from "./pending-worktree-runtime";
 
 describe("managed Worktree renderer owners", () => {
   beforeEach(() => {
@@ -158,7 +154,7 @@ describe("managed Worktree renderer owners", () => {
     ]);
   });
 
-  it("keeps pending Worktree reads, controls, terminal results, and ongoing actions distinct", async () => {
+  it("keeps pending Worktree reads, terminal results, and ongoing actions distinct", async () => {
     mocks.invoke.mockImplementation(async (channel: string) => {
       if (channel === "codex:pending-worktrees:list") return [];
       if (channel === "codex:pending-worktree:resolve-thread") {
@@ -179,9 +175,6 @@ describe("managed Worktree renderer owners", () => {
     });
     await expect(
       pendingWorktreeRouteTransport.retry("local", "pending-1"),
-    ).resolves.toBeUndefined();
-    await expect(
-      pendingWorktreeRouteTransport.discardForkSidePanelTransfer("pending-1"),
     ).resolves.toBeUndefined();
 
     expect(
@@ -204,10 +197,6 @@ describe("managed Worktree renderer owners", () => {
         protocol: { kind: "pending_operation" },
       },
     ]);
-    expect(mocks.invoke).toHaveBeenLastCalledWith(
-      "codex:pending-worktree:discard-fork-side-panel-transfer",
-      "pending-1",
-    );
   });
 
   it("routes Worktree configuration queries and pending creation through their owning APIs", async () => {
@@ -224,7 +213,6 @@ describe("managed Worktree renderer owners", () => {
       if (channel === "codex:pending-worktree:create") {
         return { pendingWorktreeId: "pending-1", clientThreadId: null };
       }
-      if (channel === "codex:fork-side-panel-transfer:consume") return null;
       return undefined;
     });
 
@@ -245,14 +233,6 @@ describe("managed Worktree renderer owners", () => {
         prompt: "",
       }),
     ).resolves.toEqual({ pendingWorktreeId: "pending-1", clientThreadId: null });
-    await expect(
-      consumeForkSidePanelTransfer({
-        routeKind: "local-thread",
-        targetConversationId: "thread-1",
-        targetProjectSessionId: "session-1",
-        targetBrowserViewScopeId: "window-1",
-      }),
-    ).resolves.toBeNull();
 
     expect(mocks.invoke.mock.calls).toEqual([
       ["worktrees:environments:configs:list", "project-1"],
@@ -269,15 +249,6 @@ describe("managed Worktree renderer owners", () => {
           sourceConversationId: null,
           sourceCollaborationMode: null,
           prompt: "",
-        },
-      ],
-      [
-        "codex:fork-side-panel-transfer:consume",
-        {
-          routeKind: "local-thread",
-          targetConversationId: "thread-1",
-          targetProjectSessionId: "session-1",
-          targetBrowserViewScopeId: "window-1",
         },
       ],
     ]);

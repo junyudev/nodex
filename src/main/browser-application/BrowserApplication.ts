@@ -33,7 +33,6 @@ import {
   type BrowserLocalServerThumbnailAdmission,
   type BrowserNavigationBlockedEvent,
 } from "./BrowserState";
-import { makeBrowserForkTransfer, type BrowserForkTransfer } from "./BrowserForkTransfer";
 import {
   makeBrowserHistoryRuntime,
   type BrowserHistoryRuntime,
@@ -195,7 +194,6 @@ export class BrowserApplication extends Context.Service<
     readonly closeConversation: (browserConversationId: string) => Effect.Effect<void>;
     readonly downloadFinished: BrowserState["handleDownloadFinished"];
     readonly events: BrowserSidebarEventHubService;
-    readonly forkTransfer: BrowserForkTransfer;
     readonly guest: BrowserGuestHost;
     readonly history: BrowserHistoryRuntime;
     readonly localServers: BrowserLocalServerRuntime;
@@ -381,7 +379,6 @@ export const live = (
         downloadFinished: (webContentsId, status) =>
           state.handleDownloadFinished(webContentsId, status),
         events,
-        forkTransfer: makeBrowserForkTransfer(state),
         guest,
         history,
         localServers,

@@ -191,7 +191,6 @@ import {
 import { registerUserAttachmentImagePreviewOpener } from "@/lib/content-image";
 import { readDatabaseViewWindow, subscribeCodexPendingWorktreeWarnings } from "@/lib/api";
 import {
-  consumeForkSidePanelTransfer,
   createPendingWorktree,
   listPendingWorktrees,
   pendingWorktreeRouteTransport,
@@ -274,7 +273,6 @@ import {
   resolveProjectSessionThreadScopeDescriptor,
 } from "@/lib/workbench-ui-scopes";
 import {
-  applyForkBrowserTransferToWorkbenchScene,
   collectWorkbenchScenePresentedPageIds,
   INBOX_SCENE_OWNER,
   CUSTOMIZE_SCENE_OWNER,
@@ -1787,43 +1785,6 @@ export function WorkbenchRuntime({
     },
     [activeSession, updateComposerOverlay],
   );
-  const forkTransferTargetConversationId = activeRenderSession?.thread?.threadId ?? null;
-  const forkTransferTargetSessionId = activeRenderSession?.id ?? null;
-  const consumedForkTransferTargetsRef = useRef(new Set<string>());
-  const applyForkTransfer = useEffectEvent(
-    (
-      session: NonNullable<typeof activeRenderSession>,
-      snapshot: Parameters<typeof applyForkBrowserTransferToWorkbenchScene>[1],
-    ) => {
-      panelController.durable.apply(session, (scene) =>
-        applyForkBrowserTransferToWorkbenchScene(scene, snapshot),
-      );
-    },
-  );
-  useLayoutEffect(() => {
-    if (!forkTransferTargetConversationId || !forkTransferTargetSessionId) return;
-    const targetKey = `${forkTransferTargetConversationId}\0${forkTransferTargetSessionId}`;
-    if (consumedForkTransferTargetsRef.current.has(targetKey)) return;
-    consumedForkTransferTargetsRef.current.add(targetKey);
-    void consumeForkSidePanelTransfer({
-      routeKind: "local-thread",
-      targetConversationId: forkTransferTargetConversationId,
-      targetProjectSessionId: forkTransferTargetSessionId,
-      targetBrowserViewScopeId: windowSessionId,
-    })
-      .then((snapshot) => {
-        if (!snapshot || !activeRenderSession) return;
-        applyForkTransfer(activeRenderSession, snapshot);
-      })
-      .catch(() => {
-        consumedForkTransferTargetsRef.current.delete(targetKey);
-      });
-  }, [
-    activeRenderSession,
-    forkTransferTargetConversationId,
-    forkTransferTargetSessionId,
-    windowSessionId,
-  ]);
   const automations = useAutomations();
   const {
     applySnapshot: applySidebarThreadSnapshot,
@@ -2758,7 +2719,6 @@ export function WorkbenchRuntime({
     homeScope,
     everyHomeMember,
     onHomeScopeChange: workbenchWindow.setHomeScope,
-    browserViewScopeId: windowSessionId,
     projects,
     knownSessions,
     activeSessionId,
@@ -3476,7 +3436,6 @@ export function WorkbenchRuntime({
     setSettingsPath,
     setAutomationsPath,
     onOpenProjectSessionInNewWindow,
-    windowSessionId,
     commandKeymapState,
     setCommandPaletteOpen,
     setCommandPaletteOpenRequest,

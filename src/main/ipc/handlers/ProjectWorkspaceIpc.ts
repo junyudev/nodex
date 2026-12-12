@@ -22,7 +22,6 @@ import type {
   PlainResultCommandChannel,
 } from "../../../shared/ipc-endpoint-policy";
 import { isBoundedOperationId } from "../../../shared/operation-identity";
-import { WorkbenchSceneSnapshotSchema } from "../../../shared/schemas/workbench-scene";
 import type { OperationIdentifiedCommand } from "../../../shared/workspace-catalog-commands";
 import {
   ProjectLifecycleInputSchema,
@@ -774,39 +773,8 @@ export const live: Layer.Layer<
         ),
       ),
     );
-    yield* handlePlainCommand(
-      "project-sessions:fork",
-      (event, sessionId, input, sourceSceneContext) =>
-        authorize(event).pipe(
-          Effect.andThen(
-            Effect.try({
-              try: () => {
-                if (
-                  sourceSceneContext &&
-                  windows.resolveSessionId(event.sender.id) !==
-                    sourceSceneContext.browserViewScopeId
-                ) {
-                  throw new Error("Browser view scope does not belong to the requesting window");
-                }
-                return sourceSceneContext
-                  ? {
-                      browserViewScopeId: sourceSceneContext.browserViewScopeId,
-                      scene: WorkbenchSceneSnapshotSchema.parse(sourceSceneContext.scene),
-                    }
-                  : undefined;
-              },
-              catch: (cause) =>
-                new ProjectWorkspaceIpcError({ operation: "project-sessions:fork", cause }),
-            }),
-          ),
-          Effect.flatMap((parsedSceneContext) =>
-            projectSessionFork.fork({
-              sessionId,
-              input,
-              ...(parsedSceneContext ? { sourceSceneContext: parsedSceneContext } : {}),
-            }),
-          ),
-        ),
+    yield* handlePlainCommand("project-sessions:fork", (event, sessionId, input) =>
+      authorize(event).pipe(Effect.flatMap(() => projectSessionFork.fork({ sessionId, input }))),
     );
     yield* invokeEffectPlainCommand("project-session-threads:attach", (_, input) =>
       projects.upsertProjectSessionThreadLink(input),

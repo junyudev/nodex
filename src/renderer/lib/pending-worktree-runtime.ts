@@ -5,18 +5,9 @@ import type {
   CodexPendingWorktreeThreadResolution,
   CodexPendingWorktreesChangedEvent,
 } from "../../shared/codex-pending-worktree";
-import type {
-  CodexForkBrowserSidePanelSnapshot,
-  CodexForkBrowserTransferConsumeInput,
-} from "../../shared/codex-fork-browser-transfer";
 
 import { subscribeCodexPendingWorktreesChanged } from "./api";
-import {
-  defineRendererCommand,
-  invokePlainCommand,
-  invokeRendererControl,
-  invokeRendererQuery,
-} from "./renderer-command";
+import { defineRendererCommand, invokePlainCommand, invokeRendererQuery } from "./renderer-command";
 
 const resolvePendingWorktreeThreadCommand = defineRendererCommand({
   key: "pending_worktree.resolve_thread",
@@ -135,12 +126,6 @@ export function clearPendingWorktreeAttention(
   return invokePlainCommand(clearPendingWorktreeAttentionCommand, hostId, pendingWorktreeId);
 }
 
-export function consumeForkSidePanelTransfer(
-  input: CodexForkBrowserTransferConsumeInput,
-): Promise<CodexForkBrowserSidePanelSnapshot | null> {
-  return invokeRendererControl("codex:fork-side-panel-transfer:consume", input);
-}
-
 export interface PendingWorktreeRouteTransport {
   list: () => Promise<readonly CodexPendingWorktreeEntry[]>;
   resolveThread: (clientThreadId: string) => Promise<CodexPendingWorktreeThreadResolution | null>;
@@ -152,7 +137,6 @@ export interface PendingWorktreeRouteTransport {
   ) => Promise<{ readonly threadId: string }>;
   continue: (hostId: string, pendingWorktreeId: string) => Promise<void>;
   cancel: (hostId: string, pendingWorktreeId: string) => Promise<void>;
-  discardForkSidePanelTransfer: (pendingWorktreeId: string) => Promise<void>;
   rename: (hostId: string, pendingWorktreeId: string, label: string) => Promise<void>;
   setPinned: (hostId: string, pendingWorktreeId: string, isPinned: boolean) => Promise<void>;
   clearAttention: (hostId: string, pendingWorktreeId: string) => Promise<void>;
@@ -172,11 +156,6 @@ export const pendingWorktreeRouteTransport: PendingWorktreeRouteTransport = {
   continue: async (hostId, pendingWorktreeId) =>
     await invokePlainCommand(continuePendingWorktreeCommand, hostId, pendingWorktreeId),
   cancel: cancelPendingWorktree,
-  discardForkSidePanelTransfer: async (pendingWorktreeId) =>
-    await invokeRendererControl(
-      "codex:pending-worktree:discard-fork-side-panel-transfer",
-      pendingWorktreeId,
-    ),
   rename: renamePendingWorktree,
   setPinned: setPendingWorktreePinned,
   clearAttention: clearPendingWorktreeAttention,

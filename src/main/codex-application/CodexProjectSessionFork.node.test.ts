@@ -21,10 +21,6 @@ const makeHarness = (
   const order: string[] = [];
   const directForks: CodexConversationForkInput[] = [];
   const settings: unknown[] = [];
-  const scene = {
-    browserViewScopeId: "browser-scope",
-    scene: { owner: { kind: "session", sessionId } },
-  } as never;
   const core = CoreModules.of({
     workspace: {
       read: (input: Parameters<CoreModuleClients["workspace"]["read"]>[0]) => {
@@ -124,7 +120,7 @@ const makeHarness = (
       } as never),
     ),
   );
-  return { capability, directForks, order, scene, settings };
+  return { capability, directForks, order, settings };
 };
 
 it.effect("rejects an ACP Project Session before any Codex fork side effect", () =>
@@ -144,12 +140,11 @@ it.effect("rejects an ACP Project Session before any Codex fork side effect", ()
 
 it.effect("forks an exact remote Session through its native execution owner", () =>
   Effect.gen(function* () {
-    const { capability, directForks, order, scene, settings } = makeHarness();
+    const { capability, directForks, order, settings } = makeHarness();
     const forks = yield* capability;
     const result = yield* forks.fork({
       sessionId,
       input: { target: "local", turnId: "turn-a", collaborationMode: "plan" },
-      sourceSceneContext: scene,
     });
 
     assert.isTrue("session" in result);
@@ -163,7 +158,6 @@ it.effect("forks an exact remote Session through its native execution owner", ()
         sourceThreadId,
         lastTurnId: "turn-a",
         threadSource: "user",
-        sourceSceneContext: scene,
       },
     ]);
     assert.deepEqual(settings, [

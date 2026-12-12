@@ -20,7 +20,6 @@ import { codexRuntimeError } from "../codex-runtime/CodexRuntimeError";
 import { CoreModules, type CoreModuleClients } from "../core-runtime/CoreModules";
 import { DesktopToolRuntime } from "../host-runtime/DesktopToolRuntime";
 import { make } from "./CodexConversationFork";
-import { CodexForkSidePanelTransfer } from "./CodexForkSidePanelTransferRuntime";
 import { CodexForkTitlePolicy } from "./CodexForkTitlePolicy";
 import { CodexThreadCatalog } from "./CodexThreadCatalog";
 import { CodexThreadDirectory } from "./CodexThreadDirectory";
@@ -310,12 +309,6 @@ describe("CodexConversationFork", () => {
         }),
       ),
       Effect.provideService(
-        CodexForkSidePanelTransfer,
-        CodexForkSidePanelTransfer.of({
-          stageDirect: () => Effect.sync(() => order.push("side-panel:stage")).pipe(Effect.asVoid),
-        } as never),
-      ),
-      Effect.provideService(
         CodexThreadCatalog,
         CodexThreadCatalog.of({
           ensureSession: () =>
@@ -417,7 +410,6 @@ describe("CodexConversationFork", () => {
         "session:ensure",
         "manager:resume",
         "title:set:Source title (3)",
-        "side-panel:stage",
       ]);
     }),
   );
