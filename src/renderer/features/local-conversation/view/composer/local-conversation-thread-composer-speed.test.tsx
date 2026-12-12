@@ -364,7 +364,6 @@ function buildModel(overrides?: Partial<ThreadFooterModel>): ThreadFooterModel {
     composerShell: {
       activeRequest: null,
       backgroundRequest: null,
-      outgoingFollowUpRows: [],
       queuedFollowUpRows: [],
       backgroundAgentRows: [],
       showRequestCards: false,
@@ -650,7 +649,7 @@ test("restored app context sends through the active queue instead of a steer req
   const steer = vi.fn<ThreadStageActions["onSteerPrompt"]>(async () => {});
   const view = await renderComposer(
     buildRunningComposerModel({
-      isQueueingEnabled: true,
+      isQueueingEnabled: false,
       composerIntent: {
         prompt: "Keep this input",
         focusNonce: 813,
@@ -663,7 +662,10 @@ test("restored app context sends through the active queue instead of a steer req
     { onEnqueueQueuedFollowUp: enqueue, onSteerPrompt: steer },
   );
   expect(await view.findByRole("button", { name: "Remove Fixture app context" })).toBeTruthy();
-  await keyDownComposer(view, { key: "Enter", metaKey: true });
+  expect(
+    (view.getByRole("button", { name: "Queue follow-up" }) as HTMLButtonElement).disabled,
+  ).toBe(false);
+  await keyDownComposer(view, { key: "Enter" });
   await waitFor(() => expect(enqueue).toHaveBeenCalledTimes(1));
   expect(steer).not.toHaveBeenCalled();
   const captured = enqueue.mock.calls[0]![2]?.promptInput?.mcpAppModelContextAttachments;
@@ -713,9 +715,7 @@ test.each(["queue", "replace"] as const)(
     await keyDownComposer(view, { key: "Enter" });
     await waitFor(() => expect(failureToasts()).toHaveLength(1));
     expect(view.getByRole("button", { name: "Remove Fixture app context" })).toBeTruthy();
-    expect(view.container.querySelector('[data-codex-composer="true"]')?.textContent).toBe(
-      "Keep this input",
-    );
+    await waitFor(() => expect(readComposerText(view)).toBe("Keep this input"));
     await keyDownComposer(view, { key: "Enter" });
     await waitFor(() => expect(kind === "queue" ? enqueue : replace).toHaveBeenCalledTimes(2));
     const captured =
@@ -1500,6 +1500,77 @@ describe("ThreadComposer speed menu", () => {
 
     await waitFor(() => expect(events).toEqual(["steer", "remove:follow-up-steer"]));
   });
+
+  test.each([
+    { metaKey: false, intent: "steer" },
+    { metaKey: true, intent: "queue" },
+  ] as const)("sends a $intent before the first Turn has an ID", async ({ metaKey, intent }) => {
+    resetStorage();
+    const model = buildRunningComposerModel({
+      isQueueingEnabled: false,
+      composerEnterBehavior: "enter",
+      composerIntent: { prompt: "Second message", focusNonce: 1 },
+    });
+    const activeTurn = {
+      ...model.activeTurn!,
+      turnId: null,
+      clientUserMessageId: "opening-message",
+    };
+    const deliveries: string[] = [];
+    const view = await renderComposer(
+      { ...model, activeTurn },
+      {
+        onSteerPrompt: async (request) => {
+          expect(request.expectedTurnId).toBeUndefined();
+          expect(request.expectedOpeningMessageId).toBe("opening-message");
+          deliveries.push("steer");
+        },
+        onEnqueueQueuedFollowUp: async () => {
+          deliveries.push("queue");
+        },
+      },
+    );
+    await waitFor(() => expect(readComposerText(view)).toBe("Second message"));
+    await keyDownComposer(view, { key: "Enter", metaKey });
+    await waitFor(() => expect(deliveries).toEqual([intent]));
+    expect(readComposerText(view)).toBe("");
+  });
+
+  test.each([
+    { prompt: " /COMPACT ", expected: "queue" },
+    { prompt: "/LOGOUT", expected: "queue" },
+    { prompt: "/GoAl Verify the output", expected: "queue" },
+    { prompt: "/compact please", expected: "steer" },
+  ] as const)(
+    "offers and delivers $expected for $prompt while the Agent replies",
+    async ({ prompt, expected }) => {
+      resetStorage();
+      const deliveries: string[] = [];
+      const view = await renderComposer(
+        buildRunningComposerModel({
+          isQueueingEnabled: false,
+          composerEnterBehavior: "enter",
+          composerIntent: { prompt, focusNonce: 1 },
+        }),
+        {
+          onSteerPrompt: async () => {
+            deliveries.push("steer");
+          },
+          onEnqueueQueuedFollowUp: async () => {
+            deliveries.push("queue");
+          },
+        },
+      );
+      await waitFor(() => expect(readComposerText(view).trim()).toBe(prompt.trim()));
+      expect(
+        view.getByRole("button", {
+          name: expected === "queue" ? "Queue follow-up" : "Steer follow-up",
+        }),
+      ).toBeTruthy();
+      await keyDownComposer(view, { key: "Enter" });
+      await waitFor(() => expect(deliveries).toEqual([expected]));
+    },
+  );
 
   test("enter queues and cmd-enter steers while running in enter mode with queueing enabled", async () => {
     resetStorage();

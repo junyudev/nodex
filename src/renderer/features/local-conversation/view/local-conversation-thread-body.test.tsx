@@ -1,3 +1,5 @@
+import { buildCodexSteeringCompareKey } from "../../../../shared/codex-conversation-state/codex-steering-compare";
+import { outgoingMessageOwner } from "../../conversation-launch/outgoing-message-owner";
 import { toast } from "@/components/ui/toast";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { act, fireEvent, waitFor } from "@testing-library/react";
@@ -690,13 +692,15 @@ describe("LocalConversationThreadBody", () => {
     restoreThreadRailLayoutGeometry();
   });
 
-  test("keeps first-submission presentation visible through normalized initial and multipart reset", async () => {
+  test("keeps an opening message and its steer in one Turn through a multipart handoff", async () => {
     const clientId = "first-submission-client";
     const prompt = "Keep the submitted message visible.";
+    const steerText = "Add this before the first reply starts.";
     const owner = new CodexTranscriptReadOwner({ hostId: "local", threadId: "thread_1" });
     const overlay = buildTurn({
       entityKey: `turn-local:${clientId}`,
       turnId: null,
+      clientUserMessageId: clientId,
       status: "inProgress",
       items: [
         buildUserEntry({
@@ -742,6 +746,34 @@ describe("LocalConversationThreadBody", () => {
     );
     const view = render(renderOwner(overlay));
     await waitFor(() => expect(view.getAllByText(prompt)).toHaveLength(1));
+    const attachmentUrl = "data:image/png;base64,AA==";
+    const steer = await act(async () =>
+      outgoingMessageOwner.begin({
+        originProjectId: null,
+        originSessionId: "session_1",
+        threadId: "thread_1",
+        prompt: steerText,
+        promptInput: { text: steerText, images: [{ source: attachmentUrl }] },
+        followUp: "steer",
+        steerTarget: { turnId: null, clientUserMessageId: clientId },
+      }),
+    );
+    const assertSameTurn = () => {
+      const opening = view.getAllByText(prompt);
+      const followUp = view.getAllByText(steerText);
+      expect(opening).toHaveLength(1);
+      expect(followUp).toHaveLength(1);
+      const openingTurn = opening[0]!.closest("[data-turn-key]");
+      expect(openingTurn).not.toBeNull();
+      expect(followUp[0]!.closest("[data-turn-key]")).toBe(openingTurn);
+    };
+    await waitFor(assertSameTurn);
+    const openingBubble = view.getByText(prompt).closest("[data-content-search-unit-key]");
+    const steerBubble = view.getByText(steerText).closest("[data-content-search-unit-key]");
+    expect(openingBubble).not.toBeNull();
+    expect(steerBubble).not.toBeNull();
+    const attachment = steerBubble?.querySelector("img");
+    expect(attachment?.getAttribute("src")).toBe(attachmentUrl);
     const hydration: Parameters<typeof createCodexCanonicalHydratedConversationState>[1] = {
       hostId: "local",
       model: "model",
@@ -791,7 +823,31 @@ describe("LocalConversationThreadBody", () => {
       hydration,
     );
     populated.turns[0]!.params.clientUserMessageId = clientId;
-    const snapshot = projectCodexTranscript(populated);
+    const steerInput = [
+      { type: "text" as const, text: steerText, text_elements: [] },
+      { type: "image" as const, url: attachmentUrl },
+    ];
+    const snapshot = projectCodexTranscript({
+      ...populated,
+      turns: populated.turns.map((turn) => ({
+        ...turn,
+        items: [
+          ...turn.items,
+          {
+            type: "steeringUserMessage",
+            id: "canonical-steer",
+            status: "accepted",
+            targetTurnId: "turn_1",
+            targetTurnStartedAtMs: null,
+            clientUserMessageId: steer.clientUserMessageId,
+            input: steerInput,
+            attachments: [],
+            restoreMessage: { context: { commentAttachments: [] } },
+            compareKey: buildCodexSteeringCompareKey(steerInput, []),
+          },
+        ],
+      })),
+    });
     await act(async () => {
       owner.applyEvent({ type: "reset-start", value: snapshot });
       owner.applyEvent({
@@ -811,8 +867,13 @@ describe("LocalConversationThreadBody", () => {
       owner.applyEvent({ type: "reset-commit" });
       await Promise.resolve();
     });
-    await waitFor(() => expect(view.getAllByText(prompt)).toHaveLength(1));
-    expect(view.container.querySelectorAll('[data-user-message-bubble="true"]')).toHaveLength(1);
+    await waitFor(assertSameTurn);
+    expect(view.getByText(prompt).closest("[data-content-search-unit-key]")).toBe(openingBubble);
+    expect(view.getByText(steerText).closest("[data-content-search-unit-key]")).toBe(steerBubble);
+    expect(steerBubble?.querySelector("img")).toBe(attachment);
+    await act(async () => {
+      outgoingMessageOwner.complete(steer.launchId);
+    });
     view.unmount();
   });
 

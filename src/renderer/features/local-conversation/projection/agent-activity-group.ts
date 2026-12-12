@@ -1,3 +1,4 @@
+import { readItemClientId } from "../../conversation-launch/outgoing-message-owner";
 import { isLocalExploration, toolExploration } from "./tool-metadata/tool-exploration";
 import { getIntl } from "@/lib/i18n";
 import type {
@@ -549,7 +550,9 @@ function resolveTranscriptBlockItemType(block: ThreadTranscriptBlockModel): stri
 
 function resolveTranscriptBlockRenderKey(block: ThreadTranscriptBlockModel, index: number): string {
   const itemType = resolveTranscriptBlockItemType(block);
-  const itemId = resolveConversationItemKeyId(block.entry);
+  const clientId = block.type === "userMessage" ? readItemClientId(block.entry) : undefined;
+  const itemId =
+    clientId === undefined ? resolveConversationItemKeyId(block.entry) : `client:${clientId}`;
   return `item:${itemType}:${itemId ?? index}`;
 }
 

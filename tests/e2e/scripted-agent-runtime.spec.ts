@@ -1261,12 +1261,23 @@ test("keeps a pasted image visible when steering a running Turn and after restar
         } else {
           await page.getByRole("button", { name: "Steer follow-up" }).click();
         }
-        // A click starts asynchronous image preparation. Wait for admission before
-        // releasing the initial response, or it could finish and start a second Run.
         await expect(composer).toHaveText("", { timeout: 20_000 });
         const bubble = page.locator("[data-user-message-bubble='true']", { hasText: steer });
         await expect(bubble).toBeVisible();
         await expectImage(page);
+        await expect(page.locator("[data-queued-follow-up-row]", { hasText: steer })).toHaveCount(
+          0,
+        );
+        // The bubble is immediate. Keep the first reply open until Codex accepts its input.
+        await expect
+          .poll(async () => {
+            const { projection } = (await readRuntimeConversation(page, target)).snapshot;
+            const row = projection.visibleTurnItems.find(
+              ({ item }) => item.type === "user_message" && item.text === steer,
+            )?.item;
+            return row?.type === "user_message" ? row.delivery : undefined;
+          })
+          .toBe("accepted");
         const admitted = await readRuntimeConversation(page, target);
         expect(admitted.snapshot.projection.runs).toHaveLength(1);
         expect(admitted.snapshot.projection.runs[0]?.status).toBe("running");

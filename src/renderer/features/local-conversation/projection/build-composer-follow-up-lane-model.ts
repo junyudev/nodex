@@ -2,10 +2,7 @@ import { defineMessages, getIntl, type IntlShape, type MessageDescriptor } from 
 import { RUNTIME_QUEUE_HOLD_MESSAGES } from "../queue-hold-copy";
 import type { CodexPromptInput, CodexQueuedFollowUpProjection } from "../../../lib/types";
 import type { OutgoingMessage } from "../../conversation-launch/outgoing-message-owner";
-import type {
-  ThreadComposerShellOutgoingFollowUpRowModel,
-  ThreadComposerShellQueuedFollowUpRowModel,
-} from "../thread-stage-types";
+import type { ThreadComposerShellQueuedFollowUpRowModel } from "../thread-stage-types";
 
 function count(input: readonly unknown[] | undefined): number {
   return input?.length ?? 0;
@@ -99,31 +96,8 @@ function resolveComposerFollowUpDisplayText(
       });
 }
 
-export function buildComposerOutgoingFollowUpRows(
-  followUps: readonly OutgoingMessage[],
-  intl: IntlShape = getIntl(),
-): ThreadComposerShellOutgoingFollowUpRowModel[] {
-  return followUps.flatMap((followUp) =>
-    followUp.followUp === null
-      ? []
-      : [
-          {
-            launchId: followUp.launchId,
-            clientUserMessageId: followUp.clientUserMessageId,
-            intent: followUp.followUp,
-            displayText: resolveComposerFollowUpDisplayText(
-              followUp.prompt,
-              followUp.promptInput ?? { text: followUp.prompt },
-              intl,
-            ),
-            failure: followUp.failure?.message ?? null,
-          },
-        ],
-  );
-}
-
 // The ledger keeps its original reason so its identity is independent of display language.
-function formatPausedReason(reason: string | null, intl: IntlShape): string | null {
+export function formatPausedReason(reason: string | null, intl: IntlShape): string | null {
   const message = Object.values(RUNTIME_QUEUE_HOLD_MESSAGES).find(
     (entry) => entry.defaultMessage === reason,
   );
@@ -133,22 +107,65 @@ function formatPausedReason(reason: string | null, intl: IntlShape): string | nu
 export function buildComposerQueuedFollowUpRows(
   projection: CodexQueuedFollowUpProjection,
   intl: IntlShape = getIntl(),
+  followUps: readonly OutgoingMessage[] = [],
+  visibilityCutoff = Infinity,
 ): ThreadComposerShellQueuedFollowUpRowModel[] {
-  return projection.entries.map((entry) => ({
-    ...(entry.canSendNow === undefined ? {} : { canSendNow: entry.canSendNow }),
-    followUpId: entry.followUpId,
-    threadId: entry.threadId,
-    prompt: entry.prompt,
-    ...(entry.promptInput ? { promptInput: entry.promptInput } : {}),
-    displayText: resolveComposerFollowUpDisplayText(entry.prompt, entry.promptInput, intl),
-    collaborationMode: entry.collaborationMode ?? null,
-    pausedReason: formatPausedReason(entry.pause?.reason ?? null, intl),
-    pauseKind: entry.pause?.kind ?? null,
-    isInFlight: projection.inFlightFollowUpId === entry.followUpId,
-    imagePreviewSource:
-      entry.promptInput.images?.[0]?.source ??
-      entry.promptInput.appshots?.[0]?.imageDataUrl ??
-      null,
-    ledgerRevision: projection.ledgerRevision,
-  }));
+  const submitted = new Map(followUps.map((row) => [row.clientUserMessageId, row]));
+  const isVisible = (entry: (typeof projection.entries)[number]) =>
+    entry.pause?.kind === "failed" ||
+    (submitted.get(entry.clientUserMessageId)?.queueVisible ??
+      entry.createdAtMs <= visibilityCutoff);
+  const previewSource = (input: CodexPromptInput) =>
+    input.images?.[0]?.source ?? input.appshots?.[0]?.imageDataUrl ?? null;
+  const durableIds = new Set(projection.entries.map((entry) => entry.clientUserMessageId));
+  const outgoing = followUps.flatMap((followUp): ThreadComposerShellQueuedFollowUpRowModel[] => {
+    if (
+      followUp.followUp !== "queue" ||
+      followUp.threadId === null ||
+      durableIds.has(followUp.clientUserMessageId)
+    )
+      return [];
+    const promptInput = followUp.promptInput ?? { text: followUp.prompt };
+    const image = previewSource(promptInput);
+    const visible = followUp.queueVisible || followUp.failure !== null;
+    if (!visible && !image) return [];
+    return [
+      {
+        threadId: followUp.threadId,
+        followUpId: followUp.clientUserMessageId,
+        clientUserMessageId: followUp.clientUserMessageId,
+        prompt: followUp.prompt,
+        promptInput,
+        displayText: resolveComposerFollowUpDisplayText(followUp.prompt, promptInput, intl),
+        imagePreviewSource: image,
+        optimisticImagePreviewSource: image,
+        ...(visible ? {} : { preloading: true as const }),
+        outgoing: { launchId: followUp.launchId, failure: followUp.failure?.message ?? null },
+      },
+    ];
+  });
+  return [
+    ...projection.entries
+      .filter((entry) => isVisible(entry) || previewSource(entry.promptInput) !== null)
+      .map((entry) => ({
+        ...(isVisible(entry) ? {} : { preloading: true as const }),
+        ...(entry.canSendNow === undefined ? {} : { canSendNow: entry.canSendNow }),
+        followUpId: entry.followUpId,
+        clientUserMessageId: entry.clientUserMessageId,
+        threadId: entry.threadId,
+        prompt: entry.prompt,
+        ...(entry.promptInput ? { promptInput: entry.promptInput } : {}),
+        displayText: resolveComposerFollowUpDisplayText(entry.prompt, entry.promptInput, intl),
+        collaborationMode: entry.collaborationMode ?? null,
+        pausedReason: formatPausedReason(entry.pause?.reason ?? null, intl),
+        pauseKind: entry.pause?.kind ?? null,
+        isInFlight: projection.inFlightFollowUpId === entry.followUpId,
+        imagePreviewSource: previewSource(entry.promptInput),
+        optimisticImagePreviewSource: previewSource(
+          submitted.get(entry.clientUserMessageId)?.promptInput ?? { text: "" },
+        ),
+        ledgerRevision: projection.ledgerRevision,
+      })),
+    ...outgoing,
+  ];
 }

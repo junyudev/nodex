@@ -607,6 +607,8 @@ export interface ThreadStageActions {
   onSteerPrompt: (
     input: Omit<CodexSteerTurnInput, "threadId"> & {
       readonly submissionIdentity?: import("../conversation-launch/outgoing-message-owner").OutgoingMessageSubmission;
+      readonly ready?: Promise<void>;
+      readonly submittedPresentation?: WorkbenchSubmitPresentation;
     },
   ) => Promise<void>;
   onInterruptTurn: (turnId?: string) => Promise<void>;
@@ -637,11 +639,6 @@ export interface ThreadStageActions {
    * finds it ready. Cheap to call repeatedly; a chat that cannot prepare ahead ignores it.
    */
   onPrewarm?: () => void;
-  /**
-   * The chat admits a queued or steering follow-up under the identity the composer gives it, so
-   * the follow-up can show beside the composer until the chat's own row for it appears.
-   */
-  readonly followUpsKeepIdentity?: boolean;
   onEnqueueQueuedFollowUp: (
     threadId: string,
     prompt: string,
@@ -650,6 +647,7 @@ export interface ThreadStageActions {
       collaborationMode?: CodexCollaborationModeKind | null;
       promptInput?: CodexPromptInput;
       submissionIdentity?: import("../conversation-launch/outgoing-message-owner").OutgoingMessageSubmission;
+      ready?: Promise<void>;
     },
   ) => Promise<void>;
   onSendCapturedFollowUp: ThreadStageActions["onEnqueueQueuedFollowUp"];
@@ -1325,18 +1323,13 @@ export interface ThreadComposerShellPendingRequestModel {
   requestItem?: CodexConversationItem | null;
 }
 
-/** A follow-up the person sent that the chat's queue or reply has not shown yet. */
-export interface ThreadComposerShellOutgoingFollowUpRowModel {
-  readonly launchId: string;
-  readonly clientUserMessageId: string;
-  readonly intent: "queue" | "steer";
-  readonly displayText: string;
-  /** Why it did not reach the chat; the row stays until the person dismisses it. */
-  readonly failure: string | null;
-}
-
 export interface ThreadComposerShellQueuedFollowUpRowModel {
+  /** An image mounts during the visibility delay so its bytes can resolve and decode. */
+  readonly preloading?: true;
+  readonly optimisticImagePreviewSource?: string | null;
   readonly canSendNow?: boolean;
+  readonly clientUserMessageId?: string;
+  readonly outgoing?: { readonly launchId: string; readonly failure: string | null };
   followUpId: string;
   threadId: string;
   prompt: string;
@@ -1356,9 +1349,9 @@ export type ThreadComposerShellBackgroundAgentRowModel =
 export interface ThreadComposerShellModel {
   activeRequest: ThreadComposerShellPendingRequestModel | null;
   backgroundRequest: ThreadComposerShellPendingRequestModel | null;
-  outgoingFollowUpRows: readonly ThreadComposerShellOutgoingFollowUpRowModel[];
   queuedFollowUpRows: ThreadComposerShellQueuedFollowUpRowModel[];
   queuedFollowUpStatus?: "loading" | "ready" | "error";
+  queuedFollowUpPause?: import("../../../shared/codex-queued-follow-up-state").CodexQueuedFollowUpPause;
   queuedFollowUpLedgerRevision?: number;
   queuedFollowUpError?: string | null;
   queuedFollowUpHasPreviousPage?: boolean;

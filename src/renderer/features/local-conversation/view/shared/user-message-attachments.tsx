@@ -325,17 +325,26 @@ function useUserMessageImage(attachment: CodexUserImageAttachment) {
   return { gallery, src, isLoading, isError };
 }
 
-function UserImageAttachment({ attachment }: { attachment: CodexUserImageAttachment }) {
+function UserImageAttachment({
+  attachment,
+  retainPreview,
+}: {
+  attachment: CodexUserImageAttachment;
+  retainPreview: boolean;
+}) {
   const intl = useIntl();
   const { gallery, src, isLoading, isError } = useUserMessageImage(attachment);
+  const [lastPreview, setLastPreview] = useState(src);
+  if (src && lastPreview !== src) setLastPreview(src);
+  const display = retainPreview && isLoading ? lastPreview : src;
   const showMenu = useUserImageMenu(attachment, isError ? null : src);
 
   return (
     <span className="contents" onContextMenu={showMenu}>
       <ConversationImageThumbnail
-        src={src}
+        src={display}
         isError={isError}
-        isLoading={isLoading}
+        isLoading={isLoading && !display}
         alt={intl.formatMessage({
           id: "conversation.userMessageAttachments.userAttachment",
           defaultMessage: "User attachment",
@@ -647,16 +656,23 @@ export function UserMessageImageGallery({
 export function UserAttachmentStrip({
   attachments,
   unavailableImages = NO_UNAVAILABLE_IMAGES,
+  preserveMessageIdentity = false,
 }: {
   attachments: CodexUserAttachment[];
   unavailableImages?: readonly CodexUnavailableImage[];
+  /** The same submitted message can acquire canonical attachment addresses after delivery. */
+  preserveMessageIdentity?: boolean;
 }) {
   const gallery = useContext(UserMessageImagesContext);
   if (attachments.length === 0 && unavailableImages.length === 0) return null;
   if (!gallery)
     return (
       <UserMessageImageGallery attachments={attachments} text="">
-        <UserAttachmentStrip attachments={attachments} unavailableImages={unavailableImages} />
+        <UserAttachmentStrip
+          attachments={attachments}
+          unavailableImages={unavailableImages}
+          preserveMessageIdentity={preserveMessageIdentity}
+        />
       </UserMessageImageGallery>
     );
 
@@ -673,13 +689,18 @@ export function UserAttachmentStrip({
       )}
       data-user-attachment-strip="true"
     >
-      {attachments.map((attachment) =>
-        attachment.type === "file" ? (
-          <UserFileAttachmentChip key={attachment.id} attachment={attachment} />
+      {attachments.map((attachment, index) => {
+        const key = preserveMessageIdentity ? `${attachment.type}:${index}` : attachment.id;
+        return attachment.type === "file" ? (
+          <UserFileAttachmentChip key={key} attachment={attachment} />
         ) : (
-          <UserImageAttachment key={attachment.id} attachment={attachment} />
-        ),
-      )}
+          <UserImageAttachment
+            key={key}
+            attachment={attachment}
+            retainPreview={preserveMessageIdentity}
+          />
+        );
+      })}
       {unavailableImages.map((image, index) => (
         <UnavailableImageChip key={`${image.sourcePath}:${index}`} image={image} />
       ))}

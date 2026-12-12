@@ -1,4 +1,9 @@
-import type { CodexConversationTurn, CodexPromptInput, CodexUserAttachment } from "../../lib/types";
+import type {
+  CodexConversationItem,
+  CodexConversationTurn,
+  CodexPromptInput,
+  CodexUserAttachment,
+} from "../../lib/types";
 import { createUuidV7 } from "../../../shared/uuid-v7";
 import type { CodexTranscriptStructure } from "../local-conversation/normalized-transcript-read-owner";
 import { markOutgoingMessageEntrance } from "./outgoing-message-entrance";
@@ -42,11 +47,12 @@ export interface OutgoingMessageFailure {
 export interface OutgoingMessage extends OutgoingMessageIdentity {
   /** The message starts a new chat; its target has no Thread until the launch adopts one. */
   readonly launch: boolean;
-  /**
-   * A follow-up to a reply in progress, which waits beside the composer instead of the
-   * transcript: queued after the reply or steering it. Null for a message that starts a reply.
-   */
+  /** A follow-up keeps the delivery action selected at submission. */
   readonly followUp: OutgoingFollowUpIntent | null;
+  readonly steerTarget: OutgoingSteerTarget | null;
+  readonly steerAdmissionStarted?: true;
+  readonly queueVisible: boolean;
+  readonly queueAdmissionSequence?: number;
   readonly originProjectId: string | null;
   readonly originSessionId: string;
   readonly targetProjectId: string | null;
@@ -63,8 +69,17 @@ export interface OutgoingMessage extends OutgoingMessageIdentity {
 
 export type OutgoingFollowUpIntent = "queue" | "steer";
 
+interface OutgoingSteerTarget {
+  readonly turnId: string | null;
+  readonly clientUserMessageId: string | null;
+  readonly entityKey?: string;
+}
+
+export const QUEUE_VISIBILITY_DELAY_MS = 250;
+
 export interface OutgoingMessagesSnapshot {
   readonly submissions: readonly OutgoingMessage[];
+  readonly confirmedQueueTimes?: ReadonlyMap<string, number>;
 }
 
 export interface OutgoingMessagePresentationTarget {
@@ -83,6 +98,7 @@ export interface BeginOutgoingMessageInput {
   readonly threadId?: string;
   /** A follow-up to the chat's reply in progress; requires `threadId`. */
   readonly followUp?: OutgoingFollowUpIntent;
+  readonly steerTarget?: OutgoingSteerTarget;
   /** Commands that survive a panel remount retain their original admission identity. */
   readonly identity?: OutgoingMessageIdentity & { readonly acceptedAt: number };
 }
@@ -100,7 +116,15 @@ function submissionNow(): number {
 type OutgoingMessagePatch = Partial<
   Pick<
     OutgoingMessage,
-    "targetProjectId" | "targetSessionId" | "threadId" | "clientThreadId" | "phase" | "failure"
+    | "targetProjectId"
+    | "targetSessionId"
+    | "threadId"
+    | "clientThreadId"
+    | "phase"
+    | "failure"
+    | "queueVisible"
+    | "queueAdmissionSequence"
+    | "steerAdmissionStarted"
   >
 >;
 
@@ -254,7 +278,12 @@ export function buildOutgoingMessagePresentationTurn(
         status: failed ? "failed" : "completed",
         source: "live",
         markdownText: submission.promptInput?.text ?? submission.prompt,
-        deliveryStatus: failed ? ("not-sent" as const) : ("pending" as const),
+        ...(submission.followUp === "steer" ? { steeringStatus: "pending" as const } : {}),
+        ...(failed
+          ? { deliveryStatus: "not-sent" as const }
+          : submission.followUp !== "steer"
+            ? { deliveryStatus: "pending" as const }
+            : {}),
         ...(userAttachments.length > 0 ? { userAttachments } : {}),
         ...(submission.promptInput?.commentAttachments?.length
           ? { commentAttachments: [...submission.promptInput.commentAttachments] }
@@ -325,23 +354,109 @@ export function selectOutgoingFollowUps(
   return result;
 }
 
-/** Whether any of the chat's turns holds the person's message, as its opening or within it. */
-export function hasCanonicalClientMessage(
+export function readItemClientId(item: CodexConversationItem): string | undefined {
+  if (item.semanticKind !== "userMessage" && item.kind !== "userMessage") return;
+  const raw = item.rawItem as { clientId?: string; clientUserMessageId?: string } | undefined;
+  const clientId = raw?.clientId ?? raw?.clientUserMessageId;
+  return typeof clientId === "string" && clientId.length > 0 ? clientId : undefined;
+}
+
+export interface CanonicalFollowUpTurn {
+  readonly entityKey?: string;
+  readonly turnId: string | null;
+  readonly clientUserMessageId?: string | null;
+  readonly messages: readonly { readonly clientId: string; readonly accepted: boolean }[];
+}
+
+export function readLegacyFollowUpTurns(
   turns: readonly CodexConversationTurn[],
-  clientUserMessageId: string,
-): boolean {
-  return turns.some(
-    (turn) =>
-      turn.turnId !== null &&
-      (turn.clientUserMessageId === clientUserMessageId ||
-        turn.items.some(
-          (item) =>
-            (item.semanticKind === "userMessage" || item.kind === "userMessage") &&
-            typeof item.rawItem === "object" &&
-            item.rawItem !== null &&
-            (item.rawItem as { readonly clientId?: unknown }).clientId === clientUserMessageId,
-        )),
-  );
+): CanonicalFollowUpTurn[] {
+  return turns.map((turn) => ({
+    entityKey: turn.entityKey,
+    turnId: turn.turnId,
+    clientUserMessageId: turn.clientUserMessageId,
+    messages: turn.items.flatMap((item) => {
+      const clientId = readItemClientId(item);
+      return clientId
+        ? [
+            {
+              clientId,
+              accepted: item.steeringStatus !== "pending" || item.userInputIntent !== undefined,
+            },
+          ]
+        : [];
+    }),
+  }));
+}
+
+/** The committed transcript and queue decide which local follow-ups still need presentation. */
+export function projectOutgoingFollowUps(input: {
+  readonly followUps: readonly OutgoingMessage[];
+  readonly turns: readonly CanonicalFollowUpTurn[];
+  readonly openingTurn?: CodexConversationTurn | null;
+  readonly durableQueueRevision?: number;
+  readonly durableQueue?: readonly {
+    readonly clientUserMessageId: string;
+    readonly mature: boolean;
+  }[];
+}) {
+  const turns =
+    input.openingTurn &&
+    !input.turns.some((turn) => turn.clientUserMessageId === input.openingTurn?.clientUserMessageId)
+      ? [...input.turns, ...readLegacyFollowUpTurns([input.openingTurn])]
+      : input.turns;
+  const transcript = new Map<string, boolean>();
+  for (const turn of input.turns) {
+    if (turn.clientUserMessageId) transcript.set(turn.clientUserMessageId, turn.turnId !== null);
+    for (const message of turn.messages)
+      transcript.set(
+        message.clientId,
+        transcript.get(message.clientId) === true || message.accepted,
+      );
+  }
+  const queue = new Map(input.durableQueue?.map((row) => [row.clientUserMessageId, row.mature]));
+  const steers = new Map<string | null, CodexConversationItem[]>();
+  const detached: CodexConversationTurn[] = [];
+  const outgoingQueue: OutgoingMessage[] = [];
+  const retire: string[] = [];
+  for (const submission of input.followUps) {
+    const id = submission.clientUserMessageId;
+    if (transcript.has(id)) {
+      if (transcript.get(id) === true) retire.push(id);
+      continue;
+    }
+    if (submission.followUp === "queue") {
+      if (
+        (queue.get(id) === true && (submission.queueVisible || submission.failure)) ||
+        (submission.queueAdmissionSequence !== undefined &&
+          input.durableQueueRevision !== undefined &&
+          input.durableQueueRevision >= submission.queueAdmissionSequence &&
+          !queue.has(id))
+      )
+        retire.push(id);
+      else outgoingQueue.push(submission);
+      continue;
+    }
+    if (submission.followUp !== "steer") continue;
+    const target = submission.steerTarget;
+    const turn = turns.find((candidate) =>
+      target?.turnId != null
+        ? target.turnId === candidate.turnId
+        : target?.clientUserMessageId != null
+          ? target.clientUserMessageId === candidate.clientUserMessageId
+          : target?.entityKey !== undefined && candidate.entityKey === target.entityKey,
+    );
+    const optimistic = buildOutgoingMessagePresentationTurn(submission);
+    if (!turn) {
+      detached.push(submission.failure ? optimistic : { ...optimistic, status: "completed" });
+      continue;
+    }
+    const key = turn.entityKey ?? turn.turnId;
+    const items = steers.get(key) ?? [];
+    items.push(optimistic.items[0]!);
+    steers.set(key, items);
+  }
+  return { steers, detached, outgoingQueue, retire };
 }
 
 export function projectOutgoingMessageTurns(
@@ -362,12 +477,18 @@ export interface OutgoingMessageOwner {
   readonly begin: (input: BeginOutgoingMessageInput) => OutgoingMessageHandle;
   readonly update: (launchId: string, patch: OutgoingMessagePatch) => void;
   readonly fail: (launchId: string, failure: OutgoingMessageFailure) => void;
+  readonly rejectDependentSteers: (
+    openingMessageId: string,
+    failure: OutgoingMessageFailure,
+    onlyWaiting?: boolean,
+  ) => void;
   readonly complete: (launchId: string) => void;
   /** Retires the message its chat now holds elsewhere, such as in its queue. */
   readonly retire: (clientUserMessageId: string) => void;
+  readonly admitQueue: (clientUserMessageId: string, sequence: number) => void;
   /**
-   * Runs one chat's deliveries in the order the person made them: a follow-up or a stop waits
-   * for the send before it, so nothing overtakes a message that is still on its way.
+   * Orders submissions whose admission depends on an earlier message in the same chat.
+   * Stop takes its place after earlier admissions, which release the lane before steering delivery.
    */
   readonly deliver: <T>(threadId: string, delivery: () => Promise<T>) => Promise<T>;
   readonly projectTurns: (
@@ -384,10 +505,20 @@ export function createOutgoingMessageOwner(
   const now = dependencies.now ?? submissionNow;
   const listeners = new Set<() => void>();
   const deliveryTails = new Map<string, Promise<void>>();
+  const queueTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const receiptTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  let confirmedQueueTimes = new Map<string, number>();
+  const clearQueueTimer = (launchId: string) => {
+    clearTimeout(queueTimers.get(launchId));
+    queueTimers.delete(launchId);
+  };
   let snapshot = EMPTY_SNAPSHOT;
 
   const publish = (submissions: readonly OutgoingMessage[]): void => {
-    snapshot = Object.freeze({ submissions: Object.freeze([...submissions]) });
+    snapshot = Object.freeze({
+      submissions: Object.freeze([...submissions]),
+      ...(confirmedQueueTimes.size ? { confirmedQueueTimes } : {}),
+    });
     for (const listener of listeners) listener();
   };
 
@@ -442,6 +573,8 @@ export function createOutgoingMessageOwner(
         clientUserMessageId,
         launch: threadId === null,
         followUp,
+        steerTarget: input.steerTarget ?? null,
+        queueVisible: false,
         originProjectId: input.originProjectId,
         originSessionId: input.originSessionId,
         targetProjectId: input.originProjectId,
@@ -458,6 +591,16 @@ export function createOutgoingMessageOwner(
       // Marked before it is published, so its first row already enters with motion.
       markOutgoingMessageEntrance(clientUserMessageId);
       publish([...retained, submission]);
+      if (followUp === "queue") {
+        clearQueueTimer(launchId);
+        queueTimers.set(
+          launchId,
+          setTimeout(() => {
+            queueTimers.delete(launchId);
+            update(launchId, { queueVisible: true });
+          }, QUEUE_VISIBILITY_DELAY_MS),
+        );
+      }
       return {
         launchId,
         clientUserMessageId,
@@ -468,19 +611,55 @@ export function createOutgoingMessageOwner(
     },
     update,
     fail: (launchId, failure) => update(launchId, { phase: "failed", failure }),
+    rejectDependentSteers: (openingMessageId, failure, onlyWaiting) => {
+      for (const submission of snapshot.submissions) {
+        if (
+          submission.followUp === "steer" &&
+          (!onlyWaiting || !submission.steerAdmissionStarted) &&
+          submission.steerTarget?.turnId === null &&
+          submission.steerTarget.clientUserMessageId === openingMessageId
+        )
+          update(submission.launchId, { phase: "failed", failure });
+      }
+    },
     complete: (launchId) => {
+      clearQueueTimer(launchId);
       const submissions = snapshot.submissions.filter(
         (submission) => submission.launchId !== launchId,
       );
       if (submissions.length === snapshot.submissions.length) return;
       publish(submissions);
     },
-    retire: (clientUserMessageId) => {
-      const submissions = snapshot.submissions.filter(
-        (submission) => submission.clientUserMessageId !== clientUserMessageId,
+    admitQueue: (clientUserMessageId, queueAdmissionSequence) => {
+      const row = snapshot.submissions.find(
+        (submission) =>
+          submission.clientUserMessageId === clientUserMessageId && submission.followUp === "queue",
       );
-      if (submissions.length === snapshot.submissions.length) return;
-      publish(submissions);
+      if (row) update(row.launchId, { queueAdmissionSequence });
+    },
+    retire: (clientUserMessageId) => {
+      const submission = snapshot.submissions.find(
+        (row) => row.clientUserMessageId === clientUserMessageId,
+      );
+      if (!submission) return;
+      clearQueueTimer(submission.launchId);
+      if (submission.followUp === "queue") {
+        // The row may be off-page. Keep only the submission time through the presentation delay.
+        confirmedQueueTimes = new Map(confirmedQueueTimes).set(
+          clientUserMessageId,
+          submission.acceptedAt,
+        );
+        receiptTimers.set(
+          clientUserMessageId,
+          setTimeout(() => {
+            receiptTimers.delete(clientUserMessageId);
+            confirmedQueueTimes = new Map(confirmedQueueTimes);
+            confirmedQueueTimes.delete(clientUserMessageId);
+            publish(snapshot.submissions);
+          }, QUEUE_VISIBILITY_DELAY_MS),
+        );
+      }
+      publish(snapshot.submissions.filter((row) => row !== submission));
     },
     deliver: (threadId, delivery) => {
       const delivered = (deliveryTails.get(threadId) ?? Promise.resolve()).then(delivery);
@@ -499,6 +678,11 @@ export function createOutgoingMessageOwner(
     dispose: () => {
       listeners.clear();
       deliveryTails.clear();
+      for (const timer of queueTimers.values()) clearTimeout(timer);
+      queueTimers.clear();
+      for (const timer of receiptTimers.values()) clearTimeout(timer);
+      receiptTimers.clear();
+      confirmedQueueTimes = new Map();
       snapshot = EMPTY_SNAPSHOT;
     },
   };

@@ -1,3 +1,7 @@
+import {
+  admitOutgoingTurn,
+  outgoingMessageOwner,
+} from "../conversation-launch/outgoing-message-owner";
 import { composerDraftIntents } from "@/lib/composer-draft-intents";
 import type { useCodexAppServerControl } from "./local-conversation-store";
 import { composeNativeThreadStageActions } from "./native-thread-stage-actions";
@@ -23,6 +27,7 @@ export function createRemoteCodexStageActions(input: {
     return threadId;
   };
   const project = projectId === null ? {} : { projectId };
+  const deliver = <T>(send: () => Promise<T>) => outgoingMessageOwner.deliver(threadId, send);
   return composeNativeThreadStageActions(input.host, {
     onCaptureSubmissionPresentation: control.captureSubmissionPresentation,
     onCollaborationModeChange: async (collaborationMode) => {
@@ -43,30 +48,37 @@ export function createRemoteCodexStageActions(input: {
         serviceTier: selection.serviceTier,
       });
     },
-    onSendPrompt: async (prompt, options) => {
-      const { ready, submissionIdentity, ...turn }: NonNullable<typeof options> = options ?? {};
-      await ready;
-      const first = input.onSideChatTitle && control.readConversationTurnCount(threadId) === 0;
-      // The native owner's optimistic turn keeps the composer's identity, so they show as one.
-      await control.startTurn(
-        threadId,
-        prompt,
-        { ...project, ...turn },
-        turn.submittedPresentation,
+    onSendPrompt: (prompt, options) =>
+      admitOutgoingTurn(threadId, async (onAdmitted) => {
+        const { ready, submissionIdentity, ...turn }: NonNullable<typeof options> = options ?? {};
+        await ready;
+        const first = input.onSideChatTitle && control.readConversationTurnCount(threadId) === 0;
+        // The native owner's optimistic turn keeps the composer's identity, so they show as one.
+        await control.startTurn(
+          threadId,
+          prompt,
+          { ...project, ...turn },
+          turn.submittedPresentation,
+          submissionIdentity,
+          onAdmitted,
+        );
+        if (!first) return;
+        const text = turn.promptInput?.text ?? splitCodexPromptAgentConfigLines(prompt).text;
+        const title = sideChatRequestTitle(text);
+        if (title !== null) input.onSideChatTitle?.(title);
+      }),
+    onSteerPrompt: ({ submissionIdentity, ready, submittedPresentation, ...steer }) =>
+      control.steerFollowUp(
+        { ...steer, threadId },
         submissionIdentity,
-      );
-      if (!first) return;
-      const text = turn.promptInput?.text ?? splitCodexPromptAgentConfigLines(prompt).text;
-      const title = sideChatRequestTitle(text);
-      if (title !== null) input.onSideChatTitle?.(title);
-    },
-    onSteerPrompt: async (request) => {
-      // A native steer takes its identity from Main.
-      const { submissionIdentity: _submission, ...steer } = request;
-      await control.steerTurn({ ...steer, threadId });
-    },
+        submittedPresentation,
+        ready,
+      ),
     onInterruptTurn: async (turnId) => {
-      await control.interruptTurn(threadId, turnId);
+      const { stopped } = await deliver(async () => ({
+        stopped: control.interruptTurn(threadId, turnId),
+      }));
+      await stopped;
     },
     onContinueAfterFailure: async (turnId) => {
       await control.continueFailedTurn(threadId, turnId, control.captureSubmissionPresentation());
@@ -90,15 +102,16 @@ export function createRemoteCodexStageActions(input: {
     onResolvePlanImplementationRequest: async (requested, turnId) => {
       await control.removePlanImplementationRequest(requireThread(requested), turnId);
     },
-    onEnqueueQueuedFollowUp: async (requested, prompt, options) => {
-      // A native queued message takes its identity from Main.
-      const { submissionIdentity: _submission, ...queued }: NonNullable<typeof options> =
-        options ?? {};
-      await control.enqueueQueuedFollowUp(requireThread(requested), prompt, {
-        ...project,
-        ...queued,
-      });
-    },
+    onEnqueueQueuedFollowUp: (requested, prompt, options) =>
+      deliver(async () => {
+        const { submissionIdentity, ready, ...queued } = options ?? {};
+        await ready;
+        await control.enqueueQueuedFollowUp(requireThread(requested), prompt, {
+          ...project,
+          ...queued,
+          clientUserMessageId: submissionIdentity?.clientUserMessageId,
+        });
+      }),
     onSendCapturedFollowUp: async (requested, prompt, options) => {
       await control.sendCapturedFollowUp(requireThread(requested), prompt, {
         ...project,

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { act, fireEvent, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, renderHook, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { NodexTooltipProvider as TooltipProvider } from "@/components/ui/tooltip";
 import type { ThreadFooterModel, ThreadStageActions } from "../../thread-stage-types";
@@ -12,6 +12,7 @@ import {
   LocalConversationAboveComposerPortalHost,
   LocalConversationAboveComposerQueuePortalHost,
 } from "../local-conversation-above-composer-portal";
+import { useQueueVisibilityCutoff } from "../../../conversation-launch/use-outgoing-message";
 import { LocalConversationComposerShell } from "./local-conversation-composer-shell";
 import { RendererStateProvider } from "@/app-providers";
 import { TestThreadRouteScopePath } from "@/test/maitai-scope-harness";
@@ -223,7 +224,6 @@ describe("LocalConversationComposerShell", () => {
         ...base,
         composerShell: {
           ...base.composerShell,
-          outgoingFollowUpRows: [],
           queuedFollowUpRows: rows.slice(page * 25, page * 25 + 25),
           queuedFollowUpHasPreviousPage: page > 0,
           queuedFollowUpHasNextPage: page === 0,
@@ -280,6 +280,164 @@ describe("LocalConversationComposerShell", () => {
       fireEvent.click(view.getByRole("button", { name: /^Previous$/ }));
     });
     await waitFor(() => expect(view.getByText("Queued prompt 0")).toBeTruthy());
+  });
+
+  test("a mature row arriving after the footer was idle is visible on that render", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(1_000);
+      const { result, rerender } = renderHook(({ rows }) => useQueueVisibilityCutoff(rows), {
+        initialProps: { rows: [] as { createdAtMs: number }[] },
+      });
+      vi.setSystemTime(2_000);
+      rerender({ rows: [{ createdAtMs: 1_500 }, { createdAtMs: 1_900 }] });
+      expect(result.current).toBe(1_500);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("preloads the submitted thumbnail through a fast save and only shows a definite failure", async () => {
+    installComposerShellWindowApi();
+    const base = buildComposerShellModel();
+    const row = base.composerShell.queuedFollowUpRows[0]!;
+    const good = "data:image/png;base64,AA==";
+    const saved = "data:image/png;base64,AQ==";
+    const bad = "data:image/png;base64,invalid";
+    let finishSubmitted: () => void = () => {};
+    const submittedDecode = new Promise<void>((resolve) => {
+      finishSubmitted = resolve;
+    });
+    const submitted = vi.fn(() => submittedDecode);
+    let finishSaved: () => void = () => {};
+    const savedDecode = new Promise<void>((resolve) => {
+      finishSaved = resolve;
+    });
+    let rejectDecode: (error: Error) => void = () => {};
+    const replacement = new Promise<void>((_resolve, reject) => {
+      rejectDecode = reject;
+    });
+    vi.stubGlobal(
+      "Image",
+      class {
+        src = "";
+        decode() {
+          return this.src === good ? submitted() : this.src === saved ? savedDecode : replacement;
+        }
+      },
+    );
+    try {
+      function PreviewQueue() {
+        const [state, setState] = useState<"submitted" | "saved" | "visible" | "edited">(
+          "submitted",
+        );
+        return (
+          <>
+            <button
+              type="button"
+              onClick={() =>
+                setState(state === "submitted" ? "saved" : state === "saved" ? "visible" : "edited")
+              }
+            >
+              Advance
+            </button>
+            <LocalConversationAboveComposerQueuePortalHost conversationId={base.threadId} />
+            <LocalConversationComposerShell
+              actions={buildActions()}
+              model={{
+                ...base,
+                composerShell: {
+                  ...base.composerShell,
+                  queuedFollowUpRows: [
+                    {
+                      ...row,
+                      imagePreviewSource:
+                        state === "edited" ? bad : state === "submitted" ? good : saved,
+                      ...(state === "submitted" ? { optimisticImagePreviewSource: good } : {}),
+                      ...(state === "submitted" || state === "saved"
+                        ? { preloading: true as const }
+                        : {}),
+                    },
+                  ],
+                },
+              }}
+            />
+          </>
+        );
+      }
+      const view = render(
+        <TestQueryProvider>
+          <RendererStateProvider>
+            <TestThreadRouteScopePath>
+              <TooltipProvider>
+                <PreviewQueue />
+              </TooltipProvider>
+            </TestThreadRouteScopePath>
+          </RendererStateProvider>
+        </TestQueryProvider>,
+      );
+      await settleAsyncRender();
+      expect(submitted).toHaveBeenCalled();
+      expect(view.queryByRole("img", { name: "Image attachment" })).toBeNull();
+      const advance = () =>
+        act(async () => {
+          fireEvent.click(view.getByRole("button", { name: "Advance" }));
+        });
+      await advance(); // The saved source arrives before the optimistic decode completes.
+      await act(async () => {
+        finishSubmitted();
+      });
+      await advance(); // First visible frame, using the decoded submission.
+      expect(view.getByRole("img", { name: "Image attachment" }).getAttribute("src")).toBe(good);
+      await act(async () => {
+        finishSaved();
+      });
+      expect(view.getByRole("img", { name: "Image attachment" }).getAttribute("src")).toBe(saved);
+      await advance();
+      expect(view.getByRole("img", { name: "Image attachment" }).getAttribute("src")).toBe(saved);
+      await act(async () => {
+        rejectDecode(new Error("Image could not be decoded"));
+      });
+      expect(view.getByRole("img", { name: "Image attachment" }).getAttribute("src")).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  test("shows the queued message actions and image from the first pending frame", async () => {
+    installComposerShellWindowApi();
+    const base = buildComposerShellModel();
+    const row = base.composerShell.queuedFollowUpRows[0]!;
+    const imagePreviewSource = "data:image/png;base64,AA==";
+    const send = vi.fn(async () => {});
+    const view = renderComposerShell(
+      {
+        ...base,
+        composerShell: {
+          ...base.composerShell,
+          queuedFollowUpRows: [
+            { ...row, imagePreviewSource, outgoing: { launchId: "pending", failure: null } },
+          ],
+        },
+      },
+      buildActions({ onSendQueuedFollowUpNow: send }),
+    );
+    await settleAsyncRender();
+    expect(view.getByRole("img", { name: "Image attachment" }).getAttribute("src")).toBe(
+      imagePreviewSource,
+    );
+    for (const name of [
+      "Submit without interrupting the model",
+      "Delete queued message",
+      "Queued message actions",
+    ]) {
+      const button = view.getByRole("button", { name }) as HTMLButtonElement;
+      expect(button.getAttribute("aria-disabled")).toBe("true");
+      await act(async () => {
+        fireEvent.click(button);
+      });
+    }
+    expect(send).not.toHaveBeenCalled();
   });
 
   test("renders interruption pause and resumes only the queued-follow-up lane", async () => {

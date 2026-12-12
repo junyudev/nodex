@@ -1,3 +1,4 @@
+import { readLegacyFollowUpTurns } from "../conversation-launch/outgoing-message-owner";
 import { useMemo } from "react";
 import type { CodexConversationSnapshot, CodexConversationTurn } from "../../../shared/types";
 import { areStructurallyEqual } from "../../../shared/structural-equality";
@@ -63,6 +64,21 @@ function equalBodyMetadata(left: BodyMetadata | null, right: BodyMetadata | null
     areStructurallyEqual(left.requests, right.requests) &&
     areStructurallyEqual(left.canonicalRequests, right.canonicalRequests)
   );
+}
+
+/** A read-owned snapshot keeps transcript suppression and acknowledgement on the same revision. */
+export function readConversationFollowUpTurns(
+  structure: CodexTranscriptStructure | null,
+  fallback: readonly CodexConversationTurn[],
+) {
+  return structure
+    ? structure.turns.map(({ entityKey, value: { details }, userMessageIdentities }) => ({
+        entityKey,
+        turnId: details.turnId,
+        clientUserMessageId: details.params.clientUserMessageId,
+        messages: userMessageIdentities ?? [],
+      }))
+    : readLegacyFollowUpTurns(fallback);
 }
 
 /** These facades carry row metadata. An explicit item read resolves against the current owner. */

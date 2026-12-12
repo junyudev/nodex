@@ -46,6 +46,10 @@ export interface CodexTranscriptStructure extends CodexTranscriptMetadata {
     readonly value: CodexTranscriptTurn;
     readonly itemIds: readonly (string | undefined)[];
     readonly hasUserMessage: boolean;
+    readonly userMessageIdentities: readonly {
+      readonly clientId: string;
+      readonly accepted: boolean;
+    }[];
     readonly hasAssistantMessage: boolean;
     readonly hasMcpApp: boolean;
     readonly isStartupPrewarm: boolean;
@@ -1127,6 +1131,8 @@ export class CodexTranscriptReadOwner {
       let hasUserMessage =
         value.details.params.input.length > 0 ||
         (newSlots !== undefined && cached?.row.hasUserMessage === true);
+      const userMessageIdentities =
+        newSlots === undefined ? [] : [...(cached?.row.userMessageIdentities ?? [])];
       let hasAssistantMessage = newSlots !== undefined && cached?.row.hasAssistantMessage === true;
       let hasMcpApp = newSlots !== undefined && cached?.row.hasMcpApp === true;
       let isStartupPrewarm = value.details.params.input.some(
@@ -1162,6 +1168,16 @@ export class CodexTranscriptReadOwner {
           lastWorkItemId = item.id;
           lastWorkItemIndex = index;
         }
+        if (item?.type === "userMessage" && item.clientId)
+          userMessageIdentities.push({
+            clientId: item.clientId,
+            accepted: value.details.turnId !== null,
+          });
+        if (item?.type === "steeringUserMessage" && item.clientUserMessageId)
+          userMessageIdentities.push({
+            clientId: item.clientUserMessageId,
+            accepted: item.status !== "pending",
+          });
         hasUserMessage ||= item?.type === "userMessage";
         hasAssistantMessage ||= item?.type === "agentMessage";
         hasMcpApp ||=
@@ -1182,6 +1198,7 @@ export class CodexTranscriptReadOwner {
         value,
         itemIds,
         hasUserMessage,
+        userMessageIdentities,
         hasAssistantMessage,
         hasMcpApp,
         isStartupPrewarm,

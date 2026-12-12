@@ -7,7 +7,10 @@ import {
   useComposerDraftIntent,
   type ComposerChatKey,
 } from "@/lib/composer-draft-intents";
-import { useConversationBodyPresentation } from "../use-conversation-body-presentation";
+import {
+  readConversationFollowUpTurns,
+  useConversationBodyPresentation,
+} from "../use-conversation-body-presentation";
 import { useShownConversationReadState } from "../use-shown-conversation-read-state";
 import { ConversationTaskDialog } from "./conversation-task-dialog";
 import { ConversationRuntimeContext } from "../conversation-runtime";
@@ -131,12 +134,14 @@ import {
 } from "@/lib/query-options";
 import {
   useAcknowledgeOutgoingMessage,
-  useOutgoingFollowUps,
+  useOutgoingMessagesSnapshot,
+  useQueueVisibilityCutoff,
   useOutgoingMessage,
   useOutgoingMessageTurns,
 } from "../../conversation-launch/use-outgoing-message";
 import {
-  hasCanonicalClientMessage,
+  projectOutgoingFollowUps,
+  selectOutgoingFollowUps,
   outgoingMessageOwner,
 } from "../../conversation-launch/outgoing-message-owner";
 import type { CodexConversationTurn } from "../../../lib/types";
@@ -736,7 +741,20 @@ export function ConnectedThreadStageFooter({
   const archived = input.activeThreadSummary?.archived === true || summaryFields.archived;
   const childMemberships = useConversationChildMemberships(activeThreadId);
   const pendingSteers = useConversationPendingSteers(activeThreadId);
-  const queuedFollowUps = useConversationQueuedFollowUps(activeThreadId);
+  const queue = useConversationQueuedFollowUps(activeThreadId);
+  const outgoingSnapshot = useOutgoingMessagesSnapshot();
+  const { confirmedQueueTimes } = outgoingSnapshot;
+  const queuedFollowUpProjection = useMemo(() => {
+    if (!confirmedQueueTimes) return queue;
+    return {
+      ...queue,
+      entries: queue.entries.map((entry) => {
+        const submittedAt = confirmedQueueTimes.get(entry.clientUserMessageId);
+        return submittedAt === undefined ? entry : { ...entry, createdAtMs: submittedAt };
+      }),
+    };
+  }, [confirmedQueueTimes, queue]);
+  const { entries: queuedFollowUps } = queuedFollowUpProjection;
   const backgroundTerminalRows = useConversationBackgroundTerminalRows(activeThreadId);
   const sessionId = input.sessionId ?? input.newThreadTarget?.sessionId ?? null;
   const composerChatKey = useMemo<ComposerChatKey | null>(
@@ -888,18 +906,33 @@ export function ConnectedThreadStageFooter({
   );
   const knownConversationsById = useConversationSubset(childThreadIds);
 
-  const outgoingFollowUps = useOutgoingFollowUps(activeThreadId);
-  // A follow-up hands over to its own row once the chat's queue or reply holds it.
+  const outgoingFollowUps = selectOutgoingFollowUps(outgoingSnapshot, activeThreadId);
+  const queueCutoff = useQueueVisibilityCutoff(queuedFollowUps);
+  const followUps = useMemo(
+    () =>
+      projectOutgoingFollowUps({
+        followUps: outgoingFollowUps,
+        turns: readConversationFollowUpTurns(bodyPresentation.structure, bodyPresentation.turns),
+        ...(queue.completePageSequence !== undefined
+          ? { durableQueueRevision: queue.completePageSequence }
+          : {}),
+        durableQueue: queuedFollowUps.map((row) => ({
+          clientUserMessageId: row.clientUserMessageId,
+          mature: row.createdAtMs <= queueCutoff || row.pause?.kind === "failed",
+        })),
+      }),
+    [
+      bodyPresentation.structure,
+      bodyPresentation.turns,
+      outgoingFollowUps,
+      queue.completePageSequence,
+      queueCutoff,
+      queuedFollowUps,
+    ],
+  );
   useEffect(() => {
-    for (const followUp of outgoingFollowUps)
-      if (
-        queuedFollowUps.some(
-          (entry) => entry.clientUserMessageId === followUp.clientUserMessageId,
-        ) ||
-        hasCanonicalClientMessage(bodyPresentation.turns, followUp.clientUserMessageId)
-      )
-        outgoingMessageOwner.retire(followUp.clientUserMessageId);
-  }, [bodyPresentation.turns, outgoingFollowUps, queuedFollowUps]);
+    for (const clientId of followUps.retire) outgoingMessageOwner.retire(clientId);
+  }, [followUps.retire]);
   const composerShell = useMemo(
     () =>
       buildComposerShellModel(
@@ -908,8 +941,9 @@ export function ConnectedThreadStageFooter({
           turns,
           requests,
           canonicalRequests: bodyPresentation.canonicalRequests,
-          outgoingFollowUps,
-          queuedFollowUps: [...queuedFollowUps],
+          outgoingFollowUps: followUps.outgoingQueue,
+          queuedFollowUpProjection,
+          queueVisibilityCutoff: queueCutoff,
           backgroundAgentRows,
           childMemberships,
           statusType,
@@ -926,9 +960,10 @@ export function ConnectedThreadStageFooter({
       childMemberships,
       bodyPresentation.canonicalRequests,
       knownConversationsById,
-      outgoingFollowUps,
+      followUps.outgoingQueue,
+      queueCutoff,
       primaryRequest,
-      queuedFollowUps,
+      queuedFollowUpProjection,
       requests,
       statusActiveFlags,
       statusType,

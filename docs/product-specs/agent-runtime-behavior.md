@@ -430,7 +430,8 @@ queue and failed rows appear immediately. Image thumbnails start loading at subm
 decoded preview stays in place until the saved thumbnail is ready. The controls keep their
 appearance and become interactive once the saved row is available. If the queue cannot refresh,
 the submitted row stays visible with the load error. A confirmed page can retire it when the
-saved row is on another page. Stop reaches the reply after its send is admitted, even while a
+saved row is on another page. A side chat uses its first sent message to choose its title after that Turn appears.
+Stop reaches the reply after its send is admitted, even while a
 follow-up is still waiting for delivery.
 A message that cannot be delivered goes back into an empty composer with `Message not sent` and
 the reason; when the person has written a newer draft meanwhile, the draft keeps its place and the
@@ -685,16 +686,19 @@ checking current execution holds or reading model settings and attachment source
 The identity is bound to the original arguments. Run status is read from that exact Run.
 A steer first targets the reply the person saw when they submitted it. If its opening
 message is still starting, the steer waits up to 30 seconds from submission for that
-reply's Turn, using a binding already available at the deadline. If the target has ended
-when delivery is attempted, including when the Agent reports that it already ended,
-the steer joins a live Agent Turn or starts a fresh Turn ahead of ordinary queued messages.
-A queued Run or a Run without a live Agent Turn does not receive the redirected steer.
+reply's Turn. At expiry, Nodex uses the binding it can see once it acquires the chat's
+dispatch lock. Under contention this can include a binding that arrived just after the deadline.
+If the target has ended when delivery is attempted, including when the Agent reports that
+it already ended, the steer joins a running reply with a live Agent Turn. This can be a
+message the person queued earlier that is already running when the steer is admitted.
+If no reply is live, the steer starts a fresh Turn ahead of ordinary queued messages.
 The bubble moves to the delivered Turn with its original client message identity.
 A failed opening or Stop settles a steer still waiting to be dispatched as Not sent.
-Once dispatch has begun, the provider result settles it. An unconfirmed result stays
-in the transcript until confirmed. If the connection is lost while a paused chat has
-an outstanding steer, the message stays unconfirmed and chat execution can resume. Not sent messages are excluded from provider
-handoff context. Queue holds and execution pauses still apply to the work they cover.
+A steer already dispatched before Stop remains pending until the provider result arrives.
+Pause also settles steers waiting to be dispatched as Not sent, and steers awaiting the
+Agent's receipt stay unconfirmed as the chat detaches. Confirmed delivery takes precedence
+over an unconfirmed receipt. Not sent messages are excluded from provider handoff context.
+Queue holds and execution pauses still apply to the work they cover.
 Send Now on an idle chat starts the selected queued message.
 Drafts that need their own Turn offer Queue up front, including standalone compaction, sign-out
 and goal commands, image edits, app context, Agent configuration, an interaction mode change and

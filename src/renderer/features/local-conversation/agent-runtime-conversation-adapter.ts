@@ -516,7 +516,7 @@ export function createAgentRuntimeStageActions(input: {
         Partial<
           Pick<
             AgentRuntimeConversationOwner,
-            "contentSource" | "whenObserved" | "whenQueueRead" | "approvals"
+            "contentSource" | "whenObserved" | "approvals" | "refreshQueueAfterAdmission"
           >
         >)
     | null;
@@ -574,22 +574,6 @@ export function createAgentRuntimeStageActions(input: {
       );
     return target;
   };
-  /**
-   * A message the chat queued hands over to its queue row once the conversation holds its queued
-   * Run and the queue has read it, even on a queue page not shown. A Run the conversation has not
-   * applied yet hands over when the chat's queue or reply shows the message.
-   */
-  const handOverQueued = async (messageId: string) => {
-    const owner = input.owner();
-    const queued = owner
-      ?.getSnapshot()
-      .conversation?.snapshot.projection.runs.some(
-        (run) => run.userMessageId === messageId && run.status === "queued",
-      );
-    if (!queued) return;
-    await owner?.whenQueueRead?.();
-    outgoingMessageOwner.retire(messageId);
-  };
   const dispatch = async (
     text: string,
     promptInput?: CodexPromptInput,
@@ -601,13 +585,26 @@ export function createAgentRuntimeStageActions(input: {
       readonly messageId: string;
       readonly presentationTicket?: CodexTurnPresentationTicket;
       readonly ready?: Promise<void>;
+      readonly steerSubmittedAtMs?: number;
+      readonly steerTarget?: import("../../../shared/agent-runtime-api").AgentRuntimeMessageInput["steerTarget"];
     },
   ) => {
     const target = requireTarget();
     const deliver = <T>(delivery: () => Promise<T>) =>
       target.threadId ? outgoingMessageOwner.deliver(target.threadId, delivery) : delivery();
-    return deliver(async () => {
+    const admitted = await deliver(async () => {
       await admission?.ready;
+      if (
+        admission?.steerTarget &&
+        outgoingMessageOwner
+          .getSnapshot()
+          .submissions.some(
+            (submission) =>
+              submission.clientUserMessageId === admission.messageId &&
+              submission.phase === "failed",
+          )
+      )
+        return;
       const approvalRuntime = input.owner()?.approvals;
       // Choose before Send releases the typing hold, so a held request is not refused unseen.
       const approvals = approvalRuntime
@@ -646,6 +643,13 @@ export function createAgentRuntimeStageActions(input: {
       );
       admission?.assertCurrent?.();
       const owner = input.owner();
+      if (intent === "steer" && admission) {
+        const pending = outgoingMessageOwner
+          .getSnapshot()
+          .submissions.find((row) => row.clientUserMessageId === admission.messageId);
+        if (pending?.phase === "failed") return;
+        if (pending) outgoingMessageOwner.update(pending.launchId, { steerAdmissionStarted: true });
+      }
       const accepted = await transport.message({
         ...target,
         presentationTicket,
@@ -659,12 +663,16 @@ export function createAgentRuntimeStageActions(input: {
           ...chosenSelection(),
         },
         ...(intent ? { intent } : {}),
+        ...(intent === "steer" && admission?.steerTarget
+          ? { steerTarget: admission.steerTarget, steerSubmittedAtMs: admission.steerSubmittedAtMs }
+          : {}),
       });
-      await owner?.whenObserved?.(accepted.sequence);
-      if (accepted.sideChatTitle !== undefined) input.onSideChatTitle?.(accepted.sideChatTitle);
-      // A chat that started other work meanwhile queues the message; its queue shows it from then.
-      void handOverQueued(messageId);
+      return { accepted, owner };
     });
+    if (!admitted) return;
+    await admitted.owner?.whenObserved?.(admitted.accepted.sequence);
+    if (admitted.accepted.sideChatTitle !== undefined)
+      input.onSideChatTitle?.(admitted.accepted.sideChatTitle);
   };
   const continueAfterFailure = async (turnId: string, compact = false): Promise<void> => {
     const target = { ...requireTarget() };
@@ -794,14 +802,16 @@ export function createAgentRuntimeStageActions(input: {
       );
     return target;
   };
-  const queuedMessage = (
+  const queuedMessage = async (
     threadId: string,
     prompt: string,
     promptInput?: CodexPromptInput,
     appMessage?: import("../../../shared/codex-untrusted-app-input").CodexUntrustedAppMessage,
     messageId: string = createUuidV7(),
-  ) =>
-    outgoingMessageOwner.deliver(threadId, async () => {
+    ready?: Promise<void>,
+  ) => {
+    const { accepted, owner } = await outgoingMessageOwner.deliver(threadId, async () => {
+      await ready;
       const target = exactTarget(threadId);
       const owner = input.owner();
       const lease = owner?.contentSource?.();
@@ -835,10 +845,14 @@ export function createAgentRuntimeStageActions(input: {
           ...chosenSelection(),
         },
       });
-      await owner?.whenObserved?.(accepted.sequence);
-      if (accepted.sideChatTitle !== undefined) input.onSideChatTitle?.(accepted.sideChatTitle);
-      void handOverQueued(messageId);
+      outgoingMessageOwner.admitQueue(messageId, accepted.sequence);
+      owner?.refreshQueueAfterAdmission?.();
+      return { accepted, owner };
     });
+    if (accepted.sideChatTitle === undefined) return;
+    await owner?.whenObserved?.(accepted.sequence);
+    input.onSideChatTitle?.(accepted.sideChatTitle);
+  };
   const editQueuedMessage = async (
     threadId: string,
     runId: string,
@@ -986,7 +1000,6 @@ export function createAgentRuntimeStageActions(input: {
       });
       await owner.whenObserved?.(accepted.sequence);
     },
-    followUpsKeepIdentity: true,
     onPrewarm: () => {
       const target = input.target();
       // A hosted chat's Agent runs on its Space host, which prepares it itself.
@@ -1003,6 +1016,7 @@ export function createAgentRuntimeStageActions(input: {
         options?.promptInput,
         options?.untrustedAppMessage,
         options?.submissionIdentity?.clientUserMessageId,
+        options?.ready,
       ),
     onSendCapturedFollowUp: (threadId, prompt, options) =>
       queuedMessage(threadId, prompt, options?.promptInput, options?.untrustedAppMessage),
@@ -1138,27 +1152,66 @@ export function createAgentRuntimeStageActions(input: {
           },
         }
       : {}),
-    onSteerPrompt: ({ prompt, promptInput, submissionIdentity }) =>
-      dispatch(
-        prompt,
-        promptInput,
-        "steer",
-        undefined,
-        undefined,
-        submissionIdentity ? { messageId: submissionIdentity.clientUserMessageId } : undefined,
-      ),
+    onSteerPrompt: ({
+      prompt,
+      promptInput,
+      submissionIdentity,
+      ready,
+      expectedTurnId,
+      expectedOpeningMessageId,
+    }) =>
+      dispatch(prompt, promptInput, "steer", undefined, undefined, {
+        messageId: submissionIdentity?.clientUserMessageId ?? createUuidV7(),
+        ready,
+        steerSubmittedAtMs: submissionIdentity && Math.floor(submissionIdentity.startedAtMs),
+        steerTarget: expectedTurnId
+          ? { type: "run", runId: expectedTurnId }
+          : expectedOpeningMessageId
+            ? { type: "opening_message", messageId: expectedOpeningMessageId }
+            : undefined,
+      }),
     onInterruptTurn: async (runId) => {
       const target = requireTarget();
-      // Stop applies to what the person sent before it, including a message still on its way.
+      const openingMessageId =
+        runId === undefined && target.threadId
+          ? outgoingMessageOwner
+              .getSnapshot()
+              .submissions.findLast(
+                (row) =>
+                  row.threadId === target.threadId &&
+                  row.followUp === null &&
+                  row.phase !== "failed",
+              )?.clientUserMessageId
+          : undefined;
+      if (openingMessageId)
+        outgoingMessageOwner.rejectDependentSteers(
+          openingMessageId,
+          {
+            message: getIntl().formatMessage({
+              id: "conversation.localConversationThreadComposer.messageNotSent",
+              defaultMessage: "Message not sent",
+            }),
+            stage: "startingTurn",
+          },
+          true,
+        );
       const stop = async () => {
-        const runs = input.owner()?.getSnapshot().conversation?.snapshot.projection.runs ?? [];
-        const run = runs
-          .filter((value) => ["preparing", "starting", "running", "waiting"].includes(value.status))
-          .sort((a, b) => b.ordinal - a.ordinal)[0];
-        const selected = runId ?? run?.id;
+        if (openingMessageId) {
+          await transport.stop({ ...target, openingMessageId });
+          return;
+        }
+        const selected =
+          runId ??
+          input
+            .owner()
+            ?.getSnapshot()
+            .conversation?.snapshot.projection.runs.findLast((run) =>
+              ["preparing", "starting", "running", "waiting"].includes(run.status),
+            )?.id;
         if (selected) await transport.stop({ ...target, runId: selected });
       };
-      await (target.threadId ? outgoingMessageOwner.deliver(target.threadId, stop) : stop());
+      if (target.threadId) await outgoingMessageOwner.deliver(target.threadId, stop);
+      else await stop();
     },
     onRespondApproval: async (requestId, response) => {
       requireTarget();
@@ -1427,6 +1480,24 @@ export function useAgentRuntimeConversationAdapter(input: {
   const admissionRunId = projection?.runs.findLast((run) =>
     ["preparing", "starting", "running", "waiting"].includes(run.status),
   )?.id;
+  const activeProviderThreadId = projection?.runs.find(
+    (run) => run.id === admissionRunId,
+  )?.providerThreadId;
+  const activeProviderSessionId = projection?.providerThreads.find(
+    (thread) => thread.id === activeProviderThreadId,
+  )?.providerSessionId;
+  const activeTurnCapabilities = nativeSessions?.find(
+    (session) => session.id === activeProviderSessionId,
+  )?.capabilities.turns;
+  const activeProvider = projection?.providerThreads.find(
+    (thread) => thread.id === activeProviderThreadId,
+  );
+  // Codex and Claude support active delivery. ACP and OpenCode support interrupt and restart.
+  const liveSteeringSupport = activeTurnCapabilities
+    ? activeTurnCapabilities.supportsActiveSteering ||
+      (activeTurnCapabilities.supportsInterrupt &&
+        activeTurnCapabilities.supportsSteeringByInterruptRestart)
+    : undefined;
   /** A discounted Nodex model says so wherever it's chosen, the same way its price row does. */
   const withNodexRate = (label: string, provider: AgentRuntimeProvider, model: string) => {
     const rate = spendsNodexCredit(provider)
@@ -2845,7 +2916,16 @@ export function useAgentRuntimeConversationAdapter(input: {
         aliases: command.aliases ?? [],
       })) ?? [],
     controls: {
-      steer: true,
+      steer:
+        nextMode === undefined &&
+        (liveSteeringSupport ??
+          catalogState.providers.find(
+            (entry) =>
+              entry.instanceId ===
+              (activeProvider?.providerInstanceId ?? selection.binding.instanceId),
+          )?.supportsSteering ??
+          // Until the Agent reports its capability, offer Steer; the Runtime decides delivery.
+          true),
 
       images: imageInput(currentModel, intl).supported,
       context: true,

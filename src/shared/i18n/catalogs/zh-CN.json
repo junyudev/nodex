@@ -3041,6 +3041,7 @@
   "conversation.localConversationThreadComposer.startDictationFailed": "无法开始听写",
   "conversation.localConversationThreadComposer.startGoalFailed": "无法启动目标",
   "conversation.localConversationThreadComposer.startingDictation": "正在启动听写…",
+  "conversation.localConversationThreadComposer.steerOpeningNotSent": "首条消息未发送，这条跟进也未发送",
   "conversation.localConversationThreadComposer.stopAgentFailed": "无法停止智能体",
   "conversation.localConversationThreadComposer.stopDictation": "停止听写",
   "conversation.localConversationThreadComposer.textRecovered": "已恢复文本",

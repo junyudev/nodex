@@ -18,7 +18,6 @@ import { chooseComposerModel } from "./support/composer-model-picker";
 
 const composerSelector = '[data-codex-composer="true"][contenteditable="true"]';
 const bubbleSelector = '[data-user-message-bubble="true"]';
-const outgoingSelector = "[data-outgoing-follow-up-row]";
 const queuedSelector = "[data-queued-follow-up-row]";
 const immediateSendBudgetMs = 500;
 const warmReplyBudgetMs = 1_500;
@@ -46,9 +45,7 @@ const observeSend = (page: Page, scene: string, message: string) =>
         thinkingEndedMs: null as number | null,
         sendingVisibleMs: null as number | null,
         replyStartedMs: null as number | null,
-        outgoingVisibleMs: null as number | null,
         queuedVisibleMs: null as number | null,
-        duplicateFollowUpMs: null as number | null,
       };
       const root = document.querySelector(input.scene);
       if (!root) throw new Error("The chat scene is missing");
@@ -84,7 +81,6 @@ const observeSend = (page: Page, scene: string, message: string) =>
           const composer = root.querySelector(input.composerSelector);
           const bubble = findVisible(root, input.bubbleSelector, input.prompt);
           const turn = bubble?.closest("[data-turn-key]");
-          const outgoing = findVisible(document, input.outgoingSelector, input.prompt);
           const queued = findVisible(document, input.queuedSelector, input.prompt);
           if (composer?.textContent?.trim() === "") timings.composerClearedMs ??= elapsed;
           if (bubble) timings.bubbleVisibleMs ??= elapsed;
@@ -98,9 +94,7 @@ const observeSend = (page: Page, scene: string, message: string) =>
             if ((turn as HTMLElement).innerText.split("\n").includes(input.reply))
               timings.replyStartedMs ??= elapsed;
           }
-          if (outgoing) timings.outgoingVisibleMs ??= elapsed;
           if (queued) timings.queuedVisibleMs ??= elapsed;
-          if (outgoing && queued) timings.duplicateFollowUpMs ??= elapsed;
           frame = requestAnimationFrame(sample);
         };
         frame = requestAnimationFrame(sample);
@@ -121,7 +115,6 @@ const observeSend = (page: Page, scene: string, message: string) =>
       reply: replyFor(message),
       composerSelector,
       bubbleSelector,
-      outgoingSelector,
       queuedSelector,
     },
   );
@@ -355,28 +348,19 @@ test("sends Claude Code messages immediately, prewarms on typing and hands follo
 
       for (const message of ["first queued reply", "second queued reply"]) {
         const monitor = await observeSend(harness.page, scene, message);
-        const outgoing = harness.page
-          .locator(outgoingSelector)
-          .filter({ hasText: promptFor(message) });
         const queued = harness.page.locator(queuedSelector).filter({ hasText: promptFor(message) });
         try {
           await composer().fill(promptFor(message));
           await composer().press("ControlOrMeta+Enter");
           await expect(composer()).toHaveText("");
-          if (message === "first queued reply") {
-            await expect(outgoing).toBeVisible();
-            await screenshot("04-outgoing-follow-up.png");
-          }
           await expect(queued).toBeVisible();
-          await expect(outgoing).toHaveCount(0);
           await expect(queued).toHaveCount(1);
+          await expect(bubble(message)).toHaveCount(0);
+          if (message === "first queued reply") await screenshot("04-queued-follow-up.png");
           const times = await monitor.evaluate((observer) => observer.read());
           expect(times.composerClearedMs ?? Infinity).toBeLessThanOrEqual(immediateSendBudgetMs);
-          expect(times.outgoingVisibleMs ?? Infinity).toBeLessThanOrEqual(immediateSendBudgetMs);
-          expect(times.queuedVisibleMs ?? -1).toBeGreaterThanOrEqual(
-            times.outgoingVisibleMs ?? Infinity,
-          );
-          expect(times.duplicateFollowUpMs).toBeNull();
+          expect(times.bubbleVisibleMs).toBeNull();
+          expect(times.queuedVisibleMs ?? -1).toBeGreaterThanOrEqual(250);
         } finally {
           evidence[message] = await monitor.evaluate((observer) => observer.stop());
           await monitor.dispose();
@@ -388,10 +372,21 @@ test("sends Claude Code messages immediately, prewarms on typing and hands follo
         await expect(reply(message)).toBeVisible();
         await expect(bubble(message)).toHaveCount(1);
       }
+      const turnKey = (message: string) =>
+        bubble(message).evaluate((element) =>
+          element.closest("[data-turn-key]")?.getAttribute("data-turn-key"),
+        );
+      expect(
+        new Set(
+          await Promise.all(
+            ["held reply", "first queued reply", "second queued reply"].map(turnKey),
+          ),
+        ).size,
+      ).toBe(3);
       expect(deliveredPrompts().slice(-3)).toEqual(
         ["held reply", "first queued reply", "second queued reply"].map(promptFor),
       );
-      await expect(harness.page.locator(`${outgoingSelector}, ${queuedSelector}`)).toHaveCount(0);
+      await expect(harness.page.locator(queuedSelector)).toHaveCount(0);
     });
   } catch (error) {
     if (page && !page.isClosed()) {

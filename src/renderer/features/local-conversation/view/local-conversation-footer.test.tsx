@@ -123,7 +123,6 @@ function buildModel(overrides?: Partial<ThreadFooterModel>): ThreadFooterModel {
     composerShell: {
       activeRequest: null,
       backgroundRequest: null,
-      outgoingFollowUpRows: [],
       queuedFollowUpRows: [],
       backgroundAgentRows: [],
       showRequestCards: false,

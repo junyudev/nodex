@@ -27,18 +27,18 @@ describe("resolveStageThreadsComposerActionState", () => {
     expect(result.disabled).toBe(false);
   });
 
-  test("preserves stop with a draft when the runtime cannot steer or queue", () => {
+  test("offers only Queue when the draft cannot steer", () => {
     expect(
       resolveStageThreadsComposerActionState({
         ...baseInput,
         isThreadRunning: true,
         hasDraftContent: true,
-        supportsRunningFollowUps: false,
+        canSteerFollowUp: false,
       }),
     ).toMatchObject({
-      action: "stop",
+      action: "send",
       disabled: false,
-      primarySubmitAction: null,
+      primarySubmitAction: "queue",
       alternateSubmitAction: null,
     });
   });

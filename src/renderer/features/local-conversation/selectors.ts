@@ -38,6 +38,7 @@ export interface VisibleConversationTurnEntry {
   turnKey: string;
   turnSearchKey: string;
   /** Centered timestamp shown before this turn when transcript adjacency warrants it. */
+  readonly outgoingSteerItems?: readonly CodexConversationTurn["items"][number][];
   timestampSeparatorAtMs?: number | null;
   requests: CodexTurnScopedConversationRequest[];
   isMostRecentTurn: boolean;
@@ -56,6 +57,7 @@ export interface NormalizedConversationTurnEntry extends Omit<
   "turn" | "renderRevision"
 > {
   readonly historyEntityKey: string;
+  readonly openingMessageId?: string | null;
   /** Sparse history occurrence used for placement, separate from native content/search identity. */
   readonly historyPositionKey?: string;
   readonly turnItemIds: readonly (string | undefined)[];
