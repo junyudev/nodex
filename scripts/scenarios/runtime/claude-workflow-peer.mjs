@@ -163,6 +163,7 @@ export function createWorkflowRun({
   const startTime = Date.now();
   const timestamp = () => Date.now();
   let participantIndex = 0;
+  let previewAt;
   let phaseStart = quick ? 150 : 1500;
   let totals = { total_tokens: 0, tool_uses: 0, duration_ms: 0 };
   let settled = false;
@@ -217,6 +218,8 @@ export function createWorkflowRun({
       const label = `${phaseTitle.toLowerCase()}:${member.label}`;
       const queued = phaseStart;
       const start = queued + memberOffset * (quick ? 120 : 430) + (quick ? 100 : 650);
+      // Preview holds after the first member of phase two starts, with its siblings still queued.
+      if (phaseIndex === 2 && memberOffset === 0) previewAt = start;
       const scheduleAttempt = (attempt, queuedAt, startedAt, durationMs, error) => {
         const agentId = `a${index}-${attempt}`;
         const progress = {
@@ -361,15 +364,18 @@ export function createWorkflowRun({
       await gate("launch");
       for (const milestone of timeline.sort((left, right) => left.offset - right.offset)) {
         const wait =
-          clock === "manual" ? 0 : Math.max(0, startTime + milestone.offset - timestamp());
+          clock === "realtime" ? Math.max(0, startTime + milestone.offset - timestamp()) : 0;
         if (wait > 0) await delay(wait, undefined, { signal: controller.signal });
         if (controller.signal.aborted) return;
         await milestone.apply();
         if (controller.signal.aborted) return;
-        // Manual playback publishes at gates, while real-time playback reports every update.
-        if (clock !== "manual") publish(milestone.offset);
+        if (clock === "realtime") publish(milestone.offset);
+        if (clock === "preview" && milestone.offset === previewAt) {
+          publish(milestone.offset);
+          return;
+        }
       }
-      if (clock === "manual") publish(phaseStart);
+      if (clock !== "realtime") publish(phaseStart);
       else
         await delay(Math.max(0, startTime + phaseStart - timestamp()), undefined, {
           signal: controller.signal,
@@ -386,7 +392,7 @@ export function createWorkflowRun({
     play,
     stop() {
       controller.abort();
-      finish("stopped", clock === "manual" ? totals.duration_ms : timestamp() - startTime);
+      finish("stopped", clock === "realtime" ? timestamp() - startTime : totals.duration_ms);
     },
   };
 }

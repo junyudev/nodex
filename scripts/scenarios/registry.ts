@@ -1,3 +1,4 @@
+import { agentsFleetScenario } from "./scenarios/agents-fleet";
 import { automationEventsScenario } from "./scenarios/automation-events";
 import { nodexCoordinationScenario, releaseCaptureScenario } from "./scenarios/nodex-coordination";
 import {
@@ -38,6 +39,7 @@ import { skillsPagesScenario } from "./scenarios/skills-pages";
 import { windowTitlesScenario } from "./scenarios/window-titles";
 
 const scenarios = new Map<string, ScenarioDomainRecipe>([
+  [agentsFleetScenario.id, agentsFleetScenario],
   [automationEventsScenario.id, automationEventsScenario],
   [nodexCoordinationScenario.id, nodexCoordinationScenario],
   [releaseCaptureScenario.id, releaseCaptureScenario],

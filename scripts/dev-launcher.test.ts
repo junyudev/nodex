@@ -33,7 +33,7 @@ const HOME: DevelopmentEnvironmentHome = {
 };
 
 describe("dev launcher", () => {
-  test.each(["agent/cross-provider-delegation", "agent/claude-workflow-run"])(
+  test.each(["agents/fleet", "agent/cross-provider-delegation", "agent/claude-workflow-run"])(
     "selects scripted execution for %s, including a reopened home",
     (id) => {
       const seed = { id, revision: 1 };
