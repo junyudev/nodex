@@ -38,6 +38,7 @@ import { live as routingLive } from "../../main/core-runtime/AutomationRoutingIn
 import { classifyCoreOperationFailure } from "../../main/core-runtime/CoreRuntimeError";
 import { InboxApplication } from "../inbox-application/InboxApplication";
 import { createUuidV7 } from "../../shared/uuid-v7";
+import { DEFAULT_MODEL_POLICY, setDefaultModel, setModelOn } from "../../shared/model-policy";
 
 const definition: Automation = {
   id: "report",
@@ -95,7 +96,7 @@ const setup = (
     reply: "Completed report",
     pendingOutcome: false,
     waitingForInput: false,
-    preferReviewedDefault: false,
+    modelPolicy: DEFAULT_MODEL_POLICY,
     instanceEnabled: true,
     instanceAvailable: true,
     agentDefinitionId: binding.driver === "acpRegistry" ? "scripted-agent" : "",
@@ -115,6 +116,30 @@ const setup = (
   const confirmations: string[] = [];
   const messages: AgentRuntimeMessage[] = [];
   const messageInputs: AgentRuntimeMessageInput[] = [];
+  const settings = Layer.succeed(ApplicationSettings, {
+    snapshot: () =>
+      Effect.succeed({
+        modelPolicy: state.modelPolicy,
+        agentProfiles:
+          binding.driver === "claudeAgent" && state.instanceAvailable
+            ? [claudeProfile({ id: binding.instanceId, enabled: state.instanceEnabled })]
+            : binding.driver === "antigravity"
+              ? [antigravityProfile({ id: binding.instanceId })]
+              : [],
+        acpAgents: {
+          instances:
+            binding.driver === "acpRegistry" && state.instanceAvailable
+              ? [
+                  {
+                    id: binding.instanceId,
+                    agentDefinitionId: state.agentDefinitionId,
+                    enabled: state.instanceEnabled,
+                  },
+                ]
+              : [],
+        },
+      }),
+  } as unknown as ApplicationSettings["Service"]);
   const layer = live.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -153,33 +178,7 @@ const setup = (
                   }),
           },
         } as unknown as CoreModules["Service"]),
-        backendRegistryLive.pipe(
-          Layer.provide(
-            Layer.succeed(ApplicationSettings, {
-              snapshot: () =>
-                Effect.succeed({
-                  agentProfiles:
-                    binding.driver === "claudeAgent" && state.instanceAvailable
-                      ? [claudeProfile({ id: binding.instanceId, enabled: state.instanceEnabled })]
-                      : binding.driver === "antigravity"
-                        ? [antigravityProfile({ id: binding.instanceId })]
-                        : [],
-                  acpAgents: {
-                    instances:
-                      binding.driver === "acpRegistry" && state.instanceAvailable
-                        ? [
-                            {
-                              id: binding.instanceId,
-                              agentDefinitionId: state.agentDefinitionId,
-                              enabled: state.instanceEnabled,
-                            },
-                          ]
-                        : [],
-                  },
-                }),
-            } as unknown as ApplicationSettings["Service"]),
-          ),
-        ),
+        backendRegistryLive.pipe(Layer.provideMerge(settings)),
         Layer.succeed(
           AutomationApplication,
           owners?.automation ??
@@ -328,12 +327,7 @@ const setup = (
                       ],
                     },
                   },
-                ].toSorted((left, right) =>
-                  state.preferReviewedDefault
-                    ? Number(right.slug === "reviewed-model") -
-                      Number(left.slug === "reviewed-model")
-                    : 0,
-                ),
+                ],
               },
               {
                 instanceId: "other",
@@ -1016,6 +1010,54 @@ it.effect("runs a Fast task on the id its model's catalog gives the tier", () =>
   }).pipe(Effect.provide(fixture.layer));
 });
 
+it.effect.each([true, false])(
+  "a task saved without a model resolves the latest default when it runs (choice on: %s)",
+  (choiceOn) => {
+    const fixture = setup(acpBinding);
+    const { model: _model, ...floating } = fixture.state.definition;
+    return Effect.gen(function* () {
+      const execution = yield* AutomationExecution;
+      const prepared = yield* execution.prepareDefinition(
+        { ...floating, model: null },
+        fixture.state.definition,
+      );
+      assert.isNull(prepared.model);
+      const chosen = setDefaultModel(DEFAULT_MODEL_POLICY, acpBinding, "reviewed-model");
+      fixture.state.modelPolicy = setModelOn(chosen, acpBinding, "reviewed-model", choiceOn);
+      fixture.state.definition = prepared;
+      yield* execution.executeClaimed(fixture.state.definition, context);
+      assert.equal(
+        fixture.launches[0]?.modelSelection.model,
+        choiceOn ? "reviewed-model" : "model",
+      );
+    }).pipe(Effect.provide(fixture.layer));
+  },
+);
+
+it.effect("an event trigger saved without a model keeps today's default", () => {
+  const fixture = setup(acpBinding);
+  const { model: _model, ...floating } = fixture.state.definition;
+  return Effect.gen(function* () {
+    const execution = yield* AutomationExecution;
+    fixture.state.modelPolicy = setDefaultModel(DEFAULT_MODEL_POLICY, acpBinding, "reviewed-model");
+    const prepared = yield* execution.prepareDefinition({
+      ...floating,
+      model: null,
+      trigger: {
+        kind: "event",
+        filter: {
+          sourceId: null,
+          repositories: [],
+          events: [],
+          labels: [],
+          actorClass: "any",
+        },
+      },
+    });
+    assert.equal(prepared.model, "reviewed-model");
+  }).pipe(Effect.provide(fixture.layer));
+});
+
 it.effect("runs an Antigravity Automation with its selected thinking level", () => {
   const binding = { driver: "antigravity", instanceId: "work" } as const;
   const fixture = setup(binding);
@@ -1542,7 +1584,7 @@ it.effect("an unbound default-model run retries the model chosen before preparat
     const execution = yield* AutomationExecution;
     yield* execution.executeClaimed(fixture.state.definition, context).pipe(Effect.exit);
     fixture.state.failLaunch = false;
-    fixture.state.preferReviewedDefault = true;
+    fixture.state.modelPolicy = setDefaultModel(DEFAULT_MODEL_POLICY, acpBinding, "reviewed-model");
     fixture.state.instanceEnabled = false;
     assert.match(
       yield* refusal(execution.executeClaimed(fixture.state.definition, context)),

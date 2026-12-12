@@ -18,6 +18,8 @@ import {
   CodexThreadSettingsSchema,
 } from "../../shared/schemas/codex";
 import { parseJsonStringWithSchema } from "../../shared/schemas/storage";
+import { CODEX_AGENT_BACKEND_BINDING } from "../../shared/agent-backend";
+import { projectModelPolicyCatalog, type ModelPolicy } from "../../shared/model-policy";
 import { modelDisplayName } from "@nodex/insights-cards/model-name";
 import {
   codexSpeedTiers,
@@ -147,6 +149,27 @@ export function getVisibleCodexModels<Model extends AgentModelOption>(
   models: readonly Model[],
 ): Model[] {
   return models.filter((model) => !model.hidden);
+}
+
+/** Native Codex owns its model descriptors; the Profile still owns which one is the default. */
+export function projectCodexModelPolicy<Model extends AgentModelOption>(
+  models: readonly Model[],
+  policy: ModelPolicy,
+): Model[] {
+  const [provider] = projectModelPolicyCatalog(
+    [
+      {
+        ...CODEX_AGENT_BACKEND_BINDING,
+        models: getVisibleCodexModels(models).map((model) => ({ ...model, slug: model.model })),
+      },
+    ],
+    policy,
+  );
+  const defaultId = provider?.models.find((model) => model.isDefault)?.id;
+  return models.map((model) => ({
+    ...model,
+    isDefault: !model.hidden && model.id === defaultId,
+  }));
 }
 
 export function resolveDefaultCodexModel<Model extends AgentModelOption>(

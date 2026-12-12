@@ -1,12 +1,20 @@
 import type { AgentRuntimeOperations } from "@nodex/agent-runtime/contracts";
 import type { InstructionTarget } from "./agent-instructions-settings.ts";
 import { agentDefinition } from "./agents/registry.ts";
+import { automaticModelCatalog, spendsNodexCredit } from "./model-policy.ts";
 
 type Provider = AgentRuntimeOperations["providers.read"]["output"][number];
 /** What deciding a target needs of the live catalog, the one `list_agent_models` reads. */
 export type InstructionTargetProvider = Pick<
   Provider,
-  "instanceId" | "driver" | "displayName" | "enabled" | "installed" | "availability" | "models"
+  | "instanceId"
+  | "driver"
+  | "source"
+  | "displayName"
+  | "enabled"
+  | "installed"
+  | "availability"
+  | "models"
 >;
 
 /** Why an instruction's target cannot take work now. */
@@ -55,9 +63,13 @@ export function instructionTargetStatus(
   if (!provider.enabled || !provider.installed || provider.availability === "unavailable")
     return { status: "unavailable", problem: "agent-off", agentLabel };
   if (target.model === null)
-    return provider.models.some((model) => model.policy?.on !== false && !spendsCredit(model))
+    return automaticModelCatalog([provider])[0]?.models.some((model) => !spendsCredit(model))
       ? { status: "ready", agentLabel, modelLabel: null }
-      : { status: "unavailable", problem: "spends-credit", agentLabel };
+      : {
+          status: "unavailable",
+          problem: spendsNodexCredit(provider) ? "spends-credit" : "model-off",
+          agentLabel,
+        };
   const model = provider.models.find(({ slug }) => slug === target.model);
   if (!model) return { status: "unavailable", problem: "unknown-model", agentLabel };
   if (model.policy?.on === false)

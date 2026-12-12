@@ -40,6 +40,8 @@ export function managedCodexProvider<
     readonly homePath: string;
     readonly displayName: string;
     readonly models: readonly Model[];
+    /** The listed model to recommend, when the connection recommends one. */
+    readonly defaultModel?: string | undefined;
     readonly key: Redacted.Redacted | undefined;
     readonly keyVariable: string;
     readonly providerId: string;
@@ -62,6 +64,7 @@ export function managedCodexProvider<
     enabled: key !== undefined,
     ...(input.codexUnavailable ? { componentUnavailable: input.codexUnavailable } : {}),
     modelAllowlist: input.models.map(({ slug }) => slug),
+    ...(input.defaultModel ? { defaultModel: input.defaultModel } : {}),
     environment: key
       ? declaredProviderEnvironment(
           {

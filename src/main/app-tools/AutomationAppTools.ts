@@ -213,11 +213,11 @@ export const makeWithCapture = (capture: AppToolAuthorityCapture) =>
         if (model && !provider.models.some((candidate) => candidate.slug === model))
           return toolFailure(
             "automation_model_unavailable",
-            "The selected Agent doesn't offer this model. Omit model to use its first available model.",
+            "The selected Agent doesn't offer this model. Omit model to use the Agent's default.",
           );
       }
       const policyInstanceId = backendBinding.instanceId;
-      const policyModel = fields.model ?? current?.model;
+      const policyModel = fields.model;
       if (
         policyInstanceId &&
         Option.isSome(runtime) &&

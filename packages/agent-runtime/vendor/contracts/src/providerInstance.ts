@@ -140,6 +140,11 @@ export const ProviderInstanceConfig = Schema.Struct({
   environment: Schema.optionalKey(ProviderInstanceEnvironment),
   source: Schema.optionalKey(Schema.Literal("nodex")),
   modelAllowlist: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+  /**
+   * The allowlisted model the Host recommends, for an engine that cannot say; a declaration that
+   * names one also lists its models in allowlist order.
+   */
+  defaultModel: Schema.optionalKey(TrimmedNonEmptyString),
   enabled: Schema.optionalKey(Schema.Boolean),
   config: Schema.optionalKey(Schema.Unknown),
   /** A sanitized explanation of why the Host could not prepare this instance for execution. */

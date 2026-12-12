@@ -477,6 +477,7 @@ import {
 import { isCodexNotificationChildConversation } from "../../../shared/codex-thread-notification";
 import { CodexTerminalInteractionAccumulator } from "../../../shared/codex-terminal-interaction";
 import {
+  projectCodexModelPolicy,
   resolveCodexDefaultThreadSettings,
   resolveCodexReasoningEffortOptions,
 } from "../../lib/codex-thread-settings";
@@ -486,6 +487,7 @@ import {
   resolveCodexRequestServiceTier,
 } from "../../lib/codex-service-tier-settings";
 import { terminalSessionStore } from "../../lib/terminal-session-store";
+import { useObservedModelPolicy } from "@/lib/use-observed-model-policy";
 import { useCodexServiceTierSettings } from "../../lib/use-codex-service-tier-settings";
 import { runConversationOperation, subscribeCodexEvents } from "./local-conversation-deps";
 import {
@@ -10018,14 +10020,30 @@ export function useLocalConversationAccount(): CodexAccountSnapshot | null {
 }
 
 export function useCodexAvailableModels(): CodexModelOption[] {
-  return useManagerControlSelection((manager) => manager.readAvailableModels(), areModelsEqual);
+  const models = useManagerControlSelection(
+    (manager) => manager.readAvailableModels(),
+    areModelsEqual,
+  );
+  return useCodexModelsWithPolicy(models, !isHostedChat());
 }
 
 function useCodexAvailableModelsForManager(manager: CodexAppServerManager): CodexModelOption[] {
-  return useExternalSelector(
+  const models = useExternalSelector(
     (listener) => manager.subscribeControl(listener),
     () => manager.readAvailableModels(),
     areModelsEqual,
+  );
+  return useCodexModelsWithPolicy(
+    models,
+    !isHostedChat() && manager.getHostId() === DEFAULT_CODEX_HOST_ID,
+  );
+}
+
+function useCodexModelsWithPolicy(models: CodexModelOption[], useProfilePolicy: boolean) {
+  const policy = useObservedModelPolicy(useProfilePolicy);
+  return useMemo(
+    () => (policy ? projectCodexModelPolicy(models, policy) : models),
+    [models, policy],
   );
 }
 

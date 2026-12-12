@@ -5,7 +5,8 @@ import { z } from "zod";
 /**
  * Profile authority. Entries are exceptions, so newly advertised models follow their provider.
  * Nodex is the one provider with a switch of its own, because it spends credits; every other
- * provider is on while its Agent is, and its models switch one by one.
+ * provider is on while its Agent is, and its models switch one by one. An Agent's default model
+ * follows its recommendation until the person chooses one.
  */
 export const ModelPolicySchema = z
   .object({
@@ -13,6 +14,8 @@ export const ModelPolicySchema = z
     exceptions: z.array(z.string().min(1)).max(65536),
     agentsMayChooseCredit: z.boolean(),
     workBuddyRateLimits: z.record(z.string(), z.number().positive()).optional(),
+    /** The person's default model for each Agent, keyed by `policyAgentKey`. */
+    defaultModels: z.record(z.string().min(1), z.string().trim().min(1).max(256)).optional(),
   })
   .strict();
 export type ModelPolicy = z.infer<typeof ModelPolicySchema>;
@@ -35,12 +38,15 @@ export const spendsNodexCredit = (provider: PolicyProvider): boolean =>
 /** Nodex has one master switch; model identities include the protocol, never the account hash. */
 export const policyProviderKey = (provider: PolicyProvider): string =>
   spendsNodexCredit(provider) ? "nodex" : provider.instanceId;
+const policyAgentParts = (provider: PolicyProvider): string[] => [
+  policyProviderKey(provider),
+  ...(spendsNodexCredit(provider) ? [provider.driver] : []),
+];
+/** One Agent's identity in policy, which outlives a Nodex account change. */
+export const policyAgentKey = (provider: PolicyProvider): string =>
+  JSON.stringify(policyAgentParts(provider));
 export const policyModelKey = (provider: PolicyProvider, model: string): string =>
-  JSON.stringify([
-    policyProviderKey(provider),
-    ...(spendsNodexCredit(provider) ? [provider.driver] : []),
-    model,
-  ]);
+  JSON.stringify([...policyAgentParts(provider), model]);
 export const isProviderOn = (policy: ModelPolicy, provider: PolicyProvider): boolean =>
   !spendsNodexCredit(provider) || !policy.nodexOff;
 /** OpenCode's models run on third parties' terms, so a person turns them on; others start on. */
@@ -109,6 +115,64 @@ export const withFreeModelsOn = (
   provider.models
     .filter((model) => isFreeModel(model.slug))
     .reduce((next, model) => setModelOn(next, provider, model.slug, true), policy);
+/** The model the person chose as an Agent's default, whether or not it can run now. */
+export const chosenDefaultModel = (
+  policy: ModelPolicy,
+  provider: PolicyProvider,
+): string | undefined => policy.defaultModels?.[policyAgentKey(provider)];
+
+/** Chooses an Agent's default model; null returns it to the Agent's recommendation. */
+export function setDefaultModel(
+  policy: ModelPolicy,
+  provider: PolicyProvider,
+  model: string | null,
+): ModelPolicy {
+  const key = policyAgentKey(provider);
+  const { [key]: _previous, ...others } = policy.defaultModels ?? {};
+  const defaultModels = model === null ? others : { ...others, [key]: model };
+  const { defaultModels: _stored, ...rest } = policy;
+  return Object.keys(defaultModels).length ? { ...rest, defaultModels } : rest;
+}
+
+/** A catalog row as default resolution reads it. */
+export interface DefaultModelCandidate {
+  readonly slug: string;
+  /** Before policy projection, the Agent's recommendation; after it, the resolved default. */
+  readonly isDefault?: boolean | undefined;
+  /** The Agent's own recommendation, kept once policy projection has resolved `isDefault`. */
+  readonly isRecommended?: boolean | undefined;
+}
+
+/** Whether the Agent itself recommends a row, before or after policy projection. */
+export const isRecommendedModel = (model: DefaultModelCandidate): boolean =>
+  model.isRecommended ?? model.isDefault === true;
+
+/**
+ * The model an Agent's default runs: the person's choice, else the Agent's recommendation, else
+ * its first model, taking the first of these the caller can use. Attended choices use what is on;
+ * automatic work also leaves out what it may not start.
+ */
+export function resolveDefaultModel<M extends DefaultModelCandidate>(
+  models: readonly M[],
+  chosen: string | undefined,
+  usable: (model: M) => boolean,
+): M | undefined {
+  return [
+    models.find(({ slug }) => slug === chosen),
+    models.find(isRecommendedModel),
+    ...models,
+  ].find((model): model is M => model !== undefined && usable(model));
+}
+
+/** An Agent's default for automatic work, such as a delegated task or an Automation that names no model. */
+export const automaticDefaultModel = <M extends DefaultModelCandidate>(
+  policy: ModelPolicy,
+  provider: Omit<PolicyProvider, "models"> & { readonly models: readonly M[] },
+): M | undefined =>
+  resolveDefaultModel(provider.models, chosenDefaultModel(policy, provider), (model) =>
+    canStartModel(policy, provider, model.slug, "automatic"),
+  );
+
 export const setNodexOn = (policy: ModelPolicy, on: boolean): ModelPolicy => ({
   ...policy,
   nodexOff: !on,
@@ -155,24 +219,44 @@ export const sameModelPolicy = (left: ModelPolicy, right: ModelPolicy): boolean 
   Object.entries(left.workBuddyRateLimits ?? {}).every(
     ([key, rate]) => right.workBuddyRateLimits?.[key] === rate,
   ) &&
-  JSON.stringify([...left.exceptions].sort()) === JSON.stringify([...right.exceptions].sort());
+  JSON.stringify([...left.exceptions].sort()) === JSON.stringify([...right.exceptions].sort()) &&
+  sameRecord(left.defaultModels, right.defaultModels);
+const sameRecord = (
+  left: Readonly<Record<string, string>> | undefined,
+  right: Readonly<Record<string, string>> | undefined,
+): boolean =>
+  Object.keys(left ?? {}).length === Object.keys(right ?? {}).length &&
+  Object.entries(left ?? {}).every(([key, value]) => right?.[key] === value);
 
-/** A full renderer catalog retains off rows. Automatic consumers use this projection. */
+/**
+ * A full renderer catalog retains off rows. Automatic consumers use this projection. Projection
+ * resolves each Agent's default: `isDefault` then marks the model "Default model" runs, the
+ * person's choice when it is on, and `isRecommended` keeps the Agent's own recommendation.
+ * Projecting a projected catalog again re-resolves from the same recommendation.
+ */
 export function projectModelPolicyCatalog<
-  P extends PolicyProvider & { readonly models: readonly QuotedModel[] },
+  P extends PolicyProvider & { readonly models: readonly (QuotedModel & DefaultModelCandidate)[] },
 >(providers: readonly P[], policy: ModelPolicy) {
-  return providers.map((provider) => ({
-    ...provider,
-    policy: { key: policyProviderKey(provider), on: isProviderOn(policy, provider) },
-    models: provider.models.map((model) => ({
+  return providers.map((provider) => {
+    const models = provider.models.map((model) => ({
       ...model,
+      isRecommended: isRecommendedModel(model),
       policy: {
         on: modelHasAllowedRate(provider, model, policy) && isModelOn(policy, provider, model.slug),
         switchOn: isModelSwitchOn(policy, provider, model.slug),
         spendsCredit: spendsNodexCredit(provider),
       },
-    })),
-  }));
+    }));
+    // With nothing on, the default still names the model it would run once one is on.
+    const resolved =
+      resolveDefaultModel(models, chosenDefaultModel(policy, provider), modelIsOn) ??
+      resolveDefaultModel(models, chosenDefaultModel(policy, provider), () => true);
+    return {
+      ...provider,
+      policy: { key: policyProviderKey(provider), on: isProviderOn(policy, provider) },
+      models: models.map((model) => ({ ...model, isDefault: model === resolved })),
+    };
+  });
 }
 export const modelIsOn = (model: {
   readonly policy?: { readonly on: boolean } | undefined;

@@ -1281,11 +1281,25 @@ export function useAgentRuntimeConversationAdapter(input: {
   const nodexAccount = useNodexAccount(true);
   const modelPolicyState = useModelPolicy();
   const hosted = isHostedChat();
-  const [catalogState, setCatalogState] = useState<{
+  const [inventory, setCatalogState] = useState<{
     providers: readonly AgentRuntimeProvider[];
     loading: boolean;
     error: string | null;
   }>({ providers: [], loading: true, error: null });
+  const currentPolicy =
+    !hosted && !modelPolicyState.isLoading && !modelPolicyState.error
+      ? modelPolicyState.settings
+      : null;
+  const projectedProviders = useMemo(
+    () =>
+      currentPolicy
+        ? projectModelPolicyCatalog(inventory.providers, currentPolicy)
+        : inventory.providers,
+    [inventory.providers, currentPolicy],
+  );
+  const catalogState = { ...inventory, providers: projectedProviders };
+  const withCurrentPolicy = (catalog: readonly AgentRuntimeProvider[]) =>
+    currentPolicy ? projectModelPolicyCatalog(catalog, currentPolicy) : catalog;
   // A forced read makes providers check again; a plain read returns their current state.
   const [catalogRequest, setCatalogRequest] = useState({ revision: 0, refresh: false });
   const refreshCatalog = () =>
@@ -1343,7 +1357,7 @@ export function useAgentRuntimeConversationAdapter(input: {
     const load = agentRuntimeRuntime
       .catalog({ refresh: catalogRequest.refresh })
       .then((providers) =>
-        projectModelPolicyCatalog(providers, modelPolicyState.settings).filter(
+        providers.filter(
           (provider) =>
             isManagedRuntimeInstanceId(provider.instanceId) ||
             !agentDefinition(provider.driver).profileBased ||
@@ -1369,7 +1383,7 @@ export function useAgentRuntimeConversationAdapter(input: {
     return () => {
       active = false;
     };
-  }, [catalogRequest, input.instances, catalogLoad, catalogWaiters, modelPolicyState.settings]);
+  }, [catalogRequest, input.instances, catalogLoad, catalogWaiters]);
   const bindingFor = (instanceId: string) => {
     const provider = catalogState.providers.find((entry) => entry.instanceId === instanceId);
     if (provider) return agentRuntimeBinding(provider);
@@ -1580,6 +1594,7 @@ export function useAgentRuntimeConversationAdapter(input: {
         .catalog({
           instanceIds: [(newChatChoice && newChatChoice.binding.instanceId) ?? "codex"],
         })
+        .then(withCurrentPolicy)
         .catch((): readonly AgentRuntimeProvider[] => []),
     );
     if (
@@ -1598,7 +1613,7 @@ export function useAgentRuntimeConversationAdapter(input: {
           defaultMessage: "Choose a configured Agent and model",
         }),
       );
-    return draftSelectionFor(await whole);
+    return draftSelectionFor(withCurrentPolicy(await whole));
   };
   const modelOf = (candidate: AgentModelSelection) =>
     agentRuntimeModelSelection(
@@ -1973,7 +1988,7 @@ export function useAgentRuntimeConversationAdapter(input: {
               ...(checkSelectedModel ? { refresh: true } : {}),
             })
           : [];
-        provider = providers.find((entry) => entry.instanceId === instanceId);
+        provider = withCurrentPolicy(providers).find((entry) => entry.instanceId === instanceId);
       }
       const modelId = resolveAgentRuntimeChatModel(
         candidate.binding.driver,
@@ -2181,7 +2196,9 @@ export function useAgentRuntimeConversationAdapter(input: {
               }),
             );
           const launchProviders = catalogState.loading
-            ? await agentRuntimeRuntime.catalog({ instanceIds: [modelSelection.instanceId] })
+            ? withCurrentPolicy(
+                await agentRuntimeRuntime.catalog({ instanceIds: [modelSelection.instanceId] }),
+              )
             : catalogState.providers;
           const resolved = requireAgentRuntimeModelSelection(launchProviders, modelSelection);
           const presentationTicket =

@@ -12,12 +12,21 @@ export function constrainProviderCatalog(
 ): ServerProvider {
   if (!declaration.modelAllowlist && !declaration.source) return snapshot;
   const allowed = declaration.modelAllowlist;
+  const recommended = declaration.defaultModel;
+  const providerModels = new Map(snapshot.models.map((model) => [model.slug, model]));
+  // A declared recommendation comes with the declaration's own order, whatever the engine lists first.
+  const models =
+    allowed && recommended
+      ? allowed.flatMap((slug) => providerModels.get(slug) ?? [])
+      : snapshot.models.filter((model) => !allowed || allowed.includes(model.slug));
   return {
     ...snapshot,
+    models: recommended
+      ? models.map((model) => ({ ...model, isDefault: model.slug === recommended }))
+      : models,
     ...(declaration.source ? { source: declaration.source } : {}),
     ...(allowed
       ? {
-          models: snapshot.models.filter((model) => allowed.includes(model.slug)),
           updateRequiredModels: (snapshot.updateRequiredModels ?? []).filter((model) =>
             allowed.includes(model.slug),
           ),

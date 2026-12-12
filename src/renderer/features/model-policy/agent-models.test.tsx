@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { useNodexSettingsDisclosures } from "@/components/ui/settings";
 import { NodexTooltipProvider } from "@/components/ui/tooltip";
 import { NODEX_MODELS_ANCHOR } from "@/lib/agent-settings-navigation";
+import { createMaitaiStore, MaitaiProvider } from "@/lib/maitai";
 import { DEFAULT_MODEL_POLICY, type ModelPolicy } from "../../../shared/model-policy";
 import type { ReactNode } from "react";
 import {
@@ -97,11 +98,14 @@ vi.mock("@/features/nodex-account/nodex-account-identity", () => ({
 }));
 
 const onOpenAccount = vi.fn();
+const maitai = createMaitaiStore();
 const open = { open: true, onOpenChange: () => undefined };
 const modelsTree = (children: ReactNode) => (
-  <NodexTooltipProvider>
-    <AgentModelsProvider onOpenAccount={onOpenAccount}>{children}</AgentModelsProvider>
-  </NodexTooltipProvider>
+  <MaitaiProvider store={maitai}>
+    <NodexTooltipProvider>
+      <AgentModelsProvider onOpenAccount={onOpenAccount}>{children}</AgentModelsProvider>
+    </NodexTooltipProvider>
+  </MaitaiProvider>
 );
 const renderModels = (children: ReactNode) => render(modelsTree(children));
 const renderNodex = () => renderModels(<NodexModelsSection disclosure={open} />);

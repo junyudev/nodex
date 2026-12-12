@@ -3,7 +3,7 @@ export {
   buildAutomationHeartbeatPrompt,
   type AutomationRunbook,
 } from "../shared/automation-heartbeat";
-import type { CodexModelOption, Automation } from "../shared/types";
+import type { Automation } from "../shared/types";
 
 export interface AutomationInboxItemDirective {
   title: string;
@@ -35,11 +35,6 @@ export function buildCodexProjectlessThreadInstructions(input: {
     .join("\n");
 }
 
-export interface AutomationModelSettings {
-  model: string | null;
-  reasoningEffort: string | null;
-}
-
 export function buildAutomationRunPrompt(
   automation: Pick<Automation, "id" | "name" | "prompt" | "lastRunAt">,
   instructions = automation.prompt,
@@ -56,53 +51,6 @@ export function buildAutomationRunPrompt(
     instructions,
     ...runbookInstructions(runbook),
   ].join("\n");
-}
-
-export function resolveAutomationModelSettings(input: {
-  automation: Pick<Automation, "model" | "reasoningEffort">;
-  models: readonly CodexModelOption[];
-}): AutomationModelSettings {
-  const requestedModel = normalizeModel(input.automation.model);
-  const selectedModel = requestedModel
-    ? (input.models.find(
-        (model) => model.model === requestedModel || model.id === requestedModel,
-      ) ?? null)
-    : null;
-  const fallbackModel =
-    selectedModel ??
-    input.models.find((model) => model.isDefault) ??
-    input.models.find((model) => !model.hidden) ??
-    input.models[0] ??
-    null;
-  const reasoningEffort = resolveReasoningEffort(
-    input.automation.reasoningEffort,
-    selectedModel ?? fallbackModel,
-  );
-
-  return {
-    model: fallbackModel?.model ?? requestedModel,
-    reasoningEffort,
-  };
-}
-
-function normalizeModel(value: string | null | undefined): string | null {
-  const normalized = value?.trim() ?? "";
-  return normalized.length > 0 ? normalized : null;
-}
-
-function resolveReasoningEffort(
-  requested: string | null | undefined,
-  model: CodexModelOption | null,
-): string | null {
-  const normalized = requested?.trim() ?? "";
-  if (normalized.length > 0) {
-    if (!model || model.supportedReasoningEfforts.length === 0) return normalized;
-    if (model.supportedReasoningEfforts.some((option) => option.reasoningEffort === normalized)) {
-      return normalized;
-    }
-  }
-
-  return model?.defaultReasoningEffort ?? null;
 }
 
 export function parseAutomationInboxItemDirective(

@@ -1,11 +1,9 @@
 import { FormattedMessage, useIntl } from "@/lib/i18n";
 import { runWithCleanup } from "@/lib/run-with-cleanup";
 import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { AutomationTemplateColorIcon } from "@/components/shared/icons";
 import { NodexButton } from "@/components/ui/button";
 import { NodexTooltip } from "@/components/ui/tooltip";
-import { codexModelsListQueryOptions } from "@/lib/query-options";
 import type {
   Automation,
   AutomationCreateInput,
@@ -20,7 +18,6 @@ import {
   createWorkbenchAutomationDraftFromUpdateInput,
   formatWorkbenchAutomationDraftSaveTooltip,
   isWorkbenchAutomationDraftDirty,
-  resolveWorkbenchAutomationDraftModelSettings,
   validateWorkbenchAutomationDraft,
   type WorkbenchAutomationDraft,
 } from "@/components/workbench/workbench-automation-draft";
@@ -105,7 +102,6 @@ export function AutomationSidePanel({
   const intl = useIntl();
   const tasks = useAutomations();
   const localMember = useLocalMember();
-  const modelsQuery = useQuery(codexModelsListQueryOptions());
   const targetId = updateInput?.id ?? automationId ?? null;
   const task = targetId
     ? (tasks.tasks.find((candidate) => candidate.id === targetId) ?? null)
@@ -119,14 +115,6 @@ export function AutomationSidePanel({
   // A saved task may arrive after the panel opens.
   if (draft === null && mode === "open" && task) {
     setDraft(createWorkbenchAutomationDraft({ automation: task }));
-  }
-
-  // Model defaults resolve once the model catalog arrives.
-  const models = modelsQuery.data;
-  const [resolvedModels, setResolvedModels] = useState<typeof models>(undefined);
-  if (draft && models && models !== resolvedModels) {
-    setResolvedModels(models);
-    setDraft(resolveWorkbenchAutomationDraftModelSettings({ draft, models }));
   }
 
   const name = draft?.name.trim() ?? "";
@@ -233,7 +221,6 @@ export function AutomationSidePanel({
             projects={projects}
             chats={chats}
             advancedInitiallyOpen
-            codexModels={modelsQuery.data ?? []}
             disabled={saving}
             readOnly={readOnly}
             onSubmit={() => void save()}

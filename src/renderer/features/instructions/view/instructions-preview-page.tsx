@@ -10,7 +10,7 @@ import { NodexOptionPicker } from "@/components/ui/dropdown";
 import { SearchablePageLayout } from "@/components/ui/searchable-page-layout";
 import { PageEmptyState, PageSection } from "@/components/ui/section-header";
 import { ToolbarButton } from "@/components/ui/toolbar-button";
-import { useAgentRuntimeProviders } from "@/lib/use-agent-runtime-providers";
+import { useCurrentAgentRuntimeProviders } from "@/lib/use-current-agent-runtime-providers";
 import { cn } from "@/lib/utils";
 import { describeInstructionTarget } from "../../../../shared/agent-instruction-targets";
 import { buildCodexDesktopDeveloperInstructions } from "../../../../shared/codex-developer-instructions";
@@ -94,7 +94,7 @@ export function InstructionsPreviewPage({
   const intl = useIntl();
   const { navigation, onTitleChange } = host;
   const model = useAgentInstructions();
-  const providers = useAgentRuntimeProviders().data ?? [];
+  const providers = useCurrentAgentRuntimeProviders().data ?? [];
   const agents = instructionTargetAgents(providers);
   const files = useInstructionFiles(context);
   const agent = agents.find(({ instanceId }) => instanceId === agentId) ?? agents[0];

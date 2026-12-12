@@ -149,3 +149,17 @@ export function agentRuntimeNewChatChoiceAtom(): PersistedAtomDefinition<AgentMo
   newChatChoiceAtoms.set(storageKey, definition);
   return definition;
 }
+
+/**
+ * A default chosen for an Agent in Settings is the newest intent for it, so new chats that would
+ * start on that Agent start on its new default.
+ */
+export function withNewChatDefault(
+  current: AgentModelSelection | null,
+  instanceId: string,
+  model: string,
+): AgentModelSelection | null {
+  return current?.binding.instanceId === instanceId && current.model !== model
+    ? { binding: current.binding, model }
+    : current;
+}

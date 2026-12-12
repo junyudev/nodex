@@ -27,10 +27,8 @@ import { toast } from "@/components/ui/toast";
 import { agentSettingsTarget, useAgentSettingsNavigation } from "@/lib/agent-settings-navigation";
 import { readableIpcError } from "@/lib/ipc-error-message";
 import { useMountAction } from "@/lib/use-mount-action";
-import {
-  useAgentRuntimeProviders,
-  useRefreshAgentRuntimeProviders,
-} from "@/lib/use-agent-runtime-providers";
+import { useRefreshAgentRuntimeProviders } from "@/lib/use-agent-runtime-providers";
+import { useCurrentAgentRuntimeProviders } from "@/lib/use-current-agent-runtime-providers";
 import { cn } from "@/lib/utils";
 import { useAgentInstances } from "../local-conversation/use-agent-instances";
 import type { AgentModelSelection } from "../../../shared/agent-model-catalog";
@@ -73,7 +71,7 @@ export interface InboxAgents extends InboxAgentCatalog {
 /** One read of the Runtime catalog and Agent settings serves the whole Inbox. */
 export function useInboxAgents(): InboxAgents {
   const intl = useIntl();
-  const catalog = useAgentRuntimeProviders();
+  const catalog = useCurrentAgentRuntimeProviders();
   const refresh = useRefreshAgentRuntimeProviders();
   const { instances } = useAgentInstances();
   const settingsQuery = useInboxSettingsQuery();

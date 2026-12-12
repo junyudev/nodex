@@ -1,4 +1,6 @@
+import { resolveProjectedDefaultModel } from "@/lib/agent-runtime-model-selection";
 import type { AgentRuntimeProvider } from "@/features/local-conversation/agent-runtime-conversation-adapter";
+import { automaticModelCatalog, isRecommendedModel } from "../../../shared/model-policy";
 import type { InstructionTarget } from "../../../shared/agent-instructions-settings";
 import { instructionAgentLabel } from "../../../shared/agent-instruction-targets";
 
@@ -11,6 +13,7 @@ export interface InstructionTargetModel {
   readonly slug: string;
   readonly name: string;
   readonly isDefault: boolean;
+  readonly isRecommended: boolean;
   readonly options: readonly InstructionModelOption[];
 }
 
@@ -33,10 +36,8 @@ function canRun(provider: AgentRuntimeProvider): boolean {
 export function instructionTargetAgents(
   providers: readonly AgentRuntimeProvider[],
 ): InstructionTargetAgent[] {
-  return providers.filter(canRun).flatMap((provider) => {
-    const models = provider.models.filter(
-      (model) => model.policy?.on !== false && model.policy?.spendsCredit !== true,
-    );
+  return automaticModelCatalog(providers.filter(canRun)).flatMap((provider) => {
+    const models = provider.models;
     if (models.length === 0) return [];
     return [
       {
@@ -47,6 +48,7 @@ export function instructionTargetAgents(
           slug: model.slug,
           name: model.name,
           isDefault: model.isDefault === true,
+          isRecommended: isRecommendedModel(model),
           options: model.capabilities?.optionDescriptors ?? [],
         })),
       },
@@ -61,7 +63,7 @@ export function targetModel(
 ): InstructionTargetModel | null {
   if (!agent) return null;
   if (model !== null) return agent.models.find(({ slug }) => slug === model) ?? null;
-  return agent.models.find(({ isDefault }) => isDefault) ?? agent.models[0] ?? null;
+  return resolveProjectedDefaultModel(agent.models) ?? null;
 }
 
 /** Keeps only the option selections the new model offers, so a target never asks for a choice its model lacks. */

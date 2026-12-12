@@ -15,6 +15,7 @@ import { AgentRuntimeApplication } from "../agent-runtime/AgentRuntimeApplicatio
 import { loadCodexWorktreeShellEnvironmentAtGitPath } from "../codex/codex-worktree-shell-environment";
 import { localProjectSourceRoots } from "../../shared/project-sources";
 import { projectNativeModelOption } from "../../shared/native-model-option";
+import { projectModelPolicyCatalog, type ModelPolicy } from "../../shared/model-policy";
 import type { AgentBackendBinding } from "../../shared/agent-backend";
 import type { AgentModelCatalog, AgentModelCatalogInput } from "../../shared/agent-model-catalog";
 import type {
@@ -76,6 +77,27 @@ export class AgentBackendApplication extends Context.Service<
 
 const sameBinding = (left: AgentBackendBinding, right: AgentBackendBinding): boolean =>
   isDeepStrictEqual(left, right);
+
+function projectNativeCatalogDefault(
+  catalog: AgentModelCatalog,
+  policy: ModelPolicy,
+): AgentModelCatalog {
+  const [provider] = projectModelPolicyCatalog(
+    [
+      {
+        ...catalog.binding,
+        models: catalog.models.map(({ model, isDefault }) => ({ slug: model, isDefault })),
+      },
+    ],
+    policy,
+  );
+  const defaultModel = provider?.models.find((model) => model.isDefault)?.slug ?? null;
+  return {
+    ...catalog,
+    defaultModel,
+    models: catalog.models.map((model) => ({ ...model, isDefault: model.model === defaultModel })),
+  };
+}
 
 /** Provider discovery and imported history do not acquire an execution owner. */
 export const make = Effect.gen(function* () {
@@ -141,7 +163,7 @@ export const make = Effect.gen(function* () {
         "model-catalog.read",
         Effect.gen(function* () {
           const scope = input.scope;
-          const settingsRevision = (yield* applicationSettings.snapshot()).revision;
+          const { revision: settingsRevision, modelPolicy } = yield* applicationSettings.snapshot();
           const authority =
             scope.kind === "thread" ? yield* readThreadMetadata(scope.threadId) : null;
           const project =
@@ -165,7 +187,7 @@ export const make = Effect.gen(function* () {
           yield* backends.resolve(binding);
           let catalog: AgentModelCatalog;
           if (binding.driver === "opencode") {
-            catalog = yield* openCodeSessions.discover({
+            const discovered = yield* openCodeSessions.discover({
               instanceConfigId: binding.instanceId,
               workspaceRoot: root,
               workspaceEnvironment: authority
@@ -173,6 +195,7 @@ export const make = Effect.gen(function* () {
                 : null,
               forceReload: input.forceReload,
             });
+            catalog = projectNativeCatalogDefault(discovered, modelPolicy);
           } else if (binding.driver === "claudeAgent") {
             const workspaceEnvironment = authority
               ? yield* worktreeEnvironment(root, authority.thread.managedWorktreePath)
@@ -182,24 +205,27 @@ export const make = Effect.gen(function* () {
               { workspaceRoot: root, workspaceEnvironment },
               input.forceReload,
             );
-            catalog = {
-              binding,
-              models: discovery.models.map((option) =>
-                projectNativeModelOption(
-                  option,
-                  option.value === discovery.intelligence.model,
-                  true,
+            catalog = projectNativeCatalogDefault(
+              {
+                binding,
+                models: discovery.models.map((option) =>
+                  projectNativeModelOption(
+                    option,
+                    option.value === discovery.intelligence.model,
+                    true,
+                  ),
                 ),
-              ),
-              configOptions: [],
-              modes: null,
-              defaultModel: discovery.intelligence.model,
-              claudeDiscovery: discovery,
-              health: {
-                status: discovery.health.error ? "unavailable" : "ready",
-                error: discovery.health.error,
+                configOptions: [],
+                modes: null,
+                defaultModel: discovery.intelligence.model,
+                claudeDiscovery: discovery,
+                health: {
+                  status: discovery.health.error ? "unavailable" : "ready",
+                  error: discovery.health.error,
+                },
               },
-            };
+              modelPolicy,
+            );
           } else {
             const providers = yield* runtime.catalog({ refresh: input.forceReload === true });
             const provider = providers.find((value) => value.instanceId === binding.instanceId);

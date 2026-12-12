@@ -4,6 +4,7 @@ import {
   isProviderKeyReasoningEffort,
   providerKeyPreset,
   providerKeyQuickModel,
+  providerKeyRecommendedModel,
   type ProviderKeyModel,
   type ProviderKeyPresetId,
 } from "../../shared/provider-keys";
@@ -24,6 +25,11 @@ export function providerKeyCodexCatalog(
 ) {
   const first = models[0];
   if (!first) return null;
+  const model =
+    providerKeyRecommendedModel(
+      presetId,
+      models.map(({ id }) => id),
+    ) ?? first.id;
   const quick = providerKeyQuickModel(models) ?? first;
   const harness = providerKeyPreset(presetId).codex ?? {};
   const catalog = {
@@ -63,7 +69,7 @@ export function providerKeyCodexCatalog(
   return {
     path: join(homePath, `models-${revision}.json`),
     contents,
-    model: first.id,
+    model,
     quickModel: quick.id,
   };
 }

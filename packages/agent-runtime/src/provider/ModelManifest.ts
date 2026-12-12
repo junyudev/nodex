@@ -1,12 +1,11 @@
 /**
- * ModelManifest — remote provider-model metadata with a bundled offline
- * fallback.
+ * ModelManifest — provider-model metadata that ships with each release.
  *
  * Provider catalogs and legacy classification live in `model-manifest.json`.
- * The bundled copy ships with every release; at runtime the service refreshes
- * it from the same file on `main`. Preference order is remote, then the last
- * successful on-disk copy, then the bundle. A failed fetch never fails a
- * provider check.
+ * Nodex never fetches or caches a remote copy (see `docs/SECURITY.md`): a
+ * catalog that changes which model runs is a release decision. Agents whose
+ * own catalogs update live, such as Codex, recommend their default model
+ * themselves.
  *
  * Providers with authoritative discovery can use only the classification
  * overlay. Providers with static catalogs can resolve presentation and
@@ -167,10 +166,7 @@ const BundledOnlyModelManifest: ModelManifest["Service"] = {
 
 const layerBundledOnly = Layer.succeed(ModelManifest, BundledOnlyModelManifest);
 
-/**
- * Nodex ships the manifest with each release and never fetches or caches a remote copy, so
- * model availability changes only with an application update.
- */
+/** The bundled manifest is the only one; the service's refresh operations return it unchanged. */
 export const layer = layerBundledOnly;
 
 /** Bundled data with the provider catalog port drivers read. */
