@@ -109,6 +109,7 @@ pub enum HostOperation {
     SessionSideChatCreate,
     /// Delete the Member's own side chat through its execution host.
     SessionSideChatDelete,
+    SessionSideChatPromote,
     /// Bring a fork or side chat the Member requested back into the chat it came from.
     SessionMergeBack,
     /// Rewrite the Member's own message, while no other Member has posted after it.

@@ -4,6 +4,8 @@ import {
   CommandId,
   EventId,
   MessageId,
+  NodeId,
+  RuntimeRequestId,
   type OrchestrationV2Run,
   ProjectId,
   RunId,
@@ -30,6 +32,9 @@ import {
   OpenCodeOrchestratorReplayHarness,
   type OpenCodeOrchestratorReplayHarnessError,
 } from "./Adapters/OpenCodeAdapterV2.testkit.ts";
+import { threadDirectsWork } from "../nodex/Instructions.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { readTreeSessionAttention } from "./SessionAttention.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -650,128 +655,203 @@ const sideSwitchLayer = ProviderReplayHarness.layerWithRegistry(
   { runEffectWorker: false },
 );
 
-it.effect("delivers frozen source facts and side-local history once when switching Agent", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const sink = yield* EventSink.EventSinkV2;
-    const now = yield* DateTime.now;
-    const source = ThreadId.make("switch-source");
-    const child = ThreadId.make("switch-side");
-    const sourceSelection = { instanceId: CLAUDE_DEFAULT_INSTANCE_ID, model: "source-model" };
-    const targetSelection = { instanceId: OPENCODE_DEFAULT_INSTANCE_ID, model: "target-model" };
-    const sourceText = "The source marker is ORCHID. Keep it as conversation context.";
-    const sideText = "The side marker is SIDECAR. What was the source marker?";
-    const send = Effect.fnUntraced(function* (
-      threadId: ThreadId,
-      id: string,
-      text: string,
-      modelSelection = sourceSelection,
-    ) {
+it.effect.each(["switch Agent", "open as chat"] as const)(
+  "carries frozen source facts and side-local history when choosing to %s",
+  (action) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const source = ThreadId.make("switch-source");
+      const child = ThreadId.make("switch-side");
+      const sourceSelection = { instanceId: CLAUDE_DEFAULT_INSTANCE_ID, model: "source-model" };
+      const targetSelection = { instanceId: OPENCODE_DEFAULT_INSTANCE_ID, model: "target-model" };
+      const sourceText = "The source marker is ORCHID. Keep it as conversation context.";
+      const sideText = "The side marker is SIDECAR. What was the source marker?";
+      const send = Effect.fnUntraced(function* (
+        threadId: ThreadId,
+        id: string,
+        text: string,
+        modelSelection = sourceSelection,
+      ) {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(id),
+          threadId,
+          messageId: MessageId.make(id),
+          text,
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+      });
+      const complete = Effect.fnUntraced(function* (threadId: ThreadId) {
+        const run = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make(`complete:${run.id}`),
+              type: "run.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "completed", completedAt: now },
+            },
+          ],
+        });
+      });
       yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make(id),
-        threadId,
-        messageId: MessageId.make(id),
-        text,
-        attachments: [],
-        modelSelection,
-        dispatchMode: { type: "start_immediately" },
+        type: "thread.create",
+        commandId: CommandId.make("switch-source-create"),
+        threadId: source,
+        projectId: ProjectId.make("switch-project"),
+        title: "Source",
+        modelSelection: sourceSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
         createdBy: "user",
         creationSource: "web",
       });
-    });
-    const complete = Effect.fnUntraced(function* (threadId: ThreadId) {
-      const run = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
-      yield* sink.write({
-        events: [
-          {
-            id: EventId.make(`complete:${run.id}`),
-            type: "run.updated",
-            threadId,
-            runId: run.id,
-            occurredAt: now,
-            payload: { ...run, status: "completed", completedAt: now },
-          },
-        ],
+      yield* send(source, "source-fact", sourceText);
+      yield* complete(source);
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        sideChat: true,
+        commandId: CommandId.make("switch-side-create"),
+        sourceThreadId: source,
+        targetThreadId: child,
+        sourcePoint: { type: "latest_stable" },
+        rootPolicy: "independent_root",
+        createdBy: "user",
+        creationSource: "web",
       });
-    });
-    yield* orchestrator.dispatch({
-      type: "thread.create",
-      commandId: CommandId.make("switch-source-create"),
-      threadId: source,
-      projectId: ProjectId.make("switch-project"),
-      title: "Source",
-      modelSelection: sourceSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-      createdBy: "user",
-      creationSource: "web",
-    });
-    yield* send(source, "source-fact", sourceText);
-    yield* complete(source);
-    yield* orchestrator.dispatch({
-      type: "thread.fork",
-      sideChat: true,
-      commandId: CommandId.make("switch-side-create"),
-      sourceThreadId: source,
-      targetThreadId: child,
-      sourcePoint: { type: "latest_stable" },
-      rootPolicy: "independent_root",
-      createdBy: "user",
-      creationSource: "web",
-    });
-    yield* send(source, "later-parent-fact", "The later parent marker is LATER.");
-    yield* complete(source);
-    yield* send(child, "side-fact", sideText);
-    yield* complete(child);
-    yield* send(child, "switch-and-recall", "Recall the source and side markers.", targetSelection);
-    const switched = yield* orchestrator.getThreadProjection(child);
-    const run = switched.runs.at(-1)!;
-    const handoff = switched.contextHandoffs.find((candidate) => candidate.targetRunId === run.id)!;
-    assert.isDefined(handoff);
-    assert.equal(handoff.strategy, "full_thread_summary");
-    assert.deepEqual(
-      handoff
-        .history!.messages.map((message) => message.text)
-        .filter((text) => text === sourceText || text === sideText),
-      [sourceText, sideText],
-    );
-    const providerThread = {
-      ...switched.providerThreads.find((candidate) => candidate.id === run.providerThreadId)!,
-      nativeThreadRef: {
-        driver: OPENCODE_PROVIDER,
-        nativeId: "switched-native",
-        strength: "strong" as const,
-      },
-    };
-    let delivered = handoff;
-    const deliveryInput = {
-      handoffs: [handoff],
-      providerThread,
-      budget: 16_000,
-      alreadyDeliveredItemIds: new Set<string>(),
-      persist: (next: typeof handoff) =>
-        Effect.sync(() => {
-          delivered = next;
-        }),
-    };
-    const delivery = yield* deliverContextHandoffs(deliveryInput);
-    assert.include(delivery.context, sourceText);
-    assert.include(delivery.context, sideText);
-    assert.notInclude(delivery.context, "LATER");
-    assert.isBelow(
-      delivery.context.indexOf(sourceText),
-      delivery.context.indexOf("Side conversation boundary."),
-    );
-    assert.isBelow(
-      delivery.context.indexOf("Side conversation boundary."),
-      delivery.context.indexOf(sideText),
-    );
-    yield* delivery.delivered;
-    assert.lengthOf(delivered.delivery!.itemIds, handoff.history!.messages.length);
-    const next = yield* deliverContextHandoffs({ ...deliveryInput, handoffs: [delivered] });
-    assert.equal(next.context, "");
-  }).pipe(Effect.provide(sideSwitchLayer)),
+      yield* send(source, "later-parent-fact", "The later parent marker is LATER.");
+      yield* complete(source);
+      yield* send(child, "side-fact", sideText);
+      const promote = (requestId: string) =>
+        orchestrator.dispatch({
+          type: "thread.promote_side_chat",
+          threadId: child,
+          commandId: CommandId.make(requestId),
+        });
+      if (action === "open as chat") {
+        const busy = yield* promote("busy").pipe(Effect.flip);
+        assert.match(busy.message, /Finish the reply/);
+      }
+      yield* complete(child);
+      const attention = (status: "pending" | "resolved", id: string) =>
+        sink.write({
+          events: [
+            {
+              id: EventId.make(`${id}:${status}`),
+              type: "runtime-request.updated",
+              threadId: child,
+              occurredAt: now,
+              payload: {
+                id: RuntimeRequestId.make(id),
+                nodeId: NodeId.make("side-approval-node"),
+                providerTurnId: null,
+                nativeRequestRef: null,
+                kind: "command",
+                status,
+                responseCapability: { type: "message" },
+                createdAt: now,
+                resolvedAt: status === "resolved" ? now : null,
+              },
+            },
+          ],
+        });
+      const promoted = action === "open as chat";
+      if (promoted) {
+        yield* attention("pending", "before");
+        assert.lengthOf(yield* readTreeSessionAttention(source), 1);
+        const pending = yield* promote("pending").pipe(Effect.flip);
+        assert.match(pending.message, /pending requests/);
+        yield* attention("resolved", "before");
+        yield* promote("promote");
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const originalCapture = yield* store.getSideChatContext(child);
+        assert.isTrue(
+          originalCapture?.history.messages.some(
+            (message) => message.kind === "side_chat_boundary",
+          ),
+        );
+        yield* attention("pending", "after");
+        assert.lengthOf(yield* readTreeSessionAttention(source), 0);
+        assert.lengthOf(yield* readTreeSessionAttention(child), 1);
+        yield* attention("resolved", "after");
+      }
+      yield* send(
+        child,
+        "recall",
+        "Recall the source and side markers.",
+        promoted ? sourceSelection : targetSelection,
+      );
+      const switched = yield* orchestrator.getThreadProjection(child);
+      assert.equal(threadDirectsWork(switched.thread), promoted);
+      if (promoted) {
+        assert.isUndefined(switched.thread.sideChat);
+        assert.isTrue(switched.providerThreads.some((provider) => provider.status === "closed"));
+        assert.isNull(
+          switched.providerThreads.find(
+            (provider) => provider.id === switched.thread.activeProviderThreadId,
+          )?.forkedFrom,
+        );
+      }
+      const run = switched.runs.at(-1)!;
+      const handoff = switched.contextHandoffs.find(
+        (candidate) => candidate.targetRunId === run.id,
+      )!;
+      assert.isDefined(handoff);
+      assert.equal(handoff.strategy, "full_thread_summary");
+      assert.deepEqual(
+        handoff
+          .history!.messages.map((message) => message.text)
+          .filter((text) => text === sourceText || text === sideText),
+        [sourceText, sideText],
+      );
+      const providerThread = {
+        ...switched.providerThreads.find((candidate) => candidate.id === run.providerThreadId)!,
+        nativeThreadRef: {
+          driver: promoted ? CLAUDE_PROVIDER : OPENCODE_PROVIDER,
+          nativeId: "switched-native",
+          strength: "strong" as const,
+        },
+      };
+      let delivered = handoff;
+      const deliveryInput = {
+        handoffs: [handoff],
+        providerThread,
+        budget: 16_000,
+        alreadyDeliveredItemIds: new Set<string>(),
+        persist: (next: typeof handoff) =>
+          Effect.sync(() => {
+            delivered = next;
+          }),
+      };
+      const delivery = yield* deliverContextHandoffs(deliveryInput);
+      assert.include(delivery.context, sourceText);
+      assert.include(delivery.context, sideText);
+      assert.notInclude(delivery.context, "LATER");
+      if (promoted) {
+        assert.notInclude(delivery.context, "Side conversation boundary.");
+      } else {
+        assert.isBelow(
+          delivery.context.indexOf(sourceText),
+          delivery.context.indexOf("Side conversation boundary."),
+        );
+        assert.isBelow(
+          delivery.context.indexOf("Side conversation boundary."),
+          delivery.context.indexOf(sideText),
+        );
+      }
+      yield* delivery.delivered;
+      assert.lengthOf(delivered.delivery!.itemIds, handoff.history!.messages.length);
+      const next = yield* deliverContextHandoffs({ ...deliveryInput, handoffs: [delivered] });
+      assert.equal(next.context, "");
+    }).pipe(Effect.provide(Layer.merge(sideSwitchLayer, SqlitePersistence.layerMemory))),
 );

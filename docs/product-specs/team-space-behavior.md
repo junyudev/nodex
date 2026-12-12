@@ -362,8 +362,10 @@ work, so a desktop and a phone offer only what Core allows. The rest is each Mem
   chosen on the desktop does not apply.
 - **Side chat.** Any Member who may reply to a hosted chat opens a side chat of it,
   which they own. Members can reopen a closed side chat from its source chat, including
-  after restarting. A Member deletes only their own side chat, through the Space host,
-  which retires its execution. An archived chat takes no new side chat.
+  after restarting. A Member can use **Open as chat** on their own idle side chat.
+  The Space host detaches it and keeps its ownership. A Member deletes only their own
+  side chat, through the Space host, which retires its execution. An archived chat
+  takes no new side chat.
 - **Edit message.** A Member edits a message they sent, while no other Member has
   posted after it; a message waiting in the queue counts. Otherwise their message
   shows Edit unavailable with "Someone else has replied since", and another

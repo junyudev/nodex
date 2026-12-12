@@ -340,6 +340,10 @@ export interface AgentRuntimeSideChatDeleteInput {
   readonly sessionId: string;
   readonly requestId: string;
 }
+export interface AgentRuntimeSideChatPromoteInput {
+  readonly sessionId: string;
+  readonly requestId: string;
+}
 export interface AgentRuntimeForkInput {
   readonly modeLimit?: AgentDispatchModeLimit;
   readonly source: AgentRuntimeSessionTarget;
@@ -532,6 +536,10 @@ export interface AgentRuntimeIpcApi {
   "agent-runtime:session:delete-side-chat": {
     args: [input: AgentRuntimeSideChatDeleteInput];
     result: { readonly deleted: boolean };
+  };
+  "agent-runtime:session:promote-side-chat": {
+    args: [input: AgentRuntimeSideChatPromoteInput];
+    result: { readonly promoted: boolean };
   };
   "agent-runtime:session:fork": {
     args: [input: AgentRuntimeForkInput];

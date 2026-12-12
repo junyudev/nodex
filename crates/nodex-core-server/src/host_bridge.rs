@@ -115,6 +115,24 @@ impl HostBridge {
                 && text(&pending.call.input, &["sessionId"]) == Some(session)
         })
     }
+    pub(crate) fn authorizes_side_chat_promotion(
+        &self,
+        token: &str,
+        session: &str,
+        request: &str,
+    ) -> bool {
+        let Ok(inner) = self.inner.lock() else {
+            return false;
+        };
+        Self::live_call(&inner, token).is_some_and(|pending| {
+            matches!(
+                pending.call.operation,
+                HostOperation::SessionSideChatPromote
+            ) && text(&pending.call.input, &["sessionId"]) == Some(session)
+                && text(&pending.call.input, &["requestId"]) == Some(request)
+        })
+    }
+
     /// The delivered, unexpired call this exact invocation proof belongs to.
     fn live_call<'a>(inner: &'a Inner, token: &str) -> Option<&'a Pending> {
         if !Self::active(inner) {
@@ -300,6 +318,9 @@ fn authorize_call(
             session: session(&["source", "sessionId"])?,
         }),
         HostOperation::SessionSideChatDelete => chat(HostChatAction::OwnSideChat {
+            session: session(&["sessionId"])?,
+        }),
+        HostOperation::SessionSideChatPromote => chat(HostChatAction::PromoteSideChat {
             session: session(&["sessionId"])?,
         }),
         HostOperation::SessionMergeBack => chat(HostChatAction::Manage {

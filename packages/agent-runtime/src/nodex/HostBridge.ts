@@ -667,6 +667,28 @@ export const make = Effect.fn("AgentRuntime.makeHostBridge")(function* (
               message,
             }).pipe(Effect.asVoid),
         }),
+    promoteSideChat: (
+      threadId: string,
+      promotion: import("./Interface.ts").AgentSideChatPromotion,
+    ) =>
+      exchange({
+        type: "host.request",
+        operation: "session.promote-side-chat",
+        identity: { runtimeId, runtimeGeneration },
+        threadId,
+        promotion,
+      }).pipe(
+        Effect.asVoid,
+        Effect.timeoutOrElse({
+          duration: "30 seconds",
+          orElse: () =>
+            Effect.fail(
+              new Error(
+                "Nodex timed out opening this side chat as a chat. Retry to finish opening it.",
+              ),
+            ),
+        }),
+      ),
     prepareTurn,
     confirmTurn,
     registerNativeSession,

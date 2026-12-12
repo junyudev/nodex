@@ -780,6 +780,7 @@ export interface AgentRuntimeOperations
   readonly "command.dispatch": {
     readonly input: {
       readonly command: AgentCommand;
+      readonly sideChatPromotion?: AgentSideChatPromotion;
       readonly modeLimit?: AgentDispatchModeLimit;
       readonly messageInvocation?: RuntimeMessageInvocation;
     };
@@ -1202,7 +1203,22 @@ export interface AgentHostThreadPrewarm {
   readonly directsWork: boolean;
 }
 
+export interface AgentSideChatPromotion {
+  readonly sessionId: string;
+  readonly requestId: string;
+  readonly operationId: string;
+  readonly memberProof?: string;
+}
+
 export type AgentHostRequest =
+  | {
+      readonly type: "host.request";
+      readonly id: string;
+      readonly operation: "session.promote-side-chat";
+      readonly identity: { readonly runtimeId: string; readonly runtimeGeneration: string };
+      readonly threadId: string;
+      readonly promotion: AgentSideChatPromotion;
+    }
   | {
       readonly type: "host.request";
       readonly id: string;

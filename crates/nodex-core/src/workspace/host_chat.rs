@@ -35,6 +35,8 @@ pub enum HostChatAction<'a> {
     },
     /// Delete a side chat: only the Member who opened it, its owner.
     OwnSideChat { session: &'a str },
+    /// Open a side chat as a chat, or replay an already-completed promotion.
+    PromoteSideChat { session: &'a str },
     /// Rewrite the message that opened a Run: its author, while no other Member has posted since.
     Edit { session: &'a str, run: &'a str },
     /// Start a chat, with or without a Project: any active Member, in a new chat or in the
@@ -114,6 +116,13 @@ pub(super) fn authorize(
             {
                 return Err(denied("This chat has already started."));
             }
+            if !super::chat_stewardship::owns(connection, library, &principal.member_id, session)? {
+                return Err(denied("This chat belongs to another Member."));
+            }
+            Ok(())
+        }
+        HostChatAction::PromoteSideChat { session } => {
+            chat(session)?;
             if !super::chat_stewardship::owns(connection, library, &principal.member_id, session)? {
                 return Err(denied("This chat belongs to another Member."));
             }

@@ -882,6 +882,10 @@ pub(super) fn apply(
                     decision_run.as_ref(),
                     pending_historical_run_id.as_deref(),
                 ),
+                ProjectWorkspaceIntent::PromoteSideChat { session_id, runtime_id, runtime_thread_id, request_id } => super::session_side_chats::promote(
+                    transaction, &library_id, &context, &store_epoch, &request.operation_id,
+                    &request_hash, session_id, runtime_id, runtime_thread_id, request_id,
+                ),
                 ProjectWorkspaceIntent::AcknowledgeDecisionRunStopped { session_id } => super::decision_run::acknowledge_stopped(
                     transaction, &library_id, &context, &store_epoch, &request.operation_id, &request_hash, session_id,
                 ),

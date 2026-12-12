@@ -27,6 +27,7 @@ import type {
   AgentRuntimeForkInput,
   AgentRuntimeSideChatCreateInput,
   AgentRuntimeSideChatDeleteInput,
+  AgentRuntimeSideChatPromoteInput,
   AgentRuntimeHistoryInput,
   AgentRuntimeNativeChildWork,
   AgentRuntimeWorkflowRun,
@@ -124,6 +125,14 @@ const createSideChat = defineRendererCommand({
 const deleteSideChat = defineRendererCommand({
   key: "agent_runtime.session.delete_side_chat",
   channel: "agent-runtime:session:delete-side-chat",
+  authority: "external",
+  owner: "AgentRuntimeConversationOwner",
+  protocol: { kind: "returned_value" },
+  trace: { scopeKind: "session" },
+});
+const promoteSideChat = defineRendererCommand({
+  key: "agent_runtime.session.promote_side_chat",
+  channel: "agent-runtime:session:promote-side-chat",
   authority: "external",
   owner: "AgentRuntimeConversationOwner",
   protocol: { kind: "returned_value" },
@@ -276,6 +285,9 @@ export interface AgentRuntimeRendererTransport {
   readonly deleteSideChat: (
     input: AgentRuntimeSideChatDeleteInput,
   ) => Promise<{ readonly deleted: boolean }>;
+  readonly promoteSideChat: (
+    input: AgentRuntimeSideChatPromoteInput,
+  ) => Promise<{ readonly promoted: boolean }>;
   readonly stop: (input: AgentRuntimeStopInput) => Promise<{ readonly stopped: boolean }>;
   readonly respond: (input: AgentRuntimeResponseInput) => Promise<{ readonly sequence: number }>;
   readonly setModes: (input: AgentRuntimeModeInput) => Promise<{ readonly changed: boolean }>;
@@ -381,6 +393,7 @@ export const agentRuntimeRuntime: AgentRuntimeRendererTransport = {
   mergeBack: (input) => invokePlainCommand(mergeBack, input),
   createSideChat: (input) => invokePlainCommand(createSideChat, input),
   deleteSideChat: (input) => invokePlainCommand(deleteSideChat, input),
+  promoteSideChat: (input) => invokePlainCommand(promoteSideChat, input),
   stop: (input) => invokePlainCommand(stop, input),
   respond: (input) => invokePlainCommand(respond, input),
   setModes: (input) => invokePlainCommand(setModes, input),

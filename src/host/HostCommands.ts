@@ -138,6 +138,10 @@ export const executeHostCommand = (
         return yield* sessions.createSideChat(Inputs.AgentRuntimeSideChatCreateSchema.parse(input));
       case "session_side_chat_delete":
         return yield* sessions.deleteSideChat(Inputs.AgentRuntimeSideChatDeleteSchema.parse(input));
+      case "session_side_chat_promote":
+        return yield* sessions.promoteSideChat(
+          Inputs.AgentRuntimeSideChatPromoteSchema.parse(input),
+        );
       case "session_merge_back":
         return yield* sessions.mergeBack(Inputs.AgentRuntimeMergeBackSchema.parse(input));
       // Core admitted whoever may manage the chat: its owner or a Space Owner.

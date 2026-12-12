@@ -152,6 +152,19 @@ const hostRequestSchema = z.discriminatedUnion("operation", [
   z.object({
     type: z.literal("host.request"),
     id: z.string().min(1),
+    operation: z.literal("session.promote-side-chat"),
+    identity: hostIdentitySchema,
+    threadId: z.string().min(1),
+    promotion: z.object({
+      sessionId: z.string().min(1),
+      requestId: z.string().min(1),
+      operationId: z.string().min(1),
+      memberProof: z.string().min(1).optional(),
+    }),
+  }),
+  z.object({
+    type: z.literal("host.request"),
+    id: z.string().min(1),
     operation: z.literal("message.admit"),
     identity: hostIdentitySchema,
     message: z.object({

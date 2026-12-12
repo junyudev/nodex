@@ -227,6 +227,9 @@ export const live = Layer.effectDiscard(
     yield* ipc.handlePlainCommand("agent-runtime:session:delete-side-chat", (_, input) =>
       call<"agent-runtime:session:delete-side-chat">("session_side_chat_delete", input),
     );
+    yield* ipc.handlePlainCommand("agent-runtime:session:promote-side-chat", (_, input) =>
+      call<"agent-runtime:session:promote-side-chat">("session_side_chat_promote", input),
+    );
     yield* ipc.handlePlainCommand("agent-runtime:session:merge-back", (_, input) =>
       call<"agent-runtime:session:merge-back">("session_merge_back", input),
     );

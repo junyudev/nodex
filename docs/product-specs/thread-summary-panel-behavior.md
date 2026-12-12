@@ -209,7 +209,7 @@ another chat, and activating the row opens the message Page beside the chat. See
 ## Side chats, Subagents, and Background
 
 Side chats lists every side chat of the chat, newest first, whether or not its
-tab is open: the chat's own side chats, then a remote conversation's open side
+tab is open; a side chat opened as a chat is no longer listed: the chat's own side chats, then a remote conversation's open side
 chat tabs. A row uses only the side chat's title, which an open tab supplies as
 its request names it. Choosing a row selects its tab, or reopens a closed side
 chat's tab in the right panel. The row replaces its ordinary icon with the

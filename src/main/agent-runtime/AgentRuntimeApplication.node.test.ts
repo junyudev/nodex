@@ -386,6 +386,7 @@ const setup = (
     failDeleteAcknowledgment: false,
     failCleanupAcknowledgment: false,
     failEngineDelete: false,
+    failEnginePromotionAfterCommit: false,
     failEngineArchive: false,
     generatedTitle: null as string | null,
     supersededTitle: false,
@@ -846,7 +847,41 @@ const setup = (
             : { title: state.generatedTitle }
         ) as AgentRuntimeOperations[M]["output"];
       if (method === "command.dispatch") {
-        const command = (input as AgentRuntimeOperations["command.dispatch"]["input"]).command;
+        const { command, sideChatPromotion } =
+          input as AgentRuntimeOperations["command.dispatch"]["input"];
+        if (command.type === "thread.promote_side_chat") {
+          const current = snapshots.get(command.threadId)!;
+          if (
+            current.projection.runs.some((run) =>
+              ["preparing", "queued", "starting", "running", "waiting"].includes(run.status),
+            )
+          )
+            return yield* new AgentRuntimeProcessError({
+              reason: "rejected",
+              engineTag: "OrchestratorDispatchError",
+              message:
+                "Finish the reply, queued messages and pending requests before opening this side chat as a chat.",
+            });
+          if (sideChatPromotion && coreWorkspace) {
+            yield* coreWorkspace.apply({
+              operationId: sideChatPromotion.operationId,
+              intent: {
+                kind: "promote_side_chat",
+                session_id: sideChatPromotion.sessionId,
+                request_id: sideChatPromotion.requestId,
+                runtime_id: state.runtimeId,
+                runtime_thread_id: command.threadId,
+              },
+            });
+          }
+          if (state.failEnginePromotionAfterCommit)
+            return yield* Effect.fail(new Error("Runtime closed after the Core commit"));
+          const { sideChat: _sideChat, ...thread } = current.projection.thread;
+          snapshots.set(command.threadId, {
+            ...current,
+            projection: { ...current.projection, thread },
+          });
+        }
         if (command.type === "runtime-request.respond" && state.questionResponseReason)
           return yield* new AgentRuntimeProcessError({
             reason: "rejected",
@@ -7723,28 +7758,30 @@ const acquireTitleCoreScenario = Effect.acquireRelease(
     }),
 );
 
+const scenarioCoreModules = Effect.fnUntraced(function* (scenario: CoreScenarioContext) {
+  const access = CoreSessionAccess.of({
+    handshake: Effect.die("unused handshake"),
+    use: (operation, run, options) =>
+      Effect.tryPromise({
+        try: (signal) =>
+          run(
+            options?.projectId ? scenario.client.forProject(options.projectId) : scenario.client,
+            signal,
+          ),
+        catch: (cause) => classifyCoreOperationFailure(operation, cause),
+      }),
+  });
+  const modules = yield* Layer.build(
+    coreModulesLive.pipe(Layer.provide(Layer.succeed(CoreSessionAccess, access))),
+  );
+  return Context.get(modules, CoreModules);
+});
+
 it.effect("persists the first side title through the real Core boundary and restart", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { scenario } = yield* acquireTitleCoreScenario;
-      const access = CoreSessionAccess.of({
-        handshake: Effect.die("unused handshake"),
-        use: (operation, run, options) =>
-          Effect.tryPromise({
-            try: (signal) =>
-              run(
-                options?.projectId
-                  ? scenario.client.forProject(options.projectId)
-                  : scenario.client,
-                signal,
-              ),
-            catch: (cause) => classifyCoreOperationFailure(operation, cause),
-          }),
-      });
-      const modules = yield* Layer.build(
-        coreModulesLive.pipe(Layer.provide(Layer.succeed(CoreSessionAccess, access))),
-      );
-      const core = Context.get(modules, CoreModules);
+      const core = yield* scenarioCoreModules(scenario);
       // Runtime admission stays deterministic; all Session writes and reads cross real Core.
       const f = setup({}, [], undefined, core.workspace);
       f.state.admitMessageRuns = true;
@@ -7833,6 +7870,75 @@ it.effect("persists the first side title through the real Core boundary and rest
       yield* Effect.promise(() => scenario.withStoppedCore(async () => {}));
       assert.equal(yield* displayTitle(side.sessionId), "Keep this title");
       assert.equal(yield* displayTitle(source.sessionId), "Task");
+    }),
+  ),
+);
+
+it.effect("opens an idle side chat as a chat and repairs a lost Runtime commit", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { scenario } = yield* acquireTitleCoreScenario;
+      const core = yield* scenarioCoreModules(scenario);
+      const f = setup({}, [], undefined, core.workspace);
+      f.state.admitMessageRuns = true;
+      const owner = yield* f.owner;
+      const acceptedAt = Math.trunc(performance.timeOrigin + performance.now());
+      const source = yield* owner.launch({
+        ...launch,
+        projectId: scenario.manifest.projectId,
+        initialPageIds: [],
+        acceptedAt,
+      });
+      const create = (sessionId: string) =>
+        owner.createSideChat({
+          source: { sessionId: source.sessionId },
+          requestId: `create:${sessionId}`,
+          sessionId,
+          acceptedAt,
+        });
+      const side = yield* create("side:promote");
+      const input = { sessionId: side.sessionId, requestId: "side:promote-request" };
+      const binding = core.workspace
+        .read({ kind: "agent_runtime_session_binding", session_id: side.sessionId })
+        .pipe(
+          Effect.map(({ value }) =>
+            value.kind === "agent_runtime_session_binding" ? value.binding : null,
+          ),
+        );
+      yield* owner.message({
+        sessionId: side.sessionId,
+        message: { messageId: "busy", text: "Check the launch" },
+      });
+      const busy = yield* owner.promoteSideChat(input).pipe(Effect.flip);
+      assert.match(busy.message, /Finish the reply/);
+      assert.equal((yield* binding)?.side_chat_source_session_id, source.sessionId);
+      const current = f.snapshots.get(side.threadId)!;
+      f.snapshots.set(side.threadId, {
+        ...current,
+        projection: {
+          ...current.projection,
+          runs: current.projection.runs.map((run) => ({ ...run, status: "completed" })),
+        },
+      });
+      assert.deepEqual(yield* owner.promoteSideChat(input), { promoted: true });
+      assert.deepEqual(yield* owner.promoteSideChat(input), { promoted: false });
+      assert.deepEqual(yield* owner.promoteSideChat({ ...input, requestId: "another-request" }), {
+        promoted: false,
+      });
+      const promoted = yield* binding;
+      assert.isUndefined(promoted?.side_chat_source_session_id);
+      assert.equal(promoted?.runtime_thread_id, side.threadId);
+      assert.equal(promoted?.project_id, scenario.manifest.projectId);
+      assert.isUndefined(f.snapshots.get(side.threadId)?.projection.thread.sideChat);
+
+      const interrupted = yield* create("side:interrupted-promotion");
+      const retry = { sessionId: interrupted.sessionId, requestId: "side:interrupted" };
+      f.state.failEnginePromotionAfterCommit = true;
+      yield* owner.promoteSideChat(retry).pipe(Effect.flip);
+      assert.isDefined(f.snapshots.get(interrupted.threadId)?.projection.thread.sideChat);
+      f.state.failEnginePromotionAfterCommit = false;
+      assert.deepEqual(yield* owner.promoteSideChat(retry), { promoted: false });
+      assert.isUndefined(f.snapshots.get(interrupted.threadId)?.projection.thread.sideChat);
     }),
   ),
 );

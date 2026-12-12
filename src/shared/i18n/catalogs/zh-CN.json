@@ -10597,6 +10597,8 @@
   "workbench.useWorkbenchPanelProjection.file": "文件",
   "workbench.useWorkbenchPanelProjection.killTerminal": "终止终端",
   "workbench.useWorkbenchPanelProjection.newTabRight": "在右侧打开新标签页",
+  "workbench.useWorkbenchPanelProjection.openSideChatAsChat": "转为聊天",
+  "workbench.useWorkbenchPanelProjection.openSideChatAsChatFailed": "无法将侧边聊天转为聊天",
   "workbench.useWorkbenchPanelProjection.reload": "重新加载",
   "workbench.useWorkbenchPanelProjection.renameSideChat": "重命名",
   "workbench.useWorkbenchPanelProjection.renameSideChatFailed": "无法重命名侧边聊天",

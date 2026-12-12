@@ -3524,6 +3524,37 @@ fn a_hosted_side_chat_answers_to_the_member_who_opened_it() {
     );
     assert_eq!(sibling["status"], "ok", "{sibling}");
 
+    let promote = json!({"sessionId":"alice-sibling","requestId":"promote-side"});
+    let intent = json!({"kind":"promote_side_chat","session_id":"alice-sibling",
+        "request_id":"promote-side","runtime_id":"runtime","runtime_thread_id":"thread:alice-sibling"});
+    for member in [&chats.bob, &chats.olivia] {
+        let refused = chats.refused(member, "session_side_chat_promote", promote.clone());
+        assert!(refused.to_string().contains("another Member"), "{refused}");
+    }
+    let direct = chats.member_apply(alice, intent.clone());
+    assert_eq!(direct["status"], "error", "{direct}");
+    chats.admitted(
+        alice,
+        "session_side_chat_promote",
+        promote.clone(),
+        |proof| {
+            let mut mismatched = intent.clone();
+            mismatched["request_id"] = json!("wrong");
+            assert_eq!(chats.host_apply(Some(proof), mismatched)["status"], "error");
+            let promoted = chats.host_apply(Some(proof), intent.clone());
+            assert_eq!(promoted["status"], "ok", "{promoted}");
+        },
+    );
+    chats.admitted(alice, "session_side_chat_promote", promote, |proof| {
+        let replay = chats.host_apply(Some(proof), intent);
+        assert_eq!(replay["status"], "ok", "{replay}");
+    });
+    let read = chats.member_read(
+        alice,
+        json!({"kind":"session_side_chats","source_session_id":"chat","window":{"first":50}}),
+    );
+    assert_eq!(read["payload"]["value"]["side_chats"]["items"], json!([]));
+
     // An archived chat takes no new side chat from anyone.
     let archived = chats.host_apply(
         None,

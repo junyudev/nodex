@@ -178,7 +178,7 @@ impl RemoteAdmission for ProjectWorkspaceIntent {
                 | ProjectSessionIntent::UnlinkPage { .. } => false,
             },
             // Only the Member's own side chat, through its exact live Host delete call.
-            Self::DeleteSession { .. } => true,
+            Self::DeleteSession { .. } | Self::PromoteSideChat { .. } => true,
             // Core's writer lets a remote Member place only their own pins.
             Self::MoveSession { .. } | Self::PlaceSession { .. } => true,
             // Core checks which drafts a Member can open and which chats they can manage.

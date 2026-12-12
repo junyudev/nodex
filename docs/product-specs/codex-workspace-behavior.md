@@ -47,7 +47,8 @@ bound Session. Archiving a Session leaves its side chats attached and readable.
 The source's side-chat read returns a bounded cursor window of direct children,
 including archived chats, ordered by creation time newest first and Session identity
 for ties. Each item carries its Session identity, display title, creation and update
-times, and archived state.
+times, and archived state. **Open as chat** ends the attachment and keeps the chat in its
+current Project. Moving, archiving or deleting the former source leaves it independent.
 
 Archived, deleted, internal helper, Side chat, reviewer, and parent-linked child
 Threads do not become root sidebar Chats. If late ancestry proves that a row is
@@ -168,11 +169,14 @@ so a concurrent handoff either waits for that fork or makes the stale fork fail 
 A Side chat is an excluded-history fork for a focused question, attached to the
 chat it came from. It inherits the parent workspace identity and exact execution
 host, opens in a right/bottom panel tab, and is excluded from durable Chat
-navigation. An Agent Runtime side chat persists until it or its source is deleted;
-closing its tab keeps it, and the source's summary reopens it. A side chat of an
+navigation. An Agent Runtime side chat remains attached until it is opened as a
+chat, or until it or its source is deleted. Closing its tab keeps it, and the source's
+summary reopens it. **Open as chat** turns an idle side chat into a regular chat with the
+same Session and conversation. A side chat of an
 explicitly attached remote conversation is temporary and is discarded when its tab
 closes. Creation uses parent metadata plus the stable source identity and is
-independent of the parent's resident history size. It may not recursively create another Side chat.
+independent of the parent's resident history size. It may not recursively create another
+Side chat until it is opened as a chat.
 Selected transcript text may prefill its composer without submitting.
 
 Inline child agents remain descendants of one root Chat and open through the

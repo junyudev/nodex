@@ -186,6 +186,7 @@ function commandThreadIds(command: OrchestrationV2Command): ReadonlyArray<Thread
     case "thread.user-input.dismiss":
     case "checkpoint.rollback":
     case "thread.clear_context":
+    case "thread.promote_side_chat":
     case "provider.switch":
       return [command.threadId];
     case "delegated_task.request":

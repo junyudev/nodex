@@ -480,6 +480,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
   sideChat: Schema.optional(OrchestrationV2SideChat),
   capturedContext: Schema.optional(Schema.Literal(true)),
+  promotedSideChatContext: Schema.optional(Schema.Literals(["retained", "cleared"])),
   /**
    * On a workflow run's own thread: the run is presented as its plan and
    * members, read with the workflow run read, never as a conversation.
@@ -2444,6 +2445,8 @@ export const OrchestrationV2DomainEvent = Schema.Union([
       "thread.model-selection-updated",
       "thread.provider-switched",
     ]),
+    /** Promotion invalidates the former source's live attention as well as this Thread's. */
+    previousSideChatSourceThreadId: Schema.optionalKey(ThreadId),
     payload: OrchestrationV2AppThread,
   }),
   Schema.Struct({
@@ -2668,6 +2671,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   lineage: OrchestrationV2AppThreadLineage,
   forkedFrom: Schema.NullOr(OrchestrationV2AppThread.fields.forkedFrom),
+  sideChat: OrchestrationV2AppThread.fields.sideChat,
   /** As on the thread: the thread holds a workflow run. */
   workflowRun: OrchestrationV2AppThread.fields.workflowRun,
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
@@ -3353,6 +3357,8 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
       "thread.model-selection-updated",
       "thread.provider-switched",
     ]),
+    /** Promotion invalidates the former source's live attention as well as this Thread's. */
+    previousSideChatSourceThreadId: Schema.optionalKey(ThreadId),
     payload: OrchestrationV2AppThreadJson,
   }),
   Schema.Struct({
@@ -3983,6 +3989,11 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     createdAt: Schema.optional(Schema.DateTimeUtc),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.promote_side_chat"),
+    commandId: CommandId,
+    threadId: ThreadId,
   }),
   Schema.Struct({
     type: Schema.Literal("delegated_task.request"),

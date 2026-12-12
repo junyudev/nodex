@@ -1,3 +1,4 @@
+import { capturedSideChatForHandoff } from "../nodex/SideChat.ts";
 import { summarizeWorkflowRun } from "./workflowRunPresentation.ts";
 import { SUBAGENT_OVERVIEW_BATCH_LIMIT } from "../nodex/ActivityLimits.ts";
 import { currentSubagentTurn } from "../nodex/SubagentTurns.ts";
@@ -2335,6 +2336,7 @@ const encodeContextTransferPayload = Schema.encodeEffect(
 
 type ThreadPayloadRow = PayloadRow & { readonly updated_at: string };
 const decodeThreadHead = Schema.decodeUnknownEffect(threadPayloadCodec);
+
 const decodeThreadPayload = (row: ThreadPayloadRow) =>
   decodeThreadHead(row.payload_json).pipe(
     Effect.map((head): OrchestrationV2AppThread => ({
@@ -2906,6 +2908,7 @@ export function threadShellFromProjection(
       ? {}
       : { activeOrderKey: projection.thread.activeOrderKey }),
     lineage: projection.thread.lineage,
+    ...(projection.thread.sideChat ? { sideChat: projection.thread.sideChat } : {}),
     ...(projection.thread.workflowRun === true ? { workflowRun: true } : {}),
     forkedFrom: projection.thread.forkedFrom,
     activeProviderThreadId: projection.thread.activeProviderThreadId,
@@ -3193,6 +3196,7 @@ function shellFromState(input: {
       ? {}
       : { activeOrderKey: input.state.thread.activeOrderKey }),
     lineage: input.state.thread.lineage,
+    ...(input.state.thread.sideChat ? { sideChat: input.state.thread.sideChat } : {}),
     ...(input.state.thread.workflowRun === true ? { workflowRun: true } : {}),
     forkedFrom: input.state.thread.forkedFrom,
     activeProviderThreadId: input.state.thread.activeProviderThreadId,
@@ -6390,13 +6394,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
     const getSideChatContext: ProjectionStoreV2Shape["getSideChatContext"] = (threadId) =>
       sql<{
         payload_json: string;
-      }>`SELECT captured.payload_json FROM orchestration_v2_side_chat_contexts captured
+      }>`SELECT captured.payload_json
+        FROM orchestration_v2_side_chat_contexts captured
         JOIN orchestration_v2_projection_threads thread ON thread.thread_id = captured.thread_id
-        WHERE captured.thread_id = ${threadId} AND json_extract(thread.payload_json, '$.sideChat.contextCleared') IS NULL`.pipe(
-        Effect.flatMap((rows) =>
-          rows[0]
+        WHERE captured.thread_id = ${threadId}
+          AND json_extract(thread.payload_json, '$.sideChat.contextCleared') IS NULL
+          AND COALESCE(json_extract(thread.payload_json, '$.promotedSideChatContext'), '') <> 'cleared'`.pipe(
+        Effect.flatMap(([row]) =>
+          row
             ? Schema.decodeUnknownEffect(Schema.fromJsonString(OrchestrationV2SideChatCapture))(
-                rows[0].payload_json,
+                row.payload_json,
               )
             : Effect.succeed(null),
         ),
@@ -6436,7 +6443,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   };
             const captured =
               floor === 0 && includesInheritedHandoffHistory(input) && thread.capturedContext
-                ? ((yield* getSideChatContext(threadId)) ?? undefined)
+                ? (capturedSideChatForHandoff(
+                    yield* getSideChatContext(threadId),
+                    thread.promotedSideChatContext !== undefined,
+                  ) ?? undefined)
                 : undefined;
             // A full prefix includes each captured fork prefix. Read only ancestry metadata,
             // then apply the same global item/body budget across every source.
@@ -10785,11 +10795,18 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
     const service: ProjectionStoreV2Shape = {
       getSideChatContext: (threadId) =>
         Ref.get(replayState).pipe(
-          Effect.map((state) =>
-            state.projections.get(threadId)?.thread.sideChat?.contextCleared
-              ? null
-              : (sideChatContexts.get(threadId) ?? null),
-          ),
+          Effect.map((state) => {
+            const thread = state.projections.get(threadId)?.thread;
+            const capture = sideChatContexts.get(threadId);
+            if (
+              !thread ||
+              !capture ||
+              thread.sideChat?.contextCleared ||
+              thread.promotedSideChatContext === "cleared"
+            )
+              return null;
+            return capture;
+          }),
         ),
       apply: (event) =>
         Effect.sync(() => {
