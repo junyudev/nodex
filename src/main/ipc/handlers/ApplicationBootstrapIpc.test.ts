@@ -302,6 +302,7 @@ it.effect("answers initialization with the window's whole binding once its gate 
       windowSession: session,
       runtimeCapabilities: { enabledDevelopmentFeatures: ["database-page-reorder-menu"] },
       diagnostics,
+      automaticRestart: null,
     });
     assert.deepStrictEqual(bootstrap.mock.calls, [[7, "space:team"]]);
     assert.deepStrictEqual(spaceContext.mock.calls, [[event]]);

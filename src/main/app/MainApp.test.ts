@@ -27,6 +27,16 @@ import { CoreStartupError } from "../core-client/core-launcher";
 import { CoreTransportError } from "../core-client/local-http";
 import { MainApplicationError, type MainExit } from "./MainExit";
 import { makeMainFatalIncident, fatalIncidentPresentation } from "./MainFatalIncident";
+import {
+  AUTOMATIC_RESTART_WINDOW_MS,
+  MAX_AUTOMATIC_RESTARTS,
+  automaticRestartArguments,
+  automaticRestartNotice,
+  nextAutomaticRestart,
+  readAutomaticRestart,
+  withoutAutomaticRestart,
+  type AutomaticRestart,
+} from "./MainRecovery";
 import { CallbackRuntimeClosedError, ScopedCallbackRuntime, layer } from "./ScopedCallbackRuntime";
 
 describe("MainApp", () => {
@@ -890,6 +900,57 @@ describe("MainFatalIncident", () => {
     expect(launch.windowsStatus).toBe(process.platform === "win32" ? "0xC0000135" : null);
     for (const value of ["private stderr", "/Users/person", "credential"])
       expect(JSON.stringify(incident)).not.toContain(value);
+  });
+});
+
+describe("automatic restart after a runtime failure", () => {
+  const minute = 60_000;
+  const failure = (occurredAtMs: number, incidentId = crypto.randomUUID()) => ({
+    incidentId,
+    occurredAtMs,
+    cause: "service" as const,
+  });
+  const relaunchedArgv = (argv: readonly string[], restart: AutomaticRestart) => [
+    argv[0]!,
+    ...automaticRestartArguments(argv, restart),
+  ];
+
+  test("restarts a bounded number of times in a window, then leaves the decision to the person", () => {
+    let argv = ["/Applications/Nodex.app/Contents/MacOS/Nodex", "--inspect-brk=0"];
+    const restarts: number[] = [];
+    for (const at of [0, 2 * minute, 4 * minute]) {
+      const restart = nextAutomaticRestart(readAutomaticRestart(argv), failure(at));
+      assert.isNotNull(restart);
+      restarts.push(restart!.restarts);
+      argv = relaunchedArgv(argv, restart!);
+    }
+    expect(restarts).toEqual([1, 2, 3]);
+    expect(
+      argv.filter((argument) => argument.startsWith("--nodex-automatic-restart")),
+    ).toHaveLength(1);
+    expect(argv[1]).toBe("--inspect-brk=0");
+    expect(nextAutomaticRestart(readAutomaticRestart(argv), failure(6 * minute))).toBeNull();
+
+    // A failure after a quiet window starts a fresh budget.
+    expect(
+      nextAutomaticRestart(readAutomaticRestart(argv), failure(AUTOMATIC_RESTART_WINDOW_MS + 1)),
+    ).toMatchObject({ restarts: 1, windowStartedAtMs: AUTOMATIC_RESTART_WINDOW_MS + 1 });
+    expect(MAX_AUTOMATIC_RESTARTS).toBe(3);
+  });
+
+  test("explains the restart from content-free facts and ignores malformed switches", () => {
+    const incidentId = crypto.randomUUID();
+    const restart = nextAutomaticRestart(null, failure(Date.UTC(2026, 11, 12, 18, 53), incidentId));
+    const argv = relaunchedArgv(["Nodex"], restart!);
+    expect(automaticRestartNotice(readAutomaticRestart(argv)!)).toEqual({
+      incidentId,
+      occurredAt: "2026-12-12T18:53:00.000Z",
+      cause: "service",
+    });
+    expect(readAutomaticRestart(["Nodex", "--nodex-automatic-restart=1:0:0:service:../../x"])).toBe(
+      null,
+    );
+    expect(withoutAutomaticRestart(argv)).toEqual([]);
   });
 });
 

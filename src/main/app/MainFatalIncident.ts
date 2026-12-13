@@ -1,5 +1,6 @@
 import { getMainIntl, defineMessages } from "../i18n/main-intl";
 import { formatAppVersion } from "../../shared/app-version";
+import type { AutomaticRestartCause } from "../../shared/app-startup";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { CoreStartupError } from "../core-client/core-launcher";
@@ -62,7 +63,9 @@ export interface MainFatalIncident {
 
 export interface MainFailurePresentation {
   readonly incidentId: string;
+  readonly occurredAt: string;
   readonly detail: string;
+  readonly automaticRestartCause: AutomaticRestartCause | null;
 }
 
 const identifier = (value: string, fallback: string): string =>
@@ -158,16 +161,24 @@ const failureSummaries = defineMessages({
   },
 });
 
-const summaryFor = (phase: MainApplicationPhase, causes: readonly MainFatalCause[]) => {
-  if (phase === "closing") return failureSummaries.closing;
-  if (phase !== "runtime") return failureSummaries.startup;
-  if (causes.some((cause) => cause.reason === "protocol")) {
-    return failureSummaries.protocol;
-  }
-  if (causes.some((cause) => cause.operation === "core")) {
-    return failureSummaries.service;
-  }
-  return failureSummaries.runtime;
+const summaryKindFor = (
+  phase: MainApplicationPhase,
+  causes: readonly MainFatalCause[],
+): keyof typeof failureSummaries => {
+  if (phase === "closing") return "closing";
+  if (phase !== "runtime") return "startup";
+  if (causes.some((cause) => cause.reason === "protocol")) return "protocol";
+  if (causes.some((cause) => cause.operation === "core")) return "service";
+  return "runtime";
+};
+
+const summaryFor = (phase: MainApplicationPhase, causes: readonly MainFatalCause[]) =>
+  failureSummaries[summaryKindFor(phase, causes)];
+
+/** A runtime failure may restart Nodex automatically; other phases need the person. */
+const automaticRestartCause = (incident: MainFatalIncident): AutomaticRestartCause | null => {
+  const kind = summaryKindFor(incident.phase, incident.causes);
+  return kind === "protocol" || kind === "service" || kind === "runtime" ? kind : null;
 };
 
 export const makeMainFatalIncident = (
@@ -248,6 +259,8 @@ export const fatalIncidentPresentation = (
   storedPath: string | null,
 ): MainFailurePresentation => ({
   incidentId: incident.id,
+  occurredAt: incident.occurredAt,
+  automaticRestartCause: automaticRestartCause(incident),
   detail: getMainIntl().formatMessage(
     {
       id: "main.dialog.fatal.detail",

@@ -493,10 +493,19 @@ The record retains the phase, bounded nested error classifications, operation, C
 code coordinates without source paths, and cleanup outcome. It omits raw error messages and
 arbitrary error properties. Retention is eight records of at most 16 KiB each. Publication has a
 two-second deadline; an unavailable filesystem cannot replace the original failure or prevent
-the final dialog. The dialog identifies the same incident and its saved location, or says when
-the record could not be saved. Remote fatal reporting and final-failure log breadcrumbs use
+its presentation. Remote fatal reporting and final-failure log breadcrumbs use
 this same content-free evidence. Cause traversal has an independent visit budget, so deeply
 nested containers cannot bypass the record bounds or prevent presentation.
+
+A runtime failure restarts Nodex automatically instead of waiting behind a dialog, because running
+chats resume after a restart (see [Agent Runtime behavior](product-specs/agent-runtime-behavior.md)).
+The replacement process receives the incident identity, time and cause as one content-free
+command-line switch, which also carries the restart budget: at most three automatic restarts within
+ten minutes, after which the person decides. The budget therefore holds even when the Profile
+cannot record diagnostics. The first window after an automatic restart says once that Nodex
+restarted itself, when, and why. Startup failures, a spent budget and closing failures show the
+dialog, which identifies the same incident and its saved location, or says when the record could
+not be saved; after a runtime failure it offers **Restart Nodex**, which starts a fresh budget.
 
 Process termination signals are lifecycle ingress, not a competing shutdown owner. Electron Main
 translates `SIGINT` and `SIGTERM` into the Main shutdown request and waits for Scope release before

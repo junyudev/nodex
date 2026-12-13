@@ -7,6 +7,7 @@ import { isRemoteSpace } from "@/lib/renderer-space";
 import { useEffect, useState } from "react";
 import { AgentRuntimeStatusNotice } from "@/components/agent-runtime-status-notice";
 import { AppStatusNoticeStack } from "@/components/app-status-notice";
+import { AutomaticRestartNotice } from "@/components/automatic-restart-notice";
 import { CoreAuthorityStatusNotice } from "@/components/core-authority-status";
 import { NodexToastProvider } from "@/components/ui/toast";
 import { WorkbenchShell } from "@/components/workbench/workbench-shell";
@@ -18,6 +19,7 @@ import { InlineVisualizationWindowProvider } from "@/features/local-conversation
 import { InlineVisualizationWindowLifecycle } from "@/features/local-conversation/view/inline-visualization-window-lifecycle";
 import { NodexModalHost } from "@/lib/modal-registry";
 import type { WindowSessionBootstrap } from "@/lib/types";
+import type { AutomaticRestartNotice as AutomaticRestart } from "../shared/app-startup";
 import type { CoreAuthorityStatus } from "../shared/core-authority-status";
 import { dispatchFocusedHistory } from "./lib/focused-history";
 import { publishFocusedHistory } from "./lib/surface-history/focused-publication";
@@ -26,10 +28,11 @@ const READY_CORE_AUTHORITY_STATUS = { kind: "ready" } as const;
 const CORE_RECOVERY_NOTICE_DELAY_MS = 1_500;
 
 export interface AppProps {
+  readonly automaticRestart?: AutomaticRestart | null;
   readonly windowSessionBootstrap: WindowSessionBootstrap;
 }
 
-export default function App({ windowSessionBootstrap }: AppProps) {
+export default function App({ automaticRestart = null, windowSessionBootstrap }: AppProps) {
   useFollowSpaceConnections();
   useEffect(() => window.api?.onHistoryCommand?.(dispatchFocusedHistory), []);
   useEffect(publishFocusedHistory, []);
@@ -96,6 +99,7 @@ export default function App({ windowSessionBootstrap }: AppProps) {
               {!isRemoteSpace() ? <HeartbeatAutomationController /> : null}
               <WorkbenchShell windowSessionBootstrap={windowSessionBootstrap} />
               <AppStatusNoticeStack>
+                <AutomaticRestartNotice restart={automaticRestart} />
                 <SpaceAvailabilityNotice />
                 <AgentRuntimeStatusNotice />
                 <CoreAuthorityStatusNotice

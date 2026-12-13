@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import type { WindowSessionBootstrap } from "./lib/types";
+import type { AutomaticRestartNotice } from "../shared/app-startup";
 import type { AppRuntimeCapabilities } from "../shared/runtime-capabilities";
 import App from "./app";
 import { AppProviders } from "./app-providers";
@@ -17,9 +18,11 @@ import { enableRendererRuntimeWork } from "./lib/runtime-work";
 import "./globals.css";
 
 export async function mountApplicationRenderer({
+  automaticRestart,
   runtimeCapabilities,
   windowSessionBootstrap,
 }: {
+  readonly automaticRestart: AutomaticRestartNotice | null;
   readonly runtimeCapabilities: AppRuntimeCapabilities;
   readonly windowSessionBootstrap: WindowSessionBootstrap;
 }): Promise<void> {
@@ -47,7 +50,10 @@ export async function mountApplicationRenderer({
       <StrictMode>
         <ApplicationReadinessRoot readiness={readiness}>
           <AppProviders runtimeCapabilities={runtimeCapabilities}>
-            <App windowSessionBootstrap={windowSessionBootstrap} />
+            <App
+              automaticRestart={automaticRestart}
+              windowSessionBootstrap={windowSessionBootstrap}
+            />
             {Agentation ? <Agentation /> : null}
           </AppProviders>
         </ApplicationReadinessRoot>

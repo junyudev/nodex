@@ -46,9 +46,20 @@ interface AppRendererBootstrapBase {
   readonly diagnostics: DiagnosticsSettings | null;
 }
 
+export type AutomaticRestartCause = "service" | "protocol" | "runtime";
+
+/** Content-free facts about the failure after which Nodex restarted itself. */
+export interface AutomaticRestartNotice {
+  readonly incidentId: string;
+  readonly occurredAt: string;
+  readonly cause: AutomaticRestartCause;
+}
+
 export interface WindowBootstrap extends AppRendererBootstrapBase {
   readonly kind: "window-session";
   readonly windowSession: WindowSessionRecord;
+  /** Present for the first window after Nodex restarted itself; explained once, then gone. */
+  readonly automaticRestart: AutomaticRestartNotice | null;
 }
 
 export interface MiniBootstrap extends AppRendererBootstrapBase {
