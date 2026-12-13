@@ -507,7 +507,13 @@ pub(super) fn read_session_ids_by_execution(
     library_id: &str,
     runtime_id: &str,
     runtime_thread_ids: &[String],
-) -> Result<std::collections::BTreeMap<String, String>, StoreError> {
+) -> Result<
+    std::collections::BTreeMap<
+        String,
+        nodex_core_contracts::workspace::ProjectWorkspaceAgentRuntimeRootSession,
+    >,
+    StoreError,
+> {
     require_binding_reader(context)?;
     validate_id("runtime_id", runtime_id)?;
     if runtime_thread_ids.len() > 100 {
@@ -523,18 +529,25 @@ pub(super) fn read_session_ids_by_execution(
     let requested = serde_json::to_string(runtime_thread_ids).expect("Thread ID serialization");
     connection
         .prepare(
-            "SELECT binding.runtime_thread_id, binding.session_id
+            "SELECT binding.runtime_thread_id, binding.session_id, side.source_session_id
              FROM json_each(?3) AS requested
              CROSS JOIN project_session_execution_bindings binding
                ON binding.runtime_id = ?2 AND binding.runtime_thread_id = requested.value
              JOIN project_sessions session ON session.id = binding.session_id
              LEFT JOIN projects project ON project.id = session.project_id
+             LEFT JOIN project_session_side_chats side ON side.session_id = binding.session_id
              WHERE (session.project_id IS NULL OR project.library_id = ?1)
                AND NOT EXISTS (SELECT 1 FROM nodex_decision_runs decision
                  WHERE decision.session_id = binding.session_id)",
         )?
         .query_map(params![library_id, runtime_id, requested], |row| {
-            Ok((row.get(0)?, row.get(1)?))
+            Ok((
+                row.get(0)?,
+                nodex_core_contracts::workspace::ProjectWorkspaceAgentRuntimeRootSession {
+                    session_id: row.get(1)?,
+                    side_chat_source_session_id: row.get(2)?,
+                },
+            ))
         })?
         .collect::<rusqlite::Result<_>>()
         .map_err(Into::into)
@@ -689,7 +702,7 @@ mod tests {
             generation: 1,
         });
         apply(&workspace.module, "decision", decision);
-        let ProjectWorkspaceReadValue::AgentRuntimeSessionIdsByExecution { session_ids } = read(
+        let ProjectWorkspaceReadValue::AgentRuntimeSessionIdsByExecution { sessions } = read(
             &workspace.module,
             ProjectWorkspaceRead::AgentRuntimeSessionIdsByExecution {
                 runtime_id: "runtime:primary".into(),
@@ -702,9 +715,23 @@ mod tests {
             panic!("batched execution binding")
         };
         assert_eq!(
-            session_ids,
-            [("thread:session:chat".into(), "session:chat".into())].into()
+            sessions,
+            [(
+                "thread:session:chat".into(),
+                root_session("session:chat", None)
+            )]
+            .into()
         );
+    }
+
+    fn root_session(
+        session_id: &str,
+        side_chat_source_session_id: Option<&str>,
+    ) -> nodex_core_contracts::workspace::ProjectWorkspaceAgentRuntimeRootSession {
+        nodex_core_contracts::workspace::ProjectWorkspaceAgentRuntimeRootSession {
+            session_id: session_id.into(),
+            side_chat_source_session_id: side_chat_source_session_id.map(Into::into),
+        }
     }
 
     fn create_intent(session_id: &str) -> ProjectWorkspaceIntent {
@@ -753,6 +780,24 @@ mod tests {
         assert_eq!(
             binding.side_chat_source_session_id.as_deref(),
             Some("source")
+        );
+        // Live activity resolves roots in batches; a side chat's root names its source chat.
+        let ProjectWorkspaceReadValue::AgentRuntimeSessionIdsByExecution { sessions: roots } = read(
+            &workspace.module,
+            ProjectWorkspaceRead::AgentRuntimeSessionIdsByExecution {
+                runtime_id: "runtime:primary".into(),
+                runtime_thread_ids: vec!["thread:source".into(), "thread:side".into()],
+            },
+        ) else {
+            panic!("batched execution binding")
+        };
+        assert_eq!(
+            roots,
+            [
+                ("thread:source".into(), root_session("source", None)),
+                ("thread:side".into(), root_session("side", Some("source"))),
+            ]
+            .into()
         );
         let ProjectWorkspaceReadValue::SessionWindow { sessions, .. } = read(
             &workspace.module,
@@ -1319,7 +1364,7 @@ mod tests {
                 panic!("indexed execution binding")
             };
             assert_eq!(binding.session_id, expected_session);
-            let ProjectWorkspaceReadValue::AgentRuntimeSessionIdsByExecution { session_ids } = read(
+            let ProjectWorkspaceReadValue::AgentRuntimeSessionIdsByExecution { sessions } = read(
                 &workspace.module,
                 ProjectWorkspaceRead::AgentRuntimeSessionIdsByExecution {
                     runtime_id: runtime.into(),
@@ -1329,8 +1374,12 @@ mod tests {
                 panic!("batched execution binding")
             };
             assert_eq!(
-                session_ids,
-                [("thread:session:first".into(), expected_session.into())].into()
+                sessions,
+                [(
+                    "thread:session:first".into(),
+                    root_session(expected_session, None)
+                )]
+                .into()
             );
         }
         // A chat reference carries only the Thread; two engines sharing it name no single chat.

@@ -476,6 +476,7 @@ fn a_snooze_defers_the_current_ask_and_only_a_new_ask_wakes_it() {
             ProjectSessionIntent::RecordAttention {
                 seen: true,
                 asked_at,
+                source_seen: false,
             },
         )
     };

@@ -1331,6 +1331,8 @@ export interface SessionSideChatSummary {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly archived: boolean;
+  /** The reader has not seen its latest reply; its tab and summary row show the unread dot. */
+  readonly unread: boolean;
 }
 
 export interface SessionSideChatWindowInput {

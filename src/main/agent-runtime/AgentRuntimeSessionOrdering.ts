@@ -24,7 +24,7 @@ export const make = Effect.fn("AgentRuntimeSessionOrdering.make")(function* () {
       observations.map((row) => row.threadId),
     );
     const entries = observations.flatMap((row) => {
-      const sessionId = sessions.get(row.threadId);
+      const sessionId = sessions.get(row.threadId)?.sessionId;
       return sessionId && Number.isSafeInteger(row.atMs)
         ? [{ session_id: sessionId, at_ms: row.atMs }]
         : [];

@@ -89,8 +89,9 @@ pub(super) fn read_window(
         .transpose()?;
     let (after_created, after_id) = after.unzip();
     let child_visible = visible_draft_sql("session", "?6");
+    let unread = super::member_attention::unread_sql("session.id", "?6");
     let rows = connection.prepare(&format!(
-        "SELECT session.id, session.no_thread_fallback_title, session.created_at, session.updated_at, session.archived \
+        "SELECT session.id, session.no_thread_fallback_title, session.created_at, session.updated_at, session.archived, {unread} \
          FROM project_session_side_chats side JOIN project_sessions session ON session.id = side.session_id \
          WHERE side.source_session_id = ?1 AND session.project_id IS ?2 AND {child_visible} \
            AND (?3 IS NULL OR session.created_at < ?3 OR (session.created_at = ?3 AND session.id > ?4)) \
@@ -98,7 +99,7 @@ pub(super) fn read_window(
     ))?.query_map(params![source_session_id, project_id, after_created, after_id, (normalized.first + 1) as i64, member], |row| {
         Ok(ProjectWorkspaceSessionSideChatSummary {
             session_id: row.get(0)?, display_title: row.get(1)?, created_at: row.get(2)?,
-            updated_at: row.get(3)?, archived: row.get(4)?,
+            updated_at: row.get(3)?, archived: row.get(4)?, unread: row.get(5)?,
         })
     })?.collect::<rusqlite::Result<Vec<_>>>()?;
     assemble(
@@ -472,6 +473,72 @@ mod tests {
             "grandchild"
         );
         assert!(catalog().contains(&"child".to_owned()));
+    }
+
+    #[test]
+    fn a_side_chat_reply_seen_in_neither_chat_leads_back_through_its_source() {
+        let workspace = seeded_workspace();
+        tree(&workspace);
+        let reply = |id: &str, seen: bool, source_seen: bool| {
+            workspace
+                .module
+                .apply(
+                    &context(),
+                    request(
+                        &format!("reply:{id}:{seen}:{source_seen}"),
+                        ProjectWorkspaceIntent::MutateSession {
+                            session_id: id.into(),
+                            intent: ProjectSessionIntent::RecordAttention {
+                                seen,
+                                asked_at: None,
+                                source_seen,
+                            },
+                        },
+                    ),
+                )
+                .unwrap()
+                .committed
+                .value
+                .affected_session_ids
+        };
+        let unread = |id: &str| {
+            let id = id.to_owned();
+            workspace
+                .kernel
+                .writer()
+                .call(move |connection| {
+                    Ok(connection.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM member_session_unread WHERE session_id = ?1)",
+                        [id],
+                        |row| row.get::<_, bool>(0),
+                    )?)
+                })
+                .unwrap()
+        };
+        let listed_unread = |id: &str| {
+            list(&workspace, "source", None, 50)
+                .items
+                .into_iter()
+                .find(|item| item.session_id == id)
+                .unwrap()
+                .unread
+        };
+
+        // A reply that lands in view reaches nobody.
+        assert_eq!(reply("child", true, false), ["child"]);
+        assert!(!unread("child") && !unread("source"));
+        // With its source chat in view, only the side chat's tab keeps the reply.
+        assert_eq!(reply("child", false, true), ["child"]);
+        assert!(listed_unread("child") && !unread("source"));
+        // Seen in neither chat, the source's row leads back to it.
+        let mut affected = reply("sibling", false, false);
+        affected.sort();
+        assert_eq!(affected, ["sibling", "source"]);
+        assert!(listed_unread("sibling") && unread("source"));
+        // A nested side chat reports to its own source, and an archived source stays as it is.
+        archive(&workspace, "child");
+        assert_eq!(reply("grandchild", false, false), ["grandchild"]);
+        assert!(!unread("child"));
     }
 
     #[test]

@@ -11595,7 +11595,8 @@
                 "display_title",
                 "created_at",
                 "updated_at",
-                "archived"
+                "archived",
+                "unread"
               ],
               "properties": {
                 "archived": {
@@ -11609,6 +11610,10 @@
                 },
                 "session_id": {
                   "type": "string"
+                },
+                "unread": {
+                  "type": "boolean",
+                  "description": "The reading Member has not seen the side chat's latest reply."
                 },
                 "updated_at": {
                   "type": "string"
@@ -48443,6 +48448,10 @@
               },
               "seen": {
                 "type": "boolean"
+              },
+              "source_seen": {
+                "type": "boolean",
+                "description": "For a side chat, whether the Member has the chat it belongs to in view. A reply they\nsee in neither turns that chat unread too, so its row leads them back to the side chat."
               }
             }
           },
@@ -48954,6 +48963,24 @@
             ]
           },
           "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ProjectWorkspaceAgentRuntimeRootSession": {
+        "type": "object",
+        "description": "The Session an execution root is bound to. A side chat also names the chat it belongs to,\nsince its live work is presented through that chat.",
+        "required": [
+          "session_id"
+        ],
+        "properties": {
+          "session_id": {
+            "type": "string"
+          },
+          "side_chat_source_session_id": {
             "type": [
               "string",
               "null"
@@ -66401,8 +66428,9 @@
                       },
                       {
                         "type": "object",
+                        "description": "Keyed by root execution Thread.",
                         "required": [
-                          "session_ids",
+                          "sessions",
                           "kind"
                         ],
                         "properties": {
@@ -66412,10 +66440,10 @@
                               "agent_runtime_session_ids_by_execution"
                             ]
                           },
-                          "session_ids": {
+                          "sessions": {
                             "type": "object",
                             "additionalProperties": {
-                              "type": "string"
+                              "$ref": "#/components/schemas/ProjectWorkspaceAgentRuntimeRootSession"
                             },
                             "propertyNames": {
                               "type": "string"

@@ -818,7 +818,7 @@ pub(super) fn read(
             runtime_thread_ids,
         } => Ok(
             ProjectWorkspaceReadValue::AgentRuntimeSessionIdsByExecution {
-                session_ids: super::agent_runtime_binding::read_session_ids_by_execution(
+                sessions: super::agent_runtime_binding::read_session_ids_by_execution(
                     connection,
                     context,
                     library_id,

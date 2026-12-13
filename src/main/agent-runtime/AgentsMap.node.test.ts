@@ -143,7 +143,12 @@ const fixture = ({
       }),
       resolveSessions: (_runtimeId, roots) =>
         Effect.succeed(
-          new Map(roots.map((threadId) => [threadId, threadId.slice("thread:".length)])),
+          new Map(
+            roots.map((threadId) => [
+              threadId,
+              { sessionId: threadId.slice("thread:".length), sideChatSourceSessionId: null },
+            ]),
+          ),
         ),
       placements: (ids) => Effect.succeed(placements.filter((row) => ids.includes(row.sessionId))),
       changes: [Stream.fromPubSub(core), Stream.fromPubSub(runtime)],
@@ -162,7 +167,7 @@ it.effect("joins scope and visible placement before selecting and reading work t
           activeFlags: ["waitingOnApproval"],
         }),
         active("queued", "queued", { startedAt: at(20), queuePosition: 3 }),
-        active("side", "waiting", { sideChatSourceThreadId: "thread:waiting" }),
+        active("side", "waiting", { sideChatSourceSessionId: "waiting" }),
         active("coordinator", "running"),
         active("projectless", "background"),
         active("archived", "running"),

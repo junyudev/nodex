@@ -141,7 +141,11 @@ describe("AgentRuntimeSessionActivity", () => {
       return { connection, roots, requests, commit, finishRun };
     });
 
-  const fixture = (bindings: Readonly<Record<string, string>>, changeCapacity?: number) =>
+  /** Root Thread to its Session, or to `[side chat, source]` for a side chat. */
+  const fixture = (
+    bindings: Readonly<Record<string, string | readonly [string, string]>>,
+    changeCapacity?: number,
+  ) =>
     Effect.gen(function* () {
       const resolved: string[] = [];
       const activity = yield* make({
@@ -149,7 +153,13 @@ describe("AgentRuntimeSessionActivity", () => {
           Effect.sync(() => {
             resolved.push(...rootThreadIds);
             return new Map(
-              rootThreadIds.flatMap((id) => (bindings[id] ? [[id, bindings[id]] as const] : [])),
+              rootThreadIds.flatMap((id) => {
+                const binding = bindings[id];
+                if (!binding) return [];
+                const [sessionId, sideChatSourceSessionId] =
+                  typeof binding === "string" ? [binding, null] : binding;
+                return [[id, { sessionId, sideChatSourceSessionId }] as const];
+              }),
             );
           }),
         coalesce: "1 millis",
@@ -274,6 +284,24 @@ describe("AgentRuntimeSessionActivity", () => {
           [[task], [changed], []],
         );
       }).pipe(Effect.scoped),
+  );
+
+  it.live("a side chat's activity names the chat it belongs to", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture({ "thread:side": ["session:side", "session:source"] });
+      const runtime = yield* fakeRuntime("1");
+      yield* f.attach(runtime.connection);
+      yield* f.until(() => f.changes.some((change) => change.type === "reset"));
+      yield* runtime.commit("thread:side", root("thread:side", "running"));
+      yield* f.until(() => f.changes.some((change) => change.type === "upsert"));
+      assert.deepEqual(
+        (yield* f.activity.read).items.map((item) => [
+          item.sessionId,
+          item.sideChatSourceSessionId,
+        ]),
+        [["session:side", "session:source"]],
+      );
+    }).pipe(Effect.scoped),
   );
 
   it.live("a replacement process resets the projection and reloads its live roots", () =>
@@ -620,7 +648,9 @@ describe("AgentRuntimeSessionOrdering", () => {
               return {
                 value: {
                   kind: "agent_runtime_session_ids_by_execution",
-                  session_ids: Object.fromEntries(sessionIds),
+                  sessions: Object.fromEntries(
+                    sessionIds.map(([root, session_id]) => [root, { session_id }]),
+                  ),
                 },
               };
             }),

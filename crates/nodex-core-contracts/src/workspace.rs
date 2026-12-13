@@ -699,8 +699,9 @@ pub enum ProjectWorkspaceReadValue {
     AgentRuntimeSessionBinding {
         binding: Option<ProjectWorkspaceAgentRuntimeSessionBinding>,
     },
+    /// Keyed by root execution Thread.
     AgentRuntimeSessionIdsByExecution {
-        session_ids: std::collections::BTreeMap<String, String>,
+        sessions: std::collections::BTreeMap<String, ProjectWorkspaceAgentRuntimeRootSession>,
     },
     AgentRuntimeSessionBindingWindow {
         bindings: CollectionWindow<ProjectWorkspaceAgentRuntimeSessionBinding>,
@@ -2089,6 +2090,17 @@ pub struct ProjectWorkspaceSessionSideChatSummary {
     pub created_at: String,
     pub updated_at: String,
     pub archived: bool,
+    /// The reading Member has not seen the side chat's latest reply.
+    pub unread: bool,
+}
+
+/// The Session an execution root is bound to. A side chat also names the chat it belongs to,
+/// since its live work is presented through that chat.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+pub struct ProjectWorkspaceAgentRuntimeRootSession {
+    pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side_chat_source_session_id: Option<String>,
 }
 
 /// A stable Session-to-runtime link, without provider, Run, or transcript projections.
@@ -3076,6 +3088,10 @@ pub enum ProjectSessionIntent {
         seen: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         asked_at: Option<i64>,
+        /// For a side chat, whether the Member has the chat it belongs to in view. A reply they
+        /// see in neither turns that chat unread too, so its row leads them back to the side chat.
+        #[serde(default)]
+        source_seen: bool,
     },
     /// The requesting Member's own snooze; every Member keeps their own.
     SetSnooze {

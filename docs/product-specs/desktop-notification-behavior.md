@@ -420,7 +420,10 @@ but its navigation path names the source Session it was opened from and it
 selects the side chat's tab there, so the reply is read beside the source
 conversation. Whether a Session is a side chat and which Session it came from
 are read from Core's execution binding, not from live activity. A side chat
-whose source cannot be resolved does not notify.
+whose source cannot be resolved does not notify. A reply its person has in view
+in neither the side chat nor its source turns the source unread as well, so the
+source's row leads back to the side chat, whose tab keeps its own unread dot
+until the reply is seen.
 
 ## Readback
 

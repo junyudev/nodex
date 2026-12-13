@@ -78,11 +78,17 @@ export interface AgentRuntimeActivityTransition {
   readonly replay?: true;
 }
 
-/** Root Thread to product Session; roots without a Session binding are absent. */
+/** The Session a root execution Thread is bound to; a side chat also names its source chat. */
+export interface AgentRuntimeRootSession {
+  readonly sessionId: string;
+  readonly sideChatSourceSessionId: string | null;
+}
+
+/** Root Thread to its Session binding; roots without a Session binding are absent. */
 export type AgentRuntimeSessionResolver = (
   runtimeId: string,
   rootThreadIds: readonly string[],
-) => Effect.Effect<ReadonlyMap<string, string>, unknown>;
+) => Effect.Effect<ReadonlyMap<string, AgentRuntimeRootSession>, unknown>;
 
 export interface AgentRuntimeSessionActivityOptions {
   readonly resolveSessions: AgentRuntimeSessionResolver;
@@ -104,7 +110,7 @@ interface State {
   readonly generation: string | null;
   readonly sessions: ReadonlyMap<string, SessionActivity>;
   /** Tracked non-idle roots; null marks a root whose Session binding is not known yet. */
-  readonly roots: ReadonlyMap<string, string | null>;
+  readonly roots: ReadonlyMap<string, AgentRuntimeRootSession | null>;
 }
 
 const sameActivity = (left: SessionActivity | null, right: SessionActivity | null) =>
@@ -112,7 +118,7 @@ const sameActivity = (left: SessionActivity | null, right: SessionActivity | nul
   (left !== null &&
     right !== null &&
     left.status === right.status &&
-    left.sideChatSourceThreadId === right.sideChatSourceThreadId &&
+    left.sideChatSourceSessionId === right.sideChatSourceSessionId &&
     left.activeRunId === right.activeRunId &&
     left.readback?.runId === right.readback?.runId &&
     left.readback?.itemId === right.readback?.itemId &&
@@ -148,14 +154,12 @@ const sameActivity = (left: SessionActivity | null, right: SessionActivity | nul
     left.updatedAt === right.updatedAt);
 
 const toSessionActivity = (
-  sessionId: string,
+  { sessionId, sideChatSourceSessionId }: AgentRuntimeRootSession,
   root: AgentRootActivity,
   previous: SessionActivity | undefined,
 ): SessionActivity => ({
   sessionId,
-  ...(root.sideChatSourceThreadId === undefined
-    ? {}
-    : { sideChatSourceThreadId: root.sideChatSourceThreadId }),
+  ...(sideChatSourceSessionId === null ? {} : { sideChatSourceSessionId }),
   threadId: root.rootThreadId,
   status: root.status,
   activeRunId: root.activeRunId,
@@ -196,7 +200,17 @@ export const coreSessionResolver = Effect.gen(function* () {
           .pipe(
             Effect.flatMap((snapshot) =>
               snapshot.value.kind === "agent_runtime_session_ids_by_execution"
-                ? Effect.succeed(Object.entries(snapshot.value.session_ids))
+                ? Effect.succeed(
+                    Object.entries(snapshot.value.sessions).map(
+                      ([rootThreadId, binding]): [string, AgentRuntimeRootSession] => [
+                        rootThreadId,
+                        {
+                          sessionId: binding.session_id,
+                          sideChatSourceSessionId: binding.side_chat_source_session_id ?? null,
+                        },
+                      ],
+                    ),
+                  )
                 : Effect.fail(new Error("Core did not return Session bindings.")),
             ),
           ),
@@ -295,9 +309,14 @@ export const make = Effect.fn("AgentRuntimeSessionActivity.make")(function* (
     const terminalRuns = new Map<string, string>();
     let floor = 0;
 
+    const activityOf = (current: State, rootThreadId: string) => {
+      const binding = current.roots.get(rootThreadId);
+      return binding ? (current.sessions.get(binding.sessionId) ?? null) : null;
+    };
+
     const resolveBindings = (rootThreadIds: readonly string[]) =>
       rootThreadIds.length === 0
-        ? Effect.succeed(new Map<string, string>())
+        ? Effect.succeed(new Map<string, AgentRuntimeRootSession>())
         : options.resolveSessions(runtimeId, rootThreadIds);
 
     const announce =
@@ -355,25 +374,27 @@ export const make = Effect.fn("AgentRuntimeSessionActivity.make")(function* (
         const unknown = items
           .map((item) => item.rootThreadId)
           .filter((rootThreadId) => !known.get(rootThreadId));
-        const resolved = new Map<string, string>();
+        const resolved = new Map<string, AgentRuntimeRootSession>();
         for (const chunk of chunks(unknown, POINT_READ_LIMIT))
-          for (const [rootThreadId, sessionId] of yield* resolveBindings(chunk))
-            resolved.set(rootThreadId, sessionId);
-        const sessionOf = (rootThreadId: string) =>
+          for (const [rootThreadId, binding] of yield* resolveBindings(chunk))
+            resolved.set(rootThreadId, binding);
+        const bindingOf = (rootThreadId: string) =>
           known.get(rootThreadId) ?? resolved.get(rootThreadId) ?? null;
         const roots = new Map(
-          items.map((item) => [item.rootThreadId, sessionOf(item.rootThreadId)]),
+          items.map((item) => [item.rootThreadId, bindingOf(item.rootThreadId)]),
         );
         const sessions = new Map<string, SessionActivity>();
         for (const item of items) {
-          const sessionId = roots.get(item.rootThreadId);
-          if (sessionId)
+          const binding = roots.get(item.rootThreadId);
+          if (binding)
             sessions.set(
-              sessionId,
+              binding.sessionId,
               toSessionActivity(
-                sessionId,
+                binding,
                 item,
-                previous.generation === generation ? previous.sessions.get(sessionId) : undefined,
+                previous.generation === generation
+                  ? previous.sessions.get(binding.sessionId)
+                  : undefined,
               ),
             );
         }
@@ -385,12 +406,9 @@ export const make = Effect.fn("AgentRuntimeSessionActivity.make")(function* (
           announceChanges && previous.generation === generation
             ? announce(
                 touched,
-                (current, rootThreadId) => {
-                  const sessionId = current.roots.get(rootThreadId);
-                  return sessionId ? (current.sessions.get(sessionId) ?? null) : null;
-                },
+                activityOf,
                 (rootThreadId) =>
-                  roots.get(rootThreadId) ?? previous.roots.get(rootThreadId) ?? null,
+                  (roots.get(rootThreadId) ?? previous.roots.get(rootThreadId))?.sessionId ?? null,
                 true,
               )
             : null,
@@ -411,7 +429,7 @@ export const make = Effect.fn("AgentRuntimeSessionActivity.make")(function* (
             const resolved = yield* resolveBindings(
               chunk.filter((rootThreadId) => present.has(rootThreadId) && !known.get(rootThreadId)),
             );
-            const sessionOf = (rootThreadId: string) =>
+            const bindingOf = (rootThreadId: string) =>
               known.get(rootThreadId) ?? resolved.get(rootThreadId) ?? null;
             yield* lock.withPermit(
               Effect.gen(function* () {
@@ -423,13 +441,14 @@ export const make = Effect.fn("AgentRuntimeSessionActivity.make")(function* (
                 let sequence = before.sequence;
                 for (const rootThreadId of chunk) {
                   const item = present.get(rootThreadId);
-                  const sessionId = sessionOf(rootThreadId);
-                  if (item) roots.set(rootThreadId, sessionId);
+                  const binding = bindingOf(rootThreadId);
+                  if (item) roots.set(rootThreadId, binding);
                   else roots.delete(rootThreadId);
-                  if (!sessionId) continue;
+                  if (!binding) continue;
+                  const { sessionId } = binding;
                   const previous = sessions.get(sessionId) ?? null;
                   const next = item
-                    ? toSessionActivity(sessionId, item, previous ?? undefined)
+                    ? toSessionActivity(binding, item, previous ?? undefined)
                     : null;
                   if (sameActivity(previous, next)) continue;
                   sequence += 1;
@@ -445,11 +464,8 @@ export const make = Effect.fn("AgentRuntimeSessionActivity.make")(function* (
                 yield* PubSub.publishAll(changes, published);
                 yield* announce(
                   chunk,
-                  (current, rootThreadId) => {
-                    const sessionId = current.roots.get(rootThreadId);
-                    return sessionId ? (current.sessions.get(sessionId) ?? null) : null;
-                  },
-                  (rootThreadId) => sessionOf(rootThreadId),
+                  activityOf,
+                  (rootThreadId) => bindingOf(rootThreadId)?.sessionId ?? null,
                 )(before);
               }),
             );

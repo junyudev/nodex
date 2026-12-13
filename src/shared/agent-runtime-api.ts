@@ -415,7 +415,11 @@ export type AgentRuntimeSessionEvent =
  */
 export interface AgentRuntimeSessionActivity {
   readonly sessionId: string;
-  readonly sideChatSourceThreadId?: AgentRootActivity["sideChatSourceThreadId"];
+  /**
+   * A side chat's own facts, named by the chat it belongs to. Its questions already wait on that
+   * chat; its work shows there without changing that chat's status.
+   */
+  readonly sideChatSourceSessionId?: string;
   readonly threadId: string;
   readonly status: AgentRootActivity["status"];
   readonly activeRunId: string | null;

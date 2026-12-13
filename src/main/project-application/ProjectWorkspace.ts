@@ -401,11 +401,13 @@ export interface ProjectWorkspaceService {
   /**
    * A chat's Agent stopped and asks for its person: the chat comes back to the top of their open
    * chats, reopening it when it was settled, and turns unread unless they already have it in view.
+   * A side chat's reply they see in neither the side chat nor its source turns the source unread.
    */
   readonly recordProjectSessionAttention: (
     sessionId: string,
     seen: boolean,
     askedAt: number | null,
+    sourceSeen: boolean,
   ) => ProjectWorkspaceEffect<void>;
   /** Settles every chat that asked nothing of the requesting Member since the given instant. */
   readonly settleIdleProjectSessions: (
@@ -844,6 +846,7 @@ export const make: Effect.Effect<ProjectWorkspaceService, never, CoreModules | S
             createdAt: item.created_at,
             updatedAt: item.updated_at,
             archived: item.archived,
+            unread: item.unread,
           })),
           nextCursor: window.next_cursor ?? null,
           projectionRevision: window.authority.projection_revision,
@@ -1804,13 +1807,14 @@ export const make: Effect.Effect<ProjectWorkspaceService, never, CoreModules | S
 
     const recordProjectSessionAttention = Effect.fn(
       "ProjectWorkspace.recordProjectSessionAttention",
-    )(function* (sessionId: string, seen: boolean, askedAt: number | null) {
+    )(function* (sessionId: string, seen: boolean, askedAt: number | null, sourceSeen: boolean) {
       yield* apply("session.attention.record", {
         kind: "mutate_session",
         session_id: sessionId,
         intent: {
           kind: "record_attention",
           seen,
+          source_seen: sourceSeen,
           ...(askedAt === null ? {} : { asked_at: askedAt }),
         },
       });

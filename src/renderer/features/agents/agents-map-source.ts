@@ -93,7 +93,7 @@ export function useAgentsMapPulse({ projectId }: AgentsMapScope): "waiting" | "w
   for (const placement of placements.data ?? []) {
     if (placement.hidden || (projectId !== null && placement.projectId !== projectId)) continue;
     const activity = activities.get(placement.sessionId);
-    if (!activity || activity.sideChatSourceThreadId) continue;
+    if (!activity || activity.sideChatSourceSessionId) continue;
     if (activity.status === "waiting") return "waiting";
     working = true;
   }

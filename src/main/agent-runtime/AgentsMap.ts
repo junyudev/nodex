@@ -270,9 +270,15 @@ export const make = Effect.fn("AgentsMap.make")(function* (sources: Sources) {
           connection.identity.runtimeId,
           page.items.map((item) => item.rootThreadId),
         );
-        const rows = yield* placed([...sessions.values()].filter((id) => !live.has(id)));
+        const rows = yield* placed(
+          [...sessions.values()].flatMap((binding) =>
+            binding.sideChatSourceSessionId === null && !live.has(binding.sessionId)
+              ? [binding.sessionId]
+              : [],
+          ),
+        );
         for (const run of page.items) {
-          const sessionId = sessions.get(run.rootThreadId);
+          const sessionId = sessions.get(run.rootThreadId)?.sessionId;
           const row = sessionId ? rows.get(sessionId) : undefined;
           if (row) settled.push({ run, placement: row });
           if (settled.length > recentLimit) return settled;
@@ -285,7 +291,7 @@ export const make = Effect.fn("AgentsMap.make")(function* (sources: Sources) {
       concurrency: 2,
     });
     const active = [...live.values()]
-      .filter((item) => !item.sideChatSourceThreadId && livePlacements.has(item.sessionId))
+      .filter((item) => !item.sideChatSourceSessionId && livePlacements.has(item.sessionId))
       .sort(
         (left, right) =>
           (left.startedAt ?? left.updatedAt).localeCompare(right.startedAt ?? right.updatedAt) ||
