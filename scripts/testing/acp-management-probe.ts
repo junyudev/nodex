@@ -262,7 +262,7 @@ export async function probeAcpManagement(input: {
     }
     if (!staleRejected) throw new Error("Cancelled terminal accepted stale input");
     expectFailureReason("invalid_request");
-    await request("shutdown", {});
+    await request("shutdown", { reason: "requested" });
     await within(stopped.promise, "Runtime shutdown");
     const events = observations();
     const pids = events.flatMap((event) => (event.pid ? [event.pid] : []));

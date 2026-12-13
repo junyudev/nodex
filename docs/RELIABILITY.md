@@ -498,7 +498,9 @@ this same content-free evidence. Cause traversal has an independent visit budget
 nested containers cannot bypass the record bounds or prevent presentation.
 
 A runtime failure restarts Nodex automatically instead of waiting behind a dialog, because running
-chats resume after a restart (see [Agent Runtime behavior](product-specs/agent-runtime-behavior.md)).
+chats resume after a restart (see [When Nodex stops mid-reply](product-specs/agent-runtime-behavior.md#when-nodex-stops-mid-reply)).
+Main tells Agent execution that this stop is a failure, so it counts against each cut reply's
+allowance of three failures in a row and a reply that keeps failing stops being resumed.
 The replacement process receives the incident identity, time and cause as one content-free
 command-line switch, which also carries the restart budget: at most three automatic restarts within
 ten minutes, after which the person decides. The budget therefore holds even when the Profile
@@ -621,10 +623,11 @@ a launch skips starting it only with durable evidence, bound to the exact store 
 last stopped with no live or pending work. Unexpected exits restart it within a bounded
 sliding-window budget rather than once per user action.
 
-Stopping it is bounded as well. Main asks the process to stop and allows ten seconds before ending
-it, then five more before killing it. The process first records which cut replies to resume, so
-that intent survives even a forced end, then gives every Agent process three seconds together to
-close before it settles the work they leave.
+Stopping it is bounded as well. Main asks the process to stop, saying whether a failure forced the
+stop, and allows ten seconds before ending it, then five more before killing it. The process first
+records which cut replies to resume, so that intent survives even a forced end, then gives every
+Agent process three seconds together to close before it settles the work they leave. An exit no one
+asked for counts as a failure for the replies it cut.
 
 Main never fails a request to the execution process on elapsed time. It waits on a local pipe
 that does not lose frames, so a timer there cannot tell slow from stuck: it would end only Main's

@@ -180,6 +180,7 @@ it.live("routes live and replayed task metadata to delegation ancestors only", (
     const application = Service.layer(notify).pipe(
       Layer.provideMerge(host),
       Layer.provideMerge(bridge),
+      Layer.provide(Runtime.layerStopReason),
     );
     yield* Effect.gen(function* () {
       const runtime = yield* Service.AgentRuntime;

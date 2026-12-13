@@ -14,6 +14,8 @@ import * as SessionPause from "./SessionPause.ts";
 import * as SessionPrewarm from "./SessionPrewarm.ts";
 import type { AgentRuntimeOperations } from "./Interface.ts";
 import { RuntimeModelPolicy, executionProviders } from "./ModelPolicy.ts";
+import { AGENT_RUNTIME_STOP_REASONS } from "./ProcessLifecycle.ts";
+import { StopReason } from "./Runtime.ts";
 import * as Delegation from "./Delegation.ts";
 import * as ProviderDeclarations from "./ProviderDeclarations.ts";
 import {
@@ -920,7 +922,7 @@ const AgentRequest = Schema.Union([
   ),
   request("events.unobserve", Schema.Struct({ subscriptionId: Schema.String })),
   request("runtime.identity", Schema.Struct({})),
-  request("shutdown", Schema.Struct({})),
+  request("shutdown", Schema.Struct({ reason: Schema.Literals(AGENT_RUNTIME_STOP_REASONS) })),
 ]);
 const decodeRequest = Schema.decodeUnknownEffect(Schema.toCodecJson(AgentRequest));
 const encodeShell = Schema.encodeEffect(Schema.toCodecJson(OrchestrationV2ThreadShellSnapshot));
@@ -1070,6 +1072,7 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
     identity.runtimeGeneration,
   );
   const nativeChildWork = yield* NativeChildWorkQuery;
+  const stopReason = yield* StopReason;
   const sessionMetadataOptions = {
     shell: (threadId: string) => projections.getThreadShell(ThreadId.make(threadId)),
     providerDriver: (instanceId: string) =>
@@ -2043,6 +2046,7 @@ export const make = Effect.fn("AgentRuntime.makeService")(function* (
       case "runtime.identity":
         return { ...identity, lastSequence: yield* eventSink.latestSequence() };
       case "shutdown":
+        yield* Ref.set(stopReason, input.input.reason);
         return { stopped: true };
       case "command.dispatch": {
         const { command, sideChatPromotion } = input.input;

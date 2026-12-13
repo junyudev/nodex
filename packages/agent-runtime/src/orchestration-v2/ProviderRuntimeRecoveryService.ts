@@ -1,5 +1,6 @@
 import { stopUnfinishedWorkflowSummary } from "@nodex/provider-core/server/workflowRunState";
 import { RuntimeModelPolicy } from "../nodex/ModelPolicy.ts";
+import type { AgentRuntimeStopReason } from "../nodex/ProcessLifecycle.ts";
 import { hasPendingRunRecovery, withoutRunRecovery } from "./RunRecovery.ts";
 import { runRanAfter } from "@nodex/runtime-shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@nodex/runtime-shared/projectSettings";
@@ -18,6 +19,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -71,7 +73,10 @@ export class ProviderRuntimeRecoveryService extends Context.Service<
     readonly reconcile: (
       trigger: "startup" | "shutdown",
     ) => Effect.Effect<ProviderRuntimeReconciliationSummary, ProviderRuntimeRecoveryError>;
-    readonly prepareForShutdown: Effect.Effect<void, ProviderRuntimeRecoveryError>;
+    /** Records restart intent while providers are live; a failure counts against the reply. */
+    readonly prepareForShutdown: (
+      reason: AgentRuntimeStopReason,
+    ) => Effect.Effect<void, ProviderRuntimeRecoveryError>;
     readonly recover: Effect.Effect<ProviderRuntimeRecoverySummary, ProviderRuntimeRecoveryError>;
   }
 >()("nodex/runtime/orchestration-v2/ProviderRuntimeRecoveryService") {}
@@ -198,6 +203,28 @@ export const make = Effect.gen(function* () {
   const eventSink = yield* EventSink.EventSinkV2;
   const ids = yield* IdAllocator.IdAllocatorV2;
   const outbox = yield* EffectOutbox.EffectOutboxV2;
+  // Normal upgrades must not exhaust an unfinished turn's crash allowance: a requested stop
+  // records 0, and each failure adds one to the count of the reply this Run continues.
+  const nextProcessLossCount = Effect.fnUntraced(function* (
+    run: OrchestrationV2ThreadProjection["runs"][number],
+  ) {
+    if (run.restartContinuationOfRunId === undefined) return 1;
+    const previous = yield* outbox
+      .get(`effect:restart-continuation:${run.restartContinuationOfRunId}`)
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProviderRuntimeRecoveryError({
+              operation: "reconcile",
+              threadId: run.threadId,
+              cause,
+            }),
+        ),
+      );
+    return Option.isSome(previous) && previous.value.request.type === "provider-runtime.continue"
+      ? 1 + (previous.value.request.processLossCount ?? 0)
+      : 1;
+  });
   const reconcileProjection = Effect.fn("ProviderRuntimeRecoveryService.reconcileProjection")(
     function* (
       projection: ProjectionStore.ProjectionRuntimeRecoveryState,
@@ -726,7 +753,12 @@ export const make = Effect.gen(function* () {
               id: `effect:restart-continuation:${continuationRun.id}`,
               commandId,
               threadId: projection.thread.id,
-              request: { type: "provider-runtime.continue", sourceRunId: continuationRun.id },
+              request: {
+                type: "provider-runtime.continue",
+                sourceRunId: continuationRun.id,
+                // Startup finds the Run still live only when nothing stopped it: a crash.
+                processLossCount: yield* nextProcessLossCount(continuationRun),
+              },
             },
           ]
         : [];
@@ -941,51 +973,59 @@ export const make = Effect.gen(function* () {
   // Snapshot intent only while providers are live. A provider may finish while
   // this commits; reconciliation reads fresh state after shutdown, and delivery
   // rejects any source run that actually completed.
-  const prepareForShutdown = Effect.gen(function* () {
-    const enabled = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
-    if (!enabled) return;
-    const threadIds = yield* projections.getRecoveryThreadIds("runtime");
-    for (const threadId of threadIds) {
-      yield* Effect.gen(function* () {
-        const projection = yield* projections.getRuntimeRecoveryProjection(threadId);
-        if (
-          !resolveProjectSettings(enabled, projection.thread.projectId).settings
-            .continueThreadsAfterServerUpdate
-        )
-          return;
-        const run = restartContinuationRun(projection, yield* DateTime.now);
-        if (!run || (yield* hasPendingRunRecovery(run, projection.attempts ?? [], outbox))) return;
-        if (
-          yield* modelPolicy
-            .assert(run.modelSelection, run.modelPolicyOrigin ?? "automatic")
-            .pipe(Effect.isFailure)
-        )
-          return;
-        const commandId = CommandId.make(`command:restart-prepare:${run.id}`);
-        yield* eventSink.writeWithEffects({
-          commandId,
-          events: [],
-          effects: [
-            {
-              id: `effect:restart-continuation:${run.id}`,
-              commandId,
-              threadId,
-              request: { type: "provider-runtime.continue", sourceRunId: run.id },
-            },
-          ],
-        });
-      }).pipe(
-        // One failing thread must not cost the threads after it their continuation.
-        Effect.catchCauseIf(
-          (cause) => !Cause.hasInterruptsOnly(cause),
-          (cause) =>
-            Effect.logWarning("Failed to prepare a restart continuation", { threadId, cause }),
-        ),
-      );
-    }
-  }).pipe(
-    Effect.mapError((cause) => new ProviderRuntimeRecoveryError({ operation: "reconcile", cause })),
-  );
+  const prepareForShutdown = (reason: AgentRuntimeStopReason) =>
+    Effect.gen(function* () {
+      const enabled = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
+      if (!enabled) return;
+      const threadIds = yield* projections.getRecoveryThreadIds("runtime");
+      for (const threadId of threadIds) {
+        yield* Effect.gen(function* () {
+          const projection = yield* projections.getRuntimeRecoveryProjection(threadId);
+          if (
+            !resolveProjectSettings(enabled, projection.thread.projectId).settings
+              .continueThreadsAfterServerUpdate
+          )
+            return;
+          const run = restartContinuationRun(projection, yield* DateTime.now);
+          if (!run || (yield* hasPendingRunRecovery(run, projection.attempts ?? [], outbox)))
+            return;
+          if (
+            yield* modelPolicy
+              .assert(run.modelSelection, run.modelPolicyOrigin ?? "automatic")
+              .pipe(Effect.isFailure)
+          )
+            return;
+          const commandId = CommandId.make(`command:restart-prepare:${run.id}`);
+          yield* eventSink.writeWithEffects({
+            commandId,
+            events: [],
+            effects: [
+              {
+                id: `effect:restart-continuation:${run.id}`,
+                commandId,
+                threadId,
+                request: {
+                  type: "provider-runtime.continue",
+                  sourceRunId: run.id,
+                  processLossCount: reason === "failure" ? yield* nextProcessLossCount(run) : 0,
+                },
+              },
+            ],
+          });
+        }).pipe(
+          // One failing thread must not cost the threads after it their continuation.
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              Effect.logWarning("Failed to prepare a restart continuation", { threadId, cause }),
+          ),
+        );
+      }
+    }).pipe(
+      Effect.mapError(
+        (cause) => new ProviderRuntimeRecoveryError({ operation: "reconcile", cause }),
+      ),
+    );
 
   const recover = Effect.gen(function* () {
     return (yield* reconcile("startup")) satisfies ProviderRuntimeRecoverySummary;

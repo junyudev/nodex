@@ -19,6 +19,14 @@
     {
       "revision": "2c33cbdf0",
       "scope": "First-class Antigravity ACP driver, isolated authentication, immutable managed installation, status and model discovery, native child work, session repair and outcome recovery, usage, skills, text generation and supporting ACP contracts"
+    },
+    {
+      "revision": "892cdaf4df9a794c23e55bb0148a70eba0188f12",
+      "scope": "Restart continuation loop window"
+    },
+    {
+      "revision": "a68c367e4ff3d31a4a43493f6b22f83de1c6eb35",
+      "scope": "Restart continuation process-loss count that requested stops do not spend, retained past outbox pruning"
     }
   ]
 }

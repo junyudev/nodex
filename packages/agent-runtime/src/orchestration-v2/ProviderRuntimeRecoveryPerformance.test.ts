@@ -411,7 +411,7 @@ const measureGraceful = Effect.fn(function* (scenario: Scenario) {
     scenario.active + seeded.unheldQueuedThreads + seeded.waitingThreads,
     "runtime recovery candidates",
   );
-  const [, prepareMs] = yield* timed(recovery.prepareForShutdown);
+  const [, prepareMs] = yield* timed(recovery.prepareForShutdown("requested"));
   assert.equal(yield* continuationEffectCount, scenario.active, "prepared continuations");
   const [, shutdownMs] = yield* timed(recovery.reconcile("shutdown"));
   const [, startupAfterShutdownMs] = yield* timed(recovery.recover);

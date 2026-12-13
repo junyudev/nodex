@@ -64,5 +64,7 @@ export const layer = (
         ),
       ),
     ),
+    // The shutdown request records why the process stops; execution's finalizer reads it.
+    Layer.provide(Runtime.layerStopReason),
   );
 };

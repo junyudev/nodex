@@ -57,6 +57,7 @@ it.live(
         const layer = Service.layer(notify).pipe(
           Layer.provideMerge(host),
           Layer.provideMerge(bridge),
+          Layer.provide(Runtime.layerStopReason),
         );
         yield* Effect.gen(function* () {
           const runtime = yield* Service.AgentRuntime;

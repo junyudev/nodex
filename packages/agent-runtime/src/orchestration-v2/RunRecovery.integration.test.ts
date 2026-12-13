@@ -882,7 +882,7 @@ it.effect.each([false, true])(
           ),
         );
         yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService.use((service) =>
-          service.prepareForShutdown.pipe(Effect.andThen(service.recover)),
+          service.prepareForShutdown("requested").pipe(Effect.andThen(service.recover)),
         ).pipe(Effect.provide(recoveryLayer));
         const state = yield* orchestrator.getThreadProjection(threadId);
         assert.equal(state.runs[0]!.status, "running");

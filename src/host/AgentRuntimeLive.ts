@@ -159,6 +159,7 @@ import { CodexLocalLaunch, CodexPlatform } from "./ProviderPlatform";
 import { CodexTurnPresentation } from "./TurnPresentation";
 import { MainApplicationError } from "../main/app/MainApplication";
 import { MainConfig } from "../main/app/MainConfig";
+import { MainShutdown, isFailureShutdown } from "../main/app/MainShutdown";
 import {
   AGENT_RUNTIME_STARTUP_PROBE_ENV,
   AGENT_RUNTIME_STARTUP_EVIDENCE_FILE,
@@ -835,6 +836,14 @@ const supervisor = Layer.effectContext(
       return { configuration, environment, executable };
     });
     const quiescence = yield* makeQuiescence(join(config.nodexHome, "agent-runtime"));
+    // A failure that stops Nodex counts against the restart allowance of the replies it cuts.
+    const shutdown = Option.getOrUndefined(yield* Effect.serviceOption(MainShutdown));
+    const stopReason = Effect.gen(function* () {
+      if (shutdown === undefined || !(yield* shutdown.isRequested)) return "requested" as const;
+      return isFailureShutdown(yield* shutdown.awaitRequest)
+        ? ("failure" as const)
+        : ("requested" as const);
+    });
     const analytics = yield* ProductAnalytics;
     const diagnostics = Option.getOrUndefined(yield* Effect.serviceOption(HostDiagnostics));
     const runtime = yield* makeSupervisor<
@@ -865,6 +874,7 @@ const supervisor = Layer.effectContext(
             profileHome: config.nodexHome,
             agentRunner: hostPolicy?.agentRunner,
             host,
+            stopReason,
             productEvent: analytics.recordFromRuntime,
             predictionChanged: (id) => PubSub.publish(predictionChanges, id).pipe(Effect.asVoid),
             providerCatalogChanged: keptProviderCatalog.invalidate,

@@ -55,6 +55,7 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as Duration from "effect/Duration";
 import * as Fiber from "effect/Fiber";
+import * as Ref from "effect/Ref";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as ServerActivation from "../serverActivation.ts";
@@ -64,6 +65,7 @@ import * as ProviderDeclarations from "./ProviderDeclarations.ts";
 import { NodePtyAdapterLive } from "./NodePtyAdapter.ts";
 import * as AgentProcessPriority from "../platform/node/AgentProcessPriority.ts";
 import type { AgentRuntimeConfiguration } from "./Interface.ts";
+import type { AgentRuntimeStopReason } from "./ProcessLifecycle.ts";
 
 const layerPlatform = Layer.mergeAll(
   FetchHttpClient.layer,
@@ -177,6 +179,18 @@ const layerProviderInfrastructure = Layer.mergeAll(
 
 const WORKER_STOP_TIMEOUT = Duration.seconds(1);
 
+/**
+ * Why this process stops, as the Host's shutdown request says. A process stopped without that
+ * request lost its Host, which is a failure.
+ */
+export class StopReason extends Context.Service<StopReason, Ref.Ref<AgentRuntimeStopReason>>()(
+  "nodex/agent-runtime/StopReason",
+) {}
+export const layerStopReason = Layer.effect(
+  StopReason,
+  Ref.make<AgentRuntimeStopReason>("failure"),
+);
+
 /** Parked background workers start only after startup recovery admits commands. */
 class ExecutionActivation extends Context.Service<ExecutionActivation, Deferred.Deferred<void>>()(
   "nodex/agent-runtime/ExecutionActivation",
@@ -274,6 +288,7 @@ export const acquireExecution = Effect.gen(function* () {
   const recovery = yield* Recovery.ProviderRuntimeRecoveryService;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const sessions = yield* ProviderSessions.ProviderSessionManagerV2;
+  const stopReason = yield* StopReason;
   yield* ImportedExecution.consume((yield* ServerConfig.ServerConfig).baseDir);
   yield* settings.start;
   yield* recovery.recover;
@@ -286,7 +301,8 @@ export const acquireExecution = Effect.gen(function* () {
   yield* Effect.addFinalizer(() =>
     Fiber.interrupt(worker).pipe(
       Effect.timeoutOption(WORKER_STOP_TIMEOUT),
-      Effect.andThen(recovery.prepareForShutdown),
+      Effect.andThen(Ref.get(stopReason)),
+      Effect.flatMap(recovery.prepareForShutdown),
       Effect.ensuring(sessions.shutdown),
       Effect.andThen(recovery.reconcile("shutdown")),
       Effect.ignoreCause,
