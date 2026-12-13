@@ -1538,8 +1538,8 @@ fn record_internal_receipt(
     )
 }
 
-/// A serializer migration has no content or placement effect. Preserve every
-/// other projection and timestamp rather than refreshing owner-scoped indexes.
+/// Persist all text derived from the same inline runs at one exact head. A
+/// serializer migration must not reclaim Block identities or mark a Page edited.
 pub(super) fn persist_markdown_serialization(
     connection: &Connection,
     head: &DocumentHeadRow,
@@ -1547,26 +1547,33 @@ pub(super) fn persist_markdown_serialization(
     derivation_version: i64,
 ) -> Result<(), StoreError> {
     let changed = connection.execute(
-        "UPDATE document_materializations SET markdown = ?1, materialization_derivation_version = ?2 \
-         WHERE document_id = ?3 AND generation = ?4 AND projected_seq = ?5",
-        params![materialization.markdown, derivation_version,
-            head.id, head.generation, head.head_seq],
+        "UPDATE document_materializations SET markdown = ?1, plain_text = ?2, preview = ?3, \
+           materialization_derivation_version = ?4 \
+         WHERE document_id = ?5 AND generation = ?6 AND projected_seq = ?7",
+        params![
+            materialization.markdown,
+            materialization.plain_text,
+            materialization.preview,
+            derivation_version,
+            head.id,
+            head.generation,
+            head.head_seq
+        ],
     )?;
     if changed != 1 {
         return Err(corrupt(
             "Serializer migration requires an exact Document head",
         ));
     }
-    // Page summaries consume the serialized byte length. Update those fields
-    // with the Markdown while leaving the head, preview, and modification time intact.
     let (length, has_description) = page_description_metrics(&materialization.markdown)?;
     connection.execute(
-        "UPDATE page_read_model SET description_length=?1, has_description=?2
-         WHERE document_id=?3 AND document_generation=?4 AND document_projected_seq=?5
-           AND (description_length<>?1 OR has_description<>?2)",
+        "UPDATE page_read_model SET description_length=?1, has_description=?2, description_preview=?3
+         WHERE document_id=?4 AND document_generation=?5 AND document_projected_seq=?6
+           AND (description_length<>?1 OR has_description<>?2 OR description_preview<>?3)",
         params![
             length,
             has_description,
+            materialization.preview,
             head.id,
             head.generation,
             head.head_seq

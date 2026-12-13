@@ -39,7 +39,7 @@ export const CORE_CLIENT_REQUIREMENTS = {
   "accepted_store_formats": [
     {
       "lineage": "nodex-rust-core",
-      "version": 231,
+      "version": 232,
       "schema_fingerprint": "95f6328613b0f10171f1250d17f824bd20fb892affd3b1d4994d3c75997555db"
     }
   ]
