@@ -855,3 +855,39 @@ export function buildPendingLatestTurnSubmitPlacement({
       placeLatestTurn || distanceFromBottomPx <= LATEST_TURN_SUBMIT_PLACEMENT_THRESHOLD_PX,
   };
 }
+
+/**
+ * Carries each rendered Turn's React identity through whichever of its identities persists.
+ * An outgoing Turn hands its opening message to a canonical Turn key, and an older page can
+ * reveal the opening message of a resident Turn; neither handoff may remount the reader's DOM.
+ * Each row lists its own Turn identity first, then any opening-message identity.
+ */
+export function continueTurnRenderKeys(
+  previous: ReadonlyMap<string, string>,
+  rows: readonly (readonly [turn: string, ...rest: string[]])[],
+): ReadonlyMap<string, string> {
+  const keys: (string | undefined)[] = [];
+  const claimed = new Set<string>();
+  rows.forEach((identities, index) => {
+    const key = identities
+      .map((identity) => previous.get(identity))
+      .find((candidate) => candidate !== undefined && !claimed.has(candidate));
+    if (key === undefined) return;
+    keys[index] = key;
+    claimed.add(key);
+  });
+  const next = new Map<string, string>();
+  rows.forEach((identities, index) => {
+    let key = keys[index];
+    if (key === undefined) {
+      key = identities[0];
+      for (let suffix = 1; claimed.has(key); suffix++) key = `${identities[0]}~${suffix}`;
+      claimed.add(key);
+    }
+    for (const identity of identities) next.set(identity, key);
+  });
+  return next.size === previous.size &&
+    [...next].every(([identity, key]) => previous.get(identity) === key)
+    ? previous
+    : next;
+}

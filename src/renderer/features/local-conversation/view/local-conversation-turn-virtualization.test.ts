@@ -2,6 +2,7 @@ import { describe, expect, test } from "vite-plus/test";
 import {
   buildPendingLatestTurnSubmitPlacement,
   buildVirtualizedTurnLayout,
+  continueTurnRenderKeys,
   isRewindSurvivorLatestTurn,
   buildVirtualizedTurnListRestoreState,
   createThreadLatestTurnFollowState,
@@ -78,6 +79,32 @@ describe("measured content bottom following", () => {
         physicalDistanceFromBottomPx: 0,
       }),
     ).toBe(false);
+  });
+});
+
+describe("Turn render identity", () => {
+  test("keeps a mounted Turn through a Turn-key handoff and a late opening message", () => {
+    const empty = new Map<string, string>();
+    const outgoing = continueTurnRenderKeys(empty, [["turn:a"], ["turn:local", "opening:m1"]]);
+    expect(continueTurnRenderKeys(outgoing, [["turn:a"], ["turn:local", "opening:m1"]])).toBe(
+      outgoing,
+    );
+    // The outgoing Turn becomes canonical while an older page reveals the first Turn's opening.
+    const handedOff = continueTurnRenderKeys(outgoing, [
+      ["turn:a", "opening:m0"],
+      ["turn:canonical", "opening:m1"],
+    ]);
+    expect(handedOff.get("turn:a")).toBe("turn:a");
+    expect(handedOff.get("turn:canonical")).toBe("turn:local");
+    // A later Turn that reuses a retired key still gets its own identity.
+    const reused = continueTurnRenderKeys(handedOff, [
+      ["turn:a", "opening:m0"],
+      ["turn:canonical", "opening:m1"],
+      ["turn:local"],
+    ]);
+    expect([
+      ...new Set(["turn:a", "turn:canonical", "turn:local"].map((id) => reused.get(id))),
+    ]).toEqual(["turn:a", "turn:local", "turn:local~1"]);
   });
 });
 

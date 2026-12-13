@@ -56,6 +56,7 @@ import {
   buildVirtualizedTurnLayout,
   buildVirtualizedTurnListRestoreState,
   buildPendingLatestTurnSubmitPlacement,
+  continueTurnRenderKeys,
   isRewindSurvivorLatestTurn,
   resolveAnchorPreservedDistanceFromBottom,
   resolveInitialVirtualizedTurnViewportState,
@@ -225,14 +226,20 @@ export type LocalConversationVirtualizedTurnTargetResolver = (
 
 export type LocalConversationVirtualizedTurnListEntry = CodexTimelineViewEntry;
 
-function turnRenderKey(entry: LocalConversationVirtualizedTurnListEntry): string {
-  if (isCodexRealtimeTimelineEntry(entry)) return entry.turnKey;
+const NO_TURN_RENDER_KEYS: ReadonlyMap<string, string> = new Map();
+const turnRenderIdentity = (turnKey: string) => `turn:${turnKey}`;
+
+function readTurnRenderIdentities(
+  entry: LocalConversationVirtualizedTurnListEntry,
+): readonly [turn: string, ...rest: string[]] {
+  const turn = turnRenderIdentity(entry.turnKey);
+  if (isCodexRealtimeTimelineEntry(entry)) return [turn];
   const openingId = isNormalizedConversationTurnEntry(entry)
     ? !isCodexTimelineTurnEntry(entry) || entry.timelineSlice.includeInput
       ? entry.openingMessageId
       : null
     : entry.turn.clientUserMessageId;
-  return openingId ? `opening:${openingId}` : entry.turnKey;
+  return openingId ? [turn, `opening:${openingId}`] : [turn];
 }
 
 function readTimelineEntryStatus(entry: LocalConversationVirtualizedTurnListEntry) {
@@ -883,6 +890,16 @@ function LocalConversationVirtualizedTurnListCore({
       }),
     [historyLayoutRows, quietGroups, expandedGroups],
   );
+  const turnRenderIdentities = useMemo(
+    () => rows.flatMap((row) => (row.kind === "gap" ? [] : [readTurnRenderIdentities(row.entry)])),
+    [rows],
+  );
+  // A handoff between Turn keys or a newly revealed opening message keeps the mounted Turn.
+  const [previousTurnRenderKeys, setTurnRenderKeys] = useState(() =>
+    continueTurnRenderKeys(NO_TURN_RENDER_KEYS, turnRenderIdentities),
+  );
+  const turnRenderKeys = continueTurnRenderKeys(previousTurnRenderKeys, turnRenderIdentities);
+  if (turnRenderKeys !== previousTurnRenderKeys) setTurnRenderKeys(turnRenderKeys);
   const layoutEntries = useMemo(
     () =>
       rows.map((row) => ({
@@ -2280,7 +2297,7 @@ function LocalConversationVirtualizedTurnListCore({
             shownHistoryItemKeys.add(codexConversationHistoryTurnItemsRefKey(historyItemRef));
           return (
             <MeasuredTurn
-              key={turnRenderKey(entry)}
+              key={turnRenderKeys.get(turnRenderIdentity(entry.turnKey))}
               measuredHeightPx={
                 measuredHeights[row.layoutKey] === undefined
                   ? undefined
