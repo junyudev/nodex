@@ -65,7 +65,16 @@ it.effect(
         ).toBe("Failure");
         expect((yield* orchestrator.getThreadRecords(secondId, ["runs"])).runs).toHaveLength(0);
       }).pipe(
-        Effect.provide(Layer.mock(ThreadManagementService)({ dispatch: orchestrator.dispatch })),
+        // A retry answers from the projections, whether or not the command's events remain.
+        Effect.provide(
+          Layer.mock(ThreadManagementService)({
+            dispatch: (command) =>
+              orchestrator
+                .dispatch(command)
+                .pipe(Effect.map((result) => ({ ...result, storedEvents: [] }))),
+            getThreadRecords: orchestrator.getThreadRecords,
+          }),
+        ),
       );
     }).pipe(
       Effect.provide(

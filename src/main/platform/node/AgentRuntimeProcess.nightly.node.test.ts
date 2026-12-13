@@ -525,7 +525,7 @@ it.live("shutdown remains admitted with every normal request slot occupied", () 
       .request("runtime.identity", {})
       .pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
     assert.isUndefined(waiting.pollUnsafe());
-    assert.deepEqual(yield* connection.request("shutdown", {}), {
+    assert.deepEqual(yield* connection.request("shutdown", { reason: "requested" }), {
       stopped: true,
     });
     yield* Effect.forEach(pending, (fiber) => Fiber.await(fiber));
@@ -902,7 +902,7 @@ it.live.skipIf(process.platform === "win32")(
         queued.map((_, i) => i),
       );
 
-      yield* connection.request("shutdown", {});
+      yield* connection.request("shutdown", { reason: "requested" });
       yield* Effect.forEach(active, (fiber) => Fiber.await(fiber));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

@@ -21,6 +21,27 @@ export const startupShellMessages = {
   },
   restart: { id: "startup.shell.restart", defaultMessage: "Restart Nodex" },
   migrating: { id: "startup.migration.indeterminate", defaultMessage: "Updating local data…" },
+  takingOver: {
+    id: "startup.takingOver",
+    defaultMessage: "Taking over from Agents working in the background…",
+  },
+  backgroundAgentsBusyTitle: {
+    id: "startup.backgroundAgentsBusy.title",
+    defaultMessage: "Agents in the background didn’t stop",
+  },
+  backgroundAgentsBusyDetail: {
+    id: "startup.backgroundAgentsBusy.detail",
+    defaultMessage:
+      "The Agents that kept working after Nodex quit are still stopping. Restart Nodex to try again.",
+  },
+  profileOwnedElsewhereTitle: {
+    id: "startup.profileOwnedElsewhere.title",
+    defaultMessage: "Another process runs this Profile’s Agents",
+  },
+  profileOwnedElsewhereDetail: {
+    id: "startup.profileOwnedElsewhere.detail",
+    defaultMessage: "Stop the other Nodex process for this Profile, then restart Nodex.",
+  },
   migrationProgress: {
     id: "startup.migration.progress",
     defaultMessage: "Updating local data… {fraction, number, percent}",
@@ -48,19 +69,39 @@ export type StartupShellText =
     }
   | { readonly phase: "opening"; readonly status: string; readonly visibleStatus: string | null };
 
-/** What the shell says at a step: visible copy is reserved for real local-data work. */
+/**
+ * What the shell says at a step: visible copy is reserved for work the person waits on, such as
+ * updating local data or taking over from Agents working in the background.
+ */
 export function startupShellText(
   step: AppInitializationStep,
   format: StartupFormat,
 ): StartupShellText {
-  if (step.phase === "failed")
+  if (step.phase === "failed") {
+    const [title, detail] =
+      step.reason === "background-agents-busy"
+        ? [
+            startupShellMessages.backgroundAgentsBusyTitle,
+            startupShellMessages.backgroundAgentsBusyDetail,
+          ]
+        : step.reason === "profile-owned-elsewhere"
+          ? [
+              startupShellMessages.profileOwnedElsewhereTitle,
+              startupShellMessages.profileOwnedElsewhereDetail,
+            ]
+          : [startupShellMessages.failureTitle, startupShellMessages.failureDetail];
     return {
       phase: "failed",
       status: format(startupShellMessages.failureStatus),
-      title: format(startupShellMessages.failureTitle),
-      detail: format(startupShellMessages.failureDetail),
+      title: format(title),
+      detail: format(detail),
       restart: format(startupShellMessages.restart),
     };
+  }
+  if (step.phase === "taking_over") {
+    const status = format(startupShellMessages.takingOver);
+    return { phase: "opening", status, visibleStatus: status };
+  }
   if (step.phase !== "migrating")
     return { phase: "opening", status: format(startupShellMessages.opening), visibleStatus: null };
   const migration =

@@ -20,6 +20,7 @@ import { NodexAccount } from "../main/nodex-account/NodexAccount";
 import { ProductAnalytics } from "../main/product-analytics/ProductAnalytics";
 import { managedNodexProviders } from "../main/nodex-account/managed-providers";
 import { acpProviderStorageScopes } from "../main/platform/node/AcpProfilePaths";
+import { resolveAgentProcessPolicy } from "../main/platform/node/AgentProcessPolicy";
 import { CodexVisualizationState } from "../main/codex-application/CodexVisualizationState";
 import { CodexConversations } from "../main/codex-application/CodexConversations";
 import { projectCodexConversationThreadSettings } from "../main/codex-application/CodexConversationSnapshotProjection";
@@ -158,6 +159,7 @@ import { CodexLocalLaunch, CodexPlatform } from "./ProviderPlatform";
 import { CodexTurnPresentation } from "./TurnPresentation";
 import { MainApplicationError } from "../main/app/MainApplication";
 import { MainConfig } from "../main/app/MainConfig";
+import { MainShutdown, isFailureShutdown } from "../main/app/MainShutdown";
 import {
   AGENT_RUNTIME_STARTUP_PROBE_ENV,
   AGENT_RUNTIME_STARTUP_EVIDENCE_FILE,
@@ -179,13 +181,14 @@ class HostActivation extends Context.Service<
 const pluginBroker = Layer.effect(
   PluginMcpBroker,
   Effect.gen(function* () {
-    const { environment } = yield* MainConfig;
+    const { environment, platform } = yield* MainConfig;
     // Windows environment names are case-insensitive.
     const variable = (name: string) =>
       Object.entries(environment).find(([key]) => key.toUpperCase() === name)?.[1];
     return yield* makePluginMcpBroker({
       executableSearchPath: variable("PATH")?.split(delimiter).filter(isAbsolute) ?? [],
       windowsSystemRoot: variable("SYSTEMROOT"),
+      agentProcessPolicy: yield* resolveAgentProcessPolicy(platform),
       resolveHeaders: ({ declaredHeaders }) => Effect.succeed(declaredHeaders),
     });
   }).pipe(
@@ -833,6 +836,14 @@ const supervisor = Layer.effectContext(
       return { configuration, environment, executable };
     });
     const quiescence = yield* makeQuiescence(join(config.nodexHome, "agent-runtime"));
+    // A failure that stops Nodex counts against the restart allowance of the replies it cuts.
+    const shutdown = Option.getOrUndefined(yield* Effect.serviceOption(MainShutdown));
+    const stopReason = Effect.gen(function* () {
+      if (shutdown === undefined || !(yield* shutdown.isRequested)) return "requested" as const;
+      return isFailureShutdown(yield* shutdown.awaitRequest)
+        ? ("failure" as const)
+        : ("requested" as const);
+    });
     const analytics = yield* ProductAnalytics;
     const diagnostics = Option.getOrUndefined(yield* Effect.serviceOption(HostDiagnostics));
     const runtime = yield* makeSupervisor<
@@ -863,6 +874,7 @@ const supervisor = Layer.effectContext(
             profileHome: config.nodexHome,
             agentRunner: hostPolicy?.agentRunner,
             host,
+            stopReason,
             productEvent: analytics.recordFromRuntime,
             predictionChanged: (id) => PubSub.publish(predictionChanges, id).pipe(Effect.asVoid),
             providerCatalogChanged: keptProviderCatalog.invalidate,

@@ -8,6 +8,7 @@ import type {
   PluginMcpLeaseScope,
 } from "../../../shared/agent-plugins/mcp-lease";
 import type { AgentPluginMcpServer, AgentPluginSkill } from "../../../shared/agent-plugins/types";
+import type { AgentProcessPolicy } from "../../../shared/agent-process-priority";
 
 export const DEFAULT_PLUGIN_MCP_LEASE_LIFETIME_MS = 8 * 60 * 60 * 1_000;
 
@@ -54,6 +55,8 @@ export interface PluginMcpBrokerOptions {
   readonly executableSearchPath: readonly string[];
   /** Host `SYSTEMROOT`, which native Windows servers need during startup. Ignored elsewhere. */
   readonly windowsSystemRoot?: string;
+  /** How stdio servers launch: they do Agents' work, so they run below Nodex's own processes. */
+  readonly agentProcessPolicy: AgentProcessPolicy;
   readonly connectTimeoutMs?: number;
   readonly requestTimeoutMs?: number;
   /** Maximum time to drain requests before forcing upstream shutdown. Defaults to 35 seconds. */

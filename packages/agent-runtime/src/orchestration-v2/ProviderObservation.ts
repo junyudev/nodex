@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schedule from "effect/Schedule";
 import { isSqlError } from "effect/sql/SqlError";
+import { inSharedCommit } from "./ProviderCommitBatch.ts";
 
 /** Only transport/reader/lock/I/O SQL faults are retryable; malformed data and SQL are not. */
 export function isTransientObservationFailure(error: unknown): boolean {
@@ -33,21 +34,32 @@ export function isTransientObservationFailure(error: unknown): boolean {
   return false;
 }
 
-/** Seventeen retries: 100 ms doubling to 5 s, about one minute in total. */
+/**
+ * Seventeen retries: 100 ms doubling to 5 s, about one minute in total. Inside a shared provider
+ * commit a failure rolls back with its snapshot and fails its stream instead, since retrying in
+ * place could not undo what the failed attempt wrote.
+ */
 export const retryObservation = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.exit(effect).pipe(
-    Effect.flatMap((exit) =>
-      Exit.isFailure(exit) ? Effect.fail(exit.cause) : Effect.succeed(exit.value),
-    ),
-    Effect.retry(($) =>
-      $(Schedule.min([Schedule.exponential("100 millis"), Schedule.spaced("5 seconds")])).pipe(
-        Schedule.upTo({ times: 17 }),
-        Schedule.while(
-          ({ input }) => !Cause.hasInterruptsOnly(input) && isTransientObservationFailure(input),
+  Effect.flatMap(inSharedCommit, (shared) =>
+    shared
+      ? effect
+      : Effect.exit(effect).pipe(
+          Effect.flatMap((exit) =>
+            Exit.isFailure(exit) ? Effect.fail(exit.cause) : Effect.succeed(exit.value),
+          ),
+          Effect.retry(($) =>
+            $(
+              Schedule.min([Schedule.exponential("100 millis"), Schedule.spaced("5 seconds")]),
+            ).pipe(
+              Schedule.upTo({ times: 17 }),
+              Schedule.while(
+                ({ input }) =>
+                  !Cause.hasInterruptsOnly(input) && isTransientObservationFailure(input),
+              ),
+            ),
+          ),
+          Effect.catch((cause) => Effect.failCause(cause)),
         ),
-      ),
-    ),
-    Effect.catch((cause) => Effect.failCause(cause)),
   );
 
 /** Reattachment is bounded independently from event persistence retries. */

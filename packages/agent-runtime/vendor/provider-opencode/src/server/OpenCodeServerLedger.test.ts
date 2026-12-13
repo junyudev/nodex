@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeChildProcess from "node:child_process";
+import * as NodeFs from "node:fs";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
@@ -118,6 +119,32 @@ describe.each(observedPlatforms)("OpenCodeServerLedger observing as %s", (platfo
 
       expect(groupExists(wrapper.pid)).toBe(false);
       expect(yield* fs.readDirectory(path.join(stateDir, "opencode-servers"))).toEqual([]);
+    }).pipe(provideHost),
+  );
+
+  it.live("stops a server recorded before its launcher exec'd into it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "nodex-opencode-ledger-" });
+      const go = path.join(stateDir, "go");
+      const execed = path.join(stateDir, "execed");
+      NodeChildProcess.execFileSync("mkfifo", [go, execed]);
+      // Like the Agent priority launcher: same pid and start time after the
+      // exec, a different command line before the serve arguments.
+      const launched = yield* spawnGroup(
+        SERVE_ARGS,
+        `read _ < ${go}; exec /bin/sh -c "echo > ${execed}; sleep 600 & wait" "$0" "$@"`,
+      );
+      yield* recordFromDeadServer(stateDir, launched);
+      NodeFs.writeFileSync(go, "\n");
+      NodeFs.readFileSync(execed);
+
+      const restarted = yield* OpenCodeServerLedger.make({ stateDir });
+      yield* restarted.reapOrphans();
+
+      expect(groupExists(launched.pid)).toBe(false);
+      expect(yield* launched.exited).toBe("SIGTERM");
     }).pipe(provideHost),
   );
 

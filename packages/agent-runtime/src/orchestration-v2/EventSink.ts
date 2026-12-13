@@ -27,6 +27,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
 
 import { replayAndBufferProjectedLiveEvents } from "./LiveStreamBudget.ts";
 import type { UnsequencedProjectEvent } from "../persistence/OrchestrationEventStore.ts";
@@ -39,6 +40,8 @@ import * as RunAdmission from "./RunAdmission.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
+import { isTransientObservationFailure } from "./ProviderObservation.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
 /**
@@ -74,6 +77,34 @@ export class EventSinkStreamError extends Schema.TaggedError<EventSinkStreamErro
 
 export const EventSinkV2Error = Schema.Union([EventSinkWriteError, EventSinkStreamError]);
 export type EventSinkV2Error = typeof EventSinkV2Error.Type;
+
+/** Projection bookkeeping one transaction records once, after all of its writes. */
+interface CommitProjection {
+  readonly threadTouches: Map<ThreadId, string>;
+  projectedSequence: number | undefined;
+}
+const CurrentCommit = Context.Reference<CommitProjection | undefined>(
+  "nodex/runtime/orchestration-v2/EventSink/CurrentCommit",
+  { defaultValue: () => undefined },
+);
+
+/** Writes that share one transaction and publish in order once it commits. */
+interface ProviderBatch {
+  readonly publish: Array<Effect.Effect<void>>;
+  eventCount: number;
+}
+const CurrentProviderBatch = Context.Reference<ProviderBatch | undefined>(
+  "nodex/runtime/orchestration-v2/EventSink/CurrentProviderBatch",
+  { defaultValue: () => undefined },
+);
+
+// Projecting `provider-thread.updated` also rewrites its app Thread's row.
+const projectedThreadIds = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =>
+  events.flatMap((event) =>
+    event.type === "provider-thread.updated" && event.payload.appThreadId !== null
+      ? [event.threadId, event.payload.appThreadId]
+      : [event.threadId],
+  );
 
 /**
  * SERVICE DEFINITION
@@ -119,6 +150,25 @@ function providerRequestArtifact(event: OrchestrationV2DomainEvent) {
 const sameNode = Schema.toEquivalence(OrchestrationV2ExecutionNode);
 
 export interface EventSinkV2Shape {
+  /**
+   * Processes a provider stream in order. Its node, message, turn item and plan snapshots that
+   * `canBatch` admits commit with other streams' snapshots; every other item runs after this
+   * stream's queued snapshots commit, followed by `after`, which ends the stream when it returns
+   * true.
+   */
+  readonly consumeProviderEvents: <A extends { readonly type: string }, E, R, E2, R2>(
+    source: Stream.Stream<A, E, R>,
+    process: (event: A) => Effect.Effect<void, E2, R2>,
+    after: Effect.Effect<boolean, E2, R2>,
+    canBatch: (
+      event: A & ProviderCommitBatch.ProviderSnapshot,
+    ) => Effect.Effect<boolean, never, R2>,
+    priority?: ProviderCommitBatch.StreamPriority,
+  ) => Effect.Effect<void, E | E2 | ProviderCommitBatch.ProviderCommitBatchError, R | R2>;
+  /** Commits every write `effect` makes in one transaction and publishes them after it. */
+  readonly withProviderBatch: <A, E, R>(
+    effect: Effect.Effect<A, E, R>,
+  ) => Effect.Effect<A, E | EventSinkV2Error, R>;
   readonly writeProviderBackgroundTasks: (
     event: ProviderThreadUpdate,
   ) => Effect.Effect<{ readonly bound: boolean; readonly changed: boolean }, EventSinkV2Error>;
@@ -319,11 +369,38 @@ const layerBase: Layer.Layer<
     // waits, so a writer that holds the transaction while it waits for the
     // lane is not blocked for long.
     const publishLane = yield* Semaphore.make(1);
-    const commitThenPublish = <A, E, R>(
+
+    const recordProjectedSequence = Effect.fnUntraced(function* (sequence: number) {
+      const now = DateTime.formatIso(yield* DateTime.now);
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_metadata (
+          projection_name,
+          schema_version,
+          last_sequence,
+          updated_at
+        )
+        VALUES (
+          'thread-projections',
+          ${ProjectionStore.ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION},
+          ${sequence},
+          ${now}
+        )
+        ON CONFLICT(projection_name)
+        DO UPDATE SET
+          schema_version = excluded.schema_version,
+          last_sequence = excluded.last_sequence,
+          updated_at = excluded.updated_at
+      `;
+    });
+
+    // Every transaction moves the projection cursor and bumps each Thread it touched once,
+    // however many events and writes it holds.
+    const commitThenPublishNow = <A, E, R>(
       transaction: Effect.Effect<A, E, R>,
       publish: (committed: A) => Effect.Effect<void>,
     ) =>
       Effect.suspend(() => {
+        const commit: CommitProjection = { threadTouches: new Map(), projectedSequence: undefined };
         let holdsLane = false;
         const takeLane = publishLane.take(1).pipe(
           Effect.andThen(
@@ -334,7 +411,22 @@ const layerBase: Layer.Layer<
           Effect.uninterruptible,
         );
         return sql
-          .withTransaction(Effect.tap(transaction, () => takeLane))
+          .withTransaction(
+            transaction.pipe(
+              Effect.provideService(CurrentCommit, commit),
+              Effect.provideService(ProjectionStore.DeferredThreadTouches, commit.threadTouches),
+              Effect.tap(() =>
+                ProjectionStore.writeThreadTouches(sql, commit.threadTouches).pipe(
+                  Effect.andThen(
+                    commit.projectedSequence === undefined
+                      ? Effect.void
+                      : recordProjectedSequence(commit.projectedSequence),
+                  ),
+                ),
+              ),
+              Effect.tap(() => takeLane),
+            ),
+          )
           .pipe(
             Effect.tap(publish),
             Effect.ensuring(
@@ -342,6 +434,32 @@ const layerBase: Layer.Layer<
             ),
           );
       });
+
+    /**
+     * Inside a provider batch, a write joins the shared transaction and publishes after it.
+     * Otherwise it commits alone once queued provider snapshots of the Threads it writes have
+     * committed, so a write that follows a snapshot in time also follows it in the log.
+     */
+    const commitThenPublish = <A, E, R>(
+      threadIds: ReadonlyArray<ThreadId>,
+      transaction: Effect.Effect<A, E, R>,
+      publish: (committed: A) => Effect.Effect<void>,
+    ) =>
+      Effect.flatMap(CurrentProviderBatch, (batch) =>
+        batch !== undefined
+          ? transaction.pipe(
+              Effect.tap((committed) =>
+                Effect.sync(() => {
+                  batch.publish.push(publish(committed));
+                }),
+              ),
+            )
+          : Effect.flatMap(Effect.serviceOption(sql.transactionService), (existing) =>
+              Option.isSome(existing)
+                ? commitThenPublishNow(transaction, publish)
+                : coordinator.barrier(commitThenPublishNow(transaction, publish), threadIds),
+            ),
+      );
 
     // Reconciliation delivers the node, card and request in separate transactions.
     // Older questions have a random request id, but the provider item still owns the same node.
@@ -704,26 +822,9 @@ const layerBase: Layer.Layer<
           yield* RunAdmission.reconcile().pipe(Effect.provideService(SqlClient.SqlClient, sql));
         const sequence = storedEvents.at(-1)?.sequence;
         if (sequence !== undefined) {
-          const now = DateTime.formatIso(yield* DateTime.now);
-          yield* sql`
-            INSERT INTO orchestration_v2_projection_metadata (
-              projection_name,
-              schema_version,
-              last_sequence,
-              updated_at
-            )
-            VALUES (
-              'thread-projections',
-              ${ProjectionStore.ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION},
-              ${sequence},
-              ${now}
-            )
-            ON CONFLICT(projection_name)
-            DO UPDATE SET
-              schema_version = excluded.schema_version,
-              last_sequence = excluded.last_sequence,
-              updated_at = excluded.updated_at
-          `;
+          const commit = yield* CurrentCommit;
+          if (commit !== undefined) commit.projectedSequence = sequence;
+          else yield* recordProjectedSequence(sequence);
         }
       });
 
@@ -752,6 +853,7 @@ const layerBase: Layer.Layer<
 
     const writeProviderBackgroundTasks = (event: ProviderThreadUpdate) =>
       commitThenPublish(
+        projectedThreadIds([event]),
         Effect.gen(function* () {
           const offered = event.payload;
           const rows = yield* sql<{ payload_json: string }>`
@@ -841,7 +943,10 @@ const layerBase: Layer.Layer<
         "orchestration_v2.thread_id": input.events[0]?.threadId ?? null,
       });
 
+      const batch = yield* CurrentProviderBatch;
+      if (batch !== undefined) batch.eventCount += input.events.length;
       return yield* commitThenPublish(
+        projectedThreadIds(input.events),
         Effect.gen(function* () {
           if (input.expectedProviderTurn !== undefined) {
             const expected = input.expectedProviderTurn;
@@ -916,6 +1021,7 @@ const layerBase: Layer.Layer<
         });
 
         return yield* commitThenPublish(
+          [input.threadId, ...projectedThreadIds(input.events)],
           Effect.gen(function* () {
             const rows = yield* sql<{
               readonly status: string;
@@ -982,6 +1088,7 @@ const layerBase: Layer.Layer<
       });
 
       return yield* commitThenPublish(
+        projectedThreadIds(input.events),
         Effect.gen(function* () {
           const rows = yield* sql<{
             readonly active_attempt_id: string | null;
@@ -1044,6 +1151,7 @@ const layerBase: Layer.Layer<
       input: Parameters<EventSinkV2Shape["commitCommand"]>[0],
     ) {
       const result = yield* commitThenPublish(
+        [input.threadId, ...projectedThreadIds(input.events)],
         Effect.gen(function* () {
           const reserved = yield* commandReceipts.insertIfAbsent({
             commandId: input.commandId,
@@ -1186,6 +1294,7 @@ const layerBase: Layer.Layer<
     const commitProjectCommandEffect = Effect.fn("orchestrationV2.EventSink.commitProjectCommand")(
       function* (input: Parameters<EventSinkV2Shape["commitProjectCommand"]>[0]) {
         const result = yield* commitThenPublish(
+          [],
           Effect.gen(function* () {
             const reserved: CommandReceiptStore.ProjectCommandReceiptV2 = {
               commandId: input.commandId,
@@ -1336,7 +1445,77 @@ const layerBase: Layer.Layer<
       );
     };
 
+    const withProviderBatch: EventSinkV2Shape["withProviderBatch"] = Effect.fn(
+      "orchestrationV2.EventSink.providerBatch",
+    )(function* <A, E, R>(effect: Effect.Effect<A, E, R>) {
+      if ((yield* CurrentProviderBatch) !== undefined) return yield* effect;
+      const batch: ProviderBatch = { publish: [], eventCount: 0 };
+      let started = false;
+      const result = yield* commitThenPublishNow(
+        Effect.sync(() => {
+          started = true;
+        }).pipe(Effect.andThen(Effect.provideService(effect, CurrentProviderBatch, batch))),
+        () => Effect.forEach(batch.publish, (publish) => publish, { discard: true }),
+      ).pipe(
+        // Processing changes run-local state, so only a transaction that never began retries.
+        Effect.retry({
+          while: (cause) => !started && isTransientObservationFailure(cause),
+          times: 3,
+        }),
+        Effect.catchIf(SqlError.isSqlError, (cause) =>
+          Effect.fail(new EventSinkWriteError({ eventCount: batch.eventCount, cause })),
+        ),
+      );
+      yield* Effect.annotateCurrentSpan({
+        "orchestration_v2.event_count": batch.eventCount,
+        "orchestration_v2.batch_writes": batch.publish.length,
+      });
+      return result;
+    });
+
+    const asBatchError = (cause: unknown) =>
+      ProviderCommitBatch.isProviderCommitBatchError(cause)
+        ? cause
+        : new ProviderCommitBatch.ProviderCommitBatchError({ cause });
+
+    // Each snapshot in a shared commit owns a savepoint and the publications and projection
+    // bookkeeping it added, so its failure leaves the others' writes intact.
+    const isolate = Effect.fnUntraced(function* (
+      work: Effect.Effect<void, ProviderCommitBatch.ProviderCommitBatchError>,
+    ) {
+      const batch = yield* CurrentProviderBatch;
+      const commit = yield* CurrentCommit;
+      const publications = batch?.publish.length ?? 0;
+      const eventCount = batch?.eventCount ?? 0;
+      const projectedSequence = commit?.projectedSequence;
+      const threadTouches = new Map(commit?.threadTouches);
+      return yield* sql.withTransaction(work).pipe(
+        Effect.onError(() =>
+          Effect.sync(() => {
+            if (batch !== undefined) {
+              batch.publish.length = publications;
+              batch.eventCount = eventCount;
+            }
+            if (commit !== undefined) {
+              commit.projectedSequence = projectedSequence;
+              commit.threadTouches.clear();
+              for (const [threadId, updatedAt] of threadTouches)
+                commit.threadTouches.set(threadId, updatedAt);
+            }
+          }),
+        ),
+        Effect.mapError(asBatchError),
+      );
+    });
+
+    const coordinator = yield* ProviderCommitBatch.make(
+      (work) => withProviderBatch(work).pipe(Effect.mapError(asBatchError)),
+      isolate,
+    );
+
     return EventSinkV2.of({
+      consumeProviderEvents: coordinator.consume,
+      withProviderBatch,
       writeProviderBackgroundTasks,
       write: (input) =>
         writeEffect({ ...input, effects: [] }).pipe(

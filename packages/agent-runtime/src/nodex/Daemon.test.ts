@@ -124,7 +124,9 @@ it("exits cleanly after shutdown while the Host still holds stdin open", async (
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "nodex-runtime-shutdown-"));
   const runtime = await startProcess(home);
   try {
-    expect(await runtime.request("shutdown")).toMatchObject({ success: true });
+    expect(await runtime.request("shutdown", { reason: "requested" })).toMatchObject({
+      success: true,
+    });
     expect(await runtime.exit).toBe(0);
     expect(runtime.invalidLines).toEqual([]);
   } finally {

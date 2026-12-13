@@ -2,15 +2,15 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
 /**
- * Isolates long-lived agent and terminal processes from the server on Linux.
+ * The launch seam for agent and terminal processes: every provider process and
+ * every command run on an agent's behalf starts through `wrap`, so a policy
+ * applied here also covers everything those processes start.
  *
- * Each wrapped command runs with a high `oom_score_adj`, so the kernel OOM
- * killer picks it before the server. Under a systemd user manager it also runs
- * in its own transient scope, so systemd-oomd (which kills whole leaf cgroups)
- * kills one agent instead of the server and every other agent.
- *
- * The server provides the real implementation. The default leaves commands
- * unchanged, which is also the behavior on macOS, Windows, and in tests.
+ * Nodex's Agent Runtime provides the real implementation
+ * (`src/platform/node/AgentProcessPriority.ts`), which launches agents below
+ * Nodex's own processes. The default leaves commands unchanged, as in tests.
+ * `agentScopeCommand` below builds an alternative Linux launch that raises the
+ * agent's `oom_score_adj` and can run it in its own transient systemd scope.
  */
 export interface AgentScopeShape {
   /**

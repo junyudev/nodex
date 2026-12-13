@@ -6,6 +6,7 @@ import {
   AGENT_RUNTIME_SHUTDOWN_TIMEOUT_MS,
   AGENT_RUNTIME_FORCE_KILL_AFTER_MS,
   reapAgentRuntimeServers,
+  type AgentRuntimeStopReason,
 } from "@nodex/agent-runtime/process-lifecycle";
 import * as Exit from "effect/Exit";
 import {
@@ -419,6 +420,8 @@ export interface AgentRuntimeProcessOptions {
   /** Internal scheduler interval; production uses the default. */
   readonly livenessTickMs?: number;
   readonly host: (request: AgentHostRequest) => Effect.Effect<unknown, Error>;
+  /** Read when the Scope closes: why the process stops. Defaults to a requested stop. */
+  readonly stopReason?: Effect.Effect<AgentRuntimeStopReason>;
   readonly predictionChanged?: (threadId: string) => Effect.Effect<void>;
   readonly providerCatalogChanged?: Effect.Effect<void>;
   readonly productEvent?: (
@@ -1179,7 +1182,8 @@ export const acquireAgentRuntimeProcess = Effect.fn("AgentRuntimeProcess.acquire
   }).pipe(Effect.forkIn(scope));
 
   yield* Effect.addFinalizer(() =>
-    request("shutdown", {}).pipe(
+    (options.stopReason ?? Effect.succeed("requested" as const)).pipe(
+      Effect.flatMap((reason) => request("shutdown", { reason })),
       Effect.timeout(SHUTDOWN_TIMEOUT),
       Effect.catchCause(() => Effect.void),
       Effect.andThen(

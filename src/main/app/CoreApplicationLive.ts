@@ -43,6 +43,7 @@ import {
   live as worktreeEnvironmentRuntimeLive,
 } from "../host-runtime/WorktreeEnvironmentRuntime";
 import { ApplicationInitializationRuntime } from "../host-runtime/ApplicationInitializationRuntime";
+import { DesktopHostLease } from "../host-runtime/DesktopHostLease";
 import {
   FileExportRuntime,
   live as fileExportRuntimeLive,
@@ -67,6 +68,8 @@ import { threadHostResolverLive } from "../codex-application/ExecutionHostRuntim
 
 const transport = Layer.unwrap(
   Effect.gen(function* () {
+    // Core starts only for the Profile's execution owner, after any background Host handed it back.
+    yield* DesktopHostLease;
     const config = yield* MainConfig;
     const callbacks = yield* ScopedCallbackRuntime;
     const initialization = yield* ApplicationInitializationRuntime;
@@ -140,7 +143,11 @@ export const live: Layer.Layer<
   | NodexAgentApplication
   | NodexAgentDynamicTools,
   CoreRuntimeError,
-  MainConfig | MainShutdown | ScopedCallbackRuntime | ApplicationInitializationRuntime
+  | MainConfig
+  | MainShutdown
+  | ScopedCallbackRuntime
+  | ApplicationInitializationRuntime
+  | DesktopHostLease
 > = Layer.mergeAll(
   fileExports,
   workspace,

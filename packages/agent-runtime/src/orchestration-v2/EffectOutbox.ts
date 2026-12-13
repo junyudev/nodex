@@ -45,6 +45,8 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("provider-runtime.continue"),
     sourceRunId: RunId,
+    /** Consecutive failures that cut the reply this continues; a requested stop records 0. */
+    processLossCount: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   }),
   Schema.Struct({
     type: Schema.Literal("provider-session.detach"),
@@ -867,7 +869,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           DateTime.subtractDuration(yield* DateTime.now, SETTLED_EFFECT_RETENTION),
         );
         // Each batch is its own statement, so a large backlog never holds the
-        // write lock for long and writers can commit between batches.
+        // write lock for long and writers can commit between batches. A live
+        // continuation keeps the intent that carries its failure count.
         const deleteBatch = sql<{ readonly effect_id: string }>`
           DELETE FROM orchestration_v2_effect_outbox
           WHERE rowid IN (
@@ -876,6 +879,16 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             WHERE status IN ('succeeded', 'cancelled')
               AND NOT (status = 'cancelled' AND effect_type = 'provider-session.detach')
               AND completed_at < ${cutoff}
+              AND NOT (
+                effect_type = 'provider-runtime.continue'
+                AND EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_runs AS continuation
+                  WHERE continuation.thread_id = orchestration_v2_effect_outbox.thread_id
+                    AND json_extract(continuation.payload_json, '$.restartContinuationOfRunId') =
+                      json_extract(orchestration_v2_effect_outbox.payload_json, '$.sourceRunId')
+                    AND continuation.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+                )
+              )
             LIMIT ${PlanLiterals.limit(sql, PRUNE_BATCH_SIZE)}
           )
           RETURNING effect_id

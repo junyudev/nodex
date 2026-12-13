@@ -18,6 +18,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as ServerSettings from "../serverSettings.ts";
 import { restartContinuationRun, continueRestartedRun } from "./RestartContinuation.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
@@ -57,6 +58,8 @@ function makeProjection() {
         providerThreadId,
         activeAttemptId: attemptId,
         status: "running",
+        requestedAt: now,
+        completedAt: null,
       },
     ],
     providerThreads: [
@@ -316,6 +319,7 @@ it.effect.each([
         assert.deepEqual(committed!.effects[0]?.request, {
           type: "provider-runtime.continue",
           sourceRunId: runId,
+          processLossCount: 1,
         });
     }),
 );
@@ -424,7 +428,7 @@ it.effect("prepares no continuation for background work another provider thread 
         ),
       ),
     );
-    yield* recovery.prepareForShutdown;
+    yield* recovery.prepareForShutdown("requested");
     assert.lengthOf(writes, 0);
     // Work on the settled run's own provider thread must not wake it either.
     const ownWork = {
@@ -453,7 +457,7 @@ it.effect("prepares no continuation for background work another provider thread 
         ),
       ),
     );
-    yield* ownRecovery.prepareForShutdown;
+    yield* ownRecovery.prepareForShutdown("requested");
     assert.lengthOf(writes, 0);
   }),
 );
@@ -532,7 +536,7 @@ it.effect.each([
             ),
           ),
         );
-        if (trigger === "shutdown") yield* recovery.prepareForShutdown;
+        if (trigger === "shutdown") yield* recovery.prepareForShutdown("requested");
         yield* recovery.reconcile(trigger);
         assert.lengthOf(writes, 0);
         assert.lengthOf(commits, 1);
@@ -593,7 +597,7 @@ it.effect("does not cancel or resume a run that completes while shutdown intent 
         ),
       ),
     );
-    yield* recovery.prepareForShutdown;
+    yield* recovery.prepareForShutdown("requested");
     yield* recovery.reconcile("shutdown");
     assert.isFalse(
       commits.some((commit) => commit.events.some((event) => event.type === "run.updated")),
@@ -653,6 +657,7 @@ const cutMidTurn = (extra: Record<string, unknown> = {}) => {
       {
         ...base.runs[0]!,
         status: "cancelled",
+        completedAt: now,
         userMessageId: MessageId.make("message:user"),
         ...extra,
       },
@@ -670,7 +675,7 @@ const queuedFollowUp = {
   queueHeld: true,
 };
 
-it.effect("continues a cut run past queued follow-ups, which stay held", () =>
+it.effect("continues a cut run ahead of the follow-ups queued behind it", () =>
   Effect.gen(function* () {
     const live = makeProjection();
     assert.equal(
@@ -846,15 +851,15 @@ it.effect("prepares later threads' continuations when one thread fails", () =>
         ),
       ),
     );
-    yield* recovery.prepareForShutdown;
+    yield* recovery.prepareForShutdown("requested");
     assert.deepEqual(
       writes.map((write) => write.effects[0]?.request),
-      [{ type: "provider-runtime.continue", sourceRunId: runId }],
+      [{ type: "provider-runtime.continue", sourceRunId: runId, processLossCount: 0 }],
     );
   }),
 );
 
-it.effect("stops continuing after three automatic restart continuations in a row", () =>
+it.effect("stops rapid restart loops but allows repeated restarts after normal work", () =>
   Effect.gen(function* () {
     const first = RunId.make("run:first-continuation");
     const second = RunId.make("run:second-continuation");
@@ -875,7 +880,154 @@ it.effect("stops continuing after three automatic restart continuations in a row
         run.id === first ? { ...run, restartContinuationOfRunId: RunId.make("run:root") } : run,
       ),
     } as unknown as OrchestrationV2ThreadProjection;
-    assert.lengthOf(yield* continuationTexts(withThreeLinks), 0);
+    for (const { completedAt, oldestRequestAge, expected } of [
+      { completedAt: null, oldestRequestAge: { minutes: 6 }, expected: 0 },
+      { completedAt: null, oldestRequestAge: { minutes: 6, milliseconds: 1 }, expected: 1 },
+      { completedAt: now, oldestRequestAge: { minutes: 6 }, expected: 1 },
+    ]) {
+      const projection = {
+        ...withThreeLinks,
+        runs: withThreeLinks.runs.map((run, index) => ({
+          ...run,
+          completedAt,
+          requestedAt: DateTime.subtract(
+            now,
+            run.id === first ? oldestRequestAge : { minutes: index + 1 },
+          ),
+        })),
+      } as unknown as OrchestrationV2ThreadProjection;
+      assert.lengthOf(yield* continuationTexts(projection), expected);
+    }
+  }),
+);
+
+const continuationTextsAfter = (
+  projection: OrchestrationV2ThreadProjection,
+  processLossCount: number,
+) =>
+  Effect.gen(function* () {
+    const texts: Array<string> = [];
+    yield* continueRestartedRun({ threadId, sourceRunId: runId, processLossCount }).pipe(
+      Effect.provide(
+        Layer.merge(
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadRecords: () => Effect.succeed(projection),
+            recoverDelegatedTask: () => Effect.void,
+            dispatch: (command) => {
+              if (command.type === "message.dispatch") texts.push(command.text);
+              return Effect.succeed({} as never);
+            },
+          }),
+          ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
+        ),
+      ),
+    );
+    return texts;
+  });
+
+it.effect("caps the failures that cut one reply, not requested stops or elapsed time", () =>
+  Effect.gen(function* () {
+    // A long chain of requested stops in quick succession spends nothing.
+    const earlier = RunId.make("run:earlier-continuation");
+    const cut = cutMidTurn({ restartContinuationOfRunId: earlier });
+    const chain = {
+      ...cut,
+      runs: [
+        ...cut.runs,
+        ...[1, 2, 3].map((index) => ({
+          ...cut.runs[0]!,
+          id: index === 1 ? earlier : RunId.make(`run:earlier-${index}`),
+          restartContinuationOfRunId: RunId.make(`run:earlier-${index + 1}`),
+        })),
+      ],
+    } as unknown as OrchestrationV2ThreadProjection;
+    assert.lengthOf(yield* continuationTextsAfter(chain, 0), 1);
+    assert.lengthOf(yield* continuationTextsAfter(chain, 3), 1);
+    const longAgo = {
+      ...cut,
+      runs: [{ ...cut.runs[0]!, requestedAt: DateTime.subtract(now, { minutes: 22 }) }],
+    } as unknown as OrchestrationV2ThreadProjection;
+    assert.lengthOf(yield* continuationTextsAfter(longAgo, 4), 0);
+  }),
+);
+
+const previousSourceRunId = RunId.make("run:previous-loss");
+type Recovery = ProviderRuntimeRecovery.ProviderRuntimeRecoveryService["Service"];
+
+/** The failure count a stop records for the reply, after `previous` recorded failures. */
+const recordedLossCount = (
+  projection: OrchestrationV2ThreadProjection,
+  previous: number | undefined,
+  stop: (recovery: Recovery) => Effect.Effect<unknown, unknown>,
+) =>
+  Effect.gen(function* () {
+    const recorded: Array<EffectOutbox.PendingOrchestrationEffectV2["request"]> = [];
+    const recovery = yield* ProviderRuntimeRecovery.make.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            isExecutionPaused: () => Effect.succeed(false),
+            getRecoveryThreadIds: () => Effect.succeed([threadId]),
+            getRuntimeRecoveryProjection: () => Effect.succeed(projection),
+          }),
+          Layer.mock(EventSink.EventSinkV2)({
+            writeWithEffects: (input) =>
+              Effect.sync(() => {
+                recorded.push(...input.effects.map((effect) => effect.request));
+                return [];
+              }),
+            commitCommand: (input) =>
+              Effect.sync(() => {
+                recorded.push(...input.effects.map((effect) => effect.request));
+                return { committed: true, cancelledEffectCount: 0 } as never;
+              }),
+          }),
+          IdAllocator.layer,
+          Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({}),
+          Layer.mock(EffectOutbox.EffectOutboxV2)({
+            get: (id) =>
+              Effect.succeed(
+                id === `effect:restart-continuation:${previousSourceRunId}` &&
+                  previous !== undefined
+                  ? Option.some({
+                      request: {
+                        type: "provider-runtime.continue",
+                        sourceRunId: previousSourceRunId,
+                        processLossCount: previous,
+                      },
+                    } as EffectOutbox.OrchestrationEffectV2)
+                  : Option.none(),
+              ),
+            listByCommandId: () => Effect.succeed([]),
+            reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
+          }),
+        ),
+      ),
+    );
+    yield* stop(recovery);
+    assert.lengthOf(recorded, 1);
+    const [request] = recorded;
+    return request?.type === "provider-runtime.continue" ? request.processLossCount : undefined;
+  });
+
+it.effect("a requested stop spares the crash allowance that failures spend", () =>
+  Effect.gen(function* () {
+    const base = makeProjection();
+    const continued = {
+      ...base,
+      runs: [{ ...base.runs[0]!, restartContinuationOfRunId: previousSourceRunId }],
+    } as unknown as OrchestrationV2ThreadProjection;
+    const requested = (recovery: Recovery) => recovery.prepareForShutdown("requested");
+    const failure = (recovery: Recovery) => recovery.prepareForShutdown("failure");
+    const crash = (recovery: Recovery) => recovery.reconcile("startup");
+    // Quitting or updating mid-reply resets the count, even after earlier crashes.
+    assert.equal(yield* recordedLossCount(continued, 2, requested), 0);
+    // A failure that stops Nodex, or a crash found on startup, adds one to the reply's count.
+    assert.equal(yield* recordedLossCount(base, undefined, failure), 1);
+    assert.equal(yield* recordedLossCount(continued, 2, failure), 3);
+    assert.equal(yield* recordedLossCount(continued, 3, crash), 4);
+    assert.equal(yield* recordedLossCount(continued, undefined, crash), 1);
   }),
 );
 

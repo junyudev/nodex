@@ -32,6 +32,19 @@ describe("startup shell copy", () => {
     ).toBe("Updating local data…");
   });
 
+  test("shows a takeover from Agents in the background and says why one could not finish", () => {
+    expect(visible({ phase: "taking_over" })).toBe(
+      "Taking over from Agents working in the background…",
+    );
+    const generic = visible({ phase: "failed" });
+    const busy = visible({ phase: "failed", reason: "background-agents-busy" });
+    const elsewhere = visible({ phase: "failed", reason: "profile-owned-elsewhere" });
+    expect(new Set([generic, busy, elsewhere]).size).toBe(3);
+    expect(
+      startupShellText({ phase: "failed", reason: "background-agents-busy" }, formatStartupMessage),
+    ).toMatchObject({ restart: "Restart Nodex" });
+  });
+
   test("follows the display language", async () => {
     await activateAppLocale("zh-CN");
     expect(visible({ phase: "failed" })).toBe("无法启动 Nodex");

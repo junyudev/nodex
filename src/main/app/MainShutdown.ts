@@ -21,6 +21,10 @@ export const MainShutdownReason = Schema.Union([
 ]);
 
 export type MainShutdownReason = typeof MainShutdownReason.Type;
+
+/** A shutdown forced by a failure, rather than a quit, an update or a planned relaunch. */
+export const isFailureShutdown = (reason: MainShutdownReason): boolean =>
+  reason._tag === "RuntimeFatal" || reason._tag === "StartupFailure";
 export type MainApplicationExit = Exit.Exit<void, MainApplicationError>;
 
 export class MainShutdown extends Context.Service<

@@ -556,9 +556,6 @@
     "nodex(no-polling-loop-in-tests)": 1,
     "nodex(no-real-time-wait-in-tests)": 6
   },
-  "tests/e2e/electron-startup-failure.spec.ts": {
-    "nodex(no-explicit-test-timeout)": 1
-  },
   "tests/e2e/electron-startup.spec.ts": {
     "nodex(no-explicit-test-timeout)": 2
   },

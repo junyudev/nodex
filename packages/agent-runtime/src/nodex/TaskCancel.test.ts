@@ -36,6 +36,7 @@ it.live(
       const application = Service.layer(notify).pipe(
         Layer.provideMerge(host),
         Layer.provideMerge(bridge),
+        Layer.provide(Runtime.layerStopReason),
       );
       yield* Effect.scoped(
         Effect.gen(function* () {

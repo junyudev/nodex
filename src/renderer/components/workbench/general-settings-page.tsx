@@ -13,6 +13,7 @@ import { AppUpdateSettingRows } from "./app-update-settings-control";
 import { AppComponentsSettingsSection } from "@/features/app-components/app-components-settings-section";
 import { MiniSettingRow } from "./mini-setting-row";
 import { OpenAtLoginSettingRow } from "./open-at-login-setting-row";
+import { KeepAgentsWorkingSettingRow } from "./keep-agents-working-setting-row";
 import {
   DiagnosticsSettingRows,
   ThreadNotificationSettingControl,
@@ -51,6 +52,7 @@ export function GeneralSettingsPage({ onPathChange, open }: SettingsSectionPageP
         </SettingRow>
         <TerminalShellSettingRow />
         <OpenAtLoginSettingRow open={open} />
+        <KeepAgentsWorkingSettingRow />
         {isRemoteSpace() || !readSettingsHostPresentation().mini ? null : <MiniSettingRow />}
         <SettingRow
           label={intl.formatMessage(settingsMessages.generalShowTips)}

@@ -1,4 +1,6 @@
 import { codexJsonLineTransport } from "./CodexJsonLineStream";
+import { agentProcessLaunch } from "../../../shared/agent-process-priority";
+import { resolveAgentProcessPolicy } from "./AgentProcessPolicy";
 import { CodexHostRequestMetrics } from "../../codex-runtime/CodexHostRequestMetrics";
 import { openCodexLocalDaemon, type CodexLocalDaemonConfig } from "./CodexLocalDaemon";
 import * as Context from "effect/Context";
@@ -30,6 +32,8 @@ export interface CodexSessionProcessConfig extends CodexSessionLaunch {
   readonly ssh?: CodexSshSessionConfig;
   readonly command: string;
   readonly cwd?: string;
+  /** The app-server runs Agents' work, so it launches below Nodex's own processes. */
+  readonly runsAgents?: boolean;
   readonly resolveLaunch?: (
     pending: CodexSessionLaunch,
   ) => Effect.Effect<CodexSessionLaunch, CodexRuntimeError>;
@@ -65,6 +69,7 @@ export const live: Layer.Layer<
     const ssh = makeCodexSshSessionRuntime({ loadEnvironment: shell.load });
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const fileSystem = yield* FileSystem.FileSystem;
+    const agentPolicy = yield* resolveAgentProcessPolicy(process.platform);
     return CodexSessionTransport.of({
       open: Effect.fn("CodexSessionTransport.open")(function* (config) {
         const hostMetrics = yield* CodexHostRequestMetrics;
@@ -80,9 +85,12 @@ export const live: Layer.Layer<
           });
           if (daemon) return daemon;
         }
+        const target = config.runsAgents
+          ? agentProcessLaunch(agentPolicy, config.command, launch.args)
+          : { command: config.command, args: launch.args };
         const handle = yield* spawner
           .spawn(
-            ChildProcess.make(config.command, launch.args, {
+            ChildProcess.make(target.command, target.args, {
               ...(config.cwd === undefined ? {} : { cwd: config.cwd }),
               env: { ...launch.env },
               extendEnv: false,

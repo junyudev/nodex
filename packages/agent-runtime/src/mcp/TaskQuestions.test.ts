@@ -48,6 +48,7 @@ import * as ExecutionPauseState from "../orchestration-v2/ExecutionPauseState.ts
 import * as Questions from "../orchestration-v2/DelegatedTaskQuestionReactor.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as Replay from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
@@ -87,6 +88,7 @@ const threads = Threads.layer.pipe(
 );
 const layerTest = layerToolkit.pipe(
   Layer.provideMerge(Tasks.layer),
+  Layer.provideMerge(ProjectionMaintenance.layer),
   Layer.provideMerge(database),
   Layer.provideMerge(McpServer.McpServer.layer),
   Layer.provideMerge(Questions.layer),
@@ -119,6 +121,17 @@ const layerTest = layerToolkit.pipe(
   Layer.provideMerge(Settings.layerTest()),
   Layer.provideMerge(NodeServices.layer),
 );
+// A prune mark two days old lets one pass prune everything committed so far.
+const pruneEverythingCommitted = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const markedAt = DateTime.formatIso(DateTime.subtract(yield* DateTime.now, { days: 2 }));
+  yield* sql`INSERT INTO orchestration_v2_projection_metadata
+      (projection_name, schema_version, last_sequence, updated_at)
+    VALUES ('event-log-prune-mark', 0, (SELECT MAX(sequence) FROM orchestration_events), ${markedAt})
+    ON CONFLICT(projection_name) DO UPDATE SET
+      last_sequence = excluded.last_sequence, updated_at = excluded.updated_at`;
+  return yield* (yield* ProjectionMaintenance.ProjectionMaintenanceV2).pruneEventStore();
+});
 const client = McpSchema.McpServerClient.of({
   clientId: 1,
   protocolVersion: "2025-06-18",
@@ -775,6 +788,8 @@ it.effect(
       const tasks = yield* Tasks.OrchestratorMcpService;
       const args = { task: "Check the citations", idempotencyKey: "check-citations" };
       const started = yield* tasks.delegateTask(scope(), args);
+      // The retry below arrives after the delegation's events have left the retained history.
+      expect((yield* pruneEverythingCommitted).deletedEventCount).toBeGreaterThan(0);
       yield* f.settleParent();
       yield* f.startParent("replacement");
       const active = (yield* f.orchestrator.getThreadShell(parentId))?.activeRunId;

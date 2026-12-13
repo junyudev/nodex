@@ -115,7 +115,9 @@ const layerSetup = Layer.effectDiscard(
     yield* sql`PRAGMA journal_mode = WAL;`;
     // Like Core's store: commits survive a crash of Nodex, and only a crash of the computer can
     // lose the latest ones. Syncing once per checkpoint instead of once per commit keeps streaming
-    // Agents from queueing behind the disk when builds and tests are also writing.
+    // Agents from queueing behind the disk when builds and tests are also writing. Checkpoints run
+    // beside the writer and flush the drive's cache (F_FULLFSYNC on macOS), so what they copy
+    // survives power loss without any commit waiting for that flush.
     yield* sql`PRAGMA synchronous = NORMAL;`;
     // PASSIVE checkpoints never shrink the -wal file, so it otherwise keeps its
     // largest size until the last connection closes.

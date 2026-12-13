@@ -1,4 +1,5 @@
-//! Native lifecycle and administration for a Host-owned team Space.
+//! Native lifecycle and administration for a Host-owned team Space, and the Host lease that
+//! keeps one execution owner per home, team or personal.
 use crate::{
     error::{CliError, CliErrorCode},
     runtime::CommandOutput,
@@ -95,7 +96,8 @@ pub enum ServeCommand {
         /// Identifier of the Device whose access is withdrawn.
         device: String,
     },
-    /// Internal lifetime lease, held until the embedding Host closes stdin.
+    /// Internal lifetime lease, held until the embedding Host closes stdin. A personal Profile's
+    /// Desktop and its background Host hold the same lease, so it needs no host.json.
     #[command(hide = true)]
     Lock {
         /// Exact Host lifetime identity for this native lease.
@@ -152,9 +154,20 @@ pub(crate) enum HostState {
     Unavailable,
 }
 
+/// A team Space's Host serves Members over its listener; a personal Profile's background Host keeps
+/// its Agents working after Nodex quits.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum HostMode {
+    #[default]
+    Space,
+    Personal,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub(crate) struct HostStatus {
+    pub mode: HostMode,
     pub state: HostState,
     pub running: bool,
     pub instance: Option<String>,
@@ -245,18 +258,24 @@ pub(crate) fn execute(args: ServeArgs, home: Option<PathBuf>) -> Result<CommandO
     }
     // Runtime descriptors bind their canonical socket path, including on macOS /tmp.
     let home = fs::canonicalize(home).map_err(unavailable)?;
+    // The lease and its status belong to the home, whichever kind of Host holds it.
+    match args.command {
+        ServeCommand::Status => return output(status(&home)?),
+        ServeCommand::Lock {
+            instance,
+            parent_pid,
+        } => return hold_lock(&home, &instance, parent_pid),
+        _ => {}
+    }
     let config = configuration(&home)?;
     match args.command {
-        ServeCommand::Init { .. } => unreachable!(),
+        ServeCommand::Init { .. } | ServeCommand::Status | ServeCommand::Lock { .. } => {
+            unreachable!()
+        }
         ServeCommand::Start {
             foreground,
             allow_same_user_agents,
         } => start(&home, &config, foreground, allow_same_user_agents),
-        ServeCommand::Status => output(status(&home)?),
-        ServeCommand::Lock {
-            instance,
-            parent_pid,
-        } => hold_lock(&home, &instance, parent_pid),
         command => {
             let client = CoreClient::connect(&home, "nodex-host-admin").map_err(unavailable)?;
             match command {
@@ -474,7 +493,16 @@ fn hold_lock(home: &Path, instance: &str, parent_pid: u32) -> Result<CommandOutp
     {
         return Err(invalid("Invalid Host lease identity"));
     }
-    let path = home.join("run/host.lock");
+    // A Desktop takes the lease before its Core first prepares the shared runtime directory. A
+    // home that no longer exists is never recreated for a lease nobody can use.
+    let run = home.join("run");
+    match private_fs::create_dir(&run) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(unavailable(error)),
+    }
+    private_fs::prepare_private_path(&run, EntryKind::Directory).map_err(unavailable)?;
+    let path = run.join("host.lock");
     if path.try_exists().map_err(unavailable)? {
         private_fs::checked_metadata(&path, EntryKind::File, Some(0o600)).map_err(unavailable)?;
     }
@@ -485,8 +513,13 @@ fn hold_lock(home: &Path, instance: &str, parent_pid: u32) -> Result<CommandOutp
         .mode(0o600)
         .open(&path)
         .map_err(unavailable)?;
-    file.try_lock_exclusive()
-        .map_err(|_| invalid("Another Host already owns this Space"))?;
+    if file.try_lock_exclusive().is_err() {
+        // A held lease is an answer, not a failure: the embedding owner decides what to do.
+        let mut stdout = io::stdout().lock();
+        writeln!(stdout, "{{\"locked\":false}}").map_err(unavailable)?;
+        stdout.flush().map_err(unavailable)?;
+        return Err(invalid("Another Host already owns this home"));
+    }
     file.set_len(0).map_err(unavailable)?;
     file.write_all(
         json!({ "instance": instance, "pid": parent_pid })

@@ -559,10 +559,14 @@ describe("AppComponentStore", () => {
     (arch) => {
       const target = { platform: "win32", arch, isPackaged: true };
       const ids = (
-        input: typeof target & { headless?: boolean; environment?: Record<string, string> },
+        input: typeof target & {
+          headless?: "space" | "personal";
+          environment?: Record<string, string>;
+        },
       ) => appComponentCatalog(input).map(({ id }) => id);
       expect(ids(target)).toEqual(["desktop-tools", "codex", "claude-code"]);
-      expect(ids({ ...target, headless: true })).toEqual(["codex", "claude-code"]);
+      expect(ids({ ...target, headless: "space" })).toEqual(["codex", "claude-code"]);
+      expect(ids({ ...target, headless: "personal" })).toEqual(["codex", "claude-code"]);
       expect(ids({ ...target, isPackaged: false })).toEqual([]);
       expect(
         ids({ ...target, isPackaged: false, environment: { NODEX_DEV_APP_COMPONENTS: "1" } }),
@@ -670,7 +674,9 @@ describe("AppComponentStore", () => {
       payload,
     };
     const desktop = appComponentHome({ nodexHome });
-    const headless = appComponentHome({ nodexHome, headless: true });
+    const headless = appComponentHome({ nodexHome, headless: "space" });
+    // A personal background Host runs the Components its Desktop installed.
+    expect(appComponentHome({ nodexHome, headless: "personal" })).toBe(desktop);
     const fetch: ComponentFetch = () => Promise.resolve(new Response(new Uint8Array(bytes)));
     const [desktopBytes, headlessBytes] = await Promise.all([
       install(desktop, definition, fetch),

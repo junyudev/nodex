@@ -9,6 +9,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
   TurnItemId,
@@ -17,6 +18,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EventSink from "./EventSink.ts";
@@ -185,16 +187,25 @@ it.effect("bounds an oversized output in both the event and the projection", () 
   }).pipe(Effect.provide(Layer.fresh(layerTest))),
 );
 
-/**
- * WAL frames one command update costs, with its event, on a store that already holds a few hundred
- * items. Each frame is a 4 KiB page the commit writes, and a checkpoint writes it again. Rewriting
- * every column with the event log's nine indexes cost 27.6 frames here; writing only the columns
- * that changed, with seven, costs 18.3. The gate fails when an update starts writing more pages;
- * lower it when work is removed.
- */
-const MAX_WAL_FRAMES_PER_COMMAND_UPDATE = 19;
+const COMMAND_HISTORY = 300;
 
-it.effect("writes only the pages a command update changes", () =>
+/**
+ * Runs `writes` on a file store whose `threadCount` Threads each hold a few hundred command
+ * items, and returns the WAL frames they cost. Each frame is a 4 KiB page a commit writes, and a
+ * checkpoint writes it again. One connection and no search indexer write to the store, so the
+ * WAL holds exactly what `writes` committed.
+ */
+const measureWalFrames = <E>(
+  threadCount: number,
+  writes: (input: {
+    readonly threadIds: ReadonlyArray<ThreadId>;
+    readonly update: (
+      threadId: ThreadId,
+      index: number,
+      revision: number,
+    ) => OrchestrationV2DomainEvent & { readonly type: "turn-item.updated" };
+  }) => Effect.Effect<void, E, EventSink.EventSinkV2>,
+) =>
   Effect.gen(function* () {
     const directory = yield* Effect.acquireRelease(
       Effect.sync(() => mkdtempSync(join(tmpdir(), "nodex-item-writes-"))),
@@ -207,57 +218,124 @@ it.effect("writes only the pages a command update changes", () =>
       EventStore.layer.pipe(Layer.provideMerge(database)),
       ProjectionStore.layer.pipe(Layer.provideMerge(database)),
     );
-    yield* Effect.gen(function* () {
+    return yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const sink = yield* EventSink.EventSinkV2;
       const now = yield* DateTime.now;
-      const threadId = ThreadId.make("thread:write-cost");
-      const item = (index: number, status: "running" | "completed", output: string) => {
-        const event = commandItem(threadId, now, index, output);
+      const item = (threadId: ThreadId, index: number, revision: number) => {
+        const event = commandItem(threadId, now, index, "line\n".repeat(40));
         if (event.type !== "turn-item.updated" || event.payload.type !== "command_execution")
           throw new Error("expected a command item");
         return {
           ...event,
-          id: EventId.make(`event:${threadId}:command:${index}:${status}`),
+          id: EventId.make(`event:${threadId}:command:${index}:${revision}`),
           payload: {
             ...event.payload,
             id: TurnItemId.make(`turn-item:${threadId}:command:${index}`),
             ordinal: index,
-            status,
+            status: revision === 0 ? ("running" as const) : ("completed" as const),
+            ...(revision === 0 ? {} : { output: `${"line\n".repeat(40)}done ${revision}` }),
           },
         } satisfies OrchestrationV2DomainEvent;
       };
-      yield* sink.write({ events: [threadCreated(makeThread(threadId, now), now)] });
-      const ITEMS = 300;
-      for (let start = 0; start < ITEMS; start += 50)
-        yield* sink.write({
-          events: Array.from({ length: 50 }, (_, offset) =>
-            item(start + offset, "running", "line\n".repeat(40)),
-          ),
-        });
+      const threadIds = Array.from({ length: threadCount }, (_, index) =>
+        ThreadId.make(`thread:write-cost:${index}`),
+      );
+      for (const threadId of threadIds) {
+        yield* sink.write({ events: [threadCreated(makeThread(threadId, now), now)] });
+        for (let start = 0; start < COMMAND_HISTORY; start += 50)
+          yield* sink.write({
+            events: Array.from({ length: 50 }, (_, offset) => item(threadId, start + offset, 0)),
+          });
+      }
 
       yield* sql`PRAGMA wal_autocheckpoint = 0`;
       yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
-      const walFrames = () =>
-        Math.max(
-          0,
-          Math.floor(
-            ((statSync(`${dbPath}-wal`, { throwIfNoEntry: false })?.size ?? 32) - 32) / (4096 + 24),
-          ),
-        );
-      const UPDATES = 100;
-      for (let update = 0; update < UPDATES; update += 1)
-        yield* sink.write({
-          events: [
-            item((update * 37) % ITEMS, "completed", `line\n`.repeat(40) + `done ${update}`),
-          ],
-        });
-      const perUpdate = walFrames() / UPDATES;
-      assert.isAtMost(perUpdate, MAX_WAL_FRAMES_PER_COMMAND_UPDATE);
+      yield* writes({ threadIds, update: item });
+      return Math.max(
+        0,
+        Math.floor(
+          ((statSync(`${dbPath}-wal`, { throwIfNoEntry: false })?.size ?? 32) - 32) / (4096 + 24),
+        ),
+      );
     }).pipe(
       Effect.provide(
         Layer.fresh(Layer.mergeAll(fileStores, EventSink.layer.pipe(Layer.provide(fileStores)))),
       ),
     );
-  }).pipe(Effect.scoped),
+  }).pipe(Effect.scoped);
+
+/** A different item of a Thread's history for each of its updates. */
+const updatedItem = (update: number) => (update * 37) % COMMAND_HISTORY;
+
+/**
+ * WAL frames one command update costs, with its event, when it commits alone. Rewriting every
+ * column with the event log's nine indexes cost 27.6 frames here; writing only the columns that
+ * changed, with seven, costs 18.3. The gate fails when an update starts writing more pages;
+ * lower it when work is removed.
+ */
+const MAX_WAL_FRAMES_PER_COMMAND_UPDATE = 19;
+
+it.effect("writes only the pages a command update changes", () =>
+  Effect.gen(function* () {
+    const UPDATES = 100;
+    const frames = yield* measureWalFrames(1, ({ threadIds: [threadId], update }) =>
+      Effect.forEach(
+        Array.from({ length: UPDATES }, (_, index) =>
+          update(threadId!, updatedItem(index), index + 1),
+        ),
+        (event) => EventSink.EventSinkV2.use((sink) => sink.write({ events: [event] })),
+        { discard: true },
+      ),
+    );
+    assert.isAtMost(frames / UPDATES, MAX_WAL_FRAMES_PER_COMMAND_UPDATE);
+  }),
+);
+
+/**
+ * WAL frames one command update costs when eight provider streams deliver theirs together. They
+ * share commits, so an update stops paying alone for the log's and the projection's index pages,
+ * the Thread rows and the projection cursor: committed one at a time, these updates cost 18.7
+ * frames each; sharing commits, 2.7. The gate fails when streams stop sharing commits; lower it
+ * when work is removed.
+ */
+const MAX_WAL_FRAMES_PER_SHARED_COMMAND_UPDATE = 4;
+
+it.effect("shares commits across concurrent provider streams", () =>
+  Effect.gen(function* () {
+    const STREAMS = 8;
+    const UPDATES = 25;
+    const driver = ProviderDriverKind.make("codex");
+    const frames = yield* measureWalFrames(STREAMS, ({ threadIds, update }) =>
+      Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        yield* Effect.forEach(
+          threadIds,
+          (threadId) => {
+            // Each update is a different item, as a provider stream's snapshots of its items are.
+            const events = new Map(
+              Array.from({ length: UPDATES }, (_, index) => {
+                const event = update(threadId, updatedItem(index), index + 1);
+                return [event.payload.id, event] as const;
+              }),
+            );
+            return sink.consumeProviderEvents(
+              Stream.fromIterable(
+                Array.from(events.values(), (event) => ({
+                  type: "turn_item.updated" as const,
+                  driver,
+                  turnItem: event.payload,
+                })),
+              ),
+              (provided) => sink.write({ events: [events.get(provided.turnItem.id)!] }),
+              Effect.succeed(false),
+              () => Effect.succeed(true),
+            );
+          },
+          { concurrency: "unbounded", discard: true },
+        );
+      }),
+    );
+    assert.isAtMost(frames / (STREAMS * UPDATES), MAX_WAL_FRAMES_PER_SHARED_COMMAND_UPDATE);
+  }),
 );

@@ -62,6 +62,10 @@ export interface EventStoreV2Shape {
     readonly eventType?: OrchestrationV2DomainEvent["type"];
     readonly limit?: number;
   }) => Stream.Stream<OrchestrationV2StoredEvent, EventStoreV2Error>;
+  /**
+   * Every event a command committed while they remain in the retained history, and none once
+   * pruning has reached them: a replay never sees part of a command.
+   */
   readonly readByCommandId: (input: {
     readonly commandId: CommandId;
   }) => Stream.Stream<OrchestrationV2StoredEvent, EventStoreV2Error>;
@@ -128,9 +132,21 @@ const layerBase: Layer.Layer<EventStoreV2, never, OrchestrationEventStore.Orches
             ),
         read,
         readByCommandId: ({ commandId }) =>
-          applicationEvents
-            .readAgentEvents({ commandId })
-            .pipe(Stream.mapError((cause) => new EventStoreReadEventsError({ cause }))),
+          Stream.unwrap(
+            Effect.gen(function* () {
+              const events = Array.from(
+                yield* applicationEvents.readAgentEvents({ commandId }).pipe(Stream.runCollect),
+              );
+              // One transaction commits a command's events, so a pruning boundary leaves all of
+              // them above it or none. Read after them, a boundary at or past the first event means
+              // pruning may have taken some.
+              const prunedThrough = yield* applicationEvents.prunedThroughSequence;
+              const first = events[0];
+              return Stream.fromIterable(
+                first === undefined || first.sequence <= prunedThrough ? [] : events,
+              );
+            }).pipe(Effect.mapError((cause) => new EventStoreReadEventsError({ cause }))),
+          ),
         latestSequence: (input) =>
           applicationEvents.latestAgentSequence(input?.threadId).pipe(
             Effect.mapError(

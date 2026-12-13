@@ -43,6 +43,19 @@ class ParagraphScanner {
   #listLookahead = true;
   boundary = 0;
 
+  clone(): ParagraphScanner {
+    const copy = new ParagraphScanner();
+    copy.#openFence = this.#openFence;
+    copy.#lineStart = this.#lineStart;
+    copy.#lineLength = this.#lineLength;
+    copy.#lineParts = [...this.#lineParts];
+    copy.#titleAwaitingContent = this.#titleAwaitingContent;
+    copy.#listPrefix = this.#listPrefix;
+    copy.#listLookahead = this.#listLookahead;
+    copy.boundary = this.boundary;
+    return copy;
+  }
+
   append(text: string): void {
     let start = 0;
     while (start < text.length) {
@@ -166,6 +179,19 @@ function takeReady(entry: StreamedParagraphs): string {
   return ready.join("");
 }
 
+type Offer =
+  | { readonly kind: "hold" }
+  | { readonly kind: "pass" }
+  | { readonly kind: "settled"; readonly key: string }
+  | {
+      readonly kind: "text";
+      readonly key: string;
+      readonly event: TextOffer;
+      readonly text: string;
+      readonly hint: { readonly offset: number; readonly text: string } | undefined;
+      readonly offeredType: string | undefined;
+    };
+
 /** Keep incomplete Markdown buffered and coalesce each newly ready suffix inside the same window. */
 export function makeAssistantStreamingFilter(mode: ResponseStreamingMode) {
   const items = new Map<string, StreamedParagraphs>();
@@ -202,28 +228,82 @@ export function makeAssistantStreamingFilter(mode: ResponseStreamingMode) {
     };
   };
 
-  const accept = (
-    event: ProviderAdapter.ProviderAdapterV2Event,
-    now: number,
-  ): ProviderAdapter.ProviderAdapterV2Event | null => {
+  /** The streamed text `accept` would consider, or why it holds or passes `event` whole. */
+  const offer = (event: ProviderAdapter.ProviderAdapterV2Event): Offer => {
     if (
       event.type === "node.updated" &&
       event.node.kind === "assistant_message" &&
       event.node.status === "running"
     )
-      return null;
-    if (event.type !== "message.updated" && event.type !== "turn_item.updated") return event;
+      return { kind: "hold" };
+    if (event.type !== "message.updated" && event.type !== "turn_item.updated")
+      return { kind: "pass" };
     const item = event.type === "message.updated" ? event.message : event.turnItem;
     const key = `${event.type}:${item.threadId}:${item.id}`;
     const eligible =
       ("type" in item && (item.type === "assistant_message" || item.type === "reasoning")) ||
       ("role" in item && item.role === "assistant");
-    if (!eligible || !("streaming" in item) || !item.streaming || !("text" in item)) {
+    if (!eligible || !("streaming" in item) || !item.streaming || !("text" in item))
+      return { kind: "settled", key };
+    if (mode === "turn") return { kind: "hold" };
+    return {
+      kind: "text",
+      key,
+      event,
+      text: item.text,
+      hint: event.type === "turn_item.updated" ? event.textAppend : undefined,
+      offeredType: event.type === "turn_item.updated" ? event.turnItem.type : undefined,
+    };
+  };
+
+  /** The suffix `text` adds to what `entry` has seen, and whether it replaces that text. */
+  const suffixOf = (
+    entry: StreamedParagraphs | undefined,
+    text: string,
+    hint: { readonly offset: number; readonly text: string } | undefined,
+  ) => {
+    const source = entry?.source ?? "";
+    if (hint?.offset === source.length && hint.offset + hint.text.length === text.length)
+      return { suffix: hint.text, replaced: false };
+    if (text.startsWith(source)) return { suffix: text.slice(source.length), replaced: false };
+    return { suffix: text, replaced: true };
+  };
+
+  /** Whether `accept` would deliver nothing for `event` at `now`. Records nothing. */
+  const holds = (event: ProviderAdapter.ProviderAdapterV2Event, now: number): boolean => {
+    const offered = offer(event);
+    if (offered.kind === "hold") return true;
+    if (offered.kind !== "text") return false;
+    const entry = items.get(offered.key);
+    const { suffix, replaced } = suffixOf(entry, offered.text, offered.hint);
+    const scanner =
+      entry === undefined || replaced ? new ParagraphScanner() : entry.scanner.clone();
+    if (suffix.length > 0) scanner.append(suffix);
+    const deliveredAt = entry?.deliveredAt;
+    const typeChanged = deliveredAt !== undefined && offered.offeredType !== entry?.deliveredType;
+    if (
+      !(replaced ? deliveredAt !== undefined : (entry?.replaced ?? false)) &&
+      !typeChanged &&
+      scanner.boundary === (entry?.ready.length ?? 0)
+    )
+      return true;
+    return deliveredAt !== undefined && now - deliveredAt < ASSISTANT_STREAMING_WINDOW_MS;
+  };
+
+  const accept = (
+    event: ProviderAdapter.ProviderAdapterV2Event,
+    now: number,
+  ): ProviderAdapter.ProviderAdapterV2Event | null => {
+    const offered = offer(event);
+    if (offered.kind === "hold") return null;
+    if (offered.kind === "pass") return event;
+    const { key } = offered;
+    if (offered.kind === "settled") {
       items.delete(key);
       held.delete(key);
       return event;
     }
-    if (mode === "turn") return null;
+    const { text, hint } = offered;
     let entry = items.get(key);
     if (entry === undefined) {
       entry = {
@@ -231,7 +311,7 @@ export function makeAssistantStreamingFilter(mode: ResponseStreamingMode) {
         pending: [],
         source: "",
         ready: "",
-        offered: event,
+        offered: offered.event,
         deliveredAt: undefined,
         dueAt: undefined,
         metadata: undefined,
@@ -239,28 +319,19 @@ export function makeAssistantStreamingFilter(mode: ResponseStreamingMode) {
       };
       items.set(key, entry);
     }
-    const hint = event.type === "turn_item.updated" ? event.textAppend : undefined;
-    let suffix: string;
-    if (
-      hint?.offset === entry.source.length &&
-      hint.offset + hint.text.length === item.text.length
-    ) {
-      suffix = hint.text;
-    } else if (item.text.startsWith(entry.source)) {
-      suffix = item.text.slice(entry.source.length);
-    } else {
-      suffix = item.text;
+    const { suffix, replaced } = suffixOf(entry, text, hint);
+    if (replaced) {
       entry.replaced = entry.deliveredAt !== undefined;
       entry.scanner = new ParagraphScanner();
       entry.pending = [];
     }
-    entry.source = item.text;
-    entry.offered = event;
+    entry.source = text;
+    entry.offered = offered.event;
     if (suffix.length > 0) {
       entry.pending.push(suffix);
       entry.scanner.append(suffix);
     }
-    const offeredType = event.type === "turn_item.updated" ? event.turnItem.type : undefined;
+    const { offeredType } = offered;
     const typeChanged = entry.deliveredAt !== undefined && offeredType !== entry.deliveredType;
     if (!entry.replaced && !typeChanged && entry.scanner.boundary === entry.ready.length)
       return null;
@@ -287,5 +358,5 @@ export function makeAssistantStreamingFilter(mode: ResponseStreamingMode) {
   };
   const nextDueAt = (): number | null =>
     held.size === 0 ? null : Math.min(...[...held.values()].map((entry) => entry.dueAt!));
-  return { accept, takeDue, nextDueAt };
+  return { accept, holds, takeDue, nextDueAt };
 }

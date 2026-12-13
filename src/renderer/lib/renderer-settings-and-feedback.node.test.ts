@@ -188,6 +188,7 @@ describe("settings host presentation", () => {
       browserControl: false,
       appUpdates: false,
       launchAtLogin: false,
+      backgroundAgents: false,
       mini: false,
     });
   });
@@ -200,6 +201,7 @@ describe("settings host presentation", () => {
       browserControl: true,
       appUpdates: true,
       launchAtLogin: true,
+      backgroundAgents: true,
       mini: true,
     });
   });
@@ -212,6 +214,7 @@ describe("settings host presentation", () => {
       browserControl: true,
       appUpdates: true,
       launchAtLogin: true,
+      backgroundAgents: false,
       mini: true,
     });
   });

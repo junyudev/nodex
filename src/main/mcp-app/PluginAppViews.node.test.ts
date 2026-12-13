@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import { expect } from "vitest";
 import { makeAgentPluginReader } from "../../host/agent-plugins/AgentPluginReader";
 import { makePluginMcpBroker } from "../../host/agent-plugins/broker";
+import { hostAgentProcessPolicy } from "../../host/agent-plugins/broker/fixtures/agent-process-policy.testkit";
 import { packageFilesNode } from "../../host/agent-plugins/PackageFilesNode";
 import type { PluginAppBinding } from "../../shared/agent-plugins/app-entrypoints";
 import type { CatalogPlugin } from "../../host/agent-plugins/PluginCatalog";
@@ -39,6 +40,7 @@ it.live(
         const broker = yield* makePluginMcpBroker({
           executableSearchPath: [dirname(process.execPath)],
           windowsSystemRoot: process.env.SYSTEMROOT,
+          agentProcessPolicy: hostAgentProcessPolicy,
           resolveHeaders: () => Effect.succeed({}),
         });
         const pluginEntry: CatalogPlugin = {

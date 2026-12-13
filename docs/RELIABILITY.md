@@ -419,6 +419,35 @@ different Member. Later messages cannot redirect that Run.
 Service managers run `serve start --foreground`; installation, credentials and
 deployment restrictions are described in [Hosting a team Space](team-space-hosting.md).
 
+## Profile execution ownership
+
+One Host at a time runs a home's producers and Agent Runtime: the one holding the home's native
+Host lease, `run/host.lock`, an OS advisory lock that a helper holds for its Host's lifetime and
+releases when that Host's process ends, however it ends. A team Space's Host, a personal Profile's
+Desktop and its background Host take the same lease, so two kernels can never both fire Automations
+or write execution state. A Desktop takes it before its Core starts and releases it last, after its
+Agent Runtime and Core have stopped. A lease lost while the Desktop runs is a runtime failure, and
+Nodex restarts to take it again.
+
+When the lease is held at startup, the Desktop reads the holder's own status, `run/host.json`, and
+stops only a personal background Host whose status names the same instance and process as the lease.
+It delivers one stop request and waits up to 30 seconds, the Runtime's stop budget and forced exit
+plus Core's drain and a margin, for the lease. A holder that never describes itself, or describes
+itself as a team Host, is never stopped. Either way startup fails with the reason instead of running
+a second owner.
+
+Quitting with Keep Agents working after Nodex quits starts the background Host only after the
+Desktop's Runtime has recorded which replies to continue and its Core and lease are released. A
+background Host that cannot start loses nothing: the next start continues those replies. It waits
+up to the same budget for a lease the Desktop is still releasing, and leaves with a clean exit when
+a Desktop holds it again. On macOS it is a launchd job for the current login session: launchd
+restarts it after a failure exit and never at login; a clean exit, including a stop for a takeover,
+ends it, and the Desktop unloads the job once it owns the Profile again. Like Nodex's own automatic
+restarts, a background Host that fails three times within ten minutes stops with a clean exit
+instead of being restarted forever, and its Agents continue when Nodex opens; a quit that starts it
+again resets that count. A Profile that no longer exists, or that belongs to a team Space's Host,
+also ends it cleanly, and the lease helper never recreates a missing home.
+
 ## Desktop process lifecycle
 
 Electron performs only platform-required synchronous bootstrap before readiness: Profile paths,
@@ -498,7 +527,9 @@ this same content-free evidence. Cause traversal has an independent visit budget
 nested containers cannot bypass the record bounds or prevent presentation.
 
 A runtime failure restarts Nodex automatically instead of waiting behind a dialog, because running
-chats resume after a restart (see [Agent Runtime behavior](product-specs/agent-runtime-behavior.md)).
+chats resume after a restart (see [When Nodex stops mid-reply](product-specs/agent-runtime-behavior.md#when-nodex-stops-mid-reply)).
+Main tells Agent execution that this stop is a failure, so it counts against each cut reply's
+allowance of three failures in a row and a reply that keeps failing stops being resumed.
 The replacement process receives the incident identity, time and cause as one content-free
 command-line switch, which also carries the restart budget: at most three automatic restarts within
 ten minutes, after which the person decides. The budget therefore holds even when the Profile
@@ -533,6 +564,32 @@ metadata files are flushed before atomic publication without an unsupported dire
 The same publication rule applies to Window Sessions, persisted preferences, startup journals and
 fatal diagnostics, so desktop state creation cannot block Windows startup on directory flushing.
 
+### Agent process priority
+
+Agents, and everything they start, run below Nodex's own processes, so Nodex stays responsive
+while Agents build, test and run suites on the same computer. The policy covers every Agent
+process: Codex, Claude Code, OpenCode, ACP Agents and Antigravity in Agent execution, the Codex
+app-server behind native Codex chats, commands Nodex runs in a terminal on an Agent's behalf, and
+plugin MCP servers. Nodex's own processes (Main, windows, Core, Agent execution, the Desktop Tools
+REPL and dictation helpers) and the person's own terminals keep normal priority, as do the short
+provider checks, model listings and text generation that someone waits on.
+
+- macOS launches an Agent clamped to the utility quality-of-service class, which lowers its CPU
+  scheduling priority and disk I/O tier. Everything it starts inherits the clamp, including
+  commands run in a pseudo-terminal. Nodex does not use the background class, which throttles
+  disk access hard even on an idle computer.
+- Linux launches an Agent with its nice value raised by 10. Everything it starts inherits it,
+  and so does its disk priority where the I/O scheduler honors priorities.
+- Windows launches Agents at normal priority.
+
+On an idle computer an Agent's build gets the whole machine and runs as fast as before. Under
+contention it yields CPU and disk to Nodex, and equally to every other program running at normal
+priority, such as a build the person starts in their own terminal: heavy Agent work takes longer,
+and Nodex keeps answering. The launcher replaces itself with the Agent, so the process Nodex
+supervises, its output and its signals are the Agent's own. Work an Agent hands to the system
+rather than starting itself, such as a launchd service, an application it opens or a container,
+runs outside this policy.
+
 ## Runtime-specific recovery
 
 ### Local Agent Runtime conversations
@@ -563,12 +620,26 @@ starting the same task again.
 
 The execution store's write cost is proportional to what changed. A projection write assigns only
 the columns whose values changed, so an update leaves unrelated indexes alone and an unchanged
-item writes nothing. Code-owned row limits and event types are part of the statement text, so a
+item writes nothing. A transaction moves the projection cursor and each Thread's recency once,
+however many events it holds. Provider streams share commits: the node, message, turn item and
+plan snapshots each Run observes commit together with other streams' queued snapshots, up to 64
+snapshots or 1 MiB per transaction, and a later snapshot of the same entity queued in the same
+stream replaces an earlier one. A lone snapshot on an idle writer commits at once; nothing waits
+for a batch to fill. Requests and their cards, terminals, lifecycle changes and conditional writes
+run on their own after their stream's queued snapshots, and any other write waits only for queued
+snapshots of the Threads it writes, so a write that follows a snapshot also follows it in the
+log. A failed snapshot rolls back alone and fails only its stream, which recovers its
+observation. Code-owned row limits and event types are part of the statement text, so a
 prepared statement is never compiled again before it runs, and every connection keeps statement
-journals in memory and checkpoints at about 32 MiB of WAL. Chat search indexes each message and
-command separately, so a change re-indexes only what it touched. Tests gate the WAL pages a
-representative update costs and fail when a statement is compiled again; see
-[ADR 0094](adr/0094-execution-outlives-the-window-and-stores-each-fact-once.md) for the direction
+journals in memory. A separate connection checkpoints beside the writer once the WAL holds about
+32 MiB, so a page rewritten by many commits is copied into the database once per checkpoint and no
+commit waits for the checkpoint's sync; the writer checkpoints itself only as a backstop at four
+times that size. Checkpoints flush the drive's cache, so what they copy survives power loss; the
+commits since the last checkpoint are what a crash of the computer can lose. Chat search indexes
+each message and command separately, so a change re-indexes only what it touched. Tests gate the WAL pages a
+representative update costs, alone and shared across concurrent streams, and fail when a
+statement is compiled again; see
+[ADR 0094](adr/0094-agents-keep-working-through-restarts-and-store-each-fact-once.md) for the direction
 beyond this.
 
 Native connection replacement invalidates the old source. Calls retain their exact
@@ -580,11 +651,15 @@ managed native connection. Their source checks, pins and late-response cleanup d
 not create another execution owner. See [Agent Runtime behavior](product-specs/agent-runtime-behavior.md).
 
 The execution store's size follows current history, not how long a Profile has run. A background
-pass deletes events the projections cover once they are a day old, and keeps each stream's newest
-event and every event a command committed, so a retry of any age replays exactly. It publishes its
-boundary before deleting: a client cursor below it that its thread has moved past fails explicitly
-and the client reloads a snapshot, so a gap never passes silently. Passes work in short slices at
-10% duty, and a process that stops mid-pass resumes on its next start. New stores return free pages
+pass deletes events the projections cover once they are a day old, including what commands
+committed, and keeps each stream's newest event. A command's receipt outlives its events: a retry
+within the retained day replays everything the command committed, and a later one answers from the
+receipt and the projections, never from part of the command. The pass publishes its boundary before
+deleting: a client cursor below it that its thread has moved past fails explicitly
+and the client reloads a snapshot, so a gap never passes silently. An hourly pass also purges each
+deleted chat that no live chat still shows down to a tombstone of its identity, deletion and stream
+position. Passes work in short slices at 10% duty, and a process that stops mid-pass resumes on its
+next start. New stores return free pages
 incrementally. An older store adopts that mode with one VACUUM at startup, once at least a quarter
 of it is free; low disk space or a failed attempt leaves it intact and starts normally, and a failed
 attempt waits a week before trying again. Projections are not rebuilt from the log, so a projection change must migrate its rows. See
@@ -594,6 +669,12 @@ The execution process is started lazily and stops when quiet, but recovery stays
 a launch skips starting it only with durable evidence, bound to the exact store files, that it
 last stopped with no live or pending work. Unexpected exits restart it within a bounded
 sliding-window budget rather than once per user action.
+
+Stopping it is bounded as well. Main asks the process to stop, saying whether a failure forced the
+stop, and allows ten seconds before ending it, then five more before killing it. The process first
+records which cut replies to resume, so that intent survives even a forced end, then gives every
+Agent process three seconds together to close before it settles the work they leave. An exit no one
+asked for counts as a failure for the replies it cut.
 
 Main never fails a request to the execution process on elapsed time. It waits on a local pipe
 that does not lose frames, so a timer there cannot tell slow from stuck: it would end only Main's

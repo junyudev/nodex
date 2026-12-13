@@ -121,6 +121,12 @@ import {
   live as windowsTrayIntegrationLive,
 } from "../host-runtime/WindowsTrayIntegration";
 import { isWindowsStartupActivation } from "../windows-desktop-policy";
+import { live as desktopHostLease } from "../host-runtime/DesktopHostLease";
+import { handsOverOnQuit } from "../host-runtime/HostHandover";
+import {
+  BackgroundHostPlatform,
+  live as backgroundHostPlatform,
+} from "../platform/node/BackgroundHostPlatform";
 
 const runtimeError = (operation: string, cause: unknown) =>
   new MainApplicationError({ phase: "startup", operation, cause });
@@ -278,6 +284,8 @@ export const live: Layer.Layer<
     return yield* Effect.interruptible(
       Effect.gen(function* () {
         const initialization = yield* ApplicationInitializationRuntime;
+        const settings = yield* ApplicationSettings;
+        const backgroundHost = yield* BackgroundHostPlatform;
         const authority = yield* CoreAuthority;
         const hostKernel = yield* HostKernel.HostKernel;
         const shutdown = yield* MainShutdown;
@@ -290,7 +298,7 @@ export const live: Layer.Layer<
           activity: yield* AgentRuntimeSessionActivity,
           agentsMap: yield* AgentsMap,
           phone: yield* MobileRpc,
-          settings: yield* ApplicationSettings,
+          settings,
           chats: yield* ChatSearch,
         };
         let relay: { generation: string; scope: Scope.Closeable } | null = null;
@@ -497,6 +505,7 @@ export const live: Layer.Layer<
         yield* appUpdates.markApplicationReady;
 
         let finishUpdate: (() => void | Promise<void>) | null = null;
+        let handOver = false;
         const application = MainApplication.of({
           activate: Effect.sync(applicationWindows.focusLast),
           confirmQuit: trayIntegration.confirmQuit,
@@ -529,13 +538,42 @@ export const live: Layer.Layer<
             if (reason._tag === "UserQuit" || reason._tag === "UpdateInstall") {
               finishUpdate = yield* appUpdates.prepareQuit;
             }
+            const keepWorkingAfterQuit = yield* settings.snapshot().pipe(
+              Effect.map((snapshot) => snapshot.agentRuntime.keepWorkingAfterQuit),
+              Effect.orElseSucceed(() => false),
+            );
+            handOver = handsOverOnQuit({
+              keepWorkingAfterQuit,
+              supported: backgroundHost.supported,
+              reason,
+              updateInstalling: finishUpdate !== null,
+            });
           }),
-          completeShutdown: Effect.promise(async () => {
-            try {
+          // Runs after Core, producers and the Agent Runtime stopped and the Host lease is free.
+          completeShutdown: Effect.gen(function* () {
+            yield* Effect.tryPromise(async () => {
               await finishUpdate?.();
-            } catch (error) {
-              applicationLogger.error("Could not install app update", { error });
-            }
+            }).pipe(
+              Effect.catch((error) =>
+                Effect.sync(() =>
+                  applicationLogger.error("Could not install app update", { error }),
+                ),
+              ),
+            );
+            if (!handOver) return;
+            // A Host that fails to start loses nothing: the next start continues the replies.
+            yield* backgroundHost.start.pipe(
+              Effect.tap(() =>
+                Effect.sync(() =>
+                  applicationLogger.info("Agents keep working in the background after quit"),
+                ),
+              ),
+              Effect.catch((error) =>
+                Effect.sync(() =>
+                  applicationLogger.error("Could not keep Agents working after quit", { error }),
+                ),
+              ),
+            );
           }),
           readiness: "ready",
         });
@@ -559,4 +597,7 @@ export const live: Layer.Layer<
   // Markdown loads at the base of the graph that owns every reader and writer of it.
   Layer.provide(HostMarkdown.live),
   Layer.provide(hostProcessServices),
+  // The Profile's Host lease is taken first and released last: execution belongs to this Desktop
+  // from before its Core starts until after its Agent Runtime and Core stopped.
+  Layer.provide(desktopHostLease.pipe(Layer.provideMerge(backgroundHostPlatform))),
 );

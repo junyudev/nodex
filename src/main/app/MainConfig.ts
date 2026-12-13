@@ -28,7 +28,11 @@ export const MainConfigValue = Schema.Struct({
   isolatedRunId: Schema.NullOr(Schema.String),
   isDefaultApp: Schema.Boolean,
   isPackaged: Schema.Boolean,
-  headless: Schema.optionalKey(Schema.Literal(true)),
+  /**
+   * A process without windows: a team Space's Host, or a personal Profile's background Host.
+   * Only a team Host keeps App Components and its service environment apart from the Profile.
+   */
+  headless: Schema.optionalKey(Schema.Literals(["space", "personal"])),
   /** The compiled Nodex Markdown module this process's bundle ships. */
   markdownModulePath: Schema.String,
   nodexHome: Schema.String,

@@ -37,6 +37,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { TestClock } from "effect/testing";
+import { AGENT_RUNTIME_PROVIDER_RELEASE_TIMEOUT_MS } from "../nodex/ProcessLifecycle.ts";
 import { HttpServer } from "effect/http";
 
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
@@ -1808,6 +1809,59 @@ it.effect("ProviderSessionManagerV2 releases live sessions when its layer shuts 
     );
 
     assert.equal((yield* Ref.get(state)).closeCount, 1);
+  }),
+);
+
+it.effect("ProviderSessionManagerV2 releases every session within one shutdown deadline", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const scopeCloseRelease = yield* Deferred.make<void>();
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadIds = ["a", "b", "c"].map((name) =>
+        ThreadId.make(`thread-provider-session-manager-parallel-shutdown-${name}`),
+      );
+      for (const threadId of threadIds) {
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({
+          threadId,
+          providerSessionId: yield* idAllocator.allocate.providerSession({
+            providerInstanceId: modelSelection.instanceId,
+            threadId,
+          }),
+          modelSelection,
+          runtimePolicy,
+        });
+      }
+
+      // Every close hangs. One time box must cover all three sessions, or a busy
+      // Runtime outlives its Host's graceful deadline and is killed mid-cleanup.
+      const stopping = yield* manager.shutdown.pipe(Effect.forkChild);
+      yield* TestClock.adjust(AGENT_RUNTIME_PROVIDER_RELEASE_TIMEOUT_MS);
+      yield* Effect.yieldNow;
+      assert.isDefined(stopping.pollUnsafe());
+      for (const threadId of threadIds)
+        assert.equal(
+          (yield* projectionStore.getThreadProjection(threadId)).providerSessions.at(-1)?.status,
+          "stopped",
+        );
+      yield* Deferred.succeed(scopeCloseRelease, undefined);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          idleTimeoutMs: 60_000,
+          hangSessionScopeClose: true,
+          scopeCloseRelease,
+        }),
+      ),
+    );
   }),
 );
 

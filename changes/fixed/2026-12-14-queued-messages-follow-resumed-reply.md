@@ -1,0 +1,1 @@
+Messages you queue behind a reply now run after it when Nodex resumes that reply following a restart or an update. They used to stay held until you resumed the queue yourself, even though the reply had continued. They still stay held when Nodex leaves the cut reply for you, and Stop holds them as before.

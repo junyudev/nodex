@@ -1,4 +1,5 @@
 import * as HostProcess from "@nodex/runtime-shared/HostProcess";
+import { AgentScope } from "@nodex/runtime-shared/AgentScope";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -147,25 +148,28 @@ export interface AcpClientTerminalsOptions {
   readonly forceKillAfter?: Duration.Input | undefined;
 }
 
-function acpTerminalCommand(input: {
+/**
+ * What a terminal runs. A POSIX shell command runs as `/bin/sh -c`, the same
+ * shell Node's `shell` option uses, so the agent launch policy wraps the shell
+ * and everything the command starts.
+ */
+function acpTerminalTarget(input: {
   readonly request: EffectAcpSchema.CreateTerminalRequest;
   readonly shellCommands?: boolean | undefined;
-  readonly defaultCwd: string;
-  readonly environment?: NodeJS.ProcessEnv | undefined;
-  readonly forceKillAfter?: Duration.Input | undefined;
-}) {
-  return ChildProcess.make(input.request.command, input.request.args ?? [], {
-    cwd: input.request.cwd ?? input.defaultCwd,
-    ...(input.environment === undefined ? {} : { env: input.environment, extendEnv: false }),
-    shell: input.shellCommands === true && (input.request.args?.length ?? 0) === 0,
-    forceKillAfter: input.forceKillAfter ?? "5 seconds",
-  });
+  readonly platform: NodeJS.Platform;
+}): { readonly command: string; readonly args: ReadonlyArray<string>; readonly shell: boolean } {
+  const shell = input.shellCommands === true && (input.request.args?.length ?? 0) === 0;
+  if (shell && input.platform !== "win32") {
+    return { command: "/bin/sh", args: ["-c", input.request.command], shell: false };
+  }
+  return { command: input.request.command, args: input.request.args ?? [], shell };
 }
 
 export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(function* (
   options: AcpClientTerminalsOptions,
 ): Effect.fn.Return<AcpClientTerminals, never, ChildProcessSpawner.ChildProcessSpawner> {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const agentScope = yield* AgentScope;
   const platform = yield* HostProcess.Platform;
   const creationPermit = yield* Semaphore.make(1);
   const terminals = new Map<string, ManagedAcpTerminal>();
@@ -244,18 +248,31 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
                   sessionEnvironment,
                   requestEnvironment,
                 );
+          const target = acpTerminalTarget({
+            request,
+            shellCommands: options.shellCommands,
+            platform,
+          });
+          // Commands run for the agent are its work, so they launch like the agent itself.
+          const launch = target.shell
+            ? target
+            : yield* agentScope.wrap({
+                command: target.command,
+                args: target.args,
+                name: "terminal",
+                env: environment,
+              });
           // Each terminal owns a scope so the spawned process is reliably reaped:
           // closing the scope kills a still-running command and frees the handle.
           const terminalScope = yield* Scope.make();
           const child = yield* restore(
             spawner
               .spawn(
-                acpTerminalCommand({
-                  request,
-                  shellCommands: options.shellCommands,
-                  defaultCwd: options.defaultCwd,
-                  environment,
-                  forceKillAfter: options.forceKillAfter,
+                ChildProcess.make(launch.command, launch.args, {
+                  cwd: request.cwd ?? options.defaultCwd,
+                  ...(environment === undefined ? {} : { env: environment, extendEnv: false }),
+                  shell: target.shell,
+                  forceKillAfter: options.forceKillAfter ?? "5 seconds",
                 }),
               )
               .pipe(

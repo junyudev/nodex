@@ -187,8 +187,12 @@ operating-system notification presentation belong to the Desktop shell. A
 Desktop connected to a team Space is a client of that Space's Host and acquires
 none of its producers.
 
-The personal Host is embedded in the Desktop shell. A team Host can run headless
-with `nodex serve`, using the host machine's provider authentication. Core relays
+The personal Host is embedded in the Desktop shell. With **Keep Agents working after
+Nodex quits**, quitting hands the Profile to a headless background Host that the
+operating system supervises until Nodex opens again and takes it back. A team Host
+can run headless with `nodex serve`, using the host machine's provider authentication.
+One Host at a time owns a home's execution: the Host lease admits the Desktop, a
+background Host or a team Host, never two. Core relays
 authenticated Member conversation reads and person commands to that execution
 owner; a Desktop's local conversation process never owns a team transcript.
 The Host retains the authenticated Member for person actions and attention reads.
@@ -1598,9 +1602,9 @@ idempotency, projections, and post-commit events behind `read` and `apply`.
 - `docs/adr/0085-the-inbox-is-pages-whose-move-is-yours.md`: intake routing is an Owner Turn, Status controls routing, and Later follows the Member episode.
 - `docs/adr/0068-agent-runtime-execution-authority.md`: one Runtime execution
   owner, exact Session and native source identity, and full-Profile content access.
-- `docs/adr/0094-execution-outlives-the-window-and-stores-each-fact-once.md` (proposed):
-  execution runs outside Electron Main, projections are the record with a bounded event tail,
-  one writer commits in groups, and a cut reply recovers inside itself.
+- `docs/adr/0094-agents-keep-working-through-restarts-and-store-each-fact-once.md`: a stop is
+  ordinary and continues cut replies, Agents can outlive the window by choice and yield to Nodex,
+  snapshots commit together, checkpoints leave the writer, and the event log is a bounded tail.
 - `docs/adr/0067-inbox-entries-and-dispatch-proposals.md`: Page-backed Inbox
   triage, proposals and confirmed dispatch without a second task authority.
 - `docs/adr/0072-inbox-page-peek-and-primary-inbox-database.md`: Inbox Pages

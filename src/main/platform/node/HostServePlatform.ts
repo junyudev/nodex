@@ -1,7 +1,7 @@
 /* @effect-diagnostics asyncFunction:off newPromise:off preferSchemaOverJson:off globalTimers:off -- Bounded native lifecycle/filesystem work is a Node Adapter. */
 import { withoutAgentShell } from "./agent-shell-environment";
 import { spawn } from "node:child_process";
-import { lstat, open, realpath, rename, unlink } from "node:fs/promises";
+import { lstat, open, realpath, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
 import { makePrivatePaths, verifyPrivatePaths } from "./private-filesystem";
@@ -67,14 +67,32 @@ function containsPath(parent: string, child: string): boolean {
   return !isAbsolute(path) && path !== ".." && !path.startsWith(`..${sep}`);
 }
 
-/** An OS advisory lock survives stale files and releases when the Host's pipe closes. */
+/** Another process holds this home's Host lease; the caller decides whether to wait or yield. */
+export class HostLeaseHeldError extends Error {
+  constructor() {
+    super("Another Host owns this home");
+    this.name = "HostLeaseHeldError";
+  }
+}
+
+export interface HostLease {
+  /** Resolves when the native lease ends, whoever ended it. */
+  readonly closed: Promise<number | null>;
+  /** Releases the lease and waits for the native helper to exit. */
+  readonly close: () => Promise<void>;
+}
+
+/**
+ * An OS advisory lock survives stale files and releases when the Host's pipe closes. One Host per
+ * home holds it: a team Space's Host, or a personal Profile's Desktop or background Host.
+ */
 export async function openHostLease(input: {
   readonly cli: string;
   readonly coreHome: string;
   readonly instance: string;
   readonly pid: number;
   readonly environment: Readonly<Record<string, string>>;
-}) {
+}): Promise<HostLease> {
   const child = spawn(
     input.cli,
     [
@@ -115,7 +133,7 @@ export async function openHostLease(input: {
       const finish = (error?: Error) => {
         clearTimeout(timer);
         child.off("error", onError);
-        child.off("exit", onExit);
+        child.off("close", onExit);
         child.stdout.off("data", onData);
         child.stderr.off("data", onStderr);
         if (error) reject(error);
@@ -126,7 +144,7 @@ export async function openHostLease(input: {
         finish(
           new Error(
             errorBytes
-              ? "Another Host owns this Space or its lease is unavailable"
+              ? `Host lease is unavailable: ${errorBytes.trim().slice(0, 512)}`
               : "Host lease closed before readiness",
           ),
         );
@@ -141,16 +159,19 @@ export async function openHostLease(input: {
         }
         const end = bytes.indexOf("\n");
         if (end < 0) return;
+        let locked: unknown;
         try {
-          if (JSON.parse(bytes.slice(0, end)).locked !== true)
-            throw new Error("Host lease response is invalid");
-          finish();
+          locked = JSON.parse(bytes.slice(0, end)).locked;
         } catch {
-          finish(new Error("Host lease response is invalid"));
+          locked = undefined;
         }
+        if (locked === true) finish();
+        else if (locked === false) finish(new HostLeaseHeldError());
+        else finish(new Error("Host lease response is invalid"));
       };
       child.once("error", onError);
-      child.once("exit", onExit);
+      // Close follows the last stdout chunk, so a held lease's answer is never lost to a fast exit.
+      child.once("close", onExit);
       child.stdout.on("data", onData);
       child.stderr.on("data", onStderr);
     });
@@ -168,6 +189,48 @@ export async function openHostLease(input: {
     }),
     close,
   };
+}
+
+const leaseRecord = z.object({ instance: z.string().min(1), pid: z.number().int().positive() });
+const statusRecord = z.object({
+  mode: z.enum(["space", "personal"]).default("space"),
+  instance: z.string().min(1),
+  pid: z.number().int().positive(),
+});
+
+/** Who holds a home's Host lease, as far as its own records say. */
+export type HostLeaseHolder =
+  | { readonly kind: "personal"; readonly instance: string; readonly pid: number }
+  | { readonly kind: "space"; readonly instance: string; readonly pid: number }
+  /** The holder has not described itself yet, or its records disagree. */
+  | { readonly kind: "unknown" };
+
+async function readBoundedJson(file: string): Promise<unknown> {
+  const handle = await open(file, "r").catch(() => null);
+  if (!handle) return null;
+  try {
+    if ((await handle.stat()).size > 64 * 1024) return null;
+    return JSON.parse(await handle.readFile("utf8"));
+  } catch {
+    return null;
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * The lease file names its holder and the holder's status names its kind. Only a status written by
+ * the same instance and process describes the current holder.
+ */
+export async function readHostLeaseHolder(coreHome: string): Promise<HostLeaseHolder> {
+  const [lease, status] = await Promise.all([
+    readBoundedJson(join(coreHome, "run/host.lock")).then((value) => leaseRecord.safeParse(value)),
+    readBoundedJson(join(coreHome, "run/host.json")).then((value) => statusRecord.safeParse(value)),
+  ]);
+  if (!lease.success || !status.success) return { kind: "unknown" };
+  if (lease.data.instance !== status.data.instance || lease.data.pid !== status.data.pid)
+    return { kind: "unknown" };
+  return { kind: status.data.mode, instance: status.data.instance, pid: status.data.pid };
 }
 
 export async function writeHostStatus(
@@ -202,4 +265,34 @@ export async function clearHostStatus(coreHome: string, instance: string): Promi
   } finally {
     await handle.close();
   }
+}
+
+const failures = z.array(z.number().int().nonnegative()).max(64);
+const failuresFile = (coreHome: string) => join(coreHome, "run", "background-host-failures.json");
+
+/** Failed exits of a personal background Host within the window ending now, oldest first. */
+export async function recentHostFailures(
+  coreHome: string,
+  now: number,
+  windowMs: number,
+): Promise<readonly number[]> {
+  const parsed = failures.safeParse(await readBoundedJson(failuresFile(coreHome)));
+  return parsed.success ? parsed.data.filter((at) => at <= now && now - at < windowMs) : [];
+}
+
+/** A Host started on purpose gets a fresh failure budget. */
+export const clearHostFailures = (coreHome: string): Promise<void> =>
+  rm(failuresFile(coreHome), { force: true });
+
+/** Records a failed exit so a Host that keeps failing stops before its supervisor retries forever. */
+export async function recordHostFailure(
+  coreHome: string,
+  now: number,
+  windowMs: number,
+): Promise<void> {
+  const file = failuresFile(coreHome);
+  const pending = `${file}.${process.pid}.pending`;
+  const recent = [...(await recentHostFailures(coreHome, now, windowMs)), now].slice(-8);
+  await writeFile(pending, JSON.stringify(recent), { mode: 0o600 });
+  await rename(pending, file);
 }

@@ -1,6 +1,7 @@
 import type { DesktopToolAttachment } from "../../../../src/shared/desktop-tool-attachment.ts";
 import type { AgentProviderInstallationManagementOperations } from "./ProviderInstallationManagementContract.ts";
 import type { ItemPatch } from "./ItemPatch.ts";
+import type { AgentRuntimeStopReason } from "./ProcessLifecycle.ts";
 import type { GitDraft } from "../textGeneration/GitDraft.ts";
 import type { NODEX_FAILURE_CODES } from "@nodex/provider-core/failureCause";
 import type { DesktopTurnObservation } from "@nodex/provider-core/server/ExecutionHost";
@@ -1160,7 +1161,7 @@ export interface AgentRuntimeOperations
     readonly output: AgentRuntimeIdentity;
   };
   readonly shutdown: {
-    readonly input: Record<string, never>;
+    readonly input: { readonly reason: AgentRuntimeStopReason };
     readonly output: { readonly stopped: true };
   };
 }

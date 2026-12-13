@@ -40,6 +40,8 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import type * as Arr from "effect/Array";
+import * as Pull from "effect/Pull";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as PubSub from "effect/PubSub";
@@ -49,6 +51,7 @@ import {
   reconcileProviderTurnByAttempt,
 } from "./ProviderObservation.ts";
 import * as Schema from "effect/Schema";
+import * as Queue from "effect/Queue";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
@@ -438,6 +441,71 @@ function followRelatedNativeThread(
     handedOffProviderThreadIds,
   };
 }
+
+/**
+ * A provider's events with `wakeups` between them. Events are read only when the consumer asks
+ * for the next one, as a plain consumer would, because a provider answers live questions about
+ * its work, such as whether a Thread still has background work, and those answers must describe
+ * what its consumer has seen rather than what a merge read ahead. `delivered` tells whether the
+ * provider has already delivered an event the consumer has not read: a stop decided from a live
+ * answer then waits for it. Ends with the provider's events.
+ */
+export const providerEventSource = <A, E, R, B, E2, R2>(
+  events: Stream.Stream<A, E, R>,
+  wakeups: Stream.Stream<B, E2, R2>,
+) => {
+  let delivered: Effect.Effect<boolean> = Effect.succeed(false);
+  const stream: Stream.Stream<A | B, E | E2, R | R2> = Stream.unwrap(
+    Effect.gen(function* () {
+      const scope = yield* Effect.scope;
+      const pullEvent = yield* Stream.toPull(events);
+      const pullWakeup = yield* Stream.toPull(wakeups);
+      let eventNext: Fiber.Fiber<Arr.NonEmptyReadonlyArray<A>, E | Cause.Done> | undefined;
+      let wakeupNext: Fiber.Fiber<Arr.NonEmptyReadonlyArray<B>, E2 | Cause.Done> | undefined;
+      let wakeupsEnded = false;
+      // One read at a time; a read that finds an event waiting completes before its fork returns.
+      const reading = yield* Semaphore.make(1);
+      const readEvent = reading.withPermit(
+        Effect.suspend(() =>
+          eventNext === undefined
+            ? Effect.forkIn(pullEvent, scope, { startImmediately: true }).pipe(
+                Effect.map((fiber) => (eventNext = fiber)),
+              )
+            : Effect.succeed(eventNext),
+        ),
+      );
+      delivered = readEvent.pipe(
+        Effect.map((fiber) => {
+          const exit = fiber.pollUnsafe();
+          return exit !== undefined && !(Exit.isFailure(exit) && Pull.isDoneCause(exit.cause));
+        }),
+      );
+      const pull: Pull.Pull<Arr.NonEmptyReadonlyArray<A | B>, E | E2> = Effect.gen(function* () {
+        const event = yield* readEvent;
+        if (!wakeupsEnded) wakeupNext ??= yield* Effect.forkIn(pullWakeup, scope);
+        const woken =
+          wakeupNext !== undefined &&
+          (yield* Effect.raceFirst(
+            Fiber.await(event).pipe(Effect.as(false)),
+            Fiber.await(wakeupNext).pipe(Effect.as(true)),
+          ));
+        if (woken && wakeupNext !== undefined) {
+          const exit = yield* Fiber.await(wakeupNext);
+          wakeupNext = undefined;
+          if (Exit.isSuccess(exit)) return exit.value;
+          if (!Pull.isDoneCause(exit.cause)) return yield* exit;
+          wakeupsEnded = true;
+          return yield* pull;
+        }
+        const exit = yield* Fiber.await(event);
+        eventNext = undefined;
+        return yield* exit;
+      });
+      return Stream.fromPull(Effect.succeed(pull));
+    }),
+  );
+  return { stream, delivered: Effect.suspend(() => delivered) };
+};
 
 export function routeProviderEvent(
   event: ProviderAdapter.ProviderAdapterV2Event,
@@ -1485,12 +1553,16 @@ export const layer: Layer.Layer<
             }).pipe(
               (effect) => input.recoveryControls?.withLock(input.run.threadId, effect) ?? effect,
             );
+          // Only a provider recovery attempt with a recorded streak clears it, under the Thread lock.
+          const recoveryStreakMayClear = () =>
+            input.recoveryControls !== undefined &&
+            runSnapshot.recovery !== undefined &&
+            input.attempt.reason === "provider_recovery";
           const clearRecoveryAfterOutput = (event: ProviderAdapter.ProviderAdapterV2Event) =>
             Effect.gen(function* () {
               if (
                 input.recoveryControls === undefined ||
-                runSnapshot.recovery === undefined ||
-                input.attempt.reason !== "provider_recovery" ||
+                !recoveryStreakMayClear() ||
                 event.type !== "turn_item.updated" ||
                 event.turnItem.runId !== input.run.id ||
                 event.turnItem.nodeId !== input.rootNode.id ||
@@ -1554,8 +1626,10 @@ export const layer: Layer.Layer<
               });
               // Keep the local streak until its durable clear succeeds so SQL retries can replay it.
               runSnapshot = clearedRun;
-            }).pipe(
-              (effect) => input.recoveryControls?.withLock(input.run.threadId, effect) ?? effect,
+            }).pipe((effect) =>
+              input.recoveryControls !== undefined && recoveryStreakMayClear()
+                ? input.recoveryControls.withLock(input.run.threadId, effect)
+                : effect,
             );
           const trackChildLifecycle = (
             event: ProviderAdapter.ProviderAdapterV2Event,
@@ -1755,48 +1829,50 @@ export const layer: Layer.Layer<
             return true;
           });
           const assistantStreaming = makeAssistantStreamingFilter(responseStreamingMode);
-          // Provider events and held paragraphs reach the read model one at a time, in order.
-          const ingestion = yield* Semaphore.make(1);
           const streamingTime = Clock.monotonicTimeNanos.pipe(
             Effect.map((nanos) => Number(nanos / 1_000_000n)),
           );
           let lastObservedAt = yield* streamingTime;
+          // A paragraph held inside a streaming window lands when the window ends. Its deadline
+          // wakes the provider stream, so held paragraphs reach the read model in stream order.
+          const heldDeadlines = yield* Queue.sliding<number>(1);
           let heldDelivery = false;
-          const deliverHeldParagraphs = ingestion.withPermits(1)(
-            Effect.gen(function* () {
-              heldDelivery = false;
-              for (const event of assistantStreaming.takeDue(yield* streamingTime))
-                yield* retryObservation(
-                  providerEventIngestor.ingestNormalized({
-                    analyticsContext: {
-                      modelSelection: input.modelSelection,
-                      runtimeMode: input.runtimePolicy.runtimeMode,
-                      interactionMode: input.runtimePolicy.interactionMode,
-                    },
-                    providerSessionId: input.providerSessionId,
-                    providerInstanceId: input.run.providerInstanceId,
-                    threadId: input.run.threadId,
-                    runId: input.run.id,
-                    nodeId: input.rootNode.id,
-                    paragraphText: true,
-                    event,
-                  }),
-                );
-              const dueAt = assistantStreaming.nextDueAt();
-              heldDelivery = dueAt !== null;
-              return dueAt;
-            }),
-          );
-          const deliverWhenDue = (firstDeadline: number) =>
-            Effect.gen(function* () {
-              let dueAt: number | null = firstDeadline;
-              // A timer can wake before the deadline, or other items may still be held.
-              // Keep draining until every remaining window has been serviced.
-              while (dueAt !== null) {
+          const scheduleHeldDelivery = Effect.suspend(() => {
+            const dueAt = assistantStreaming.nextDueAt();
+            if (dueAt === null || heldDelivery) return Effect.void;
+            heldDelivery = true;
+            return Queue.offer(heldDeadlines, dueAt);
+          });
+          const deliverHeldParagraphs = Effect.gen(function* () {
+            heldDelivery = false;
+            for (const event of assistantStreaming.takeDue(yield* streamingTime))
+              yield* retryObservation(
+                providerEventIngestor.ingestNormalized({
+                  analyticsContext: {
+                    modelSelection: input.modelSelection,
+                    runtimeMode: input.runtimePolicy.runtimeMode,
+                    interactionMode: input.runtimePolicy.interactionMode,
+                  },
+                  providerSessionId: input.providerSessionId,
+                  providerInstanceId: input.run.providerInstanceId,
+                  threadId: input.run.threadId,
+                  runId: input.run.id,
+                  nodeId: input.rootNode.id,
+                  paragraphText: true,
+                  event,
+                }),
+              );
+            // A timer can wake before the deadline, or other items may still be held.
+            yield* scheduleHeldDelivery;
+          });
+          const heldParagraphTicks = Stream.fromQueue(heldDeadlines).pipe(
+            Stream.mapEffect((dueAt) =>
+              Effect.gen(function* () {
                 yield* Effect.sleep(Math.max(1, dueAt - (yield* streamingTime)));
-                dueAt = yield* deliverHeldParagraphs;
-              }
-            });
+                return { type: "held-paragraphs-due" } as const;
+              }),
+            ),
+          );
           const processEvent = (rawEvent: ProviderAdapter.ProviderAdapterV2Event) =>
             Effect.gen(function* () {
               const state = yield* Ref.get(eventRouting);
@@ -1812,101 +1888,91 @@ export const layer: Layer.Layer<
               boundProviderTurnId = next.rootProviderTurnId;
               if (!accepted) return;
               const event = nodexProviderEvent(input.run.providerInstanceId, rawEvent);
-              yield* ingestion.withPermits(1)(
-                Effect.gen(function* () {
-                  let storedEventCount = 0;
-                  const acceptedAt = yield* streamingTime;
-                  if (event.type !== "provider_thread.updated") lastObservedAt = acceptedAt;
-                  const deliveredEvent = assistantStreaming.accept(event, acceptedAt);
-                  // A paragraph held inside a streaming window lands when the window ends.
-                  const dueAt = assistantStreaming.nextDueAt();
-                  if (dueAt !== null && !heldDelivery) {
-                    heldDelivery = true;
-                    yield* deliverWhenDue(dueAt).pipe(Effect.forkChild);
-                  }
+              yield* Effect.gen(function* () {
+                let storedEventCount = 0;
+                const acceptedAt = yield* streamingTime;
+                if (event.type !== "provider_thread.updated") lastObservedAt = acceptedAt;
+                const deliveredEvent = assistantStreaming.accept(event, acceptedAt);
+                yield* scheduleHeldDelivery;
+                if (
+                  deliveredEvent &&
+                  !(input.recoveryControls !== undefined && event.type === "turn.terminal")
+                ) {
+                  // Root provider_thread.updated always uses an ownership gate:
+                  // pre-terminal writeIfRunCurrent (attempt still running), or
+                  // post-terminal writeIfProviderThreadOwner while this attempt
+                  // owns the run and this run owns lastRunOrdinal.
+                  const rootTerminalAlreadySeen = yield* Ref.get(rootTerminalSeen);
+                  const isRootProviderThreadUpdate =
+                    event.type === "provider_thread.updated" &&
+                    event.providerThread.id === input.providerThread.id;
+                  const storedEvents = yield* retryObservation(
+                    providerEventIngestor.ingestNormalized({
+                      analyticsContext: {
+                        modelSelection: input.modelSelection,
+                        runtimeMode: input.runtimePolicy.runtimeMode,
+                        interactionMode: input.runtimePolicy.interactionMode,
+                      },
+                      providerSessionId: input.providerSessionId,
+                      providerInstanceId: input.run.providerInstanceId,
+                      threadId: input.run.threadId,
+                      runId: input.run.id,
+                      nodeId: input.rootNode.id,
+                      paragraphText: true,
+                      event: deliveredEvent,
+                      ...(isRootProviderThreadUpdate
+                        ? rootTerminalAlreadySeen
+                          ? {
+                              writeIfProviderThreadOwner: {
+                                providerThreadId: input.providerThread.id,
+                                runId: input.run.id,
+                                activeAttemptId: input.attempt.id,
+                                expectedLastRunOrdinal: input.run.ordinal,
+                              },
+                            }
+                          : {
+                              writeIfRunCurrent: {
+                                runId: input.run.id,
+                                activeAttemptId: input.attempt.id,
+                                expectedStatus: "running" as const,
+                              },
+                            }
+                        : {}),
+                    }),
+                  );
+                  storedEventCount = storedEvents.length;
                   if (
-                    deliveredEvent &&
-                    !(input.recoveryControls !== undefined && event.type === "turn.terminal")
+                    isRootProviderThreadUpdate &&
+                    rootTerminalAlreadySeen &&
+                    storedEventCount === 0
                   ) {
-                    // Root provider_thread.updated always uses an ownership gate:
-                    // pre-terminal writeIfRunCurrent (attempt still running), or
-                    // post-terminal writeIfProviderThreadOwner while this attempt
-                    // owns the run and this run owns lastRunOrdinal.
-                    const rootTerminalAlreadySeen = yield* Ref.get(rootTerminalSeen);
-                    const isRootProviderThreadUpdate =
-                      event.type === "provider_thread.updated" &&
-                      event.providerThread.id === input.providerThread.id;
-                    const storedEvents = yield* retryObservation(
-                      providerEventIngestor.ingestNormalized({
-                        analyticsContext: {
-                          modelSelection: input.modelSelection,
-                          runtimeMode: input.runtimePolicy.runtimeMode,
-                          interactionMode: input.runtimePolicy.interactionMode,
-                        },
-                        providerSessionId: input.providerSessionId,
-                        providerInstanceId: input.run.providerInstanceId,
-                        threadId: input.run.threadId,
-                        runId: input.run.id,
-                        nodeId: input.rootNode.id,
-                        paragraphText: true,
-                        event: deliveredEvent,
-                        ...(isRootProviderThreadUpdate
-                          ? rootTerminalAlreadySeen
-                            ? {
-                                writeIfProviderThreadOwner: {
-                                  providerThreadId: input.providerThread.id,
-                                  runId: input.run.id,
-                                  activeAttemptId: input.attempt.id,
-                                  expectedLastRunOrdinal: input.run.ordinal,
-                                },
-                              }
-                            : {
-                                writeIfRunCurrent: {
-                                  runId: input.run.id,
-                                  activeAttemptId: input.attempt.id,
-                                  expectedStatus: "running" as const,
-                                },
-                              }
-                          : {}),
-                      }),
-                    );
-                    storedEventCount = storedEvents.length;
-                    if (
-                      isRootProviderThreadUpdate &&
-                      rootTerminalAlreadySeen &&
-                      storedEventCount === 0
-                    ) {
-                      // Ownership lost (or thread row missing). Stop pinning the
-                      // stream on this run's background probe.
-                      yield* Ref.set(providerThreadOwnerLost, true);
-                    }
+                    // Ownership lost (or thread row missing). Stop pinning the
+                    // stream on this run's background probe.
+                    yield* Ref.set(providerThreadOwnerLost, true);
                   }
-                  if (event.type === "provider_thread.updated") {
-                    if (
-                      event.providerThread.id === input.providerThread.id &&
-                      storedEventCount > 0
-                    ) {
-                      yield* Ref.set(latestProviderThread, event.providerThread);
-                    }
+                }
+                if (event.type === "provider_thread.updated") {
+                  if (event.providerThread.id === input.providerThread.id && storedEventCount > 0) {
+                    yield* Ref.set(latestProviderThread, event.providerThread);
                   }
-                  if (
-                    event.type === "turn_item.updated" &&
-                    event.turnItem.providerTurnId ===
-                      (yield* Ref.get(eventRouting)).rootProviderTurnId
-                  ) {
-                    yield* Ref.update(latestTurnItemOrdinal, (current) =>
-                      Math.max(current, event.turnItem.ordinal),
-                    );
-                  }
-                  yield* retryObservation(clearRecoveryAfterOutput(event));
-                  if (event.type === "turn.terminal") {
-                    yield* Ref.set(terminalEvent, event);
-                    yield* Ref.set(rootTerminalSeen, true);
-                    yield* retryObservation(finalizeRootRun(event));
-                  }
-                  yield* trackChildLifecycle(event, deliveredEvent !== null);
-                }),
-              );
+                }
+                if (
+                  event.type === "turn_item.updated" &&
+                  event.turnItem.providerTurnId ===
+                    (yield* Ref.get(eventRouting)).rootProviderTurnId
+                ) {
+                  yield* Ref.update(latestTurnItemOrdinal, (current) =>
+                    Math.max(current, event.turnItem.ordinal),
+                  );
+                }
+                yield* retryObservation(clearRecoveryAfterOutput(event));
+                if (event.type === "turn.terminal") {
+                  yield* Ref.set(terminalEvent, event);
+                  yield* Ref.set(rootTerminalSeen, true);
+                  yield* retryObservation(finalizeRootRun(event));
+                }
+                yield* trackChildLifecycle(event, deliveredEvent !== null);
+              });
             });
           const startSettled = yield* Deferred.make<void>();
           const finalizeReconciled = (terminal: ProviderTerminalEvent) =>
@@ -2020,22 +2086,21 @@ export const layer: Layer.Layer<
             lastObservedAt = yield* streamingTime;
             yield* recoverObservation("The reply stopped delivering provider events.");
           });
-          // Quiet checks race the event stream instead of joining it: stream combinators pull
-          // provider events ahead of processing, and an event pulled after this observer stops
-          // ingesting never reaches the one that takes over. Checks and events take turns.
-          const observation = yield* Semaphore.make(1);
-          const watchQuietObservation = Effect.gen(function* () {
-            yield* Deferred.await(startSettled);
-            while (true) {
-              yield* Effect.sleep("30 seconds");
-              yield* observation.withPermit(checkQuietObservation);
-              if (!(yield* Ref.get(rootRunFinalized)) || !(yield* shouldStopProviderEventIngestion))
-                continue;
-              // Ending the race stops the stream between events, never inside one.
-              yield* observation.take(1);
-              return;
-            }
-          });
+          // Quiet checks and held paragraphs join the provider stream as controls, so they take
+          // turns with its events and a stop always falls between two of them.
+          const quietChecks = Stream.fromEffectDrain(Deferred.await(startSettled)).pipe(
+            Stream.concat(Stream.tick("30 seconds").pipe(Stream.drop(1))),
+            Stream.map(() => ({ type: "quiet-check" }) as const),
+          );
+          // Root snapshots before the terminal share commits with other streams. A write waiting on
+          // them may hold the Thread lock, so a snapshot that could take it runs on its own, as
+          // does one the paragraph filter will hold, which writes nothing. Once the root turn ends,
+          // every item runs on its own so the stop condition is checked after each.
+          const canBatch = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+            Effect.gen(function* () {
+              if ((yield* Ref.get(rootTerminalSeen)) || recoveryStreakMayClear()) return false;
+              return !assistantStreaming.holds(event, yield* streamingTime);
+            });
           const observeProviderEvents = (reconcileFirst = false) =>
             Effect.gen(function* () {
               let reconcile = reconcileFirst || input.observeOnly === true;
@@ -2049,13 +2114,36 @@ export const layer: Layer.Layer<
                   yield* recoverObservation(cause);
                   if (yield* Ref.get(rootRunFinalized)) return;
                 }
-                const result = yield* eventSubscription.events.pipe(
-                  Stream.tap((event) => observation.withPermit(processEvent(event))),
-                  Stream.takeUntilEffect(() => shouldStopProviderEventIngestion),
-                  Stream.runDrain,
-                  Effect.raceFirst(watchQuietObservation),
-                  Effect.exit,
+                // A timer interrupted with the previous stream rearms from the held paragraphs.
+                heldDelivery = false;
+                yield* scheduleHeldDelivery;
+                const observed = providerEventSource(
+                  eventSubscription.events,
+                  Stream.merge(heldParagraphTicks, quietChecks),
                 );
+                const result = yield* eventSink
+                  .consumeProviderEvents(
+                    observed.stream,
+                    (item) =>
+                      item.type === "held-paragraphs-due"
+                        ? deliverHeldParagraphs
+                        : item.type === "quiet-check"
+                          ? checkQuietObservation
+                          : processEvent(item),
+                    // Events the provider delivered before it answered stay this Run's to ingest.
+                    Effect.flatMap(shouldStopProviderEventIngestion, (stop) =>
+                      stop
+                        ? Effect.map(observed.delivered, (delivered) => !delivered)
+                        : Effect.succeed(false),
+                    ),
+                    canBatch,
+                    // A Run answering a delegated task yields to a person's own conversations.
+                    {
+                      threadId: input.run.threadId,
+                      delegated: input.run.delegatedTaskId !== undefined,
+                    },
+                  )
+                  .pipe(Effect.exit);
                 if (Exit.isFailure(result) && Cause.hasInterruptsOnly(result.cause))
                   return yield* Effect.failCause(result.cause);
                 if (yield* Ref.get(rootRunFinalized)) return;

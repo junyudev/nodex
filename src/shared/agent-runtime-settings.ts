@@ -20,6 +20,8 @@ export const AgentRuntimeSettingsSchema = z
     instructions: AgentInstructionsSettingsSchema,
     /** Whether subagents may delegate or start chats where a conversation has not chosen. */
     subagentsMayDelegate: z.boolean(),
+    /** Whether quitting Nodex hands the Profile's Agents to a background Host. */
+    keepWorkingAfterQuit: z.boolean(),
   })
   .strict();
 export type AgentRuntimeSettings = z.infer<typeof AgentRuntimeSettingsSchema>;
@@ -34,4 +36,5 @@ export const DEFAULT_AGENT_RUNTIME_SETTINGS: AgentRuntimeSettings = {
   writingModel: null,
   instructions: DEFAULT_AGENT_INSTRUCTIONS_SETTINGS,
   subagentsMayDelegate: true,
+  keepWorkingAfterQuit: false,
 };

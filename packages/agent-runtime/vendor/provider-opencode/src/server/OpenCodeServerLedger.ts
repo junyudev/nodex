@@ -16,18 +16,25 @@ const ProcessIdentity = Schema.Struct({ pid: Schema.Int, startTime: Schema.Strin
 type ProcessIdentity = typeof ProcessIdentity.Type;
 
 const OpenCodeServerEntry = Schema.Struct({
-  version: Schema.Literal(1),
+  version: Schema.Literal(2),
   /** The spawned group. Its id is the pid Nodex spawned, which also names the entry file. */
   pgid: Schema.Int,
   /**
    * A group member seen at spawn: the spawned process, or a process it left in
-   * the group if it had already exited. Its pid, start time, and command line
-   * must all still match before the group is signalled.
+   * the group if it had already exited. Its pid, start time, group, and command
+   * line ending must all still match before the group is signalled.
    */
   pid: Schema.Int,
   /** Linux `/proc/<pid>/stat` start ticks, or macOS `ps` lstart (whole seconds). */
   startTime: Schema.String,
-  command: Schema.String,
+  /**
+   * How the member's command line ends: its ` serve --hostname=… --port=…`
+   * arguments, or the whole command line when no member shows them. A launcher
+   * that execs into the server, such as the Agent priority launcher, keeps the
+   * pid and start time but changes what comes before the arguments, so the
+   * server is recognised whether it was observed before or after the exec.
+   */
+  commandSuffix: Schema.String,
   port: Schema.Int,
   /** Entries copied along with a state directory are dropped, never acted on. */
   stateDir: Schema.String,
@@ -231,9 +238,9 @@ export const make = Effect.fn("OpenCodeServerLedger.make")(function* (input: {
         leader !== undefined && !leader.zombie && leader.pgid === pgid
           ? [leader]
           : (yield* observeGroup(pgid)).filter((candidate) => !candidate.zombie);
-      const member =
-        members.find((candidate) => candidate.command.endsWith(` ${server.args.join(" ")}`)) ??
-        members[0];
+      const launchArgs = ` ${server.args.join(" ")}`;
+      const launched = members.find((candidate) => candidate.command.endsWith(launchArgs));
+      const member = launched ?? members[0];
       if (owner === undefined || member === undefined) {
         if (groupExists(pgid)) {
           yield* Effect.logWarning(
@@ -245,11 +252,11 @@ export const make = Effect.fn("OpenCodeServerLedger.make")(function* (input: {
       }
       const entryPath = path.join(directory, `${pgid}.json`);
       const entry: OpenCodeServerEntry = {
-        version: 1,
+        version: 2,
         pgid,
         pid: member.pid,
         startTime: member.startTime,
-        command: member.command,
+        commandSuffix: launched === undefined ? member.command : launchArgs,
         port: server.port,
         stateDir: input.stateDir,
         owner,
@@ -277,7 +284,7 @@ export const make = Effect.fn("OpenCodeServerLedger.make")(function* (input: {
     );
 
   // Signals only a group whose recorded member still has the same pid, start
-  // time, group, and full command line, so a recycled pid is never touched.
+  // time, group, and command line ending, so a recycled pid is never touched.
   const stopOrphan = (entry: OpenCodeServerEntry) =>
     Effect.gen(function* () {
       const observed = yield* observe(entry.pid);
@@ -286,7 +293,7 @@ export const make = Effect.fn("OpenCodeServerLedger.make")(function* (input: {
         observed.zombie ||
         observed.startTime !== entry.startTime ||
         observed.pgid !== entry.pgid ||
-        observed.command !== entry.command
+        !observed.command.endsWith(entry.commandSuffix)
       ) {
         return;
       }

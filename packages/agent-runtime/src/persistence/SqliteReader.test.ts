@@ -15,7 +15,8 @@ vi.mock("node:worker_threads", async (importOriginal) => {
   class RecordedWorker extends actual.Worker {
     constructor(...args: ConstructorParameters<typeof actual.Worker>) {
       super(...args);
-      startedWorkers.push(this);
+      // These tests follow the connections; the checkpoint worker opens beside the writer.
+      if (args[1]?.name !== "sqlite-checkpoint") startedWorkers.push(this);
     }
   }
   return { ...actual, Worker: RecordedWorker };

@@ -30,10 +30,13 @@ import {
   ThreadId,
   TurnItemId,
 } from "@nodex/runtime-contracts";
+import type * as ProviderAdapter from "@nodex/provider-core/server/ProviderAdapter";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -682,6 +685,61 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
         assert.equal(received.value.event.id, nextEvent.id);
         afterSequence = received.value.sequence;
       }
+    }),
+  );
+
+  it.effect("moves a Thread's recency once per write and keeps a later row rewrite", () =>
+    Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const at = (minutes: number) => DateTime.add(now, { minutes });
+      const thread = makeThread(ThreadId.make("thread:foundation-recency"), now);
+      const item = (id: string, minutes: number): OrchestrationV2DomainEvent => ({
+        id: EventId.make(`event:foundation-recency:${id}`),
+        type: "turn-item.updated",
+        threadId: thread.id,
+        occurredAt: at(minutes),
+        payload: {
+          id: TurnItemId.make(`turn-item:foundation-recency:${id}`),
+          threadId: thread.id,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: minutes,
+          status: "completed",
+          title: "command",
+          startedAt: at(minutes),
+          completedAt: at(minutes),
+          updatedAt: at(minutes),
+          type: "command_execution",
+          input: "run",
+        },
+      });
+      const renamed = (id: string, minutes: number): OrchestrationV2DomainEvent => ({
+        id: EventId.make(`event:foundation-recency:${id}`),
+        type: "thread.metadata-updated",
+        threadId: thread.id,
+        occurredAt: at(minutes),
+        payload: { ...thread, title: id, updatedAt: at(minutes) },
+      });
+      const updatedAt = projectionStore
+        .getThread(thread.id)
+        .pipe(Effect.map((current) => DateTime.toEpochMillis(current.updatedAt)));
+      yield* eventSink.write({
+        events: [threadCreatedEvent({ id: "event:foundation-recency:created", thread, now })],
+      });
+      // A rewrite of the Thread row after an item keeps the time the rewrite carries.
+      yield* eventSink.write({ events: [item("first", 2), renamed("renamed", 1)] });
+      assert.equal(yield* updatedAt, DateTime.toEpochMillis(at(1)));
+      // An item after a rewrite moves the Thread to the item's time, as the last event does.
+      yield* eventSink.write({
+        events: [renamed("renamed-again", 3), item("second", 5), item("third", 4)],
+      });
+      assert.equal(yield* updatedAt, DateTime.toEpochMillis(at(4)));
     }),
   );
 
@@ -2029,6 +2087,34 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
     }).pipe(Effect.provide(layerIsolatedOutbox)),
   );
 
+  it.effect.each(["queued", "waiting"])(
+    "keeps a %s continuation's crash budget past outbox retention",
+    (status) =>
+      Effect.gen(function* () {
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const sql = yield* SqlClient.SqlClient;
+        const now = yield* DateTime.now;
+        const old = DateTime.formatIso(DateTime.subtractDuration(now, Duration.days(8)));
+        const timestamp = DateTime.formatIso(now);
+        yield* sql`
+          INSERT INTO orchestration_v2_effect_outbox
+            (effect_id, command_id, thread_id, effect_type, payload_json, status, available_at, created_at, updated_at, completed_at)
+          VALUES ('effect:retained-recovery', 'command:retained-recovery', 'thread:retained-recovery',
+            'provider-runtime.continue', '{"type":"provider-runtime.continue","sourceRunId":"run:retained-source","processLossCount":3}',
+            'succeeded', ${old}, ${old}, ${old}, ${old})
+        `;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_runs
+            (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+          VALUES ('run:retained-recovery', 'thread:retained-recovery', 1, 'codex', ${status}, ${timestamp},
+            '{"restartContinuationOfRunId":"run:retained-source"}')
+        `;
+        assert.equal(yield* outbox.pruneSettled, 0);
+        yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed' WHERE run_id = 'run:retained-recovery'`;
+        assert.equal(yield* outbox.pruneSettled, 1);
+      }).pipe(Effect.provide(layerIsolatedOutbox)),
+  );
+
   it.effect("prunes settled effects hourly from the layer-owned worker", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
@@ -2503,8 +2589,8 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
             ),
           ),
         );
-        yield* recovery.prepareForShutdown;
-        yield* recovery.prepareForShutdown;
+        yield* recovery.prepareForShutdown("requested");
+        yield* recovery.prepareForShutdown("requested");
         const effects = yield* outbox.listByCommandId(
           CommandId.make(`command:restart-prepare:${runId}`),
         );
@@ -2513,6 +2599,7 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
         assert.deepEqual(effects[0]?.request, {
           type: "provider-runtime.continue",
           sourceRunId: runId,
+          processLossCount: 0,
         });
         // This fixture shares the database; settle its intent before later claim tests.
         yield* outbox.cancelUnsettled({
@@ -3141,89 +3228,501 @@ it.live("keeps claiming new work after repeated idle periods", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("publishes live events in commit order across concurrent writers", () =>
-  Effect.gen(function* () {
-    const firstCommitted = yield* Deferred.make<void>();
-    const releaseFirst = yield* Deferred.make<void>();
-    // The first writer's post-commit wakeup stands in for any scheduler yield
-    // between its commit and its publish.
-    const layerPausingOutbox = Layer.effect(
-      EffectOutbox.EffectOutboxV2,
-      Effect.gen(function* () {
-        const delegate = yield* EffectOutbox.EffectOutboxV2;
-        return EffectOutbox.EffectOutboxV2.of({
-          ...delegate,
-          notifyAvailable: (count) =>
-            Deferred.succeed(firstCommitted, undefined).pipe(
-              Effect.andThen(Deferred.await(releaseFirst)),
-              Effect.andThen(delegate.notifyAvailable(count)),
-            ),
-        });
-      }),
-    ).pipe(Layer.provide(layerEffectOutboxProvided));
-    const layerEventSink = EventSink.layerFromStores.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          layerStoresProvided,
-          layerPausingOutbox,
-          layerCommandReceiptStoreProvided,
-          ProjectStore.layer.pipe(Layer.provide(layerDatabase)),
-          TurnItemPositionStore.layer.pipe(Layer.provide(layerDatabase)),
+it.effect.each(["direct", "provider-batch"] as const)(
+  "publishes live events in commit order across concurrent writers with %s",
+  (mode) =>
+    Effect.gen(function* () {
+      const firstCommitted = yield* Deferred.make<void>();
+      const releaseFirst = yield* Deferred.make<void>();
+      // The first writer's post-commit wakeup stands in for any scheduler yield
+      // between its commit and its publish.
+      const layerPausingOutbox = Layer.effect(
+        EffectOutbox.EffectOutboxV2,
+        Effect.gen(function* () {
+          const delegate = yield* EffectOutbox.EffectOutboxV2;
+          return EffectOutbox.EffectOutboxV2.of({
+            ...delegate,
+            notifyAvailable: (count) =>
+              Deferred.succeed(firstCommitted, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseFirst)),
+                Effect.andThen(delegate.notifyAvailable(count)),
+              ),
+          });
+        }),
+      ).pipe(Layer.provide(layerEffectOutboxProvided));
+      const layerEventSink = EventSink.layerFromStores.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            layerStoresProvided,
+            layerPausingOutbox,
+            layerCommandReceiptStoreProvided,
+            ProjectStore.layer.pipe(Layer.provide(layerDatabase)),
+            TurnItemPositionStore.layer.pipe(Layer.provide(layerDatabase)),
+          ),
         ),
-      ),
-    );
-
-    yield* Effect.gen(function* () {
-      const eventSink = yield* EventSink.EventSinkV2;
-      const now = yield* DateTime.now;
-      const first = makeThread(ThreadId.make("thread:foundation-publish-order:first"), now);
-      const second = makeThread(ThreadId.make("thread:foundation-publish-order:second"), now);
-      const published = yield* eventSink
-        .stream({ afterSequence: yield* eventSink.latestSequence() })
-        .pipe(Stream.take(2), Stream.runCollect, Effect.forkScoped({ startImmediately: true }));
-
-      const firstWrite = yield* eventSink
-        .writeWithEffects({
-          events: [
-            threadCreatedEvent({ id: "event:foundation-publish-order:first", thread: first, now }),
-          ],
-          effects: [
-            {
-              id: "effect:foundation-publish-order:first",
-              commandId: CommandId.make("command:foundation-publish-order:first"),
-              threadId: first.id,
-              request: { type: "terminal.cleanup" },
-            },
-          ],
-        })
-        .pipe(Effect.forkScoped);
-      yield* Deferred.await(firstCommitted);
-      // The second writer commits after the first. It may run as far as it can
-      // before the first writer resumes.
-      const secondWrite = yield* eventSink
-        .write({
-          events: [
-            threadCreatedEvent({
-              id: "event:foundation-publish-order:second",
-              thread: second,
-              now,
-            }),
-          ],
-        })
-        .pipe(
-          Effect.provideService(Scheduler.MaxOpsBeforeYield, Number.POSITIVE_INFINITY),
-          Effect.forkScoped,
-        );
-      yield* Effect.yieldNow;
-      yield* Deferred.succeed(releaseFirst, undefined);
-      yield* Fiber.join(firstWrite);
-      yield* Fiber.join(secondWrite);
-
-      const sequences = Array.from(yield* Fiber.join(published), (stored) => stored.sequence);
-      assert.deepEqual(
-        sequences,
-        [...sequences].sort((left, right) => left - right),
       );
-    }).pipe(Effect.provide(layerEventSink));
-  }).pipe(Effect.provide(layerDatabase)),
+
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        const first = makeThread(ThreadId.make("thread:foundation-publish-order:first"), now);
+        const second = makeThread(ThreadId.make("thread:foundation-publish-order:second"), now);
+        const published = yield* eventSink
+          .stream({ afterSequence: yield* eventSink.latestSequence() })
+          .pipe(Stream.take(2), Stream.runCollect, Effect.forkScoped({ startImmediately: true }));
+
+        const firstWrite = yield* eventSink
+          .writeWithEffects({
+            events: [
+              threadCreatedEvent({
+                id: "event:foundation-publish-order:first",
+                thread: first,
+                now,
+              }),
+            ],
+            effects: [
+              {
+                id: "effect:foundation-publish-order:first",
+                commandId: CommandId.make("command:foundation-publish-order:first"),
+                threadId: first.id,
+                request: { type: "terminal.cleanup" },
+              },
+            ],
+          })
+          .pipe(
+            (write) => (mode === "direct" ? write : eventSink.withProviderBatch(write)),
+            Effect.forkScoped,
+          );
+        yield* Deferred.await(firstCommitted);
+        // The second writer commits after the first. It may run as far as it can
+        // before the first writer resumes.
+        const secondWrite = yield* eventSink
+          .write({
+            events: [
+              threadCreatedEvent({
+                id: "event:foundation-publish-order:second",
+                thread: second,
+                now,
+              }),
+            ],
+          })
+          .pipe(
+            Effect.provideService(Scheduler.MaxOpsBeforeYield, Number.POSITIVE_INFINITY),
+            Effect.forkScoped,
+          );
+        yield* Effect.yieldNow;
+        yield* Deferred.succeed(releaseFirst, undefined);
+        yield* Fiber.join(firstWrite);
+        yield* Fiber.join(secondWrite);
+
+        const sequences = Array.from(yield* Fiber.join(published), (stored) => stored.sequence);
+        assert.deepEqual(
+          sequences,
+          [...sequences].sort((left, right) => left - right),
+        );
+      }).pipe(Effect.provide(layerEventSink));
+    }).pipe(Effect.provide(layerDatabase)),
+);
+
+it.effect(
+  "commits an ordered provider batch atomically and publishes only after the outer commit",
+  () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const store = yield* EventStore.EventStoreV2;
+      const now = yield* DateTime.now;
+      const thread = makeThread(ThreadId.make("thread:single-stream-batch"), now);
+      yield* sink.write({ events: [threadCreatedEvent({ id: "batch-created", thread, now })] });
+      const message = (id: string): OrchestrationV2DomainEvent => ({
+        id: EventId.make(id),
+        type: "message.updated",
+        threadId: thread.id,
+        occurredAt: now,
+        payload: {
+          id: MessageId.make("batch-message"),
+          threadId: thread.id,
+          runId: null,
+          nodeId: null,
+          createdBy: "agent",
+          creationSource: "provider",
+          role: "assistant",
+          text: id,
+          streaming: true,
+          attachments: [],
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      const highWater = yield* sink.latestSequence();
+      const callerError = { _tag: "CallerError" } as const;
+      assert.strictEqual(
+        yield* sink.withProviderBatch(Effect.fail(callerError)).pipe(Effect.flip),
+        callerError,
+      );
+      const failed = yield* sink
+        .withProviderBatch(
+          Effect.gen(function* () {
+            yield* sink.write({ events: [message("batch-duplicate")] });
+            yield* sink.write({ events: [message("batch-duplicate")] });
+          }),
+        )
+        .pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(failed));
+      assert.equal(yield* sink.latestSequence(), highWater);
+      assert.isEmpty((yield* projections.getThreadRecords(thread.id, ["messages"])).messages);
+
+      const firstPublished = yield* Deferred.make<void>();
+      const writesApplied = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const live = yield* sink.stream({ afterSequence: highWater }).pipe(
+        Stream.tap(() => Deferred.succeed(firstPublished, undefined)),
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      const batch = yield* sink
+        .withProviderBatch(
+          Effect.gen(function* () {
+            yield* sink.write({ events: [message("batch-first")] });
+            yield* sink.write({ events: [message("batch-second")] });
+            assert.equal(
+              (yield* projections.getThreadRecords(thread.id, ["messages"])).messages[0]?.text,
+              "batch-second",
+            );
+            yield* Deferred.succeed(writesApplied, undefined);
+            yield* Deferred.await(release);
+          }),
+        )
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* Deferred.await(writesApplied);
+      yield* TestClock.adjust(0);
+      assert.isFalse(yield* Deferred.isDone(firstPublished));
+      assert.isUndefined(yield* Effect.sync(() => batch.pollUnsafe()));
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(batch);
+      const published = yield* Fiber.join(live);
+      assert.deepEqual(
+        Array.from(published, (stored) => stored.event.id),
+        ["batch-first", "batch-second"],
+      );
+      assert.deepEqual(
+        Array.from(yield* store.read({ afterSequence: highWater }).pipe(Stream.runCollect)),
+        Array.from(published),
+      );
+    }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
+);
+
+function nodeComparisonEvent(thread: OrchestrationV2AppThread, now: DateTime.Utc) {
+  const nodeId = NodeId.make(`node:${thread.id}`);
+  return {
+    id: EventId.make(`node-cache:${thread.id}`),
+    type: "node.updated",
+    threadId: thread.id,
+    occurredAt: now,
+    payload: {
+      id: nodeId,
+      threadId: thread.id,
+      runId: null,
+      parentNodeId: null,
+      rootNodeId: nodeId,
+      kind: "assistant_message",
+      status: "running",
+      countsForRun: false,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      runtimeRequestId: null,
+      checkpointScopeId: null,
+      startedAt: now,
+      completedAt: null,
+    },
+  } satisfies OrchestrationV2DomainEvent;
+}
+
+it.effect("commits other threads' writes ahead of a thread's queued provider snapshots", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const [busy, independent] = ["busy", "independent"].map((id) =>
+      makeThread(ThreadId.make(id), now),
+    );
+    yield* sink.write({
+      events: [busy!, independent!].map((thread) =>
+        threadCreatedEvent({ id: `created:${thread.id}`, thread, now }),
+      ),
+    });
+    const highWater = yield* sink.latestSequence();
+    const busyNode = nodeComparisonEvent(busy!, now);
+    const snapshot = {
+      type: "node.updated" as const,
+      driver: providerDriver,
+      node: busyNode.payload,
+    };
+    const started = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const pulled = yield* Deferred.make<void>();
+    let writes = 0;
+    let pulls = 0;
+    const input = yield* Queue.unbounded<typeof snapshot>();
+    const provider = yield* sink
+      .consumeProviderEvents(
+        Stream.fromQueue(input).pipe(
+          Stream.take(3),
+          Stream.tap(() => (++pulls === 3 ? Deferred.succeed(pulled, undefined) : Effect.void)),
+        ),
+        (event) =>
+          Effect.gen(function* () {
+            const id = EventId.make(`busy-provider-${++writes}`);
+            yield* sink.write({ events: [{ ...busyNode, id, payload: event.node }] });
+            if (writes > 1) return;
+            yield* Deferred.succeed(started, undefined);
+            yield* Deferred.await(release);
+          }),
+        Effect.succeed(false),
+        () => Effect.succeed(true),
+      )
+      .pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* Queue.offer(input, snapshot);
+    yield* Deferred.await(started);
+    yield* Queue.offerAll(
+      input,
+      [2, 3].map((n) => ({
+        ...snapshot,
+        node: { ...busyNode.payload, id: NodeId.make(`node:busy:${n}`) },
+      })),
+    );
+    yield* Deferred.await(pulled);
+    yield* TestClock.adjust(0);
+    const writeTo = (event: OrchestrationV2DomainEvent, id: string) =>
+      sink
+        .write({ events: [{ ...event, id: EventId.make(id) }] })
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+    const sameThread = yield* writeTo(
+      { ...busyNode, payload: { ...busyNode.payload, status: "completed", completedAt: now } },
+      "busy-command",
+    );
+    const otherThread = yield* writeTo(nodeComparisonEvent(independent!, now), "independent");
+    const childOfBusy = yield* writeTo(
+      {
+        id: EventId.make("unused"),
+        type: "provider-thread.updated",
+        threadId: independent!.id,
+        driver: providerDriver,
+        providerInstanceId,
+        occurredAt: now,
+        payload: {
+          id: ProviderThreadId.make("provider-thread:busy-child"),
+          driver: providerDriver,
+          providerInstanceId,
+          providerSessionId: null,
+          appThreadId: busy!.id,
+          ownerNodeId: null,
+          nativeThreadRef: null,
+          nativeConversationHeadRef: null,
+          status: "idle",
+          firstRunOrdinal: 1,
+          lastRunOrdinal: 1,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+      },
+      "busy-child",
+    );
+    yield* TestClock.adjust(0);
+    yield* Deferred.succeed(release, undefined);
+    yield* Fiber.join(provider);
+    yield* Fiber.join(sameThread);
+    yield* Fiber.join(otherThread);
+    yield* Fiber.join(childOfBusy);
+    const store = yield* EventStore.EventStoreV2;
+    const events = yield* store.read({ afterSequence: highWater }).pipe(Stream.runCollect);
+    assert.deepEqual(
+      Array.from(events, (stored) => stored.event.id),
+      [
+        "busy-provider-1",
+        "independent",
+        "busy-provider-2",
+        "busy-provider-3",
+        "busy-command",
+        "busy-child",
+      ],
+    );
+  }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
+);
+
+it.effect.each(
+  (["none", "duplicate", "after-write"] as const).flatMap((failure) =>
+    [1, 10].map((streams) => ({ failure, streams })),
+  ),
+)(
+  "shares the writer and isolates failure=$failure across $streams independent consumers",
+  ({ failure, streams }) => {
+    const rollback = failure !== "none";
+    const failedIndex = failure === "after-write" ? 0 : streams - 1;
+    const jobError = { _tag: "InvalidUpdate" } as const;
+    const writes: number[] = [];
+    const tracer = Tracer.make({
+      span(options) {
+        const span = new Tracer.NativeSpan(options);
+        const end = span.end.bind(span);
+        span.end = (time, exit) => {
+          end(time, exit);
+          if (span.name === "orchestrationV2.EventSink.providerBatch" && Exit.isSuccess(exit)) {
+            writes.push(Number(span.attributes.get("orchestration_v2.batch_writes")));
+          }
+        };
+        return span;
+      },
+    });
+    return Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threads = Array.from({ length: streams }, (_, index) =>
+        makeThread(ThreadId.make(`shared:${index}`), now),
+      );
+      yield* sink.write({
+        events: threads.map((thread, index) =>
+          threadCreatedEvent({ id: `created:${index}`, thread, now }),
+        ),
+      });
+      const node = nodeComparisonEvent(threads[0]!, now);
+      yield* sink.write({ events: [node] });
+      const highWater = yield* sink.latestSequence();
+      const store = yield* EventStore.EventStoreV2;
+      const publications = yield* Queue.unbounded<EventId>();
+      yield* sink.stream({ afterSequence: highWater }).pipe(
+        Stream.runForEach((stored) => Queue.offer(publications, stored.event.id)),
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      const pulled = yield* Deferred.make<void>();
+      let arrivals = 0;
+      const inputs = yield* Effect.forEach(threads, () =>
+        Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event, Cause.Done>(),
+      );
+      const consumers = yield* Effect.forEach(inputs, (input, index) =>
+        sink
+          .consumeProviderEvents(
+            Stream.fromQueue(input).pipe(
+              Stream.tap(() =>
+                ++arrivals === streams ? Deferred.succeed(pulled, undefined) : Effect.void,
+              ),
+            ),
+            (raw) =>
+              raw.type === "message.updated"
+                ? Effect.gen(function* () {
+                    if (failure === "after-write" && index !== failedIndex) {
+                      // The failed snapshot's node write rolled back with its savepoint.
+                      assert.equal(
+                        (yield* projections.getNode(node.threadId, node.payload.id))?.status,
+                        "running",
+                      );
+                    }
+                    yield* sink.write({
+                      events: [
+                        {
+                          id: EventId.make(
+                            failure === "duplicate" && index === failedIndex
+                              ? "created:0"
+                              : `shared-event:${index}`,
+                          ),
+                          threadId: raw.message.threadId,
+                          occurredAt: DateTime.add(now, { minutes: index + 1 }),
+                          type: "message.updated",
+                          payload: raw.message,
+                        },
+                        ...(failure === "after-write" && index === failedIndex
+                          ? [
+                              {
+                                ...node,
+                                id: EventId.make("rolled-back-node"),
+                                occurredAt: DateTime.add(now, { hours: 1 }),
+                                payload: {
+                                  ...node.payload,
+                                  status: "completed" as const,
+                                  completedAt: now,
+                                },
+                              },
+                            ]
+                          : []),
+                      ],
+                    });
+                    if (failure === "after-write" && index === failedIndex)
+                      return yield* Effect.fail(jobError);
+                  })
+                : Effect.void,
+            Effect.succeed(false),
+            () => Effect.succeed(true),
+          )
+          .pipe(Effect.exit, Effect.forkScoped({ startImmediately: true })),
+      );
+      for (let index = 0; index < threads.length; index++) {
+        yield* Queue.offer(inputs[index]!, {
+          type: "message.updated",
+          driver: providerDriver,
+          message: {
+            id: MessageId.make(`message:${index}`),
+            threadId: threads[index]!.id,
+            runId: null,
+            nodeId: null,
+            createdBy: "agent",
+            creationSource: "provider",
+            role: "assistant",
+            text: `stream:${index}`,
+            streaming: true,
+            attachments: [],
+            createdAt: now,
+            updatedAt: now,
+          },
+        });
+      }
+      yield* Deferred.await(pulled);
+      yield* Effect.forEach(inputs, Queue.end, { discard: true });
+      const exits = yield* Effect.forEach(consumers, Fiber.join);
+      if (rollback) {
+        const exit = exits[failedIndex]!;
+        assert.isTrue(Exit.isFailure(exit));
+        if (failure === "after-write" && Exit.isFailure(exit))
+          assert.strictEqual(Cause.squash(exit.cause), jobError);
+      }
+      yield* TestClock.adjust(0);
+      const replay = Array.from(
+        yield* store.read({ afterSequence: highWater }).pipe(Stream.runCollect),
+      );
+      assert.deepEqual(
+        replay.length === 0 ? [] : Array.from(yield* Queue.takeN(publications, replay.length)),
+        replay.map((stored) => stored.event.id),
+      );
+      assert.equal(yield* Queue.size(publications), 0);
+      assert.deepEqual(writes, rollback && streams === 1 ? [] : [streams - (rollback ? 1 : 0)]);
+      assert.equal(yield* sink.latestSequence(), highWater + streams - (rollback ? 1 : 0));
+      const sql = yield* SqlClient.SqlClient;
+      // The shared commit records the projection cursor once, at its last event.
+      assert.deepEqual(
+        yield* sql`SELECT last_sequence FROM orchestration_v2_projection_metadata
+          WHERE projection_name = 'thread-projections'`,
+        [{ last_sequence: yield* sink.latestSequence() }],
+      );
+      for (let index = 0; index < threads.length; index++) {
+        const failed = rollback && index === failedIndex;
+        assert.lengthOf(
+          (yield* projections.getThreadRecords(threads[index]!.id, ["messages"])).messages,
+          failed ? 0 : 1,
+        );
+        // Each Thread's recency moves with its own committed snapshot and not a rolled-back one.
+        assert.equal(
+          DateTime.toEpochMillis((yield* projections.getThread(threads[index]!.id)).updatedAt),
+          DateTime.toEpochMillis(failed ? now : DateTime.add(now, { minutes: index + 1 })),
+        );
+      }
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.fresh(layerTest)),
+      Effect.withTracer(tracer),
+      Effect.withTracerEnabled(true),
+    );
+  },
 );

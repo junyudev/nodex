@@ -41,7 +41,9 @@ enrolled desktops; port `0` chooses a new ephemeral port after a Core restart. S
 or its service manager. Shutdown releases producers and execution before the Core
 generation and host lease, logs that the host stopped and exits 0; a teardown
 failure is logged and exits non-zero so the service manager can restart it. A
-second host for the same home is refused.
+second host for the same home is refused. The same lease keeps a personal Profile
+to one execution owner, its Desktop or its background Host; status reports which
+kind of host holds a home as `mode`, `space` or `personal`.
 
 ```sh
 nodex serve invite --home /srv/nodex/team

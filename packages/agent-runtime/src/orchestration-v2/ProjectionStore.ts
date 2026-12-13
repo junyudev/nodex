@@ -1546,6 +1546,31 @@ export class ProjectionStoreV2 extends Context.Service<ProjectionStoreV2, Projec
   "nodex/runtime/orchestration-v2/ProjectionStore/ProjectionStoreV2",
 ) {}
 
+/**
+ * Thread `updated_at` bumps that the enclosing commit writes once per Thread, after its last
+ * event, with `writeThreadTouches`. Each bump rewrites the Thread row and its recency index, so a
+ * commit of many events would otherwise pay for both once per event. Reads inside that commit see
+ * a Thread's `updatedAt` as of its last row rewrite.
+ */
+export class DeferredThreadTouches extends Context.Reference<Map<ThreadId, string> | undefined>(
+  "nodex/runtime/orchestration-v2/ProjectionStore/DeferredThreadTouches",
+  { defaultValue: () => undefined },
+) {}
+
+export const writeThreadTouches = (
+  sql: SqlClient.SqlClient,
+  touches: ReadonlyMap<ThreadId, string>,
+) =>
+  Effect.forEach(
+    touches,
+    ([threadId, updatedAt]) => sql`
+      UPDATE orchestration_v2_projection_threads
+      SET updated_at = ${updatedAt}
+      WHERE thread_id = ${threadId}
+    `,
+    { discard: true },
+  );
+
 export const ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION = 2;
 
 function hasOrphanedRunningProviderTurn(
@@ -3421,6 +3446,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           case "thread.interaction-mode-updated":
           case "thread.model-selection-updated":
           case "thread.provider-switched": {
+            // The row below assigns its own `updated_at`; a pending bump would overwrite it later.
+            (yield* DeferredThreadTouches)?.delete(event.payload.id);
             if (event.type === "thread.deleted")
               yield* sql`DELETE FROM orchestration_v2_side_chat_contexts WHERE thread_id = ${event.threadId}`;
             const previousProject =
@@ -4565,11 +4592,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           event.type !== "thread.model-selection-updated" &&
           event.type !== "thread.provider-switched"
         ) {
-          yield* sql`
-            UPDATE orchestration_v2_projection_threads
-            SET updated_at = ${DateTime.formatIso(event.occurredAt)}
-            WHERE thread_id = ${event.threadId}
-          `;
+          const updatedAt = DateTime.formatIso(event.occurredAt);
+          const deferred = yield* DeferredThreadTouches;
+          if (deferred !== undefined) deferred.set(event.threadId, updatedAt);
+          else yield* writeThreadTouches(sql, new Map([[event.threadId, updatedAt]]));
         }
       }).pipe(
         Effect.mapError(

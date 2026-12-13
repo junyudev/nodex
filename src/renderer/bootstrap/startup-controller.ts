@@ -10,10 +10,11 @@ const REVEAL_DEADLINE_MS = 3_000;
 
 const PHASE_ORDER: Record<AppInitializationStep["phase"], number> = {
   opening: 0,
-  migrating: 1,
-  opening_workspace: 2,
-  done: 3,
-  failed: 4,
+  taking_over: 1,
+  migrating: 2,
+  opening_workspace: 3,
+  done: 4,
+  failed: 5,
 };
 
 interface StartupElements {
@@ -241,7 +242,8 @@ export function startStartupController(localeReady: Promise<void>): StartupContr
     })
     .catch(() => {
       if (disposed) return;
-      renderStep({ phase: "failed" });
+      // Main's failure step may already say why; the activation failure must not erase it.
+      if (latestStep.phase !== "failed") renderStep({ phase: "failed" });
       api.reportInitializationReady?.({
         durationMs: performance.now() - startedAt,
         outcome: "failed",

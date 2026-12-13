@@ -7,6 +7,43 @@ during restart so the previous Runtime can finish shutting down. If the Profile
 stays busy, Nodex identifies the writer by PID and, when available, start time.
 Quit the other Nodex before trying again.
 
+One Host at a time owns a Profile's execution: its Agents, Automations and Inbox
+dispatch. Nodex owns it from before its Core starts until after its Agent
+Runtime and Core have stopped, and never runs them beside another process that owns
+the Profile.
+
+### Keep Agents working after Nodex quits
+
+**Settings → General → Keep Agents working after Nodex quits** (macOS, off by default)
+decides what quitting does. Off, quitting stops Agents and the next start continues
+their replies. On, once Nodex has quit and its own Agents and Core have stopped, a
+background Host takes the Profile. It continues the replies that were running, runs
+the follow-ups queued behind them, delegated and background work, Automations,
+Inbox dispatch and snoozed chats coming back, and serves phones over Remote access. Like Nodex, it
+starts Agent execution only when there is work. It runs Agents that sign in through
+their own command line, such as Codex and Claude Code, with the person's login shell
+environment and Projects' local folders. Agents whose credentials Nodex keeps
+encrypted, such as API key connections and Agent environment secrets, Nodex models,
+Browser, Computer Use and other desktop tools wait until Nodex opens; a reply that
+needs them fails with its reason. The background Host shows no notifications.
+Updates that install as Nodex quits, restarts Nodex performs itself, and a shutdown
+or logout of the computer leave the Agents to the next start instead.
+
+macOS runs the background Host for the current login session: it restarts after a
+crash, never starts at login on its own, and ends when Nodex takes the Profile back.
+After three failures within ten minutes it stops trying, and the Agents continue
+when Nodex next opens.
+Its output goes to `logs/background-host.log` in the Profile beside Nodex's own logs.
+
+Opening Nodex takes the Profile back. The background Host stops its Agents the way
+quitting Nodex does, recording which replies to continue, while the startup window
+shows `Taking over from Agents working in the background…`; Nodex then continues
+those replies. If the background Host has not handed the Profile back after 30
+seconds, Nodex does not open beside it: the startup window says the Agents in the
+background didn't stop and offers `Restart Nodex`. A Profile owned by any other
+process, such as a team Space's Host, is never stopped: Nodex says that another
+process runs this Profile's Agents instead of opening.
+
 ## Session execution references
 
 A Session may have one external execution reference identifying its runtime and root
@@ -237,15 +274,17 @@ minutes after the first hour, for as long as it takes. A busy or overloaded serv
 including a model at capacity, retries after 10 and 30 seconds and then 2, 5, 10, 15 and
 30 minutes, outlasting an hour-long incident. A request rate limit waits for the reset
 time the Agent reports, up to an hour, or retries after 1, 5, 15 and 30 minutes. An Agent
-process that stopped mid-reply, or whose event stream closed, resumes after 5 seconds,
-30 seconds, 2 minutes and 10 minutes. Sign-in, usage limits, context allowance, policy
-refusals, invalid requests, configured turn or budget limits and a conversation the Agent
-cannot reopen never retry automatically. Each recovery streak has its own budget and ends
+process that stopped mid-reply while Nodex kept running, or whose event stream closed, resumes
+after 5 seconds, 30 seconds, 2 minutes and 10 minutes. Sign-in, usage limits, context
+allowance, policy refusals, invalid requests, configured turn or budget limits and a
+conversation the Agent cannot reopen never retry automatically. Each recovery streak has its own budget and ends
 when the Agent produces output again; a reply that runs out of budget fails with the last
 cause. A failure no evidence explains ends the reply at once with its cause instead of
 retrying blindly, so the user or the delegating Agent decides what to do next. One
 classification of each failure's cause decides whether it retries and how the
-transcript, task cards and `task_status` name it. The schedule survives restarting Nodex.
+transcript, task cards and `task_status` name it. A recovery already scheduled when Nodex
+stops keeps its schedule and runs after Nodex starts again; a reply that was running when Nodex
+stopped resumes as described in [When Nodex stops mid-reply](#when-nodex-stops-mid-reply).
 
 Stop ends a recovering reply immediately. A new message, a steer or a change of model or
 Agent while a reply is recovering starts the next attempt at once with that input,
@@ -286,6 +325,40 @@ the admission receipt, and a newer Run or changed native conversation fences sta
 recovery. A completed maintenance boundary can resume its pending retry after Runtime
 restart. Recovery retains prior Runs and transcript history; editing and branching
 remain separate operations.
+
+### When Nodex stops mid-reply
+
+Quitting, installing an update, Nodex restarting itself after a failure, replacing an
+unresponsive execution process and a crash all stop the Agent processes a running reply uses, so
+that reply cannot go on inside the same turn. It ends where it stopped: its unfinished steps show
+as stopped, approvals and questions that needed the live Agent close, and background work the
+Agent left running stops. A question the Agent asked as a message stays answerable.
+
+When Nodex starts again, it resumes each cut reply as a new turn in the same conversation, with
+the same Agent and model. A compact **Nodex restarted and resumed this turn** row opens that turn;
+its detail is what the Agent was told: to continue where it left off, naming any background work
+the stop ended. A delegated task resumes the same way; one that does not resume ends, so the Agent
+that delegated it is not left waiting.
+
+Nodex leaves a cut reply for the person instead when:
+
+- the reply had not reached the Agent yet;
+- the person had asked it to stop, or sent something newer first;
+- the chat is archived, deleted, settled or snoozed;
+- it was waiting on the person for an approval, a question or a secret;
+- the Agent had already finished, failed or been interrupted when Nodex stopped;
+- the chat now uses another Agent, its model is no longer allowed, or the Agent is turned off for
+  the Project;
+- it was a maintenance command such as `/compact` or `/logout`;
+- failures cut it a fourth time in a row. A crash, or Nodex stopping because something failed,
+  counts once; quitting, updating and other stops someone asked for don't count and start the
+  count over. Without this limit, a reply that makes Nodex fail would make it restart forever.
+
+Messages queued behind a cut reply are held while Nodex is stopped. When the reply resumes, they
+follow it in order, as if it had never stopped: a Stop or failure of the resumed reply holds them
+again, as it would any queue. When Nodex leaves the reply for the person, its queue stays held
+for the person to resume. A paused chat is not cut: Pause already stopped it, and Resume continues
+it as usual.
 
 ## Profile access and execution identity
 
@@ -513,7 +586,11 @@ Side chats of the promoted chat stay attached to it.
 
 Deleting a side chat retires its execution and deletes its own side chats.
 The Agent Runtime owner commits ordinary Session deletion and cleans up native history where
-the Agent supports deletion. Deleting its source also deletes attached
+the Agent supports deletion. Within the hour, and once the deletion's own cleanup has finished, it
+also purges the chat's history from the execution store: its transcript, messages, requests,
+plans, handoffs, delegated tasks, attachment references and search history, and its title. A
+tombstone keeps the chat's identity and deletion. A deleted chat that a live fork still shows keeps
+its history until that fork is deleted too. Deleting its source also deletes attached
 side chats; archiving the source keeps them attached. Existing side-chat bindings recover as
 attached children after restart. Execution-root restore reconciliation excludes side chats
 so it never adopts them as ordinary catalog Sessions. If a binding’s captured Runtime Thread
@@ -600,7 +677,8 @@ completion wakes from continuing the conversation.
 Queue observation reads at most 25 user-message metadata rows per page with canonical Run and
 message identities. An open queue hydrates bounded previews only for its visible page; editing
 explicitly reads that message. Collapsed queues and controls do not load prompts. A held queue
-remains paused until an explicit queue command resumes it. Sending a queued message while the
+remains paused until an explicit queue command resumes it, unless a restart held it behind a reply
+that Nodex then resumes ([When Nodex stops mid-reply](#when-nodex-stops-mid-reply)). Sending a queued message while the
 chat is idle resumes the queue from that message; the others follow in their order.
 
 The initial window admits at most five user Turns and 500 distinct items. Its complete
@@ -1752,8 +1830,10 @@ unresponsive, other requests are still sent, passive reads such as Session rows 
 surfaces read again and retry what failed once the process answers. Neither lag nor silence ever
 ends the process, because the Agents it serves may still be working. Every window shows "Agent
 execution isn't responding" with a Restart action for as long as this lasts. Restart is the
-person's explicit decision: it replaces the process, ends its pending requests, lets its replies
-recover as they do when any shared process stops, and spends none of the recovery budget.
+person's explicit decision: it replaces the process, ends its pending requests, resumes the
+replies it cut as described in [When Nodex stops mid-reply](#when-nodex-stops-mid-reply), and
+spends none of the recovery budget. A process too stuck to stop on request is ended, which counts
+as a crash for the replies it cut.
 
 The process runs only while needed. It stops after three quiet minutes once it reports no
 active Run, pending question, live delegated or background task, delegated result waiting to

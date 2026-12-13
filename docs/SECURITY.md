@@ -38,6 +38,17 @@ outer Nodex startup wrappers to the recorded user files, and restores its own
 routing after user startup. Launching Nodex inside another Agent shell must not
 route the inner Agent's CLI to the outer Profile. See [Agent shell routing](CLI.md#agent-shell-routing).
 
+A personal Profile's background Host, which keeps Agents working after Nodex quits, runs as the same
+OS user with the same Profile authority as its Desktop and no network listener of its own; Core
+keeps serving the Profile's own Remote access. It never opens the secrets Nodex seals with the
+system keychain through Electron: API key connections, Agent environment secrets and the Nodex
+account stay sealed, and the Agents that need them wait for Nodex. Its launchd job is a private
+owner-only file in the Profile's runtime directory and carries only build selection and locale
+variables; Agents receive the person's login shell environment when they start, as they do from
+Nodex. The Desktop stops only a background Host whose lease and status records name the same
+process; it never signals a process it cannot identify that way. See
+[Reliability](RELIABILITY.md#profile-execution-ownership).
+
 ## Team transport threat model
 
 HTTPS adds untrusted network peers and potentially hostile Members to the local

@@ -40,10 +40,13 @@ Nodex verifies the bundled package during startup in the background. Codex featu
 report availability separately from Workbench readiness.
 
 Ordinary startup stays quiet however long it takes: the mark alone signals that Nodex is opening,
-and only assistive technology hears `Opening Nodex…`. Visible status copy is reserved for real
-local-data work. A Store migration immediately shows `Updating local data…`; when trustworthy
-progress is available, the integer percentage never moves backward. The copy clears as soon as the
-Store is ready. Status copy appears below the mark without moving it off center.
+and only assistive technology hears `Opening Nodex…`. Visible status copy is reserved for work the
+person waits on. While Agents that kept working after Nodex quit hand the Profile back, the window
+shows `Taking over from Agents working in the background…` (see
+[Agent Runtime behavior](agent-runtime-behavior.md#keep-agents-working-after-nodex-quits)). A Store
+migration immediately shows `Updating local data…`; when trustworthy progress is available, the
+integer percentage never moves backward. The copy clears as soon as the Store is ready. Status copy
+appears below the mark without moving it off center.
 
 The full Workbench loads only after global initialization and that window's activation gate are
 both ready. The reply that opens the gate carries everything the renderer needs to start: the
@@ -88,7 +91,9 @@ profiling is best effort and cannot prevent startup or replace the original fail
 ## Failure and recovery
 
 Core, Store, capability-graph, or renderer-import failure retains the Nodex mark in the same window,
-announces an alert, and offers `Restart Nodex`. Restart relaunches the application through the
+announces an alert, and offers `Restart Nodex`. When the failure is one the person can act on, the
+title and detail say which: Agents in the background that did not stop in time, or another process
+that runs this Profile's Agents. Restart relaunches the application through the
 scoped shutdown path. Closing the last failed window quits instead of leaving a windowless process;
 Dock activation focuses the failure window. After a background launch fails, the Dock icon or
 Windows tray opens the recovery window. A native error dialog is reserved for failures that prevent

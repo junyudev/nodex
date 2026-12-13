@@ -11,6 +11,8 @@ export function resolveSettingsHostPresentation(platform: string) {
     browserControl: platform === "win32" || capabilities.browserControl,
     appUpdates: capabilities.autoUpdate,
     launchAtLogin: platform === "darwin" || platform === "win32" || platform === "windows",
+    /** Agents can keep working after Nodex quits. */
+    backgroundAgents: capabilities.backgroundAgents,
     /** Mini's floating panel, over other apps. */
     mini: platform === "darwin" || platform === "win32" || platform === "windows",
   };

@@ -145,7 +145,7 @@ type ResolveCodexRuntimeOptions = {
   isPackaged: boolean;
   environment?: Readonly<Record<string, string | undefined>>;
   nodexHome?: string;
-  headless?: boolean;
+  headless?: "space" | "personal";
   appBuildVersion?: string;
   projectRootPath?: string;
   resourcesPath?: string;
