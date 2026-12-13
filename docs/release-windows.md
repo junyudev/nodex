@@ -88,10 +88,15 @@ the new Desktop opens, subject to the normal ownership check and takeover consen
 
 Install-over moves the old installation out of its registered path with one
 same-volume directory rename. Maintenance uses Windows paths that support
-deep runtime trees, then removes the retired payload. If the rename fails, the
-old payload stays in place. If cleanup fails after the rename, the maintenance log
-records the retired directory and replacement can continue. A standalone
-uninstaller removes its installation in place.
+deep runtime trees, then removes the retired payload. Windows refuses the rename
+while any program holds a file or directory beneath the installation open,
+including as its working directory. Scanners briefly open the executables of
+processes that just exited, so a blocked rename is retried for up to 30 seconds.
+The maintenance log names each program holding the installation and the first
+path it holds, and a rename still refused after that names them in the failure.
+If the rename fails, the old payload stays in place. If cleanup fails after the
+rename, the maintenance log records the retired directory and replacement can
+continue. A standalone uninstaller removes its installation in place.
 
 Silent maintenance retains its latest stage and timed maintenance diagnostics in
 `%LOCALAPPDATA%\Nodex\installer-maintenance.log`, outside the Profile and installed
@@ -273,6 +278,10 @@ Main shutdown sequence, including the Core drain, and records the Core exit time
 relaunches Desktop and force-terminates only Main, proving the same detached Core
 still answers authenticated health requests without Desktop. It installs over
 that running generation within three minutes, relaunches the installed app, and
+updates it with the app's own silent relaunching command while another program
+holds a directory beneath the installation. That program releases it only after
+the retirement has been blocked for longer than the uninstaller's own retries,
+so the update must wait it out and its log must name the holder. The probe then
 force-terminates Main again before silently uninstalling with Core still running,
 using the same installer budget. Core's idle window exceeds that budget so the probe cannot
 pass by waiting for idle shutdown. It checks the stopped Core PIDs, installation,
