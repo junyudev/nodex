@@ -38,7 +38,7 @@ export function runSessionSearchWorker(filename: string) {
           SqlClient.SqlClient,
         );
         const writer = Context.get(
-          yield* Layer.build(NodeSqliteClient.layer({ filename })),
+          yield* Layer.build(NodeSqliteClient.layer({ filename, checkpointedElsewhere: true })),
           SqlClient.SqlClient,
         );
         // The Runtime coordinates local writers asynchronously. A competing process may still hold SQLite.

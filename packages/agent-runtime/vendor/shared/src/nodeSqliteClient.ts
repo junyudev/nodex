@@ -18,6 +18,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Scheduler from "effect/Scheduler";
 import * as Predicate from "effect/Predicate";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -34,11 +35,16 @@ const ATTR_DB_SYSTEM_NAME = "db.system.name";
 export interface SqliteClientConfig {
   readonly filename: string;
   /**
-   * File databases only. The writer and two read lanes each run on their own worker thread, so
-   * SQLite I/O, commits and checkpoints never block the calling thread. Reads require WAL and fall
-   * back to the writer if a reader cannot start.
+   * File databases only. The writer, its WAL checkpoints and two read lanes each run on their own
+   * worker thread, so SQLite I/O never blocks the calling thread and commits never wait for a
+   * checkpoint's sync. Reads require WAL and fall back to the writer if a reader cannot start.
    */
   readonly workerConnections?: boolean;
+  /**
+   * A second writer to a database whose worker-backed client checkpoints beside its writes. Its
+   * commits then leave checkpoints to that worker and copy the WAL only as the same backstop.
+   */
+  readonly checkpointedElsewhere?: boolean;
   readonly workerStartupTimeout?: Duration.Input;
   readonly readonly?: boolean | undefined;
   readonly allowExtension?: boolean | undefined;
@@ -185,13 +191,18 @@ const hasLargeBinding = (params: ReadonlyArray<unknown>): boolean => {
 const PREPARE_CACHE_SIZE = 1024;
 
 /**
- * Every connection keeps statement journals and sort spills in memory: on disk they are files
- * created and unlinked per statement, which wrote over a quarter of the execution store's bytes.
  * The WAL is copied back into the database once it holds about 32 MiB (the size it is truncated
  * to), so a page rewritten by many commits is written to the database once per checkpoint, not
  * once per thousand pages of WAL.
  */
-const CONNECTION_PRAGMAS = "PRAGMA temp_store = MEMORY; PRAGMA wal_autocheckpoint = 8192;";
+const CHECKPOINT_FRAMES = 8192;
+
+/**
+ * Every connection keeps statement journals and sort spills in memory: on disk they are files
+ * created and unlinked per statement, which wrote over a quarter of the execution store's bytes.
+ * A single connection checkpoints its own WAL; a worker-backed writer hands that to its own thread.
+ */
+const CONNECTION_PRAGMAS = `PRAGMA temp_store = MEMORY; PRAGMA wal_autocheckpoint = ${CHECKPOINT_FRAMES};`;
 
 const defineStoredTextFunctions = (db: NodeSqlite.DatabaseSync) => {
   // The read-only worker also registers this function when opening its connection.
@@ -353,6 +364,7 @@ const startConnectionWorker = (
   options: SqliteClientConfig,
   role: WorkerRole,
   onStop: (worker: ConnectionWorker) => void,
+  onReply?: () => void,
 ): ConnectionWorker => {
   const worker = new NodeWorkerThreads.Worker(connectionWorkerSource, {
     eval: true,
@@ -406,6 +418,7 @@ const startConnectionWorker = (
     if (request === undefined) return;
     pending.delete(reply.id);
     if (pending.size === 0) worker.unref();
+    onReply?.();
     request.resume(reply);
   });
   const label = role === "reader" ? "Database reader" : "Database writer";
@@ -507,13 +520,142 @@ const startConnectionWorker = (
 const startupTimeoutOf = (options: SqliteClientConfig) =>
   Duration.fromInputUnsafe(options.workerStartupTimeout ?? Duration.seconds(10));
 
+/**
+ * A checkpoint copies WAL frames into the database and syncs both files. On the writer's thread
+ * every write would wait for those syncs, so a separate connection checkpoints beside the writes
+ * once the WAL holds CHECKPOINT_FRAMES. Frames committed during a checkpoint are copied every
+ * CHECKPOINT_CATCH_UP_MS until none remain, because only then can the writer's next commit restart
+ * the WAL and cut the file back to its size limit. A reader pinning the WAL stops that progress, and
+ * the next write retries instead of a timer loop.
+ */
+const CHECKPOINT_CATCH_UP_MS = 100;
+const CHECKPOINT_NOTIFY_MS = 50;
+// If the worker falls behind or stops, the writer checkpoints itself, delaying only writes.
+const WRITER_BACKSTOP_FRAMES = 4 * CHECKPOINT_FRAMES;
+
+const checkpointWorkerSource = `
+const { parentPort, workerData } = require("node:worker_threads");
+const { DatabaseSync } = require("node:sqlite");
+let db;
+let frames;
+let passive;
+let catchUp;
+const check = (force) => {
+  if (db === undefined) {
+    db = new DatabaseSync(workerData.filename);
+    db.exec("PRAGMA busy_timeout = 5000;");
+    // macOS only reaches the disk through the drive's cache with F_FULLFSYNC.
+    db.exec("PRAGMA checkpoint_fullfsync = ON;");
+    frames = db.prepare("PRAGMA wal_checkpoint(NOOP)");
+    passive = db.prepare("PRAGMA wal_checkpoint(PASSIVE)");
+  }
+  const before = frames.get();
+  let state = before;
+  if (state.log - state.checkpointed >= workerData.frames || (force && state.log > state.checkpointed)) {
+    passive.get();
+    state = frames.get();
+  }
+  const progressed = !force || state.checkpointed > before.checkpointed;
+  if (catchUp === undefined && state.checkpointed > 0 && state.log > state.checkpointed && progressed) {
+    catchUp = setTimeout(() => {
+      catchUp = undefined;
+      run(true);
+    }, workerData.catchUpMs);
+  }
+};
+const run = (force) => {
+  try {
+    check(force);
+  } catch (error) {
+    parentPort.postMessage({ type: "failed", message: String(error && error.message ? error.message : error) });
+  }
+};
+parentPort.on("message", () => run(false));
+`;
+
+const sqliteVersion = () => {
+  const db = new NodeSqlite.DatabaseSync(":memory:");
+  try {
+    return String(db.prepare("SELECT sqlite_version() AS version").get()?.version);
+  } finally {
+    db.close();
+  }
+};
+
+/** Returns the writer's reply notification, or undefined when the writer checkpoints alone. */
+const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
+  const warn = (reason: string) =>
+    Effect.logWarning("SQLite checkpoint worker unavailable; the writer checkpoints its own WAL", {
+      reason,
+    });
+  const version = sqliteVersion();
+  const [major = 0, minor = 0] = version.split(".").map(Number);
+  // Older SQLite treats NOOP as PASSIVE, so counting frames would checkpoint on every write.
+  if (major < 3 || (major === 3 && minor < 51)) {
+    yield* warn(`SQLite ${version} has no NOOP checkpoint`);
+    return undefined;
+  }
+  const started = yield* Effect.try(
+    () =>
+      new NodeWorkerThreads.Worker(checkpointWorkerSource, {
+        eval: true,
+        name: "sqlite-checkpoint",
+        workerData: { filename, frames: CHECKPOINT_FRAMES, catchUpMs: CHECKPOINT_CATCH_UP_MS },
+      }),
+  ).pipe(Effect.result);
+  if (Result.isFailure(started)) {
+    yield* warn(String(started.failure));
+    return undefined;
+  }
+  const worker = started.success;
+  const runFork = Effect.runForkWith(yield* Effect.context<never>());
+  let stopped = false;
+  const stop = (reason: string) => {
+    if (stopped) return;
+    stopped = true;
+    void worker.terminate();
+    runFork(warn(reason));
+  };
+  worker.on("message", (message: { readonly type?: unknown; readonly message?: unknown }) => {
+    if (message?.type === "failed") stop(String(message.message));
+  });
+  worker.on("error", (cause) => stop(cause.message));
+  worker.on("exit", (code) => stop(`exited with code ${code}`));
+  // Attaching the "message" listener refs the worker port, so unref after listeners are registered.
+  worker.unref();
+  yield* Effect.addFinalizer(() =>
+    Effect.promise(() => {
+      stopped = true;
+      return worker.terminate();
+    }),
+  );
+  let scheduled = false;
+  return () => {
+    if (stopped || scheduled) return;
+    scheduled = true;
+    // Replies in one window share a check, which also covers the window's last write.
+    setTimeout(() => {
+      scheduled = false;
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
+      if (!stopped) worker.postMessage(0);
+    }, CHECKPOINT_NOTIFY_MS);
+  };
+});
+
 /** The primary connection of a worker-backed file database; it opens before the client exists. */
 const makeWriter = Effect.fnUntraced(function* (options: SqliteClientConfig) {
   const openFailure = (message: string, codes?: FailureCodes) =>
     failed(Object.assign(new Error(message), codes), workerFailureMessages.open, "open");
+  let checkpointAfterReply: (() => void) | undefined;
   const writer = yield* Effect.acquireRelease(
     Effect.try({
-      try: () => startConnectionWorker(options, "writer", () => {}),
+      try: () =>
+        startConnectionWorker(
+          options,
+          "writer",
+          () => {},
+          () => checkpointAfterReply?.(),
+        ),
       catch: (cause) => openFailure(String(cause)),
     }),
     (writer) => Effect.promise(writer.close),
@@ -530,6 +672,14 @@ const makeWriter = Effect.fnUntraced(function* (options: SqliteClientConfig) {
     const { type: _type, message, ...codes } = startup.value;
     return yield* openFailure(message, codes);
   }
+  // Started after the writer, so it stops first and the writer's close can checkpoint the rest.
+  checkpointAfterReply = yield* startCheckpointWorker(options.filename);
+  if (checkpointAfterReply !== undefined)
+    for (const pragma of [
+      `PRAGMA wal_autocheckpoint = ${WRITER_BACKSTOP_FRAMES}`,
+      "PRAGMA checkpoint_fullfsync = ON",
+    ])
+      yield* writer.connection.executeUnprepared(pragma, [], undefined);
   return writer.connection;
 });
 
@@ -623,6 +773,8 @@ const make = Effect.fn("makeWithDatabase")(function* (
         });
         defineStoredTextFunctions(opened);
         opened.exec(CONNECTION_PRAGMAS);
+        if (options.checkpointedElsewhere === true)
+          opened.exec(`PRAGMA wal_autocheckpoint = ${WRITER_BACKSTOP_FRAMES};`);
         return opened;
       },
       catch: (cause) =>

@@ -593,7 +593,11 @@ The execution store's write cost is proportional to what changed. A projection w
 the columns whose values changed, so an update leaves unrelated indexes alone and an unchanged
 item writes nothing. Code-owned row limits and event types are part of the statement text, so a
 prepared statement is never compiled again before it runs, and every connection keeps statement
-journals in memory and checkpoints at about 32 MiB of WAL. Chat search indexes each message and
+journals in memory. A separate connection checkpoints beside the writer once the WAL holds about
+32 MiB, so a page rewritten by many commits is copied into the database once per checkpoint and no
+commit waits for the checkpoint's sync; the writer checkpoints itself only as a backstop at four
+times that size. Checkpoints flush the drive's cache, so what they copy survives power loss; the
+commits since the last checkpoint are what a crash of the computer can lose. Chat search indexes each message and
 command separately, so a change re-indexes only what it touched. Tests gate the WAL pages a
 representative update costs and fail when a statement is compiled again; see
 [ADR 0094](adr/0094-agents-keep-working-through-restarts-and-store-each-fact-once.md) for the direction

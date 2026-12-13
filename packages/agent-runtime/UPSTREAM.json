@@ -27,6 +27,10 @@
     {
       "revision": "a68c367e4ff3d31a4a43493f6b22f83de1c6eb35",
       "scope": "Restart continuation process-loss count that requested stops do not spend, retained past outbox pruning"
+    },
+    {
+      "revision": "e82f9db23ffa33645ca250d5a79c5d903de68643",
+      "scope": "WAL checkpoints on a separate connection with a writer backstop, notified once per 50 ms of writer replies"
     }
   ]
 }
