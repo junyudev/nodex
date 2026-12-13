@@ -19,6 +19,20 @@ const BEHIND_SHADE = [
 ];
 const ROW_TRANSITION = { default: MINI_STACK_SPRING, opacity: MINI_FADE };
 
+/**
+ * The unfolded list scrolls inside a 2rem gutter (`-m-8 p-8`) that keeps the cards' shadows in view.
+ * While more cards lie beyond an edge, that edge's whole gutter is clear and the cards fade out over
+ * the list's own outer 1.5rem, so nothing scrolls under the stack's controls or the dock beside it;
+ * an edge with nothing beyond keeps its card's shadow. The scroll timeline's fade lengths only say
+ * whether cards lie beyond an edge, as `min` turns any of it into the full gutter. The timeline
+ * counts from where the flow starts, the dock's side, so the mask runs with the flow: up when Mini
+ * grows up from the bottom edge.
+ */
+const SCROLL_EDGES = {
+  down: "vertical-scroll-fade-mask [mask-image:linear-gradient(to_bottom,transparent_min(2rem,calc(var(--top-fade)*100)),#000_min(3.5rem,calc(var(--top-fade)*175)),#000_calc(100%_-_min(3.5rem,calc(var(--bottom-fade)*175))),transparent_calc(100%_-_min(2rem,calc(var(--bottom-fade)*100))))]",
+  up: "vertical-scroll-fade-mask [mask-image:linear-gradient(to_top,transparent_min(2rem,calc(var(--top-fade)*100)),#000_min(3.5rem,calc(var(--top-fade)*175)),#000_calc(100%_-_min(3.5rem,calc(var(--bottom-fade)*175))),transparent_calc(100%_-_min(2rem,calc(var(--bottom-fade)*100))))]",
+} as const;
+
 /** A start and the chat it becomes are one card as it moves. */
 export const miniCardPresence = (card: MiniCard): string =>
   card.kind === "starting" ? `chat:${card.sessionId}` : card.key;
@@ -73,7 +87,10 @@ export function MiniStack({
         stacked && (bottom ? "pt-2.5" : "pb-2.5"),
         // Keep shadows inside the scroll viewport while aligning the actual cards.
         expanded &&
-          "vertical-scroll-fade-mask hide-scrollbar pointer-events-none -m-8 overflow-y-auto overscroll-contain p-8 [--edge-fade-distance:2rem] *:pointer-events-auto",
+          cn(
+            "hide-scrollbar pointer-events-none -m-8 overflow-y-auto overscroll-contain p-8 *:pointer-events-auto",
+            bottom ? SCROLL_EDGES.up : SCROLL_EDGES.down,
+          ),
       )}
       style={expanded ? { maxHeight } : undefined}
     >
