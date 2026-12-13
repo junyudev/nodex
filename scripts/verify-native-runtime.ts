@@ -639,6 +639,8 @@ const restrictedEnvironment = (home: string): NodeJS.ProcessEnv => ({
   NODEX_HOME: join(home, "profile"),
   NODEX_LOG_CONSOLE: "false",
   NODEX_LOG_FILE: "true",
+  // Component activation is an info record; packaged builds otherwise keep only warnings.
+  NODEX_LOG_FILE_LEVEL: "info",
   PATH: "/usr/bin:/bin",
   RUSTUP_HOME: join(home, "unavailable-rustup-home"),
   TMPDIR: join(home, "tmp"),
