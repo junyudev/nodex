@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     ffi::{OsStr, OsString},
     fs::{self, File, OpenOptions},
     io::{self, Write},
@@ -15,17 +15,24 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use windows_sys::Wdk::{
+    Storage::FileSystem::{FileProcessIdsUsingFileInformation, NtQueryInformationFile},
+    System::SystemServices::FILE_PROCESS_IDS_USING_FILE_INFORMATION,
+};
 use windows_sys::Win32::Foundation::LocalFree;
 use windows_sys::Win32::{
     Foundation::{
-        CloseHandle, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, ERROR_NO_MORE_FILES, FILETIME,
-        HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM, UNICODE_STRING, WAIT_OBJECT_0, WAIT_TIMEOUT,
+        CloseHandle, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, ERROR_LOCK_VIOLATION,
+        ERROR_NO_MORE_FILES, ERROR_SHARING_VIOLATION, FILETIME, HANDLE, HWND, INVALID_HANDLE_VALUE,
+        LPARAM, STATUS_INFO_LENGTH_MISMATCH, UNICODE_STRING, WAIT_OBJECT_0, WAIT_TIMEOUT,
     },
     Globalization::{CSTR_EQUAL, CompareStringOrdinal},
     Storage::FileSystem::{
-        CreateFileW, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE,
-        FILE_SHARE_READ, FILE_SHARE_WRITE, GetFinalPathNameByHandleW, OPEN_EXISTING,
+        CreateFileW, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, GetFinalPathNameByHandleW, OPEN_EXISTING,
     },
+    System::IO::IO_STATUS_BLOCK,
     System::{
         Diagnostics::ToolHelp::{
             CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
@@ -35,8 +42,9 @@ use windows_sys::Win32::{
         SystemInformation::GetTickCount,
         Threading::{
             CREATE_NO_WINDOW, GetProcessTimes, OpenProcess, PROCESS_NAME_NATIVE,
-            PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, QueryFullProcessImageNameW,
-            SYNCHRONIZATION_SYNCHRONIZE, TerminateProcess, WaitForSingleObject,
+            PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+            QueryFullProcessImageNameW, SYNCHRONIZATION_SYNCHRONIZE, TerminateProcess,
+            WaitForSingleObject,
         },
     },
     UI::{
@@ -50,6 +58,9 @@ const EXIT_BUDGET: Duration = Duration::from_secs(45);
 // A process can fail a query because it is already exiting, before its handle
 // is signaled. Bounded wait only on that failure path.
 const QUERY_EXIT_GRACE_MS: u32 = 5_000;
+// Another program can hold a file beneath the installation briefly, such as a
+// scanner, or until it exits. Wait for it before refusing the update.
+const RETIRE_BUDGET: Duration = Duration::from_secs(30);
 
 fn wide(value: impl AsRef<OsStr>) -> Vec<u16> {
     value.as_ref().encode_wide().chain(Some(0)).collect()
@@ -606,6 +617,190 @@ fn maintain(args: &Arguments, log: &mut Log) -> Result<()> {
     log.write(&format!("restored={restored}"));
     Ok(())
 }
+/// A program that holds a file or directory beneath the installation open.
+#[derive(PartialEq)]
+struct Holder {
+    pid: u32,
+    parent: u32,
+    image: String,
+    path: String,
+}
+impl std::fmt::Display for Holder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} (pid {}, parent {}) holds {}",
+            self.image, self.pid, self.parent, self.path
+        )
+    }
+}
+
+fn processes_using(path: &Path) -> Vec<u32> {
+    let file = unsafe {
+        CreateFileW(
+            wide(path).as_ptr(),
+            FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            null_mut(),
+        )
+    };
+    if file == INVALID_HANDLE_VALUE {
+        return Vec::new();
+    }
+    let file = Handle(file);
+    // The PID list follows a pointer-aligned count.
+    let mut buffer = vec![0usize; 64];
+    loop {
+        let mut status: IO_STATUS_BLOCK = unsafe { zeroed() };
+        let result = unsafe {
+            NtQueryInformationFile(
+                file.0,
+                &mut status,
+                buffer.as_mut_ptr().cast(),
+                (buffer.len() * size_of::<usize>()) as u32,
+                FileProcessIdsUsingFileInformation,
+            )
+        };
+        if result == STATUS_INFO_LENGTH_MISMATCH && buffer.len() < 1 << 16 {
+            buffer.resize(buffer.len() * 4, 0);
+            continue;
+        }
+        if result < 0 {
+            return Vec::new();
+        }
+        let information = unsafe {
+            &*buffer
+                .as_ptr()
+                .cast::<FILE_PROCESS_IDS_USING_FILE_INFORMATION>()
+        };
+        let count = (information.NumberOfProcessIdsInList as usize).min(buffer.len() - 1);
+        return buffer[1..=count].iter().map(|pid| *pid as u32).collect();
+    }
+}
+
+fn process_image(pid: u32) -> Option<String> {
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        return None;
+    }
+    let process = Handle(process);
+    let mut image = vec![0; 32768];
+    let mut size = image.len() as u32;
+    if unsafe {
+        QueryFullProcessImageNameW(process.0, PROCESS_NAME_WIN32, image.as_mut_ptr(), &mut size)
+    } == 0
+    {
+        return None;
+    }
+    Some(String::from_utf16_lossy(&image[..size as usize]))
+}
+
+/// Every other process holding something beneath the installation, with the
+/// first path it holds. Directories count: a working directory is a handle.
+fn installation_holders(installation: &Path) -> Vec<Holder> {
+    let own = std::process::id();
+    let mut held = BTreeMap::new();
+    let mut pending = vec![installation.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        for pid in processes_using(&path) {
+            if pid != own {
+                held.entry(pid).or_insert_with(|| {
+                    let relative = path.strip_prefix(installation).unwrap_or(&path);
+                    format!(r"\{}", relative.display())
+                });
+            }
+        }
+        if let Ok(metadata) = fs::symlink_metadata(&path)
+            && metadata.is_dir()
+            && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+            && let Ok(entries) = fs::read_dir(&path)
+        {
+            pending.extend(entries.flatten().map(|entry| entry.path()));
+        }
+    }
+    if held.is_empty() {
+        return Vec::new();
+    }
+    let mut processes = HashMap::new();
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snapshot != INVALID_HANDLE_VALUE {
+        let snapshot = Handle(snapshot);
+        let mut entry: PROCESSENTRY32W = unsafe { zeroed() };
+        entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+        let mut next = unsafe { Process32FirstW(snapshot.0, &mut entry) };
+        while next != 0 {
+            let length = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(0);
+            processes.insert(
+                entry.th32ProcessID,
+                (
+                    entry.th32ParentProcessID,
+                    String::from_utf16_lossy(&entry.szExeFile[..length]),
+                ),
+            );
+            next = unsafe { Process32NextW(snapshot.0, &mut entry) };
+        }
+    }
+    held.into_iter()
+        .map(|(pid, path)| {
+            let (parent, name) = processes.get(&pid).cloned().unwrap_or_default();
+            Holder {
+                pid,
+                parent,
+                image: process_image(pid)
+                    .or(Some(name).filter(|name| !name.is_empty()))
+                    .unwrap_or_else(|| format!("process {pid}")),
+                path,
+            }
+        })
+        .collect()
+}
+
+// Retire the root in one rename on its own volume. A blocked rename leaves the
+// entire installation in place, independent of its descendants' lengths.
+fn retire(installation: &Path, destination: &Path, budget: Duration, log: &mut Log) -> Result<()> {
+    let deadline = Instant::now() + budget;
+    let mut reported = None;
+    loop {
+        let error = match fs::rename(installation, destination) {
+            Ok(()) => return Ok(()),
+            Err(error) => error,
+        };
+        let blocked = [
+            ERROR_ACCESS_DENIED,
+            ERROR_SHARING_VIOLATION,
+            ERROR_LOCK_VIOLATION,
+        ]
+        .iter()
+        .any(|code| error.raw_os_error() == Some(*code as i32));
+        if !blocked {
+            return Err(format!("Retire installation directory: {error}"));
+        }
+        let holders = installation_holders(installation);
+        if reported.as_ref() != Some(&holders) {
+            log.write(&format!("retire blocked: {error}"));
+            for holder in &holders {
+                log.write(&format!("holder {holder}"));
+            }
+        }
+        let holders = reported.insert(holders);
+        if Instant::now() >= deadline {
+            let names: Vec<_> = holders.iter().map(|h| h.image.as_str()).collect();
+            return Err(if names.is_empty() {
+                format!("Retire installation directory: {error}")
+            } else {
+                format!(
+                    "Retire installation directory: {error} In use by {}",
+                    names.join(", ")
+                )
+            });
+        }
+        thread::sleep(Duration::from_millis(250));
+    }
+}
+
 fn remove_installation(installation: &Path, log: &mut Log) -> Result<()> {
     if !installation.is_absolute() {
         return Err("Installation directory must be absolute".into());
@@ -631,16 +826,14 @@ fn remove_installation(installation: &Path, log: &mut Log) -> Result<()> {
         return Err("Installation directory has no regular Nodex uninstaller".into());
     }
 
-    // Retire the root in one rename on its own volume. A blocked rename leaves
-    // the entire installation in place, independent of its descendants' lengths.
     let mut nonce = [0; 8];
     getrandom::fill(&mut nonce).map_err(|error| format!("Name retired installation: {error}"))?;
     let retirement = parent.join(format!(".nodex-removal-{}", hex::encode(nonce)));
     fs::create_dir(&retirement)
         .map_err(|error| format!("Prepare installation removal: {error}"))?;
-    if let Err(error) = fs::rename(&installation, retirement.join("app")) {
+    if let Err(error) = retire(&installation, &retirement.join("app"), RETIRE_BUDGET, log) {
         let _ = fs::remove_dir(&retirement);
-        return Err(format!("Retire installation directory: {error}"));
+        return Err(error);
     }
     // The previous installation is no longer launchable at its registered path.
     // A cleanup error must not prevent the incoming installer from replacing it.
@@ -672,6 +865,55 @@ fn removes_a_deep_installation_and_preserves_its_sibling_profile() {
 
     assert_eq!(fs::read(profile.join("data")).unwrap(), b"profile");
     assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+}
+
+#[cfg(test)]
+#[test]
+fn waits_for_and_names_a_program_holding_the_installation() {
+    let directory = tempfile::tempdir().unwrap();
+    let installation = directory.path().join("Nodex");
+    fs::create_dir_all(installation.join("resources")).unwrap();
+    let installation = fs::canonicalize(installation).unwrap();
+    // A working directory beneath the installation is an open handle.
+    let mut holder = Command::new("cmd.exe")
+        .arg("/d")
+        .current_dir(installation.join("resources"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let destination = directory.path().join("retired");
+    let mut log = Log::open(None, "remove-installation");
+
+    let started = Instant::now();
+    let mut holders = installation_holders(&installation);
+    while holders.is_empty() && started.elapsed() < Duration::from_secs(5) {
+        thread::sleep(Duration::from_millis(50));
+        holders = installation_holders(&installation);
+    }
+    let refused = retire(
+        &installation,
+        &destination,
+        Duration::from_millis(500),
+        &mut log,
+    );
+    holder.kill().unwrap();
+    holder.wait().unwrap();
+
+    assert!(
+        holders
+            .iter()
+            .any(|h| h.pid == holder.id() && h.path == r"\resources")
+    );
+    assert!(refused.unwrap_err().contains("cmd.exe"));
+    retire(
+        &installation,
+        &destination,
+        Duration::from_secs(10),
+        &mut log,
+    )
+    .unwrap();
+    assert!(destination.join("resources").is_dir());
 }
 
 pub fn run() -> Result<()> {

@@ -28,6 +28,8 @@ serde.workspace = true
 serde_json.workspace = true
 x509-parser = "0.18.1"
 windows-sys = { version = "0.61.2", features = [
+  "Wdk_Storage_FileSystem",
+  "Wdk_System_SystemServices",
   "Win32_Foundation",
   "Win32_Globalization",
   "Win32_NetworkManagement_IpHelper",

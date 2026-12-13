@@ -586,7 +586,8 @@ async function main(): Promise<void> {
           ...(startup ? [WINDOWS_STARTUP_ARGUMENT] : []),
         ],
         timeout: 60_000,
-        cwd: root,
+        // The Start menu shortcut starts Nodex in its installation directory.
+        cwd: installRoot,
         env: installedEnvironment(),
       });
       child = application.process();
@@ -863,16 +864,44 @@ async function main(): Promise<void> {
     recordPhase("update");
     const updateStarted = Date.now();
     rmSync(maintenanceLog, { force: true });
+    // A scanner can hold a file beneath the installation while an update retires it. Hold a
+    // directory there until the retirement is blocked, then past the uninstaller's own retries.
+    const holder = spawn("cmd.exe", ["/d", "/k"], {
+      cwd: join(installRoot, "resources"),
+      stdio: ["pipe", "ignore", "ignore"],
+      windowsHide: true,
+    });
     const updaterInstaller = spawn(command.executable, command.args, {
       ...command.options,
       env: installedEnvironment(),
     });
-    const [installerExitCode] = await once(updaterInstaller, "exit", {
+    let installerDone = false;
+    const installerExit = once(updaterInstaller, "exit", {
       signal: AbortSignal.timeout(installerTimeoutMs),
+    }).finally(() => {
+      installerDone = true;
     });
-    captureMaintenanceLog("update");
+    installerExit.catch(() => undefined);
+    try {
+      const blocked = (): boolean => {
+        try {
+          return readFileSync(maintenanceLog, "utf8").includes("retire blocked");
+        } catch {
+          return false;
+        }
+      };
+      const settled = (): boolean => installerDone || blocked();
+      while (!settled()) await delay(100);
+      if (!installerDone) await delay(8_000);
+    } finally {
+      holder.kill();
+    }
+    const [installerExitCode] = await installerExit;
+    const updateLog = captureMaintenanceLog("update");
     if (installerExitCode !== 0)
       throw new Error(`Silent update installer failed (${installerExitCode})`);
+    if (!/retire blocked/.test(updateLog) || !/holder .*\\cmd\.exe/i.test(updateLog))
+      throw new Error("The update did not wait for and name the program holding its files");
     const updateDeadline = Date.now() + 60_000;
     while (true) {
       const claim = readIsolatedRunClaim(profile);
@@ -931,6 +960,7 @@ async function main(): Promise<void> {
             coreSha256: afterUpdate.artifact.sha256,
             profilePreserved: true,
             installedHostCount: hosts.length,
+            waitedForHolder: true,
             agent,
           };
           break;
