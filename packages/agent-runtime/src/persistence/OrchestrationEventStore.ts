@@ -18,6 +18,7 @@ import {
   EventId,
   IsoDateTime,
   NonNegativeInt,
+  ORCHESTRATION_V2_DOMAIN_EVENT_TYPES,
   OrchestrationV2DomainEventJson,
   OrchestrationV2StoredEvent,
   ProjectId,
@@ -36,6 +37,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { replayAndBufferProjectedLiveEvents } from "../orchestration-v2/LiveStreamBudget.ts";
+import * as PlanLiterals from "./PlanLiterals.ts";
 
 import {
   toPersistenceDecodeError,
@@ -436,10 +438,14 @@ const makeEventStore = Effect.gen(function* () {
         AND ${sql.and([
           ...(input.threadId === undefined ? [] : [sql`stream_id = ${input.threadId}`]),
           ...(input.commandId === undefined ? [] : [sql`command_id = ${input.commandId}`]),
-          ...(input.eventType === undefined ? [] : [sql`event_type = ${input.eventType}`]),
+          ...(input.eventType === undefined
+            ? []
+            : [
+                sql`event_type = ${PlanLiterals.text(sql, ORCHESTRATION_V2_DOMAIN_EVENT_TYPES, input.eventType)}`,
+              ]),
         ])}
       ORDER BY sequence ASC
-      LIMIT ${input.limit}
+      LIMIT ${PlanLiterals.limit(sql, input.limit)}
     `;
 
   const appendAgentEvents: OrchestrationEventStore["Service"]["appendAgentEvents"] = (input) =>
@@ -571,7 +577,7 @@ const makeEventStore = Effect.gen(function* () {
           AND sequence > ${input.afterSequence}
           AND sequence <= ${input.throughSequence}
         ORDER BY sequence ASC
-        LIMIT ${Math.max(0, Math.floor(input.maxEvents)) + 1}
+        LIMIT ${PlanLiterals.limit(sql, Math.max(0, Math.floor(input.maxEvents)) + 1)}
       )
     `.pipe(
       Effect.mapError(toPersistenceSqlError("OrchestrationEventStore.getAgentReplayStats:query")),

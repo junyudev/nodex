@@ -4402,7 +4402,8 @@ export const OrchestrationV2ThreadHistoryPage = Schema.Struct({
 });
 export type OrchestrationV2ThreadHistoryPage = typeof OrchestrationV2ThreadHistoryPage.Type;
 
-const knownDomainEventTypes: ReadonlySet<string> = new Set(
+/** Every domain event type this build knows. */
+export const ORCHESTRATION_V2_DOMAIN_EVENT_TYPES: ReadonlySet<string> = new Set(
   OrchestrationV2DomainEvent.members.flatMap((member) => {
     const type = member.fields.type;
     return "literals" in type ? type.literals : [type.literal];
@@ -4425,7 +4426,7 @@ const OrchestrationV2UnknownThreadStreamEvent = Schema.Struct({
   }).check(
     Schema.makeFilter(
       (event) =>
-        !knownDomainEventTypes.has(event.type) ||
+        !ORCHESTRATION_V2_DOMAIN_EVENT_TYPES.has(event.type) ||
         (event.type === "turn-item.updated" && isUnknownTurnItem(event.payload)) ||
         "A known event type must decode in full.",
     ),

@@ -987,7 +987,9 @@ it.effect("reads activity from live-state indexes only at 10,000 historical Runs
       );
     }
     for (const { plan } of [...page.plans, ...point.plans, ...ancestry.plans]) {
-      // Window/aggregate subqueries consume only the indexed live facts above.
+      // Window/aggregate subqueries consume only the indexed live facts above. With the page's
+      // row limit in the statement, the planner may join the per-root task aggregate by scan; it
+      // holds at most one row per root on the page.
       const boundedSubqueries = plan.flatMap(({ detail }) =>
         /^SCAN \(subquery-\d+\)$/.test(detail) ? [detail.slice(5)] : [],
       );
@@ -1002,6 +1004,7 @@ it.effect("reads activity from live-state indexes only at 10,000 historical Runs
           "roots",
           "roster_tasks",
           "ranked_tasks",
+          "background_tasks",
           ...boundedSubqueries,
         ]),
         [],

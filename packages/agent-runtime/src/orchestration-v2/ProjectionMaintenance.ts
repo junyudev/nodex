@@ -11,6 +11,7 @@ import {
   EVENT_LOG_PRUNE_MARK,
   EVENT_LOG_PRUNED_THROUGH,
 } from "../persistence/OrchestrationEventStore.ts";
+import * as PlanLiterals from "../persistence/PlanLiterals.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 export class ProjectionMaintenanceError extends Schema.TaggedError<ProjectionMaintenanceError>()(
@@ -102,7 +103,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           WHERE event.sequence > ${cursor}
             AND event.sequence <= ${throughSequence}
           ORDER BY event.sequence ASC
-          LIMIT ${PAGE_SIZE}
+          LIMIT ${PlanLiterals.limit(sql, PAGE_SIZE)}
         `.pipe(NodeSqliteClient.readOnly);
         const obsolete = rows.filter((row) => row.prunable === 1).map((row) => row.sequence);
         yield* Effect.yieldNow;

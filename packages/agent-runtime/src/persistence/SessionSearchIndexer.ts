@@ -15,6 +15,7 @@ import {
   searchableRun,
   searchableThread,
 } from "./SessionSearchSources.ts";
+import * as PlanLiterals from "./PlanLiterals.ts";
 
 type Sql = SqlClient.SqlClient;
 type Lane = 0 | 1;
@@ -138,9 +139,9 @@ const scanSources = (sql: Sql, thread: DirtyThread, lane: Lane) =>
     lane,
     lane === 0
       ? sql`(created_at,message_id)>(${thread.message_at},${thread.source_id})
-      ORDER BY created_at,message_id LIMIT ${sliceSize}`
+      ORDER BY created_at,message_id LIMIT ${PlanLiterals.limit(sql, sliceSize)}`
       : sql`type IN ('command_execution','file_change') AND (ordinal,turn_item_id)>(${thread.action_ordinal},${thread.source_id})
-      ORDER BY ordinal,turn_item_id LIMIT ${sliceSize}`,
+      ORDER BY ordinal,turn_item_id LIMIT ${PlanLiterals.limit(sql, sliceSize)}`,
   );
 
 // Larger values can allocate a whole overflow page in the WITHOUT ROWID table.
@@ -229,7 +230,7 @@ export const prepareSearchIndexSlice = Effect.fn("SessionSearch.prepareIndex")(f
       if (!thread.eligible)
         return { thread, kind: "document", document: null } satisfies SearchIndexSlice;
       const keys = yield* sql<Key>`SELECT lane,source_id FROM session_search_changes
-        WHERE thread_id=${thread.thread_id} ORDER BY lane,source_id LIMIT ${sliceSize}`;
+        WHERE thread_id=${thread.thread_id} ORDER BY lane,source_id LIMIT ${PlanLiterals.limit(sql, sliceSize)}`;
       const upserts: IndexedSource[] = [];
       const removals: Key[] = [];
       const processed: Key[] = [];

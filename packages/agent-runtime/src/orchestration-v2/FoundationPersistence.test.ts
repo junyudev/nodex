@@ -1170,11 +1170,11 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
 
       const pageLimits: Array<number> = [];
       const recordReads: Statement.Transformer = (statement) => {
-        const [query, params] = statement.compile();
+        const [query] = statement.compile();
         if (query.includes("FROM orchestration_events") && query.includes("command_id")) {
-          const limit = params.at(-1);
-          if (typeof limit === "number") {
-            pageLimits.push(limit);
+          const limit = /\bLIMIT (\d+)\s*$/.exec(query)?.[1];
+          if (limit !== undefined) {
+            pageLimits.push(Number(limit));
           }
         }
         return Effect.succeed(statement);
