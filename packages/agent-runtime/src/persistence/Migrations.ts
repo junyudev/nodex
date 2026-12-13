@@ -116,6 +116,7 @@ import Migration0102 from "./Migrations/102_SubagentOverviewLiveWork.ts";
 import Migration0104 from "./Migrations/104_RecentRootRuns.ts";
 import Migration0105 from "./Migrations/105_StreamingTurnItemText.ts";
 import Migration0103 from "./Migrations/103_AntigravityConversationImports.ts";
+import Migration0106 from "./Migrations/106_RedundantWriteIndexes.ts";
 import Migration0099 from "./Migrations/099_SessionSearchThreads.ts";
 import Migration0098 from "./Migrations/098_WorkEpisodes.ts";
 import Migration0096 from "./Migrations/096_RunAdmission.ts";
@@ -240,6 +241,7 @@ export const migrationEntries = [
   [103, "AntigravityConversationImports", Migration0103],
   [104, "RecentRootRuns", Migration0104],
   [105, "StreamingTurnItemText", Migration0105],
+  [106, "RedundantWriteIndexes", Migration0106],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

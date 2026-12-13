@@ -87,38 +87,6 @@ export class OrchestrationEventStore extends Context.Service<
       readonly limit?: number;
     }) => Stream.Stream<OrchestrationV2StoredEvent, OrchestrationEventStoreError>;
 
-    /** Measure one thread's bounded replay without loading or decoding its payloads. */
-    readonly getAgentReplayStats: (input: {
-      readonly threadId: ThreadId;
-      readonly afterSequence: number;
-      readonly throughSequence: number;
-      readonly maxEvents: number;
-    }) => Effect.Effect<
-      {
-        readonly eventCount: number;
-        /** UTF-8 bytes in persisted payload JSON before decoding or wire projection. */
-        readonly rawPayloadBytes: number;
-        readonly hasCreateEvent: boolean;
-      },
-      OrchestrationEventStoreError
-    >;
-
-    /**
-     * Measure the retained application-event range `(afterSequence, throughSequence]`
-     * without loading or decoding its payloads.
-     */
-    readonly getReplayStats: (input: {
-      readonly afterSequence: number;
-      readonly throughSequence: number;
-    }) => Effect.Effect<
-      {
-        readonly eventCount: number;
-        /** UTF-8 bytes in persisted payload JSON before decoding or wire projection. */
-        readonly rawPayloadBytes: number;
-      },
-      OrchestrationEventStoreError
-    >;
-
     readonly latestAgentSequence: (
       threadId?: ThreadId,
     ) => Effect.Effect<number, OrchestrationEventStoreError>;
@@ -417,13 +385,15 @@ const makeEventStore = Effect.gen(function* () {
         correlation_id
       FROM orchestration_events
       ${
-        // The sequence range otherwise wins and a command lookup scans every
-        // V2 event, which blocks the server for seconds on large histories.
+        // The sequence range otherwise wins and a command or thread lookup scans
+        // every V2 event, which blocks the server for seconds on large histories.
         input.commandId !== undefined
           ? sql`INDEXED BY idx_orch_events_command_id`
-          : input.onlyAgentEvents === true
-            ? sql``
-            : sql`INDEXED BY idx_orchestration_events_application_high_water`
+          : input.onlyAgentEvents !== true
+            ? sql`INDEXED BY idx_orchestration_events_application_high_water`
+            : input.threadId !== undefined
+              ? sql`INDEXED BY idx_orchestration_events_agent_stream_sequence`
+              : sql``
       }
       WHERE sequence > ${input.afterSequence}
         AND sequence <= ${input.throughSequence ?? Number.MAX_SAFE_INTEGER}
@@ -463,8 +433,6 @@ const makeEventStore = Effect.gen(function* () {
               event_type,
               occurred_at,
               command_id,
-              causation_event_id,
-              correlation_id,
               actor_kind,
               payload_json,
               metadata_json,
@@ -484,8 +452,6 @@ const makeEventStore = Effect.gen(function* () {
               ),
               ${event.type},
               ${encoded.occurredAt},
-              ${input.commandId ?? null},
-              NULL,
               ${input.commandId ?? null},
               ${event.rawEventId === undefined ? "server" : "provider"},
               ${yield* encodeJson(encoded.payload)},
@@ -557,56 +523,6 @@ const makeEventStore = Effect.gen(function* () {
       ),
     );
   };
-
-  const getAgentReplayStats: OrchestrationEventStore["Service"]["getAgentReplayStats"] = (input) =>
-    sql<{
-      readonly eventCount: number;
-      readonly rawPayloadBytes: number;
-      readonly hasCreateEvent: number;
-    }>`
-      SELECT
-        COUNT(*) AS "eventCount",
-        COALESCE(SUM(octet_length(payload_json)), 0) AS "rawPayloadBytes",
-        COALESCE(MAX(event_type = 'thread.created'), 0) AS "hasCreateEvent"
-      FROM (
-        SELECT payload_json, event_type
-        FROM orchestration_events
-        WHERE aggregate_kind = 'thread'
-          AND stream_id = ${input.threadId}
-          AND application_event_version = 2
-          AND sequence > ${input.afterSequence}
-          AND sequence <= ${input.throughSequence}
-        ORDER BY sequence ASC
-        LIMIT ${PlanLiterals.limit(sql, Math.max(0, Math.floor(input.maxEvents)) + 1)}
-      )
-    `.pipe(
-      Effect.mapError(toPersistenceSqlError("OrchestrationEventStore.getAgentReplayStats:query")),
-      Effect.map((rows) => ({
-        eventCount: rows[0]?.eventCount ?? 0,
-        rawPayloadBytes: rows[0]?.rawPayloadBytes ?? 0,
-        hasCreateEvent: (rows[0]?.hasCreateEvent ?? 0) !== 0,
-      })),
-    );
-
-  const getReplayStats: OrchestrationEventStore["Service"]["getReplayStats"] = (input) =>
-    sql<{ readonly eventCount: number; readonly rawPayloadBytes: number }>`
-      SELECT
-        COUNT(*) AS "eventCount",
-        COALESCE(SUM(octet_length(payload_json)), 0) AS "rawPayloadBytes"
-      FROM orchestration_events INDEXED BY idx_orchestration_events_application_high_water
-      WHERE sequence > ${input.afterSequence}
-        AND sequence <= ${input.throughSequence}
-        AND (
-          aggregate_kind = 'project'
-          OR (application_event_version = 2 AND aggregate_kind = 'thread')
-        )
-    `.pipe(
-      Effect.mapError(toPersistenceSqlError("OrchestrationEventStore.getReplayStats:query")),
-      Effect.map((rows) => ({
-        eventCount: rows[0]?.eventCount ?? 0,
-        rawPayloadBytes: rows[0]?.rawPayloadBytes ?? 0,
-      })),
-    );
 
   const latestAgentSequence: OrchestrationEventStore["Service"]["latestAgentSequence"] = (
     threadId,
@@ -724,8 +640,6 @@ const makeEventStore = Effect.gen(function* () {
     appendProjectEvent,
     appendAgentEvents,
     readAgentEvents,
-    getAgentReplayStats,
-    getReplayStats,
     latestAgentSequence,
     latestApplicationSequence,
     prunedThroughSequence,

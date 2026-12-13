@@ -92,11 +92,21 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               WHEN event.event_type = 'provider-thread.updated'
                 AND json_type(event.payload_json, '$.appThreadId') = 'null' THEN 0
               -- The newest row keeps each stream's high water, stream_version, and snapshot sequence.
-              WHEN event.sequence = (
-                SELECT MAX(newer.sequence) FROM orchestration_events AS newer
-                WHERE newer.aggregate_kind = event.aggregate_kind
-                  AND newer.stream_id = event.stream_id
-              ) THEN 0
+              -- Only V2 rows reach here; a project stream holds a handful of events.
+              WHEN event.sequence = CASE event.aggregate_kind
+                WHEN 'thread' THEN (
+                  SELECT MAX(newer.sequence)
+                  FROM orchestration_events AS newer
+                    INDEXED BY idx_orchestration_events_agent_stream_sequence
+                  WHERE newer.application_event_version = 2 AND newer.aggregate_kind = 'thread'
+                    AND newer.stream_id = event.stream_id
+                )
+                ELSE (
+                  SELECT MAX(newer.sequence) FROM orchestration_events AS newer
+                  WHERE newer.aggregate_kind = event.aggregate_kind
+                    AND newer.stream_id = event.stream_id
+                )
+              END THEN 0
               ELSE 1
             END AS prunable
           FROM orchestration_events AS event

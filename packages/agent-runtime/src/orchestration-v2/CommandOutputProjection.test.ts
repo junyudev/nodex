@@ -188,10 +188,11 @@ it.effect("bounds an oversized output in both the event and the projection", () 
 /**
  * WAL frames one command update costs, with its event, on a store that already holds a few hundred
  * items. Each frame is a 4 KiB page the commit writes, and a checkpoint writes it again. Rewriting
- * every column cost 27.6 frames here; writing only the columns that changed costs 20.5. The gate
- * fails when an update starts writing more pages; lower it when work is removed.
+ * every column with the event log's nine indexes cost 27.6 frames here; writing only the columns
+ * that changed, with seven, costs 18.3. The gate fails when an update starts writing more pages;
+ * lower it when work is removed.
  */
-const MAX_WAL_FRAMES_PER_COMMAND_UPDATE = 21;
+const MAX_WAL_FRAMES_PER_COMMAND_UPDATE = 19;
 
 it.effect("writes only the pages a command update changes", () =>
   Effect.gen(function* () {
