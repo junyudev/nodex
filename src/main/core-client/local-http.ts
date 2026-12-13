@@ -217,6 +217,10 @@ export const isDefinitiveCoreGenerationLoss = (error: unknown): boolean =>
   error instanceof CoreTransportError &&
   (error.kind === "connection_lost" || error.kind === "unreachable");
 
+/** A timeout means Core was slow, not gone: the same request may succeed when retried. */
+export const isRetryableCoreTransportError = (error: CoreTransportError): boolean =>
+  error.kind !== "aborted" && error.kind !== "unknown";
+
 const coreTransportMessage = (kind: CoreTransportErrorKind, code: string | null): string => {
   const suffix = code ? ` (${code})` : "";
   switch (kind) {
@@ -624,6 +628,7 @@ export class LocalHttpTransport {
     signal?: AbortSignal,
     documentLive?: DocumentLiveStreamOptions,
     projectionLive?: ProjectionLiveStreamOptions,
+    openingDeadlineMs?: number,
   ): Promise<CoreEventSubscription> {
     await this.#connection?.beforeRequest?.(signal);
     this.#admitRequest();
@@ -856,7 +861,7 @@ export class LocalHttpTransport {
         const error = new CoreTransportError("timeout", "open", "ETIMEDOUT", null);
         rejectOpening(error);
         request.destroy(error);
-      }, this.#transportLivenessTimeoutMs);
+      }, openingDeadlineMs ?? this.#transportLivenessTimeoutMs);
       request.end();
     });
   }

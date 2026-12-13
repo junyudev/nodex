@@ -226,7 +226,7 @@ export const live = (input: {
             state,
             retry: reconnect(null).pipe(Effect.asVoid),
             requestRelaunch: Effect.void,
-            failApplication: fail,
+            failApplication: (loss) => fail(loss.error),
           }),
         ),
       );

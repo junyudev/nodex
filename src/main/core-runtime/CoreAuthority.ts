@@ -17,6 +17,7 @@ import {
   coreRuntimeError,
   isRecoverableCoreTransportFailure,
   type CoreRuntimeError,
+  type CoreTruthLoss,
 } from "./CoreRuntimeError";
 import { CoreRequestClass } from "./CoreRequestClass";
 import { CoreTransport, type CoreTransportSession } from "./CoreTransport";
@@ -63,8 +64,11 @@ export class CoreAuthority extends Context.Service<
     readonly state: SubscriptionRef.SubscriptionRef<CoreAuthorityState>;
     readonly retry: Effect.Effect<void, CoreRuntimeError>;
     readonly requestRelaunch: Effect.Effect<void>;
-    /** Permanently fences Core mutations after canonical application truth is lost. */
-    readonly failApplication: (error: CoreRuntimeError) => Effect.Effect<boolean>;
+    /**
+     * Permanently fences Core mutations after canonical application truth is lost. Only positive
+     * evidence qualifies; a slow, busy or briefly unreachable Core is never a reason to stop.
+     */
+    readonly failApplication: (loss: CoreTruthLoss) => Effect.Effect<boolean>;
   }
 >()("nodex/main/core-runtime/CoreAuthority") {}
 
@@ -256,20 +260,21 @@ export const live = (
       });
 
       const retry = runRecovery(initial, true).pipe(Effect.asVoid);
-      const failApplication = Effect.fn("CoreAuthority.failApplication")(
-        (error: CoreRuntimeError) =>
-          Ref.modify(closed, (current) => [!current, true] as const).pipe(
-            Effect.flatMap((claimed) => {
-              if (!claimed) return Effect.succeed(false);
-              return Ref.set(fatalFailure, error).pipe(
-                Effect.andThen(SubscriptionRef.set(state, { kind: "unavailable", error })),
-                Effect.andThen(
-                  shutdown.request({ _tag: "RuntimeFatal", subsystem: "core", cause: error }),
-                ),
-                Effect.as(true),
-              );
-            }),
-          ),
+      const failApplication = Effect.fn("CoreAuthority.failApplication")((loss: CoreTruthLoss) =>
+        Ref.modify(closed, (current) => [!current, true] as const).pipe(
+          Effect.flatMap((claimed) => {
+            if (!claimed) return Effect.succeed(false);
+            return Ref.set(fatalFailure, loss.error).pipe(
+              Effect.andThen(
+                SubscriptionRef.set(state, { kind: "unavailable", error: loss.error }),
+              ),
+              Effect.andThen(
+                shutdown.request({ _tag: "RuntimeFatal", subsystem: "core", cause: loss.error }),
+              ),
+              Effect.as(true),
+            );
+          }),
+        ),
       );
       const handshake = Effect.gen(function* () {
         yield* assertOpen();

@@ -124,11 +124,23 @@ schedulers, cursors, and logical subscriptions survive the physical generation.
 Repeated failures produce one app-wide unavailable state and a bounded circuit,
 not many feature-local retry loops.
 
+Slow is not dead, and only lost truth is fatal. A Core request that times out means Core answered
+late, not that it is gone: it is classified `unresponsive` and retryable, and it never replaces or
+abandons the running Core. Only positive evidence that canonical truth can no longer be trusted may
+end the application: a non-retryable canonical delivery failure, an incompatible protocol, or
+authority drift. That evidence is a distinct `CoreTruthLoss` type, the only input
+`CoreAuthority.failApplication` accepts, so a timeout, a busy Core or an unexplained failure cannot
+be routed to a fatal stop.
+
 The reliable Core event tail advances its cursor only after canonical delivery and checkpoint
-success. A retryable delivery or bounded callback-ingress overflow closes that physical stream and
-reopens from the last durable cursor. A non-retryable canonical delivery failure atomically marks
+success. Every other failure, including a rejected request, closes that physical stream and reopens
+from the last durable cursor with growing backoff. Each consecutive late answer while opening
+doubles the next attempt's opening deadline, up to one minute, so the tail reconnects on a heavily
+loaded machine instead of abandoning every attempt at the same deadline. Lost truth atomically marks
 Core authority unavailable, fences every later Core operation with the same typed failure, and
 requests `RuntimeFatal`; `connection = failed` is therefore never a mutation-capable half-state.
+Member access through the Core relay is a capability of a live Core, not a condition for running: a
+relay that cannot register yet keeps retrying in its generation's Scope.
 
 Core, rather than Electron, owns request admission and completion. Interactive
 work retains reserved execution capacity while background and maintenance work

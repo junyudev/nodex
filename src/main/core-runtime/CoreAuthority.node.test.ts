@@ -21,7 +21,7 @@ import { createFakeCoreHandshake, FakeCoreClient } from "../core-client/testing/
 import { CoreTransportError, LocalHttpTransport } from "../core-client/local-http";
 import { MainShutdown, layer as shutdownLayer } from "../app/MainShutdown";
 import { CoreAuthority, CoreSessionAccess, live as authorityLive } from "./CoreAuthority";
-import { coreRuntimeError } from "./CoreRuntimeError";
+import { coreRuntimeError, coreTruthLoss } from "./CoreRuntimeError";
 import type { CoreTransportSession } from "./CoreTransport";
 import { fromLaunch } from "./CoreTransport";
 
@@ -343,8 +343,10 @@ it.effect("fences every later Core operation after canonical application failure
       retryable: false,
     });
 
-    assert.isTrue(yield* authority.failApplication(failure));
-    assert.isFalse(yield* authority.failApplication(failure));
+    const loss = coreTruthLoss(failure);
+    assert.isNotNull(loss);
+    assert.isTrue(yield* authority.failApplication(loss!));
+    assert.isFalse(yield* authority.failApplication(loss!));
     assert.deepEqual(yield* SubscriptionRef.get(authority.state), {
       kind: "unavailable",
       error: failure,
