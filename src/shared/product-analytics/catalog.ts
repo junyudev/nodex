@@ -128,8 +128,9 @@ const rendererEvents = [
     outcome: Code,
     reason: Code.optional(),
   }),
-  /** A Readback appeared, was acted on from its card, or left the window, and how. */
+  /** A Readback appeared, was acted on from its card, or left its window or Mini, and how. */
   event("readback", {
+    surface: z.enum(["window", "mini"]),
     action: z.enum([
       "shown",
       "stopped",

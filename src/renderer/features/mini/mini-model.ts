@@ -1,8 +1,8 @@
 import type { ChatSummary, InboxEntry } from "@nodex/mobile-protocol";
 import { projectCodexMarkdownLabel } from "../../../shared/codex-markdown-text";
 import type { MiniCoverage, MiniTurnRef } from "../../../shared/mini";
-import type { ReadbackEvent } from "../../../shared/readback";
 import type { InboxDraft } from "../inbox/inbox-capture-state";
+import type { MiniGlance } from "./mini-glances";
 
 /**
  * What Mini shows, derived from the same companion reads the phone uses. A card is one chat, or one
@@ -29,8 +29,8 @@ export type MiniCard =
       readonly project: string | null;
       /** The ask when it needs the person; else its Readback, or what it said last. */
       readonly line: string | null;
-      /** The Run its Readback belongs to, which Stop reaches; null without one. */
-      readonly runId: string | null;
+      /** While it is worth a glance: which one, and the Run that spoke, which Stop reaches. */
+      readonly glance: Pick<MiniGlance, "id" | "runId"> | null;
       readonly canSend: boolean;
       readonly activityAt: number;
     })
@@ -118,66 +118,6 @@ export interface MiniDismissal {
   readonly version: string;
 }
 
-/**
- * A working chat worth a glance: its Run's Readback, the opening statement the person's message
- * drew, or a chat Mini just started until it says one. Its card leads the stack for as long as its
- * clock gives it, then leaves, since work under way is not news.
- */
-export interface MiniGlance {
-  /** The Readback's, or `start:<sessionId>` for a start that has not spoken yet. */
-  readonly id: string;
-  readonly sessionId: string;
-  /** The Run the statement belongs to; Stop reaches only it. */
-  readonly runId: string | null;
-  /** The agent's own Markdown; null until a start speaks. */
-  readonly text: string | null;
-  /** Main took it back as its Run ended; it stays only until the chat list shows the ending. */
-  readonly ended: boolean;
-}
-
-/** The glance a start holds from the moment the Host has its chat until the chat speaks. */
-export const miniStartGlance = (sessionId: string): MiniGlance => ({
-  id: `start:${sessionId}`,
-  sessionId,
-  runId: null,
-  text: null,
-  ended: false,
-});
-
-/**
- * Applies what Main says about a Readback on Mini. A chat's newer Readback replaces its glance. One
- * Main takes back as its Run ended stays until the chat list catches up, so its card turns into how
- * the Run ended rather than leaving for a moment; any other leaves at once.
- */
-export function miniApplyReadback(
-  glances: readonly MiniGlance[],
-  event: ReadbackEvent,
-): readonly MiniGlance[] {
-  if (event.type === "show") {
-    const { id, sessionId, runId, text } = event.readback;
-    return [
-      ...glances.filter((glance) => glance.sessionId !== sessionId),
-      { id, sessionId, runId, text, ended: false },
-    ];
-  }
-  if (event.reason === "ended")
-    return glances.map((glance) => (glance.id === event.id ? { ...glance, ended: true } : glance));
-  return glances.filter((glance) => glance.id !== event.id);
-}
-
-/** Lets go of glances whose Run the chat list shows has ended. */
-export function miniGlancesHeld(
-  glances: readonly MiniGlance[],
-  chats: readonly ChatSummary[],
-): readonly MiniGlance[] {
-  const kept = glances.filter((glance) => {
-    if (!glance.ended) return true;
-    const chat = chats.find((candidate) => candidate.sessionId === glance.sessionId);
-    return chat !== undefined && chatTone(chat) === "working";
-  });
-  return kept.length === glances.length ? glances : kept;
-}
-
 const TONE_ORDER: Readonly<Record<MiniCardTone, number>> = {
   attention: 0,
   failed: 1,
@@ -191,16 +131,19 @@ const WORKING = new Set<ChatSummary["status"]>(["running", "background"]);
 const waitingOf = (chat: Pick<ChatSummary, "status" | "pendingRequestCount">): boolean =>
   chat.status === "waiting" || chat.pendingRequestCount > 0;
 
+/** Work under way, as opposed to a chat that asks for the person or has stopped. */
+export const miniChatWorking = (chat: Pick<ChatSummary, "status" | "pendingRequestCount">) =>
+  !waitingOf(chat) && WORKING.has(chat.status);
+
 /**
  * What a chat asked or how it ended is news until the person has seen it, by the unread state the
  * chat list, the app badge and system notifications share; work under way is listed however often
  * they have looked.
  */
 function chatTone(chat: ChatSummary): MiniCardTone | null {
-  const waiting = waitingOf(chat);
-  if (!waiting && WORKING.has(chat.status)) return "working";
+  if (miniChatWorking(chat)) return "working";
   if (!chat.unread) return null;
-  if (waiting) return "attention";
+  if (waitingOf(chat)) return "attention";
   return chat.status === "failed" ? "failed" : "done";
 }
 
@@ -330,7 +273,7 @@ export function miniCards(input: {
         : tone === "attention"
           ? (chat.attention ?? progressOf(chat))
           : progressOf(chat),
-      runId: glance?.runId ?? null,
+      glance: glance ? { id: glance.id, runId: glance.runId } : null,
       canSend: chat.canSend,
       activityAt: chat.activityAt ?? 0,
     });

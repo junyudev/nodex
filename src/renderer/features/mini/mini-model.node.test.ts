@@ -1,18 +1,16 @@
 import type { ChatSummary, InboxEntry } from "@nodex/mobile-protocol";
 import { describe, expect, it } from "vite-plus/test";
 import type { Readback } from "../../../shared/readback";
+import type { ReadbackAction } from "../readback/readback-analytics";
+import { createMiniGlanceStore, type MiniGlance } from "./mini-glances";
 import {
   miniActivityIsNews,
-  miniApplyReadback,
   miniAttentionCount,
   miniCards,
   miniCoverage,
-  miniGlancesHeld,
-  miniStartGlance,
   miniStartSettled,
   miniStatus,
   type MiniDismissal,
-  type MiniGlance,
   type MiniStart,
 } from "./mini-model";
 
@@ -92,8 +90,20 @@ const readback = (sessionId: string, runId: string, text: string): Readback => (
   },
 });
 
-const glance = (sessionId: string, text: string): MiniGlance =>
-  miniApplyReadback([], { type: "show", readback: readback(sessionId, "run", text) })[0]!;
+const glance = (sessionId: string, text: string): MiniGlance => ({
+  id: `readback:${sessionId}:run`,
+  sessionId,
+  runId: "run",
+  text,
+  ended: false,
+});
+const startGlance = (sessionId: string): MiniGlance => ({
+  id: `start:${sessionId}`,
+  sessionId,
+  runId: null,
+  text: null,
+  ended: false,
+});
 
 type ActivityInput = {
   readonly chats?: readonly ChatSummary[];
@@ -138,7 +148,7 @@ describe("miniCards", () => {
         chat("mine", { status: "running", activityAt: 0 }),
       ],
       starts: [start("new"), start("mine", { status: "sent", sentAt: 1 })],
-      glances: [glance("spoke", "I'll **check** the logs first."), miniStartGlance("mine")],
+      glances: [glance("spoke", "I'll **check** the logs first."), startGlance("mine")],
     };
     const cards = cardsOf(input);
     expect(cards.map((card) => card.sessionId)).toEqual([
@@ -150,8 +160,15 @@ describe("miniCards", () => {
       "done",
     ]);
     // A glance says what the agent will do, as plain text, and Stop reaches only its Run.
-    expect(cards[1]).toMatchObject({ line: "I'll check the logs first.", runId: "run" });
-    expect(cards[2]).toMatchObject({ tone: "working", line: null, runId: null });
+    expect(cards[1]).toMatchObject({
+      line: "I'll check the logs first.",
+      glance: { id: "readback:spoke:run", runId: "run" },
+    });
+    expect(cards[2]).toMatchObject({
+      tone: "working",
+      line: null,
+      glance: { id: "start:mine", runId: null },
+    });
     expect(cards[3]).toMatchObject({ line: "Approve the migration?" });
     // Work under way with nothing to glance at has no card.
     expect(workingOf(input)).toEqual(["working-old"]);
@@ -270,33 +287,54 @@ describe("miniCoverage", () => {
 });
 
 describe("Mini glances", () => {
-  it("follows the chat's newest Readback and leaves when Main takes it back", () => {
-    const first = miniApplyReadback([miniStartGlance("s1")], {
-      type: "show",
-      readback: readback("s1", "run-1", "First."),
-    });
-    expect(first).toEqual([expect.objectContaining({ id: "readback:s1:run-1", text: "First." })]);
-    const next = miniApplyReadback(first, {
-      type: "show",
-      readback: readback("s1", "run-2", "Second."),
-    });
-    expect(next.map((entry) => entry.id)).toEqual(["readback:s1:run-2"]);
-    for (const reason of ["seen", "removed", "disabled"] as const)
-      expect(
-        miniApplyReadback(next, { type: "withdraw", id: "readback:s1:run-2", reason }),
-      ).toEqual([]);
+  const recording = () => {
+    const actions: ReadbackAction[] = [];
+    return {
+      store: createMiniGlanceStore({ onAction: (action) => actions.push(action) }),
+      actions,
+    };
+  };
+
+  it("follows the chat's newest Readback and reports once what became of each", () => {
+    const { store, actions } = recording();
+    store.start("s1");
+    const first = readback("s1", "run-1", "First.");
+    store.apply({ type: "show", readback: first });
+    store.apply({ type: "show", readback: first });
+    expect(store.getSnapshot()).toEqual([
+      expect.objectContaining({ id: "readback:s1:run-1", text: "First." }),
+    ]);
+    store.apply({ type: "show", readback: readback("s1", "run-2", "Second.") });
+    store.stopped("readback:s1:run-2");
+    store.close("readback:s1:run-2", "expired");
+    // A start's glance before the chat speaks is Mini's own, not a Readback.
+    store.start("s2");
+    store.stopped("start:s2");
+    store.close("start:s2", "expired");
+    store.apply({ type: "show", readback: readback("s3", "run", "Third.") });
+    store.apply({ type: "withdraw", id: "readback:s3:run", reason: "seen" });
+    store.close("readback:s3:run", "dismissed");
+    expect(store.getSnapshot()).toEqual([]);
+    expect(actions).toEqual([
+      "shown",
+      "replaced",
+      "shown",
+      "stopped",
+      "expired",
+      "shown",
+      "withdrawn",
+    ]);
   });
 
   it("outlasts its Run only until the chat list shows how the Run ended", () => {
-    const held = [glance("s1", "Working on it."), glance("s2", "Also.")];
-    const ended = miniApplyReadback(held, {
-      type: "withdraw",
-      id: "readback:s1:run",
-      reason: "ended",
-    });
+    const { store, actions } = recording();
+    store.apply({ type: "show", readback: readback("s1", "run", "Working on it.") });
+    store.apply({ type: "show", readback: readback("s2", "run", "Also.") });
+    store.apply({ type: "withdraw", id: "readback:s1:run", reason: "ended" });
     // Until the list catches up, the card stays rather than leaving for a moment.
     const stale = [chat("s1", { status: "running" }), chat("s2", { status: "running" })];
-    expect(miniGlancesHeld(ended, stale)).toBe(ended);
+    store.settle(stale);
+    const ended = store.getSnapshot();
     expect(cardsOf({ chats: stale, glances: ended }).map((card) => card.key)).toEqual([
       "chat:s1",
       "chat:s2",
@@ -307,7 +345,9 @@ describe("Mini glances", () => {
       "working",
       "done",
     ]);
-    expect(miniGlancesHeld(ended, caughtUp).map((entry) => entry.sessionId)).toEqual(["s2"]);
+    store.settle(caughtUp);
+    expect(store.getSnapshot().map((entry) => entry.sessionId)).toEqual(["s2"]);
+    expect(actions).toEqual(["shown", "shown", "withdrawn"]);
   });
 });
 

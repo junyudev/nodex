@@ -1,21 +1,19 @@
 import type { ChatActivity, ChatList, ChatSummary, InboxEntry } from "@nodex/mobile-protocol";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { z } from "zod";
 import { persistedAtom, usePersistedAtomValue, useSetPersistedAtom } from "@/lib/maitai";
 import { fileSource } from "../../../shared/file-resources";
 import { inboxDraftSchema } from "../inbox/inbox-capture-state";
+import { recordReadback } from "../readback/readback-analytics";
+import { createMiniGlanceStore } from "./mini-glances";
 import { companion, miniHost, MiniCompanionError } from "./mini-host";
 import {
   miniActivityIsNews,
-  miniApplyReadback,
   miniCards,
-  miniGlancesHeld,
-  miniStartGlance,
   miniStartSettled,
   type MiniCard,
   type MiniDismissal,
-  type MiniGlance,
   type MiniStart,
 } from "./mini-model";
 
@@ -25,7 +23,6 @@ const PROJECTS_KEY = ["mini", "projects"] as const;
 const NOTHING_SEEN: ReadonlySet<string> = new Set();
 const NO_CHATS: readonly ChatSummary[] = [];
 const NO_INBOX: readonly InboxEntry[] = [];
-const NO_GLANCES: readonly MiniGlance[] = [];
 /** Bounded so a long-lived Profile never grows the set without end. */
 const DISMISSED_LIMIT = 200;
 
@@ -120,14 +117,11 @@ export function useMiniActivity() {
   });
   const [seen, setSeen] = useState(NOTHING_SEEN);
   useEffect(() => miniHost.onSeen(({ sessionIds }) => setSeen(new Set(sessionIds))), []);
-  const [glances, setGlances] = useState(NO_GLANCES);
-  useEffect(
-    () =>
-      miniHost.onReadback((event) => setGlances((current) => miniApplyReadback(current, event))),
-    [],
+  const [glanceStore] = useState(() =>
+    createMiniGlanceStore({ onAction: (action) => recordReadback("mini", action) }),
   );
-  const closeGlance = (id: string) =>
-    setGlances((current) => current.filter((glance) => glance.id !== id));
+  const glances = useSyncExternalStore(glanceStore.subscribe, glanceStore.getSnapshot);
+  useEffect(() => miniHost.onReadback(glanceStore.apply), [glanceStore]);
   const dismissed = usePersistedAtomValue(dismissedAtom).value;
   const writeDismissed = useSetPersistedAtom(dismissedAtom);
   const starts = usePersistedAtomValue(startsAtom);
@@ -152,11 +146,7 @@ export function useMiniActivity() {
             error: null,
           })).then(() => {
             // The person sees the chat take, until it says what it will do.
-            setGlances((current) =>
-              current.some((glance) => glance.sessionId === start.sessionId)
-                ? current
-                : [...current, miniStartGlance(start.sessionId)],
-            );
+            glanceStore.start(start.sessionId);
             return queryClient.invalidateQueries({ queryKey: CHATS_KEY });
           }),
     );
@@ -212,9 +202,9 @@ export function useMiniActivity() {
           const kept = current.filter((start) => !miniStartSettled(start, list.items, readAt));
           return kept.length === current.length ? current : kept;
         }).catch(() => undefined);
-        setGlances((current) => miniGlancesHeld(current, list.items));
+        glanceStore.settle(list.items);
       }),
-    [queryClient, writeStarts],
+    [queryClient, writeStarts, glanceStore],
   );
 
   // A start sent just before Mini last closed may never have reached the Host; its identities make
@@ -258,9 +248,18 @@ export function useMiniActivity() {
     cards,
     /** Chats at work with nothing to glance at, for the list the person opens. */
     working,
-    /** What is worth a glance now, each until its clock runs out: see `closeGlance`. */
+    /** What is worth a glance now, each until its clock runs out. */
     glances,
-    closeGlance,
+    expireGlance: (id: string) => glanceStore.close(id, "expired"),
+    /**
+     * What the person did from a card. For a glance, opening the chat or replying to it lets it go,
+     * and Stop is noted; other cards keep their own lifecycle.
+     */
+    acted: (card: MiniCard, action: "opened" | "replied" | "stopped") => {
+      if (card.kind !== "chat" || !card.glance) return;
+      if (action === "stopped") glanceStore.stopped(card.glance.id);
+      else glanceStore.close(card.glance.id, action);
+    },
     /** The chats and Inbox rows Mini follows, as last read. */
     chats: chats.data?.items ?? NO_CHATS,
     inbox: inbox.data?.items ?? NO_INBOX,
@@ -269,9 +268,9 @@ export function useMiniActivity() {
     loaded: chats.isSuccess && inbox.isSuccess,
     dismiss: (card: MiniCard) => {
       if (card.kind === "working") return;
-      if (card.kind === "chat" && card.tone === "working") {
+      if (card.kind === "chat" && card.glance) {
         // A glance asks nothing of the person; dismissing it only lets it go sooner.
-        setGlances((current) => current.filter((glance) => glance.sessionId !== card.sessionId));
+        glanceStore.close(card.glance.id, "dismissed");
         return;
       }
       if (card.kind === "starting") {

@@ -44,6 +44,7 @@ export function MiniCard({
   onReply,
   onOpen,
   onDismiss,
+  onActed,
   onRetryStart,
   onTakeBackStart,
   preview,
@@ -57,6 +58,8 @@ export function MiniCard({
   readonly onReply: (open: boolean) => void;
   readonly onOpen: () => void;
   readonly onDismiss: () => void;
+  /** The person replied from the card, or stopped its Run. */
+  readonly onActed: (action: "replied" | "stopped") => void;
   /** For a chat Mini could not start: send it again as it was. */
   readonly onRetryStart: () => void;
   /** For a chat Mini could not start: put its message back in the composer. */
@@ -84,7 +87,7 @@ export function MiniCard({
   };
   const canReply = card.kind === "turn" ? card.canReply : card.kind !== "starting" && card.canSend;
   // A Readback's Stop reaches exactly the Run that spoke, never a later one.
-  const runId = (card.kind === "chat" ? card.runId : null) ?? state?.activeRunId ?? null;
+  const runId = (card.kind === "chat" ? card.glance?.runId : null) ?? state?.activeRunId ?? null;
   const canStop =
     card.kind !== "turn" &&
     card.kind !== "starting" &&
@@ -93,7 +96,7 @@ export function MiniCard({
     !state?.stopBlockedReason;
   // Replying to what the agent said it will do redirects it now, as a Readback's Reply does; a
   // follow-up to other work waits behind it.
-  const delivery = card.kind === "chat" && card.tone === "working" ? "steer" : "queue";
+  const delivery = card.kind === "chat" && card.glance ? "steer" : "queue";
 
   return (
     <div
@@ -154,7 +157,12 @@ export function MiniCard({
           {canStop ? (
             <CardIcon
               label={intl.formatMessage({ id: "mini.card.stop", defaultMessage: "Stop" })}
-              onClick={() => run(() => stopChat(card.sessionId, runId))}
+              onClick={() =>
+                run(async () => {
+                  await stopChat(card.sessionId, runId);
+                  onActed("stopped");
+                })
+              }
             >
               <StopIcon className="icon-xs" />
             </CardIcon>
@@ -202,6 +210,7 @@ export function MiniCard({
                 });
               else await sendToChat(card.sessionId, text, delivery);
               onReply(false);
+              onActed("replied");
             })
           }
         />

@@ -83,8 +83,9 @@ misunderstanding before the agent acts on it, without having to keep watching it
   do, for at most eight seconds before it moves to the list; what it says then comes as a glance
   of its own.
 - `Stop` stops exactly the Run that spoke, and `Reply` redirects it now, as a Readback's do.
-  `Dismiss` only lets the glance go sooner. When the Run ends, the card becomes how it ended, in
-  place; seeing the chat, archiving it, or turning Readback off takes the glance back.
+  A sent reply, opening the chat or `Dismiss` lets the glance go. When the Run ends, the card
+  becomes how it ended, in place; seeing the chat, archiving it, or turning Readback off takes the
+  glance back.
 
 ## Starting and saving
 

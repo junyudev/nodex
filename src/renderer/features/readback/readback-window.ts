@@ -1,16 +1,9 @@
 import { useEffect } from "react";
-import { recordProductEvent } from "../../lib/product-analytics";
 import { subscribeReadbackEvents } from "../../lib/readback-events";
-import {
-  createReadbackStore,
-  type ReadbackCloseReason,
-  type ReadbackStore,
-} from "./readback-store";
+import { recordReadback, type ReadbackAction } from "./readback-analytics";
+import { createReadbackStore, type ReadbackStore } from "./readback-store";
 
-type ReadbackAction = "shown" | "stopped" | ReadbackCloseReason;
-
-const record = (action: ReadbackAction) =>
-  recordProductEvent({ name: "readback", properties: { action } });
+const record = (action: ReadbackAction) => recordReadback("window", action);
 
 /** This window's Readbacks on screen. */
 export const readbackStore: ReadbackStore = createReadbackStore({

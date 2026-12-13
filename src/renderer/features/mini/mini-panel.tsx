@@ -200,6 +200,7 @@ export function MiniPanel() {
           : { kind: "page", pageId: card.pageId },
       );
     else open({ kind: "session", sessionId: card.sessionId });
+    activity.acted(card, "opened");
   };
 
   const composing = presentation.kind === "focused" && focusTarget.kind === "composer";
@@ -212,12 +213,12 @@ export function MiniPanel() {
   const front = cards[0];
   const glancing =
     front?.kind === "chat" &&
-    front.tone === "working" &&
+    front.glance &&
     showCards &&
     !expanded &&
     !overCards &&
     replyKey === null
-      ? front.sessionId
+      ? front.glance.id
       : null;
   const dockWidth = miniDockWidth(canDictate);
   useMiniDockLayout(frameRef, presentation.kind !== "hidden", dockWidth);
@@ -249,6 +250,7 @@ export function MiniPanel() {
       // A stack unfolds first, as a stack of notifications does; a card on its own opens in Nodex.
       onOpen={() => (stacked ? setExpanded(true) : openCard(card))}
       onDismiss={() => activity.dismiss(card)}
+      onActed={(action) => activity.acted(card, action)}
       onRetryStart={() => activity.retryStart(card.sessionId ?? "")}
       onTakeBackStart={() =>
         void activity.takeBackStart(card.sessionId ?? "").then(async (start) => {
@@ -442,8 +444,8 @@ export function MiniPanel() {
           <GlanceClock
             key={glance.id}
             text={glance.text}
-            running={glance.sessionId === glancing}
-            onExpire={() => activity.closeGlance(glance.id)}
+            running={glance.id === glancing}
+            onExpire={() => activity.expireGlance(glance.id)}
           />
         ))}
         {flight ? (
