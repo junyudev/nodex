@@ -9,9 +9,14 @@ import { promisify } from "node:util";
 import { expect, test } from "vite-plus/test";
 import { requiredNativeExecutable } from "../../../../scripts/testing/native-artifacts";
 import {
+  clearHostFailures,
   clearHostStatus,
+  HostLeaseHeldError,
   openHostLease,
   readHostConfiguration,
+  readHostLeaseHolder,
+  recentHostFailures,
+  recordHostFailure,
   writeHostStatus,
 } from "./HostServePlatform";
 import { verifyHostSecrets } from "./HostSecurity";
@@ -85,7 +90,7 @@ test("initialization prepares identity without listening and the native lease fe
           pid: process.pid,
           environment,
         }),
-      ).rejects.toThrow(/owns this Space/u);
+      ).rejects.toBeInstanceOf(HostLeaseHeldError);
     } finally {
       await lease.close();
     }
@@ -130,6 +135,86 @@ test("initialization prepares identity without listening and the native lease fe
     }
   } finally {
     await new Promise<void>((resolve) => reserved.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a personal Profile's Desktop and background Host hold one lease, and only a described background Host may be stopped", async () => {
+  const root = await mkdtemp(join(process.platform === "darwin" ? "/tmp" : tmpdir(), "ndx-own-"));
+  const cli = requiredNativeExecutable("cli");
+  const core = requiredNativeExecutable("core-server");
+  const home = join(root, "profile");
+  const environment = { PATH: process.env.PATH ?? "", NODEX_CORE_BINARY: core };
+  const status = async () =>
+    JSON.parse(
+      (
+        await exec(cli, ["--json", "serve", "status", "--home", home], {
+          env: environment,
+          timeout: 30_000,
+        })
+      ).stdout,
+    ).result;
+  const lease = (owner: string) =>
+    openHostLease({ cli, coreHome: home, instance: owner, pid: process.pid, environment });
+  try {
+    // A Desktop takes the lease before its Core first prepares the Profile's runtime directory.
+    await mkdir(home, { mode: 0o700 });
+    expect(await status()).toMatchObject({ state: "stopped", running: false });
+    const desktop = await lease(instance());
+    try {
+      await expect(lease(instance())).rejects.toBeInstanceOf(HostLeaseHeldError);
+      // A holder without a matching status is nobody Desktop may stop.
+      expect(await readHostLeaseHolder(home)).toEqual({ kind: "unknown" });
+      expect(await status()).toMatchObject({ state: "starting" });
+    } finally {
+      await desktop.close();
+    }
+    await desktop.closed;
+
+    const background = instance();
+    const host = await lease(background);
+    try {
+      await expect(lease(instance())).rejects.toBeInstanceOf(HostLeaseHeldError);
+      await writeHostStatus(home, core, {
+        mode: "personal",
+        state: "starting",
+        running: false,
+        instance: background,
+        pid: process.pid,
+      });
+      expect(await readHostLeaseHolder(home)).toEqual({
+        kind: "personal",
+        instance: background,
+        pid: process.pid,
+      });
+      // The status names its Host; with no Core of its generation running, it is unavailable.
+      expect(await status()).toMatchObject({ state: "unavailable" });
+      // A status an earlier Host left behind never describes the current holder.
+      await writeHostStatus(home, core, {
+        mode: "personal",
+        state: "ready",
+        instance: instance(),
+        pid: process.pid,
+      });
+      expect(await readHostLeaseHolder(home)).toEqual({ kind: "unknown" });
+    } finally {
+      await host.close();
+    }
+    await host.closed;
+    const reopened = await lease(instance());
+    await reopened.close();
+
+    // A background Host that fails three times within ten minutes stops; a new start resets that.
+    const minute = 60_000;
+    for (const at of [0, 4, 8]) await recordHostFailure(home, at * minute, 10 * minute);
+    expect(await recentHostFailures(home, 9 * minute, 10 * minute)).toHaveLength(3);
+    expect(await recentHostFailures(home, 12 * minute, 10 * minute)).toEqual([
+      4 * minute,
+      8 * minute,
+    ]);
+    await clearHostFailures(home);
+    expect(await recentHostFailures(home, 9 * minute, 10 * minute)).toEqual([]);
+  } finally {
     await rm(root, { recursive: true, force: true });
   }
 });
