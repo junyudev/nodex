@@ -14,6 +14,7 @@ import {
   type NativeSearchItem,
 } from "@nodex/agent-runtime/orchestration/NativeSearchHistory";
 import { AgentRuntimeApplication } from "../agent-runtime/AgentRuntimeApplication";
+import { AgentRuntimeSessionActivity } from "../agent-runtime/AgentRuntimeSessionActivity";
 import { CoreModules } from "../core-runtime/CoreModules";
 import { CoreApplicationAgent } from "../core-runtime/CoreApplicationAgent";
 import { CodexGateway } from "../codex-runtime/CodexGateway";
@@ -64,10 +65,13 @@ type NativeTarget = NonNullable<ReturnType<typeof nativeTarget>>;
  * backfill. Rounds run only when there is work: Core Session changes reread the changed chats by
  * identity, a native host's availability change sweeps every chat, and a chat that is backfilling,
  * streaming or backing off schedules its own next read. A periodic sweep is the safety net.
+ * Indexing runs only while execution does and never starts it: rounds wait while it is stopped,
+ * and each new execution generation sweeps whatever changed meanwhile.
  */
 export const make = Effect.gen(function* () {
   const core = yield* CoreModules;
   const runtime = yield* AgentRuntimeApplication;
+  const execution = yield* AgentRuntimeSessionActivity;
   const gateway = yield* CodexGateway;
   const managers = yield* CodexMainConversationManagers;
   const notifications = yield* DatabaseNotifierRuntime;
@@ -80,6 +84,8 @@ export const make = Effect.gen(function* () {
   const changedSessions = new Set<string>();
   const hostAvailability = new Map<string, string>();
   let sweepRequested = true;
+  /** Indexing waited for execution, which owns the index; its return sweeps what changed. */
+  let waitingForExecution = false;
   const wake = yield* Queue.sliding<void>(1);
 
   /** Reads at most one producer page. Null settles the chat until its revision changes. */
@@ -124,6 +130,11 @@ export const make = Effect.gen(function* () {
         threadId,
         revision,
       });
+      // Unobserved, the chat is read again by the sweep its next execution generation runs.
+      if (state === null) {
+        waitingForExecution = true;
+        return null;
+      }
       if (state.complete || connection === null) {
         observedRevisions.set(threadId, { revision });
         return null;
@@ -272,7 +283,7 @@ export const make = Effect.gen(function* () {
             items.slice(index * 24, (index + 1) * 24),
           )
         : [[]];
-      let published = state;
+      let published: typeof state | null = state;
       for (const [index, chunk] of pages.entries()) {
         const lastChunk = index === pages.length - 1;
         published = yield* runtime.syncNativeSearchHistory({
@@ -284,6 +295,10 @@ export const make = Effect.gen(function* () {
           complete:
             lastChunk && !streaming && native.nextCursor === null && chat.activity !== "running",
         });
+        if (published === null) {
+          waitingForExecution = true;
+          return null;
+        }
         yield* Effect.yieldNow;
       }
       if (!published.complete) return 0;
@@ -421,6 +436,13 @@ export const make = Effect.gen(function* () {
     ),
     Effect.forkScoped({ startImmediately: true }),
   );
+  // Each new execution generation catches up on what changed while indexing waited for it.
+  yield* execution.connectionChanges.pipe(
+    Stream.map((state) => (state.status === "ready" ? state.generation : null)),
+    Stream.changes,
+    Stream.runForEach((generation) => (generation === null ? Effect.void : signal)),
+    Effect.forkScoped({ startImmediately: true }),
+  );
   // Revisions carry each host's connection generation. A change makes every chat on that host
   // stale, and a host that becomes ready lets chats it left partial catch up.
   yield* gateway.events.pipe(
@@ -450,6 +472,17 @@ export const make = Effect.gen(function* () {
   };
   yield* Effect.gen(function* () {
     while (true) {
+      // Neither execution nor a native host starts for indexing. Rounds resume, with a sweep of
+      // what changed meanwhile, once execution runs again.
+      if ((yield* execution.connection).status !== "ready") {
+        waitingForExecution = true;
+        yield* Queue.take(wake);
+        continue;
+      }
+      if (waitingForExecution) {
+        waitingForExecution = false;
+        sweepRequested = true;
+      }
       const now = yield* Clock.currentTimeMillis;
       const at = nextRoundAt();
       if (at > now) {

@@ -5520,20 +5520,22 @@ export const make = Effect.fn("AgentRuntimeApplication.make")(function* (
           };
         }),
       ),
+    /**
+     * Keeps native history in the search index only while execution already runs; indexing never
+     * starts it. Null means execution is stopped and nothing was read or written.
+     */
     syncNativeSearchHistory: (input: AgentRuntimeOperations["sessions.search-native"]["input"]) =>
       owned(
         "session-search",
         Effect.gen(function* () {
           yield* validateCaller();
-          if (
-            input.kind === "prune" &&
-            !input.threadIds.length &&
-            options.runtimeExists &&
-            !(yield* options.runtimeExists)
-          )
-            return { cursor: null, complete: true };
-          const connection = yield* options.connect;
-          return yield* connection.request("sessions.search-native", input);
+          if (!options.whileRunning) return null;
+          return yield* options.whileRunning(
+            Effect.gen(function* () {
+              const connection = yield* options.connect;
+              return yield* connection.request("sessions.search-native", input);
+            }),
+          );
         }),
       ),
     sessionSearch: (input: AgentRuntimeOperations["sessions.search"]["input"]) =>
