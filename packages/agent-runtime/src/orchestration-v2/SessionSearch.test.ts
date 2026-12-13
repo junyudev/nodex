@@ -10,9 +10,14 @@ import {
   prepareSearchIndexSlice,
   publishSearchIndexSlice,
 } from "../persistence/SessionSearchIndexer.ts";
-import { reconcileSessionSearchAnalyzer } from "../persistence/SessionSearchProjection.ts";
+import {
+  invalidateSessionSearch,
+  reconcileSessionSearchAnalyzer,
+} from "../persistence/SessionSearchProjection.ts";
+import { readSearchSegments } from "../persistence/SessionSearchSources.ts";
 import { searchKernel } from "@nodex/search-kernel/node";
 import { fieldRank, rankQuality } from "./SessionSearchText.ts";
+import { measureSearchIndexWrites } from "./testkit/SessionSearchWrites.ts";
 
 /** Raw storage fixture exercises index migration/triggers and bounded query execution together. */
 const fixture = Effect.gen(function* () {
@@ -86,7 +91,6 @@ it.effect("requeues old analyzer output once and resumes its scan after restart"
     const query = { query: "migration" };
     assert.equal((yield* readSessionSearch(query)).items[0]?.messageId, "indexed");
     yield* f.sql`UPDATE orchestration_v2_projection_metadata SET schema_version=0 WHERE projection_name='session-search-analyzer'`;
-    yield* f.sql`UPDATE session_search_threads SET analyzer_version=0`;
 
     yield* reconcileSessionSearchAnalyzer;
     const [queued] =
@@ -97,9 +101,10 @@ it.effect("requeues old analyzer output once and resumes its scan after restart"
       yield* f.sql`SELECT revision FROM session_search_dirty WHERE thread_id='thread:one'`;
     assert.deepEqual(resumed, queued);
     assert.equal((yield* readSessionSearch(query)).items[0]?.messageId, "indexed");
-    const [indexed] =
-      yield* f.sql`SELECT analyzer_version FROM session_search_threads WHERE thread_id='thread:one'`;
-    assert.equal(indexed?.analyzer_version, searchKernel().analyzerVersion());
+    assert.isEmpty(yield* f.sql`SELECT 1 FROM session_search_dirty`);
+    const [version] = yield* f.sql<{ readonly schema_version: number }>`SELECT schema_version
+      FROM orchestration_v2_projection_metadata WHERE projection_name='session-search-analyzer'`;
+    assert.equal(version?.schema_version, searchKernel().analyzerVersion());
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
@@ -249,12 +254,13 @@ it.effect(
       const f = yield* fixture;
       yield* f.message("older", "Unrelated evergreen evidence");
       yield* readSessionSearch({ query: "evergreen" });
-      const cached = () => f.sql`SELECT * FROM session_search_items WHERE source_id='older'`;
+      const cached = () => f.sql`SELECT row_id,user_role,at,digest,segments
+        FROM session_search_items WHERE source_id='older'`;
       const before = yield* cached();
 
       yield* f.message("new", "Preliminary checkpoint");
       const proposed = yield* prepareSearchIndexSlice(f.sql);
-      if (proposed?.kind !== "items") return assert.fail("Expected one pending source");
+      if (!proposed) return assert.fail("Expected one pending source");
       assert.deepEqual(
         proposed.processed.map((change) => change.source_id),
         ["new"],
@@ -268,7 +274,11 @@ it.effect(
 
       yield* f.sql`INSERT INTO orchestration_v2_projection_runs(run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
       VALUES('run:one','thread:one',1,'codex','rolled_back','2026-10-01','{}')`;
-      assert.equal((yield* prepareSearchIndexSlice(f.sql))?.kind, "items");
+      const hidden = yield* prepareSearchIndexSlice(f.sql);
+      assert.sameMembers(hidden?.removals.map(({ source_id }) => source_id) ?? [], [
+        "new",
+        "older",
+      ]);
       assert.isEmpty((yield* readSessionSearch({ query: "evergreen" })).items);
       assert.isEmpty(yield* cached());
       yield* f.sql`UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id='run:one'`;
@@ -968,4 +978,123 @@ it.effect("orders the picker window by hit frequency before hydrating the first 
     assert.equal(second.items[0]?.threadId, "thread:one");
     assert.isNull(second.nextCursor);
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+/** The index a rebuild would produce: one row per item, every term listed, exact chat facts. */
+const assertIndexConsistent = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const items = yield* sql<{
+    readonly thread_id: string;
+    readonly lane: number;
+    readonly row_id: number;
+    readonly at: string;
+    readonly segments: string;
+  }>`SELECT thread_id,lane,row_id,at,${readSearchSegments(sql, "item")} AS segments FROM session_search_items item`;
+  const terms = new Set(
+    items.flatMap(({ segments }) =>
+      segments.split(" ").filter((term) => term.length >= 4 && Array.from(term).length >= 4),
+    ),
+  );
+  const dictionary = yield* sql<{ readonly term: string }>`SELECT term FROM session_search_terms`;
+  assert.deepEqual(dictionary.map(({ term }) => term).sort(), [...terms].sort());
+  for (const table of ["session_search_words", "session_search_inventory"]) {
+    yield* sql`INSERT INTO ${sql(table)}(${sql(table)}) VALUES('integrity-check')`;
+    const [rows] = yield* sql<{ readonly count: number }>`SELECT COUNT(*) AS count
+      FROM ${sql(`${table}_docsize`)}`;
+    assert.equal(rows?.count, items.length);
+  }
+  const chats = new Map<string, { at: string; message_max: number; action_max: number }>();
+  for (const item of items) {
+    const facts = chats.get(item.thread_id) ?? { at: "", message_max: 0, action_max: 0 };
+    if (item.at > facts.at) facts.at = item.at;
+    if (item.lane === 0) facts.message_max = Math.max(facts.message_max, item.row_id);
+    else facts.action_max = Math.max(facts.action_max, item.row_id);
+    chats.set(item.thread_id, facts);
+  }
+  const stored = yield* sql<{
+    readonly thread_id: string;
+    readonly at: string;
+    readonly message_max: number;
+    readonly action_max: number;
+  }>`SELECT thread_id,at,message_max,action_max FROM session_search_threads`;
+  assert.deepEqual(
+    Object.fromEntries(stored.map(({ thread_id, ...facts }) => [thread_id, facts])),
+    Object.fromEntries(chats),
+  );
+});
+
+it.effect("keeps per-item maintenance identical to a rebuild of the same history", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    const queries = ["bravo", "charlie", "alphaservice", "delta echo", "india", "golf hotel"];
+    const search = Effect.forEach(queries, (query) =>
+      readSessionSearch({ query }).pipe(
+        Effect.map((page) => page.items.map(({ cursor: _cursor, ...item }) => item)),
+      ),
+    );
+    const step = Effect.andThen(search, assertIndexConsistent);
+    yield* f.message("first", "alpha bravo charlie delta echo");
+    yield* f.message("second", "echo foxtrot charlie");
+    yield* f.sql`INSERT INTO orchestration_v2_projection_turn_items
+      (turn_item_id,thread_id,run_id,type,status,ordinal,updated_at,payload_json)
+      VALUES('deploy','thread:one','run:one','command_execution','completed',2,'2026-10-02','{"input":"deploy alphaservice"}')`;
+    yield* f.thread("thread:two");
+    yield* f.message("other", "bravo golf hotel", 0, { threadId: "thread:two" });
+    yield* step;
+
+    // Edits replace one item's words; a term leaves the dictionary with its last occurrence.
+    yield* f.sql`UPDATE orchestration_v2_projection_messages SET payload_json='{"text":"alpha bravo india"}' WHERE message_id='first'`;
+    yield* step;
+    yield* f.sql`DELETE FROM orchestration_v2_projection_messages WHERE message_id='second'`;
+    yield* step;
+    assert.isEmpty((yield* readSessionSearch({ query: "charlie" })).items);
+    // Hiding a Run's items lowers the chat's facts; hiding the chat removes all of its rows.
+    yield* f.sql`INSERT INTO orchestration_v2_projection_runs(run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+      VALUES('run:one','thread:one',1,'codex','rolled_back','2026-10-01','{}')`;
+    yield* step;
+    yield* f.sql`UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id='run:one'`;
+    yield* f.sql`UPDATE orchestration_v2_projection_threads SET payload_json='{"sideChat":{}}' WHERE thread_id='thread:two'`;
+    yield* step;
+    yield* f.sql`UPDATE orchestration_v2_projection_threads SET payload_json='{}' WHERE thread_id='thread:two'`;
+    const incremental = yield* search;
+    yield* assertIndexConsistent;
+
+    for (const table of ["items", "threads", "terms"])
+      yield* f.sql`DELETE FROM ${f.sql(`session_search_${table}`)}`;
+    for (const table of ["session_search_words", "session_search_inventory"])
+      yield* f.sql`INSERT INTO ${f.sql(table)}(${f.sql(table)}) VALUES('delete-all')`;
+    yield* invalidateSessionSearch;
+    assert.deepEqual(yield* search, incremental);
+    assert.lengthOf(incremental[0]!, 2);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("replaces an older store's chat documents with entries rebuilt item by item", () =>
+  Effect.gen(function* () {
+    yield* runMigrations({ toMigrationInclusive: 105 });
+    const f = yield* fixture;
+    yield* f.message("legacy", "evergreen checkpoint");
+    // A settled store: its chat document and dictionary were current, with nothing queued.
+    yield* f.sql`INSERT INTO session_search_threads(thread_id,terms,at,message_max,action_max,analyzer_version)
+      VALUES('thread:one','["stale"]','',1,0,1)`;
+    yield* f.sql`INSERT INTO session_search_terms(term,chats) VALUES('stale',1)`;
+    yield* f.sql`DELETE FROM session_search_changes`;
+    yield* f.sql`DELETE FROM session_search_dirty`;
+    yield* runMigrations();
+    assert.equal((yield* readSessionSearch({ query: "evergreen" })).items[0]?.messageId, "legacy");
+    yield* assertIndexConsistent;
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect("indexes a small change to a long chat without writing more than to a short one", () =>
+  Effect.gen(function* () {
+    const mean = (bytes: readonly number[]) =>
+      bytes.reduce((sum, value) => sum + value, 0) / bytes.length;
+    const short = yield* measureSearchIndexWrites({ items: 20, changes: 4 });
+    const long = yield* measureSearchIndexWrites({ items: 1_000, changes: 4 });
+    // Rewriting the whole chat would write megabytes for each finished command.
+    assert.isAbove(long.characters, 3_000_000);
+    assert.isBelow(Math.max(...long.changeBytes), 512 * 1024);
+    assert.isBelow(mean(long.changeBytes), mean(short.changeBytes) * 2);
+  }),
 );

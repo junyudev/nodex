@@ -213,8 +213,8 @@ it.effect("compacts an older store once pruning has freed enough of it", () => {
     // A crash after VACUUM lost its search rebuild; the next start finishes it.
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* sql`INSERT INTO session_search_words(session_search_words) VALUES('delete-all')`;
-      yield* sql`INSERT INTO session_search_inventory(session_search_inventory) VALUES('delete-all')`;
+      // Evidence still names the rowids history had before VACUUM renumbered it.
+      yield* sql`UPDATE session_search_items SET row_id=row_id+1000`;
       yield* recordAttempt("2026-11-07T00:00:00.000Z");
     }).pipe(Effect.provide(open()));
     yield* Effect.gen(function* () {
