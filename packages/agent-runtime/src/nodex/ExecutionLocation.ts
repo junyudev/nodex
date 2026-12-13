@@ -105,6 +105,10 @@ export const make = Effect.gen(function* () {
       yield* writer.dispatch({
         type: "thread.metadata.update",
         threadId: thread.id,
+        // Every transition is a command of its own: one operation can acquire and release a
+        // Session repeatedly, and a stable id would replay an earlier transition's receipt
+        // instead of applying this one. A repeated acquire or release is a no-op through the
+        // state checks above, and the expected handoff rejects a concurrent transition.
         commandId: identity(input.operationId, "hold", randomUUID()),
         expectedExecutionHandoffId: previous?.operationId ?? null,
         expectedWorktreePath: thread.worktreePath,
